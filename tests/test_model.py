@@ -290,3 +290,25 @@ def test_time_advancing_to_end_of_run():
     seen.clear()
     model.run_until(4)  # time doesn't change, so nothing is announced
     assert seen == []
+
+def test_agent_removal_callbacks_dedupe_and_unregister():
+    """Agent-removal callbacks run once, and unregistering stops future calls."""
+    model = Model()
+    calls = []
+
+    def callback(agent):
+        calls.append(agent)
+
+    model._register_agent_removal_callback(callback)
+    model._register_agent_removal_callback(callback)
+
+    first = Agent(model)
+    first.remove()
+    assert calls == [first]
+
+    model._unregister_agent_removal_callback(callback)
+    model._unregister_agent_removal_callback(callback)  # repeated call is a no-op
+
+    second = Agent(model)
+    second.remove()
+    assert calls == [first]
