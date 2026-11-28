@@ -20,6 +20,7 @@ from mesa.examples import (
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
+from mesa.examples.advanced.wolf_sheep.agents import Animal
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -207,6 +208,20 @@ def test_wolf_sheep_grass_disabled():
     assert "Grass" not in df.columns
     assert "Wolves" in df.columns
     assert "Sheep" in df.columns
+
+
+def test_wolf_sheep_animal_is_abstract():
+    """Regression test for #4162: Animal must enforce feed() as abstract."""
+    model = WolfSheep()
+
+    with pytest.raises(TypeError, match="abstract"):
+        Animal(model)
+
+    class IncompleteAnimal(Animal):
+        """Minimal Animal subclass that omits feed()."""
+
+    with pytest.raises(TypeError, match="abstract"):
+        IncompleteAnimal(model)
 
 
 def test_alliance_formation_model():  # noqa: D103

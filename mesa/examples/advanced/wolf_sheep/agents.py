@@ -1,11 +1,12 @@
 import math
+from abc import ABC, abstractmethod
 
 from mesa import Agent
 from mesa.discrete_space import FixedAgent
 from mesa.experimental.locations import CellLocation, ContinuousLocation
 
 
-class Animal(Agent):
+class Animal(Agent, ABC):
     """The base animal class."""
 
     position = ContinuousLocation("meadow")  # a point in model.meadow
@@ -48,6 +49,7 @@ class Animal(Agent):
         )
         self.position += [math.cos(self.heading), math.sin(self.heading)]
 
+    @abstractmethod
     def feed(self):
         """Abstract method to be implemented by subclasses."""
 
