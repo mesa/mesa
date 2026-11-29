@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import weakref
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
@@ -25,6 +26,25 @@ from mesa.experimental.data_collection import (
 )
 from mesa.experimental.data_collection.datarecorders import NumpyJSONEncoder
 from mesa.model import Model
+
+
+@pytest.fixture(autouse=True)
+def close_sql_connections(monkeypatch):
+    """Close test connections on their owning thread before background GC."""
+    recorders = []
+    original_init = SQLDataRecorder.__init__
+
+    def track_recorder(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        recorders.append(weakref.ref(self))
+
+    monkeypatch.setattr(SQLDataRecorder, "__init__", track_recorder)
+    yield
+    for reference in recorders:
+        recorder = reference()
+        if recorder is not None and hasattr(recorder, "conn"):
+            recorder.conn.close()
+            del recorder.conn
 
 
 class MockAgent(Agent):
