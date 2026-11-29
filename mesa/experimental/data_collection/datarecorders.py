@@ -592,21 +592,20 @@ class SQLDataRecorder(BaseDataRecorder):
         is_overwrite: bool = False,
     ) -> None:
         """Store data snapshot in SQL."""
-        # handle overwrite
-        if is_overwrite and self.metadata[dataset_name]["table_created"]:
-            self.conn.execute(f'DELETE FROM "{dataset_name}" WHERE time = ?', (time,))  # noqa: S608
+        with self.conn:
+            if is_overwrite and self.metadata[dataset_name]["table_created"]:
+                self.conn.execute(
+                    f'DELETE FROM "{dataset_name}" WHERE time = ?',  # noqa: S608
+                    (time,),
+                )
 
-        match data:
-            case np.ndarray() if data.size > 0:
-                self._store_numpy_data(dataset_name, time, data)
-            case list() if data:
-                self._store_list_data(dataset_name, time, data)
-            case dict():
-                self._store_dict_data(dataset_name, time, data)
-            case _:
-                if is_overwrite:
-                    # No to_sql call follows to commit an empty snapshot's DELETE.
-                    self.conn.commit()
+            match data:
+                case np.ndarray() if data.size > 0:
+                    self._store_numpy_data(dataset_name, time, data)
+                case list() if data:
+                    self._store_list_data(dataset_name, time, data)
+                case dict():
+                    self._store_dict_data(dataset_name, time, data)
 
     def _store_numpy_data(self, dataset_name: str, time: int | float, data: np.ndarray):
         """Store numpy array as SQL records."""
