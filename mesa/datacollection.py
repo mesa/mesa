@@ -35,13 +35,24 @@ import itertools
 import types
 import warnings
 from copy import deepcopy
-from functools import partial
 
 from mesa import Agent
 from mesa.exceptions import TableMissingException
 
 with contextlib.suppress(ImportError):
     import pandas as pd
+
+
+def _takes_model(reporter) -> bool:
+    """Whether a model reporter is called as ``reporter(model)``.
+
+    Bound methods already carry their instance and are called with no
+    arguments. Any other callable (function, lambda, partial, or an object
+    with ``__call__``) receives the model.
+    """
+    return callable(reporter) and not isinstance(
+        reporter, types.MethodType | types.BuiltinMethodType
+    )
 
 
 class DataCollector:
@@ -179,7 +190,7 @@ class DataCollector:
         """
         self._validated = True
 
-        if isinstance(reporter, (types.LambdaType, partial)):
+        if _takes_model(reporter):
             try:
                 reporter(model)
             except Exception as e:
@@ -188,7 +199,7 @@ class DataCollector:
                     f"Example: lambda m: len(m.agents)"
                 ) from e
 
-        if callable(reporter) and not isinstance(reporter, (types.LambdaType, partial)):
+        if callable(reporter) and not _takes_model(reporter):
             try:
                 reporter()
             except Exception as e:
@@ -381,8 +392,8 @@ class DataCollector:
             # Evaluate the whole model row before updating stored columns.
             model_values = {}
             for var, reporter in self.model_reporters.items():
-                # Check if lambda or partial function
-                if isinstance(reporter, types.LambdaType | partial):
+                # Functions, partials and callable objects receive the model
+                if _takes_model(reporter):
                     value = reporter(model)
                 # Check if model attribute
                 elif isinstance(reporter, str):

@@ -919,6 +919,22 @@ class TestPartialReporterValidation(unittest.TestCase):
         data = dc.get_model_vars_dataframe()
         self.assertEqual(data["AgentsTimesTwo"][0], 6)
 
+    def test_callable_object_model_reporter(self):
+        """Test that an object with __call__(self, model) receives the model."""
+
+        class AgentCounter:
+            def __call__(self, model):
+                return len(model.agents)
+
+        model = Model()
+        for _ in range(3):
+            Agent(model)
+
+        dc = DataCollector(model_reporters={"Agents": AgentCounter()})
+        dc.collect(model)
+
+        self.assertEqual(dc.get_model_vars_dataframe()["Agents"][0], 3)
+
 
 def test_mutable_data_independence():
     """Test that mutable agent data is deep-copied, preventing historical records from changing."""
