@@ -856,6 +856,20 @@ def test_agentset_groupby():
     )
 
 
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_groupby_rejects_invalid_result_type(agentset_class):
+    """Reject unsupported group result types for both AgentSet implementations."""
+    model = Model()
+    agents = [AgentTest(model)]
+    agentset = agentset_class(agents, random=model.random)
+
+    with pytest.raises(
+        ValueError,
+        match="result_type must be 'agentset' or 'list', got 'agset'",
+    ):
+        agentset.groupby("unique_id", result_type="agset")
+
+
 def test_agentset_repr_and_str():
     """AgentSet and its subclasses have informative repr/str showing the count."""
     model = Model()
