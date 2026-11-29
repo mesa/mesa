@@ -3,6 +3,7 @@ import copy
 import gc
 import weakref
 
+import numpy as np
 import pytest
 
 from mesa.examples import (
@@ -19,6 +20,7 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
+from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
@@ -142,6 +144,40 @@ def test_epstein():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+@pytest.mark.parametrize("rng", [None, 42, np.random.default_rng(42)])
+def test_epstein_scenario_keeps_generator(rng):
+    """The example must not shadow Scenario's random generator."""
+    scenario = EpsteinScenario(rng=rng)
+    model = EpsteinCivilViolence(width=5, height=5, scenario=scenario)
+
+    assert isinstance(scenario.rng, np.random.Generator)
+    assert model.rng is scenario.rng
+    assert "rng" not in dict(scenario)
+    assert 0 <= model.rng.random() < 1
+
+
+def test_epstein_scenario_replications():
+    """Replications keep parameters and run with independent seeded streams."""
+    scenario = EpsteinScenario(rng=42, legitimacy=0.5)
+    replications = scenario.spawn_replications(2)
+    repeated = EpsteinScenario(rng=42, legitimacy=0.5).spawn_replications(2)
+
+    assert [rep.replication_id for rep in replications] == [0, 1]
+    assert all(rep.scenario_id == scenario.scenario_id for rep in replications)
+    draws = []
+    for replication, expected in zip(replications, repeated, strict=True):
+        assert replication.legitimacy == 0.5
+        assert isinstance(replication.rng, np.random.Generator)
+        assert replication.rng is not scenario.rng
+        draw = replication.rng.random()
+        assert draw == expected.rng.random()
+        draws.append(draw)
+        model = EpsteinCivilViolence(width=5, height=5, scenario=replication)
+        model.step()
+        assert model.time == 1
+    assert draws[0] != draws[1]
 
 
 def test_pd_grid():  # noqa: D103
