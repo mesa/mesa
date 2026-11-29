@@ -296,11 +296,11 @@ class AltairBackend(AbstractRenderer):
         # Prefix the original label so post-processing can find the column.
         tooltip_fields = set()
         for key in sorted(all_tooltips_key, key=str):
-            title = str(key)
-            field = f"tooltip_{title}"
+            tooltip_title = str(key)
+            field = f"tooltip_{tooltip_title}"
             if field in tooltip_fields:
                 raise ValueError(
-                    f"Tooltip keys must have distinct string labels: {title!r}"
+                    f"Tooltip keys must have distinct string labels: {tooltip_title!r}"
                 )
             tooltip_fields.add(field)
             df[field] = column_data[key]
@@ -314,7 +314,7 @@ class AltairBackend(AbstractRenderer):
             tooltip_list.append(
                 alt.Tooltip(
                     field=escaped_field,
-                    title=title,
+                    title=tooltip_title,
                     type=inferred_type,
                 )
             )

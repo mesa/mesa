@@ -720,7 +720,7 @@ def test_altair_tooltip_heterogeneous_keys_and_labels():
     assert chart.data["x"].tolist() == [1, 3, 5]
 
 
-def _tooltip_chart(tooltips):
+def _tooltip_chart(tooltips, **kwargs):
     backend = AltairBackend(space_drawer=MagicMock())
     backend.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
     count = len(tooltips)
@@ -735,7 +735,8 @@ def _tooltip_chart(tooltips):
             "filled": np.ones(count, dtype=bool),
             "stroke": np.array(["black"] * count),
             "tooltip": np.array(tooltips, dtype=object),
-        }
+        },
+        **kwargs,
     )
 
 
@@ -797,3 +798,10 @@ def test_altair_tooltip_special_fields_are_literal(key):
         escaped = escaped.replace(character, f"\\{character}")
     assert tooltip["field"] == escaped
     assert chart.data[field].iloc[0] == 3
+
+
+@pytest.mark.parametrize("title", ["", "Population"])
+def test_altair_tooltip_preserves_chart_title(title):
+    """Tooltip labels must not replace the chart title."""
+    chart = _tooltip_chart([{"wealth": 3}], title=title)
+    assert chart.to_dict()["title"] == title
