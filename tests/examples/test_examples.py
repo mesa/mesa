@@ -94,6 +94,17 @@ def test_schelling_model():  # noqa: D103
     assert ref() is None
 
 
+def test_schelling_model_full_grid():
+    """At density 1.0 (the app slider's maximum) unhappy agents stay put."""
+    model = Schelling(scenario=SchellingScenario(rng=42, density=1.0))
+    cells = {agent: agent.cell for agent in model.agents}
+    assert model.happy < len(model.agents)
+
+    model.run_for(5)
+
+    assert {agent: agent.cell for agent in model.agents} == cells
+
+
 def test_virus_on_network():  # noqa: D103
     from mesa.examples.basic.virus_on_network import app  # noqa: PLC0415
 
