@@ -39,6 +39,7 @@ changelog:
         - ci
         - testing
         - dependency
+        - dependencies
         - maintenance
         - packaging
     - title: Other changes
