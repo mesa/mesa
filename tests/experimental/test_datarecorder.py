@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import threading
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
@@ -1083,6 +1084,19 @@ def test_sql_recorder_cleanup_on_delete():
 
     # Connection should be closed (this will raise an error)
     with pytest.raises(Exception):
+        conn.execute("SELECT 1")
+
+
+def test_sql_recorder_closes_from_another_thread():
+    """__del__ closes the connection even when gc runs it in another thread."""
+    recorder = SQLDataRecorder(MockModel(n=5))
+    conn = recorder.conn
+
+    thread = threading.Thread(target=recorder.__del__)
+    thread.start()
+    thread.join()
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         conn.execute("SELECT 1")
 
 
