@@ -168,7 +168,7 @@ def log_to_stderr(
                 if True, all module loggers will continue propagating records to ancestor loggers.
 
     """
-    if not level:
+    if level is None:
         level = DEFAULT_LEVEL
 
     logger = get_rootlogger()
