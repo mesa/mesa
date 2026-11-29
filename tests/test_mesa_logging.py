@@ -41,6 +41,11 @@ def test_log_to_stderr():
     assert logger.level == mesa_logging.DEBUG
 
     mesa_logging._rootlogger = None
+    logger = mesa_logging.log_to_stderr(mesa_logging.logging.NOTSET)
+    assert len(logger.handlers) == 2
+    assert logger.level == mesa_logging.logging.NOTSET
+
+    mesa_logging._rootlogger = None
     logger = mesa_logging.log_to_stderr()
     assert len(logger.handlers) == 2
     assert logger.level == mesa_logging.DEFAULT_LEVEL
