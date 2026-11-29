@@ -44,7 +44,9 @@ def test_log_to_stderr():
     logger = mesa_logging.log_to_stderr(mesa_logging.logging.NOTSET)
     assert len(logger.handlers) == 2
     stream_handler = next(
-        handler for handler in logger.handlers if isinstance(handler, logging.StreamHandler)
+        handler
+        for handler in logger.handlers
+        if isinstance(handler, logging.StreamHandler)
     )
     assert stream_handler.level == mesa_logging.logging.NOTSET
 
