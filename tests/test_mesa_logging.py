@@ -50,6 +50,19 @@ def test_log_to_stderr():
     assert logger.level == mesa_logging.DEFAULT_LEVEL
 
 
+def test_log_to_stderr_notset_level():
+    """Ensure NOTSET is preserved as an explicit handler level."""
+    mesa_logging._rootlogger = None
+    logger = mesa_logging.log_to_stderr(logging.NOTSET)
+
+    stream_handler = next(
+        handler
+        for handler in logger.handlers
+        if isinstance(handler, logging.StreamHandler)
+    )
+    assert stream_handler.level == logging.NOTSET
+
+
 def test_log_to_stderr_propagation():
     """Test log_to_stderr with propagate parameter."""
     mesa_logging._rootlogger = None
