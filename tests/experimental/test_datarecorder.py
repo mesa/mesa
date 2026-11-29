@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -1435,3 +1436,98 @@ def test_table_dataset_overwrite_keeps_recorded_rows(recorder_cls, tmp_path):
     df = model.recorder.get_table_dataframe("events")
     assert list(df["what"]) == [1, 2]
     assert list(df["what"]) == list(df["time"])
+
+
+@pytest.mark.parametrize("numpy_dataset", [False, True])
+def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
+    """An empty overwrite stays deleted after the database connection closes."""
+
+    class TrackedAgent(Agent):
+        """Keep NumPy field descriptors local to this test."""
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.value = 1
+
+    model = Model()
+    if numpy_dataset:
+        model.data_registry.track_agents_numpy(TrackedAgent, "agents", fields=["value"])
+    else:
+        model.data_registry.track_agents(model.agents, "agents", fields=["value"])
+    agent = TrackedAgent(model)
+    db_path = tmp_path / "snapshots.db"
+    recorder = SQLDataRecorder(model, {"agents": DatasetConfig()}, db_path=db_path)
+    try:
+        model.run_for(1)
+        assert recorder.get_table_dataframe("agents")["time"].tolist() == [0, 1]
+        agent.remove()
+        model.run_for(1)  # overwrite the previous run-end snapshot with no agents
+        assert recorder.get_table_dataframe("agents")["time"].tolist() == [0]
+    finally:
+        recorder.conn.close()
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        rows = connection.execute('SELECT time FROM "agents"').fetchall()
+    assert rows == [(0.0,)]
+
+
+@pytest.mark.parametrize("storage", ["list", "dict", "numpy"])
+@pytest.mark.parametrize("failure", ["conversion", "insert"])
+def test_sql_failed_overwrite_preserves_previous_snapshot(
+    tmp_path, storage, failure, monkeypatch
+):
+    """A failed replacement rolls back its delete, including after reopening."""
+    model = Model()
+
+    class TrackedAgent(Agent):
+        pass
+
+    if storage == "numpy":
+        model.data_registry.track_agents_numpy(TrackedAgent, "state", fields="value")
+    else:
+        model.value = 1
+        model.data_registry.track_model(model, "state", fields="value")
+    db_path = tmp_path / "snapshots.db"
+    recorder = SQLDataRecorder(model, db_path=db_path)
+    recorder._initialize_dataset_storage("state", None)
+    if storage == "numpy":
+        agent = TrackedAgent(model)
+        agent.value = 1
+        original = np.array([[1.0]])
+    elif storage == "list":
+        original = [{"value": 1}]
+    else:
+        original = {"value": 1}
+    recorder._store_dataset_snapshot("state", 0, original)
+    recorder._store_dataset_snapshot("state", 1, original)
+    bad_value = object()
+    data = {
+        "list": [{"value": bad_value}],
+        "dict": {"value": bad_value},
+        "numpy": np.array([[bad_value]], dtype=object),
+    }[storage]
+    try:
+
+        def fail_conversion(*args, **kwargs):
+            raise ValueError("snapshot conversion failed")
+
+        if failure == "conversion":
+            monkeypatch.setattr(pd, "DataFrame", fail_conversion)
+            error = ValueError
+        else:
+            error = (sqlite3.Error, pd.errors.DatabaseError)
+        with pytest.raises(error):
+            recorder._store_dataset_snapshot("state", 1, data, is_overwrite=True)
+        assert not recorder.conn.in_transaction
+        assert recorder.conn.execute('SELECT time, value FROM "state"').fetchall() == [
+            (0.0, 1.0),
+            (1.0, 1.0),
+        ]
+    finally:
+        recorder.conn.close()
+        model.data_registry.close()
+    with closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute('SELECT time, value FROM "state"').fetchall() == [
+            (0.0, 1.0),
+            (1.0, 1.0),
+        ]
