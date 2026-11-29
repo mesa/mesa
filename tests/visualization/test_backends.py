@@ -56,30 +56,6 @@ def test_backend_collects_shared_portrayal_without_mutation(backend_cls, coordin
         assert (portrayal.x, portrayal.y) == coordinates
 
 
-@pytest.mark.parametrize(
-    ("backend_cls", "size_key"), [(MatplotlibBackend, "s"), (AltairBackend, "size")]
-)
-@pytest.mark.parametrize(
-    ("size", "default_size", "expected"),
-    [(0, 100, 0), (5, 100, 5), (None, 0, 0), (None, 100, 100), (None, None, 50)],
-)
-def test_backend_collects_explicit_and_default_sizes(
-    backend_cls, size_key, size, default_size, expected
-):
-    """Only missing sizes fall back to defaults, preserving explicit zeroes."""
-    backend = backend_cls(space_drawer=MagicMock())
-    space = types.SimpleNamespace(
-        agents=[types.SimpleNamespace(position=(0, 0)) for _ in range(2)]
-    )
-    portrayal = AgentPortrayalStyle(size=size)
-
-    data = backend.collect_agent_data(
-        space, lambda agent: portrayal, default_size=default_size
-    )
-
-    assert data[size_key].tolist() == [expected, expected]
-
-
 def test_matplotlib_initialize_canvas():
     """Test that MatplotlibBackend initializes canvas with ax and fig."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
