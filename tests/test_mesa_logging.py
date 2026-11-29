@@ -87,3 +87,28 @@ def test_method_logger_logs_qualname(caplog):
         in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_log_to_stderr_preserves_notset_level():
+    """An explicit logging.NOTSET must not be replaced by DEFAULT_LEVEL.
+
+    logging.NOTSET is 0, which is falsy, so level handling has to distinguish
+    "not given" from "explicitly 0".
+    """
+    mesa_logging._rootlogger = None
+    logger = mesa_logging.log_to_stderr(logging.NOTSET)
+
+    stream_handler = logger.handlers[-1]
+    assert isinstance(stream_handler, logging.StreamHandler)
+    assert stream_handler.level == logging.NOTSET
+
+
+def test_log_to_stderr_notset_level_propagates_to_module_loggers():
+    """pass_root_logger_level must also honour an explicit NOTSET."""
+    mesa_logging._rootlogger = None
+    mod_logger = mesa_logging.get_module_logger("notset_check")
+    mod_logger.setLevel(logging.WARNING)
+
+    mesa_logging.log_to_stderr(logging.NOTSET, pass_root_logger_level=True)
+
+    assert mod_logger.level == logging.NOTSET
