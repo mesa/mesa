@@ -1,9 +1,8 @@
 """Tests for DataRecorders."""
 
-import gc
 import json
 import os
-import sys
+import sqlite3
 import tempfile
 import threading
 from pathlib import Path
@@ -1087,27 +1086,17 @@ def test_sql_recorder_cleanup_on_delete():
         conn.execute("SELECT 1")
 
 
-def test_sql_recorder_collected_in_another_thread(monkeypatch):
-    """A recorder freed by garbage collection in another thread closes cleanly."""
-    errors = []
-    monkeypatch.setattr(sys, "unraisablehook", errors.append)
-    gc.collect()
-    gc.disable()  # so the cycle below is only collected in the thread
-    try:
-        model = Model(rng=1)
-        model.value = 1
-        model.data_registry.track_model(model, "state", fields=["value"])
-        model.recorder = SQLDataRecorder(model, {"state": DatasetConfig()})
-        model.run_for(2)
-        del model
+def test_sql_recorder_closes_from_another_thread():
+    """__del__ closes the connection even when gc runs it in another thread."""
+    recorder = SQLDataRecorder(MockModel(n=5))
+    conn = recorder.conn
 
-        thread = threading.Thread(target=gc.collect)
-        thread.start()
-        thread.join()
-    finally:
-        gc.enable()
+    thread = threading.Thread(target=recorder.__del__)
+    thread.start()
+    thread.join()
 
-    assert [error.exc_value for error in errors] == []
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        conn.execute("SELECT 1")
 
 
 def test_sql_recorder_with_file_database():
