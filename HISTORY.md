@@ -149,20 +149,11 @@ A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `Run
 * docs: improve space drawer docstrings and comments by @sangitabera in #4225
 ### 🔧 Maintenance
 * Fix benchmark comments not posting on fork PRs by @codebreaker32 in #4033
-* [pre-commit.ci] pre-commit autoupdate by @pre-commit-ci[bot] in #3710
-* [pre-commit.ci] pre-commit autoupdate by @pre-commit-ci[bot] in #3783
 * cleaner format on label automation by @dietcoke-17 in #3862
 * Harden benchmark comment workflow against artifact tampering by @yassinekolsi in #3622
 * fix(ci): install pyarrow in the benchmarks workflow by @dietcoke-17 in #4006
 * Run docstring doctests in CI as their own job by @lahari936 in #4011
 * Remove unused DataCollector._collection_steps by @EwoutH in #4169
-* Bump codecov/codecov-action from 5 to 6 by @dependabot[bot] in #3666
-* [pre-commit.ci] pre-commit autoupdate by @pre-commit-ci[bot] in #3695
-* Bump actions/github-script from 8 to 9 by @dependabot[bot] in #3705
-* Bump errata-ai/vale-action from 2.1.1 to 2.1.2 by @dependabot[bot] in #3718
-* Bump actions/setup-python from 6 to 7 by @dependabot[bot] in #3777
-* Bump errata-ai/vale-action from 2.1.2 to 3.0.0 by @dependabot[bot] in #3795
-* [pre-commit.ci] pre-commit autoupdate by @pre-commit-ci[bot] in #4029
 
 ## New Contributors
 * @DemetersSon83 made their first contribution in #3476
