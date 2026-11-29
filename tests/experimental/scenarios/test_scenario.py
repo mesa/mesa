@@ -98,6 +98,52 @@ def test_scenario_serialization():
         restored.__setstate__(tuple(state))
 
 
+def test_scenario_deserialization_supports_legacy_state():
+    """Restore the previous 8-item state format using its saved seed data."""
+    scenario = Scenario(rng=42)
+    scenario.seed_sequence.spawn(2)
+    state = scenario.__getstate__()[:8]
+
+    restored = Scenario.__new__(Scenario)
+    restored.__setstate__(state)
+
+    expected_seed_sequence = np.random.SeedSequence(
+        state[3], spawn_key=state[4], n_children_spawned=state[7]
+    )
+    expected_rng = np.random.Generator(
+        getattr(np.random, state[5])(expected_seed_sequence)
+    )
+    assert restored.rng.random() == expected_rng.random()
+    assert restored.seed_sequence.n_children_spawned == state[7]
+
+
+def test_scenario_deserialization_rejects_non_generator_rng():
+    """Reject serialized RNG values that are not NumPy Generators."""
+    scenario = Scenario(rng=42)
+    state = list(scenario.__getstate__())
+    state[-1] = object()
+
+    restored = Scenario.__new__(Scenario)
+    with pytest.raises(
+        TypeError, match="serialized scenario rng must be a NumPy Generator"
+    ):
+        restored.__setstate__(tuple(state))
+
+
+def test_scenario_deserialization_rejects_mismatched_bit_generator():
+    """Reject a serialized Generator with a different bit-generator class."""
+    scenario = Scenario(rng=42)
+    state = list(scenario.__getstate__())
+    state[-1] = np.random.Generator(np.random.Philox(42))
+
+    restored = Scenario.__new__(Scenario)
+    with pytest.raises(
+        ValueError,
+        match="serialized scenario rng does not match its bit generator class",
+    ):
+        restored.__setstate__(tuple(state))
+
+
 def test_model_pickle_and_deepcopy_preserve_rng_state_and_aliases():
     """Round-tripped models retain their RNGs and generator relationships."""
     model = Model(rng=42)
