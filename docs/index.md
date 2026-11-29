@@ -12,8 +12,8 @@
 :target: https://codecov.io/gh/mesa/mesa
 ```
 
-```{image} https://img.shields.io/badge/code%20style-black-000000.svg
-:target: https://github.com/psf/black
+```{image} https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json
+:target: https://github.com/astral-sh/ruff
 ```
 
 ```{image} https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white
