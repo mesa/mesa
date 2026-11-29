@@ -576,7 +576,8 @@ class SQLDataRecorder(BaseDataRecorder):
     ):
         """Initialize SQL storage backend."""
         self.db_path = db_path
-        self.conn = sqlite3.connect(db_path)
+        # __del__ can run in any thread that triggers garbage collection
+        self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.metadata: dict[str, dict] = {}
         super().__init__(model, config)
 
