@@ -84,8 +84,9 @@ class CellCollection[T: Cell]:
     def __iter__(self):  # noqa
         return iter(self._cells)
 
-    def __getitem__(self, key: T) -> Iterable[CellAgent]:  # noqa
-        return self._cells[key]
+    def __getitem__(self, key: T) -> list[CellAgent]:
+        """Return a shallow copy of the agents associated with a cell."""
+        return self._cells[key].copy()
 
     # @cached_property
     def __len__(self) -> int:  # noqa
