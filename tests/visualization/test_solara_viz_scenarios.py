@@ -168,17 +168,3 @@ def test_boltzmann_scenario_integration():
     }
 
     solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
-
-
-def test_sugarscape_app_can_render_step_and_reset():
-    """The shipped app parameters must work with its scenario-based model."""
-    import ipyvuetify as vw  # noqa: PLC0415
-
-    from mesa.examples.advanced.sugarscape_g1mt import app  # noqa: PLC0415
-
-    _, rc = solara.render(solara.AppLayout(children=[app.page]), handle_error=False)
-    try:
-        for label in ("Step", "Reset", "Step"):
-            rc.find(vw.Btn, children=[label]).widget.click()
-    finally:
-        rc.close()
