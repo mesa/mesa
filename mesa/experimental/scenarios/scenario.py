@@ -203,11 +203,10 @@ class Scenario:
             entropy,
             spawn_key,
             gen_class,
-            *spawn_state,
+            replications_spawned,
+            n_children_spawned,
+            rng,
         ) = state
-        replications_spawned = spawn_state[0] if len(spawn_state) > 0 else 0
-        n_children_spawned = spawn_state[1] if len(spawn_state) > 1 else 0
-        rng = spawn_state[2] if len(spawn_state) > 2 else None
         self._frozen = False
         self._replications_spawned = replications_spawned
 
@@ -226,20 +225,15 @@ class Scenario:
                 "only default numpy generators are currently supported"
             ) from e
 
-        if rng is None:
-            # Older pickle states stored only the seed information.
-            self.rng = np.random.Generator(bg_class(self.seed_sequence))
-        else:
-            if not isinstance(rng, np.random.Generator):
-                raise TypeError("serialized scenario rng must be a NumPy Generator")
-            if not isinstance(rng.bit_generator, bg_class):
-                raise ValueError(
-                    "serialized scenario rng does not match its bit generator class"
-                )
-            self.rng = rng
-            # The SeedSequence is part of the Generator's bit generator state.
-            # Reuse that object so replication spawning shares the restored state.
-            self.seed_sequence = rng.bit_generator.seed_seq
+        if not isinstance(rng, np.random.Generator):
+            raise TypeError("serialized scenario rng must be a NumPy Generator")
+        if not isinstance(rng.bit_generator, bg_class):
+            raise ValueError(
+                "serialized scenario rng does not match its bit generator class"
+            )
+        self.rng = rng
+        # Keep replication spawning tied to the restored Generator's SeedSequence.
+        self.seed_sequence = rng.bit_generator.seed_seq
 
         self.__dict__.update(dict_state)
 

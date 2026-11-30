@@ -98,25 +98,6 @@ def test_scenario_serialization():
         restored.__setstate__(tuple(state))
 
 
-def test_scenario_deserialization_supports_legacy_state():
-    """Restore the previous 8-item state format using its saved seed data."""
-    scenario = Scenario(rng=42)
-    scenario.seed_sequence.spawn(2)
-    state = scenario.__getstate__()[:8]
-
-    restored = Scenario.__new__(Scenario)
-    restored.__setstate__(state)
-
-    expected_seed_sequence = np.random.SeedSequence(
-        state[3], spawn_key=state[4], n_children_spawned=state[7]
-    )
-    expected_rng = np.random.Generator(
-        getattr(np.random, state[5])(expected_seed_sequence)
-    )
-    assert restored.rng.random() == expected_rng.random()
-    assert restored.seed_sequence.n_children_spawned == state[7]
-
-
 def test_scenario_deserialization_rejects_non_generator_rng():
     """Reject serialized RNG values that are not NumPy Generators."""
     scenario = Scenario(rng=42)
@@ -545,13 +526,3 @@ def test_spawn_replications_after_pickle():
         assert child.seed_sequence.spawn_key == control.seed_sequence.spawn_key
         assert child.rng.random() == control.rng.random()
         assert dict(child) == {"density": 0.8}
-
-
-def test_spawn_replications_legacy_pickle_state():
-    """A state saved before counters were added still loads."""
-    parent = Scenario(rng=42, scenario_id=10)
-    restored = Scenario.__new__(Scenario)
-    restored.__setstate__(parent.__getstate__()[:6])
-    children = restored.spawn_replications(2)
-    assert [s.replication_id for s in children] == [0, 1]
-    assert [s.seed_sequence.spawn_key for s in children] == [(0,), (1,)]
