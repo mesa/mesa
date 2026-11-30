@@ -1027,7 +1027,8 @@ def test_cell_collection_accepts_non_dict_mapping():
 
     collection = CellCollection(cells, random=random.Random(1))
 
-    assert collection[cell] is supplied_agents
+    assert collection[cell] == supplied_agents
+    assert collection[cell] is not supplied_agents
     assert list(collection.agents) == [agent]
 
 
