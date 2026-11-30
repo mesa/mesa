@@ -8,6 +8,30 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
+### Agent tooltip columns and post-processing
+
+In the Altair backend, agent tooltip values are stored in columns named
+`tooltip_{key}`, using `str(key)` for the label. For example, `tooltip={"wealth": 5}`
+adds a `tooltip_wealth` column to the agent chart's dataframe. The displayed hover
+label is still `wealth`. Tooltip values do not overwrite rendering columns such
+as `x`, `y` or `size`.
+
+Post-processing code that previously used the original tooltip key as a column
+name must use the prefixed name instead. For example, on the agent chart:
+
+```python
+def post_process(agent_chart):
+    return agent_chart.transform_filter("datum.tooltip_wealth > 0")
+```
+
+If the renderer combines several charts into layers, apply the change to the
+agent layer. Dataframe column names preserve punctuation in keys. When using
+these names in an Altair encoding, escape dots, brackets and backslashes so
+Vega-Lite treats the name as a literal field rather than a nested path. Tooltip
+encodings created by Mesa already do this. Different tooltip keys must have
+distinct string labels: keys such as `1` and `"1"` in the same chart raise
+`ValueError` rather than silently replacing one another.
+
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
 Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
 
