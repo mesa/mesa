@@ -3,6 +3,9 @@ changelog:
   exclude:
     labels:
       - ignore-for-release
+    authors:
+      - dependabot[bot]
+      - pre-commit-ci[bot]
   categories:
     - title: ⚠️ Breaking changes
       labels:
@@ -36,6 +39,7 @@ changelog:
         - ci
         - testing
         - dependency
+        - dependencies
         - maintenance
         - packaging
     - title: Other changes
