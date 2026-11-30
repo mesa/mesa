@@ -6,6 +6,7 @@ from dataclasses import fields
 import altair as alt
 import numpy as np
 import pandas as pd
+from altair.utils.core import infer_vegalite_type_for_pandas
 from matplotlib.colors import to_rgb
 
 import mesa
@@ -141,10 +142,13 @@ class AltairBackend(AbstractRenderer):
                     )
             else:
                 aps = portray_input
-                if aps.x is None and aps.y is None:
-                    aps.x, aps.y = self._get_agent_pos(agent, space)
 
-            arguments["loc"].append((aps.x, aps.y))
+            if aps.x is None and aps.y is None:
+                agent_x, agent_y = self._get_agent_pos(agent, space)
+            else:
+                agent_x, agent_y = aps.x, aps.y
+
+            arguments["loc"].append((agent_x, agent_y))
 
             size_to_collect = aps.size if aps.size is not None else default_size
             if size_to_collect is None:
@@ -289,10 +293,31 @@ class AltairBackend(AbstractRenderer):
                 for key, value in tooltip.items():
                     column_data[key][i] = value
 
-        for key, values in column_data.items():
-            df[key] = values
-
-        tooltip_list.extend(sorted(all_tooltips_key))
+        # Prefix the original label so post-processing can find the column.
+        tooltip_fields = set()
+        for key in sorted(all_tooltips_key, key=str):
+            tooltip_title = str(key)
+            field = f"tooltip_{tooltip_title}"
+            if field in tooltip_fields:
+                raise ValueError(
+                    f"Tooltip keys must have distinct string labels: {tooltip_title!r}"
+                )
+            tooltip_fields.add(field)
+            df[field] = column_data[key]
+            inferred_type = infer_vegalite_type_for_pandas(df[field])
+            if isinstance(inferred_type, tuple):
+                inferred_type = inferred_type[0]
+            # Vega-Lite treats dots and brackets as paths unless escaped.
+            escaped_field = field.replace("\\", "\\\\")
+            for character in ".[]":
+                escaped_field = escaped_field.replace(character, f"\\{character}")
+            tooltip_list.append(
+                alt.Tooltip(
+                    field=escaped_field,
+                    title=tooltip_title,
+                    type=inferred_type,
+                )
+            )
 
         # Handle custom colormapping
         cmap = kwargs.pop("cmap", "viridis")
@@ -379,7 +404,8 @@ class AltairBackend(AbstractRenderer):
             chart_height: The height of the chart.
 
         Returns:
-            alt.Chart: A tuple containing the base chart and the color bar chart.
+            alt.LayerChart: All property layers combined into one chart. Each layer's
+                legend is part of this chart, there is no separate color bar chart.
         """
         main_charts = []
 
@@ -441,26 +467,118 @@ class AltairBackend(AbstractRenderer):
                     f"Property Layer {layer_name} portrayal must include 'color' or 'colormap'."
                 )
 
-            current_chart = (
-                alt.Chart(df)
-                .mark_rect(opacity=opacity)
-                .encode(
-                    x=alt.X("x:O", axis=None),
-                    y=alt.Y("y:O", axis=None),
-                    color=alt.Color(
-                        "value:Q",
-                        scale=color_scale,
-                        title=layer_name,
-                        legend=alt.Legend(title=layer_name, orient="bottom")
-                        if portrayal.colorbar
-                        else None,
-                    ),
-                )
-                .properties(width=chart_width, height=chart_height)
+            legend = (
+                alt.Legend(title=layer_name, orient="bottom")
+                if portrayal.colorbar
+                else None
             )
+
+            if isinstance(space, HexGrid):
+                current_chart = self._draw_hex_property_layer(
+                    data=data,
+                    color_scale=color_scale,
+                    opacity=opacity,
+                    layer_name=layer_name,
+                    legend=legend,
+                    chart_width=chart_width,
+                    chart_height=chart_height,
+                )
+            else:
+                current_chart = (
+                    alt.Chart(df)
+                    .mark_rect(opacity=opacity)
+                    .encode(
+                        x=alt.X("x:O", axis=None),
+                        y=alt.Y("y:O", axis=None),
+                        color=alt.Color(
+                            "value:Q",
+                            scale=color_scale,
+                            title=layer_name,
+                            legend=legend,
+                        ),
+                    )
+                    .properties(width=chart_width, height=chart_height)
+                )
 
             if current_chart is not None:
                 main_charts.append(current_chart)
 
         base = alt.layer(*main_charts).resolve_scale(color="independent")
         return base
+
+    def _draw_hex_property_layer(
+        self,
+        *,
+        data: np.ndarray,
+        color_scale: alt.Scale,
+        opacity: float,
+        layer_name: str,
+        legend,
+        chart_width: int,
+        chart_height: int,
+    ) -> alt.Chart:
+        """Render a hex grid property layer as filled hexagons.
+
+        The default ``mark_rect`` path draws a square grid, which does not match a
+        hexagonal space. This reuses the hexagon geometry already computed by the
+        space drawer for the grid structure and fills each cell polygon with its
+        property value, so the layer aligns with the hex structure and agents.
+
+        Cell values are ordered to match ``HexSpaceDrawer.hexagons``, which iterates
+        ``space.all_cells``. This is the same ordering the Matplotlib backend uses
+        (``data.ravel()``).
+
+        Args:
+            data: The property layer values with shape ``(space.width, space.height)``.
+            color_scale: The Altair color scale for the fill.
+            opacity: The fill opacity.
+            layer_name: The property layer name, used as the legend title.
+            legend: The Altair legend definition, or None to hide it.
+            chart_width: The width of the chart.
+            chart_height: The height of the chart.
+
+        Returns:
+            An Altair chart of the filled hexagons for the property layer.
+        """
+        hexagons = self.space_drawer.hexagons
+        xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
+        values = data.ravel()
+
+        rows = []
+        for cell_id, (vertices, value) in enumerate(zip(hexagons, values)):
+            # Repeat the first vertex so the polygon is closed for filling.
+            for order, (vertex_x, vertex_y) in enumerate([*vertices, vertices[0]]):
+                rows.append(
+                    {
+                        "cell": cell_id,
+                        "order": order,
+                        "x": float(vertex_x),
+                        "y": float(vertex_y),
+                        "value": float(value),
+                    }
+                )
+
+        df = pd.DataFrame(rows)
+
+        return (
+            alt.Chart(df)
+            .mark_line(stroke=None, fillOpacity=opacity)
+            .encode(
+                x=alt.X(
+                    "x:Q",
+                    scale=alt.Scale(domain=[xmin, xmax], zero=False),
+                    axis=None,
+                ),
+                y=alt.Y(
+                    "y:Q",
+                    scale=alt.Scale(domain=[ymin, ymax], zero=False),
+                    axis=None,
+                ),
+                fill=alt.Fill(
+                    "value:Q", scale=color_scale, title=layer_name, legend=legend
+                ),
+                detail="cell:N",
+                order="order:Q",
+            )
+            .properties(width=chart_width, height=chart_height)
+        )
