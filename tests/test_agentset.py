@@ -1438,9 +1438,7 @@ def test_select_random_weighted_without_replacement_orders_extreme_weights(
     monkeypatch.setattr(agentset.random, "random", lambda: 1.0 - 2**-53)
     max_float = float.fromhex("0x1.fffffffffffffp+1023")
 
-    sampled = agentset.select_random(
-        1, weights=[5e-324, max_float / 2, max_float]
-    )
+    sampled = agentset.select_random(1, weights=[5e-324, max_float / 2, max_float])
 
     assert sampled.to_list() == [agents[2]]
 
