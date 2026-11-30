@@ -12,6 +12,14 @@ Decisions that aren't obvious from the code or the other pages, and why we made 
 | 2025-01 | SolaraViz stays experimental throughout Mesa 3.x: it is still evolving, and time alone doesn't make an API stable. | [#2636](https://github.com/mesa/mesa/issues/2636) | current |
 | 2025-12 | Mesa-Geo gets a visualization design suited to geospatial data instead of copying Mesa's. | [#2927](https://github.com/mesa/mesa/discussions/2927) | current |
 
+## API design
+
+| Date | Decision | Refs | Status |
+|---|---|---|---|
+| 2026-11 | `Event`, `EventGenerator` and `Action` share one lifecycle vocabulary. `cancel` ends something for good, `interrupt` (actions) and `pause` (generators) stop it temporarily, and `resume` continues it. The owner starts things (`agent.start_action()`, `model.schedule_recurring()`); there is no public `start()`. Nothing leaves a final state. Lifecycle methods return `bool` for whether the transition happened, and raise `ValueError` for calls that can't mean anything. | [#4120](https://github.com/mesa/mesa/discussions/4120) | current |
+| 2026-11 | Completion wins: an action that is due when it is interrupted, canceled or preempted completes there and then, and may still fail its completion requirements. "Due" compares the model time with the action's deadline rather than its accumulated progress, so floating-point noise can't decide the outcome. Removing the agent is the one exception: it cancels, never completes. | [#4120](https://github.com/mesa/mesa/discussions/4120) | current |
+| 2026-11 | An agent's `on_idle` wake runs at most once per agent per model time, so a chain of instant actions can't loop forever. If the guard leaves an agent idle, it warns. Allowing several wakes per time would be a different scheduling policy, and needs its own proposal. | [#3833](https://github.com/mesa/mesa/pull/3833), [#4120](https://github.com/mesa/mesa/discussions/4120) | current |
+
 ## Releases and documentation
 
 | Date | Decision | Refs | Status |
@@ -19,6 +27,7 @@ Decisions that aren't obvious from the code or the other pages, and why we made 
 | 2026-01 | Only deprecate something once a stable replacement exists; users need a path forward first. | [#3136](https://github.com/mesa/mesa/issues/3136) | current |
 | 2026-02 | No deprecation warnings on the Mesa 4.0 development branch. Settle the scope of 4.0 first, then add warnings on the 3.x branch. | [#3330](https://github.com/mesa/mesa/issues/3330) | current |
 | 2026-02 | Rewrite the migration guide and tutorials together for the Mesa 4 beta, once the accumulated changes are clear. | [#3337](https://github.com/mesa/mesa/issues/3337) | current |
+| 2026-10 | Patch releases are tagged from `main` while it has no breaking or major changes since the last release, and from the maintenance branch after that. From a maintenance branch, patch releases backport bug fixes, performance improvements, documentation fixes, and small additive enhancements from `main` to the stable series; nothing breaking and nothing that depends on next-major work. A fix that changes results is backported if the old behaviour was wrong or unintended, and skipped if it was a deliberate choice or unclear. Backport PRs are fast-forwarded into the maintenance branch, not squash-merged. See [Patch releases](maintainers.md#patch-releases). | [#4016](https://github.com/mesa/mesa/pull/4016), [#1963](https://github.com/mesa/mesa/discussions/1963) | current |
 | 2022-06 | Tutorials are Jupyter notebooks rendered into the docs, not maintained as a separate copy. | [#1363](https://github.com/mesa/mesa/issues/1363) | current |
 | 2024-09 | Notebook execution errors fail the Read the Docs build, so broken tutorials don't go unnoticed. | [#2276](https://github.com/mesa/mesa/issues/2276) | current |
 

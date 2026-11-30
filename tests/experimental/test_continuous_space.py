@@ -233,6 +233,36 @@ def test_continous_space_calculate_distances():
     )
 
 
+def test_agent_position_invalid_dimensions():
+    """Verify that setting an agent's position with mismatched dimensions raises a ValueError.
+
+    Initializes a 2D ContinuousSpace and assigns a 1D NumPy array to the
+    ContinuousSpaceAgent's position attribute. Confirms that the dimension
+    mismatch triggers a ValueError.
+    """
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model)
+
+    with pytest.raises(ValueError):
+        agent.position = np.array([5.0])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("point", [[np.nan, 5.0], [5.0, np.inf], [-np.inf, 5.0]])
+def test_agent_position_rejects_nan_and_inf(torus, point):
+    """NaN or infinite coordinates raise in bounded and torus spaces; nothing moves."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    agent = ContinuousSpaceAgent(space, model)
+    agent.position = [3.0, 3.0]
+
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        agent.position = point
+    np.testing.assert_array_equal(agent.position, [3.0, 3.0])
+
+
 def test_continuous_space_torus_out_of_bounds_query():
     """Test torus distances and difference vectors for out-of-bounds query points.
 
