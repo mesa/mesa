@@ -626,6 +626,11 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             There might be performance benefits to using `result_type='list'` if you don't need the advanced functionality
             of an AbstractAgentSet.
         """
+        if result_type not in ("agentset", "list"):
+            raise ValueError(
+                f"result_type must be 'agentset' or 'list', got {result_type!r}"
+            )
+
         groups = defaultdict(list)
 
         if isinstance(by, Callable):
