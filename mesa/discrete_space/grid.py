@@ -33,17 +33,23 @@ T = TypeVar("T", bound=Cell)
 
 def pickle_gridcell(obj):
     """Helper function for pickling GridCell instances."""
-    # we have the base class and the state via __getstate__
-    args = obj.__class__.__bases__[0], obj.__getstate__()
-    return unpickle_gridcell, args
+    # The state goes in the reduce tuple's state slot, not in the arguments.
+    # copy.deepcopy copies the arguments before it records the new cell, so a
+    # cell holding several agents would be reached again through
+    # agent.cell and copied a second time. With the state slot the cell is
+    # recorded first. Both copy and pickle apply a (dict, slots) state.
+    return unpickle_gridcell, (obj.__class__.__bases__[0],), obj.__getstate__()
 
 
-def unpickle_gridcell(parent, fields):
+def unpickle_gridcell(parent, fields=None):
     """Helper function for unpickling GridCell instances.
 
     The cell is restored as an instance of ``parent``, the base cell class of the
     grid. ``Grid.__setstate__`` then moves all restored cells to a single, freshly
     created GridCell class and re-attaches the property_layer accessors to it.
+
+    ``fields`` is only given by pickles written before the state moved to the
+    reduce tuple's state slot.
     """
     instance = parent(
         (0, 0)
@@ -52,10 +58,11 @@ def unpickle_gridcell(parent, fields):
     # __getstate__ returns a (dict, slots) tuple. The slots part holds Cell's own
     # attributes; the dict part is only non-empty for a user-supplied cell class
     # without __slots__, whose instance attributes would otherwise be lost.
-    if fields[0]:
-        instance.__dict__.update(fields[0])
-    for k, v in fields[1].items():
-        setattr(instance, k, v)
+    if fields is not None:
+        if fields[0]:
+            instance.__dict__.update(fields[0])
+        for k, v in fields[1].items():
+            setattr(instance, k, v)
 
     return instance
 
