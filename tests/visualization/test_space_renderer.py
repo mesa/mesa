@@ -307,3 +307,13 @@ def test_hexgrid_property_layer_alignment(backend):
         data = next(iter(chart.to_dict()["datasets"].values()))
         max_idx = max(data, key=lambda row: row["value"])["cell"]
         assert cells[max_idx].coordinate == (3, 0)
+
+
+@pytest.mark.parametrize("size", [80])  # 80x80 = 6400 cells, above the 5000 default
+def test_altair_structure_serializes_above_default_max_rows(size):
+    """Large grid structures must serialize despite Altair's max_rows default."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid([size, size], random=model.random)
+    sr = SpaceRenderer(model, backend="altair")
+    sr.draw_structure()
+    sr.canvas.to_dict()  # must not raise altair.utils.data.MaxRowsError

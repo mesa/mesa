@@ -805,3 +805,31 @@ def test_altair_tooltip_preserves_chart_title(title):
     """Tooltip labels must not replace the chart title."""
     chart = _tooltip_chart([{"wealth": 3}], title=title)
     assert chart.to_dict()["title"] == title
+
+
+def test_altair_backend_serializes_more_than_default_max_rows():
+    """Charts with more than Altair's default max_rows (5000) must serialize.
+
+    Mesa spaces routinely exceed that limit (e.g. 5001 agents), and charts are
+    serialized outside Mesa's control, so the backend lifts the limit when the
+    canvas is initialized.
+    """
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits = MagicMock(return_value=(0, 10, 0, 10))
+    ab.initialize_canvas()
+
+    n = 5001
+    arguments = {
+        "loc": np.column_stack((np.arange(n, dtype=float), np.arange(n, dtype=float))),
+        "size": np.full(n, 5),
+        "shape": np.full(n, "circle"),
+        "opacity": np.full(n, 1.0),
+        "strokeWidth": np.ones(n),
+        "color": np.full(n, "red"),
+        "filled": np.full(n, True),
+        "stroke": np.full(n, "black"),
+        "tooltip": np.full(n, None),
+    }
+    chart = ab.draw_agents(arguments)
+    assert chart is not None
+    chart.to_dict()  # must not raise altair.utils.data.MaxRowsError

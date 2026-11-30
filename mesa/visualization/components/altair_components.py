@@ -67,6 +67,9 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         value_name="Value",
     )
 
+    # Long runs can exceed Altair's default max_rows limit (5000); see
+    # AltairBackend.initialize_canvas for why it is lifted globally.
+    alt.data_transformers.disable_max_rows()
     chart = (
         alt.Chart(df_long)
         .mark_line()

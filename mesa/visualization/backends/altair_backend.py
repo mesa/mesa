@@ -30,6 +30,12 @@ class AltairBackend(AbstractRenderer):
 
     def initialize_canvas(self) -> None:
         """Initialize the Altair canvas."""
+        # Mesa spaces routinely produce more rows than Altair's default
+        # max_rows limit (5000), e.g. 5001 agents or a 71x71 grid structure.
+        # Charts are serialized outside Mesa's control (Solara render), so the
+        # limit cannot be bypassed per chart; lift it for the active
+        # transformer as Altair's large-dataset guide recommends.
+        alt.data_transformers.disable_max_rows()
         self._canvas = None
 
     def draw_structure(self, **kwargs) -> alt.Chart:
