@@ -1721,3 +1721,51 @@ def test_weighted_overflow_preserves_selection():
     ]
 
     assert large_draws == normalized_draws
+
+
+def test_select_random_weighted_without_replacement_handles_tiny_weights():
+    """Extremely small positive weights must not overflow keys to -inf."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=Random(0))
+
+    sampled = agentset.select_random(1, weights=[5e-324, 1e-320], replace=False)
+
+    assert sampled.to_list() == [agents[1]]
+
+
+def test_select_random_weighted_without_replacement_extreme_scale_invariance():
+    """Sampling without replacement preserves relative probabilities across extreme scales."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+
+    tiny_weights = [5e-324, 5e-322, 1e-320]
+    unit_weights = [w / 1e-320 for w in tiny_weights]
+    huge_weights = [5e304, 5e306, 1e308]
+
+    tiny_draws = [
+        AgentSet(agents, random=Random(seed))
+        .select_random(2, weights=tiny_weights)
+        .to_list()
+        for seed in range(50)
+    ]
+    unit_draws = [
+        AgentSet(agents, random=Random(seed))
+        .select_random(2, weights=unit_weights)
+        .to_list()
+        for seed in range(50)
+    ]
+    huge_draws = [
+        AgentSet(agents, random=Random(seed))
+        .select_random(2, weights=huge_weights)
+        .to_list()
+        for seed in range(50)
+    ]
+
+    assert tiny_draws == unit_draws
+    assert huge_draws == unit_draws
+
+    extreme_span = AgentSet(agents[:2], random=Random(0)).select_random(
+        1, weights=[5e-324, 1e308], replace=False
+    )
+    assert extreme_span.to_list() == [agents[1]]
