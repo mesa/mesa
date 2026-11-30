@@ -1769,3 +1769,23 @@ def test_select_random_weighted_without_replacement_extreme_scale_invariance():
         1, weights=[5e-324, 1e308], replace=False
     )
     assert extreme_span.to_list() == [agents[1]]
+
+
+def test_select_random_weighted_without_replacement_extreme_u_bounds():
+    """Boundary draws u=0.0 and u=1.0 map cleanly to -inf and +inf keys."""
+
+    class _SeqRandom(Random):
+        def __init__(self, values: list[float]) -> None:
+            super().__init__(0)
+            self._iter = iter(values)
+
+        def random(self) -> float:
+            return next(self._iter)
+
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=_SeqRandom([0.0, 0.5, 1.0]))
+
+    sampled = agentset.select_random(3, weights=[10.0, 1.0, 0.1], replace=False)
+
+    assert sampled.to_list() == [agents[2], agents[1], agents[0]]
