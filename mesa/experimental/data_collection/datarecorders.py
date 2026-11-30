@@ -76,7 +76,9 @@ class DataRecorder(BaseDataRecorder):
         config = self.configs[dataset_name]
 
         old_data = None
-        if is_overwrite and storage.blocks:
+        # An empty snapshot stores no block, so the last block may belong to an
+        # earlier time.
+        if is_overwrite and storage.blocks and storage.blocks[-1][0] == time:
             _, old_data = storage.blocks.pop()
         elif config.window_size and len(storage.blocks) >= config.window_size:
             _, old_data = storage.blocks.popleft()
@@ -347,7 +349,9 @@ class JSONDataRecorder(BaseDataRecorder):
         for snapshot in self.data[name]:
             time = snapshot["time"]
             data = snapshot["data"]
-            if isinstance(data, list) and data and isinstance(data[0], dict):
+            if isinstance(data, list) and not data:
+                continue  # a snapshot taken without agents has no rows
+            if isinstance(data, list) and isinstance(data[0], dict):
                 for row in data:
                     records.append({**row, "time": time})
             elif isinstance(data, dict):
@@ -356,7 +360,7 @@ class JSONDataRecorder(BaseDataRecorder):
                 # Handle scalar or simple list
                 records.append({"time": time, "value": data})
 
-        return pd.DataFrame(records) if records else pd.DataFrame()
+        return pd.DataFrame(records) if records else pd.DataFrame(columns=["time"])
 
     def clear(self, dataset_name: str | None = None) -> None:
         """Clear recorded data, keeping the datasets so recording can continue.
@@ -494,7 +498,7 @@ class ParquetDataRecorder(BaseDataRecorder):
 
         filepath = self.output_dir / f"{name}.parquet"
         if not filepath.exists():
-            return pd.DataFrame()
+            return pd.DataFrame(columns=["time"])
 
         return pd.read_parquet(filepath)
 
@@ -572,7 +576,8 @@ class SQLDataRecorder(BaseDataRecorder):
     ):
         """Initialize SQL storage backend."""
         self.db_path = db_path
-        self.conn = sqlite3.connect(db_path)
+        # __del__ can run in any thread that triggers garbage collection
+        self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.metadata: dict[str, dict] = {}
         super().__init__(model, config)
 
@@ -588,19 +593,20 @@ class SQLDataRecorder(BaseDataRecorder):
         is_overwrite: bool = False,
     ) -> None:
         """Store data snapshot in SQL."""
-        # handle overwrite
-        if is_overwrite and self.metadata[dataset_name]["table_created"]:
-            self.conn.execute(f'DELETE FROM "{dataset_name}" WHERE time = ?', (time,))  # noqa: S608
+        with self.conn:
+            if is_overwrite and self.metadata[dataset_name]["table_created"]:
+                self.conn.execute(
+                    f'DELETE FROM "{dataset_name}" WHERE time = ?',  # noqa: S608
+                    (time,),
+                )
 
-        match data:
-            case np.ndarray() if data.size > 0:
-                self._store_numpy_data(dataset_name, time, data)
-            case list() if data:
-                self._store_list_data(dataset_name, time, data)
-            case dict():
-                self._store_dict_data(dataset_name, time, data)
-            case _:
-                pass
+            match data:
+                case np.ndarray() if data.size > 0:
+                    self._store_numpy_data(dataset_name, time, data)
+                case list() if data:
+                    self._store_list_data(dataset_name, time, data)
+                case dict():
+                    self._store_dict_data(dataset_name, time, data)
 
     def _store_numpy_data(self, dataset_name: str, time: int | float, data: np.ndarray):
         """Store numpy array as SQL records."""
@@ -662,7 +668,7 @@ class SQLDataRecorder(BaseDataRecorder):
             raise KeyError(f"Dataset '{name}' not found")
 
         if not self.metadata[name]["table_created"]:
-            return pd.DataFrame()
+            return pd.DataFrame(columns=["time"])
 
         return pd.read_sql(f'SELECT * FROM "{name}"', self.conn)  # noqa: S608
 
