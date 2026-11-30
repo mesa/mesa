@@ -3,7 +3,7 @@
 ---
 title: Release History
 ---
-# 4.0.0a1 (2026-11-29)
+# 4.0.0a1 (2026-11-30)
 ## Highlights
 Mesa 4.0 alpha 1 is the second pre-release of Mesa 4.0. It adds further breaking cleanups, gives events and actions one shared lifecycle, and brings several new experimental features, including a replacement for `batch_run`. Many fixes from this branch were already released in Mesa 3.5.1 to 3.5.4; those are not repeated here, so see their release notes as well. This is an alpha release for early testing: expect rough edges and further breaking changes before 4.0.0. Install it with `pip install -U --pre mesa`.
 
@@ -20,10 +20,10 @@ Each of these has an entry with before-and-after code in the [migration guide](h
 - **Altair tooltip columns** (#4250) are named `tooltip_{key}`, so they no longer overwrite rendering columns such as `x`, `y` or `size`.
 
 ### Experimental: actions
-The timed actions introduced in 4.0.0a0 are reworked. Actions move off the core `Agent` into a `HasActions` mixin, so models opt in with `class Sheep(HasActions, CellAgent)` (#3851). Actions can declare `requirements` and `completion_requirements`, and fail with a `FAILED` state and an `on_fail()` hook (#3801). `Action.priority` now decides preemption through `Agent.should_interrupt()` (#3805), and `on_idle()` tells an agent when its action ended and nothing replaced it (#3833, #4171). The lifecycle follows the same words as events (#4172): `cancel()` is final, `interrupt()` and `resume()` are separate, completion wins when an interrupt falls on the completion time, `on_progress(delta)` and `on_stop()` hooks are added, and removing an agent cancels its actions.
+The timed actions introduced in 4.0.0a0 are reworked. Actions move off the core `Agent` into a `HasActions` mixin, so models opt in with `class Sheep(HasActions, CellAgent)` (#3851). Actions can declare `requirements` and `completion_requirements`, and fail with a `FAILED` state and an `on_fail()` hook (#3801). `Action.priority` now decides preemption through `Agent.should_interrupt()` (#3805), and `on_idle()` tells an agent when its action ended and nothing replaced it (#3833, #4171). The lifecycle follows the same words as events (#4172): `cancel()` is final, `interrupt()` and `resume()` are separate, completion wins when an interrupt falls on the completion time, `on_progress(delta)` and `on_stop()` hooks are added, and removing an agent cancels its actions. A new tutorial and API reference document actions (#3960).
 
 ### Experimental: running experiments
-A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `RunConfiguration` describes how to build, run and read out one model run (#3753), `run_scenarios` runs a set of scenarios into a store (#3756), optionally in parallel with a `ProcessPoolExecutor` or `MPIPoolExecutor` (#3767), and `DiskStore` keeps the results on disk so an interrupted sweep can resume (#3771, #4067). Scenarios can be stored and reloaded with their random state intact (#3769), and `rescale_samples` maps samples from `[0, 1]` to parameter ranges (#3545).
+A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `RunConfiguration` describes how to build, run and read out one model run (#3753), `run_scenarios` runs a set of scenarios into a store (#3756), optionally in parallel with a `ProcessPoolExecutor` or `MPIPoolExecutor` (#3767), and `DiskStore` keeps the results on disk so an interrupted sweep can resume (#3771, #4067). Scenarios can be stored and reloaded with their random state intact (#3769, #4284), and `rescale_samples` maps samples from `[0, 1]` to parameter ranges (#3545).
 
 ### Other experimental features
 - **Continuous-time state** (#3766): `ContinuousState` and `Threshold` in `mesa.experimental.states` track quantities that change at a rate and fire a callback exactly when they cross a threshold, without stepping. A tram route example shows them in use (#3796).
@@ -85,6 +85,8 @@ A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `Run
 * fix: commit empty SQL snapshot overwrites by @atul-upadhyay-7 in #4256
 * Refactor: extract dependency-tracked evaluation from `computed_property` into `ComputedState.evaluate()` by @codebreaker32 in #3764
 * Scenario persistence by @quaquel in #3769
+* BUG Preserve Scenario RNG state during serialization by @Anjikya08 in #4284
+* docs: add agent actions tutorial and API reference by @codebreaker32 in #3960
 ### 🎉 New features added
 * Add HexGridMovingAgent to cell_agent by @codebreaker32 in #3096
 ### 🛠 Enhancements made
@@ -120,6 +122,8 @@ A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `Run
 * fix: prevent backends from mutating shared AgentPortrayalStyle instances by @priyanshux-dev in #4208
 * BUG: preserve NOTSET level in log_to_stderr by @Anjikya08 in #4267
 * BUG: Validate result_type in AgentSet.groupby() by @Anjikya08 in #4275
+* fix(discrete_space): prevent CellCollection lookups from mutating cell occupancy by @arzaanxeng in #4261
+* Fix find_nearest_cell on a toroidal HexGrid near the edges by @ARYAMANN7279 in #3979
 ### 🔍 Examples updated
 * Fix mirrored boid markers in the boid flockers example by @EwoutH in #4246
 * refactor(examples): migrate visualization apps to SpaceRenderer.render() (#3282) by @Dilraj07 in #3821
@@ -128,6 +132,7 @@ A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `Run
 * fixing the files section as other examples by @dietcoke-17 in #3750
 * Add examples/experimental group and move alliance_formation into it by @codebreaker32 in #3785
 * Generate readthedocs pages for the experimental examples group by @codebreaker32 in #3788
+* Keep unhappy Schelling agents in place when the grid is full by @prathameshfuke in #4286
 ### 📜 Documentation improvements
 * Version docs by @quaquel in #3565
 * Fix stale time-tracking guidance in event scheduling tutorial by @falloficaruss in #3681
@@ -147,6 +152,8 @@ A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `Run
 * Added Mesa 4.0.0 migration guide section, pin Simulator removal with a regression test by @dietcoke-17 in #3782
 * docs: use cell coordinates in portrayal update example by @atul-upadhyay-7 in #4224
 * docs: improve space drawer docstrings and comments by @sangitabera in #4225
+* Fix outdated APIs, errors and typos in the tutorials by @quaquel in #4216
+* docs: remove the stale GSoC 2026 line from the README banner by @codebreaker32 in #4301
 ### 🔧 Maintenance
 * Fix benchmark comments not posting on fork PRs by @codebreaker32 in #4033
 * cleaner format on label automation by @dietcoke-17 in #3862
@@ -171,6 +178,7 @@ A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `Run
 * @HarsH-1877 made their first contribution in #4116
 * @savinduhasintha2005 made their first contribution in #4237
 * @Anjikya08 made their first contribution in #4267
+* @prathameshfuke made their first contribution in #4286
 
 **Full Changelog**: https://github.com/mesa/mesa/compare/v4.0.0a0...v4.0.0a1
 
