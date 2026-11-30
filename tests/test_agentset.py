@@ -1417,6 +1417,30 @@ def test_select_random_weighted_without_replacement_excludes_zero_weights():
     assert agents[3] not in sampled
 
 
+def test_select_random_weighted_without_replacement_handles_tiny_weights():
+    """Tiny positive weights retain their relative ordering."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=Random(0))
+
+    sampled = agentset.select_random(1, weights=[5e-324, 1e-320])
+
+    assert sampled.to_list() == [agents[1]]
+
+
+def test_select_random_weighted_without_replacement_accepts_full_float_range():
+    """Finite positive weights across the float range remain sampleable."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=Random(0))
+
+    sampled = agentset.select_random(
+        2, weights=[5e-324, float.fromhex("0x1.fffffffffffffp+1023")]
+    )
+
+    assert set(sampled) == set(agents)
+
+
 def test_select_random_weighted_without_replacement_with_probabilities():
     """Weights normalized to probabilities select the same agents as the raw weights."""
     model = Model()
