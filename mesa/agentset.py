@@ -392,14 +392,6 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             else:
                 # Efraimidis & Spirakis (A-Res) algorithm for weighted sampling without replacement.
                 # Minimize log arrival times for the exponential race.
-                positive_weight_count = sum(wi > 0 for wi in w)
-                if sample_size > positive_weight_count:
-                    raise ValueError(
-                        f"Sample size ({sample_size}) cannot exceed the number of "
-                        f"agents with positive weights ({positive_weight_count}) when "
-                        "replace=False."
-                    )
-
                 keys = []
                 for agent, wi in zip(items, w):
                     if wi > 0:
@@ -410,6 +402,14 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                             else math.inf
                         )
                         keys.append((key, agent))
+
+                positive_weight_count = len(keys)
+                if sample_size > positive_weight_count:
+                    raise ValueError(
+                        f"Sample size ({sample_size}) cannot exceed the number of "
+                        f"agents with positive weights ({positive_weight_count}) when "
+                        "replace=False."
+                    )
 
                 keys.sort(key=lambda x: x[0])
                 chosen = [agent for _, agent in keys[:sample_size]]

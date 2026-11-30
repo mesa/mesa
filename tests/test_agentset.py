@@ -1428,17 +1428,21 @@ def test_select_random_weighted_without_replacement_handles_tiny_weights():
     assert sampled.to_list() == [agents[1]]
 
 
-def test_select_random_weighted_without_replacement_accepts_full_float_range():
-    """Finite positive weights across the float range remain sampleable."""
+def test_select_random_weighted_without_replacement_orders_extreme_weights(
+    monkeypatch,
+):
+    """The largest finite weight wins for a draw just below one."""
     model = Model()
-    agents = [AgentTest(model) for _ in range(2)]
+    agents = [AgentTest(model) for _ in range(3)]
     agentset = AgentSet(agents, random=Random(0))
+    monkeypatch.setattr(agentset.random, "random", lambda: 1.0 - 2**-53)
+    max_float = float.fromhex("0x1.fffffffffffffp+1023")
 
     sampled = agentset.select_random(
-        2, weights=[5e-324, float.fromhex("0x1.fffffffffffffp+1023")]
+        1, weights=[5e-324, max_float / 2, max_float]
     )
 
-    assert set(sampled) == set(agents)
+    assert sampled.to_list() == [agents[2]]
 
 
 def test_select_random_weighted_without_replacement_with_probabilities():
