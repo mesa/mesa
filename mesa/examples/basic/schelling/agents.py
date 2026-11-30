@@ -44,4 +44,7 @@ class SchellingAgent(CellAgent):
     def step(self) -> None:
         # Move if unhappy
         if not self.happy:
-            self.cell = self.model.grid.select_random_empty_cell()
+            try:
+                self.cell = self.model.grid.select_random_empty_cell()
+            except ValueError:
+                return  # the grid is full, so there is nowhere to move
