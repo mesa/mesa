@@ -27,8 +27,8 @@ from mesa.discrete_space import (
     OrthogonalVonNeumannGrid,
     VoronoiGrid,
 )
-from mesa.discrete_space.grid import unpickle_gridcell
 from mesa.discrete_space.cell_agent import BasicMovement, HasCell
+from mesa.discrete_space.grid import unpickle_gridcell
 from mesa.discrete_space.voronoi import round_float
 from mesa.exceptions import (
     AgentMissingException,
