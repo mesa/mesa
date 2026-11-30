@@ -189,6 +189,9 @@ class Scenario:
             self._generator_class,
             self._replications_spawned,
             self.seed_sequence.n_children_spawned,
+            # Preserve the Generator object itself. Pickle memoization keeps it
+            # shared with Model.rng when both attributes refer to the same object.
+            self.rng,
         )
 
     def __setstate__(self, state):
@@ -200,9 +203,10 @@ class Scenario:
             entropy,
             spawn_key,
             gen_class,
-            *spawn_state,
+            replications_spawned,
+            n_children_spawned,
+            rng,
         ) = state
-        replications_spawned, n_children_spawned = spawn_state or (0, 0)
         self._frozen = False
         self._replications_spawned = replications_spawned
 
@@ -221,7 +225,15 @@ class Scenario:
                 "only default numpy generators are currently supported"
             ) from e
 
-        self.rng = np.random.Generator(bg_class(self.seed_sequence))
+        if not isinstance(rng, np.random.Generator):
+            raise TypeError("serialized scenario rng must be a NumPy Generator")
+        if not isinstance(rng.bit_generator, bg_class):
+            raise ValueError(
+                "serialized scenario rng does not match its bit generator class"
+            )
+        self.rng = rng
+        # Keep replication spawning tied to the restored Generator's SeedSequence.
+        self.seed_sequence = rng.bit_generator.seed_seq
 
         self.__dict__.update(dict_state)
 
