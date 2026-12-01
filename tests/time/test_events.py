@@ -175,13 +175,12 @@ class TestEventExecution:
 
     def test_dead_callback_after_pickle_roundtrip(self):
         """Restored events with dead callbacks should safely do nothing."""
-
-        def callback():
-            pass
+        callback = MagicMock()
 
         event = Event(10, callback)
 
         del callback
+        gc.collect()
 
         assert event.fn() is None
 
@@ -1501,8 +1500,7 @@ class TestEventGeneratorWeakref:
         """Restored generators with dead callbacks should cancel safely."""
         model = Model(rng=42)
 
-        def callback():
-            pass
+        callback = MagicMock()
 
         generator = model.schedule_recurring(
             callback,
