@@ -173,6 +173,26 @@ class TestEventExecution:
         Event(10, callback, priority=Priority.DEFAULT).execute()
         assert called == ["fired"]
 
+    def test_dead_callback_after_pickle_roundtrip(self):
+        """Restored events with dead callbacks should safely do nothing."""
+
+        def callback():
+            pass
+
+        event = Event(10, callback)
+
+        del callback
+
+        assert event.fn() is None
+
+        # Dead callbacks should be safely ignored.
+        event.execute()
+
+        restored = pickle.loads(pickle.dumps(event))  # noqa: S301
+
+        # The restored event should behave identically.
+        restored.execute()
+
 
 # ---------------------------------------------------------------------------
 # Event — cancellation
@@ -1476,3 +1496,41 @@ class TestEventGeneratorWeakref:
         model.run_for(1.0)
         assert gen.state is EventGeneratorState.CANCELED
         assert call_count[0] == 1
+
+    def test_dead_callback_after_pickle_roundtrip(self):
+        """Restored generators with dead callbacks should cancel safely."""
+        model = Model(rng=42)
+
+        def callback():
+            pass
+
+        generator = model.schedule_recurring(
+            callback,
+            Schedule(interval=1.0),
+        )
+
+        del callback
+        gc.collect()
+
+        assert generator.function() is None
+
+        restored = pickle.loads(pickle.dumps(model))  # noqa: S301
+
+        restored_generator = next(
+            gen
+            for gen in restored._event_generators
+            if gen is not restored._default_schedule
+        )
+
+        model.run_until(2)
+        restored.run_until(2)
+
+        assert model.time == restored.time == 2
+
+        assert generator.state is EventGeneratorState.CANCELED
+
+        assert restored_generator.state is EventGeneratorState.CANCELED
+
+        assert restored_generator.execution_count == 0
+        assert restored_generator.next_scheduled_time is None
+        assert restored_generator not in restored._event_generators
