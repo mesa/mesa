@@ -398,7 +398,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 for agent, wi in zip(items, w):
                     if wi > 0:
                         u = self.random.random()
-                        if u <= 0.0:
+                        if u == 0.0:
                             key = -math.inf
                         else:
                             neg_log_u = -math.log(u)
