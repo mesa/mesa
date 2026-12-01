@@ -293,6 +293,7 @@ def SpaceRendererComponent(
             renderer.canvas.patches[:],
             renderer.canvas.images[:],
             renderer.canvas.artists[:],
+            renderer.canvas.texts[:],
         ]
 
         # Remove duplicate colorbars from the canvas
@@ -311,9 +312,8 @@ def SpaceRendererComponent(
         if renderer.propertylayer_mesh:
             renderer.draw_propertylayer()
 
-        if renderer.post_process and not renderer._post_process_applied:
+        if renderer.post_process:
             renderer.post_process(renderer.canvas)
-            renderer._post_process_applied = True
 
         solara.FigureMatplotlib(
             renderer.canvas.get_figure(),
