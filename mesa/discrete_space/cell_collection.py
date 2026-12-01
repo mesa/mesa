@@ -181,4 +181,7 @@ class CellCollection[T: Cell]:
                     yield cell
                     count += 1
 
-        return CellCollection(cell_generator(filter_func, at_most), random=self.random)
+        return CellCollection(
+            {cell: self._cells[cell] for cell in cell_generator(filter_func, at_most)},
+            random=self.random,
+        )
