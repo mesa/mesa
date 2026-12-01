@@ -1,7 +1,10 @@
 """AgentSet.py related tests."""
 
 import copy
+import gc
 import pickle
+import warnings
+import weakref
 from random import Random
 
 import numpy as np
@@ -79,6 +82,14 @@ def test_agentset():
     assert len(agentset.select(at_most=1.0)) == 10  # Select 100% agents
     assert len(agentset.select(at_most=1)) == 1  # Select 1 agent
 
+    for bad_at_most in (float("nan"), 0.0, -0.5, 1.5, -1, -5):
+        with pytest.raises(ValueError):
+            agentset.select(at_most=bad_at_most)
+
+    for bad_type in (False, True, "1", [1], None):
+        with pytest.raises(TypeError, match="must be an integer or float"):
+            agentset.select(at_most=bad_type)
+
     assert len(agentset.select(test_function)) == 5
     assert len(agentset.select(test_function, at_most=2)) == 2
     assert len(agentset.select(test_function, inplace=True)) == 5
@@ -129,6 +140,56 @@ def test_agentset():
         a1.unique_id == a2.unique_id for a1, a2 in zip(another_set, other_agents)
     )
     assert len(another_set) == len(other_agents)
+
+
+@pytest.mark.parametrize(
+    ("at_most", "expected"),
+    [
+        (np.int8(2), 2),
+        (np.int64(2), 2),
+        (np.uint8(2), 2),
+        (np.uint64(0), 0),
+        (np.float16(0.5), 5),
+        (np.float32(0.5), 5),
+        (np.float64(0.5), 5),
+        (np.float32(1.0), 10),
+        (np.float32("inf"), 10),
+    ],
+)
+def test_agentset_select_accepts_numpy_numbers(at_most, expected):
+    """Test that numpy integer and float scalars are accepted for at_most."""
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(10)], random=model.random)
+
+    assert len(agentset.select(lambda a: True, at_most=at_most)) == expected
+
+
+@pytest.mark.parametrize(
+    "at_most",
+    [
+        np.int64(-1),
+        np.float32(0.0),
+        np.float32(-0.5),
+        np.float32(1.5),
+        np.float32("nan"),
+    ],
+)
+def test_agentset_select_rejects_invalid_numpy_values(at_most):
+    """Test that out-of-range numpy values raise a ValueError."""
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(10)], random=model.random)
+
+    with pytest.raises(ValueError):
+        agentset.select(at_most=at_most)
+
+
+def test_agentset_select_rejects_numpy_bool():
+    """Test that numpy booleans are rejected like Python booleans."""
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(3)], random=model.random)
+
+    with pytest.raises(TypeError, match="at_most must be an integer or float"):
+        agentset.select(at_most=np.True_)
 
 
 def test_agentset_initialization():
@@ -506,6 +567,36 @@ def test_agentset_set_element_wise():
         agentset.set("energy", [1, 2, 3])
 
 
+def test_set_warns_when_one_mutable_object_is_shared_by_agents():
+    """A per-agent sequence that repeats one mutable object warns, other shapes do not."""
+
+    class TestAgent(Agent):
+        pass
+
+    model = Model()
+    agentset = AgentSet([TestAgent(model) for _ in range(5)])
+    shared = [1, 2, 3]
+
+    with pytest.warns(UserWarning, match="same object"):
+        agentset.set("dna", [shared] * 5)
+
+    # the warning is about sharing, so the value is still stored by reference
+    assert agentset.get("dna")[0] is shared
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # distinct objects are fine
+        agentset.set("dna", [[1, 2, 3] for _ in range(5)])
+        # repeated immutables are fine
+        agentset.set("energy", [0.5] * 5)
+        agentset.set("label", ["a", "a", "a", "a", "a"])
+        # a broadcast scalar or dict is not a per-agent sequence
+        agentset.set("config", {"mode": "fast"})
+        # agents sharing a non-container object (e.g. a location) is intended
+        location = TestAgent(model)
+        agentset.set("cell", [location] * 5)
+
+
 def test_agentset_map_str():
     """Test AgentSet.map with strings."""
     model = Model()
@@ -765,6 +856,20 @@ def test_agentset_groupby():
     )
 
 
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_groupby_rejects_invalid_result_type(agentset_class):
+    """Reject unsupported group result types for both AgentSet implementations."""
+    model = Model()
+    agents = [AgentTest(model)]
+    agentset = agentset_class(agents, random=model.random)
+
+    with pytest.raises(
+        ValueError,
+        match="result_type must be 'agentset' or 'list', got 'agset'",
+    ):
+        agentset.groupby("unique_id", result_type="agset")
+
+
 def test_agentset_repr_and_str():
     """AgentSet and its subclasses have informative repr/str showing the count."""
     model = Model()
@@ -846,6 +951,16 @@ def test_hardkeyagentset_downgrade():
     sorted_view = hard_set.sort("unique_id")
     assert isinstance(sorted_view, AgentSet)
 
+    random_view = hard_set.select_random(5)
+    assert isinstance(random_view, AgentSet)
+    assert not isinstance(random_view, _HardKeyAgentSet)
+    assert len(random_view) == 5
+
+    same_random = hard_set.select_random(5, inplace=True)
+    assert isinstance(same_random, _HardKeyAgentSet)
+    assert same_random is hard_set
+    assert len(same_random) == 5
+
     groups = hard_set.groupby(lambda a: a.unique_id % 2 == 0)
     for group in groups.groups.values():
         assert isinstance(group, AgentSet)
@@ -854,6 +969,23 @@ def test_hardkeyagentset_downgrade():
     groups_list = hard_set.groupby(lambda a: a.unique_id % 2 == 0, result_type="list")
     for group in groups_list.groups.values():
         assert isinstance(group, list)
+
+
+def test_hardkeyagentset_select_random_garbage_collection():
+    """Test that select_random on _HardKeyAgentSet allows removed agents to be garbage collected (#3992)."""
+    model = Model()
+    agent = AgentTest(model)
+    agent_ref = weakref.ref(agent)
+
+    sample = model.agents.select_random(1)
+    assert isinstance(sample, AgentSet)
+    assert not isinstance(sample, _HardKeyAgentSet)
+
+    agent.remove()
+    del agent
+    gc.collect()
+
+    assert agent_ref() is None
 
 
 def test_hardkeyagentset_inplace():
@@ -927,6 +1059,113 @@ def test_hardkeyagentset_str():
             break
 
     assert success
+
+
+def test_agentset_do_shuffle_do_map_methods():
+    """Test map, do, and shuffle_do on weak-ref AgentSet with str and callable."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(5)]
+    aset = AgentSet(agents, random=model.random)
+
+    # map with str
+    res_str = aset.map("get_unique_identifier")
+    assert len(res_str) == 5
+
+    # map with callable
+    res_call = aset.map(lambda a: a.unique_id)
+    assert len(res_call) == 5
+
+    # do with str
+    aset.do("get_unique_identifier")
+
+    # do with callable
+    for a in agents:
+        a.touched = False
+    aset.do(lambda a: setattr(a, "touched", True))
+    assert all(a.touched for a in agents)
+
+    # shuffle_do with str
+    aset.shuffle_do("get_unique_identifier")
+
+    # shuffle_do with callable
+    aset.shuffle_do(lambda a: setattr(a, "touched", False))
+    assert all(not a.touched for a in agents)
+
+
+def test_agentset_do_skips_agent_removed_mid_iteration():
+    """Weak AgentSet.do/shuffle_do/map must not call an agent removed mid-iteration.
+
+    This tests that `agent in self._agents` guard works across `do`, `shuffle_do`,
+    and `map` with both string method names and callables.
+    """
+
+    class ShrinkingAgent(Agent):
+        def __init__(self, model, name):
+            super().__init__(model)
+            self.name = name
+            self.ran = False
+
+        def run(self):
+            if self.name == "Killer":
+                victim = next(a for a in self.model.aset if a.name == "Victim")
+                self.model.aset.discard(victim)
+                victim.remove()
+            self.ran = True
+            return self.name
+
+    # 1. Test do(str)
+    model = Model()
+    killer = ShrinkingAgent(model, "Killer")
+    victim = ShrinkingAgent(model, "Victim")
+    model.aset = AgentSet([killer, victim], random=model.random)
+    model.aset.do("run")
+    assert killer.ran and not victim.ran
+    assert victim not in model.aset
+
+    # 2. Test do(callable)
+    model = Model()
+    killer = ShrinkingAgent(model, "Killer")
+    victim = ShrinkingAgent(model, "Victim")
+    model.aset = AgentSet([killer, victim], random=model.random)
+    model.aset.do(lambda a: a.run())
+    assert killer.ran and not victim.ran
+    assert victim not in model.aset
+
+    # 3. Test map(str)
+    model = Model()
+    killer = ShrinkingAgent(model, "Killer")
+    victim = ShrinkingAgent(model, "Victim")
+    model.aset = AgentSet([killer, victim], random=model.random)
+    results = model.aset.map("run")
+    assert killer.ran and not victim.ran
+    assert results == ["Killer"]
+    assert victim not in model.aset
+
+    # 4. Test map(callable)
+    model = Model()
+    killer = ShrinkingAgent(model, "Killer")
+    victim = ShrinkingAgent(model, "Victim")
+    model.aset = AgentSet([killer, victim], random=model.random)
+    results = model.aset.map(lambda a: a.run())
+    assert killer.ran and not victim.ran
+    assert results == ["Killer"]
+    assert victim not in model.aset
+
+    # 5. Test shuffle_do(str) and shuffle_do(callable)
+    for method in ["run", lambda a: a.run()]:
+        success = False
+        for seed in range(20):
+            model = Model(rng=seed)
+            killer = ShrinkingAgent(model, "Killer")
+            victim = ShrinkingAgent(model, "Victim")
+            model.aset = AgentSet([killer, victim], random=model.random)
+            model.aset.shuffle_do(method)
+
+            if killer.ran and not victim.ran:
+                assert victim not in model.aset
+                success = True
+                break
+        assert success, f"Never exercised killer-first ordering for {method}"
 
 
 def test_hardkeyagentset_map_do_shuffledo():
@@ -1098,6 +1337,48 @@ def test_select_random_weighted_sequence():
     assert all(a in agentset for a in sampled)
 
 
+@pytest.mark.parametrize("array_type", ["ndarray", "series"])
+def test_select_random_weighted_array_like(array_type):
+    """Weighted selection accepts numpy arrays and pandas Series, like set()."""
+    model = Model()
+    model.random = Random(42)
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=model.random)
+
+    values = [0.1, 0.1, 0.8]
+    if array_type == "ndarray":
+        weights = np.array(values)
+    else:
+        pd = pytest.importorskip("pandas")
+        weights = pd.Series(values)
+
+    sampled = agentset.select_random(2, weights=weights, replace=True)
+    assert len(sampled) == 2
+    assert all(a in agentset for a in sampled)
+
+
+def test_select_random_weighted_array_length_mismatch():
+    """An array-like of the wrong length still raises ValueError."""
+    model = Model()
+    model.random = Random(42)
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=model.random)
+
+    with pytest.raises(ValueError, match="does not match"):
+        agentset.select_random(2, weights=np.array([1.0, 2.0]))
+
+
+@pytest.mark.parametrize("invalid_weight", [np.nan, np.inf])
+def test_select_random_rejects_nonfinite_weights(invalid_weight):
+    """Weighted sampling rejects values that cannot define probabilities."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=model.random)
+
+    with pytest.raises(ValueError, match="All weights must be finite"):
+        agentset.select_random(1, weights=[invalid_weight, 1.0], replace=False)
+
+
 def test_select_random_weighted_without_replacement():
     """Test weighted selection without replacement using Efraimidis-Spirakis."""
     model = Model()
@@ -1110,6 +1391,105 @@ def test_select_random_weighted_without_replacement():
     sampled = agentset.select_random(3, weights="weight", replace=False)
     assert len(sampled) == 3
     assert len(set(sampled)) == 3  # Distinct agents
+
+
+def test_select_random_weighted_without_replacement_rejects_zero_weight_fill():
+    """Zero-weight agents cannot fill a weighted sample."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=model.random)
+
+    with pytest.raises(
+        ValueError, match="cannot exceed the number of agents with positive weights"
+    ):
+        agentset.select_random(2, weights=[1.0, 0.0, 0.0], replace=False)
+
+
+def test_select_random_weighted_without_replacement_excludes_zero_weights():
+    """Zero-weight agents are excluded when enough positive weights exist."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(4)]
+    agentset = AgentSet(agents, random=model.random)
+
+    sampled = agentset.select_random(3, weights=[1.0, 2.0, 3.0, 0.0], replace=False)
+
+    assert len(sampled) == 3
+    assert agents[3] not in sampled
+
+
+def test_select_random_weighted_without_replacement_handles_tiny_weights():
+    """Tiny positive weights retain their relative ordering."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=Random(0))
+
+    sampled = agentset.select_random(1, weights=[5e-324, 1e-320])
+
+    assert sampled.to_list() == [agents[1]]
+
+
+def test_select_random_weighted_without_replacement_orders_extreme_weights(
+    monkeypatch,
+):
+    """Extreme weights and a zero uniform draw produce ordered keys."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=Random(0))
+    monkeypatch.setattr(agentset.random, "random", lambda: 1.0 - 2**-53)
+    max_float = float.fromhex("0x1.fffffffffffffp+1023")
+
+    sampled = agentset.select_random(1, weights=[5e-324, max_float / 2, max_float])
+
+    assert sampled.to_list() == [agents[2]]
+
+    draws = iter([0.0, 0.5, 0.5])
+    monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
+    sampled = agentset.select_random(2, weights=[5e-324, max_float / 2, max_float])
+
+    assert sampled.to_list() == [agents[2], agents[1]]
+
+
+def test_select_random_weighted_without_replacement_is_scale_invariant(
+    monkeypatch,
+):
+    """Common scaling preserves selection, even when old keys round to zero."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    draw = 1.0 - 2**-53
+
+    base_set = AgentSet(agents, random=Random(0))
+    scaled_set = AgentSet(agents, random=Random(0))
+    monkeypatch.setattr(base_set.random, "random", lambda: draw)
+    monkeypatch.setattr(scaled_set.random, "random", lambda: draw)
+
+    weights = [0.5, 0.75, 1.0]
+    scale = 1.7e308
+    scaled_weights = [weight * scale for weight in weights]
+
+    assert all(0 < weight < float("inf") for weight in scaled_weights)
+
+    base_sample = base_set.select_random(1, weights=weights)
+    scaled_sample = scaled_set.select_random(1, weights=scaled_weights)
+
+    assert base_sample.to_list() == [agents[2]]
+    assert scaled_sample.to_list() == base_sample.to_list()
+
+
+def test_select_random_weighted_without_replacement_with_probabilities():
+    """Weights normalized to probabilities select the same agents as the raw weights."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(2000)]
+    fitness = [float(1 + i % 5) for i in range(2000)]
+    total = sum(fitness)
+    # Common scaling should preserve the seeded sample ordering.
+    probabilities = [f / total for f in fitness]
+
+    expected = AgentSet(agents, random=Random(42)).select_random(1000, weights=fitness)
+    sampled = AgentSet(agents, random=Random(42)).select_random(
+        1000, weights=probabilities
+    )
+
+    assert set(sampled) == set(expected)
 
 
 def test_select_random_edge_cases_and_errors():
@@ -1171,6 +1551,27 @@ def test_select_random_edge_cases_and_errors():
         agentset.select_random(2, weights=12345)
 
 
+@pytest.mark.parametrize(
+    "n", [np.int64(2), np.int32(2), np.uint8(2), np.float64(0.5), np.float32(0.5)]
+)
+def test_select_random_accepts_numpy_numbers(n):
+    """Test that numpy integer and float scalars are accepted for n."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(4)]
+    agentset = AgentSet(agents, random=model.random)
+
+    assert len(agentset.select_random(n)) == 2
+
+
+def test_select_random_rejects_numpy_bool():
+    """Test that numpy booleans are rejected like Python booleans."""
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(3)], random=model.random)
+
+    with pytest.raises(TypeError, match="n must be an integer or float"):
+        agentset.select_random(np.True_)
+
+
 def test_select_random_realistic_abm_evolution_scenario():
     """Test a realistic Agent-Based evolutionary selection scenario.
 
@@ -1210,3 +1611,171 @@ def test_select_random_realistic_abm_evolution_scenario():
 
     # Evolutionary pressure via weighted sampling increases population fitness
     assert final_mean_fitness > initial_mean_fitness
+
+
+def test_agentset_set_operations_preserve_random_and_suppress_empty_warning():
+    """Binary set operations on AgentSet must preserve random and not warn on empty results."""
+    model = Model(rng=42)
+    a1 = AgentTest(model)
+    a2 = AgentTest(model)
+
+    aset1 = AgentSet([a1, a2], random=model.random)
+    aset2 = AgentSet([a1, a2], random=model.random)
+
+    with warnings.catch_warnings(record=True) as recorded_warnings:
+        warnings.simplefilter("always")
+        diff = aset1 - aset2
+        assert len(diff) == 0
+        assert type(diff) is AgentSet
+        assert diff.random is model.random
+        assert len(recorded_warnings) == 0
+
+    with warnings.catch_warnings(record=True) as recorded_warnings:
+        warnings.simplefilter("always")
+        xor_diff = aset1 ^ aset2
+        assert len(xor_diff) == 0
+        assert type(xor_diff) is AgentSet
+        assert xor_diff.random is model.random
+        assert len(recorded_warnings) == 0
+
+
+def test_model_agents_set_operations_return_weak_agentset():
+    """Set operations on model.agents must return weak AgentSet to prevent strong ref leaks."""
+    model = Model(rng=42)
+    a1 = AgentTest(model)
+    a2 = AgentTest(model)
+    a3 = AgentTest(model)
+
+    assert len(model.agents) == 3
+    subset = AgentSet([a1], random=model.random)
+
+    inter = model.agents & subset
+    assert type(inter) is AgentSet
+    assert not isinstance(inter, _HardKeyAgentSet)
+    assert inter.random is model.random
+    assert list(inter) == [a1]
+
+    diff = model.agents - subset
+    assert type(diff) is AgentSet
+    assert not isinstance(diff, _HardKeyAgentSet)
+    assert diff.random is model.random
+    assert set(diff) == {a2, a3}
+
+    union = model.agents | subset
+    assert type(union) is AgentSet
+    assert not isinstance(union, _HardKeyAgentSet)
+    assert union.random is model.random
+    assert len(union) == 3
+
+    sym_diff = model.agents ^ subset
+    assert type(sym_diff) is AgentSet
+    assert not isinstance(sym_diff, _HardKeyAgentSet)
+    assert sym_diff.random is model.random
+    assert set(sym_diff) == {a2, a3}
+
+
+def test_agentset_set_operations_with_python_set():
+    """Binary set operations with built-in set must return AgentSet preserving random."""
+    model = Model(rng=42)
+    a1 = AgentTest(model)
+    a2 = AgentTest(model)
+    a3 = AgentTest(model)
+
+    aset = AgentSet([a1, a2], random=model.random)
+    builtin_set = {a1, a3}
+
+    inter = aset & builtin_set
+    assert type(inter) is AgentSet
+    assert inter.random is model.random
+    assert list(inter) == [a1]
+
+    diff = aset - builtin_set
+    assert type(diff) is AgentSet
+    assert diff.random is model.random
+    assert list(diff) == [a2]
+
+
+def test_agentset_subclass_set_operations():
+    """Binary set operations on an AgentSet subclass must preserve the subclass type."""
+
+    class CustomAgentSet(AgentSet):
+        pass
+
+    model = Model(rng=42)
+    a1 = AgentTest(model)
+    a2 = AgentTest(model)
+
+    cset = CustomAgentSet([a1, a2], random=model.random)
+    diff = cset - {a1}
+    assert isinstance(diff, CustomAgentSet)
+    assert type(diff) is CustomAgentSet
+    assert diff.random is model.random
+    assert list(diff) == [a2]
+
+
+def test_model_agents_set_operations_no_leak_on_remove():
+    """Agents removed from model should be garbage collected even if referenced by set operation results."""
+    model = Model(rng=42)
+    a1 = AgentTest(model)
+    a2 = AgentTest(model)
+    a3 = AgentTest(model)
+
+    subset = AgentSet([a1], random=model.random)
+    diff = model.agents - subset
+    assert set(diff) == {a2, a3}
+
+    ref2 = weakref.ref(a2)
+    a2.remove()
+    del a2
+    gc.collect()
+
+    assert ref2() is None
+    assert set(diff) == {a3}
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [1e308, 1e308],
+        [8e307, 1e308],
+        np.array([1e308, 1e308]),
+    ],
+)
+def test_select_random_weighted_overflow(weights):
+    """Weighted sampling should accept large finite weights."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=model.random)
+
+    selected = agentset.select_random(
+        1,
+        weights=weights,
+        replace=True,
+    )
+
+    assert len(selected) == 1
+    assert selected.to_list()[0] in agents
+
+
+def test_weighted_overflow_preserves_selection():
+    """Scaling large weights preserves seeded selections."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(3)]
+
+    large_weights = [8e307, 1e308, 9e307]
+    normalized = [w / max(large_weights) for w in large_weights]
+
+    large_set = AgentSet(agents, random=Random(42))
+    normalized_set = AgentSet(agents, random=Random(42))
+
+    large_draws = [
+        large_set.select_random(1, weights=large_weights, replace=True).to_list()[0]
+        for _ in range(100)
+    ]
+
+    normalized_draws = [
+        normalized_set.select_random(1, weights=normalized, replace=True).to_list()[0]
+        for _ in range(100)
+    ]
+
+    assert large_draws == normalized_draws

@@ -15,13 +15,16 @@ from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.solara_viz import (
+    ModelController,
     ModelCreator,
     Slider,
     SolaraViz,
+    SpaceRendererComponent,
     UserInputs,
     _build_model_init_kwargs,
     _check_model_params,
     _validate_model_params,
+    copy_renderer,
 )
 from mesa.visualization.space_renderer import SpaceRenderer
 
@@ -170,6 +173,29 @@ def test_solara_viz_backends(mocker, backend):
     assert spy_properties.call_count == 0
 
 
+def test_solara_viz_default_components(mocker):
+    """components="default" draws the space with an Altair SpaceRenderer."""
+    spy_structure = mocker.spy(SpaceRenderer, "draw_structure")
+    spy_agents = mocker.spy(SpaceRenderer, "draw_agents")
+
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=model.random)
+    CellAgent(model).cell = model.grid[(2, 2)]
+
+    solara.render(SolaraViz(model, components="default"), handle_error=False)
+
+    renderer = spy_structure.call_args.args[0]
+    assert renderer.backend == "altair"
+    assert renderer.space is model.grid
+    spy_agents.assert_called_with(renderer)
+
+    # An explicit renderer replaces the default one
+    explicit = SpaceRenderer(model, backend="matplotlib").render()
+    spy_structure.reset_mock()
+    solara.render(SolaraViz(model, explicit, components="default"), handle_error=False)
+    assert {call.args[0] for call in spy_structure.call_args_list} == {explicit}
+
+
 def test_slider():
     """Test the Slider component."""
     slider_float = Slider("Agent density", 0.8, 0.1, 1.0, 0.1)
@@ -237,6 +263,42 @@ def test_model_param_checks():
     # Test empty params dict raises ValueError if required params
     with pytest.raises(ValueError, match=re.escape("Missing required model parameter")):
         _check_model_params(ModelWithOnlyRequired.__init__, {})
+
+    # Test positional-only parameters raise ValueError (function and model instance)
+    class ModelWithPositionalOnly:
+        def __init__(self, param1, /, param2=10):
+            pass
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Mesa's visualization requires the use of keyword arguments"),
+    ):
+        _check_model_params(
+            ModelWithPositionalOnly.__init__, {"param1": 1, "param2": 10}
+        )
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Mesa's visualization requires the use of keyword arguments"),
+    ):
+        _check_model_params(ModelWithPositionalOnly(1), {"param1": 1, "param2": 10})
+
+    # Test var-positional (*args) parameters raise ValueError (function and model instance)
+    class ModelWithVarPositional:
+        def __init__(self, *args, param1=1):
+            pass
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Mesa's visualization requires the use of keyword arguments"),
+    ):
+        _check_model_params(ModelWithVarPositional.__init__, {"param1": 1})
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Mesa's visualization requires the use of keyword arguments"),
+    ):
+        _check_model_params(ModelWithVarPositional(), {"param1": 1})
 
 
 def test_model_creator():  # noqa: D103
@@ -482,3 +544,178 @@ def test_solara_viz_accepts_model_instance():
     solara.render(
         SolaraViz(reactive_model, components=[], model_params={}), handle_error=False
     )
+
+
+def test_step_button_stops_when_model_stops_running():
+    """Step with render_interval > 1 must not step past model.running = False."""
+
+    class StoppingModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.step_calls = 0
+
+        def step(self):
+            self.step_calls += 1
+            if self.step_calls >= 3:
+                self.running = False
+
+    model = StoppingModel()
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(10),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    rc.find(vw.Btn, children=["Step"]).widget.click()
+
+    assert model.step_calls == 3
+    assert not model.running
+
+
+def test_copy_renderer_keeps_setup_kwargs():
+    """Reset rebuilds the renderer with copy_renderer, which must keep the setup kwargs."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=random.Random(42))
+
+    renderer = (
+        SpaceRenderer(model, backend="matplotlib")
+        .setup_structure(grid_color="red")
+        .setup_agents(lambda _: AgentPortrayalStyle(), cmap="viridis")
+    )
+    new_renderer = copy_renderer(renderer, model)
+
+    assert new_renderer.draw_space_kwargs == {"grid_color": "red"}
+    assert new_renderer.draw_agent_kwargs == {"cmap": "viridis"}
+
+    # the copies should not share the same dict with the original renderer
+    assert new_renderer.draw_space_kwargs is not renderer.draw_space_kwargs
+    assert new_renderer.draw_agent_kwargs is not renderer.draw_agent_kwargs
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_solara_viz_renders_spawning_agents(backend):
+    """SolaraViz must render agents that are spawned after step 0."""
+
+    class SpawningModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((5, 5), random=self.random)
+
+        def step(self):
+            agent = CellAgent(self)
+            agent.cell = self.grid[(2, 2)]
+
+    model = SpawningModel()
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+        .render()
+    )
+
+    # Initial render with 0 agents
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert renderer.agent_mesh is None
+
+    # Step the model: agent spawns
+    model.step()
+    assert len(model.agents) == 1
+
+    # Re-render in SolaraViz
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        assert any(len(c.get_offsets()) > 0 for c in collections)
+    else:
+        assert renderer.agent_mesh is not None
+
+    # Verify that when setup_agents was not called, agent drawing is skipped
+    no_agents_renderer = SpaceRenderer(model, backend=backend).render()
+    solara.render(
+        SolaraViz(model, no_agents_renderer, components=[]), handle_error=False
+    )
+    assert no_agents_renderer.agent_mesh is None
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_solara_viz_population_recovery(backend):
+    """SolaraViz must recover agent rendering after population drops to zero."""
+
+    class PopulationRecoveryModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((5, 5), random=self.random)
+            # Step 0: start with 1 agent
+            agent = CellAgent(self)
+            agent.cell = self.grid[(1, 1)]
+            self.step_idx = 0
+
+        def step(self):
+            self.step_idx += 1
+            if self.step_idx == 1:
+                # Step 1: population drops to 0
+                for a in list(self.agents):
+                    a.remove()
+            elif self.step_idx == 2:
+                # Step 2: population recovers / respawns
+                agent = CellAgent(self)
+                agent.cell = self.grid[(2, 2)]
+
+    model = PopulationRecoveryModel()
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+        .render()
+    )
+
+    # Step 0: initial render with 1 agent
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert len(model.agents) == 1
+    assert renderer.agent_mesh is not None
+
+    # Step 1: population drops to 0
+    model.step()
+    assert len(model.agents) == 0
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert renderer.agent_mesh is None
+
+    # Step 2: population recovers
+    model.step()
+    assert len(model.agents) == 1
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        assert any(len(c.get_offsets()) > 0 for c in collections)
+    else:
+        assert renderer.agent_mesh is not None
+
+
+def test_post_process_reapplied_on_rerender():
+    """post_process overlays survive re-renders of the matplotlib space (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.axhline(2, color="red")
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.lines) == 1
+
+
+def test_post_process_texts_not_duplicated_on_rerender():
+    """Text overlays are re-applied, not duplicated, on re-render (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.annotate("target", xy=(2, 2))
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.texts) == 1

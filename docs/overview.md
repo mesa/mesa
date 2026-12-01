@@ -19,8 +19,9 @@ The skeleton of a model might look like this:
 
 ```python
 import mesa
+from mesa.discrete_space import CellAgent
 
-class MyAgent(mesa.Agent):
+class MyAgent(CellAgent):
     def __init__(self, model, age):
         super().__init__(model)
         self.age = age
@@ -78,7 +79,7 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
 3. **Voronoi Space:**
    ```python
    # Create an irregular tessellation
-   mesh = mesa.discrete_space.VoronoiMesh(points)
+   mesh = mesa.discrete_space.VoronoiGrid(points)
    ```
 
 #### Property Layers
@@ -94,14 +95,17 @@ high_ground = grid.property_layers["elevation"] > 50
 For models requiring continuous movement:
 
 ```python
-# Create a continuous space
-space = mesa.space.ContinuousSpace(x_max, y_max, torus=True)
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 
-# Move an agent to specific coordinates
-space.move_agent(agent, (new_x, new_y))
+# Create a continuous space
+space = ContinuousSpace([[0, x_max], [0, y_max]], torus=True, random=model.random)
+
+# Place an agent in the space and move it to specific coordinates
+agent = ContinuousSpaceAgent(space, model)
+agent.position = (new_x, new_y)
 ```
 
-> **Note:** The legacy `mesa.space` module (including `MultiGrid`, `SingleGrid`, etc.) is in maintenance-only mode. For new projects, use `mesa.discrete_space` and `mesa.experimental.continuous_space` instead.
+> **Note:** The legacy `mesa.space` module (including `MultiGrid`, `SingleGrid`, `ContinuousSpace`, etc.) has been removed. Use `mesa.discrete_space` and `mesa.experimental.continuous_space` instead.
 
 ### Time Advancement and Agent Activation
 
@@ -111,9 +115,9 @@ Mesa supports multiple approaches to advancing time and activating agents.
 Use the time advancement methods on `Model` to run your simulation:
 
 ```python
-model = MyModel()
-model.run_for(100)     # Run for 100 time units
-model.run_until(50.0)  # Run until absolute time 50
+model = MyModel(5)
+model.run_for(10)     # Run for 10 time units
+model.run_until(15)  # Run until absolute time 15
 ```
 By default, the model's `step()` method is scheduled to run every 1.0 time units, so `model.run_for(10)` executes 10 steps.
 
@@ -155,9 +159,11 @@ model.schedule_recurring(func, Schedule(interval=10))            # Every 10 time
 model.schedule_recurring(func, Schedule(interval=10, start=0))   # Starting immediately
 model.schedule_recurring(func, Schedule(interval=1.0, count=10)) # Limited to 10 executions
 
-# Stop a recurring event
+# Pause, resume or cancel a recurring event
 gen = model.schedule_recurring(func, Schedule(interval=5.0))
-gen.stop()
+gen.pause()   # hold it; resume() continues at now + interval
+gen.resume()
+gen.cancel()  # end it for good
 
 # Advance time, processing all scheduled events along the way
 model.run_for(50)
@@ -207,7 +213,7 @@ AgentSet offers several methods for efficient agent management:
    grouped_agents = model.agents.groupby("species")
 
    for _, agent_group in grouped_agents:
-      agent_group.shuffle_do()
+      agent_group.shuffle_do("step")
    species_counts = grouped_agents.count()
    mean_age_by_group = grouped_agents.agg("age", np.mean)
    ```
@@ -272,7 +278,8 @@ The core components for building your own visualizations reside in the [`mesa.vi
 Here's a basic example of how to set up a visualization:
 
 ```python
-from mesa.visualization import SolaraViz, make_space_component, make_plot_component
+from mesa.visualization import Slider, SolaraViz, SpaceRenderer, make_plot_component
+from mesa.visualization.components import AgentPortrayalStyle
 
 
 def agent_portrayal(agent):
@@ -289,12 +296,13 @@ model_params = {
     )
 }
 
+model = MyModel(n_agents=42)
+renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(agent_portrayal).render()
+
 page = SolaraViz(
-    MyModel(n_agents=42),
-    [
-        make_space_component(agent_portrayal),
-        make_plot_component("mean_age")
-    ],
+    model,
+    renderer,
+    components=[make_plot_component("mean_age")],
     model_params=model_params
 )
 page
@@ -309,7 +317,6 @@ This will create an interactive visualization of your model, including:
 :hidden: true
 :maxdepth: 7
 
-Overview <overview>
 Creating Your First Model <tutorials/0_first_model>
 AgentSet <tutorials/1_agentset>
 Agent Activation <tutorials/2_agent_activation>
@@ -321,6 +328,9 @@ Dynamic Agent Visualization <tutorials/7_visualization_dynamic_agents>
 Visualisation using SpaceRenderer <tutorials/8_visualization_rendering_with_space_renderer>
 Property Layer Visualization <tutorials/9_visualization_property_layer_visualization>
 Custom Visualization Components <tutorials/10_visualization_custom>
+Discrete Event Simulation <tutorials/11_discrete_event_simulation>
+Hybrid ABM-DEVS Models <tutorials/12_hybrid_abm_devs>
+Agent Actions <tutorials/13_agent_actions>
 Best Practices <best-practices>
 
 

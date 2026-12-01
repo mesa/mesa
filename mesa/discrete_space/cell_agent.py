@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from mesa.agent import Agent
+from mesa.exceptions import SpaceException
 
 if TYPE_CHECKING:
     from mesa.discrete_space import Cell
@@ -24,7 +25,23 @@ if TYPE_CHECKING:
 class HasCellProtocol(Protocol):
     """Protocol for discrete space cell holders."""
 
-    cell: Cell
+    cell: Cell | None
+
+
+def _require_cell(agent: HasCellProtocol, action: str) -> Cell:
+    """Return the agent's current cell or raise SpaceException if unplaced."""
+    if agent.cell is None:
+        agent_id = getattr(agent, "unique_id", None)
+        label = (
+            f"{type(agent).__name__} {agent_id}"
+            if agent_id is not None
+            else type(agent).__name__
+        )
+        raise SpaceException(
+            f"Cannot {action} {label}: it is not in a cell. "
+            f"Place the agent in a cell before trying to {action} it."
+        )
+    return agent.cell
 
 
 class HasCell:
@@ -66,8 +83,13 @@ class BasicMovement:
 
         Args:
             direction: The direction to move in.
+
+        Raises:
+            SpaceException: If the agent is not in a cell.
+            ValueError: If there is no cell in the given direction.
         """
-        new_cell = self.cell.connections.get(direction)
+        cell = _require_cell(self, "move")
+        new_cell = cell.connections.get(direction)
         if new_cell is not None:
             self.cell = new_cell
         else:
@@ -77,8 +99,10 @@ class BasicMovement:
 class FixedCell(HasCell):
     """Mixin for agents that are fixed to a cell.
 
-    Once assigned to a cell, the agent cannot be moved to a different cell.
-    The assignment is atomic: if cell.add_agent() raises (e.g. capacity
+    The cell can be assigned once, after the agent is created. Until then the
+    agent is unplaced and its cell is None; assigning None while unplaced does
+    nothing. Once assigned to a cell, the agent cannot be moved to a different
+    cell. The assignment is atomic: if cell.add_agent() raises (e.g. capacity
     reached), the agent's _mesa_cell reference is left unchanged.
     """
 
@@ -91,6 +115,8 @@ class FixedCell(HasCell):
     def cell(self, cell: Cell | None) -> None:
         if self._mesa_cell is not None:
             raise ValueError("Cannot move agent in FixedCell")
+        if cell is None:
+            return  # still unplaced, nothing to do
         cell.add_agent(self)
         self._mesa_cell = cell
 
@@ -112,10 +138,17 @@ class FixedAgent(Agent, FixedCell):
     """A patch in a 2D grid."""
 
     def remove(self):
-        """Remove the agent from the model."""
+        """Remove the agent from the model and from its cell.
+
+        Raises:
+            SpaceException: If the agent is not in a cell. An unplaced fixed agent is
+                treated as an error. The check runs before anything is removed, so
+                the agent is left untouched.
+        """
+        cell = _require_cell(self, "remove")
         super().remove()
 
-        self.cell.remove_agent(self)
+        cell.remove_agent(self)
         self._mesa_cell = None
 
 
@@ -141,7 +174,12 @@ class Grid2DMovingAgent(CellAgent):
         Args:
             direction: The cardinal direction to move in.
             distance: The distance to move.
+
+        Raises:
+            SpaceException: If the agent is not in a cell.
+            ValueError: If the direction is invalid or no cell exists in that direction.
         """
+        _require_cell(self, "move")
         direction = direction.lower()  # Convert direction to lowercase
 
         if direction not in self.DIRECTION_MAP:
@@ -208,7 +246,12 @@ class HexGridMovingAgent(CellAgent):
         Args:
             direction: One of 'nw', 'ne', 'sw', 'se', 'w', 'e' (or aliases which are 'n' and 's').
             distance: Number of steps to take.
+
+        Raises:
+            SpaceException: If the agent is not in a cell.
+            ValueError: If the direction is invalid or no cell exists in that direction.
         """
+        _require_cell(self, "move")
         direction = direction.lower()
 
         for _ in range(distance):

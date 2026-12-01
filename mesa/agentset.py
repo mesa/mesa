@@ -9,12 +9,21 @@ from __future__ import annotations
 import contextlib
 import copy
 import itertools
+import math
 import operator
 import warnings
 import weakref
 from abc import ABC, abstractmethod
-from collections import defaultdict
-from collections.abc import Callable, Hashable, Iterable, Iterator, MutableSet, Sequence
+from collections import UserString, defaultdict
+from collections.abc import (
+    Callable,
+    Hashable,
+    Iterable,
+    Iterator,
+    MutableSet,
+    Sequence,
+)
+from collections.abc import Set as AbstractSet
 from random import Random
 from typing import TYPE_CHECKING, Any, Literal, overload
 
@@ -27,6 +36,62 @@ if TYPE_CHECKING:
 
 _MISSING = object()
 
+# numpy scalars (other than np.float64) are not subclasses of int / float
+_INT_TYPES = (int, np.integer)
+_FLOAT_TYPES = (float, np.floating)
+
+
+def _normalize_count(value: Any, name: str) -> int | float:
+    """Check that value is a real number and return it as a plain Python int or float.
+
+    Accepts Python and numpy integers and floats. Booleans (Python and numpy) are rejected.
+
+    Args:
+        value: the value to check
+        name: the name of the argument, used in the error message
+
+    Raises:
+        TypeError: If value is not an integer or float, or is a boolean.
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, _INT_TYPES + _FLOAT_TYPES
+    ):
+        raise TypeError(
+            f"{name} must be an integer or float, got {type(value).__name__}."
+        )
+    return int(value) if isinstance(value, _INT_TYPES) else float(value)
+
+
+def _resolve_at_most(at_most: Any, size: int) -> int | float:
+    """Turn an ``at_most`` argument into a maximum count.
+
+    Args:
+        at_most: a non-negative integer, a fraction in (0.0, 1.0], or infinity
+        size: the number of items the fraction applies to
+
+    Returns:
+        The maximum number of items to select; infinity if there is no limit.
+
+    Raises:
+        TypeError: If at_most is not an integer or float, or is a boolean.
+        ValueError: If at_most is a negative integer, or a float not in the range (0.0, 1.0].
+    """
+    at_most = _normalize_count(at_most, "at_most")
+
+    if isinstance(at_most, int):
+        if at_most < 0:
+            raise ValueError(f"Integer at_most must be non-negative, got {at_most}.")
+        return at_most
+
+    if at_most == float("inf"):
+        return at_most
+
+    if not (0.0 < at_most <= 1.0):  # also rejects NaN
+        raise ValueError(
+            f"Fractional at_most must be in the range (0.0, 1.0], got {at_most}."
+        )
+    return int(size * at_most)  # Note that it rounds down (floor)
+
 
 def _resolve_weights(
     agents: Sequence[Agent],
@@ -36,7 +101,8 @@ def _resolve_weights(
 
     Args:
         agents: The sequence of agents to extract weights for.
-        weights: Agent attribute name (str), weight callable, or sequence of floats.
+        weights: Agent attribute name (str), weight callable, or array-like of
+            floats (list, tuple, numpy.ndarray, or pandas.Series).
 
     Returns:
         list[float]: Validated list of non-negative weights with positive sum.
@@ -49,7 +115,7 @@ def _resolve_weights(
         w = [getattr(agent, weights) for agent in agents]
     elif callable(weights):
         w = [weights(agent) for agent in agents]
-    elif isinstance(weights, Sequence):
+    elif isinstance(weights, (Sequence, np.ndarray, pd.Series)):
         if len(weights) != len(agents):
             raise ValueError(
                 f"Length of weights ({len(weights)}) does not match AgentSet length ({len(agents)})"
@@ -58,12 +124,15 @@ def _resolve_weights(
     else:
         raise TypeError(
             f"Unsupported weights type: {type(weights).__name__}. "
-            "Expected str, Callable, Sequence[float], or None."
+            "Expected str, Callable, an array-like of floats "
+            "(list, tuple, numpy.ndarray, pandas.Series), or None."
         )
 
+    if not all(map(math.isfinite, w)):
+        raise ValueError("All weights must be finite.")
     if any(x < 0 for x in w):
         raise ValueError("All weights must be non-negative.")
-    if sum(w) <= 0:
+    if all(weight == 0 for weight in w):
         raise ValueError("Sum of weights must be strictly positive.")
 
     return w
@@ -72,9 +141,29 @@ def _resolve_weights(
 def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Iterable:
     """Resolve ``value`` into an iterable of ``n`` per-agent values.
 
-    A ``list``, ``tuple``, ``numpy.ndarray`` or ``pandas.Series`` of length ``n``
-    is treated as one value per agent. Any other value (a scalar, a string, or a
-    non-sequence) is broadcast to all ``n`` agents.
+    A sequence of length ``n`` is treated as one value per agent. This covers
+    any ``collections.abc.Sequence`` -- ``list``, ``tuple``, ``range``,
+    ``collections.deque``, ``array.array`` -- as well as ``numpy.ndarray``,
+    ``pandas.Series`` and ``pandas.Index``, which are sized and ordered but do
+    not register as ``Sequence``.
+
+    Strings and bytes are sequences, but treating them element-wise is almost
+    never what a caller means, so they are broadcast like any other scalar, as
+    is ``collections.UserString``.
+
+    Every ``collections.abc.Set`` is broadcast, ordered or not, and so is
+    ``dict``. A set is a group to share rather than a row of per-agent values,
+    and an unordered one has no defined order to hand elements out in anyway.
+    That rule is what keeps ``AgentSet`` broadcast: it lists ``Sequence`` among
+    its own bases, so it satisfies the sequence check, but passing one means
+    "give every agent this group" -- a team, a set of neighbours -- rather than
+    one member each.
+
+    Per-agent values are assigned by reference, not copied. If the same mutable
+    object (a list, dict, or similar) appears at more than one position, every
+    agent that receives it shares that one object, and a warning is issued; wrap
+    it yourself (e.g. with ``copy.deepcopy``) if each agent needs an independent
+    copy.
 
     Args:
         value: The value(s) to assign, either one per agent or broadcast.
@@ -90,8 +179,11 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
         ValueError: If ``strict`` and ``value`` is a sequence whose length is
             not ``n``.
     """
-    if isinstance(value, (list, tuple, np.ndarray, pd.Series)):
+    if isinstance(
+        value, (Sequence, np.ndarray, pd.Series, pd.Index)
+    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
         if len(value) == n:
+            _warn_if_object_shared_between_agents(value)
             return value
         if strict:
             raise ValueError(
@@ -99,6 +191,33 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
                 f"of agents ({n})"
             )
     return itertools.repeat(value, n)
+
+
+_MUTABLE_CONTAINERS = (list, dict, set, bytearray)
+
+
+def _warn_if_object_shared_between_agents(values: Iterable) -> None:
+    """Warn once if a per-agent sequence gives the same mutable container to several agents.
+
+    Only builtin containers are checked. Other shared objects, such as a cell or
+    any other location or model reference, are often meant to be shared, so they
+    are left alone. Scalars and numpy scalars are skipped too: their identities
+    are not caller data.
+    """
+    seen_ids = set()
+    for item in values:
+        if not isinstance(item, _MUTABLE_CONTAINERS):
+            continue
+        if id(item) in seen_ids:
+            warnings.warn(
+                "The same object was assigned to more than one agent. Mutating "
+                "it on one agent will change it for every agent that shares it; "
+                "pass a separate copy per agent if that is not what you want.",
+                UserWarning,
+                stacklevel=4,
+            )
+            return
+        seen_ids.add(id(item))
 
 
 class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
@@ -132,6 +251,10 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         """Update the AbstractAgentSet A with new set of agents."""
         ...
 
+    def _from_iterable(self, it: Iterable[A]) -> AbstractAgentSet[A]:
+        """Build the result of a set operator (&, |, -, ^), keeping self.random."""
+        return type(self)(it, self.random)
+
     def __repr__(self) -> str:
         """Return a concise, programmer-facing representation of the AbstractAgentSet."""
         return f"<{type(self).__name__} ({len(self)} agents)>"
@@ -143,7 +266,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     def select(
         self,
         filter_func: Callable[[A], bool] | None = None,
-        at_most: int | float = float("inf"),
+        at_most: int | float | np.integer | np.floating = float("inf"),
         inplace: bool = False,
         agent_type: type[A] | None = None,
     ) -> AbstractAgentSet[A]:
@@ -152,7 +275,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         Args:
             filter_func (Callable[[Agent], bool], optional): A function that takes an Agent and returns True if the
                 agent should be included in the result. Defaults to None, meaning no filtering is applied.
-            at_most (int | float, optional): The maximum amount of agents to select. Defaults to infinity.
+            at_most (int | float, optional): The maximum amount of agents to select (numpy integers and floats are accepted). Defaults to infinity.
               - If an integer, at most the first number of matching agents are selected.
               - If a float between 0 and 1, at most that fraction of original the agents are selected.
             inplace (bool, optional): If True, modifies the current AbstractAgentSet; otherwise, returns a new AbstractAgentSet. Defaults to False.
@@ -160,6 +283,10 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
         Returns:
             AbstractAgentSet: A new AbstractAgentSet containing the selected agents, unless inplace is True, in which case the current AbstractAgentSet is updated.
+
+        Raises:
+            TypeError: If at_most is not an integer or float, or is a boolean.
+            ValueError: If at_most is a negative integer, or a float not in the range (0.0, 1.0].
 
         Notes:
             - at_most just return the first n or fraction of agents. To take a random sample, shuffle() beforehand.
@@ -169,9 +296,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         if filter_func is None and agent_type is None and at_most == inf:
             return self if inplace else copy.copy(self)
 
-        # Check if at_most is of type float
-        if at_most <= 1.0 and isinstance(at_most, float):
-            at_most = int(len(self) * at_most)  # Note that it rounds down (floor)
+        at_most = _resolve_at_most(at_most, len(self))
 
         def agent_generator(
             filter_func: Callable[[A], bool] | None,
@@ -195,7 +320,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
     def select_random(
         self,
-        n: int | float = 1,
+        n: int | float | np.integer | np.floating = 1,
         *,
         weights: str | Callable[[A], float] | Sequence[float] | None = None,
         replace: bool = False,
@@ -204,7 +329,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         """Select a random or weighted sample of agents from the AbstractAgentSet.
 
         Args:
-            n (int | float, optional): The number or fraction of agents to select. Defaults to 1.
+            n (int | float, optional): The number or fraction of agents to select (numpy integers and floats are accepted). Defaults to 1.
                 - If an integer >= 1, the number of agents to select.
                 - If a float in (0, 1], the fraction of agents to select.
             weights (str | Callable[[Agent], float] | Sequence[float] | None, optional): Weights for selection.
@@ -219,14 +344,13 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             AbstractAgentSet: A new or updated AbstractAgentSet containing the sampled agents.
 
         Raises:
-            ValueError: If the AgentSet is empty, n <= 0, n > len(self) when replace=False, weights are negative, total weight <= 0, or length of weights sequence does not match the AgentSet.
+            ValueError: If the AgentSet is empty, n <= 0, n > len(self) when replace=False, n exceeds the number of positive weights when sampling without replacement, weights are negative, total weight <= 0, or length of weights sequence does not match the AgentSet.
             TypeError: If n or weights is of an unsupported type.
         """
         if len(self) == 0:
             raise ValueError("Cannot sample from an empty AgentSet.")
 
-        if isinstance(n, bool) or not isinstance(n, (int, float)):
-            raise TypeError(f"n must be an integer or float, got {type(n).__name__}.")
+        n = _normalize_count(n, "n")
 
         if isinstance(n, int):
             if n <= 0:
@@ -258,18 +382,38 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             w = _resolve_weights(items, weights)
 
             if replace:
+                # Scale weights only when their total overflows.
+                if not math.isfinite(sum(float(weight) for weight in w)):
+                    largest = max(w)
+                    w = [weight / largest for weight in w]
+
                 chosen = self.random.choices(items, weights=w, k=sample_size)
+
             else:
-                # Efraimidis & Spirakis (A-Res) algorithm for weighted sampling without replacement
+                # Efraimidis-Spirakis (A-Res) as an exponential race in log space:
                 keys = []
+                # key = log(E) - log(wi), where E = -log(u); the smallest key wins.
+                # This avoids overflow for positive finite weights when 0 < u < 1;
+                # u == 0 is handled as +inf below.
                 for agent, wi in zip(items, w):
                     if wi > 0:
                         u = self.random.random()
-                        key = u ** (1.0 / wi)
-                    else:
-                        key = 0.0
-                    keys.append((key, agent))
-                keys.sort(key=lambda x: x[0], reverse=True)
+                        key = (
+                            math.log(-math.log(u)) - math.log(wi)
+                            if u > 0.0
+                            else math.inf
+                        )
+                        keys.append((key, agent))
+
+                positive_weight_count = len(keys)
+                if sample_size > positive_weight_count:
+                    raise ValueError(
+                        f"Sample size ({sample_size}) cannot exceed the number of "
+                        f"agents with positive weights ({positive_weight_count}) when "
+                        "replace=False."
+                    )
+
+                keys.sort(key=lambda x: x[0])
                 chosen = [agent for _, agent in keys[:sample_size]]
 
         return self._update(chosen) if inplace else type(self)(chosen, self.random)
@@ -399,7 +543,10 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         Notes:
             A per-agent sequence is recognized by its type (list, tuple, ndarray,
             Series). To assign a single sequence value to every agent, broadcast
-            it explicitly, e.g. ``[shared_list] * len(agentset)``.
+            it explicitly, e.g. ``[value] * len(agentset)``. Elements are assigned
+            by reference, so a mutable element repeated this way is shared by all
+            those agents and triggers a warning; give each agent its own copy if
+            that is not intended.
         """
         for agent, agent_value in zip(
             self, _resolve_per_agent_values(value, len(self))
@@ -485,6 +632,11 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             There might be performance benefits to using `result_type='list'` if you don't need the advanced functionality
             of an AbstractAgentSet.
         """
+        if result_type not in ("agentset", "list"):
+            raise ValueError(
+                f"result_type must be 'agentset' or 'list', got {result_type!r}"
+            )
+
         groups = defaultdict(list)
 
         if isinstance(by, Callable):
@@ -667,14 +819,16 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         Returns:
             AgentSet: The AgentSet instance itself.
         """
-        # we iterate over the actual weakref keys and check if weakref is alive before calling the method
+        # Snapshot keyrefs so we can safely iterate while agents may be removed.
+        # Re-check membership: an earlier agent's call may have removed this agent
+        # from the set before we reach it (mirrors _HardKeyAgentSet behaviour).
         if isinstance(method, str):
             for agentref in self._agents.keyrefs():
-                if (agent := agentref()) is not None:
+                if (agent := agentref()) is not None and agent in self._agents:
                     getattr(agent, method)(*args, **kwargs)
         else:
             for agentref in self._agents.keyrefs():
-                if (agent := agentref()) is not None:
+                if (agent := agentref()) is not None and agent in self._agents:
                     method(agent, *args, **kwargs)
 
         return self
@@ -689,11 +843,11 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
 
         if isinstance(method, str):
             for ref in weakrefs:
-                if (agent := ref()) is not None:
+                if (agent := ref()) is not None and agent in self._agents:
                     getattr(agent, method)(*args, **kwargs)
         else:
             for ref in weakrefs:
-                if (agent := ref()) is not None:
+                if (agent := ref()) is not None and agent in self._agents:
                     method(agent, *args, **kwargs)
 
         return self
@@ -713,18 +867,19 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         Returns:
            list[Any]: The results of the callable calls
         """
-        # we iterate over the actual weakref keys and check if weakref is alive before calling the method
+        # Re-check membership after resolving the weakref: an earlier agent's
+        # call may have removed this agent from the set (mirrors _HardKeyAgentSet).
         if isinstance(method, str):
             res = [
                 getattr(agent, method)(*args, **kwargs)
                 for agentref in self._agents.keyrefs()
-                if (agent := agentref()) is not None
+                if (agent := agentref()) is not None and agent in self._agents
             ]
         else:
             res = [
                 method(agent, *args, **kwargs)
                 for agentref in self._agents.keyrefs()
-                if (agent := agentref()) is not None
+                if (agent := agentref()) is not None and agent in self._agents
             ]
 
         return res
@@ -896,7 +1051,7 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     def select(
         self,
         filter_func: Callable[[A], bool] | None = None,
-        at_most: int | float = float("inf"),
+        at_most: int | float | np.integer | np.floating = float("inf"),
         inplace: bool = False,
         agent_type: type[A] | None = None,
     ) -> AbstractAgentSet[A]:
@@ -909,6 +1064,24 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
             return result
 
         # 3. If new set, downgrade to AgentSet (Weak) to prevent leaks
+        return AgentSet(result, self.random)
+
+    def select_random(
+        self,
+        n: int | float | np.integer | np.floating = 1,
+        *,
+        weights: str | Callable[[A], float] | Sequence[float] | None = None,
+        replace: bool = False,
+        inplace: bool = False,
+    ) -> AbstractAgentSet[A]:
+        """Select a random sample of agents. Returns a standard AgentSet (Weak Refs) if inplace=False."""
+        result = super().select_random(
+            n=n, weights=weights, replace=replace, inplace=inplace
+        )
+
+        if inplace:
+            return result
+
         return AgentSet(result, self.random)
 
     def groupby(
@@ -925,6 +1098,10 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
             }
 
         return groups
+
+    def _from_iterable(self, it: Iterable[A]) -> AgentSet[A]:
+        """Build the result of a set operator as a standard AgentSet (Weak Refs)."""
+        return AgentSet(it, self.random)
 
     def copy(self) -> AgentSet[A]:
         """Return a shallow copy as a standard AgentSet (Weak Refs)."""

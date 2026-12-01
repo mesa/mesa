@@ -1,172 +1,42 @@
 """tests for matplotlib components."""
 
-import networkx as nx
-import pytest
-from matplotlib.figure import Figure
+import solara
+from matplotlib.ticker import MaxNLocator, MultipleLocator
 
 from mesa import Model
-from mesa.discrete_space import (
-    CellAgent,
-    HexGrid,
-    Network,
-    OrthogonalMooreGrid,
-    VoronoiGrid,
-)
-from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
-from mesa.visualization.mpl_space_drawing import (
-    collect_agent_data,
-    draw_hex_grid,
-    draw_network,
-    draw_orthogonal_grid,
-    draw_property_layers,
-    draw_space,
-    draw_voronoi_grid,
-)
+from mesa.datacollection import DataCollector
+from mesa.visualization.components.matplotlib_components import PlotMatplotlib
 
 
-def agent_portrayal(agent):
-    """Simple portrayal of an agent.
+def test_plot_matplotlib_post_process_can_change_x_axis():
+    """post_process runs after the default x label and ticks, so it can change them."""
+    model = Model(rng=42)
+    model.datacollector = DataCollector(model_reporters={"value": lambda m: 1})
+    for _ in range(3):
+        model.datacollector.collect(model)
 
-    Args:
-        agent (Agent): The agent to portray
+    axes = []
+    every_five_steps = MultipleLocator(5)
 
-    """
-    return AgentPortrayalStyle(
-        size=10,
-        color="tab:blue",
-        marker="s" if (agent.unique_id % 2) == 0 else "o",
-    )
+    def keep_x_axis(ax):
+        axes.append(ax)
 
+    def change_x_axis(ax):
+        axes.append(ax)
+        ax.set_xlabel("Time Step")
+        ax.xaxis.set_major_locator(every_five_steps)
 
-def test_draw_space():
-    """Test draw_space helper method."""
-
-    def my_portrayal(agent):
-        """Simple portrayal of an agent.
-
-        Args:
-            agent (Agent): The agent to portray
-
-        """
-        return AgentPortrayalStyle(
-            size=10,
-            color="tab:blue",
-            marker="s" if (agent.unique_id % 2) == 0 else "o",
-            alpha=0.5,
-            linewidths=1,
-            edgecolors="tab:orange",
+    for post_process in (keep_x_axis, change_x_axis):
+        solara.render(
+            PlotMatplotlib(model, "value", post_process=post_process),
+            handle_error=False,
         )
 
-    # draw space for voroinoi
-    model = Model(rng=42)
-    coordinates = model.rng.random((100, 2)) * 10
-    grid = VoronoiGrid(coordinates.tolist(), random=model.random, capacity=1)
-    for _ in range(10):
-        agent = CellAgent(model)
-        agent.cell = grid.select_random_empty_cell()
-
-    fig = Figure()
-    ax = fig.add_subplot()
-    draw_space(grid, my_portrayal, ax=ax)
-
-    # draw orthogonal grid
-    model = Model(rng=42)
-    grid = OrthogonalMooreGrid((10, 10), torus=True, random=model.random, capacity=1)
-    for _ in range(10):
-        agent = CellAgent(model)
-        agent.cell = grid.select_random_empty_cell()
-    fig = Figure()
-    ax = fig.add_subplot()
-    draw_space(grid, my_portrayal, ax=ax)
-
-
-def test_collect_agent_data_warns_once_for_dict_portrayal():
-    """The dict portrayal FutureWarning is emitted once per call, not per agent."""
-    model = Model(rng=42)
-    grid = OrthogonalMooreGrid((10, 10), torus=True, random=model.random, capacity=1)
-    for _ in range(10):
-        agent = CellAgent(model)
-        agent.cell = grid.select_random_empty_cell()
-
-    def dict_portrayal(agent):
-        return {"size": 10, "color": "tab:blue", "marker": "o"}
-
-    with pytest.warns(FutureWarning) as record:
-        collect_agent_data(grid, dict_portrayal)
-
-    assert len([w for w in record if issubclass(w.category, FutureWarning)]) == 1
-
-
-def test_draw_hex_grid():
-    """Test drawing hexgrids."""
-    model = Model(rng=42)
-    grid = HexGrid((10, 10), torus=True, random=model.random, capacity=1)
-    for _ in range(10):
-        agent = CellAgent(model)
-        agent.cell = grid.select_random_empty_cell()
-
-    fig = Figure()
-    ax = fig.add_subplot()
-    draw_hex_grid(grid, agent_portrayal, ax)
-
-
-def test_draw_voronoi_grid():
-    """Test drawing voronoi grids."""
-    model = Model(rng=42)
-
-    coordinates = model.rng.random((100, 2)) * 10
-
-    grid = VoronoiGrid(coordinates.tolist(), random=model.random, capacity=1)
-    for _ in range(10):
-        agent = CellAgent(model)
-        agent.cell = grid.select_random_empty_cell()
-
-    fig = Figure()
-    ax = fig.add_subplot()
-    draw_voronoi_grid(grid, agent_portrayal, ax)
-
-
-def test_draw_orthogonal_grid():
-    """Test drawing orthogonal grids."""
-    model = Model(rng=42)
-    grid = OrthogonalMooreGrid((10, 10), torus=True, random=model.random, capacity=1)
-    for _ in range(10):
-        agent = CellAgent(model)
-        agent.cell = grid.select_random_empty_cell()
-
-    fig = Figure()
-    ax = fig.add_subplot()
-    draw_orthogonal_grid(grid, agent_portrayal, ax)
-
-
-def test_draw_network():
-    """Test drawing network."""
-    n = 10
-    m = 20
-    rng = 42
-    graph = nx.gnm_random_graph(n, m, seed=rng)
-
-    model = Model(rng=42)
-    grid = Network(graph, random=model.random, capacity=1, layout=nx.spring_layout)
-    for _ in range(10):
-        agent = CellAgent(model)
-        agent.cell = grid.select_random_empty_cell()
-
-    fig = Figure()
-    ax = fig.add_subplot()
-    draw_network(grid, agent_portrayal, ax)
-
-
-def test_draw_property_layers():
-    """Test drawing property layers."""
-
-    def property_layer_portrayal(_):
-        return PropertyLayerStyle(colormap="viridis", colorbar=True)
-
-    model = Model(rng=42)
-    grid = OrthogonalMooreGrid((10, 10), torus=True, random=model.random, capacity=1)
-    grid.create_property_layer("test", 0.0)
-
-    fig = Figure()
-    ax = fig.add_subplot()
-    draw_property_layers(grid, property_layer_portrayal, ax)
+    default_ax, changed_ax = axes
+    # the defaults still apply when post_process leaves the x axis alone;
+    # exact type, because matplotlib's default AutoLocator subclasses MaxNLocator
+    assert default_ax.get_xlabel() == "Step"
+    assert type(default_ax.xaxis.get_major_locator()) is MaxNLocator
+    # x axis changes made in post_process are kept
+    assert changed_ax.get_xlabel() == "Time Step"
+    assert changed_ax.xaxis.get_major_locator() is every_five_steps
