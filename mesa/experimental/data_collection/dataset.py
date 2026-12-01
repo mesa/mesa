@@ -573,6 +573,8 @@ class DataRegistry:
         self, dataset_type, name, *args, fields: str | list[str] | None = None, **kwargs
     ) -> DataSet:
         """Create a dataset of the specified type and add it to the registry."""
+        if name in self.datasets:
+            raise RuntimeError(f"Dataset '{name}' already registered")
         dataset = dataset_type(name, *args, fields=fields, **kwargs)
         self.datasets[name] = dataset
         return dataset
@@ -624,9 +626,9 @@ class DataRegistry:
             The created NumpyAgentDataSet
 
         """
-        dataset = NumpyAgentDataSet(name, agent_type, fields=fields, n=n, dtype=dtype)
-        self.datasets[name] = dataset
-        return dataset
+        return self.create_dataset(
+            NumpyAgentDataSet, name, agent_type, fields=fields, n=n, dtype=dtype
+        )
 
     def close(self):
         """Close all datasets."""
