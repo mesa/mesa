@@ -5,6 +5,7 @@ from __future__ import annotations
 import warnings
 from collections import defaultdict
 from collections.abc import Sequence
+from copy import deepcopy
 from functools import partial
 from itertools import count
 from typing import Any, ClassVar
@@ -22,6 +23,43 @@ RNGLike = np.random.Generator | np.random.BitGenerator
 # Safe as a sentinel because spawned replications are always nonnegative, so -1
 # never collides with a real replication_id.
 PARENT_REPLICATION_ID = -1
+
+
+def _copy_scenario_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
+    """Copy built-in containers and arrays while retaining other objects by identity.
+
+    This avoids imposing ``deepcopy`` support on user-defined parameter objects.
+    Mutable state inside those objects, and objects stored inside object-dtype
+    arrays, remains shared by reference.
+    """
+    memo: dict[int, Any] = {}
+    visited: set[int] = set()
+
+    def retain_other_objects(value: Any) -> None:
+        value_id = id(value)
+        if value_id in visited:
+            return
+        visited.add(value_id)
+
+        value_type = type(value)
+        if value_type is dict:
+            for key, item in value.items():
+                retain_other_objects(key)
+                retain_other_objects(item)
+        elif value_type in (list, tuple, set, frozenset):
+            for item in value:
+                retain_other_objects(item)
+        elif value_type is np.ndarray:
+            # NumPy's copy semantics duplicate the array storage while retaining
+            # references stored in object-dtype arrays.
+            memo[value_id] = value.copy()
+        elif value_type is bytearray:
+            memo[value_id] = value.copy()
+        else:
+            memo[value_id] = value
+
+    retain_other_objects(parameters)
+    return deepcopy(parameters, memo)
 
 
 def rescale_samples(
@@ -92,6 +130,10 @@ class Scenario:
     Notes:
         All parameters are accessible via attribute access (scenario.param).
         Class-level attributes in subclasses serve as default values.
+        Built-in containers and NumPy arrays in defaults and spawned replications
+        are copied. Other parameter objects are retained by reference, including
+        mutable state inside custom objects and object-dtype arrays. Explicit
+        constructor parameters are stored as supplied.
         Scenario instances are frozen after initialisation; parameters cannot be modified.
         To create replications with derived seeds, use spawn_replications().
     """
@@ -159,7 +201,12 @@ class Scenario:
         self.seed_sequence = self.rng.bit_generator.seed_seq
         self._generator_class = self.rng.bit_generator.__class__.__name__
 
-        self.__dict__.update(self._scenario_defaults)
+        defaults = {
+            name: value
+            for name, value in self._scenario_defaults.items()
+            if name not in kwargs
+        }
+        self.__dict__.update(_copy_scenario_parameters(defaults))
         self.__dict__.update(kwargs)
         self._frozen = True
 
@@ -300,7 +347,7 @@ class Scenario:
                 rng=seed,
                 scenario_id=self.scenario_id,
                 replication_id=i,
-                **self.__dict__,
+                **_copy_scenario_parameters(self.__dict__),
             )
             for i, seed in enumerate(child_seeds, start=start)
         ]

@@ -2,6 +2,8 @@
 
 import copy
 import pickle
+from threading import Lock
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -209,6 +211,56 @@ def test_scenario_subclassing():
     assert scenario.movement is True  # Not overridden, still default
 
 
+def test_scenario_mutable_defaults_are_independent_per_instance():
+    """Mutable nested class defaults do not leak between scenarios."""
+
+    class MyScenario(Scenario):
+        options: ClassVar[dict] = {"nested": {"values": []}}
+        labels: ClassVar[list] = ["base"]
+        weights: ClassVar[np.ndarray] = np.array([1.0, 2.0])
+
+    first = MyScenario(rng=42)
+    second = MyScenario(rng=43)
+
+    first.options["nested"]["values"].append("first")
+    first.labels.append("first")
+    first.weights[0] = 99.0
+
+    assert second.options == {"nested": {"values": []}}
+    assert second.labels == ["base"]
+    assert isinstance(second.weights, np.ndarray)
+    np.testing.assert_array_equal(second.weights, [1.0, 2.0])
+    assert MyScenario.options == {"nested": {"values": []}}
+    assert MyScenario.labels == ["base"]
+    np.testing.assert_array_equal(MyScenario.weights, [1.0, 2.0])
+
+    explicit_first = MyScenario(rng=44, options={"nested": {"values": []}})
+    explicit_second = MyScenario(rng=45, options={"nested": {"values": []}})
+    explicit_first.options["nested"]["values"].append("explicit-first")
+    assert explicit_second.options == {"nested": {"values": []}}
+
+
+def test_scenario_noncopyable_defaults_and_overrides():
+    """Non-copyable defaults are preserved unless an explicit value overrides them."""
+    lock = Lock()
+
+    class LockScenario(Scenario):
+        resource: ClassVar[object] = lock
+        options: ClassVar[dict] = {"resource": lock, "nested": {"values": []}}
+
+    first = LockScenario(rng=42)
+    second = LockScenario(rng=43)
+    assert first.resource is lock
+    assert first.options["resource"] is lock
+
+    first.options["nested"]["values"].append("first")
+    assert second.options["nested"]["values"] == []
+
+    replacement = object()
+    overridden = LockScenario(rng=44, resource=replacement)
+    assert overridden.resource is replacement
+
+
 def test_scenario_subclass_with_model():
     """Test that scenario subclasses work correctly with Model."""
 
@@ -312,6 +364,43 @@ def test_scenario_spawn_replications():
     child = Scenario(rng=42, scenario_id=3).spawn_replications(4)[1]
     restored = pickle.loads(pickle.dumps(child))  # noqa: S301
     assert restored._stdlib_seed == child._stdlib_seed
+
+
+def test_spawn_replications_preserves_noncopyable_parameter_identity():
+    """Replications retain custom parameter objects and isolate containers."""
+    lock = Lock()
+    caller_options = {"nested": {"values": []}}
+    scenario = Scenario(rng=42, resource=lock, options=caller_options)
+
+    assert scenario.resource is lock
+    assert scenario.options is caller_options
+
+    first, second = scenario.spawn_replications(2)
+    assert first.resource is lock
+    assert second.resource is lock
+    assert first.options is not caller_options
+    assert first.options is not second.options
+
+    first.options["nested"]["values"].append("first")
+    assert scenario.options["nested"]["values"] == []
+    assert second.options["nested"]["values"] == []
+
+
+def test_spawned_scenarios_have_independent_mutable_parameters():
+    """Replications and restored copies do not share nested parameters."""
+
+    class MutableScenario(Scenario):
+        parameters: ClassVar[dict] = {"nested": {"values": []}}
+
+    base = MutableScenario(rng=42, scenario_id=3)
+    replicas = base.spawn_replications(2)
+    replicas[0].parameters["nested"]["values"].append("replica-0")
+    assert replicas[1].parameters == {"nested": {"values": []}}
+    assert base.parameters == {"nested": {"values": []}}
+
+    restored_replicas = copy.deepcopy(replicas)
+    restored_replicas[0].parameters["nested"]["values"].append("restored-0")
+    assert restored_replicas[1].parameters == {"nested": {"values": []}}
 
 
 def test_scenario_from():
