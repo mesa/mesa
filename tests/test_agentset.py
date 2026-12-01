@@ -1443,13 +1443,39 @@ def test_select_random_weighted_without_replacement_orders_extreme_weights(
     assert sampled.to_list() == [agents[2]]
 
 
+def test_select_random_weighted_without_replacement_is_scale_invariant(
+    monkeypatch,
+):
+    """Common scaling preserves selection, even when old keys round to zero."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    draw = 1.0 - 2**-53
+
+    base_set = AgentSet(agents, random=Random(0))
+    scaled_set = AgentSet(agents, random=Random(0))
+    monkeypatch.setattr(base_set.random, "random", lambda: draw)
+    monkeypatch.setattr(scaled_set.random, "random", lambda: draw)
+
+    weights = [0.5, 0.75, 1.0]
+    scale = 1.7e308
+    scaled_weights = [weight * scale for weight in weights]
+
+    assert all(0 < weight < float("inf") for weight in scaled_weights)
+
+    base_sample = base_set.select_random(1, weights=weights)
+    scaled_sample = scaled_set.select_random(1, weights=scaled_weights)
+
+    assert base_sample.to_list() == [agents[2]]
+    assert scaled_sample.to_list() == base_sample.to_list()
+
+
 def test_select_random_weighted_without_replacement_with_probabilities():
     """Weights normalized to probabilities select the same agents as the raw weights."""
     model = Model()
     agents = [AgentTest(model) for _ in range(2000)]
     fitness = [float(1 + i % 5) for i in range(2000)]
     total = sum(fitness)
-    # The normalized weights are O(1e-4), small enough to expose key underflow.
+    # Common scaling should preserve the seeded sample ordering.
     probabilities = [f / total for f in fitness]
 
     expected = AgentSet(agents, random=Random(42)).select_random(1000, weights=fitness)
