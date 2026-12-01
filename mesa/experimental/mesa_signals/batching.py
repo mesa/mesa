@@ -87,6 +87,10 @@ def _aggregate_observable(
     first = signals[0]
     last = signals[-1]
 
+    # a computed property sends only old, its new value is not known until read
+    if "new" not in last.additional_kwargs:
+        return [first]
+
     old = first.additional_kwargs["old"]
     new = last.additional_kwargs["new"]
 
