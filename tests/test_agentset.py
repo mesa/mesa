@@ -1431,7 +1431,7 @@ def test_select_random_weighted_without_replacement_handles_tiny_weights():
 def test_select_random_weighted_without_replacement_orders_extreme_weights(
     monkeypatch,
 ):
-    """The largest finite weight wins for a draw just below one."""
+    """Extreme weights and a zero uniform draw produce ordered keys."""
     model = Model()
     agents = [AgentTest(model) for _ in range(3)]
     agentset = AgentSet(agents, random=Random(0))
@@ -1441,6 +1441,12 @@ def test_select_random_weighted_without_replacement_orders_extreme_weights(
     sampled = agentset.select_random(1, weights=[5e-324, max_float / 2, max_float])
 
     assert sampled.to_list() == [agents[2]]
+
+    draws = iter([0.0, 0.5, 0.5])
+    monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
+    sampled = agentset.select_random(2, weights=[5e-324, max_float / 2, max_float])
+
+    assert sampled.to_list() == [agents[2], agents[1]]
 
 
 def test_select_random_weighted_without_replacement_is_scale_invariant(
