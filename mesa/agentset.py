@@ -390,9 +390,11 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 chosen = self.random.choices(items, weights=w, k=sample_size)
 
             else:
-                # Efraimidis & Spirakis (A-Res) algorithm for weighted sampling without replacement.
-                # Minimize log arrival times for the exponential race.
+                # Efraimidis–Spirakis (A-Res) as an exponential race in log space:
                 keys = []
+                # key = log(E) - log(wi), where E = -log(u); the smallest key wins.
+                # This avoids overflow for positive finite weights when 0 < u < 1;
+                # u == 0 is handled as +inf below.
                 for agent, wi in zip(items, w):
                     if wi > 0:
                         u = self.random.random()
