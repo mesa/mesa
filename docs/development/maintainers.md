@@ -59,6 +59,7 @@ All roles are expected to:
 Mesa grows through good ideas and contributions. We're all volunteers working together to make Mesa better. Don't hesitate to reach out to any maintainer to discuss your interests and potential growth within the project!
 
 ## Releases
+Feature releases (`X.Y.0`) and pre-releases are made from `main`, following the steps below. Patch releases (`X.Y.Z`) are also made from `main` as long as nothing breaking or major has been merged since the last release. Once it has, patch releases are made from a maintenance branch; see [Patch releases](#patch-releases) for what differs.
 
 To create a new release, follow these steps:
 
@@ -66,12 +67,60 @@ To create a new release, follow these steps:
 2. Navigate to the [Releases](https://github.com/mesa/mesa/releases) section in the GitHub UI and click the _Draft a new release_ button.
 3. Specify the upcoming tag in the _Choose a tag_ and _Release title_ fields (e.g., `v3.0.0`).
    - For pre-releases, add a `a`, `b`, or `rc` and a number behind the version tag (see [Versioning](https://packaging.python.org/en/latest/discussions/versioning/)), and check the box _Set as a pre-release_.
-4. Use the _Generate release notes_ button to automatically create release notes. Review them carefully for accuracy, and update labels and edit PR titles if necessary (step 1).
+4. Use the _Generate release notes_ button to automatically create release notes. Review them carefully for accuracy, and update labels and edit PR titles if necessary (step 1). Labels can be present but wrong: every PR linked from a new [migration guide](https://github.com/mesa/mesa/blob/main/docs/migration_guide.md) entry should be labelled `breaking`. If `main` had patch releases since the previous release, see [Releases after patch releases](#releases-after-patch-releases).
 5. Write a _Highlights_ section summarizing the most important features or changes in this release.
-6. Copy the release notes and save them by clicking the grey _Save draft_ button.
+6. Copy the release notes and save them by clicking the grey _Save draft_ button. The generated notes link PRs by full URL; in `HISTORY.md`, write them as `#1234`.
 7. Open a new PR to update the version number in [`mesa/__init__.py`](https://github.com/mesa/mesa/blob/main/mesa/__init__.py) and add the copied release notes to the [`HISTORY.md`](https://github.com/mesa/mesa/blob/main/HISTORY.md). For stable releases, `docs/_static/switcher.json` is updated automatically when the release tag is pushed.
 8. Once this PR is merged, return to the _Releases_ section and publish the draft release.
 9. The [`release.yml`](https://github.com/mesa/mesa/blob/main/.github/workflows/release.yml) CI workflow should automatically create and upload the package to PyPI. Verify this on [PyPI.org](https://pypi.org/project/mesa/).
 10. Finally, after release, open a new PR to update the version number in [`mesa/__init__.py`](https://github.com/mesa/mesa/blob/main/mesa/__init__.py) for the next release (e.g., `"3.1.0.dev"`).
 
 A recorded video of this process is [available here](https://youtu.be/JE44jkegmns).
+
+Steps 2–6 can also be done with the `gh` CLI:
+
+```bash
+gh api repos/mesa/mesa/releases/generate-notes -f tag_name=vX.Y.Z \
+  -f target_commitish=main -f previous_tag_name=vPREVIOUS -q .body > notes.md
+# edit notes.md: fix categories, add Highlights
+gh release create vX.Y.Z --draft --target main --title "vX.Y.Z" --notes-file notes.md  # add --prerelease for pre-releases
+```
+
+### Releases after patch releases
+The generated notes list every PR merged into `main` since the previous release tag on `main`. When patch releases were made from a maintenance branch in the meantime, for example 3.5.1 to 3.5.4 between 4.0.0a0 and 4.0.0a1, many of those PRs were already released there. Leave out:
+
+- PRs listed in the release notes of those patch releases.
+- Contributors already listed under _New Contributors_ there.
+- A PR and its revert, when both are in the range.
+
+A backport PR can adapt part of a `main` PR, for example only the bug fix and not the API change. Keep the `main` PR in the notes when the part it adds to this release wasn't backported.
+
+### Patch releases
+A patch release is tagged from `main` if `main` contains no breaking or major changes since the last release; then follow the steps above.
+
+Once `main` has moved on to work for the next feature or major release, patch releases backport fixes from `main` to the current stable series. They are then made from the `X.Y.x-maintenance` branch (for example `3.5.x-maintenance`), as described here. Which PRs qualify is decided by the [backport policy](decisions.md#releases-and-documentation).
+
+1. **Pick the PRs.** Start from PRs labelled [`backport-candidate`](https://github.com/mesa/mesa/pulls?q=is%3Apr+is%3Amerged+label%3Abackport-candidate), then go through everything else merged into `main` since the last patch release, for example with `gh pr list --repo mesa/mesa --base main --state merged --search "merged:>=YYYY-MM-DD" --limit 300`. Select the PRs that fit the backport policy. Skip anything that depends on work only on `main`.
+2. **Cherry-pick.** Create a branch from the maintenance branch and cherry-pick the selected commits with `git cherry-pick -x`, oldest first, so each commit records where it came from. `main` squash-merges, so a PR is usually one commit. To find the PR for a commit, use `gh api repos/mesa/mesa/commits/<sha>/pulls --jq '.[].number'`.
+3. **Adapt where needed.** When the API differs between `main` and the maintenance branch, adapt the change by hand and keep the original author (`git commit --author`). If a PR bundles a fix with a breaking change, backport only the fix, or skip the PR. List every adapted or partly backported PR, and every skipped PR with the reason, in the PR description.
+4. **Test.** Run the full test suite as CI does (`pytest tests/ -Werror -Wdefault::PendingDeprecationWarning`) after each group of picks, so a failure points to one PR. Test tooling may have changed since the branch was cut, so a CI fix from `main` sometimes has to be backported first.
+5. **Write the release notes.** Draft a release as in steps 2–6 above, with _Target_ set to the maintenance branch. Patch-release notes have so far been written by hand from the list of backported PRs; use the previous patch releases in [`HISTORY.md`](https://github.com/mesa/mesa/blob/main/HISTORY.md) as a template. Add the version bump and the notes as the last commit of the backport branch.
+6. **Open one PR into the maintenance branch** with all backports. Don't squash-merge it: that collapses all backports into a single commit. Once it's approved and CI passes, fast-forward the maintenance branch to the PR head instead, which keeps every commit and its SHA:
+
+   ```bash
+   git fetch upstream
+   git merge-base --is-ancestor upstream/X.Y.x-maintenance <head-sha>   # must succeed
+   git push upstream <head-sha>:refs/heads/X.Y.x-maintenance
+   ```
+
+   GitHub then marks the PR as merged. If the maintenance branch moved in the meantime, rebase the backport branch first.
+7. **Publish the release** pinned to the merged commit rather than the branch name, and mark it as the latest release (a pre-release of the next major version doesn't count as latest):
+
+   ```bash
+   gh release edit vX.Y.Z --target <head-sha> --draft=false --latest
+   ```
+
+   Check that the `release.yml` workflow uploaded the package to [PyPI](https://pypi.org/project/mesa/).
+8. **Prepare the next patch release.** Set the version on the maintenance branch to the next development version (for example `"3.5.3.dev"`).
+
+When you merge a PR on `main` that should go into the next patch release, add the `backport-candidate` label so it's easy to find later.
