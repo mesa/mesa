@@ -451,3 +451,21 @@ def test_all_spaces():
 
         found_cell = space.find_nearest_cell(pos)
         assert cell == found_cell
+
+
+def test_network_remove_cell_after_position_reset():
+    """Spatial queries never return a removed cell."""
+    graph = nx.path_graph(2)
+    net = Network(
+        graph,
+        layout={0: (0, 0), 1: (10, 0)},
+        random=random.Random(42),
+    )
+
+    cell = net[0]
+    cell.position = None
+
+    net.remove_cell(cell)
+
+    assert cell not in net.all_cells
+    assert net.find_nearest_cell(np.array([1.0, 0.0])) is net[1]

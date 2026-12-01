@@ -164,9 +164,10 @@ class Network(DiscreteSpace[Cell]):
             self._remove_cell_directed(cell)
         else:
             super().remove_cell(cell)
+
         self.G.remove_node(cell.coordinate)
 
-        if cell._position is not None and cell in self._kdtree_cells:
+        if cell in self._kdtree_cells:
             self._kdtree_cells.remove(cell)
             self._kdtree_dirty = True
 
