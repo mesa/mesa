@@ -2,6 +2,7 @@
 
 import random
 import types
+import warnings
 from typing import ClassVar
 from unittest.mock import MagicMock
 
@@ -236,6 +237,52 @@ def test_matplotlib_backend_draw_property():
                 color=None, colormap=None, alpha=1.0, vmin=0, vmax=1, colorbar=False
             ),
         )
+
+
+def test_matplotlib_backend_draw_property_constant_layer():
+    """A uniform property layer with a single color stays visible and silent."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    space = OrthogonalMooreGrid([3, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=5.0)
+
+    with warnings.catch_warnings():
+        # vmax == vmin, so normalizing would divide by zero; treat any
+        # warning (e.g. "invalid value encountered in divide") as a failure
+        warnings.simplefilter("error")
+        mb.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda l: PropertyLayerStyle(  # noqa: E741
+                color="red", alpha=0.5, colorbar=False
+            ),
+        )
+
+    # every cell shows the color at full alpha instead of NaN
+    alpha_channel = mb.ax.images[-1].get_array()[..., 3]
+    assert np.all(alpha_channel == 0.5)
+
+
+def test_matplotlib_backend_draw_property_constant_layer_hexgrid():
+    """A uniform HexGrid property layer with a single color stays visible."""
+    space = HexGrid([3, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=5.0)
+    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
+    mb.initialize_canvas()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mb.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda l: PropertyLayerStyle(  # noqa: E741
+                color="red", alpha=0.5, colorbar=False
+            ),
+        )
+
+    collection = mb.ax.collections[-1]
+    assert np.all(collection.get_facecolors()[:, 3] == 0.5)
 
 
 def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
