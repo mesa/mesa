@@ -1218,6 +1218,59 @@ def test_empty_cell_collection():
     assert at_most_result._capacity is None
 
 
+def test_cell_collection_select_preserves_mapping():
+    """Selecting cells preserves their supplied agent lists."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+
+    cell = grid[(0, 0)]
+
+    agent1 = CellAgent(model)
+    agent2 = CellAgent(model)
+
+    agent1.cell = cell
+    agent2.cell = cell
+
+    collection = CellCollection(
+        {cell: [agent1]},
+        random=model.random,
+    )
+
+    selected = collection.select(lambda c: c.coordinate == (0, 0))
+
+    assert selected[cell] == [agent1]
+    assert list(selected.agents) == [agent1]
+    assert cell.agents == [agent1, agent2]
+
+
+def test_cell_collection_select_limit_preserves_mapping():
+    """Limiting cell selection preserves supplied agent lists."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+
+    cell1 = grid[(0, 0)]
+    cell2 = grid[(0, 1)]
+
+    agent1 = CellAgent(model)
+    agent2 = CellAgent(model)
+    agent3 = CellAgent(model)
+
+    agent1.cell = cell1
+    agent2.cell = cell1
+    agent3.cell = cell2
+
+    collection = CellCollection(
+        {cell1: [agent1], cell2: [agent3]},
+        random=model.random,
+    )
+
+    selected = collection.select(at_most=1)
+
+    assert len(selected) == 1
+    assert selected.cells == (cell1,)
+    assert list(selected.agents) == [agent1]
+
+
 ### Property Layer tests
 def test_property_layer_integration():
     """Test integration of Property Layer with DiscreteSpace and Cell."""
