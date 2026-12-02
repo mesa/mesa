@@ -3,7 +3,10 @@
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import textwrap
 import threading
 from contextlib import closing
 from pathlib import Path
@@ -878,6 +881,24 @@ def test_parquet_recorder_cleanup_on_delete():
         # File should exist (buffer was flushed)
         filepath = Path(temp_dir) / "model_data.parquet"
         assert filepath.exists()
+
+
+def test_parquet_recorder_writes_buffers_at_exit(tmp_path):
+    """Rows still buffered when a script exits are written to the file."""
+    script = textwrap.dedent("""
+        from mesa import Agent, Model
+        from mesa.experimental.data_collection import DatasetConfig, ParquetDataRecorder
+
+        model = Model(rng=1)
+        Agent.create_agents(model, 3)
+        model.data_registry.track_agents(model.agents, "agents", fields=["unique_id"])
+        recorder = ParquetDataRecorder(model, {"agents": DatasetConfig()})
+        model.run_for(10)
+    """)
+    subprocess.run([sys.executable, "-c", script], cwd=tmp_path, check=True)
+
+    df = pd.read_parquet(tmp_path / "agents.parquet")
+    assert df["time"].tolist() == [t for t in range(11) for _ in range(3)]
 
 
 def test_parquet_recorder_dict_data_storage():

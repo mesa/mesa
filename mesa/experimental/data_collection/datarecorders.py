@@ -20,6 +20,7 @@ import os
 import pathlib
 import sqlite3
 import warnings
+import weakref
 from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -414,6 +415,8 @@ class ParquetDataRecorder(BaseDataRecorder):
         # Buffers for batching writes
         self.buffers: dict[str, list] = {}
         self.buffer_size = 1000  # Write every N rows
+        # Write what is still buffered when the recorder is collected or Python exits
+        weakref.finalize(self, _write_buffers, self.buffers, self.output_dir)
 
         super().__init__(model, config)
 
@@ -473,20 +476,9 @@ class ParquetDataRecorder(BaseDataRecorder):
 
     def _flush_buffer(self, dataset_name: str):
         """Write buffer to Parquet file."""
-        buffer = self.buffers[dataset_name]
-        if not buffer:
-            return
-
-        df = pd.DataFrame(buffer)
-        filepath = self.output_dir / f"{dataset_name}.parquet"
-
-        # Append to existing file or create new
-        if filepath.exists():
-            existing = pd.read_parquet(filepath)
-            df = pd.concat([existing, df], ignore_index=True)
-
-        df.to_parquet(filepath, index=False, compression="snappy")
-        buffer.clear()
+        _write_buffer(
+            self.buffers[dataset_name], self.output_dir / f"{dataset_name}.parquet"
+        )
 
     def get_table_dataframe(self, name: str) -> pd.DataFrame:
         """Read data from Parquet file."""
@@ -555,14 +547,28 @@ class ParquetDataRecorder(BaseDataRecorder):
 
         return summary_data
 
-    def __del__(self):  # pragma : no cover
-        """Flush all buffers on cleanup."""
-        with contextlib.suppress(
-            RuntimeError, ImportError, NameError, OSError, FileNotFoundError
-        ):
-            for name in self.buffers:
-                self._flush_buffer(name)
-        # super().__del__()
+
+def _write_buffer(buffer: list, filepath: pathlib.Path) -> None:
+    """Append the buffered rows to a Parquet file and empty the buffer."""
+    if not buffer:
+        return
+    import pyarrow as pa  # noqa: PLC0415
+    import pyarrow.parquet as pq  # noqa: PLC0415
+
+    df = pd.DataFrame(buffer)
+    if filepath.exists():
+        df = pd.concat([pd.read_parquet(filepath), df], ignore_index=True)
+    # On one thread: at exit, Python has already stopped its thread pools
+    table = pa.Table.from_pandas(df, preserve_index=False, nthreads=1)
+    pq.write_table(table, filepath, compression="snappy")
+    buffer.clear()
+
+
+def _write_buffers(buffers: dict[str, list], output_dir: pathlib.Path) -> None:
+    """Write all buffers of a ParquetDataRecorder that is collected or at exit."""
+    for name, buffer in buffers.items():
+        with contextlib.suppress(OSError):  # the output directory may be gone by now
+            _write_buffer(buffer, output_dir / f"{name}.parquet")
 
 
 class SQLDataRecorder(BaseDataRecorder):
