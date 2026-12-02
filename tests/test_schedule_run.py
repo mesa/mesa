@@ -228,7 +228,23 @@ class TestScheduleRecurring:
         model.run_for(10)
         assert log == [2.0, 4.0, 6.0, 8.0, 10.0]
 
-    def test_stop_generator(self):
+    def test_rejects_inline_partial(self):
+        """An inline partial is already dead, so it must fail at scheduling time."""
+        model = SimpleModel()
+        log = []
+
+        def record(value):
+            log.append(value)
+
+        with pytest.raises(ValueError, match="alive"):
+            model.schedule_recurring(partial(record, "x"), Schedule(interval=1.0))
+
+        callback = partial(record, "x")  # a partial kept in a variable still works
+        model.schedule_recurring(callback, Schedule(interval=1.0))
+        model.run_for(2)
+        assert log == ["x", "x"]
+
+    def test_cancel_generator(self):
         model = SimpleModel()
         log = []
 
@@ -237,7 +253,7 @@ class TestScheduleRecurring:
 
         gen = model.schedule_recurring(record, Schedule(interval=1.0, start=1.0))
         model.run_for(3)
-        gen.stop()
+        gen.cancel()
         model.run_for(3)
         assert len(log) == 3
 
@@ -299,3 +315,34 @@ class TestEdgeCases:
 
         assert one_off_events == [2.5]
         assert recurring_events == [2.0, 4.0, 6.0]
+
+    def test_time_stays_float_with_int_times(self):
+        """model.time stays a float when run_until or schedule_event get ints."""
+        model = SimpleModel()
+        seen = []
+
+        def fire():
+            seen.append(model.time)
+
+        model.schedule_event(fire, at=2)
+        model.run_until(4)
+        model.step()
+
+        assert isinstance(seen[0], float)
+        assert isinstance(model.time, float)
+        assert model.time == 5.0
+
+
+class TestRemovedAgent:
+    def test_removed_agent_events_do_not_run(self):
+        """A removed agent stops acting, even while it is still referenced."""
+        model = Model()
+        agent = StepAgent(model)
+        model.schedule_event(agent.step, after=0.5)
+        model.schedule_recurring(agent.step, Schedule(interval=1))
+        model.run_until(2.5)
+
+        agent.remove()
+        model.schedule_event(agent.step, after=1)
+        model.run_until(5)
+        assert agent.steps_taken == 3

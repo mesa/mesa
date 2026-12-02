@@ -12,8 +12,8 @@
 :target: https://codecov.io/gh/mesa/mesa
 ```
 
-```{image} https://img.shields.io/badge/code%20style-black-000000.svg
-:target: https://github.com/psf/black
+```{image} https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json
+:target: https://github.com/astral-sh/ruff
 ```
 
 ```{image} https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white
@@ -53,8 +53,10 @@ pip install -U mesa[rec]
 
 The `[rec]` option installs additional recommended dependencies needed for visualization, plotting, and network modeling capabilities.
 
-On a Mac, this command might cause an error stating `zsh: no matches found: mesa[all]`.
+On a Mac, this command might cause an error stating `zsh: no matches found: mesa[rec]`.
 In that case, change the command to `pip install -U "mesa[rec]"`.
+
+If the sidebar or fullscreen mode of a visualization doesn't work in a Jupyter notebook, install the Vue 2 versions of `ipyvue` and `ipyvuetify`: `pip install -U "ipyvue<3" "ipyvuetify<3"`. Solara doesn't fully support their Vue 3 versions yet ([solara#1293](https://github.com/widgetti/solara/pull/1293)).
 
 Furthermore, if you are using `nix`, Mesa comes with a flake with devShells and a runnable app:
 
