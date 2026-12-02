@@ -269,10 +269,32 @@ class TableDataSet:
 
     @property
     def data(self) -> list[dict[str, Any]]:
-        """Return the data of the dataset."""
+        """Return the data of the dataset.
+
+        This is the live list of rows, not a copy. Rows are shared with any
+        data recorder, so modifying a returned row also modifies recorded data.
+        """
         if self.rows is None:
             raise RuntimeError(f"DataSet '{self.name}' has been closed")
         return self.rows
+
+    def get_rows_since(self, index: int) -> list[dict[str, Any]]:
+        """Return the rows added since the given row index.
+
+        Rows are only ever appended, so a row index identifies a position in
+        the table that stays valid. The returned list is new, but the row dicts
+        are shared with the dataset.
+
+        Args:
+            index: the number of rows already seen
+
+        Raises:
+            RuntimeError: if the dataset has been closed
+
+        """
+        if self.rows is None:
+            raise RuntimeError(f"DataSet '{self.name}' has been closed")
+        return self.rows[index:]
 
     def close(self):
         """Close the data set."""
@@ -573,6 +595,8 @@ class DataRegistry:
         self, dataset_type, name, *args, fields: str | list[str] | None = None, **kwargs
     ) -> DataSet:
         """Create a dataset of the specified type and add it to the registry."""
+        if name in self.datasets:
+            raise RuntimeError(f"Dataset '{name}' already registered")
         dataset = dataset_type(name, *args, fields=fields, **kwargs)
         self.datasets[name] = dataset
         return dataset
@@ -624,9 +648,9 @@ class DataRegistry:
             The created NumpyAgentDataSet
 
         """
-        dataset = NumpyAgentDataSet(name, agent_type, fields=fields, n=n, dtype=dtype)
-        self.datasets[name] = dataset
-        return dataset
+        return self.create_dataset(
+            NumpyAgentDataSet, name, agent_type, fields=fields, n=n, dtype=dtype
+        )
 
     def close(self):
         """Close all datasets."""

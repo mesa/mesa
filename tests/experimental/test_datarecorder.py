@@ -2,7 +2,10 @@
 
 import json
 import os
+import sqlite3
 import tempfile
+import threading
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -19,6 +22,7 @@ from mesa.experimental.data_collection import (
     JSONDataRecorder,
     ParquetDataRecorder,
     SQLDataRecorder,
+    TableDataSet,
 )
 from mesa.experimental.data_collection.datarecorders import NumpyJSONEncoder
 from mesa.model import Model
@@ -185,6 +189,46 @@ def test_base_recorder_manual_collect():
     assert len(recorder.storage["agent_data"].blocks) > 0
 
 
+def test_base_recorder_manual_collect_same_time_overwrites():
+    """A second collect() at the same model.time replaces, not duplicates.
+
+    collect()'s own docstring recommends calling it manually "for manual
+    mode or testing", and the observable-driven path already treats a
+    second collection at the same time as an overwrite (see
+    _on_time_change). Manual collect() must do the same, or every repeated
+    manual call silently appends a duplicate row for that time.
+    """
+    model = MockModel(n=5)
+    recorder = DataRecorder(model, config={"agent_data": DatasetConfig()})
+    recorder.clear()
+
+    recorder.collect()
+    recorder.collect()
+    recorder.collect()
+
+    storage = recorder.storage["agent_data"]
+    assert len(storage.blocks) == 1
+
+    df = recorder.get_table_dataframe("agent_data")
+    assert (df["time"] == model.time).sum() == 5  # 5 agents, one snapshot
+
+
+def test_base_recorder_manual_collect_distinct_times_append():
+    """collect() calls at genuinely different times still each append."""
+    model = MockModel(n=5)
+    recorder = DataRecorder(model, config={"agent_data": DatasetConfig()})
+    recorder.clear()
+
+    recorder.collect()
+    model.step()
+    recorder.collect()
+    model.step()
+    recorder.collect()
+
+    storage = recorder.storage["agent_data"]
+    assert len(storage.blocks) == 3
+
+
 def test_base_recorder_get_all_dataframes():
     """Test get_all_dataframes method."""
     model = MockModel(n=5)
@@ -336,9 +380,12 @@ def test_data_recorder_window_eviction_custom():
     recorder = DataRecorder(model, config={"custom_data": DatasetConfig(window_size=2)})
     recorder.clear()
 
-    # Fill window
+    # Fill window across three distinct times, so the third collect()
+    # evicts the first on genuine eviction, not a same-time overwrite.
     recorder.collect()
+    model.step()
     recorder.collect()
+    model.step()
     recorder.collect()  # Should evict first
 
     storage = recorder.storage["custom_data"]
@@ -471,6 +518,86 @@ def test_json_recorder_numpy_types():
         with open(Path(temp_dir) / "numpy_data.json") as f:
             data = json.load(f)
             assert isinstance(data, list)
+
+
+def test_json_recorder_numpy_dataset_keeps_agent_ids_and_field_names(tmp_path):
+    """A numpy dataset is stored as named values per agent, as in the other recorders."""
+    model = MockModel(n=3)
+    recorder = JSONDataRecorder(
+        model, {"numpy_data": DatasetConfig()}, output_dir=tmp_path
+    )
+
+    model.step()
+
+    df = recorder.get_table_dataframe("numpy_data")
+    assert list(df.columns) == ["agent_id", "value", "other_value", "time"]
+    assert df["agent_id"].tolist() == [1, 2, 3]
+    assert df["other_value"].tolist() == [0.0, 2.0, 4.0]
+
+    recorder.save_to_json()
+    with open(tmp_path / "numpy_data.json") as f:
+        saved = json.load(f)
+    assert saved[0]["data"][2] == {"agent_id": 3, "value": 2.0, "other_value": 4.0}
+
+
+def test_json_recorder_numpy_dataset_ids_stay_aligned_after_removal(tmp_path):
+    """Removing an agent swaps the last row in; each id must keep its own values."""
+    model = MockModel(n=4)  # agent ids 1-4 hold value 0-3 (other_value is 2 * value)
+    recorder = JSONDataRecorder(
+        model, {"numpy_data": DatasetConfig()}, output_dir=tmp_path
+    )
+    recorder.collect()
+
+    # Removing agent 1 moves agent 4's row into row 0 (swap-with-last).
+    next(agent for agent in model.agents if agent.unique_id == 1).remove()
+
+    # Advance to a distinct time so the second collect() below isn't an
+    # overwrite of the first. Auto-collection is disabled across the step so
+    # it doesn't fire its own snapshot at the old time and clobber "before".
+    recorder.disable_dataset("numpy_data")
+    model.step()
+    recorder.enable_dataset("numpy_data")
+    recorder.collect()
+
+    before, after = recorder.data["numpy_data"]
+    assert {row["agent_id"]: row["value"] for row in before["data"]} == {
+        1: 0.0,
+        2: 1.0,
+        3: 2.0,
+        4: 3.0,
+    }
+    # Row order changed, so this only passes if ids travel with their values.
+    assert after["data"][0]["agent_id"] == 4
+    assert {row["agent_id"]: row["value"] for row in after["data"]} == {
+        2: 1.0,
+        3: 2.0,
+        4: 3.0,
+    }
+    assert all(row["other_value"] == 2 * row["value"] for row in after["data"])
+
+    recorder.save_to_json()
+    with open(tmp_path / "numpy_data.json") as f:
+        saved = json.load(f)
+    assert [snapshot["data"] for snapshot in saved] == [
+        before["data"],
+        after["data"],
+    ]
+
+
+def test_json_recorder_stores_a_plain_array_as_a_list(tmp_path):
+    """An array from a dataset without agent ids is stored as nested lists."""
+    model = MockModel(n=2)
+    custom_dataset = Mock(spec=DataSet)
+    custom_dataset.name = "custom_data"
+    custom_dataset.data = np.array([[1.0, 2.0]])
+    model.data_registry.datasets["custom_data"] = custom_dataset
+    recorder = JSONDataRecorder(
+        model, {"custom_data": DatasetConfig()}, output_dir=tmp_path
+    )
+
+    recorder.collect()
+
+    assert list(recorder.data["custom_data"]) == [{"time": 0.0, "data": [[1.0, 2.0]]}]
 
 
 def test_json_recorder_numpy_encoder_types():
@@ -1010,6 +1137,19 @@ def test_sql_recorder_cleanup_on_delete():
         conn.execute("SELECT 1")
 
 
+def test_sql_recorder_closes_from_another_thread():
+    """__del__ closes the connection even when gc runs it in another thread."""
+    recorder = SQLDataRecorder(MockModel(n=5))
+    conn = recorder.conn
+
+    thread = threading.Thread(target=recorder.__del__)
+    thread.start()
+    thread.join()
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        conn.execute("SELECT 1")
+
+
 def test_sql_recorder_with_file_database():
     """Test SQL recorder with file database."""
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
@@ -1104,6 +1244,62 @@ def test_recorder_start_time_behavior():
     times = df["time"].unique()
     assert 1.0 not in times
     assert 2.0 in times
+
+
+class LeavingAgent(Agent):
+    """An agent that removes itself from the model at a given time."""
+
+    def __init__(self, model, leave_at):
+        """Initialize the agent."""
+        super().__init__(model)
+        self.value = 1.0
+        model.schedule_event(self.remove, at=leave_at)
+
+
+def test_data_recorder_overwrite_keeps_earlier_snapshot():
+    """Recording a time again after it stored nothing keeps the earlier times."""
+    model = Model()
+    LeavingAgent.create_agents(model, 2, leave_at=2.5)
+    model.data_registry.track_agents(model.agents, "agents", fields=["value"])
+    recorder = DataRecorder(model, {"agents": DatasetConfig()})
+
+    model.run_for(3)  # no agents left when the run ends at 3
+    model.run_for(1)  # 3 is recorded again
+
+    df = recorder.get_table_dataframe("agents")
+    assert df["time"].tolist() == [0, 0, 1, 1, 2, 2]
+
+
+def test_json_recorder_skips_empty_snapshots(tmp_path):
+    """A snapshot taken without agents adds no row to the frame."""
+    model = Model()
+    LeavingAgent.create_agents(model, 2, leave_at=0.5)
+    model.data_registry.track_agents(model.agents, "agents", fields=["value"])
+    recorder = JSONDataRecorder(model, {"agents": DatasetConfig()}, output_dir=tmp_path)
+
+    model.run_for(2)
+
+    df = recorder.get_table_dataframe("agents")
+    assert df["time"].tolist() == [0, 0]
+    assert df["value"].tolist() == [1.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    "recorder_class", [JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder]
+)
+def test_empty_recording_has_time_column(tmp_path, recorder_class):
+    """A dataset with nothing recorded gives an empty frame with a time column."""
+    model = MockModel(n=2)
+    kwargs = {} if recorder_class is SQLDataRecorder else {"output_dir": tmp_path}
+    recorder = recorder_class(
+        model, {"model_data": DatasetConfig(start_time=10)}, **kwargs
+    )
+
+    model.run_for(2)
+
+    df = recorder.get_table_dataframe("model_data")
+    assert df.empty
+    assert df.columns.tolist() == ["time"]
 
 
 @pytest.mark.parametrize(
@@ -1217,3 +1413,171 @@ def test_run_ended_before_start_can_resume(run_method):
     getattr(model, run_method)(10 if run_method == "run_for" else 12)
 
     assert recorder.get_table_dataframe("state")["time"].tolist() == [10, 12]
+
+
+class EventModel(Model):
+    """A model that adds a row to a TableDataSet on selected steps."""
+
+    def __init__(self, recorder_cls, output_dir, add_row_at=None):
+        """Create the dataset and a recorder of the given class."""
+        super().__init__(rng=42)
+        self.add_row_at = add_row_at
+        self.events = self.data_registry.create_dataset(
+            TableDataSet, "events", fields=["what"]
+        )
+        kwargs = {
+            JSONDataRecorder: {"output_dir": output_dir},
+            ParquetDataRecorder: {"output_dir": output_dir},
+        }.get(recorder_cls, {})
+        self.recorder = recorder_cls(self, config={"events": {}}, **kwargs)
+
+    def step(self):
+        """Add a row if this step is selected."""
+        if self.add_row_at is None or self.time in self.add_row_at:
+            self.events.add_row({"what": self.time})
+
+
+TABLE_RECORDERS = [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_dataset_rows_recorded_once(recorder_cls, tmp_path):
+    """Rows of a TableDataSet are recorded once, stamped with the time they were added."""
+    model = EventModel(recorder_cls, tmp_path)
+    model.run_for(3)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert len(df) == 3
+    assert list(df["what"]) == list(df["time"])
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_dataset_sparse_rows_over_two_runs(recorder_cls, tmp_path):
+    """Rows added on only some steps survive a run that continues from the end time."""
+    model = EventModel(recorder_cls, tmp_path, add_row_at={2, 3, 5})
+    model.run_for(3)
+    model.run_for(3)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [2, 3, 5]
+    assert list(df["what"]) == list(df["time"])
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_dataset_collect_at_recorded_time(recorder_cls, tmp_path):
+    """Collecting again at an already recorded time keeps all rows."""
+    model = EventModel(recorder_cls, tmp_path)
+    model.run_for(2)
+    model.recorder.collect()
+    model.run_for(1)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3]
+    assert list(df["what"]) == list(df["time"])
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_dataset_overwrite_keeps_recorded_rows(recorder_cls, tmp_path):
+    """An overwrite never deletes the recorded rows of an append-only dataset."""
+    model = EventModel(recorder_cls, tmp_path)
+    model.run_for(2)
+    model.recorder._record_dataset("events", model.time, is_overwrite=True)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2]
+    assert list(df["what"]) == list(df["time"])
+
+
+@pytest.mark.parametrize("numpy_dataset", [False, True])
+def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
+    """An empty overwrite stays deleted after the database connection closes."""
+
+    class TrackedAgent(Agent):
+        """Keep NumPy field descriptors local to this test."""
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.value = 1
+
+    model = Model()
+    if numpy_dataset:
+        model.data_registry.track_agents_numpy(TrackedAgent, "agents", fields=["value"])
+    else:
+        model.data_registry.track_agents(model.agents, "agents", fields=["value"])
+    agent = TrackedAgent(model)
+    db_path = tmp_path / "snapshots.db"
+    recorder = SQLDataRecorder(model, {"agents": DatasetConfig()}, db_path=db_path)
+    try:
+        model.run_for(1)
+        assert recorder.get_table_dataframe("agents")["time"].tolist() == [0, 1]
+        agent.remove()
+        model.run_for(1)  # overwrite the previous run-end snapshot with no agents
+        assert recorder.get_table_dataframe("agents")["time"].tolist() == [0]
+    finally:
+        recorder.conn.close()
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        rows = connection.execute('SELECT time FROM "agents"').fetchall()
+    assert rows == [(0.0,)]
+
+
+@pytest.mark.parametrize("storage", ["list", "dict", "numpy"])
+@pytest.mark.parametrize("failure", ["conversion", "insert"])
+def test_sql_failed_overwrite_preserves_previous_snapshot(
+    tmp_path, storage, failure, monkeypatch
+):
+    """A failed replacement rolls back its delete, including after reopening."""
+    model = Model()
+
+    class TrackedAgent(Agent):
+        pass
+
+    if storage == "numpy":
+        model.data_registry.track_agents_numpy(TrackedAgent, "state", fields="value")
+    else:
+        model.value = 1
+        model.data_registry.track_model(model, "state", fields="value")
+    db_path = tmp_path / "snapshots.db"
+    recorder = SQLDataRecorder(model, db_path=db_path)
+    recorder._initialize_dataset_storage("state", None)
+    if storage == "numpy":
+        agent = TrackedAgent(model)
+        agent.value = 1
+        original = np.array([[1.0]])
+    elif storage == "list":
+        original = [{"value": 1}]
+    else:
+        original = {"value": 1}
+    recorder._store_dataset_snapshot("state", 0, original)
+    recorder._store_dataset_snapshot("state", 1, original)
+    bad_value = object()
+    data = {
+        "list": [{"value": bad_value}],
+        "dict": {"value": bad_value},
+        "numpy": np.array([[bad_value]], dtype=object),
+    }[storage]
+    try:
+
+        def fail_conversion(*args, **kwargs):
+            raise ValueError("snapshot conversion failed")
+
+        if failure == "conversion":
+            monkeypatch.setattr(pd, "DataFrame", fail_conversion)
+            error = ValueError
+        else:
+            error = (sqlite3.Error, pd.errors.DatabaseError)
+        with pytest.raises(error):
+            recorder._store_dataset_snapshot("state", 1, data, is_overwrite=True)
+        assert not recorder.conn.in_transaction
+        assert recorder.conn.execute('SELECT time, value FROM "state"').fetchall() == [
+            (0.0, 1.0),
+            (1.0, 1.0),
+        ]
+    finally:
+        recorder.conn.close()
+        model.data_registry.close()
+    with closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute('SELECT time, value FROM "state"').fetchall() == [
+            (0.0, 1.0),
+            (1.0, 1.0),
+        ]

@@ -55,9 +55,9 @@ network = [
 ]
 viz = [
   "matplotlib",
-  "solara>=1.34.0",
+  "solara>=1.65.2",
   "websockets<14",
-  "altair",
+  "altair>=5.4",
   "starlette",
 ]
 # Dev and CI stuff

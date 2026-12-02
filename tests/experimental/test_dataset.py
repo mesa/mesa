@@ -50,6 +50,89 @@ def test_data_registry_create_dataset():
     assert dataset.fields == ["a", "b"]
 
 
+@pytest.mark.parametrize(
+    "method", ["create_dataset", "track_agents", "track_model", "track_agents_numpy"]
+)
+def test_data_registry_rejects_duplicate_names(method):
+    """Every creation path preserves a dataset already registered under the name."""
+    registry = DataRegistry()
+    original = registry.create_dataset(TableDataSet, "state", fields="value")
+    original.add_row({"value": 7})
+    model = Model()
+    model.value = 3
+
+    class TrackedAgent(Agent):
+        pass
+
+    calls = {
+        "create_dataset": lambda: registry.create_dataset(
+            TableDataSet, "state", fields="value"
+        ),
+        "track_agents": lambda: registry.track_agents(
+            model.agents, "state", fields="value"
+        ),
+        "track_model": lambda: registry.track_model(model, "state", fields="value"),
+        "track_agents_numpy": lambda: registry.track_agents_numpy(
+            TrackedAgent, "state", fields="value"
+        ),
+    }
+    with pytest.raises(RuntimeError, match="Dataset 'state' already registered"):
+        calls[method]()
+
+    assert registry["state"] is original
+    assert original.data == [{"value": 7}]
+    assert "value" not in TrackedAgent.__dict__
+    assert TrackedAgent._datasets == set()
+
+
+def test_data_registry_duplicate_does_not_construct_dataset():
+    """Reject a duplicate before its constructor can have any side effects."""
+    registry = DataRegistry()
+    original = registry.create_dataset(TableDataSet, "state", fields="value")
+
+    def unexpected_constructor(*args, **kwargs):
+        pytest.fail("a duplicate dataset must not be constructed")
+
+    with pytest.raises(RuntimeError, match="Dataset 'state' already registered"):
+        registry.create_dataset(unexpected_constructor, "state", fields="value")
+    assert registry["state"] is original
+
+
+def test_data_registry_duplicate_preserves_numpy_storage():
+    """Rejected NumPy tracking must not replace properties on the agent class."""
+
+    class TrackedAgent(Agent):
+        pass
+
+    model = Model()
+    registry = model.data_registry
+    original = registry.track_agents_numpy(
+        TrackedAgent, "state", fields="value", n=2, dtype=np.int64
+    )
+    assert original._agent_data.shape == (2, 1)
+    assert original.dtype == np.int64
+    agent = TrackedAgent(model)
+    agent.value = 7
+    original_property = TrackedAgent.value
+    original_data = original.data_copy
+    original_ids = original.agent_ids.copy()
+    try:
+        with pytest.raises(RuntimeError, match="Dataset 'state' already registered"):
+            registry.track_agents_numpy(
+                TrackedAgent, "state", fields="value", n=5, dtype=np.float32
+            )
+        assert registry["state"] is original
+        assert TrackedAgent.value is original_property
+        assert agent.value == 7
+        np.testing.assert_array_equal(original.data, original_data)
+        np.testing.assert_array_equal(original.agent_ids, original_ids)
+        assert original.active_agents == [agent]
+        agent.value = 9
+        assert original.data[0, 0] == 9
+    finally:
+        original.close()
+
+
 def test_data_registry_iteration():
     """Test DataRegistry __iter__."""
     registry = DataRegistry()
