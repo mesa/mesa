@@ -286,6 +286,51 @@ def test_altair_backend_draw_property_layer_with_nan():
     assert domain == [0.0, 35.0]
 
 
+def test_matplotlib_backend_draw_property_layer_all_nan():
+    """An all-NaN layer renders fully transparent instead of crashing."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.nan
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=False),  # noqa: E741
+    )
+    alpha = np.asarray(mb.ax.get_images()[-1].get_array()[..., 3], dtype=float)
+    assert np.nanmean(alpha > 0.01) == 0
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=False),  # noqa: E741
+    )
+    image = mb.ax.get_images()[-1].get_array()
+    assert np.ma.count_masked(image) == layer.size
+
+
+def test_altair_backend_draw_property_layer_all_nan():
+    """An all-NaN layer does not crash the color scale."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.nan
+
+    chart = ab.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=True),  # noqa: E741
+    )
+    domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
+    assert all(np.isnan(v) for v in domain)
+
+
 def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
     """A layer without a colorbar does not clear the previous layer's colorbar."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
