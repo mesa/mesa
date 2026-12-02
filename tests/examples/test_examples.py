@@ -1,5 +1,7 @@
 # noqa: D100
+import copy
 import gc
+import random
 import weakref
 
 import pytest
@@ -107,6 +109,26 @@ def test_virus_on_network():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_virus_on_network_reproducibility():
+    """The model RNG controls both the network and the collected trajectory."""
+    global_state = random.getstate()
+    try:
+        random.seed(1)
+        first = VirusOnNetwork(num_nodes=30, avg_node_degree=4, rng=123)
+        random.seed(2)
+        second = VirusOnNetwork(num_nodes=30, avg_node_degree=4, rng=123)
+    finally:
+        random.setstate(global_state)
+
+    assert set(first.grid.G.edges()) == set(second.grid.G.edges())
+
+    first.run_for(10)
+    second.run_for(10)
+    assert first.datacollector.get_model_vars_dataframe().equals(
+        second.datacollector.get_model_vars_dataframe()
+    )
 
 
 def test_boid_flockers():  # noqa: D103
@@ -256,6 +278,42 @@ def test_tram_model_reaches_every_stop_across_parameters():
 
         peak = model.datacollector.get_model_vars_dataframe()["Speed"].max()
         assert peak <= cruise_speed + 1e-9
+
+
+def agent_states(model):
+    """Return the simple attributes of every agent, to compare two models."""
+    simple = (int, float, str, bool, tuple)
+    return sorted(
+        (
+            type(agent).__name__,
+            agent.unique_id,
+            tuple(
+                sorted(
+                    (name, value)
+                    for name, value in vars(agent).items()
+                    if isinstance(value, simple) and not name.startswith("_")
+                )
+            ),
+        )
+        for agent in model.agents
+    )
+
+
+def test_alliance_formation_deepcopy_behaves_like_the_original():
+    """A deep-copied model, including its meta-agents, continues identically."""
+    model = MultiLevelAllianceModel(scenario=AllianceScenario(rng=42))
+    model.run_for(5)
+
+    clone = copy.deepcopy(model)
+    assert agent_states(clone) == agent_states(model)
+
+    for _ in range(5):
+        model.run_for(1)
+        clone.run_for(1)
+
+    assert clone.time == model.time
+    assert clone.random.getstate() == model.random.getstate()
+    assert agent_states(clone) == agent_states(model)
 
 
 def test_tram_model():  # noqa: D103

@@ -1,5 +1,6 @@
 """Tests for the Scenario class and the rescale_samples utility."""
 
+import copy
 import pickle
 
 import numpy as np
@@ -90,11 +91,85 @@ def test_scenario_serialization():
     # test the not implemented error for a non numpy BitGenerator
     scenario = Scenario(rng=42)
     state = list(scenario.__getstate__())
-    state[-1] = "NotARealBitGenerator"  # the _generator_class slot
+    state[5] = "NotARealBitGenerator"  # the _generator_class slot
 
     restored = Scenario.__new__(Scenario)
     with pytest.raises(NotImplementedError):
         restored.__setstate__(tuple(state))
+
+
+def test_scenario_deserialization_rejects_non_generator_rng():
+    """Reject serialized RNG values that are not NumPy Generators."""
+    scenario = Scenario(rng=42)
+    state = list(scenario.__getstate__())
+    state[-1] = object()
+
+    restored = Scenario.__new__(Scenario)
+    with pytest.raises(
+        TypeError, match="serialized scenario rng must be a NumPy Generator"
+    ):
+        restored.__setstate__(tuple(state))
+
+
+def test_scenario_deserialization_rejects_mismatched_bit_generator():
+    """Reject a serialized Generator with a different bit-generator class."""
+    scenario = Scenario(rng=42)
+    state = list(scenario.__getstate__())
+    state[-1] = np.random.Generator(np.random.Philox(42))
+
+    restored = Scenario.__new__(Scenario)
+    with pytest.raises(
+        ValueError,
+        match="serialized scenario rng does not match its bit generator class",
+    ):
+        restored.__setstate__(tuple(state))
+
+
+def test_model_pickle_and_deepcopy_preserve_rng_state_and_aliases():
+    """Round-tripped models retain their RNGs and generator relationships."""
+    model = Model(rng=42)
+    model.rng.random(3)
+    model.child = Model(rng=17)
+    model.child.rng.random(5)
+
+    restored_models = (
+        pickle.loads(pickle.dumps(model)),  # noqa: S301
+        copy.deepcopy(model),
+    )
+    for restored in restored_models:
+        for original_model, restored_model in (
+            (model, restored),
+            (model.child, restored.child),
+        ):
+            assert restored_model.scenario.rng is restored_model.rng
+            assert (
+                restored_model.scenario.seed_sequence
+                is restored_model.rng.bit_generator.seed_seq
+            )
+            assert (
+                restored_model.rng.bit_generator.state
+                == original_model.rng.bit_generator.state
+            )
+            expected_next = copy.deepcopy(original_model.rng).random()
+            assert restored_model.rng.random() == expected_next
+
+    # Replacing the public scenario property intentionally permits a separate
+    # Scenario RNG; serialization must preserve that distinct object as well.
+    model_with_separate_scenario_rng = Model(rng=42)
+    model_with_separate_scenario_rng.scenario = Scenario(rng=7)
+    model_with_separate_scenario_rng.rng.random(3)
+    model_with_separate_scenario_rng.scenario.rng.random(5)
+
+    restored = pickle.loads(pickle.dumps(model_with_separate_scenario_rng))  # noqa: S301
+    assert restored.scenario.rng is not restored.rng
+    assert (
+        restored.scenario.rng.bit_generator.state
+        == model_with_separate_scenario_rng.scenario.rng.bit_generator.state
+    )
+    assert (
+        restored.rng.bit_generator.state
+        == model_with_separate_scenario_rng.rng.bit_generator.state
+    )
 
 
 def test_agent_scenario_property():
@@ -385,3 +460,69 @@ def test_from_ndarray_returns_subclass():
     scenarios = MyScenario.from_ndarray(samples, ["x"], rng=42)
 
     assert isinstance(scenarios[0], MyScenario)
+
+
+@pytest.mark.parametrize(
+    "batch_sizes", [(2, 2), (1, 0, 3), (0, 4), (4,), (np.int64(2), np.int64(2))]
+)
+def test_spawn_replications_continues_ids(batch_sizes):
+    """Splitting a batch preserves ids, parameters and random streams."""
+
+    class ParameterScenario(Scenario):
+        density: float = 0.8
+
+    parent = ParameterScenario(rng=42, scenario_id=10)
+    children = [child for n in batch_sizes for child in parent.spawn_replications(n)]
+    expected = ParameterScenario(rng=42, scenario_id=10).spawn_replications(4)
+
+    assert [child.replication_id for child in children] == list(range(4))
+    assert all(type(child.replication_id) is int for child in children)
+    for child, control in zip(children, expected):
+        assert isinstance(child, ParameterScenario)
+        assert child.scenario_id == 10
+        assert child.density == 0.8
+        assert child.seed_sequence.spawn_key == control.seed_sequence.spawn_key
+        assert child.rng.random() == control.rng.random()
+        assert dict(child) == {"density": 0.8}
+        assert len(child) == 1
+        assert "_replications_spawned" not in child.to_dict()
+    assert dict(parent) == {"density": 0.8}
+    with pytest.raises(TypeError, match="frozen"):
+        parent._replications_spawned = 0
+
+
+def test_spawn_replications_independent_parents():
+    """Each parent starts its own replication count at zero."""
+    first = Scenario(rng=42)
+    second = Scenario(rng=43)
+    first.spawn_replications(3)
+    assert [s.replication_id for s in second.spawn_replications(2)] == [0, 1]
+    assert [s.replication_id for s in first.spawn_replications(2)] == [3, 4]
+
+
+def test_spawn_replications_invalid_count():
+    """Rejected batch sizes do not consume replication ids or seeds."""
+    parent = Scenario(rng=42)
+    parent.spawn_replications(2)
+    for n, error in [(-1, ValueError), (1.5, TypeError)]:
+        with pytest.raises(error):
+            parent.spawn_replications(n)
+    child = parent.spawn_replications(1)[0]
+    assert child.replication_id == 2
+    assert child.seed_sequence.spawn_key == (2,)
+
+
+def test_spawn_replications_after_pickle():
+    """A restored parent continues both replication ids and child seeds."""
+    seed = np.random.SeedSequence(42)
+    seed.spawn(3)
+    parent = Scenario(rng=seed, scenario_id=10, density=0.8)
+    parent.spawn_replications(2)
+    restored = pickle.loads(pickle.dumps(parent))  # noqa: S301
+    actual = restored.spawn_replications(2)
+    expected = parent.spawn_replications(2)
+    assert [child.replication_id for child in actual] == [2, 3]
+    for child, control in zip(actual, expected):
+        assert child.seed_sequence.spawn_key == control.seed_sequence.spawn_key
+        assert child.rng.random() == control.rng.random()
+        assert dict(child) == {"density": 0.8}
