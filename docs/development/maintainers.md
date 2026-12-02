@@ -67,15 +67,33 @@ To create a new release, follow these steps:
 2. Navigate to the [Releases](https://github.com/mesa/mesa/releases) section in the GitHub UI and click the _Draft a new release_ button.
 3. Specify the upcoming tag in the _Choose a tag_ and _Release title_ fields (e.g., `v3.0.0`).
    - For pre-releases, add a `a`, `b`, or `rc` and a number behind the version tag (see [Versioning](https://packaging.python.org/en/latest/discussions/versioning/)), and check the box _Set as a pre-release_.
-4. Use the _Generate release notes_ button to automatically create release notes. Review them carefully for accuracy, and update labels and edit PR titles if necessary (step 1).
+4. Use the _Generate release notes_ button to automatically create release notes. Review them carefully for accuracy, and update labels and edit PR titles if necessary (step 1). Labels can be present but wrong: every PR linked from a new [migration guide](https://github.com/mesa/mesa/blob/main/docs/migration_guide.md) entry should be labelled `breaking`. If `main` had patch releases since the previous release, see [Releases after patch releases](#releases-after-patch-releases).
 5. Write a _Highlights_ section summarizing the most important features or changes in this release.
-6. Copy the release notes and save them by clicking the grey _Save draft_ button.
+6. Copy the release notes and save them by clicking the grey _Save draft_ button. The generated notes link PRs by full URL; in `HISTORY.md`, write them as `#1234`.
 7. Open a new PR to update the version number in [`mesa/__init__.py`](https://github.com/mesa/mesa/blob/main/mesa/__init__.py) and add the copied release notes to the [`HISTORY.md`](https://github.com/mesa/mesa/blob/main/HISTORY.md). For stable releases, `docs/_static/switcher.json` is updated automatically when the release tag is pushed.
 8. Once this PR is merged, return to the _Releases_ section and publish the draft release.
 9. The [`release.yml`](https://github.com/mesa/mesa/blob/main/.github/workflows/release.yml) CI workflow should automatically create and upload the package to PyPI. Verify this on [PyPI.org](https://pypi.org/project/mesa/).
 10. Finally, after release, open a new PR to update the version number in [`mesa/__init__.py`](https://github.com/mesa/mesa/blob/main/mesa/__init__.py) for the next release (e.g., `"3.1.0.dev"`).
 
 A recorded video of this process is [available here](https://youtu.be/JE44jkegmns).
+
+Steps 2–6 can also be done with the `gh` CLI:
+
+```bash
+gh api repos/mesa/mesa/releases/generate-notes -f tag_name=vX.Y.Z \
+  -f target_commitish=main -f previous_tag_name=vPREVIOUS -q .body > notes.md
+# edit notes.md: fix categories, add Highlights
+gh release create vX.Y.Z --draft --target main --title "vX.Y.Z" --notes-file notes.md  # add --prerelease for pre-releases
+```
+
+### Releases after patch releases
+The generated notes list every PR merged into `main` since the previous release tag on `main`. When patch releases were made from a maintenance branch in the meantime, for example 3.5.1 to 3.5.4 between 4.0.0a0 and 4.0.0a1, many of those PRs were already released there. Leave out:
+
+- PRs listed in the release notes of those patch releases.
+- Contributors already listed under _New Contributors_ there.
+- A PR and its revert, when both are in the range.
+
+A backport PR can adapt part of a `main` PR, for example only the bug fix and not the API change. Keep the `main` PR in the notes when the part it adds to this release wasn't backported.
 
 ### Patch releases
 A patch release is tagged from `main` if `main` contains no breaking or major changes since the last release; then follow the steps above.
