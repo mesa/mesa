@@ -558,6 +558,10 @@ def test_agentset_set_element_wise():
     agentset.set("energy", 7)
     assert agentset.get("energy") == [7] * len(agentset)
 
+    scalar_array = np.array(7)
+    agentset.set("energy", scalar_array)
+    assert all(agent.energy is scalar_array for agent in agentset)
+
     # a string is a scalar, not a per-character sequence
     agentset.set("label", "abcde")
     assert agentset.get("label") == ["abcde"] * len(agentset)

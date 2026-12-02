@@ -147,6 +147,17 @@ def test_create_agents_broadcasts_scalars_and_unordered_values(value):
     assert len({id(v) for v in values}) == 1
 
 
+def test_create_agents_broadcasts_zero_dimensional_numpy_array():
+    """A zero-dimensional ndarray is scalar-like and is broadcast by reference."""
+    model = Model(rng=42)
+    value = np.array(7)
+
+    _ValueAgent.create_agents(model, 4, value=value)
+
+    values = [agent.value for agent in model.agents]
+    assert all(agent_value is value for agent_value in values)
+
+
 class _OrderedSet(collections.abc.Set, collections.abc.Sequence):
     """A container that is both a Set and a Sequence, as AgentSet is."""
 
@@ -306,6 +317,24 @@ def test_agent_from_dataframe():
     df_with_index.index = range(100, 100 + n)
     agents = TestAgent.from_dataframe(model, df_with_index, extra_attr=5)
     assert [a.value for a in agents] == list(range(n))
+
+
+def test_agent_from_dataframe_broadcasts_zero_dimensional_numpy_array():
+    """A zero-dimensional ndarray is accepted as a constant kwarg."""
+
+    class TestAgent(Agent):
+        def __init__(self, model, value=None):
+            super().__init__(model)
+            self.value = value
+
+    model = Model()
+    df = pd.DataFrame(index=range(2))
+    value = np.array(7)
+
+    agents = TestAgent.from_dataframe(model, df, value=value)
+
+    assert len(agents) == 2
+    assert all(agent.value is value for agent in agents)
 
 
 def test_agent_str():

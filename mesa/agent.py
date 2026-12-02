@@ -127,9 +127,11 @@ class Agent[M: Model]:
             AgentSet containing the agents created.
 
         Warning:
-            A list, tuple, ndarray, or pandas Series argument is treated as one
-            value per agent and must have length n; a length mismatch raises
-            ValueError. This is especially easy to hit with coordinate tuples:
+            A list, tuple, non-zero-dimensional ndarray, or pandas Series
+            argument is treated as one value per agent and must have length n;
+            a length mismatch raises ValueError. A zero-dimensional ndarray is
+            broadcast like a scalar. This is especially easy to hit with
+            coordinate tuples:
             create_agents(model, 2, pos=(10, 20)) does NOT give both agents
             pos=(10, 20); it gives agent 0 pos=10 and agent 1 pos=20, since the
             tuple's length (2) matches n (2).
@@ -197,7 +199,9 @@ class Agent[M: Model]:
             to the DataFrame before calling this method.
         """
         for key, value in kwargs.items():
-            if isinstance(value, (list, np.ndarray, tuple, pd.Series)):
+            if isinstance(value, (list, tuple, pd.Series)) or (
+                isinstance(value, np.ndarray) and value.ndim > 0
+            ):
                 raise TypeError(
                     f"from_dataframe does not support sequence data in kwargs ('{key}'). "
                     "Please add this data to the DataFrame before calling from_dataframe."

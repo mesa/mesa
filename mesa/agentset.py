@@ -145,7 +145,8 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
     any ``collections.abc.Sequence`` -- ``list``, ``tuple``, ``range``,
     ``collections.deque``, ``array.array`` -- as well as ``numpy.ndarray``,
     ``pandas.Series`` and ``pandas.Index``, which are sized and ordered but do
-    not register as ``Sequence``.
+    not register as ``Sequence``. Zero-dimensional NumPy arrays are scalar-like
+    and are broadcast.
 
     Strings and bytes are sequences, but treating them element-wise is almost
     never what a caller means, so they are broadcast like any other scalar, as
@@ -179,9 +180,13 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
         ValueError: If ``strict`` and ``value`` is a sequence whose length is
             not ``n``.
     """
-    if isinstance(
+    is_sequence = isinstance(
         value, (Sequence, np.ndarray, pd.Series, pd.Index)
-    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
+    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet))
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        is_sequence = False
+
+    if is_sequence:
         if len(value) == n:
             _warn_if_object_shared_between_agents(value)
             return value
