@@ -169,6 +169,18 @@ def test_plain_cell_attribute_is_not_checked(model):
         assert citizen.home is model.ground[2, 2]
 
 
+def test_cell_agent_moves_when_a_location_space_is_missing(model):
+    """A location without a cell doesn't need its space for CellAgent moves."""
+
+    class Commuter(CellAgent):
+        work = CellLocation("nowhere")  # the model has no model.nowhere
+
+    commuter = Commuter(model)
+    commuter.cell = model.ground[1, 1]
+    commuter.cell = model.ground[2, 2]
+    assert commuter.cell is model.ground[2, 2]
+
+
 @pytest.mark.parametrize("second_space", ["ground", "alias"])
 def test_followers_cannot_enter_the_same_space_together(model, second_space):
     """Pending followers are checked before any memberships change, even via aliases."""

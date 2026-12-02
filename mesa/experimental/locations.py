@@ -561,8 +561,10 @@ def _check_unique(agent: Agent, name: str, space, space_name: str, pending=()) -
 
 def _check_cell_agent(agent: Agent, cell: Cell) -> None:
     """Check CellAgent.cell against the locations in the space of its new cell."""
+    state = agent.__dict__
     for location in agent._mesa_locations:
-        if isinstance(location, CellLocation):
+        # A location without a cell can't conflict, and its space may not exist
+        if isinstance(location, CellLocation) and state.get(location._key) is not None:
             space = location._space(agent)
             if space._cells.get(cell.coordinate) is cell:
                 _check_unique(agent, "cell", space, location.space_name)
