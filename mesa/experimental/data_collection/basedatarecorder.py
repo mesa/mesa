@@ -295,7 +295,7 @@ class BaseDataRecorder(ABC):
                 continue
 
             self._record_dataset(name, current_time)
-            if (current_time - config.start_time) % config.interval == 0:
+            if current_time >= config._next_collection:
                 config.update_next_collection(current_time)
 
     @abstractmethod

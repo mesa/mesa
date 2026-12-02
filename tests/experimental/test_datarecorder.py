@@ -189,6 +189,19 @@ def test_base_recorder_manual_collect():
     assert len(recorder.storage["agent_data"].blocks) > 0
 
 
+def test_manual_collect_before_start_time_keeps_the_schedule():
+    """collect() before start_time records once and leaves the schedule at start_time."""
+    model = Model(rng=3)
+    model.value = 4
+    model.data_registry.track_model(model, "state", fields=["value"])
+    recorder = DataRecorder(model, {"state": DatasetConfig(start_time=10, interval=5)})
+
+    recorder.collect()
+    model.run_for(12)
+
+    assert recorder.get_table_dataframe("state")["time"].tolist() == [0.0, 10.0, 12.0]
+
+
 def test_base_recorder_get_all_dataframes():
     """Test get_all_dataframes method."""
     model = MockModel(n=5)
