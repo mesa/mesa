@@ -6,6 +6,7 @@ from dataclasses import fields
 import altair as alt
 import numpy as np
 import pandas as pd
+from altair.utils.core import infer_vegalite_type_for_pandas
 from matplotlib.colors import to_rgb
 
 import mesa
@@ -25,6 +26,13 @@ class AltairBackend(AbstractRenderer):
 
     This module provides an Altair-based renderer for visualizing Mesa model spaces,
     agents, and property layers with interactive charting capabilities.
+
+    Note:
+        Altair embeds the chart data in the chart specification and limits it
+        to 5000 rows by default. Rendering a space with more than 5000 agents,
+        grid cells, or property layer values raises ``MaxRowsError``. To lift
+        the limit, call ``alt.data_transformers.disable_max_rows()`` once at
+        the start of your app, before launching ``SolaraViz``.
     """
 
     def initialize_canvas(self) -> None:
@@ -292,10 +300,31 @@ class AltairBackend(AbstractRenderer):
                 for key, value in tooltip.items():
                     column_data[key][i] = value
 
-        for key, values in column_data.items():
-            df[key] = values
-
-        tooltip_list.extend(sorted(all_tooltips_key))
+        # Prefix the original label so post-processing can find the column.
+        tooltip_fields = set()
+        for key in sorted(all_tooltips_key, key=str):
+            tooltip_title = str(key)
+            field = f"tooltip_{tooltip_title}"
+            if field in tooltip_fields:
+                raise ValueError(
+                    f"Tooltip keys must have distinct string labels: {tooltip_title!r}"
+                )
+            tooltip_fields.add(field)
+            df[field] = column_data[key]
+            inferred_type = infer_vegalite_type_for_pandas(df[field])
+            if isinstance(inferred_type, tuple):
+                inferred_type = inferred_type[0]
+            # Vega-Lite treats dots and brackets as paths unless escaped.
+            escaped_field = field.replace("\\", "\\\\")
+            for character in ".[]":
+                escaped_field = escaped_field.replace(character, f"\\{character}")
+            tooltip_list.append(
+                alt.Tooltip(
+                    field=escaped_field,
+                    title=tooltip_title,
+                    type=inferred_type,
+                )
+            )
 
         # Handle custom colormapping
         cmap = kwargs.pop("cmap", "viridis")

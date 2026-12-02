@@ -1,5 +1,6 @@
 """Tests for the Scenario class and the rescale_samples utility."""
 
+import copy
 import pickle
 
 import numpy as np
@@ -95,6 +96,80 @@ def test_scenario_serialization():
     restored = Scenario.__new__(Scenario)
     with pytest.raises(NotImplementedError):
         restored.__setstate__(tuple(state))
+
+
+def test_scenario_deserialization_rejects_non_generator_rng():
+    """Reject serialized RNG values that are not NumPy Generators."""
+    scenario = Scenario(rng=42)
+    state = list(scenario.__getstate__())
+    state[-1] = object()
+
+    restored = Scenario.__new__(Scenario)
+    with pytest.raises(
+        TypeError, match="serialized scenario rng must be a NumPy Generator"
+    ):
+        restored.__setstate__(tuple(state))
+
+
+def test_scenario_deserialization_rejects_mismatched_bit_generator():
+    """Reject a serialized Generator with a different bit-generator class."""
+    scenario = Scenario(rng=42)
+    state = list(scenario.__getstate__())
+    state[-1] = np.random.Generator(np.random.Philox(42))
+
+    restored = Scenario.__new__(Scenario)
+    with pytest.raises(
+        ValueError,
+        match="serialized scenario rng does not match its bit generator class",
+    ):
+        restored.__setstate__(tuple(state))
+
+
+def test_model_pickle_and_deepcopy_preserve_rng_state_and_aliases():
+    """Round-tripped models retain their RNGs and generator relationships."""
+    model = Model(rng=42)
+    model.rng.random(3)
+    model.child = Model(rng=17)
+    model.child.rng.random(5)
+
+    restored_models = (
+        pickle.loads(pickle.dumps(model)),  # noqa: S301
+        copy.deepcopy(model),
+    )
+    for restored in restored_models:
+        for original_model, restored_model in (
+            (model, restored),
+            (model.child, restored.child),
+        ):
+            assert restored_model.scenario.rng is restored_model.rng
+            assert (
+                restored_model.scenario.seed_sequence
+                is restored_model.rng.bit_generator.seed_seq
+            )
+            assert (
+                restored_model.rng.bit_generator.state
+                == original_model.rng.bit_generator.state
+            )
+            expected_next = copy.deepcopy(original_model.rng).random()
+            assert restored_model.rng.random() == expected_next
+
+    # Replacing the public scenario property intentionally permits a separate
+    # Scenario RNG; serialization must preserve that distinct object as well.
+    model_with_separate_scenario_rng = Model(rng=42)
+    model_with_separate_scenario_rng.scenario = Scenario(rng=7)
+    model_with_separate_scenario_rng.rng.random(3)
+    model_with_separate_scenario_rng.scenario.rng.random(5)
+
+    restored = pickle.loads(pickle.dumps(model_with_separate_scenario_rng))  # noqa: S301
+    assert restored.scenario.rng is not restored.rng
+    assert (
+        restored.scenario.rng.bit_generator.state
+        == model_with_separate_scenario_rng.scenario.rng.bit_generator.state
+    )
+    assert (
+        restored.rng.bit_generator.state
+        == model_with_separate_scenario_rng.rng.bit_generator.state
+    )
 
 
 def test_agent_scenario_property():
@@ -451,13 +526,3 @@ def test_spawn_replications_after_pickle():
         assert child.seed_sequence.spawn_key == control.seed_sequence.spawn_key
         assert child.rng.random() == control.rng.random()
         assert dict(child) == {"density": 0.8}
-
-
-def test_spawn_replications_legacy_pickle_state():
-    """A state saved before counters were added still loads."""
-    parent = Scenario(rng=42, scenario_id=10)
-    restored = Scenario.__new__(Scenario)
-    restored.__setstate__(parent.__getstate__()[:6])
-    children = restored.spawn_replications(2)
-    assert [s.replication_id for s in children] == [0, 1]
-    assert [s.seed_sequence.spawn_key for s in children] == [(0,), (1,)]

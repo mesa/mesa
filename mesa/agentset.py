@@ -390,14 +390,19 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 chosen = self.random.choices(items, weights=w, k=sample_size)
 
             else:
-                # Efraimidis & Spirakis (A-Res) algorithm for weighted sampling without replacement.
-                # Keys are log(u) / w, which orders agents like u ** (1 / w) but cannot
-                # underflow to 0.0 for small weights or round to 1.0 for large ones.
+                # Efraimidis-Spirakis (A-Res) as an exponential race in log space:
                 keys = []
+                # key = log(E) - log(wi), where E = -log(u); the smallest key wins.
+                # This avoids overflow for positive finite weights when 0 < u < 1;
+                # u == 0 is handled as +inf below.
                 for agent, wi in zip(items, w):
                     if wi > 0:
                         u = self.random.random()
-                        key = math.log(u) / wi if u > 0.0 else -math.inf
+                        key = (
+                            math.log(-math.log(u)) - math.log(wi)
+                            if u > 0.0
+                            else math.inf
+                        )
                         keys.append((key, agent))
 
                 positive_weight_count = len(keys)
@@ -407,7 +412,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                         f"agents with positive weights ({positive_weight_count}) when "
                         "replace=False."
                     )
-                keys.sort(key=lambda x: x[0], reverse=True)
+
+                keys.sort(key=lambda x: x[0])
                 chosen = [agent for _, agent in keys[:sample_size]]
 
         return self._update(chosen) if inplace else type(self)(chosen, self.random)
@@ -626,6 +632,11 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             There might be performance benefits to using `result_type='list'` if you don't need the advanced functionality
             of an AbstractAgentSet.
         """
+        if result_type not in ("agentset", "list"):
+            raise ValueError(
+                f"result_type must be 'agentset' or 'list', got {result_type!r}"
+            )
+
         groups = defaultdict(list)
 
         if isinstance(by, Callable):

@@ -856,6 +856,20 @@ def test_agentset_groupby():
     )
 
 
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_groupby_rejects_invalid_result_type(agentset_class):
+    """Reject unsupported group result types for both AgentSet implementations."""
+    model = Model()
+    agents = [AgentTest(model)]
+    agentset = agentset_class(agents, random=model.random)
+
+    with pytest.raises(
+        ValueError,
+        match="result_type must be 'agentset' or 'list', got 'agset'",
+    ):
+        agentset.groupby("unique_id", result_type="agset")
+
+
 def test_agentset_repr_and_str():
     """AgentSet and its subclasses have informative repr/str showing the count."""
     model = Model()
@@ -1403,13 +1417,71 @@ def test_select_random_weighted_without_replacement_excludes_zero_weights():
     assert agents[3] not in sampled
 
 
+def test_select_random_weighted_without_replacement_handles_tiny_weights():
+    """Tiny positive weights retain their relative ordering."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=Random(0))
+
+    sampled = agentset.select_random(1, weights=[5e-324, 1e-320])
+
+    assert sampled.to_list() == [agents[1]]
+
+
+def test_select_random_weighted_without_replacement_orders_extreme_weights(
+    monkeypatch,
+):
+    """Extreme weights and a zero uniform draw produce ordered keys."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=Random(0))
+    monkeypatch.setattr(agentset.random, "random", lambda: 1.0 - 2**-53)
+    max_float = float.fromhex("0x1.fffffffffffffp+1023")
+
+    sampled = agentset.select_random(1, weights=[5e-324, max_float / 2, max_float])
+
+    assert sampled.to_list() == [agents[2]]
+
+    draws = iter([0.0, 0.5, 0.5])
+    monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
+    sampled = agentset.select_random(2, weights=[5e-324, max_float / 2, max_float])
+
+    assert sampled.to_list() == [agents[2], agents[1]]
+
+
+def test_select_random_weighted_without_replacement_is_scale_invariant(
+    monkeypatch,
+):
+    """Common scaling preserves selection, even when old keys round to zero."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    draw = 1.0 - 2**-53
+
+    base_set = AgentSet(agents, random=Random(0))
+    scaled_set = AgentSet(agents, random=Random(0))
+    monkeypatch.setattr(base_set.random, "random", lambda: draw)
+    monkeypatch.setattr(scaled_set.random, "random", lambda: draw)
+
+    weights = [0.5, 0.75, 1.0]
+    scale = 1.7e308
+    scaled_weights = [weight * scale for weight in weights]
+
+    assert all(0 < weight < float("inf") for weight in scaled_weights)
+
+    base_sample = base_set.select_random(1, weights=weights)
+    scaled_sample = scaled_set.select_random(1, weights=scaled_weights)
+
+    assert base_sample.to_list() == [agents[2]]
+    assert scaled_sample.to_list() == base_sample.to_list()
+
+
 def test_select_random_weighted_without_replacement_with_probabilities():
     """Weights normalized to probabilities select the same agents as the raw weights."""
     model = Model()
     agents = [AgentTest(model) for _ in range(2000)]
     fitness = [float(1 + i % 5) for i in range(2000)]
     total = sum(fitness)
-    # The normalized weights are O(1e-4), small enough to expose key underflow.
+    # Common scaling should preserve the seeded sample ordering.
     probabilities = [f / total for f in fitness]
 
     expected = AgentSet(agents, random=Random(42)).select_random(1000, weights=fitness)
