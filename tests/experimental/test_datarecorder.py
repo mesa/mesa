@@ -250,6 +250,31 @@ def test_data_recorder_empty_numpy_array():
     assert len(df) == 0
 
 
+@pytest.mark.parametrize("recorder_class", [DataRecorder, ParquetDataRecorder])
+def test_recorder_stores_a_plain_array_as_one_value_per_time(recorder_class, tmp_path):
+    """An array from a dataset without agent ids is one value in one row."""
+    model = MockModel(n=2)
+    layer = np.array([[1.0, 2.0], [3.0, 4.0]])
+    custom_dataset = Mock(spec=DataSet)
+    custom_dataset.name = "custom_data"
+    custom_dataset.data = layer
+    model.data_registry.datasets["custom_data"] = custom_dataset
+    kwargs = {} if recorder_class is DataRecorder else {"output_dir": tmp_path}
+    recorder = recorder_class(model, {"custom_data": DatasetConfig()}, **kwargs)
+
+    model.step()
+    layer += 1  # a later change must not rewrite what is already recorded
+    model.step()
+
+    df = recorder.get_table_dataframe("custom_data")
+    assert df["time"].tolist() == [0.0, 1.0]
+    # Parquet hands nested lists back as arrays of arrays, hence the stack
+    assert [np.stack(value).tolist() for value in df["value"]] == [
+        [[1.0, 2.0], [3.0, 4.0]],
+        [[2.0, 3.0], [4.0, 5.0]],
+    ]
+
+
 def test_data_recorder_empty_list():
     """Test storing empty list (no agents)."""
     model = Model()

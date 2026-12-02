@@ -85,6 +85,15 @@ class DataRecorder(BaseDataRecorder):
 
         added_bytes = 0
 
+        if (
+            isinstance(data, np.ndarray)
+            and data.size > 0
+            and not hasattr(self.registry.datasets[dataset_name], "agent_ids")
+        ):
+            # Without agent ids there are no rows to label, so keep the whole
+            # array as one value, as JSONDataRecorder does.
+            data = {"value": data.copy()}
+
         match data:
             case np.ndarray():
                 if data.size > 0:
@@ -446,6 +455,11 @@ class ParquetDataRecorder(BaseDataRecorder):
                 df.to_parquet(filepath, index=False, compression="snappy")
 
         match data:
+            case np.ndarray() if data.size > 0 and not hasattr(
+                self.registry.datasets[dataset_name], "agent_ids"
+            ):
+                buffer.append({"value": data.tolist(), "time": time})
+
             case np.ndarray() if data.size > 0:
                 dataset = self.registry.datasets[dataset_name]
                 columns = list(dataset._attributes)
