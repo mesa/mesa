@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from mesa.discrete_space import Grid, HexGrid, Network, VoronoiGrid
+from mesa.discrete_space.cell_agent import HasCell
 
 if TYPE_CHECKING:
     from mesa.agent import Agent
@@ -541,8 +542,9 @@ def _check_unique(agent: Agent, name: str, space, space_name: str, pending=()) -
         if isinstance(other, CellLocation)
     ]
     others.extend((other.name, cell) for other, cell in pending)
-    if "cell" not in {location.name for location in locations}:
-        others.append(("cell", getattr(agent, "cell", None)))  # as a CellAgent
+    names = {location.name for location in locations}
+    if isinstance(agent, HasCell) and "cell" not in names:
+        others.append(("cell", agent.cell))
     for other, cell in others:
         if (
             other != name

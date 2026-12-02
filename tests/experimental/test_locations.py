@@ -160,6 +160,15 @@ def test_cell_agent_move_into_a_space_where_a_location_has_a_cell(model):
     assert settler not in model.ground[3, 3].agents
 
 
+def test_plain_cell_attribute_is_not_checked(model):
+    """A plain ``cell`` attribute, on an agent that isn't a CellAgent, is ignored."""
+    for value in ("T-cell", model.ground[1, 1]):
+        citizen = Citizen(model)
+        citizen.cell = value
+        citizen.home = model.ground[2, 2]
+        assert citizen.home is model.ground[2, 2]
+
+
 @pytest.mark.parametrize("second_space", ["ground", "alias"])
 def test_followers_cannot_enter_the_same_space_together(model, second_space):
     """Pending followers are checked before any memberships change, even via aliases."""
