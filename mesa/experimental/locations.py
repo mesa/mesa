@@ -195,7 +195,13 @@ def _resolve(agent: Agent, followers, point, pending=()) -> list:
     for follower in followers:
         if state.get(follower._key) is None:
             follower._check_alignment(agent)
-            follower._check_unique(agent, follower._space(agent), targets)
+            _check_unique(
+                agent,
+                follower.name,
+                follower._space(agent),
+                follower.space_name,
+                targets,
+            )
         try:
             cell = follower._resolve(agent, point)
         except ValueError as e:
@@ -326,7 +332,9 @@ class CellLocation(_Location):
         your choosing, so an agent can have cells in several spaces. An agent has
         at most one cell per space: placing it in a space where it already has a
         cell, through another location or as a ``CellAgent``, raises
-        ``ValueError``, since it would count twice there.
+        ``ValueError``, since it would count twice there. To refer to a cell
+        without placing the agent in it, such as a home it returns to, store the
+        cell in a plain attribute.
     """
 
     def _property(self) -> property:
@@ -335,7 +343,7 @@ class CellLocation(_Location):
         set_location = self._set
         space_name = self.space_name
         check_space = self._check_space
-        check_unique = self._check_unique
+        name = self.name
 
         def set_cell(agent: Agent, cell: Cell | None) -> None:
             # A cell that nothing follows, as in CellAgent
@@ -348,7 +356,7 @@ class CellLocation(_Location):
                 if space is None or space._cells.get(cell.coordinate) is not cell:
                     check_space(agent, cell)  # raises
                 if old is None:
-                    check_unique(agent, space)
+                    _check_unique(agent, name, space, space_name)
                 cell.add_agent(agent)
                 if old is not None:
                     old.remove_agent(agent)
@@ -380,7 +388,7 @@ class CellLocation(_Location):
             return
         self._check_space(agent, cell)
         if old is None:
-            self._check_unique(agent, self._space(agent))
+            _check_unique(agent, self.name, self._space(agent), self.space_name)
         targets = _resolve(agent, followers, cell.position, [(self, cell)])
         _enter(agent, targets)
         _commit(agent, targets)
@@ -400,7 +408,7 @@ class CellLocation(_Location):
         if not placed:
             # Before the round trip below, so a misdeclared pair gets its own error
             self._check_alignment(agent)
-            self._check_unique(agent, self._space(agent))
+            _check_unique(agent, self.name, self._space(agent), self.space_name)
         # The primary moves to the point it would store for this cell's center: a
         # cell there, or the point wrapped by a torus. This location then follows
         # that point, which must lead back to this cell.
@@ -417,27 +425,6 @@ class CellLocation(_Location):
                 "another cell."
             )
         primary._set(agent, target)
-
-    def _check_unique(self, agent: Agent, space, pending=()) -> None:
-        """Refuse a second cell in a space: the agent would count twice there."""
-        state = agent.__dict__
-        others = [
-            (other.name, state.get(other._key))
-            for other in agent._mesa_locations
-            if other is not self and isinstance(other, CellLocation)
-        ]
-        others.extend(
-            (other.name, cell) for other, cell in pending if other is not self
-        )
-        if "cell" not in {location.name for location in agent._mesa_locations}:
-            others.append(("cell", getattr(agent, "cell", None)))  # as a CellAgent
-        for name, cell in others:
-            if cell is not None and space._cells.get(cell.coordinate) is cell:
-                raise ValueError(
-                    f"{type(agent).__name__}.{self.name} would put the agent in "
-                    f"model.{self.space_name}, where it already has {name}: an "
-                    "agent has at most one cell in a discrete space."
-                )
 
     def _check_space(self, agent: Agent, cell: Cell) -> None:
         """Refuse a cell that is not in this location's space."""
@@ -540,21 +527,44 @@ class CellLocation(_Location):
         return self._space(agent).find_nearest_cell(point)
 
 
-def _check_cell_agent(agent: Agent, cell: Cell) -> None:
-    """Refuse a CellAgent's first cell in a space where a location has one."""
+def _check_unique(agent: Agent, name: str, space, space_name: str, pending=()) -> None:
+    """Refuse a second cell in a space: the agent would count twice there.
+
+    Checks the cells of the agent's cell locations, of followers about to move
+    (``pending``) and of ``CellAgent.cell``, except ``name``, the one being set.
+    """
     state = agent.__dict__
-    for location in agent._mesa_locations:
-        other = state.get(location._key)
+    locations = agent._mesa_locations
+    others = [
+        (other.name, state.get(other._key))
+        for other in locations
+        if isinstance(other, CellLocation)
+    ]
+    others.extend((other.name, cell) for other, cell in pending)
+    if "cell" not in {location.name for location in locations}:
+        others.append(("cell", getattr(agent, "cell", None)))  # as a CellAgent
+    for other, cell in others:
         if (
-            isinstance(location, CellLocation)
-            and other is not None
-            and location._space(agent)._cells.get(cell.coordinate) is cell
+            other != name
+            and cell is not None
+            and space._cells.get(cell.coordinate) is cell
         ):
             raise ValueError(
-                f"{type(agent).__name__}.cell would put the agent in "
-                f"model.{location.space_name}, where it already has {location.name}: "
-                "an agent has at most one cell in a discrete space."
+                f"{type(agent).__name__}.{name} would put the agent in "
+                f"model.{space_name}, where it already has {other}: an agent has "
+                "at most one cell in a discrete space. To refer to a cell without "
+                "placing the agent in it, store it in a plain attribute."
             )
+
+
+def _check_cell_agent(agent: Agent, cell: Cell) -> None:
+    """Check CellAgent.cell against the locations in the space of its new cell."""
+    for location in agent._mesa_locations:
+        if isinstance(location, CellLocation):
+            space = location._space(agent)
+            if space._cells.get(cell.coordinate) is cell:
+                _check_unique(agent, "cell", space, location.space_name)
+                return
 
 
 class _Handle:

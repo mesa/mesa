@@ -145,6 +145,21 @@ def test_cell_agent_cell_after_a_location_in_the_same_space(model, base):
     assert model.ground[3, 3].agents == [settler]
 
 
+def test_cell_agent_move_into_a_space_where_a_location_has_a_cell(model):
+    """Moving a CellAgent from another space is checked as well."""
+
+    class Settler(CellAgent):
+        home = CellLocation("ground")
+
+    settler = Settler(model)
+    settler.home = model.ground[2, 2]
+    settler.cell = model.districts[1, 1]
+    with pytest.raises(ValueError, match="already has home"):
+        settler.cell = model.ground[3, 3]
+    assert settler.cell is model.districts[1, 1]
+    assert settler not in model.ground[3, 3].agents
+
+
 @pytest.mark.parametrize("second_space", ["ground", "alias"])
 def test_followers_cannot_enter_the_same_space_together(model, second_space):
     """Pending followers are checked before any memberships change, even via aliases."""
