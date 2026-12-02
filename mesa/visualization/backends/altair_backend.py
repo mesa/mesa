@@ -1,4 +1,5 @@
 # noqa: D100
+import contextlib
 import warnings
 from collections.abc import Callable
 from dataclasses import fields
@@ -7,7 +8,7 @@ import altair as alt
 import numpy as np
 import pandas as pd
 from altair.utils.core import infer_vegalite_type_for_pandas
-from matplotlib.colors import to_rgb
+from matplotlib.colors import to_hex, to_rgb
 
 import mesa
 from mesa.discrete_space import (
@@ -162,9 +163,11 @@ class AltairBackend(AbstractRenderer):
                 size_to_collect = class_default_size
             arguments["size"].append(size_to_collect)
 
-            arguments["color"].append(
-                aps.color if aps.color is not None else style_fields.get("color")
-            )
+            color = aps.color if aps.color is not None else style_fields.get("color")
+            if isinstance(color, str):
+                with contextlib.suppress(ValueError):
+                    color = to_hex(to_rgb(color))
+            arguments["color"].append(color)
 
             arguments["tooltip"].append(aps.tooltip)
 
