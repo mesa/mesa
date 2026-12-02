@@ -8,6 +8,53 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
+### Agent tooltip columns and post-processing
+
+In the Altair backend, agent tooltip values are stored in columns named
+`tooltip_{key}`, using `str(key)` for the label. For example, `tooltip={"wealth": 5}`
+adds a `tooltip_wealth` column to the agent chart's dataframe. The displayed hover
+label is still `wealth`. Tooltip values do not overwrite rendering columns such
+as `x`, `y` or `size`.
+
+Post-processing code that previously used the original tooltip key as a column
+name must use the prefixed name instead. For example, on the agent chart:
+
+```python
+def post_process(agent_chart):
+    return agent_chart.transform_filter("datum.tooltip_wealth > 0")
+```
+
+If the renderer combines several charts into layers, apply the change to the
+agent layer. Dataframe column names preserve punctuation in keys. When using
+these names in an Altair encoding, escape dots, brackets and backslashes so
+Vega-Lite treats the name as a literal field rather than a nested path. Tooltip
+encodings created by Mesa already do this. Different tooltip keys must have
+distinct string labels: keys such as `1` and `"1"` in the same chart raise
+`ValueError` rather than silently replacing one another.
+
+### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
+Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
+
+`pause()`, `resume()` and `cancel()` return whether they did something, and the new `state` property (an `EventGeneratorState`) tells the outcomes apart. `resume()` on a generator in a final state raises `ValueError` instead of doing nothing. A fixed `Schedule.interval` must now be finite.
+
+Inside the callback, `execution_count` already includes the current run, and `next_scheduled_time` is `None` until the next run is scheduled. A callback that checked `execution_count == 0` to detect its first run should check `== 1` instead.
+
+```python
+# Old
+gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen.stop()               # restartable with gen.start()
+gen.stop(); gen.start()  # restart
+
+gen = EventGenerator(model, func, Schedule(interval=5.0)).start()
+
+# New
+gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen.cancel()                # final
+gen.pause(); gen.resume()   # continue later, at now + interval
+```
+
+- Ref: [Discussion #4120](https://github.com/mesa/mesa/discussions/4120)
+
 ### `Grid.select_random_empty_cell` raises `SpaceException` on a full grid
 On a full grid, `select_random_empty_cell` on `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid` and `HexGrid` now raises `SpaceException` instead of `ValueError`, matching `Network` and `VoronoiGrid`.
 
@@ -29,6 +76,11 @@ except SpaceException:
 
 - Ref: [PR #4032](https://github.com/mesa/mesa/pull/4032)
 
+### Grids don't add or remove cells
+`add_cell` and `remove_cell` on `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid` and `HexGrid` now raise a `TypeError`. A grid assumes a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. Use a `Network` or `VoronoiGrid` if you need to add or remove cells.
+
+- Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107)
+
 ### Grid cell positions are cell centers
 `Cell.position` of a cell in an `OrthogonalMooreGrid` or `OrthogonalVonNeumannGrid` is now the center of the cell instead of its corner. Cell `(5, 5)` used to report `[5., 5.]` and now reports `[5.5, 5.5]`. This matches `HexGrid` and `VoronoiGrid`, which always reported centers, and it puts the position strictly inside the cell, so that `grid.find_nearest_cell(cell.position)` returns the same cell at any cell size. `cell.coordinate` is unchanged, and the position array of a grid cell can no longer be modified in place.
 
@@ -44,6 +96,19 @@ x, y = cell.position  # 5.5, 5.5: the center of the cell
 Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100.
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
+
+### `VoronoiGrid` uses scipy and clips cells to bounds
+`VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.properties["polygon"]` instead.
+
+```python
+# Old
+grid = VoronoiGrid(centroids, capacity=round_float)  # huge capacity on the hull
+
+# New
+grid = VoronoiGrid(centroids, capacity=round_float, bounds=[[0, 100], [0, 100]])
+```
+
+- Ref: [PR #4219](https://github.com/mesa/mesa/pull/4219)
 
 ### Experimental meta-agents API reworked
 
@@ -311,9 +376,9 @@ from mesa.time import Schedule
 model.schedule_recurring(func, Schedule(interval=10))  # By default, starting after 1 interval (t=10 in this case)
 model.schedule_recurring(func, Schedule(interval=10, start=0))  # Start immediately or at any other time
 
-# Save the event and stop it when needed
+# Save the generator and cancel it when needed
 gen = model.schedule_recurring(func, Schedule(interval=5.0))
-gen.stop()
+gen.cancel()
 
 # Limit executions
 model.schedule_recurring(func, Schedule(interval=1.0, count=10))
@@ -404,7 +469,7 @@ results = mesa.batch_run(
 ## Mesa 3.3.0
 
 Mesa 3.3.0 is a visualization upgrade introducing a new and improved API, full support for both `altair` and `matplotlib` backends, and resolving several recurring issues from previous versions.
-For full details on how to visualize your model, refer to the [Mesa Documentation](https://mesa.readthedocs.io/latest/tutorials/4_visualization_basic.html).
+For full details on how to visualize your model, refer to the [Mesa Documentation](https://mesa.readthedocs.io/latest/tutorials/6_visualization_basic.html).
 
 
 _This guide is a work in progress. The development of it is tracked in [Issue #2233](https://github.com/mesa/mesa/issues/2233)._
@@ -473,7 +538,7 @@ This change allows for better method chaining and separates the configuration ph
 * Ref: [PR #2893](https://github.com/mesa/mesa/pull/2893)
 
 ### Default Space Visualization
-While the visualization methods from Mesa versions before 3.3.0 still work, version 3.3.0 introduces `SpaceRenderer`, which changes how space visualizations are rendered. Check out the updated [Mesa documentation](https://mesa.readthedocs.io/latest/tutorials/4_visualization_basic.html) for guidance on upgrading your model’s visualization using `SpaceRenderer`.
+While the visualization methods from Mesa versions before 3.3.0 still work, version 3.3.0 introduces `SpaceRenderer`, which changes how space visualizations are rendered. Check out the updated [Mesa documentation](https://mesa.readthedocs.io/latest/tutorials/8_visualization_rendering_with_space_renderer.html) for guidance on upgrading your model’s visualization using `SpaceRenderer`.
 
 A basic example of how `SpaceRenderer` works:
 

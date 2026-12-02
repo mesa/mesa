@@ -19,6 +19,7 @@ from mesa.visualization.solara_viz import (
     ModelCreator,
     Slider,
     SolaraViz,
+    SpaceRendererComponent,
     UserInputs,
     _build_model_init_kwargs,
     _check_model_params,
@@ -594,3 +595,127 @@ def test_copy_renderer_keeps_setup_kwargs():
     # the copies should not share the same dict with the original renderer
     assert new_renderer.draw_space_kwargs is not renderer.draw_space_kwargs
     assert new_renderer.draw_agent_kwargs is not renderer.draw_agent_kwargs
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_solara_viz_renders_spawning_agents(backend):
+    """SolaraViz must render agents that are spawned after step 0."""
+
+    class SpawningModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((5, 5), random=self.random)
+
+        def step(self):
+            agent = CellAgent(self)
+            agent.cell = self.grid[(2, 2)]
+
+    model = SpawningModel()
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+        .render()
+    )
+
+    # Initial render with 0 agents
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert renderer.agent_mesh is None
+
+    # Step the model: agent spawns
+    model.step()
+    assert len(model.agents) == 1
+
+    # Re-render in SolaraViz
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        assert any(len(c.get_offsets()) > 0 for c in collections)
+    else:
+        assert renderer.agent_mesh is not None
+
+    # Verify that when setup_agents was not called, agent drawing is skipped
+    no_agents_renderer = SpaceRenderer(model, backend=backend).render()
+    solara.render(
+        SolaraViz(model, no_agents_renderer, components=[]), handle_error=False
+    )
+    assert no_agents_renderer.agent_mesh is None
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_solara_viz_population_recovery(backend):
+    """SolaraViz must recover agent rendering after population drops to zero."""
+
+    class PopulationRecoveryModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((5, 5), random=self.random)
+            # Step 0: start with 1 agent
+            agent = CellAgent(self)
+            agent.cell = self.grid[(1, 1)]
+            self.step_idx = 0
+
+        def step(self):
+            self.step_idx += 1
+            if self.step_idx == 1:
+                # Step 1: population drops to 0
+                for a in list(self.agents):
+                    a.remove()
+            elif self.step_idx == 2:
+                # Step 2: population recovers / respawns
+                agent = CellAgent(self)
+                agent.cell = self.grid[(2, 2)]
+
+    model = PopulationRecoveryModel()
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+        .render()
+    )
+
+    # Step 0: initial render with 1 agent
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert len(model.agents) == 1
+    assert renderer.agent_mesh is not None
+
+    # Step 1: population drops to 0
+    model.step()
+    assert len(model.agents) == 0
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert renderer.agent_mesh is None
+
+    # Step 2: population recovers
+    model.step()
+    assert len(model.agents) == 1
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        assert any(len(c.get_offsets()) > 0 for c in collections)
+    else:
+        assert renderer.agent_mesh is not None
+
+
+def test_post_process_reapplied_on_rerender():
+    """post_process overlays survive re-renders of the matplotlib space (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.axhline(2, color="red")
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.lines) == 1
+
+
+def test_post_process_texts_not_duplicated_on_rerender():
+    """Text overlays are re-applied, not duplicated, on re-render (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.annotate("target", xy=(2, 2))
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.texts) == 1
