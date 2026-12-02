@@ -3,6 +3,185 @@
 ---
 title: Release History
 ---
+# 4.0.0a1 (2026-11-30)
+## Highlights
+Mesa 4.0 alpha 1 is the second pre-release of Mesa 4.0. It adds further breaking cleanups, gives events and actions one shared lifecycle, and brings several new experimental features, including a replacement for `batch_run`. Many fixes from this branch were already released in Mesa 3.5.1 to 3.5.4; those are not repeated here, so see their release notes as well. This is an alpha release for early testing: expect rough edges and further breaking changes before 4.0.0. Install it with `pip install -U --pre mesa`.
+
+### Breaking changes
+Each of these has an entry with before-and-after code in the [migration guide](https://mesa.readthedocs.io/latest/migration_guide.html).
+
+- **Grids in shared coordinates** (#4114): `cell.position` of an orthogonal grid cell is now the center of the cell, so cell `(5, 5)` reports `[5.5, 5.5]`. Grids take `cell_size` and `origin`, which place them in the same coordinates as other spaces. `cell.coordinate` is unchanged.
+- **`EventGenerator` lifecycle** (#4177): `cancel()` ends a generator for good, `pause()` and `resume()` hold and continue it, and all three return whether they did something. `stop()` is removed and `start()` is private. A new `state` property tells the outcomes apart. Inside the callback, `execution_count` now includes the current run.
+- **Legacy space drawing API removed** (#4130): `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `draw_space` and the `mpl_space_drawing` module are gone. Use `SpaceRenderer`.
+- **Grids don't add or remove cells** (#4107): `add_cell` and `remove_cell` on orthogonal and hex grids raise a `TypeError`. Use a `Network` or `VoronoiGrid` instead.
+- **`VoronoiGrid` uses scipy** (#4219): the triangulation comes from `scipy.spatial.Delaunay`, hull cells are clipped to a new `bounds` argument, and the vendored `Delaunay` class is removed. Neighbour order changes, so seeded runs give different results.
+- **`select_random_empty_cell` on a full grid** (#4032) raises `SpaceException` instead of `ValueError`, like `Network` and `VoronoiGrid`.
+- **Sequences spread across agents** (#3956): `create_agents()` and `AgentSet.set()` spread any sized, ordered sequence (such as `range` or `deque`), and a length mismatch raises instead of broadcasting.
+- **Altair tooltip columns** (#4250) are named `tooltip_{key}`, so they no longer overwrite rendering columns such as `x`, `y` or `size`.
+
+### Experimental: actions
+The timed actions introduced in 4.0.0a0 are reworked. Actions move off the core `Agent` into a `HasActions` mixin, so models opt in with `class Sheep(HasActions, CellAgent)` (#3851). Actions can declare `requirements` and `completion_requirements`, and fail with a `FAILED` state and an `on_fail()` hook (#3801). `Action.priority` now decides preemption through `Agent.should_interrupt()` (#3805), and `on_idle()` tells an agent when its action ended and nothing replaced it (#3833, #4171). The lifecycle follows the same words as events (#4172): `cancel()` is final, `interrupt()` and `resume()` are separate, completion wins when an interrupt falls on the completion time, `on_progress(delta)` and `on_stop()` hooks are added, and removing an agent cancels its actions. A new tutorial and API reference document actions (#3960).
+
+### Experimental: running experiments
+A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `RunConfiguration` describes how to build, run and read out one model run (#3753), `run_scenarios` runs a set of scenarios into a store (#3756), optionally in parallel with a `ProcessPoolExecutor` or `MPIPoolExecutor` (#3767), and `DiskStore` keeps the results on disk so an interrupted sweep can resume (#3771, #4067). Scenarios can be stored and reloaded with their random state intact (#3769, #4284), and `rescale_samples` maps samples from `[0, 1]` to parameter ranges (#3545).
+
+### Other experimental features
+- **Continuous-time state** (#3766): `ContinuousState` and `Threshold` in `mesa.experimental.states` track quantities that change at a rate and fire a callback exactly when they cross a threshold, without stepping. A tram route example shows them in use (#3796).
+- **Locations** (#3940): attributes declared on an agent class place it in one or more spaces, and `follows=` keeps two locations of one agent in the same place.
+- **Meta-agents rewrite** (#3811, #3875): a membership manager on `model.meta_agents` tracks which agents belong to which group.
+- **Signals**: `computed_property` updates its dependencies by diffing instead of rebuilding them (#3482), `peek()` reads an attribute without subscribing (#3774), and `Observable` honours `fallback_value` (#4189). `mesa_signals` now has its own API documentation (#4190).
+- **Generic typing** for `ContinuousSpace` (#3900).
+
+### Other improvements
+- `AgentSet.select_random()` samples agents uniformly or by weight (#3799), and accepts NumPy scalars, arrays and pandas Series (#3906, #3989).
+- `HexGridMovingAgent` adds movement on hex grids (#3096), and `Grid.cells_with_capacity` and `select_random_cell_with_capacity` find cells that are not full (#3542).
+- Visualization: `viz_dims` projects an n-dimensional `ContinuousSpace` onto two dimensions (#3476), and the Altair backend renders hex grid property layers (#4229).
+- Clearer errors: `create_agents` raises on sequences of the wrong length (#3824), a full space and moving or removing an unplaced agent raise `SpaceException` (#4026, #4116), and `AgentSet` warns when one mutable object is shared across agents (#3920).
+- The documentation is now versioned (#3565), adds tutorials on discrete event simulation and hybrid ABMs (#3027), and has a new [developer guide](https://mesa.readthedocs.io/latest/development/index.html) (#3975).
+
+
+## What's Changed
+### ⚠️ Breaking changes
+* Place grids in shared coordinates with cell_size and origin by @EwoutH in #4114
+* Remove the legacy space drawing API by @EwoutH in #4130
+* Give EventGenerator a final cancel, a state, and bool returns by @EwoutH in #4177
+* Rework the action lifecycle: final cancel, completion wins, on_progress/on_stop, removal by @EwoutH in #4172
+* Raise SpaceException when Grid.select_random_empty_cell finds a full grid by @arshil42 in #4032
+* Spread any sized sequence across agents, not four hard-coded types by @lahari936 in #3956
+* Raise on Grid.add_cell and Grid.remove_cell by @AshNicolus in #4107
+* Use scipy's Delaunay in VoronoiGrid and clip cells to bounds by @AshNicolus in #4219
+* fix: keep Altair tooltip fields separate from rendering columns by @atul-upadhyay-7 in #4250
+### 🧪 Experimental
+* Add diffing engine for dependency autodiscovery in `mesa_signals/core.py` by @codebreaker32 in #3482
+* Add a RunConfiguration class for parameter sweeps by @quaquel in #3753
+* Add run_scenarios and storage  by @quaquel in #3756
+* Support for running scenarios in parallel by @quaquel in #3767
+* Add `peek()` to `HasEmitters` for non-reactive attribute access by @codebreaker32 in #3774
+* Add `ContinuousState` and `Threshold` for event-driven continuous-time dynamics by @codebreaker32 in #3766
+* Add the tram route model to the experimental examples by @codebreaker32 in #3796
+* Add requirements and a `FAILED` state to `Action` by @codebreaker32 in #3801
+* Meta-Agents Rewrite by @falloficaruss in #3811
+* Add `Agent.should_interrupt` so `Action.priority` decides preemption by @codebreaker32 in #3805
+* Add Agent.on_idle wake dispatched as a deferred low-priority event by @codebreaker32 in #3833
+* Move the action cluster from Agent to a HasActions mixin by @codebreaker32 in #3851
+* meta-agents refactor from id to agent object by @tpike3 in #3875
+* feat(experimental/continuous_space): implement generic typing for ContinuousSpace by @suhailmalik-tech in #3900
+* Fix the rng docstring of Scenario.from_dataframe and from_ndarray by @AshNicolus in #3964
+* Notify class observers after batching signals by @ska2704 in #3972
+* initial implementation of DiskStore by @quaquel in #3771
+* Fix the docstring examples that cannot run under doctest by @lahari936 in #4010
+* fix: respect DataRecorder start_time when a run ends by @atul-upadhyay-7 in #4041
+* docs: document DiskStore executor limitations by @atul-upadhyay-7 in #4067
+* Claim the action slot when the action becomes active by @EwoutH in #4111
+* Add locations: composable agent locations in shared coordinates by @EwoutH in #3940
+* typing: type hint meta-agent instance creation by @sohamsa7 in #4034
+* Keep replication ids increasing across spawn calls by @atul-upadhyay-7 in #4182
+* Warn when the on_idle guard leaves an agent idle by @EwoutH in #4171
+* Fix duplicate table dataset rows in recorder by @quaquel in #4164
+* Honor fallback_value on Observable by @quaquel in #4189
+* Document mesa_signals and add it to the API reference by @quaquel in #4190
+* Reject NaN and infinite coordinates in ContinuousLocation by @AshNicolus in #4132
+* Let SQLDataRecorder close its connection from any thread by @AshNicolus in #4282
+* fix: commit empty SQL snapshot overwrites by @atul-upadhyay-7 in #4256
+* Refactor: extract dependency-tracked evaluation from `computed_property` into `ComputedState.evaluate()` by @codebreaker32 in #3764
+* Scenario persistence by @quaquel in #3769
+* BUG Preserve Scenario RNG state during serialization by @Anjikya08 in #4284
+* docs: add agent actions tutorial and API reference by @codebreaker32 in #3960
+### 🎉 New features added
+* Add HexGridMovingAgent to cell_agent by @codebreaker32 in #3096
+### 🛠 Enhancements made
+* add rescale helper to scenario  by @souro26 in #3545
+* Enhancement #3541: Add Grid.available_cells and select_random_availab… by @DipayanDasgupta in #3542
+* Visualization: add `viz_dims` projection for nD `ContinuousSpace` (Matplotlib + Altair) by @DemetersSon83 in #3476
+* feat(agentset): add select_random with uniform and weighted sampling … by @Dilraj07 in #3799
+* Make create_agents raise on length-mismatched sequences by @AshNicolus in #3824
+* Accept numpy integer and float scalars in AgentSet.select_random by @Shivansh1205 in #3906
+* feat(agentset): warn when one mutable object is shared across agents by @RudraDudhat2509 in #3920
+* Explain a full space instead of leaking IndexError from random.choice by @lahari936 in #4026
+* fix: accept numpy arrays and pandas Series as select_random weights by @SahilKumar75 in #3989
+* fix(discrete_space): raise SpaceException when moving or removing unplaced agents by @HarsH-1877 in #4116
+* Set an agent's unique_id before storing it in the model by @AshNicolus in #4198
+* Add element-wise assignment to AgentSet.set (derived from value) by @AshNicolus in #3817
+* feat: render hex grid property layers in the Altair backend by @SahilKumar75 in #4229
+### 🐛 Bugs fixed
+* use cls instead of Scenario in from_dataframe by @souro26 in #3686
+* Preserve read_only property layers across Grid pickling and deepcopy by @AshNicolus in #3731
+* Prevent zero weight agents from filling weighted samples by @SahilKumar75 in #3845
+* Fix Grid property layer instance attribute collisions by @KaguraTart in #3954
+* Disallow removing the built-in 'empty' property layer in Grid (#3981) by @Dilraj07 in #3982
+* fix(agentset): downgrade _HardKeyAgentSet.select_random() to AgentSet (#3992) by @Dilraj07 in #3994
+* Fix underflow in weighted sampling without replacement by @bhabishnu in #3990
+* fix(discrete_space): make CellCollection.cells return a tuple (#4142) by @deba2k5 in #4146
+* fix(discrete_space): snapshot CellCollection mappings by @Jenil1905 in #4232
+* Accept numpy integers and floats in AgentSet.select and CellCollection.select by @quaquel in #4153
+* fix(agentset): prevent overflow in weighted sampling by @arzaanxeng in #4150
+* Reject nonfinite weights before weighted sampling by @SahilKumar75 in #3848
+* Fix Grid.create_property_layer() silently overwriting Cell attributes by @0xnithinmys in #3840
+* Draw HexGrid agents at the centre of their hexagon by @AshNicolus in #3952
+* fix(viz): align HexGrid property layer values with hexagon mesh in Al… by @pojeesahil in #4241
+* fix: prevent backends from mutating shared AgentPortrayalStyle instances by @priyanshux-dev in #4208
+* BUG: preserve NOTSET level in log_to_stderr by @Anjikya08 in #4267
+* BUG: Validate result_type in AgentSet.groupby() by @Anjikya08 in #4275
+* fix(discrete_space): prevent CellCollection lookups from mutating cell occupancy by @arzaanxeng in #4261
+* Fix find_nearest_cell on a toroidal HexGrid near the edges by @ARYAMANN7279 in #3979
+### 🔍 Examples updated
+* Fix mirrored boid markers in the boid flockers example by @EwoutH in #4246
+* refactor(examples): migrate visualization apps to SpaceRenderer.render() (#3282) by @Dilraj07 in #3821
+* docs: update example docstrings for scenario arguments by @mmporong in #4009
+* fix: use the model rng for VirusOnNetwork graph generation by @atul-upadhyay-7 in #4260
+* fixing the files section as other examples by @dietcoke-17 in #3750
+* Add examples/experimental group and move alliance_formation into it by @codebreaker32 in #3785
+* Generate readthedocs pages for the experimental examples group by @codebreaker32 in #3788
+* Keep unhappy Schelling agents in place when the grid is full by @prathameshfuke in #4286
+### 📜 Documentation improvements
+* Version docs by @quaquel in #3565
+* Fix stale time-tracking guidance in event scheduling tutorial by @falloficaruss in #3681
+* Remove non-existent `steps` attribute from Model docstring by @AshNicolus in #3786
+* docs: add States to the experimental API reference by @codebreaker32 in #3925
+* Added DEVS and Hybrid ABM tutorials by @vedantvakharia in #3027
+* Point the meta-agents docs at mesa.experimental.meta_agents by @AshNicolus in #3957
+* Add developer guide and AGENTS.md; slim down CONTRIBUTING.md by @EwoutH in #3975
+* docs: render math in the discrete event simulation tutorials by @arzaanxeng in #4058
+* docs: remove unused file mesa.md by @arzaanxeng in #4065
+* docs: document patch releases and the backport policy by @EwoutH in #4018
+* docs: fix model initialization and time advancement example by @arzaanxeng in #4195
+* docs: update outdated code formatter badges by @arzaanxeng in #4271
+* docs: fix Python code examples in best practices by @arzaanxeng in #4262
+* docs: show only stable version in switcher by @dietcoke-17 in #3738
+* fixing the version switcher in the docs by @dietcoke-17 in #3743
+* Added Mesa 4.0.0 migration guide section, pin Simulator removal with a regression test by @dietcoke-17 in #3782
+* docs: use cell coordinates in portrayal update example by @atul-upadhyay-7 in #4224
+* docs: improve space drawer docstrings and comments by @sangitabera in #4225
+* Fix outdated APIs, errors and typos in the tutorials by @quaquel in #4216
+* docs: remove the stale GSoC 2026 line from the README banner by @codebreaker32 in #4301
+### 🔧 Maintenance
+* Fix benchmark comments not posting on fork PRs by @codebreaker32 in #4033
+* cleaner format on label automation by @dietcoke-17 in #3862
+* Harden benchmark comment workflow against artifact tampering by @yassinekolsi in #3622
+* fix(ci): install pyarrow in the benchmarks workflow by @dietcoke-17 in #4006
+* Run docstring doctests in CI as their own job by @lahari936 in #4011
+* Remove unused DataCollector._collection_steps by @EwoutH in #4169
+
+## New Contributors
+* @DemetersSon83 made their first contribution in #3476
+* @Devansh-567 made their first contribution in #3744
+* @SahilKumar75 made their first contribution in #3845
+* @0xnithinmys made their first contribution in #3840
+* @suhailmalik-tech made their first contribution in #3900
+* @KaguraTart made their first contribution in #3954
+* @yassinekolsi made their first contribution in #3622
+* @mmporong made their first contribution in #4009
+* @arshil42 made their first contribution in #4032
+* @bhabishnu made their first contribution in #3990
+* @sohamsa7 made their first contribution in #4034
+* @deba2k5 made their first contribution in #4146
+* @HarsH-1877 made their first contribution in #4116
+* @savinduhasintha2005 made their first contribution in #4237
+* @Anjikya08 made their first contribution in #4267
+* @prathameshfuke made their first contribution in #4286
+
+**Full Changelog**: https://github.com/mesa/mesa/compare/v4.0.0a0...v4.0.0a1
+
 # 4.0.0a0 (2026-03-14)
 ## Highlights
 Mesa 4.0 alpha 0 is the first pre-release of the next major version of Mesa. It removes long-deprecated APIs, cleans up the core architecture, and introduces experimental timed actions for agents. This is an alpha release intended for early testing , expect rough edges and further breaking changes before the stable 4.0 release.
