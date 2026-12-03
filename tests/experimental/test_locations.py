@@ -8,8 +8,14 @@ import numpy as np
 import pytest
 
 from mesa import Agent, Model
-from mesa.discrete_space import CellAgent, HexGrid, Network, OrthogonalMooreGrid
-from mesa.exceptions import CellFullException
+from mesa.discrete_space import (
+    CellAgent,
+    HexGrid,
+    Network,
+    OrthogonalMooreGrid,
+    VoronoiGrid,
+)
+from mesa.exceptions import CellFullException, SpaceException
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.experimental.locations import CellLocation, ContinuousLocation
 
@@ -76,6 +82,30 @@ def test_cell_location_moves_and_leaves(model):
     citizen.home = None
     assert citizen.home is None
     assert citizen not in model.ground[2, 2].agents
+
+
+def test_occupied_voronoi_cell_location_cannot_be_removed(model):
+    """CellLocation and its point follower remain aligned after rejection."""
+
+    class Mapper(Agent):
+        position = ContinuousLocation("air")
+        cell = CellLocation("ground", follows=position)
+
+    model.ground = VoronoiGrid([(10, 10), (90, 90), (10, 90)], random=model.random)
+    mapper = Mapper(model)
+    mapper.position = [10, 10]
+    cell = mapper.cell
+    point = mapper.position
+    agents = list(cell.agents)
+
+    with pytest.raises(SpaceException, match="contains agents"):
+        model.ground.remove_cell(cell)
+
+    assert mapper.cell is cell
+    np.testing.assert_array_equal(mapper.position, point)
+    assert list(cell.agents) == agents == [mapper]
+    assert mapper in model.agents
+    assert model.ground._cells[cell.coordinate] is cell
 
 
 def test_cell_location_full_cell_keeps_agent_in_place(model):
