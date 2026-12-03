@@ -199,6 +199,7 @@ class BaseDataRecorder(ABC):
                 not config.enabled
                 or current_time < config._last_collection
                 or (current_time < config._next_collection and not is_overwrite)
+                or (config.end_time is not None and current_time > config.end_time)
             ):
                 continue
 
@@ -218,6 +219,7 @@ class BaseDataRecorder(ABC):
                 not config.enabled
                 or current_time < config.start_time
                 or current_time < config._last_collection
+                or (config.end_time is not None and current_time > config.end_time)
             ):
                 continue
 

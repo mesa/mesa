@@ -1415,6 +1415,35 @@ def test_run_ended_before_start_can_resume(run_method):
     assert recorder.get_table_dataframe("state")["time"].tolist() == [10, 12]
 
 
+@pytest.mark.parametrize(
+    "recorder_class",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+@pytest.mark.parametrize(
+    ("config", "attach_at", "expected_times"),
+    [
+        ({"interval": 0.5, "end_time": 0.7}, 0, [0.0]),  # time steps over 0.5
+        ({"end_time": 3}, 5, []),  # recorder attached after end_time
+    ],
+)
+def test_no_snapshot_after_end_time(
+    tmp_path, recorder_class, config, attach_at, expected_times
+):
+    """Times after end_time are never recorded."""
+    model = Model(rng=3)
+    model.value = 4
+    model.data_registry.track_model(model, "state", fields=["value"])
+    model.run_until(attach_at)
+    kwargs = {}
+    if recorder_class in [JSONDataRecorder, ParquetDataRecorder]:
+        kwargs["output_dir"] = tmp_path
+    recorder = recorder_class(model, {"state": DatasetConfig(**config)}, **kwargs)
+
+    model.run_until(8)
+
+    assert recorder.get_table_dataframe("state")["time"].tolist() == expected_times
+
+
 class EventModel(Model):
     """A model that adds a row to a TableDataSet on selected steps."""
 
