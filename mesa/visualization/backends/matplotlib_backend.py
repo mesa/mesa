@@ -436,7 +436,9 @@ class MatplotlibBackend(AbstractRenderer):
                 if color:
                     data = data.T
                     normalized_data = (
-                        np.ones_like(data) if uniform else (data - vmin) / (vmax - vmin)
+                        np.where(np.isnan(data), 0.0, 1.0)
+                        if uniform
+                        else (data - vmin) / (vmax - vmin)
                     )
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
@@ -459,7 +461,9 @@ class MatplotlibBackend(AbstractRenderer):
 
                 if color:
                     normalized_colors = (
-                        np.ones_like(colors) if uniform else np.clip(norm(colors), 0, 1)
+                        np.where(np.isnan(colors), 0.0, 1.0)
+                        if uniform
+                        else np.clip(norm(colors), 0, 1)
                     )
                     rgba_colors = np.full((len(colors), 4), rgba_color)
                     rgba_colors[:, 3] = normalized_colors * alpha

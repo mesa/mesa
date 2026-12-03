@@ -285,6 +285,51 @@ def test_matplotlib_backend_draw_property_constant_layer_hexgrid():
     assert np.all(collection.get_facecolors()[:, 3] == 0.5)
 
 
+def test_matplotlib_backend_uniform_color_with_nan_stays_transparent():
+    """Equal explicit bounds keep finite cells visible and NaN cells transparent."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    space = OrthogonalMooreGrid([3, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=5.0)
+    layer = space.property_layers["test"]
+    layer[1, 1] = np.nan
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(  # noqa: E741
+            color="red", vmin=5.0, vmax=5.0, colorbar=False
+        ),
+    )
+    alpha_channel = np.asarray(mb.ax.images[-1].get_array()[..., 3], dtype=float)
+    assert alpha_channel[1, 1] == 0
+    assert np.count_nonzero(alpha_channel) == 8
+    assert np.all(alpha_channel[alpha_channel != 0] > 0.5)
+
+
+def test_matplotlib_backend_uniform_color_with_nan_stays_transparent_hexgrid():
+    """Equal explicit bounds keep a HexGrid NaN cell transparent."""
+    space = HexGrid([3, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=5.0)
+    layer = space.property_layers["test"]
+    layer[1, 1] = np.nan
+    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
+    mb.initialize_canvas()
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(  # noqa: E741
+            color="red", vmin=5.0, vmax=5.0, colorbar=False
+        ),
+    )
+    facecolors = np.asarray(mb.ax.collections[-1].get_facecolors())
+    # hexagons follow data.ravel(), so cell (1, 1) is index 4
+    assert facecolors[4, 3] == 0
+    assert np.all(facecolors[np.arange(9) != 4, 3] > 0.5)
+
+
 def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
     """A layer without a colorbar does not clear the previous layer's colorbar."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
