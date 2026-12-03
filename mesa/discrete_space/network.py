@@ -160,6 +160,7 @@ class Network(DiscreteSpace[Cell]):
         On a directed graph, cells are connected to their successors only, so the
         cell is also disconnected from every predecessor that points to it.
         """
+        self._validate_cell_removal(cell)
         if self.G.is_directed():
             self._remove_cell_directed(cell)
         else:
