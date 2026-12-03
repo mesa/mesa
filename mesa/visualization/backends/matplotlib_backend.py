@@ -407,8 +407,17 @@ class MatplotlibBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            vmin = portrayal.vmin if portrayal.vmin is not None else np.nanmin(data)
-            vmax = portrayal.vmax if portrayal.vmax is not None else np.nanmax(data)
+            has_valid_data = bool(np.isfinite(data).any())
+            vmin = (
+                portrayal.vmin
+                if portrayal.vmin is not None
+                else (np.nanmin(data) if has_valid_data else 0.0)
+            )
+            vmax = (
+                portrayal.vmax
+                if portrayal.vmax is not None
+                else (np.nanmax(data) if has_valid_data else 1.0)
+            )
 
             # Set up colormap
             if color:
@@ -456,7 +465,7 @@ class MatplotlibBackend(AbstractRenderer):
                     rgba_colors = np.full((len(colors), 4), rgba_color)
                     rgba_colors[:, 3] = normalized_colors * alpha
                 else:
-                    rgba_colors = cmap(norm(colors))
+                    rgba_colors = cmap(norm(np.ma.masked_invalid(colors)))
                     rgba_colors[..., 3] *= alpha
 
                 collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)

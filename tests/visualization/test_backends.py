@@ -313,6 +313,28 @@ def test_matplotlib_backend_draw_property_layer_all_nan():
     assert np.ma.count_masked(image) == layer.size
 
 
+def test_matplotlib_backend_hex_property_layer_single_finite_with_nan():
+    """HexGrid colormap keeps NaN cells transparent next to one finite cell."""
+    space = HexGrid([2, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    data = np.full((2, 3), np.nan)
+    data[0, 0] = 5.0
+    layer[:] = data
+
+    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
+    mb.initialize_canvas()
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=False),  # noqa: E741
+    )
+    facecolors = np.asarray(mb.ax.collections[-1].get_facecolors())
+    assert facecolors.shape == (6, 4)
+    assert facecolors[0, 3] > 0.5
+    assert np.all(facecolors[1:, 3] == 0)
+
+
 def test_altair_backend_draw_property_layer_all_nan():
     """An all-NaN layer does not crash the color scale."""
     ab = AltairBackend(space_drawer=MagicMock())
@@ -328,7 +350,7 @@ def test_altair_backend_draw_property_layer_all_nan():
         lambda l: PropertyLayerStyle(color="red", colorbar=True),  # noqa: E741
     )
     domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
-    assert all(np.isnan(v) for v in domain)
+    assert domain == [0.0, 1.0]
 
 
 def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
