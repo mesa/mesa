@@ -48,23 +48,24 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         solara.FigureAltair: A component for rendering the plot.
     """
     update_counter.get()
-    df = model.datacollector.get_model_vars_dataframe().reset_index()
-    df = df.rename(columns={"index": "Step"})
+    df = model.datacollector.get_model_vars_dataframe()
 
     y_title = "Value"
     if isinstance(measure, str):
         measures_to_plot = [measure]
         y_title = measure
-    elif isinstance(measure, list | tuple):
-        measures_to_plot = list(measure)
-    elif isinstance(measure, dict):
-        measures_to_plot = list(measure.keys())
+    else:
+        measures_to_plot = list(dict.fromkeys(measure))
 
-    df_long = df.melt(
-        id_vars=["Step"],
-        value_vars=measures_to_plot,
-        var_name="Measure",
-        value_name="Value",
+    # Keep steps in the index and give melt a label no reporter can have.
+    # Assign the public chart column names once the reporter names are data.
+    value_column = object()
+    df_long = (
+        df[measures_to_plot]
+        .melt(ignore_index=False, var_name="Measure", value_name=value_column)
+        .rename(columns={value_column: "Value"})
+        .rename_axis("Step")
+        .reset_index()
     )
 
     chart = (
