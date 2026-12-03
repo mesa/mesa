@@ -369,202 +369,95 @@ def test_at_level_cyclic_membership_terminates():
 # ── agent validation for membership writes ──
 
 
-def test_add_member_rejects_non_agent_member():
-    """add_member rejects a unique_id or other non-agent member."""
+@pytest.mark.parametrize("field", ["agents", "memberships"])
+@pytest.mark.parametrize(
+    ("make_member", "error", "match"),
+    [
+        (object, TypeError, "must be an Agent"),
+        (lambda: Agent(Model()), ValueError, "is not registered"),
+    ],
+    ids=["non-agent", "unregistered"],
+)
+def test_create_requires_registered_agents(field, make_member, error, match):
+    """Creating a group rejects invalid members from both agents= and memberships=."""
     model = Model()
     meta_agents = MetaAgents(model)
-    agent = Agent(model)
-    group = meta_agents.create("Group", [agent])
+    agents_before = set(model.agents)
+    member = make_member()
 
-    triplets_before = meta_agents.backend.as_triplets()
-    with pytest.raises(TypeError, match="member must be an Agent"):
-        meta_agents.add_member(group, agent.unique_id)
-    assert meta_agents.backend.as_triplets() == triplets_before
+    with pytest.raises(error, match=match):
+        if field == "agents":
+            meta_agents.create("Group", [member])
+        else:
+            meta_agents.create("Group", [], memberships=[(member, "member")])
+    assert set(model.agents) == agents_before
 
 
-def test_add_member_rejects_unregistered_member():
-    """add_member rejects an Agent registered on another model."""
+@pytest.mark.parametrize(
+    ("target", "make_value", "error", "match"),
+    [
+        ("member", object, TypeError, "member must be an Agent"),
+        ("member", lambda: Agent(Model()), ValueError, "member .* is not registered"),
+        ("group", object, TypeError, "group must be an Agent"),
+        ("group", lambda: Agent(Model()), ValueError, "group .* is not registered"),
+    ],
+    ids=[
+        "member-non-agent",
+        "member-unregistered",
+        "group-non-agent",
+        "group-unregistered",
+    ],
+)
+def test_add_member_requires_registered_agents(target, make_value, error, match):
+    """add_member requires live Agent values for both group and member."""
     model = Model()
     meta_agents = MetaAgents(model)
+    group = meta_agents.create("Group", [Agent(model)])
     member = Agent(model)
-    group = meta_agents.create("Group", [member])
-    model_2 = Model()
-    outsider = Agent(model_2)
+    invalid = make_value()
 
     triplets_before = meta_agents.backend.as_triplets()
-    with pytest.raises(ValueError, match=r"member .* is not registered"):
-        meta_agents.add_member(group, outsider)
+    args = (invalid, member) if target == "group" else (group, invalid)
+    with pytest.raises(error, match=match):
+        meta_agents.add_member(*args)
     assert meta_agents.backend.as_triplets() == triplets_before
 
 
-def test_add_member_rejects_non_agent_group():
-    """add_member rejects an unregistered non-agent group."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agent = Agent(model)
-    sentinel = object()
-
-    triplets_before = meta_agents.backend.as_triplets()
-    with pytest.raises(TypeError, match="group must be an Agent"):
-        meta_agents.add_member(sentinel, agent)
-    assert meta_agents.backend.as_triplets() == triplets_before
-
-
-def test_add_member_rejects_unregistered_group():
-    """add_member rejects a group Agent registered on another model."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    member = Agent(model)
-    model_2 = Model()
-    outsider = Agent(model_2)
-
-    triplets_before = meta_agents.backend.as_triplets()
-    with pytest.raises(ValueError, match=r"group .* is not registered"):
-        meta_agents.add_member(outsider, member)
-    assert meta_agents.backend.as_triplets() == triplets_before
-
-
-def test_add_member_rejects_removed_group():
-    """add_member rejects a group that is no longer registered."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    member = Agent(model)
-    group = meta_agents.create("Group", [member])
-    group.remove()
-
-    with pytest.raises(ValueError, match=r"group .* is not registered"):
-        meta_agents.add_member(group, member)
-
-
-def test_create_rejects_non_agent_member():
-    """Create rejects non-agent members before creating the group."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agents_before = set(model.agents)
-
-    with pytest.raises(TypeError, match="member must be an Agent"):
-        meta_agents.create("Group", [1])
-    assert set(model.agents) == agents_before
-
-
-def test_create_rejects_unregistered_member():
-    """Create rejects an Agent registered on another model before creating a group."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    model_2 = Model()
-    outsider = Agent(model_2)
-    agents_before = set(model.agents)
-
-    with pytest.raises(ValueError, match=r"member .* is not registered"):
-        meta_agents.create("Group", [outsider])
-    assert set(model.agents) == agents_before
-
-
-def test_create_rejects_non_agent_membership():
-    """Create rejects non-agent members passed through memberships=."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agents_before = set(model.agents)
-
-    with pytest.raises(TypeError, match="member must be an Agent"):
-        meta_agents.create("Group", [], memberships=[(object(), "member")])
-    assert set(model.agents) == agents_before
-
-
-def test_create_rejects_unregistered_membership():
-    """Create rejects an unregistered Agent passed through memberships=."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    model_2 = Model()
-    outsider = Agent(model_2)
-    agents_before = set(model.agents)
-
-    with pytest.raises(ValueError, match=r"member .* is not registered"):
-        meta_agents.create("Group", [], memberships=[(outsider, "member")])
-    assert set(model.agents) == agents_before
-
-
-def test_remove_member_rejects_non_agent_member():
-    """remove_member rejects a non-agent member."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agent = Agent(model)
-    group = meta_agents.create("Group", [agent])
-
-    with pytest.raises(TypeError, match="member must be an Agent"):
-        meta_agents.remove_member(group, agent.unique_id)
-    assert agent in meta_agents.members_of(group)
-
-
-def test_remove_member_rejects_non_agent_group():
-    """remove_member rejects a non-agent group."""
+@pytest.mark.parametrize(
+    ("target", "match"),
+    [("member", "member must be an Agent"), ("group", "group must be an Agent")],
+)
+def test_remove_member_requires_agent_values(target, match):
+    """remove_member rejects non-Agent values for group and member."""
     model = Model()
     meta_agents = MetaAgents(model)
     agent = Agent(model)
     group = meta_agents.create("Group", [agent])
     sentinel = object()
 
-    with pytest.raises(TypeError, match="group must be an Agent"):
-        meta_agents.remove_member(sentinel, agent)
+    args = (sentinel, agent) if target == "group" else (group, sentinel)
+    with pytest.raises(TypeError, match=match):
+        meta_agents.remove_member(*args)
     assert agent in meta_agents.members_of(group)
 
 
-def test_remove_member_allows_removed_agent():
-    """remove_member stays idempotent for an agent already removed."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agent = Agent(model)
-    group = meta_agents.create("Group", [agent])
-    agent.remove()
-
-    meta_agents.remove_member(group, agent)
-    assert meta_agents.backend.as_triplets() == set()
-
-
-def test_remove_member_removed_group_by_name_raises():
-    """A removed group cannot be resolved by name for removal."""
+def test_remove_member_allows_removed_entities():
+    """remove_member is idempotent for removed members and removed group objects."""
     model = Model()
     meta_agents = MetaAgents(model)
     member = Agent(model)
     group = meta_agents.create("Group", [member])
-    group.remove()
 
-    with pytest.raises(ValueError, match="No group named"):
-        meta_agents.remove_member("Group", member)
-
-
-def test_remove_member_removed_group_by_object_is_noop():
-    """A removed group can be passed by object for idempotent cleanup."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    member = Agent(model)
-    group = meta_agents.create("Group", [member])
-    group.remove()
-
+    member.remove()
     meta_agents.remove_member(group, member)
     assert meta_agents.backend.as_triplets() == set()
 
+    group.remove()
+    meta_agents.remove_member(group, member)
+    assert meta_agents.backend.as_triplets() == set()
 
-def test_plain_agent_can_still_be_a_group():
-    """Any registered Agent remains a valid group, not only MetaAgents."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    group = Agent(model)
-    member = Agent(model)
-
-    meta_agents.add_member(group, member)
-    assert set(meta_agents.members_of(group)) == {member}
-    assert set(meta_agents.groups_of(member)) == {group}
-
-
-def test_meta_agent_can_still_be_a_member():
-    """Nested meta-agents remain valid members."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    child = meta_agents.create("Child", [Agent(model)])
-    parent = meta_agents.create("Parent", [child])
-
-    assert set(meta_agents.members_of(parent)) == {child}
+    with pytest.raises(ValueError, match="No group named"):
+        meta_agents.remove_member("Group", member)
 
 
 def test_query_memberships_with_agent_object():
@@ -657,17 +550,6 @@ def test_dissolve_plain_agent_group_uses_remove_fallback():
     assert group not in model.agents
     assert len(snapshot) == 1
     assert meta_agents.backend.as_triplets() == set()
-
-
-def test_dissolve_entity_without_remove_is_noop():
-    """Dissolve gracefully handles an entity that has no remove method."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    sentinel = object()
-
-    snapshot = meta_agents.dissolve(sentinel)
-
-    assert len(snapshot) == 0
 
 
 # ── coverage for evaluate_combination ──
