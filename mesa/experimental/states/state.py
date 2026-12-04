@@ -83,18 +83,6 @@ class ContinuousState(BaseObservable):
     def _get_state(self, instance: HasEmitters) -> dict[str, Any]:
         """Retrieve or initialize the internal state tracking dictionary."""
         if not hasattr(instance, self.private_state_name):
-            # Automatically bind any declarative Thresholds the first time
-            # a continuous state initializes, entirely bypassing the need for a scheduler.
-            if not getattr(instance, "_thresholds_bound", False):
-                instance._thresholds_bound = True
-                cls = instance.__class__
-                for klass in cls.__mro__:
-                    if "_continuous_thresholds" in klass.__dict__:
-                        for t_name in klass.__dict__["_continuous_thresholds"]:
-                            thresh = getattr(cls, t_name, None)
-                            if thresh is not None and hasattr(thresh, "bind"):
-                                thresh.bind(instance)
-
             time = instance.model.peek("time", 0.0)
 
             state: dict[str, Any] = {
@@ -130,6 +118,18 @@ class ContinuousState(BaseObservable):
                 )
             else:
                 state["current_rate"] = float(self._rate_input)
+
+            # Automatically bind any declarative Thresholds the first time
+            # a continuous state initializes, entirely bypassing the need for a scheduler.
+            if not getattr(instance, "_thresholds_bound", False):
+                instance._thresholds_bound = True
+                cls = instance.__class__
+                for klass in cls.__mro__:
+                    if "_continuous_thresholds" in klass.__dict__:
+                        for t_name in klass.__dict__["_continuous_thresholds"]:
+                            thresh = getattr(cls, t_name, None)
+                            if thresh is not None and hasattr(thresh, "bind"):
+                                thresh.bind(instance)
 
         return getattr(instance, self.private_state_name)
 
@@ -280,6 +280,12 @@ class ContinuousState(BaseObservable):
         state["base_value"] = float(value)
         state["last_time"] = current_time
 
+        # A chained rate is never marked dirty, so re-read it at the new anchor.
+        comp_state = state["rate_computed"]
+        if comp_state is not None:
+            state["current_rate"] = self._evaluate_rate(instance)
+            state["second_order_rate"] = self._find_chained_rate(comp_state, instance)
+
         if has_subscribers:
             instance.notify(
                 self.public_name,
@@ -393,6 +399,9 @@ class Threshold:
         a = state_dict["second_order_rate"]
 
         current_value = self.state.__get__(instance)
+        # current_rate is the rate at the trajectory's base time (last_time); the
+        # crossing is solved from the current value, so bring the rate to now too.
+        v += a * (instance.model.time - state_dict["last_time"])
         limit = self._resolve_limit(instance)
 
         valid_times = []
