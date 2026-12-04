@@ -174,11 +174,14 @@ class CellCollection[T: Cell]:
 
         def cell_generator(filter_func, at_most):
             count = 0
-            for cell in self:
+            for cell, agents in self._cells.items():
                 if count >= at_most:
                     break
                 if not filter_func or filter_func(cell):
-                    yield cell
+                    yield cell, agents
                     count += 1
 
-        return CellCollection(cell_generator(filter_func, at_most), random=self.random)
+        return CellCollection(
+            dict(cell_generator(filter_func, at_most)),
+            random=self.random,
+        )
