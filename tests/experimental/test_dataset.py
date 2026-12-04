@@ -484,7 +484,7 @@ def test_numpy_agent_dataset_is_isolated_per_model():
     assert [agent.value for agent in model_2.agents] == [99.0, 99.0, 99.0]
 
     # closing one model's datasets must not detach the accessors of another
-    model_1.remove_all_agents()
+    model_1.data_registry.close()
     next(iter(model_2.agents)).value = 3.0
     assert sorted(model_2.data_registry["test"].data[:, 0].tolist()) == [
         3.0,
@@ -508,12 +508,18 @@ def test_numpy_agent_dataset_unpickle_reinstalls_accessors():
     _RestoredAgent(model, 4.0)
     state = pickle.dumps(model)
 
-    # closing the only dataset removes the accessor, like a fresh interpreter
+    # mimic a fresh interpreter: no accessor and no registered dataset name
     model.data_registry.close()
+    _RestoredAgent._datasets.clear()
     assert not hasattr(_RestoredAgent, "value")
 
     restored = pickle.loads(state)  # noqa: S301
     assert [agent.value for agent in restored.agents] == [4.0]
+
+    # agents created after loading are added to the restored dataset
+    _RestoredAgent(restored, 7.0)
+    assert sorted(agent.value for agent in restored.agents) == [4.0, 7.0]
+    assert sorted(restored.data_registry["test"].data[:, 0].tolist()) == [4.0, 7.0]
 
 
 def test_model_dataset():

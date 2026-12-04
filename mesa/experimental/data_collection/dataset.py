@@ -556,10 +556,18 @@ class NumpyAgentDataSet[A: Agent]:
         self._closed = True
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        """Restore state and reinstall the accessors on the agent class."""
+        """Restore state and reinstall the accessors on the agent class.
+
+        In a fresh process the agent class has neither the accessors nor the
+        dataset name in ``_datasets``, so both are restored here; otherwise new
+        agents would not be added to the dataset.
+        """
         self.__dict__.update(state)
         if not self._closed:
             self._install_properties()
+            if not hasattr(self.agent_type, "_datasets"):
+                self.agent_type._datasets = set()
+            self.agent_type._datasets.add(self.name)
 
     def record(
         self, recorder: BaseDataRecorder, configuration: DatasetConfig | None = None
