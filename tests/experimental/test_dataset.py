@@ -82,7 +82,7 @@ def test_data_registry_rejects_duplicate_names(method):
     assert registry["state"] is original
     assert original.data == [{"value": 7}]
     assert "value" not in TrackedAgent.__dict__
-    assert TrackedAgent._datasets == set()
+    assert TrackedAgent not in registry._agent_datasets
 
 
 def test_data_registry_duplicate_does_not_construct_dataset():
@@ -493,6 +493,37 @@ def test_numpy_agent_dataset_is_isolated_per_model():
     ]
 
 
+def test_numpy_agent_dataset_in_a_model_that_does_not_track_the_class():
+    """A model that does not track an agent class is unaffected by one that does."""
+
+    class Cow(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    tracking = Model(rng=1)
+    dataset = tracking.data_registry.track_agents_numpy(Cow, "cows", "energy")
+    Cow(tracking, 4.0)
+
+    # the class has the accessor, but these agents are in no dataset
+    other = Model(rng=2)
+    cow = Cow(other, 7.0)
+    assert cow.energy == 7.0
+    cow.energy = 8.0
+    assert cow.energy == 8.0
+    cow.remove()
+
+    # a model tracking the class under another name has its own dataset
+    renamed = Model(rng=3)
+    herd = renamed.data_registry.track_agents_numpy(Cow, "herd", "energy")
+    Cow(renamed, 5.0)
+    assert herd.data[:, 0].tolist() == [5.0]
+
+    # the first model is unaffected
+    Cow(tracking, 6.0)
+    assert dataset.data[:, 0].tolist() == [4.0, 6.0]
+
+
 class _RestoredAgent(Agent):
     """Module-level agent so models using it can be pickled."""
 
@@ -508,9 +539,8 @@ def test_numpy_agent_dataset_unpickle_reinstalls_accessors():
     _RestoredAgent(model, 4.0)
     state = pickle.dumps(model)
 
-    # mimic a fresh interpreter: no accessor and no registered dataset name
+    # closing the only dataset removes the accessor, like a fresh interpreter
     model.data_registry.close()
-    _RestoredAgent._datasets.clear()
     assert not hasattr(_RestoredAgent, "value")
 
     restored = pickle.loads(state)  # noqa: S301
