@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import abc
 import operator
+import weakref
 from collections import Counter
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
@@ -471,6 +472,12 @@ class NumpyAgentDataSet[A: Agent]:
         for key, entry in self._agent_entries:
             state[key] = entry
 
+        # A value set before the agent joined (for example before
+        # super().__init__()) is kept as a plain attribute; move it into the array.
+        for attr, j in self._attribute_to_index.items():
+            if attr in state:
+                self._agent_data[index, j] = state.pop(attr)
+
         # Update mappings
 
         self._agent_ids[index] = agent.unique_id
@@ -597,11 +604,36 @@ class NumpyAgentDataSet[A: Agent]:
 class DataRegistry:
     """A registry for data sets."""
 
-    def __init__(self):
-        """Initialize the registry."""
+    def __init__(self, model: Model | None = None):
+        """Initialize the registry.
+
+        Args:
+            model: the model the registry belongs to. When given, a
+                NumpyAgentDataSet is refused if the model already has agents of its
+                class, since the dataset would not include them.
+        """
         self.datasets = {}
         # agent class -> the NumpyAgentDataSets that new agents of it join
         self._agent_datasets: dict[type[Agent], list[NumpyAgentDataSet]] = {}
+        # A weak reference, so the registry does not keep its model alive
+        self._model = weakref.ref(model) if model is not None else None
+
+    @property
+    def model(self) -> Model | None:
+        """The model the registry belongs to, or None."""
+        return self._model() if self._model is not None else None
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Return the state, with the model instead of the weak reference to it."""
+        state = self.__dict__.copy()
+        state["_model"] = self.model
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore the state and the weak reference to the model."""
+        model = state.pop("_model")
+        self.__dict__.update(state)
+        self._model = weakref.ref(model) if model is not None else None
 
     def add_dataset(self, dataset: DataSet):
         """Add a dataset to the registry.
@@ -614,6 +646,8 @@ class DataRegistry:
 
         """
         self._check_name_is_free(dataset.name)
+        if isinstance(dataset, NumpyAgentDataSet):
+            self._check_no_agents_of(dataset.agent_type)
         self._register(dataset)
 
     def create_dataset(
@@ -623,6 +657,10 @@ class DataRegistry:
         # Checked before construction, since a NumpyAgentDataSet changes the
         # agent class when it is created.
         self._check_name_is_free(name)
+        if isinstance(dataset_type, type) and issubclass(
+            dataset_type, NumpyAgentDataSet
+        ):
+            self._check_no_agents_of(args[0] if args else kwargs["agent_type"])
         dataset = dataset_type(name, *args, fields=fields, **kwargs)
         self._register(dataset)
         return dataset
@@ -631,20 +669,60 @@ class DataRegistry:
         if name in self.datasets:
             raise RuntimeError(f"Dataset '{name}' already registered")
 
+    def _check_no_agents_of(self, agent_type: type[Agent]) -> None:
+        """Refuse to track a class whose agents already exist in the model.
+
+        A NumpyAgentDataSet only includes agents created after it, so the
+        existing agents would silently be missing from it.
+        """
+        model = self.model
+        if model is None:
+            return
+        for agent_class, agents in model.agents_by_type.items():
+            if issubclass(agent_class, agent_type) and len(agents) > 0:
+                raise RuntimeError(
+                    f"Cannot track {agent_type.__name__}: the model already has "
+                    f"{agent_class.__name__} agents, which the dataset would not "
+                    "include. Create the dataset before creating the agents."
+                )
+
     def _register(self, dataset: DataSet) -> None:
         self.datasets[dataset.name] = dataset
         if isinstance(dataset, NumpyAgentDataSet):
             self._agent_datasets.setdefault(dataset.agent_type, []).append(dataset)
 
     def add_agent(self, agent: Agent) -> None:
-        """Add a new agent to the datasets that track its class."""
-        for dataset in self._agent_datasets.get(type(agent), ()):
+        """Add a new agent to the datasets that track its class.
+
+        Raises:
+            RuntimeError: if the agent's class is not tracked but one of its
+                base classes is, since datasets track the exact class.
+        """
+        agent_class = type(agent)
+        datasets = self._agent_datasets.get(agent_class)
+        if datasets is None:
+            if self._agent_datasets:
+                self._check_not_a_tracked_subclass(agent_class)
+            return
+        for dataset in datasets:
             dataset.add_agent(agent)
 
+    def _check_not_a_tracked_subclass(self, agent_class: type[Agent]) -> None:
+        for tracked in self._agent_datasets:
+            if issubclass(agent_class, tracked):
+                raise RuntimeError(
+                    f"{agent_class.__name__} is a subclass of {tracked.__name__}, "
+                    f"which a dataset tracks. Datasets track the exact class, so "
+                    f"{agent_class.__name__} agents would be missing from it; "
+                    f"track {agent_class.__name__} as well."
+                )
+
     def remove_agent(self, agent: Agent) -> None:
-        """Remove an agent from the datasets that track its class."""
+        """Remove an agent from the datasets of its class that include it."""
+        state = agent.__dict__
         for dataset in self._agent_datasets.get(type(agent), ()):
-            dataset.remove_agent(agent)
+            if dataset._index_in_table in state:
+                dataset.remove_agent(agent)
 
     def track_agents(
         self,

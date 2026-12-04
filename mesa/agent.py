@@ -79,7 +79,12 @@ class Agent[M: Model]:
         self.unique_id = None
         self.model.register_agent(self)
 
-        self.model.data_registry.add_agent(self)
+        try:
+            self.model.data_registry.add_agent(self)
+        except Exception:
+            # leave no half-registered agent behind
+            self.model.deregister_agent(self)
+            raise
 
     def remove(self) -> None:
         """Remove and delete the agent from the model."""
