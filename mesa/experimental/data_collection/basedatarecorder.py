@@ -350,11 +350,23 @@ class BaseDataRecorder(ABC):
             dataset (DataSet): Dataset to record
             configuration (DatasetConfig|None): Configuration for recording the dataset
 
+        Raises:
+            ValueError: if the dataset is not in the model's data registry, or
+                a dataset with the same name is already being recorded
+
         """
+        name = dataset.name
+        if self.registry.get(name) is not dataset:
+            raise ValueError(
+                f"Dataset '{name}' is not in the model's data registry; "
+                "register it before recording it"
+            )
+        if name in self.configs:
+            raise ValueError(f"Dataset '{name}' is already being recorded")
+
         if configuration is None:
             configuration = DatasetConfig()
 
-        name = dataset.name
         self.configs[name] = copy.copy(configuration)
         self._initialize_dataset_storage(name, dataset)
 

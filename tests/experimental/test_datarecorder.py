@@ -1610,3 +1610,60 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
             (0.0, 1.0),
             (1.0, 1.0),
         ]
+
+
+class ValueAgent(Agent):
+    """An agent with a value, not shared with datasets of other tests."""
+
+    def __init__(self, model):
+        """Initialize the agent."""
+        super().__init__(model)
+        self.value = 1
+
+
+def _recorder_for(kind, model, tmp_path):
+    """Create a recorder of the given kind for the model."""
+    match kind:
+        case "memory":
+            return DataRecorder(model)
+        case "json":
+            return JSONDataRecorder(model, output_dir=tmp_path)
+        case "parquet":
+            return ParquetDataRecorder(model, output_dir=tmp_path)
+        case "sql":
+            return SQLDataRecorder(model)
+
+
+@pytest.mark.parametrize("kind", ["memory", "json", "parquet", "sql"])
+def test_add_dataset_rejects_dataset_already_recorded(kind, tmp_path):
+    """Adding a dataset that is already recorded raises and keeps its data."""
+    model = Model()
+    ValueAgent(model)
+    dataset = model.data_registry.track_agents(model.agents, "agents", ["value"])
+    recorder = _recorder_for(kind, model, tmp_path)
+    dataset.record(recorder)
+    model.step()
+    model.step()
+    before = recorder.get_table_dataframe("agents")["time"].tolist()
+
+    with pytest.raises(ValueError, match="already being recorded"):
+        recorder.add_dataset(dataset)
+
+    assert recorder.get_table_dataframe("agents")["time"].tolist() == before
+
+
+@pytest.mark.parametrize("kind", ["memory", "json", "parquet", "sql"])
+def test_add_dataset_rejects_dataset_not_in_registry(kind, tmp_path):
+    """Adding a dataset that is not in the model's registry raises."""
+    model = Model()
+    ValueAgent(model)
+    other = Model()
+    ValueAgent(other)
+    foreign = other.data_registry.track_agents(other.agents, "foreign", ["value"])
+    recorder = _recorder_for(kind, model, tmp_path)
+
+    with pytest.raises(ValueError, match="not in the model's data registry"):
+        recorder.add_dataset(foreign)
+
+    assert "foreign" not in recorder.configs
+    model.step()
