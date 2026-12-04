@@ -1285,7 +1285,8 @@ def test_unobserve_inside_handler(level):
     assert calls == [("once", 1), ("later", 2), ("later", 3)]
 
 
-def test_dead_handlers_pruned_without_undoing_unobserve():
+@pytest.mark.parametrize("with_live_handler", [False, True])
+def test_dead_handlers_pruned_without_undoing_unobserve(with_live_handler):
     """Pruning a dead handler keeps an unobserve made while the signal was sent."""
 
     class Farmer(HasEmitters):
@@ -1293,30 +1294,33 @@ def test_dead_handlers_pruned_without_undoing_unobserve():
 
     class Listener:
         def handler(self, signal):
-            pass
+            """Never called: the listener is gone before the signal."""
 
     farmer = Farmer()
-    listener = Listener()
-    calls = []
+    once_calls, live_calls = [], []
 
     def once(signal):
-        calls.append(signal.additional_kwargs["new"])
+        once_calls.append(signal.additional_kwargs["new"])
         farmer.unobserve("wealth", ObservableSignals.CHANGED, once)
 
-    def keep(signal):
-        calls.append("keep")
+    def live(signal):
+        live_calls.append(signal.additional_kwargs["new"])
 
-    for handler in (listener.handler, once, keep):
-        farmer.observe("wealth", ObservableSignals.CHANGED, handler)
-    del listener
+    # only weakly referenced, so this handler is gone right away
+    farmer.observe("wealth", ObservableSignals.CHANGED, Listener().handler)
+    farmer.observe("wealth", ObservableSignals.CHANGED, once)
+    if with_live_handler:
+        farmer.observe("wealth", ObservableSignals.CHANGED, live)
     gc.collect()
 
     farmer.wealth = 1
     farmer.wealth = 2
 
-    assert calls == [1, "keep", "keep"]
+    assert once_calls == [1]
+    assert live_calls == ([1, 2] if with_live_handler else [])
     key = ("wealth", ObservableSignals.CHANGED)
-    assert [ref() for ref in farmer.subscribers[key]] == [keep]
+    remaining = [ref() for ref in farmer.subscribers.get(key, [])]
+    assert remaining == ([live] if with_live_handler else [])
 
 
 def test_peek():
