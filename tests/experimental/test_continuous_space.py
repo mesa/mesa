@@ -728,13 +728,17 @@ def test_get_nearest_neighbors_co_located_agents():
         agent.position = (5.0, 5.0)
 
     for agent in agents:
-        for k in (1, 2, 4):
+        for k in (0, 1, 2, 4):
             neighbors, distances = agent.get_nearest_neighbors(k=k)
             assert len(neighbors) == k
             assert len(distances) == k
             assert agent not in neighbors
             # repeated queries return the same neighbors
             assert agent.get_nearest_neighbors(k=k)[0] == neighbors
+
+        neighbors, distances = agent.get_nearest_neighbors(k=-1)
+        assert neighbors == []
+        assert len(distances) == 0
 
 
 def test_continuous_space_k_exact():
