@@ -6,11 +6,13 @@ analytical threshold crossing detection, and initialization race condition safet
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 import mesa.experimental.mesa_signals.core as signals_core
 from mesa import Agent, Model
-from mesa.experimental.mesa_signals import HasEmitters, Observable
+from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
 from mesa.experimental.mesa_signals.core import _hashable_signal
 from mesa.experimental.states import (
     ContinuousState,
@@ -188,11 +190,85 @@ class TestGenuineRateBugsStillRaise:
             BadRateAgent(model)
         assert "a_cceleration" in str(exc_info.value)
 
-    def test_typo_raises_on_lazy_first_access(self, model: TramModel) -> None:
-        """Ensure lazy evaluation still raises errors accurately."""
-        agent = BadRateAgentNoThreshold(model)
-        with pytest.raises(AttributeError):
-            _ = agent.speed
+    def test_typo_raises_without_a_threshold(self, model: TramModel) -> None:
+        """A bad rate raises where the state is first assigned, naming the attribute."""
+        with pytest.raises(AttributeError, match="a_cceleration"):
+            BadRateAgentNoThreshold(model)
+
+
+class TestChainedExtrapolationWithoutThreshold:
+    """A chained state must extrapolate correctly with no Threshold watching it."""
+
+    @staticmethod
+    def _mover(threshold_on: str | None):
+        """Build a position/speed/accel agent, optionally with a Threshold."""
+        namespace: dict = {
+            "accel": Observable(fallback_value=0.0),
+            "speed": ContinuousState(fallback_value=0.0, rate=lambda a: a.accel),
+        }
+        namespace["position"] = ContinuousState(
+            fallback_value=0.0, rate=lambda a: a.speed
+        )
+        if threshold_on is not None:
+            namespace["_never"] = Threshold(
+                state=namespace[threshold_on],
+                limit=1e9,
+                callback="noop",
+                direction="rising",
+            )
+
+        def _noop(self):
+            pass
+
+        def _init(self, model):
+            Agent.__init__(self, model)
+
+        namespace["noop"] = _noop
+        namespace["__init__"] = _init
+        return type("Mover", (Agent, HasEmitters), namespace)
+
+    @pytest.mark.parametrize("threshold_on", [None, "speed", "position"])
+    def test_extrapolation_does_not_depend_on_a_threshold(self, threshold_on) -> None:
+        """Position is 0.5 * a * t**2 whether or not a Threshold is declared (#3987)."""
+        model = Model(rng=1)
+        mover = self._mover(threshold_on)(model)
+        mover.accel, mover.speed, mover.position = 2.0, 0.0, 0.0
+
+        model.run_for(2.0)
+
+        assert mover.position == pytest.approx(0.5 * 2.0 * 2.0**2)
+        assert mover.speed == pytest.approx(2.0 * 2.0)
+
+    @pytest.mark.parametrize("threshold_on", [None, "position"])
+    def test_reassigning_a_state_keeps_the_speed_it_has_at_that_moment(
+        self, threshold_on
+    ) -> None:
+        """Resetting position mid-run carries on at the speed reached by then."""
+        model = Model(rng=1)
+        mover = self._mover(threshold_on)(model)
+        mover.accel, mover.speed, mover.position = 2.0, 0.0, 0.0
+        model.run_for(3.0)
+
+        mover.position = 100.0
+        model.run_for(2.0)
+
+        assert mover.position == pytest.approx(100.0 + 6.0 * 2.0 + 0.5 * 2.0 * 2.0**2)
+
+    @pytest.mark.parametrize("threshold_on", [None, "speed", "position"])
+    def test_reassigning_the_upstream_state_changes_the_downstream_trajectory(
+        self, threshold_on
+    ) -> None:
+        """Resetting speed mid-run changes how position carries on from there."""
+        model = Model(rng=1)
+        mover = self._mover(threshold_on)(model)
+        mover.accel, mover.speed, mover.position = 2.0, 0.0, 0.0
+        model.run_for(1.0)
+
+        mover.speed = 10.0
+        model.run_for(1.0)
+
+        # position at t=1 is 1; then 10 * 1 + 0.5 * 2 * 1**2 more
+        assert mover.position == pytest.approx(12.0)
 
 
 class TestContinuousStateExtrapolation:
@@ -294,6 +370,26 @@ class TestThresholdCrossing:
         # then coasts the remaining 18.75m at 15 m/s, taking exactly 1.25s.
         # Total crossing time = 10.0 (start) + 7.5 (accelerating) + 1.25 (coasting) = 18.75
         assert tram.brake_events[1] == pytest.approx(18.75)
+
+    def test_limit_change_mid_acceleration_uses_current_rate(
+        self, model: TramModel
+    ) -> None:
+        """A limit rewritten while the state accelerates must project from the current rate.
+
+        current_rate is cached at the trajectory's base time. Solving the crossing
+        from the current value with that stale rate projects too late (here t=4.0
+        instead of 1 + sqrt(10) - 1), and a later rate change can then disarm the
+        threshold entirely because the limit is already behind the state.
+        """
+        tram = Tram(model)
+        tram.depart()  # acceleration 2.0: position(t) = t^2, speed(t) = 2t
+        model.run_until(1.0)  # position 1.0, speed 2.0
+
+        tram.brake_point = 10.0
+        model.run_until(10.0)
+
+        # 1.0 + 2.0 t + 0.5 * 2.0 t^2 = 10.0  ->  t = -1 + sqrt(10), from t = 1.0
+        assert tram.brake_events == [pytest.approx(math.sqrt(10.0))]
 
 
 class TestDemoIntegration:
@@ -429,6 +525,58 @@ class TestThresholdBinding:
         Tram.__dict__["_cruise"].__set_name__(Tram, "_cruise")
 
         assert Tram._continuous_thresholds.count("_cruise") == 1
+
+    def test_threshold_binding_does_not_replace_continuous_state(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Threshold binding must reuse the state created during initialization."""
+
+        class DynamicAgent(Agent, HasEmitters):
+            drain_factor = Observable(fallback_value=1.0)
+            energy = ContinuousState(
+                fallback_value=100.0,
+                rate=lambda agent: -agent.drain_factor,
+            )
+            low_energy = Threshold(
+                state=energy,
+                limit=20.0,
+                callback="on_low_energy",
+                direction="falling",
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.drain_factor = 1.0
+                self.energy = 100.0
+                self.triggered = False
+
+            def on_low_energy(self) -> None:
+                self.triggered = True
+
+        descriptor = DynamicAgent.energy
+        original_get_state = descriptor._get_state
+        returned_states: list[dict] = []
+
+        def recording_get_state(instance):
+            state = original_get_state(instance)
+            returned_states.append(state)
+            return state
+
+        monkeypatch.setattr(descriptor, "_get_state", recording_get_state)
+
+        model = Model(rng=42)
+        agent = DynamicAgent(model)
+        final_state = getattr(agent, descriptor.private_state_name)
+
+        assert returned_states
+        assert all(state is final_state for state in returned_states), (
+            "Re-entrant threshold binding created a state dictionary that was "
+            "later replaced."
+        )
+        assert len(agent.subscribers[("energy_rate", ObservableSignals.CHANGED)]) == 1
+
+        model.run_until(100.0)
+        assert agent.triggered
 
 
 class TestApexRejection:
