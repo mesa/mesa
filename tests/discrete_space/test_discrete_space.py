@@ -640,6 +640,10 @@ def test_voronoigrid():
         with pytest.raises(ValueError, match="distinct"):
             VoronoiGrid(duplicated, random=random.Random(42))
 
+    for empty in ([], ()):
+        with pytest.raises(ValueError, match="Centroids"):
+            VoronoiGrid(empty, random=random.Random(42))
+
 
 @pytest.mark.parametrize(
     ("points", "edges"),
@@ -1737,6 +1741,12 @@ def test_hexGridMovingAgent():
     # West is (-1, 0) for both parities.
     agent.cell = grid[5, 2]
     agent.move("w")
+    assert agent.cell.coordinate == (4, 2)
+
+    # Invalid direction must still raise even when distance is 0.
+    with pytest.raises(ValueError, match="Invalid hex direction"):
+        agent.move("invalid", distance=0)
+    agent.move("w", distance=0)
     assert agent.cell.coordinate == (4, 2)
 
 
