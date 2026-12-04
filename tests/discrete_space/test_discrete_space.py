@@ -1067,6 +1067,24 @@ def test_cell_collection():
     assert len(cells) == len(collection)
 
 
+def test_cell_collection_getitem_does_not_mutate_cell():
+    """Test that modifying retrieved agents preserves cell occupancy."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+
+    cell = grid[(1, 1)]
+    agent = CellAgent(model)
+    agent.cell = cell
+
+    grid.all_cells[cell].clear()
+
+    assert cell.agents == [agent]
+    assert not cell.is_empty
+    assert not cell.empty
+    assert agent.cell is cell
+    assert agent in model.agents
+
+
 def test_cell_collection_accepts_non_dict_mapping():
     """CellCollection preserves values from any Mapping, not just dicts."""
     cell = Cell((0,), random=random.Random(1))
@@ -1076,7 +1094,8 @@ def test_cell_collection_accepts_non_dict_mapping():
 
     collection = CellCollection(cells, random=random.Random(1))
 
-    assert collection[cell] is supplied_agents
+    assert collection[cell] == supplied_agents
+    assert collection[cell] is not supplied_agents
     assert list(collection.agents) == [agent]
 
 
@@ -1197,6 +1216,59 @@ def test_empty_cell_collection():
     at_most_result = full_collection.select(lambda cell: False, at_most=5)
     assert len(at_most_result) == 0
     assert at_most_result._capacity is None
+
+
+def test_cell_collection_select_preserves_mapping():
+    """Selecting cells preserves their supplied agent lists."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+
+    cell = grid[(0, 0)]
+
+    agent1 = CellAgent(model)
+    agent2 = CellAgent(model)
+
+    agent1.cell = cell
+    agent2.cell = cell
+
+    collection = CellCollection(
+        {cell: [agent1]},
+        random=model.random,
+    )
+
+    selected = collection.select(lambda c: c.coordinate == (0, 0))
+
+    assert selected[cell] == [agent1]
+    assert list(selected.agents) == [agent1]
+    assert cell.agents == [agent1, agent2]
+
+
+def test_cell_collection_select_limit_preserves_mapping():
+    """Limiting cell selection preserves supplied agent lists."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+
+    cell1 = grid[(0, 0)]
+    cell2 = grid[(0, 1)]
+
+    agent1 = CellAgent(model)
+    agent2 = CellAgent(model)
+    agent3 = CellAgent(model)
+
+    agent1.cell = cell1
+    agent2.cell = cell1
+    agent3.cell = cell2
+
+    collection = CellCollection(
+        {cell1: [agent1], cell2: [agent3]},
+        random=model.random,
+    )
+
+    selected = collection.select(at_most=1)
+
+    assert len(selected) == 1
+    assert selected.cells == (cell1,)
+    assert list(selected.agents) == [agent1]
 
 
 ### Property Layer tests
