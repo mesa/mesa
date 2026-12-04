@@ -6,6 +6,7 @@ analytical threshold crossing detection, and initialization race condition safet
 
 from __future__ import annotations
 
+import copy
 import math
 
 import pytest
@@ -600,3 +601,41 @@ class TestApexRejection:
 
         model.run_until(10.0)
         assert tram.brake_events == []
+
+
+class Tank(Agent, HasEmitters):
+    """Fills at a constant rate and records when it reaches its capacity."""
+
+    level = ContinuousState(fallback_value=0.0, rate=2.0)
+    cap = Observable(fallback_value=100.0)
+    full = Threshold(state=level, limit=cap, callback="on_full", direction="rising")
+
+    def __init__(self, model):
+        """Start empty and arm the threshold."""
+        super().__init__(model)
+        self.fired = []
+        _ = self.level
+
+    def on_full(self):
+        """Record the time the tank filled up."""
+        self.fired.append(self.model.time)
+
+
+class TestDeepcopy:
+    """A deep-copied model's thresholds act on the copied agents."""
+
+    def test_copy_threshold_fires_on_copy(self):
+        """Changing only the copy's limit moves only the copy's crossing."""
+        model = Model(rng=1)
+        tank = Tank(model)
+        model.run_for(10)
+
+        copied = copy.deepcopy(model)
+        tank_copy = next(iter(copied.agents))
+        tank_copy.cap = 40.0
+
+        model.run_for(60)
+        copied.run_for(60)
+
+        assert tank.fired == [50.0]
+        assert tank_copy.fired == [20.0]
