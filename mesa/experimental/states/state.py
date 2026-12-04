@@ -280,6 +280,12 @@ class ContinuousState(BaseObservable):
         state["base_value"] = float(value)
         state["last_time"] = current_time
 
+        # A chained rate is never marked dirty, so re-read it at the new anchor.
+        comp_state = state["rate_computed"]
+        if comp_state is not None:
+            state["current_rate"] = self._evaluate_rate(instance)
+            state["second_order_rate"] = self._find_chained_rate(comp_state, instance)
+
         if has_subscribers:
             instance.notify(
                 self.public_name,
@@ -393,6 +399,9 @@ class Threshold:
         a = state_dict["second_order_rate"]
 
         current_value = self.state.__get__(instance)
+        # current_rate is the rate at the trajectory's base time (last_time); the
+        # crossing is solved from the current value, so bring the rate to now too.
+        v += a * (instance.model.time - state_dict["last_time"])
         limit = self._resolve_limit(instance)
 
         valid_times = []
@@ -487,6 +496,8 @@ class Threshold:
         """
         setattr(instance, self.time_attr, math.inf)
         setattr(instance, self.event_attr, None)
+        if instance._removed:
+            return
 
         callback_method = getattr(instance, self.callback)
         callback_method()
