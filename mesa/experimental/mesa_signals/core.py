@@ -748,16 +748,20 @@ class HasEmitters:
             if not observers:
                 continue
 
-            active_observers = []
+            has_dead = False
             for observer in observers:
                 if active_observer := observer():
                     active_observer(signal)
-                    active_observers.append(observer)
+                else:
+                    has_dead = True
 
-            if active_observers:
-                subs_dict[key] = active_observers
-            else:
-                del subs_dict[key]
+            # Prune the current list, not this one: a handler may have
+            # unsubscribed or subscribed while the signal was sent
+            if has_dead:
+                if alive := [ref for ref in subs_dict.get(key, ()) if ref()]:
+                    subs_dict[key] = alive
+                else:
+                    subs_dict.pop(key, None)
 
     def batch(self):
         """Return a context manager that batches signals.

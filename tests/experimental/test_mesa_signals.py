@@ -1256,6 +1256,69 @@ def test_clear_all_class_subscriptions():
     assert len(handler_calls) == 1
 
 
+@pytest.mark.parametrize("level", ["instance", "class"])
+def test_unobserve_inside_handler(level):
+    """A handler can unsubscribe itself, and subscribe another, while a signal is sent."""
+
+    class Farmer(HasEmitters):
+        wealth = Observable()
+
+    farmer = Farmer()
+    if level == "instance":
+        observe, unobserve = farmer.observe, farmer.unobserve
+    else:
+        observe, unobserve = Farmer.observe_class, Farmer.unobserve_class
+    calls = []
+
+    def later(signal):
+        calls.append(("later", signal.additional_kwargs["new"]))
+
+    def once(signal):
+        calls.append(("once", signal.additional_kwargs["new"]))
+        unobserve("wealth", ObservableSignals.CHANGED, once)
+        observe("wealth", ObservableSignals.CHANGED, later)
+
+    observe("wealth", ObservableSignals.CHANGED, once)
+    for wealth in (1, 2, 3):
+        farmer.wealth = wealth
+
+    assert calls == [("once", 1), ("later", 2), ("later", 3)]
+
+
+def test_dead_handlers_pruned_without_undoing_unobserve():
+    """Pruning a dead handler keeps an unobserve made while the signal was sent."""
+
+    class Farmer(HasEmitters):
+        wealth = Observable()
+
+    class Listener:
+        def handler(self, signal):
+            pass
+
+    farmer = Farmer()
+    listener = Listener()
+    calls = []
+
+    def once(signal):
+        calls.append(signal.additional_kwargs["new"])
+        farmer.unobserve("wealth", ObservableSignals.CHANGED, once)
+
+    def keep(signal):
+        calls.append("keep")
+
+    for handler in (listener.handler, once, keep):
+        farmer.observe("wealth", ObservableSignals.CHANGED, handler)
+    del listener
+    gc.collect()
+
+    farmer.wealth = 1
+    farmer.wealth = 2
+
+    assert calls == [1, "keep", "keep"]
+    key = ("wealth", ObservableSignals.CHANGED)
+    assert [ref() for ref in farmer.subscribers[key]] == [keep]
+
+
 def test_peek():
     """Test that peek safely retrieves Observables, computed properties, and standard attributes."""
 
