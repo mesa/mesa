@@ -1669,3 +1669,23 @@ def test_base_observable_set_raises():
 
     with pytest.raises(NotImplementedError, match="Incomplete"):
         Holder().value = 1
+
+
+def test_generator_signal_types_register_observer():
+    """Verify that generator-based signal types register observers properly."""
+
+    class Model(HasEmitters):
+        value = Observable()
+
+    model = Model()
+    calls = []
+
+    def handler(signal):
+        calls.append(signal)
+
+    signal_types = (signal for signal in [ObservableSignals.CHANGED])
+
+    model.observe("value", signal_types, handler)
+    model.value = 10
+
+    assert len(calls) == 1
