@@ -10,7 +10,7 @@ from __future__ import annotations
 import copyreg
 import functools
 from collections.abc import Callable, Iterable
-from types import MethodType
+from types import MethodType, prepare_class
 from typing import Any, cast
 
 from mesa.agent import Agent
@@ -129,10 +129,7 @@ def _build_meta_agent_class(
     of one group keep sharing one class after unpickling or deep-copying.
     """
     bases = (MetaAgent, *mesa_agent_type)
-    metaclass = type(MetaAgent)
-    for base in mesa_agent_type:
-        if issubclass(type(base), metaclass):
-            metaclass = type(base)
+    metaclass = prepare_class(new_agent_class, bases)[0]
     return _picklable_metaclass(metaclass)(
         new_agent_class,
         bases,
