@@ -1757,6 +1757,28 @@ def test_select_random_weighted_overflow(weights):
     assert selected.to_list()[0] in agents
 
 
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param(np.array([100, 150, 100], dtype=np.uint8), id="uint8"),
+        pytest.param(np.full(3, 32768, dtype=np.float16), id="float16"),
+    ],
+)
+def test_select_random_weighted_fixed_width_overflow(weights):
+    """Fixed-width NumPy weights give the same draws as Python weights."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=Random(42))
+
+    expected = Random(42).choices(agents, weights=weights.tolist(), k=12)
+    draws = [
+        agentset.select_random(weights=weights, replace=True).to_list()[0]
+        for _ in expected
+    ]
+
+    assert draws == expected
+
+
 def test_weighted_overflow_preserves_selection():
     """Scaling large weights preserves seeded selections."""
     model = Model(rng=42)
