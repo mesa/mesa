@@ -441,8 +441,17 @@ class AltairBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            vmin = portrayal.vmin if portrayal.vmin is not None else np.min(data)
-            vmax = portrayal.vmax if portrayal.vmax is not None else np.max(data)
+            has_valid_data = bool(np.isfinite(data).any())
+            vmin = (
+                portrayal.vmin
+                if portrayal.vmin is not None
+                else (np.nanmin(data) if has_valid_data else 0.0)
+            )
+            vmax = (
+                portrayal.vmax
+                if portrayal.vmax is not None
+                else (np.nanmax(data) if has_valid_data else 1.0)
+            )
 
             df = pd.DataFrame(
                 {
