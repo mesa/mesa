@@ -81,18 +81,20 @@ class CellCollection[T: Cell]:
             random = Random()
         self.random = random
 
-    def __iter__(self):  # noqa
+    def __iter__(self):
+        """Iterate over the cells in this collection."""
         return iter(self._cells)
 
     def __getitem__(self, key: T) -> list[CellAgent]:
         """Return a shallow copy of the agents associated with a cell."""
         return self._cells[key].copy()
 
-    # @cached_property
-    def __len__(self) -> int:  # noqa
+    def __len__(self) -> int:
+        """Return the number of cells in this collection."""
         return len(self._cells)
 
-    def __repr__(self):  # noqa
+    def __repr__(self):
+        """Return a string representation of this collection."""
         return f"CellCollection({self._cells})"
 
     @cached_property
