@@ -570,10 +570,37 @@ def test_numpy_agent_dataset_refuses_a_subclass_of_the_tracked_class():
     assert len(model.agents) == 1
     assert dataset.data[:, 0].tolist() == [4.0]
 
+    # refused again on a second attempt
+    with pytest.raises(RuntimeError, match="subclass of Cow"):
+        Calf(model, 1.0)
+
     # tracking the subclass as well makes it work
     calves = model.data_registry.track_agents_numpy(Calf, "calves", "energy")
     Calf(model, 1.0)
     assert calves.data[:, 0].tolist() == [1.0]
+
+
+def test_numpy_agent_dataset_checks_classes_again_after_a_new_dataset():
+    """A class checked before is checked again when a base class becomes tracked."""
+
+    class Animal(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    class Dog(Animal):
+        pass
+
+    class Plant(Agent):
+        pass
+
+    model = Model(rng=1)
+    model.data_registry.track_agents_numpy(Plant, "plants", "size")
+    Dog(model, 1.0).remove()  # checked: Dog is not a subclass of Plant
+
+    model.data_registry.track_agents_numpy(Animal, "animals", "energy")
+    with pytest.raises(RuntimeError, match="subclass of Animal"):
+        Dog(model, 1.0)
 
 
 def test_numpy_agent_dataset_value_set_before_the_agent_joins():
@@ -613,6 +640,22 @@ def test_numpy_agent_dataset_other_attributes_of_a_tracked_class():
     assert (cow_b.energy, cow_b.weight) == (5.0, 500.0)
     assert energy.data[:, 0].tolist() == [4.0]
     assert weight.data[:, 0].tolist() == [500.0]
+
+
+def test_agent_with_a_numpy_dataset_can_be_removed_twice():
+    """Removing a tracked agent twice works, as it does for any agent."""
+
+    class Sheep(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(Sheep, "sheep", "energy")
+    sheep = Sheep(model, 4.0)
+    sheep.remove()
+    sheep.remove()
+    assert len(dataset) == 0
 
 
 def test_data_registry_remove_agent_skips_datasets_without_the_agent():

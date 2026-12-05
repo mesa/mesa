@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import abc
 import operator
-import weakref
 from collections import Counter
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
@@ -612,28 +611,12 @@ class DataRegistry:
                 NumpyAgentDataSet is refused if the model already has agents of its
                 class, since the dataset would not include them.
         """
+        self.model = model
         self.datasets = {}
         # agent class -> the NumpyAgentDataSets that new agents of it join
         self._agent_datasets: dict[type[Agent], list[NumpyAgentDataSet]] = {}
-        # A weak reference, so the registry does not keep its model alive
-        self._model = weakref.ref(model) if model is not None else None
-
-    @property
-    def model(self) -> Model | None:
-        """The model the registry belongs to, or None."""
-        return self._model() if self._model is not None else None
-
-    def __getstate__(self) -> dict[str, Any]:
-        """Return the state, with the model instead of the weak reference to it."""
-        state = self.__dict__.copy()
-        state["_model"] = self.model
-        return state
-
-    def __setstate__(self, state: dict[str, Any]) -> None:
-        """Restore the state and the weak reference to the model."""
-        model = state.pop("_model")
-        self.__dict__.update(state)
-        self._model = weakref.ref(model) if model is not None else None
+        # untracked agent classes already checked not to subclass a tracked one
+        self._checked_classes: set[type[Agent]] = set()
 
     def add_dataset(self, dataset: DataSet):
         """Add a dataset to the registry.
@@ -690,6 +673,8 @@ class DataRegistry:
         self.datasets[dataset.name] = dataset
         if isinstance(dataset, NumpyAgentDataSet):
             self._agent_datasets.setdefault(dataset.agent_type, []).append(dataset)
+            # a class checked before may subclass the newly tracked one
+            self._checked_classes.clear()
 
     def add_agent(self, agent: Agent) -> None:
         """Add a new agent to the datasets that track its class.
@@ -701,8 +686,9 @@ class DataRegistry:
         agent_class = type(agent)
         datasets = self._agent_datasets.get(agent_class)
         if datasets is None:
-            if self._agent_datasets:
+            if self._agent_datasets and agent_class not in self._checked_classes:
                 self._check_not_a_tracked_subclass(agent_class)
+                self._checked_classes.add(agent_class)
             return
         for dataset in datasets:
             dataset.add_agent(agent)
@@ -781,6 +767,7 @@ class DataRegistry:
             dataset.close()
         # agents created after closing are no longer added to any dataset
         self._agent_datasets.clear()
+        self._checked_classes.clear()
 
     def __getitem__(self, name: str) -> DataSet:
         """Get a dataset by name."""
