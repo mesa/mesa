@@ -15,6 +15,7 @@ from .dataset import (
     NumpyAgentDataSet,
     TableDataSet,
 )
+from .snapshot import Snapshot
 
 __all__ = [
     "AgentDataSet",
@@ -28,5 +29,6 @@ __all__ = [
     "NumpyAgentDataSet",
     "ParquetDataRecorder",
     "SQLDataRecorder",
+    "Snapshot",
     "TableDataSet",
 ]

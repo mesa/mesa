@@ -7,7 +7,6 @@ import tempfile
 import threading
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
@@ -17,10 +16,10 @@ from mesa.agent import Agent
 from mesa.experimental.data_collection import (
     DataRecorder,
     DataRegistry,
-    DataSet,
     DatasetConfig,
     JSONDataRecorder,
     ParquetDataRecorder,
+    Snapshot,
     SQLDataRecorder,
     TableDataSet,
 )
@@ -57,12 +56,22 @@ class MockModel(Model):
         self.data_registry.track_agents(agents, "agent_data", fields=["value"])
 
 
-class CustomDataType:
-    """Custom data type for testing fallback case."""
+class PointsDataSet:
+    """A dataset outside Mesa: it implements only ``name`` and ``snapshot()``."""
 
-    def __init__(self, data):
+    name = "points"
+
+    def __init__(self, model):
         """Init."""
-        self.data = data
+        self.model = model
+
+    def snapshot(self):
+        """Return two points whose values depend on the model's counter."""
+        n = self.model.counter
+        return Snapshot(
+            {"point": np.array([1, 2]), "value": np.array([n, 10 * n])},
+            key=("point",),
+        )
 
 
 def test_dataset_config_validation():
@@ -253,29 +262,6 @@ def test_base_recorder_get_all_dataframes():
     assert isinstance(dfs["numpy_data"], pd.DataFrame)
 
 
-def test_data_recorder_custom_data_type():
-    """Test DataRecorder with custom/unknown data type (fallback case)."""
-    model = Model()
-    model.data_registry = DataRegistry()
-
-    # Create a custom dataset that returns an unknown type
-    custom_dataset = Mock(spec=DataSet)
-    custom_dataset.name = "custom_data"
-    custom_dataset.data = CustomDataType("test_data")
-    model.data_registry.datasets["custom_data"] = custom_dataset
-
-    recorder = DataRecorder(model, {"custom_data": DatasetConfig()})
-    recorder.clear()
-
-    # Manually trigger collection
-    recorder.collect()
-
-    # Should store as custom type
-    storage = recorder.storage["custom_data"]
-    assert storage.metadata["type"] == "custom"
-    assert len(storage.blocks) > 0
-
-
 def test_data_recorder_empty_numpy_array():
     """Test storing empty numpy array."""
     model = MockModel(n=0)  # No agents
@@ -363,33 +349,42 @@ def test_data_recorder_window_eviction_dict():
     assert len(first_block) == 2
 
     _time, data = first_block
-    assert isinstance(data, dict)
-    assert "model_val" in data
+    assert isinstance(data, Snapshot)
+    assert "model_val" in data.columns
 
 
-def test_data_recorder_window_eviction_custom():
-    """Test window eviction bookkeeping for custom data type."""
-    model = Model()
-    model.data_registry = DataRegistry()
+@pytest.mark.parametrize(
+    "recorder_class",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+def test_recorders_store_any_dataset_that_returns_snapshots(recorder_class, tmp_path):
+    """Recorders need only the snapshot, not the kind of dataset that made it."""
 
-    custom_dataset = Mock()
-    custom_dataset.name = "custom_data"
-    custom_dataset.data = CustomDataType("test")
-    model.data_registry.datasets["custom_data"] = custom_dataset
+    class CountingModel(Model):
+        counter = 0
 
-    recorder = DataRecorder(model, config={"custom_data": DatasetConfig(window_size=2)})
-    recorder.clear()
+        def step(self):
+            self.counter += 1
 
-    # Fill window across three distinct times, so the third collect()
-    # evicts the first on genuine eviction, not a same-time overwrite.
-    recorder.collect()
-    model.step()
-    recorder.collect()
-    model.step()
-    recorder.collect()  # Should evict first
+    model = CountingModel()
+    dataset = PointsDataSet(model)
+    model.data_registry.add_dataset(dataset)
+    kwargs = {"db_path": ":memory:"} if recorder_class is SQLDataRecorder else {}
+    if recorder_class in (JSONDataRecorder, ParquetDataRecorder):
+        kwargs = {"output_dir": tmp_path}
+    recorder = recorder_class(model, {"points": DatasetConfig()}, **kwargs)
 
-    storage = recorder.storage["custom_data"]
-    assert len(storage.blocks) == 2
+    model.run_for(2)
+
+    df = recorder.get_table_dataframe("points")
+    assert df[["point", "value", "time"]].values.tolist() == [
+        [1, 0, 0],
+        [2, 0, 0],
+        [1, 1, 1],
+        [2, 10, 1],
+        [1, 2, 2],
+        [2, 20, 2],
+    ]
 
 
 def test_data_recorder_clear_nonexistent_dataset():
@@ -471,27 +466,6 @@ def test_data_recorder_get_table_dataframe_empty():
     assert len(df) == 0
     assert "model_val" in df.columns
     assert "time" in df.columns
-
-
-def test_data_recorder_get_table_dataframe_unknown_type_warning():
-    """Test that unknown data types trigger warning."""
-    model = Model()
-    model.data_registry = DataRegistry()
-
-    custom_dataset = Mock(spec=DataSet)
-    custom_dataset.name = "custom_data"
-    custom_dataset.data = CustomDataType("test")
-    model.data_registry.datasets["custom_data"] = custom_dataset
-
-    recorder = DataRecorder(model, {"custom_data": DatasetConfig()})
-    recorder.clear()
-    recorder.collect()
-
-    # Manually corrupt the metadata to trigger warning
-    recorder.storage["custom_data"].metadata["type"] = "unknown_type"
-
-    with pytest.warns(RuntimeWarning):
-        _ = recorder.get_table_dataframe("custom_data")
 
 
 def test_json_recorder_numpy_types():
@@ -582,22 +556,6 @@ def test_json_recorder_numpy_dataset_ids_stay_aligned_after_removal(tmp_path):
         before["data"],
         after["data"],
     ]
-
-
-def test_json_recorder_stores_a_plain_array_as_a_list(tmp_path):
-    """An array from a dataset without agent ids is stored as nested lists."""
-    model = MockModel(n=2)
-    custom_dataset = Mock(spec=DataSet)
-    custom_dataset.name = "custom_data"
-    custom_dataset.data = np.array([[1.0, 2.0]])
-    model.data_registry.datasets["custom_data"] = custom_dataset
-    recorder = JSONDataRecorder(
-        model, {"custom_data": DatasetConfig()}, output_dir=tmp_path
-    )
-
-    recorder.collect()
-
-    assert list(recorder.data["custom_data"]) == [{"time": 0.0, "data": [[1.0, 2.0]]}]
 
 
 def test_json_recorder_numpy_encoder_types():
@@ -1018,28 +976,6 @@ def test_sql_recorder_store_empty_list():
     # Should handle gracefully (no table created)
     df = recorder.get_table_dataframe("empty_agents")
     assert len(df) == 0
-
-
-def test_sql_recorder_numpy_without_dataset():
-    """Test SQL recorder stores numpy data when dataset not in registry."""
-    model = MockModel(n=2)
-    recorder = SQLDataRecorder(
-        model,
-        {
-            "model_data": DatasetConfig(),
-            "agent_data": DatasetConfig(),
-            "numpy_data": DatasetConfig(),
-        },
-        db_path=":memory:",
-    )
-
-    # Manually store data
-    data = np.array([[1.0, 2.0], [3.0, 4.0]])
-    recorder._store_dataset_snapshot("numpy_data", 0, data)
-
-    df = recorder.get_table_dataframe("numpy_data")
-    assert len(df) == 2
-    assert "value" in df.columns
 
 
 def test_sql_recorder_numpy_with_time_column():
@@ -1550,41 +1486,21 @@ def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
     assert rows == [(0.0,)]
 
 
-@pytest.mark.parametrize("storage", ["list", "dict", "numpy"])
 @pytest.mark.parametrize("failure", ["conversion", "insert"])
 def test_sql_failed_overwrite_preserves_previous_snapshot(
-    tmp_path, storage, failure, monkeypatch
+    tmp_path, failure, monkeypatch
 ):
     """A failed replacement rolls back its delete, including after reopening."""
     model = Model()
-
-    class TrackedAgent(Agent):
-        pass
-
-    if storage == "numpy":
-        model.data_registry.track_agents_numpy(TrackedAgent, "state", fields="value")
-    else:
-        model.value = 1
-        model.data_registry.track_model(model, "state", fields="value")
+    model.value = 1
+    model.data_registry.track_model(model, "state", fields="value")
     db_path = tmp_path / "snapshots.db"
     recorder = SQLDataRecorder(model, db_path=db_path)
     recorder._initialize_dataset_storage("state", None)
-    if storage == "numpy":
-        agent = TrackedAgent(model)
-        agent.value = 1
-        original = np.array([[1.0]])
-    elif storage == "list":
-        original = [{"value": 1}]
-    else:
-        original = {"value": 1}
+    original = Snapshot({"value": np.array([1])})
     recorder._store_dataset_snapshot("state", 0, original)
     recorder._store_dataset_snapshot("state", 1, original)
-    bad_value = object()
-    data = {
-        "list": [{"value": bad_value}],
-        "dict": {"value": bad_value},
-        "numpy": np.array([[bad_value]], dtype=object),
-    }[storage]
+    data = Snapshot({"value": np.array([object()], dtype=object)})
     try:
 
         def fail_conversion(*args, **kwargs):
