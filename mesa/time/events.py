@@ -129,10 +129,12 @@ class Event:
 
     def execute(self) -> None:
         """Execute this event."""
-        if not self._canceled:
+        if not self._canceled and self.fn is not None:
             fn = self.fn()
             if fn is not None and not getattr(
-                getattr(fn, "__self__", None), "_removed", False
+                getattr(fn, "__self__", None),
+                "_removed",
+                False,
             ):
                 fn(*self.function_args, **self.function_kwargs)
 
@@ -348,7 +350,7 @@ class EventGenerator:
 
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
-        fn = self.function()
+        fn = self.function() if self.function is not None else None
         if fn is None or getattr(getattr(fn, "__self__", None), "_removed", False):
             # Cancel the generator if weakref is dead or its agent was removed
             self._end(EventGeneratorState.CANCELED)
