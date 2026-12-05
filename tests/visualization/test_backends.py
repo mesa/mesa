@@ -2,6 +2,7 @@
 
 import random
 import types
+import warnings
 from typing import ClassVar
 from unittest.mock import MagicMock
 
@@ -920,3 +921,64 @@ def test_altair_tooltip_preserves_chart_title(title):
     """Tooltip labels must not replace the chart title."""
     chart = _tooltip_chart([{"wealth": 3}], title=title)
     assert chart.to_dict()["title"] == title
+
+
+def _uniform_alpha(space, mb, **style):
+    with warnings.catch_warnings():
+        # vmax == vmin: any warning (e.g. "invalid value encountered in
+        # divide") is a failure
+        warnings.simplefilter("error")
+        mb.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda layer: PropertyLayerStyle(
+                color="red", alpha=0.5, colorbar=False, **style
+            ),
+        )
+
+
+def test_matplotlib_backend_uniform_color_layer_orthogonal():
+    """A uniform layer with a single color maps to 0, like matplotlib's Normalize."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    space = OrthogonalMooreGrid([3, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=5.0)
+    layer = space.property_layers["test"]
+    layer[1, 1] = np.nan
+
+    _uniform_alpha(space, mb, vmin=5.0, vmax=5.0)
+
+    alpha_channel = np.asarray(mb.ax.images[-1].get_array()[..., 3], dtype=float)
+    assert np.all(alpha_channel == 0)
+
+
+def test_matplotlib_backend_uniform_color_layer_hexgrid():
+    """Same result on a HexGrid: no warning, every cell maps to 0."""
+    space = HexGrid([3, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=5.0)
+    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
+    mb.initialize_canvas()
+
+    _uniform_alpha(space, mb)
+
+    assert np.all(mb.ax.collections[-1].get_facecolors()[:, 3] == 0)
+
+
+def test_matplotlib_backend_uniform_color_layer_matches_across_grids():
+    """Default bounds on a uniform layer give the same alpha on both grids."""
+    ortho = OrthogonalMooreGrid([3, 3], random=random.Random(42))
+    ortho.create_property_layer("test", default_value=5.0)
+    mb_o = MatplotlibBackend(space_drawer=MagicMock())
+    mb_o.initialize_canvas()
+    _uniform_alpha(ortho, mb_o)
+
+    hexg = HexGrid([3, 3], random=random.Random(42))
+    hexg.create_property_layer("test", default_value=5.0)
+    mb_h = MatplotlibBackend(space_drawer=HexSpaceDrawer(hexg))
+    mb_h.initialize_canvas()
+    _uniform_alpha(hexg, mb_h)
+
+    ortho_alpha = np.asarray(mb_o.ax.images[-1].get_array()[..., 3], dtype=float)
+    hex_alpha = mb_h.ax.collections[-1].get_facecolors()[:, 3]
+    assert np.all(ortho_alpha == 0)
+    assert np.all(hex_alpha == 0)
