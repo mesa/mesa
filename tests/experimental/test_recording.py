@@ -1,5 +1,6 @@
 """Tests for the recording prototype."""
 
+import numpy as np
 import pytest
 
 from mesa import Agent, Model
@@ -174,3 +175,20 @@ def test_events_are_only_kept_when_recorded_and_checked_for_columns():
         trades.add_row(receiver=1)
     with pytest.raises(ValueError, match="takes no schedule"):
         model.data.events("other", "x").record(Schedule(interval=2))
+
+
+def test_fields_are_recorded_whole_as_arrays():
+    """A field's samples stack into an array with time as the first axis."""
+    model = Counter()
+    model.layer = np.zeros((2, 3))
+    model.data.field("layer", lambda: model.layer).record()
+    model.run_for(1)
+    model.layer += 1  # changes after a sample don't change it
+    model.run_for(1)
+    times, arrays = model.data.history("layer")
+    assert times.tolist() == [0, 1, 2]
+    assert arrays.shape == (3, 2, 3)
+    assert arrays[:, 0, 0].tolist() == [0, 0, 1]
+    model.layer = np.zeros((3, 3))
+    with pytest.raises(ValueError, match="shape changed"):
+        model.run_for(1)

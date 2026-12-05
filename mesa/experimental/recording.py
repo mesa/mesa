@@ -6,6 +6,7 @@ Tables declare what can be observed in a model; recording keeps their history.
   row per agent). Their columns are attribute names or callables.
 - Event tables hold rows added as things happen, each with the model time it
   was added at.
+- Field tables hold an array of fixed shape, such as a property layer.
 - Recording samples a table on a ``Schedule``, as a recurring event on the
   model's event list after everything else at that time. So ``model.time``
   equals the time a sample is stored under.
@@ -48,7 +49,7 @@ from mesa.agentset import AbstractAgentSet
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.time.events import Priority, Schedule
 
-__all__ = ["EventTable", "ModelData", "StateTable"]
+__all__ = ["EventTable", "FieldTable", "ModelData", "StateTable"]
 
 RESERVED = frozenset({"time"})
 _CHUNK_ROWS = 10_000  # buffered rows are converted to Arrow in chunks of this size
@@ -255,18 +256,44 @@ class EventTable(_Table):
         return batch.add_column(0, "time", pa.array(times, pa.float64()))
 
 
+class FieldTable:
+    """An array of fixed shape, such as a property layer, sampled whole."""
+
+    def __init__(self, data: ModelData, name: str, source: Callable[[], np.ndarray]):
+        """Create a field table; see ``ModelData.field``."""
+        self.data = data
+        self.name = name
+        self.source = source
+        self.shape: tuple[int, ...] | None = None
+
+    def current(self) -> np.ndarray:
+        """Return a copy of the current array."""
+        array = np.array(self.source())  # copies
+        if self.shape is None:
+            self.shape = array.shape
+        elif array.shape != self.shape:
+            raise ValueError(f"field '{self.name}': shape changed to {array.shape}")
+        return array
+
+    def record(self, schedule: Schedule | None = None) -> FieldTable:
+        """Keep the history of this field; see ``ModelData.record``."""
+        self.data.record(self.name, schedule)
+        return self
+
+
 class ModelData:
     """The observable data of a model, and its recorded history."""
 
     def __init__(self, model):
         """Create the model's data; declare tables with the ``track_*`` methods."""
         self.model = model
-        self.tables: dict[str, _Table] = {}
+        self.tables: dict[str, _Table | FieldTable] = {}
         # recorded history: Arrow batches with a time column, per table
         self._chunks: dict[str, list[pa.RecordBatch]] = {}
         # samples not yet converted to a chunk: (time, values or batch), per table
         self._pending: dict[str, list[tuple[float, Any]]] = {}
         self._pending_rows: dict[str, int] = {}
+        self._fields: dict[str, list[tuple[float, np.ndarray]]] = {}
         self._last_sample: dict[str, float] = {}
         # tables sampled on the same schedule share one event; this also keeps the
         # sampling callbacks alive, as the event list only holds weak references
@@ -274,7 +301,7 @@ class ModelData:
         model.observe("model", ModelSignals.RUN_ENDED, self._on_run_ended)
 
     # --- declaring tables
-    def _add(self, table: _Table) -> _Table:
+    def _add(self, table):
         if table.name in self.tables:
             raise ValueError(f"table '{table.name}' already exists")
         self.tables[table.name] = table
@@ -315,7 +342,11 @@ class ModelData:
         """Declare a table of events; add rows with ``table.add_row(...)``."""
         return self._add(EventTable(self, name, columns))
 
-    def __getitem__(self, name: str) -> _Table:
+    def field(self, name: str, source: Callable[[], np.ndarray]) -> FieldTable:
+        """Track an array of fixed shape, returned by ``source()``."""
+        return self._add(FieldTable(self, name, source))
+
+    def __getitem__(self, name: str) -> _Table | FieldTable:
         """Return a table by name."""
         return self.tables[name]
 
@@ -325,17 +356,22 @@ class ModelData:
 
         A state table is sampled on a schedule: after everything else that
         happens at a sample's time, and once more when a run ends between
-        samples. An event table keeps every row added; it has no schedule.
+        samples; so is a field table. An event table keeps every row added; it
+        has no schedule.
 
         Args:
             name: the table
             schedule: when to sample; by default every time unit from now. If
                 the schedule has no start, sampling starts now.
         """
-        if name in self._chunks:
+        if name in self._chunks or name in self._fields:
             raise ValueError(f"table '{name}' is already recorded")
-        self._chunks[name], self._pending[name], self._pending_rows[name] = [], [], 0
         table = self.tables[name]
+        if isinstance(table, FieldTable):
+            self._fields[name] = []
+            self._schedule(name, schedule or Schedule(interval=1))
+            return
+        self._chunks[name], self._pending[name], self._pending_rows[name] = [], [], 0
         if isinstance(table, EventTable):
             if schedule is not None:
                 raise ValueError(f"event table '{name}' takes no schedule")
@@ -372,6 +408,13 @@ class ModelData:
         reported when the chunk is converted, not when they are sampled.
         """
         table, now = self.tables[name], self.model.time
+        if isinstance(table, FieldTable):
+            fields = self._fields[name]
+            if fields and fields[-1][0] == now:
+                fields.pop()
+            fields.append((now, table.current()))
+            self._last_sample[name] = now
+            return
         buffer, values = self._pending[name], table.values()
         rows = len(next(iter(values.values())))
         known = None not in table.types.values()  # else convert now to fix types
@@ -446,14 +489,24 @@ class ModelData:
         return [name for _, names in self._samplers.values() for name in names]
 
     # --- reading
-    def history(self, name: str, since: float | None = None) -> pa.Table:
-        """Return the recorded history of a table, with a time column.
+    def history(self, name: str, since: float | None = None):
+        """Return the recorded history of a table.
 
         Args:
             name: the table
             since: only return samples or events at or after this time
+
+        Returns:
+            A ``pyarrow.Table`` with a time column, or for a field table a tuple
+            of the sample times and an array of shape ``(n_samples, *shape)``.
         """
         table = self.tables[name]
+        if isinstance(table, FieldTable):
+            samples = [
+                (t, a) for t, a in self._fields[name] if since is None or t >= since
+            ]
+            arrays = [a for _, a in samples] or [np.empty((0, *(table.shape or (0,))))]
+            return np.array([t for t, _ in samples]), np.stack(arrays)
         if isinstance(table, EventTable):
             self._compact(name)
             chunks = self._chunks[name]
@@ -475,5 +528,5 @@ class ModelData:
         return result
 
     def to_pandas(self, name: str, **kwargs) -> pd.DataFrame:
-        """Return the recorded history of a table as a DataFrame."""
+        """Return the recorded history of a state or event table as a DataFrame."""
         return self.history(name, **kwargs).to_pandas()
