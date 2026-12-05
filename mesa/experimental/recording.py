@@ -8,9 +8,10 @@ Tables declare what can be observed in a model; recording keeps their history.
   was added at.
 - Field tables hold an array of fixed shape, such as a property layer.
 - Recording samples a table on a ``Schedule``, as a recurring event on the
-  model's event list after everything else at that time. So ``model.time``
-  equals the time a sample is stored under. A table recorded with
-  ``manual=True`` is only sampled when the model calls ``sample()``.
+  model's event list at ``Priority.LOW``, after the model's other events at
+  that time. So ``model.time`` equals the time a sample is stored under. A
+  table recorded with ``manual=True`` is only sampled when the model calls
+  ``sample()``.
 - Samples are Arrow record batches. A column's type is fixed by its first data
   and can only widen without loss (int to float). Values are restricted to
   numbers, bools, strings and lists of these, so recorded history owns its data
@@ -395,11 +396,15 @@ class ModelData:
     ) -> None:
         """Keep the history of a table.
 
-        A state table is sampled on a schedule: after everything else that
-        happens at a sample's time, and once more when a run ends between
-        samples; so is a field table. With ``manual=True`` it is only sampled
-        when the model calls ``sample()``, e.g. when something of interest
-        happens. An event table keeps every row added; it has no schedule.
+        A state table is sampled on a schedule, and once more when a run ends
+        between samples; so is a field table. A sample is an event at
+        ``Priority.LOW``: it runs after all events at its time with a higher
+        priority (``DEFAULT`` and ``HIGH``). Other ``LOW`` events at the same
+        time run in the order they were scheduled, so one scheduled after
+        recording started runs after the sample. With ``manual=True`` a table
+        is only sampled when the model calls ``sample()``, e.g. when something
+        of interest happens. An event table keeps every row added; it has no
+        schedule.
 
         Args:
             name: the table
