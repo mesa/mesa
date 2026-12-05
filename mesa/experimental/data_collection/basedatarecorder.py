@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from mesa import Model
 
     from .dataset import DataRegistry, DataSet
+    from .snapshot import Snapshot
 
 
 @dataclass
@@ -260,19 +261,18 @@ class BaseDataRecorder(ABC):
         """
         return getattr(type(dataset), "get_rows_since", None) is not None
 
-    def _take_snapshot(self, name: str, dataset: Any) -> Any:
-        """Return the data to store for a dataset at this collection.
+    def _take_snapshot(self, name: str, dataset: Any) -> Snapshot:
+        """Return the snapshot to store for a dataset at this collection.
 
         For an append-only dataset only the rows added since the previous
-        collection are returned, because the dataset itself is cumulative.
-        For all other datasets this is simply ``dataset.data``.
+        collection are included, because the dataset itself is cumulative.
         """
         if not self._is_append_only(dataset):
-            return dataset.data
+            return dataset.snapshot()
 
-        rows = dataset.get_rows_since(self._rows_recorded.get(name, 0))
-        self._rows_recorded[name] = self._rows_recorded.get(name, 0) + len(rows)
-        return rows
+        snapshot = dataset.snapshot(self._rows_recorded.get(name, 0))
+        self._rows_recorded[name] = self._rows_recorded.get(name, 0) + len(snapshot)
+        return snapshot
 
     @abstractmethod
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
@@ -283,7 +283,7 @@ class BaseDataRecorder(ABC):
         self,
         dataset_name: str,
         time: int | float,
-        data: Any,
+        snapshot: Snapshot,
         is_overwrite: bool = False,
     ) -> None:
         """Store a single snapshot of data.
@@ -291,7 +291,7 @@ class BaseDataRecorder(ABC):
         Args:
             dataset_name: Name of the dataset being stored.
             time: Simulation time of this snapshot.
-            data: The data to store.
+            snapshot: The data to store.
             is_overwrite: If True, replace the most recently stored
                 snapshot for this dataset instead of appending a new one.
                 Every concrete recorder gets this from both collection
