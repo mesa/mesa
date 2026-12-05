@@ -4,6 +4,8 @@ Tables declare what can be observed in a model; recording keeps their history.
 
 - State tables hold the state of the model (one row) or of a set of agents (one
   row per agent). Their columns are attribute names or callables.
+- Event tables hold rows added as things happen, each with the model time it
+  was added at.
 - Recording samples a table on a ``Schedule``, as a recurring event on the
   model's event list after everything else at that time. So ``model.time``
   equals the time a sample is stored under.
@@ -20,6 +22,11 @@ Example:
             self.data = ModelData(self)
             self.data.track_agents(self.agents, "wealth", "wealth").record()
             self.data.track_model("stats", "gini").record(Schedule(interval=5))
+            self.trades = self.data.events("trades", "giver", "receiver").record()
+
+        def step(self):
+            ...
+            self.trades.add_row(giver=a.unique_id, receiver=b.unique_id)
 
     model.run_for(100)
     model.data.to_pandas("wealth")    # columns: unique_id, wealth, time
@@ -41,7 +48,7 @@ from mesa.agentset import AbstractAgentSet
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.time.events import Priority, Schedule
 
-__all__ = ["ModelData", "StateTable"]
+__all__ = ["EventTable", "ModelData", "StateTable"]
 
 RESERVED = frozenset({"time"})
 _CHUNK_ROWS = 10_000  # buffered rows are converted to Arrow in chunks of this size
@@ -217,6 +224,37 @@ class StateTable(_Table):
         return columns
 
 
+class EventTable(_Table):
+    """Events, added as they happen; each row gets the model time it was added at."""
+
+    def __init__(self, data: ModelData, name: str, columns: tuple[str, ...]):
+        """Create an event table; see ``ModelData.events``."""
+        super().__init__(data, name, list(columns))
+        self._pending: list[tuple] = []
+        self.recorded = False
+
+    def add_row(self, **row: Any) -> None:
+        """Add an event at the current model time.
+
+        Rows are only kept if the table is recorded.
+        """
+        if row.keys() != set(self.names):
+            raise ValueError(f"table '{self.name}': expected columns {self.names}")
+        if self.recorded:
+            self._pending.append((self.data.model.time, *(row[n] for n in self.names)))
+            if len(self._pending) >= _CHUNK_ROWS:
+                self.data._compact(self.name)
+
+    def _take_pending(self) -> pa.RecordBatch | None:
+        """Return the pending events as a record batch with a time column."""
+        if not self._pending:
+            return None
+        times, *values = zip(*self._pending)
+        self._pending = []
+        batch = self._batch(dict(zip(self.names, map(list, values))))
+        return batch.add_column(0, "time", pa.array(times, pa.float64()))
+
+
 class ModelData:
     """The observable data of a model, and its recorded history."""
 
@@ -273,16 +311,21 @@ class ModelData:
         """
         return self._add(StateTable(self, name, agents, _columns(attributes, columns)))
 
+    def events(self, name: str, *columns: str) -> EventTable:
+        """Declare a table of events; add rows with ``table.add_row(...)``."""
+        return self._add(EventTable(self, name, columns))
+
     def __getitem__(self, name: str) -> _Table:
         """Return a table by name."""
         return self.tables[name]
 
     # --- recording
     def record(self, name: str, schedule: Schedule | None = None) -> None:
-        """Keep the history of a table, sampling it on a schedule.
+        """Keep the history of a table.
 
-        A sample is taken after everything else that happens at its time, and
-        once more when a run ends between samples.
+        A state table is sampled on a schedule: after everything else that
+        happens at a sample's time, and once more when a run ends between
+        samples. An event table keeps every row added; it has no schedule.
 
         Args:
             name: the table
@@ -292,6 +335,12 @@ class ModelData:
         if name in self._chunks:
             raise ValueError(f"table '{name}' is already recorded")
         self._chunks[name], self._pending[name], self._pending_rows[name] = [], [], 0
+        table = self.tables[name]
+        if isinstance(table, EventTable):
+            if schedule is not None:
+                raise ValueError(f"event table '{name}' takes no schedule")
+            table.recorded = True
+            return
         self._schedule(name, schedule or Schedule(interval=1))
 
     def _schedule(self, name: str, schedule: Schedule) -> None:
@@ -338,13 +387,19 @@ class ModelData:
             self._compact(name, keep_last=True)
 
     def _compact(self, name: str, keep_last: bool = False) -> None:
-        """Convert buffered samples of a table into chunks.
+        """Convert buffered samples or events of a table into chunks.
 
         Args:
             name: the table
             keep_last: keep the newest sample buffered, as a later sample at the
                 same time may still replace it
         """
+        table = self.tables[name]
+        if isinstance(table, EventTable):
+            batch = table._take_pending()
+            if batch is not None:
+                self._chunks[name].append(batch)
+            return
         pending = self._pending[name]
         split = len(pending) - 1 if keep_last else len(pending)
         self._chunks[name] += self._convert(self.tables[name], pending[:split])
@@ -396,14 +451,22 @@ class ModelData:
 
         Args:
             name: the table
-            since: only return samples at or after this time
+            since: only return samples or events at or after this time
         """
         table = self.tables[name]
-        chunks = self._chunks[name] + self._convert(table, self._pending[name])
+        if isinstance(table, EventTable):
+            self._compact(name)
+            chunks = self._chunks[name]
+        else:
+            chunks = self._chunks[name] + self._convert(table, self._pending[name])
         return self._as_table(table, chunks, since)
 
     def _as_table(self, table: _Table, chunks: list, since: float | None) -> pa.Table:
-        schema = pa.schema([*table.schema, ("time", pa.float64())])
+        time = ("time", pa.float64())
+        if isinstance(table, EventTable):
+            schema = pa.schema([time, *table.schema])
+        else:
+            schema = pa.schema([*table.schema, time])
         # chunks from before a column's type was known or widened get the final type
         chunks = [c if c.schema.equals(schema) else c.cast(schema) for c in chunks]
         result = pa.Table.from_batches(chunks, schema)

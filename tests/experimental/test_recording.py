@@ -143,3 +143,34 @@ def test_history_since_returns_only_later_samples():
     model.data.track_model("stats", "count").record()
     model.run_for(3)
     assert model.data.to_pandas("stats", since=2)["time"].tolist() == [2, 3]
+
+
+def test_events_keep_the_time_they_were_added_at():
+    """Event rows get their own time, independent of any sampling schedule."""
+    model = Counter()
+    trades = model.data.events("trades", "giver", "amount").record()
+    model.run_for(1)
+    model.schedule_event(model.step, at=1.5)  # an event between steps
+    trades.add_row(giver=1, amount=0.5)
+    model.run_until(1.5)
+    trades.add_row(giver=2, amount=1.5)
+    df = model.data.to_pandas("trades")
+    assert df.to_dict("list") == {
+        "time": [1.0, 1.5],
+        "giver": [1, 2],
+        "amount": [0.5, 1.5],
+    }
+
+
+def test_events_are_only_kept_when_recorded_and_checked_for_columns():
+    """Rows of a table that isn't recorded are dropped; columns must match."""
+    model = Counter()
+    trades = model.data.events("trades", "giver")
+    trades.add_row(giver=1)
+    trades.record()
+    trades.add_row(giver=2)
+    assert model.data.to_pandas("trades")["giver"].tolist() == [2]
+    with pytest.raises(ValueError, match="expected columns"):
+        trades.add_row(receiver=1)
+    with pytest.raises(ValueError, match="takes no schedule"):
+        model.data.events("other", "x").record(Schedule(interval=2))
