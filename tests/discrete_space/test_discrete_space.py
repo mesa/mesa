@@ -1100,6 +1100,8 @@ def test_cell_collection_agents_visits_agents_that_move_during_iteration():
 
     assert visited == agents
     assert grid[(1, 1)].is_empty
+    # .agents stays an iterator, so next() keeps working
+    assert next(grid[(2, 2)].neighborhood.agents, None) is None
 
 
 def test_cell_collection_accepts_non_dict_mapping():

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import itertools
 import warnings
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cached_property
 from random import Random
 from typing import TYPE_CHECKING, TypeVar
@@ -101,12 +101,12 @@ class CellCollection[T: Cell]:
         return tuple(self._cells)
 
     @property
-    def agents(self) -> list[CellAgent]:
-        """A list of the agents in this collection, made on each access.
+    def agents(self) -> Iterator[CellAgent]:
+        """An iterator over a snapshot of the agents in this collection.
 
-        Because it is a copy, agents can move while you loop over it.
+        The snapshot is taken on each access, so agents can move while you loop over it.
         """
-        return list(itertools.chain.from_iterable(self._cells.values()))
+        return iter(list(itertools.chain.from_iterable(self._cells.values())))
 
     def select_random_cell(self, default=RAISES) -> T | None:
         """Select a random cell from the collection.
@@ -141,7 +141,7 @@ class CellCollection[T: Cell]:
         Raises:
             LookupError: If collection is empty and no default is provided.
         """
-        agents = self.agents
+        agents = list(self.agents)
 
         if not agents:
             if default is RAISES:
