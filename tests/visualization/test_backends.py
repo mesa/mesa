@@ -453,7 +453,7 @@ def test_altair_backend_collects_agent_data():
             x=0,
             y=0,
             size=5,
-            color="red",
+            color="tab:orange",
             marker="o",
             zorder=1,
             alpha=1.0,
@@ -462,6 +462,7 @@ def test_altair_backend_collects_agent_data():
         )
 
     data = ab.collect_agent_data(DummySpace(), agent_portrayal_style)
+    assert data["color"][0] == "#ff7f0e"
     assert "loc" in data and data["loc"].shape[0] == 1
 
     # Test with dict-based portrayal (deprecated, emits FutureWarning)
