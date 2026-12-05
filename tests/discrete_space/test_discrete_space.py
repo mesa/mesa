@@ -654,7 +654,11 @@ def test_voronoigrid():
 )
 def test_voronoigrid_full_triangulation(points, edges):
     """Every pair of centroids whose regions share an edge is connected."""
-    grid = VoronoiGrid(points, random=random.Random(42))
+    # Bounds wide enough that every pair of neighbouring regions meets inside
+    # them; the long hull edge in the last case only meets far from the points.
+    grid = VoronoiGrid(
+        points, random=random.Random(42), bounds=[[-1e6, 1e6], [-1e6, 1e6]]
+    )
 
     # A full triangulation of n points, h of them on the hull, has 3n - 3 - h
     # edges. Which diagonal joins points on one circle can vary, so only the
@@ -665,6 +669,22 @@ def test_voronoigrid_full_triangulation(points, edges):
         for other in cell.connections.values()
     }
     assert len(found) == edges
+
+
+def test_voronoigrid_regions_apart_are_not_connected():
+    """Cells are connected only if their regions touch inside the bounds."""
+    # Cells 0 and 1 are Delaunay neighbours, but cell 2 lies between them, so
+    # their regions only meet below y = -24.75.
+    points = [[0, 0], [10, 0], [5, 0.5], [5, 5]]
+
+    grid = VoronoiGrid(points, random=random.Random(42))
+    assert grid._cells[1] not in grid._cells[0].neighborhood
+    assert grid._cells[0] not in grid._cells[1].neighborhood
+    assert sorted(grid._cells[0].connections) == [2, 3]
+
+    grid = VoronoiGrid(points, random=random.Random(42), bounds=[[0, 10], [-30, 5]])
+    assert grid._cells[1] in grid._cells[0].neighborhood
+    assert grid._cells[0] in grid._cells[1].neighborhood
 
 
 def test_voronoigrid_far_from_origin():
