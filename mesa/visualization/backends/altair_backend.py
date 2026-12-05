@@ -26,6 +26,13 @@ class AltairBackend(AbstractRenderer):
 
     This module provides an Altair-based renderer for visualizing Mesa model spaces,
     agents, and property layers with interactive charting capabilities.
+
+    Note:
+        Altair embeds the chart data in the chart specification and limits it
+        to 5000 rows by default. Rendering a space with more than 5000 agents,
+        grid cells, or property layer values raises ``MaxRowsError``. To lift
+        the limit, call ``alt.data_transformers.disable_max_rows()`` once at
+        the start of your app, before launching ``SolaraViz``.
     """
 
     def initialize_canvas(self) -> None:
@@ -434,8 +441,17 @@ class AltairBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            vmin = portrayal.vmin if portrayal.vmin is not None else np.min(data)
-            vmax = portrayal.vmax if portrayal.vmax is not None else np.max(data)
+            has_valid_data = bool(np.isfinite(data).any())
+            vmin = (
+                portrayal.vmin
+                if portrayal.vmin is not None
+                else (np.nanmin(data) if has_valid_data else 0.0)
+            )
+            vmax = (
+                portrayal.vmax
+                if portrayal.vmax is not None
+                else (np.nanmax(data) if has_valid_data else 1.0)
+            )
 
             df = pd.DataFrame(
                 {
