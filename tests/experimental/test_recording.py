@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from mesa import Agent, Model
+from mesa.experimental import recording
 from mesa.experimental.recording import ModelData, ParquetSink
 from mesa.time import Schedule
 
@@ -222,3 +223,23 @@ def test_parquet_sink_writes_rows_of_each_run(tmp_path):
     df = pd.concat(pd.read_parquet(tmp_path / f"{i}/stats.parquet") for i in (0, 1))
     assert df["time"].tolist() == [0, 1, 2, 0, 1, 2]
     assert df["x"].tolist() == [0, 0, 0, 1, 1, 1]
+
+
+def test_sinks_receive_rows_during_a_run(monkeypatch):
+    """Full chunks go to the sinks right away, not only when a run ends."""
+
+    class ListSink:
+        def __init__(self):
+            self.rows = []
+
+        def write(self, name, table):
+            self.rows += table["giver"].to_pylist()
+
+    monkeypatch.setattr(recording, "_CHUNK_ROWS", 2)
+    sink = ListSink()
+    model = Model()
+    trades = ModelData(model, sinks=(sink,)).events("trades", "giver").record()
+    trades.add_row(giver=1)
+    assert sink.rows == []
+    trades.add_row(giver=2)
+    assert sink.rows == [1, 2]

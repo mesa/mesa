@@ -320,7 +320,8 @@ class ModelData:
         Args:
             model: the model
             sinks: objects with ``write(name, table)`` and ``close()`` that
-                recorded rows are sent to when a run ends; see ``flush``
+                recorded rows are sent to in chunks during a run, and when it
+                ends; see ``flush``
         """
         self.model = model
         self.sinks = list(sinks)
@@ -486,6 +487,7 @@ class ModelData:
             batch = table._take_pending()
             if batch is not None:
                 self._chunks[name].append(batch)
+            self._send(name)
             return
         pending = self._pending[name]
         split = len(pending) - 1 if keep_last else len(pending)
@@ -494,6 +496,7 @@ class ModelData:
         self._pending_rows[name] = sum(
             len(data[self.tables[name].names[0]]) for _, data in self._pending[name]
         )
+        self._send(name)
 
     @staticmethod
     def _convert(table: StateTable, samples: list) -> list[pa.RecordBatch]:
@@ -578,8 +581,22 @@ class ModelData:
         return self.history(name, **kwargs).to_pandas()
 
     # --- sinks
+    def _send(self, name: str) -> None:
+        """Send chunks of a table the sinks haven't received yet to the sinks.
+
+        A column whose type widens after its rows were sent can't be written
+        to the same file anymore; the sink raises.
+        """
+        chunks = self._chunks[name][self._written[name] :]
+        if not self.sinks or not chunks:
+            return
+        self._written[name] = len(self._chunks[name])
+        rows = self._as_table(self.tables[name], chunks, None)
+        for sink in self.sinks:
+            sink.write(name, rows)
+
     def flush(self) -> None:
-        """Send recorded rows the sinks haven't received yet to the sinks.
+        """Send all recorded rows the sinks haven't received yet to the sinks.
 
         Field tables are not written to sinks in this prototype.
         """
@@ -587,12 +604,6 @@ class ModelData:
             return
         for name in self._chunks:
             self._compact(name)
-            chunks = self._chunks[name][self._written[name] :]
-            self._written[name] = len(self._chunks[name])
-            rows = self._as_table(self.tables[name], chunks, None)
-            if len(rows):
-                for sink in self.sinks:
-                    sink.write(name, rows)
 
     def close(self) -> None:
         """Flush and close the sinks."""
