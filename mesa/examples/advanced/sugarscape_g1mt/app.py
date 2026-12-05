@@ -33,8 +33,6 @@ model_params = {
         "value": 42,
         "label": "Random Seed",
     },
-    "width": 50,
-    "height": 50,
     # Population parameters
     "initial_population": Slider(
         "Initial Population", value=200, min=50, max=500, step=10
