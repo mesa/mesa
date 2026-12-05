@@ -356,6 +356,38 @@ def test_dynamic_modifications_to_space():
     assert cell2 in cell1.neighborhood
 
 
+def test_grid_add_connection_preserves_directional_movement():
+    """Reconnecting a grid edge must restore directional offset keys (#4354)."""
+    model = Model(rng=7)
+    grid = OrthogonalVonNeumannGrid((3, 3), random=model.random)
+
+    vehicle = Grid2DMovingAgent(model)
+    vehicle.cell = grid[1, 0]
+    road = grid[1, 1]
+
+    grid.remove_connection(vehicle.cell, road)
+    grid.add_connection(vehicle.cell, road)
+
+    vehicle.move("east")
+    assert vehicle.cell is road
+    vehicle.move("west")
+    assert vehicle.cell is grid[1, 0]
+
+    # Torus edge wraparound reconnection
+    torus_grid = OrthogonalVonNeumannGrid((3, 3), torus=True, random=model.random)
+    edge_agent = Grid2DMovingAgent(model)
+    edge_agent.cell = torus_grid[1, 2]
+    wrapped = torus_grid[1, 0]
+
+    torus_grid.remove_connection(edge_agent.cell, wrapped)
+    torus_grid.add_connection(edge_agent.cell, wrapped)
+
+    edge_agent.move("east")
+    assert edge_agent.cell is wrapped
+    edge_agent.move("west")
+    assert edge_agent.cell is torus_grid[1, 2]
+
+
 def test_neighborhood_cache_invalidated_on_topology_change():
     """connect() and disconnect() must invalidate the cached neighborhood.
 

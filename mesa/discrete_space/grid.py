@@ -505,6 +505,30 @@ class Grid(DiscreteSpace[T]):
             )
         return random.choice(available)
 
+    def _connection_key(self, cell1: T, cell2: T) -> tuple[int, ...]:
+        """Compute the directional offset key from ``cell1`` to ``cell2``."""
+        offsets = []
+        for c1, c2, dim in zip(
+            cell1.coordinate, cell2.coordinate, self.dimensions, strict=True
+        ):
+            diff = c2 - c1
+            if self.torus:
+                if diff > dim / 2:
+                    diff -= dim
+                elif diff < -dim / 2:
+                    diff += dim
+            offsets.append(diff)
+        return tuple(offsets)
+
+    def add_connection(self, cell1: T, cell2: T) -> None:
+        """Add a bidirectional connection between two grid cells.
+
+        Preserves directional offset keys so relative movement (such as
+        ``Grid2DMovingAgent.move``) continues to work after reconnecting cells.
+        """
+        cell1.connect(cell2, self._connection_key(cell1, cell2))
+        cell2.connect(cell1, self._connection_key(cell2, cell1))
+
     def _connect_single_cell_nd(self, cell: T, offsets: list[tuple[int, ...]]) -> None:
         coord = cell.coordinate
 
