@@ -14,6 +14,9 @@ Tables declare what can be observed in a model; recording keeps their history.
   and can only widen without loss (int to float). Values are restricted to
   numbers, bools, strings and lists of these, so recorded history owns its data
   without deep copies and can always be written to disk.
+- Every recording knows its run: history can carry the scenario and
+  replication ids, as the scenarios disk writer does, and sinks such as
+  ``ParquetSink`` stream rows to disk with these ids.
 
 Example:
     class Wealth(Model):
@@ -38,20 +41,22 @@ from __future__ import annotations
 import operator
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
+import pyarrow.parquet as pq
 
 from mesa.agentset import AbstractAgentSet
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.time.events import Priority, Schedule
 
-__all__ = ["EventTable", "FieldTable", "ModelData", "StateTable"]
+__all__ = ["EventTable", "FieldTable", "ModelData", "ParquetSink", "StateTable"]
 
-RESERVED = frozenset({"time"})
+RESERVED = frozenset({"time", "scenario_id", "replication_id"})
 _CHUNK_ROWS = 10_000  # buffered rows are converted to Arrow in chunks of this size
 _SMALL_SAMPLE = 256  # samples with fewer rows are buffered, larger ones converted now
 
@@ -281,12 +286,42 @@ class FieldTable:
         return self
 
 
+class ParquetSink:
+    """Write recorded tables to Parquet files in a directory, one file per table."""
+
+    def __init__(self, directory: str | Path):
+        """Create the sink; files are created when the first rows arrive."""
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self._writers: dict[str, pq.ParquetWriter] = {}
+
+    def write(self, name: str, table: pa.Table) -> None:
+        """Append rows to the table's file."""
+        if name not in self._writers:
+            path = self.directory / f"{name}.parquet"
+            self._writers[name] = pq.ParquetWriter(path, table.schema)
+        self._writers[name].write_table(table)
+
+    def close(self) -> None:
+        """Finish all files."""
+        for writer in self._writers.values():
+            writer.close()
+        self._writers.clear()
+
+
 class ModelData:
     """The observable data of a model, and its recorded history."""
 
-    def __init__(self, model):
-        """Create the model's data; declare tables with the ``track_*`` methods."""
+    def __init__(self, model, sinks: tuple = ()):
+        """Create the model's data; declare tables with the ``track_*`` methods.
+
+        Args:
+            model: the model
+            sinks: objects with ``write(name, table)`` and ``close()`` that
+                recorded rows are sent to when a run ends; see ``flush``
+        """
         self.model = model
+        self.sinks = list(sinks)
         self.tables: dict[str, _Table | FieldTable] = {}
         # recorded history: Arrow batches with a time column, per table
         self._chunks: dict[str, list[pa.RecordBatch]] = {}
@@ -294,6 +329,7 @@ class ModelData:
         self._pending: dict[str, list[tuple[float, Any]]] = {}
         self._pending_rows: dict[str, int] = {}
         self._fields: dict[str, list[tuple[float, np.ndarray]]] = {}
+        self._written: dict[str, int] = {}  # chunks already sent to the sinks
         self._last_sample: dict[str, float] = {}
         # tables sampled on the same schedule share one event; this also keeps the
         # sampling callbacks alive, as the event list only holds weak references
@@ -372,6 +408,7 @@ class ModelData:
             self._schedule(name, schedule or Schedule(interval=1))
             return
         self._chunks[name], self._pending[name], self._pending_rows[name] = [], [], 0
+        self._written[name] = 0
         if isinstance(table, EventTable):
             if schedule is not None:
                 raise ValueError(f"event table '{name}' takes no schedule")
@@ -479,22 +516,24 @@ class ModelData:
         return batches
 
     def _on_run_ended(self, signal) -> None:
-        """Sample state that changed after the last scheduled sample."""
+        """Sample state that changed after the last scheduled sample, then flush."""
         now = self.model.time
         for name in self._samplers_names():
             if self._last_sample.get(name, -np.inf) < now:
                 self.sample(name)
+        self.flush()
 
     def _samplers_names(self) -> list[str]:
         return [name for _, names in self._samplers.values() for name in names]
 
     # --- reading
-    def history(self, name: str, since: float | None = None):
+    def history(self, name: str, since: float | None = None, run: bool = False):
         """Return the recorded history of a table.
 
         Args:
             name: the table
             since: only return samples or events at or after this time
+            run: add scenario_id and replication_id columns (not for fields)
 
         Returns:
             A ``pyarrow.Table`` with a time column, or for a field table a tuple
@@ -512,9 +551,11 @@ class ModelData:
             chunks = self._chunks[name]
         else:
             chunks = self._chunks[name] + self._convert(table, self._pending[name])
-        return self._as_table(table, chunks, since)
+        return self._as_table(table, chunks, since, run)
 
-    def _as_table(self, table: _Table, chunks: list, since: float | None) -> pa.Table:
+    def _as_table(
+        self, table: _Table, chunks: list, since: float | None, run: bool
+    ) -> pa.Table:
         time = ("time", pa.float64())
         if isinstance(table, EventTable):
             schema = pa.schema([time, *table.schema])
@@ -525,8 +566,38 @@ class ModelData:
         result = pa.Table.from_batches(chunks, schema)
         if since is not None:
             result = result.filter(pc.field("time") >= since)
+        if run:
+            for column in ("scenario_id", "replication_id"):
+                value = getattr(self.model.scenario, column)
+                result = result.append_column(
+                    column, pa.array([value] * len(result), pa.int64())
+                )
         return result
 
     def to_pandas(self, name: str, **kwargs) -> pd.DataFrame:
         """Return the recorded history of a state or event table as a DataFrame."""
         return self.history(name, **kwargs).to_pandas()
+
+    # --- sinks
+    def flush(self) -> None:
+        """Send recorded rows the sinks haven't received yet to the sinks.
+
+        Rows carry the scenario and replication ids. Field tables are not
+        written to sinks in this prototype.
+        """
+        if not self.sinks:
+            return
+        for name in self._chunks:
+            self._compact(name)
+            chunks = self._chunks[name][self._written[name] :]
+            self._written[name] = len(self._chunks[name])
+            rows = self._as_table(self.tables[name], chunks, None, run=True)
+            if len(rows):
+                for sink in self.sinks:
+                    sink.write(name, rows)
+
+    def close(self) -> None:
+        """Flush and close the sinks."""
+        self.flush()
+        for sink in self.sinks:
+            sink.close()

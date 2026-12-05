@@ -1,10 +1,12 @@
 """Tests for the recording prototype."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from mesa import Agent, Model
-from mesa.experimental.recording import ModelData
+from mesa.experimental.recording import ModelData, ParquetSink
+from mesa.experimental.scenarios import Scenario
 from mesa.time import Schedule
 
 
@@ -192,3 +194,28 @@ def test_fields_are_recorded_whole_as_arrays():
     model.layer = np.zeros((3, 3))
     with pytest.raises(ValueError, match="shape changed"):
         model.run_for(1)
+
+
+def test_history_can_carry_the_run_identity():
+    """Scenario and replication ids make runs combinable."""
+    model = Counter()
+    model.data.track_model("stats", "count").record()
+    model.run_for(1)
+    df = model.data.to_pandas("stats", run=True)
+    assert list(df.columns) == ["count", "time", "scenario_id", "replication_id"]
+    assert (df["scenario_id"] == model.scenario.scenario_id).all()
+
+
+def test_parquet_sink_writes_rows_of_each_run_with_its_ids(tmp_path):
+    """Replications written to disk can be read back as one table."""
+    for scenario in Scenario(rng=1).spawn_replications(2):
+        model = Model(scenario=scenario)
+        model.x = scenario.replication_id
+        model.data = ModelData(model, sinks=(ParquetSink(tmp_path / str(model.x)),))
+        model.data.track_model("stats", "x").record()
+        model.run_for(1)
+        model.run_for(1)  # a second run appends to the same file
+        model.data.close()
+    df = pd.concat(pd.read_parquet(tmp_path / f"{i}/stats.parquet") for i in (0, 1))
+    assert df["time"].tolist() == [0, 1, 2, 0, 1, 2]
+    assert df["x"].tolist() == df["replication_id"].tolist() == [0, 0, 0, 1, 1, 1]
