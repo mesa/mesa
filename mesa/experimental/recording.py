@@ -580,6 +580,15 @@ class ModelData:
         """Return the recorded history of a state or event table as a DataFrame."""
         return self.history(name, **kwargs).to_pandas()
 
+    def to_polars(self, name: str, **kwargs):
+        """Return the recorded history of a state or event table as a polars DataFrame.
+
+        Needs polars, which is not a dependency of Mesa.
+        """
+        import polars as pl  # noqa: PLC0415
+
+        return pl.from_arrow(self.history(name, **kwargs))
+
     # --- sinks
     def _send(self, name: str) -> None:
         """Send chunks of a table the sinks haven't received yet to the sinks.

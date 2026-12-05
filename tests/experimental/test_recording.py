@@ -162,6 +162,17 @@ def test_history_since_returns_only_later_samples():
     assert model.data.to_pandas("stats", since=2)["time"].tolist() == [2, 3]
 
 
+def test_history_can_be_read_as_polars():
+    """Polars reads the Arrow history without copying it through pandas."""
+    pl = pytest.importorskip("polars")
+    model = Counter()
+    model.data.track_model("stats", "count").record()
+    model.run_for(2)
+    df = model.data.to_polars("stats", since=1)
+    assert isinstance(df, pl.DataFrame)
+    assert df["count"].to_list() == [1, 2]
+
+
 def test_events_keep_the_time_they_were_added_at():
     """Event rows get their own time, independent of any sampling schedule."""
     model = Counter()
