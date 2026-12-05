@@ -366,22 +366,98 @@ def test_at_level_cyclic_membership_terminates():
     assert set(meta_agents.at_level(2, root=a)) == set()
 
 
-# ── coverage for _resolve_group branches ──
+# ── agent validation for membership writes ──
 
 
-def test_group_operations_support_custom_hashable_group():
-    """Public group operations gracefully accept non-string, non-agent group identifiers."""
-
-    class CustomGroup:
-        pass
-
+@pytest.mark.parametrize("field", ["agents", "memberships"])
+@pytest.mark.parametrize(
+    ("make_member", "error", "match"),
+    [
+        (object, TypeError, "must be an Agent"),
+        (lambda: Agent(Model()), ValueError, "is not registered"),
+    ],
+    ids=["non-agent", "unregistered"],
+)
+def test_create_requires_registered_agents(field, make_member, error, match):
+    """Creating a group rejects invalid members from both agents= and memberships=."""
     model = Model()
     meta_agents = MetaAgents(model)
-    sentinel = CustomGroup()
+    agents_before = set(model.agents)
+    member = make_member()
+
+    with pytest.raises(error, match=match):
+        if field == "agents":
+            meta_agents.create("Group", [member])
+        else:
+            meta_agents.create("Group", [], memberships=[(member, "member")])
+    assert set(model.agents) == agents_before
+
+
+@pytest.mark.parametrize(
+    ("target", "make_value", "error", "match"),
+    [
+        ("member", object, TypeError, "member must be an Agent"),
+        ("member", lambda: Agent(Model()), ValueError, "member .* is not registered"),
+        ("group", object, TypeError, "group must be an Agent"),
+        ("group", lambda: Agent(Model()), ValueError, "group .* is not registered"),
+    ],
+    ids=[
+        "member-non-agent",
+        "member-unregistered",
+        "group-non-agent",
+        "group-unregistered",
+    ],
+)
+def test_add_member_requires_registered_agents(target, make_value, error, match):
+    """add_member requires live Agent values for both group and member."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    group = meta_agents.create("Group", [Agent(model)])
+    member = Agent(model)
+    invalid = make_value()
+
+    triplets_before = meta_agents.backend.as_triplets()
+    args = (invalid, member) if target == "group" else (group, invalid)
+    with pytest.raises(error, match=match):
+        meta_agents.add_member(*args)
+    assert meta_agents.backend.as_triplets() == triplets_before
+
+
+@pytest.mark.parametrize(
+    ("target", "match"),
+    [("member", "member must be an Agent"), ("group", "group must be an Agent")],
+)
+def test_remove_member_requires_agent_values(target, match):
+    """remove_member rejects non-Agent values for group and member."""
+    model = Model()
+    meta_agents = MetaAgents(model)
     agent = Agent(model)
-    meta_agents.add_member(sentinel, agent)
-    assert set(meta_agents.members_of(sentinel)) == {agent}
-    assert set(meta_agents.groups_of(agent)) == {sentinel}
+    group = meta_agents.create("Group", [agent])
+    sentinel = object()
+
+    args = (sentinel, agent) if target == "group" else (group, sentinel)
+    with pytest.raises(TypeError, match=match):
+        meta_agents.remove_member(*args)
+    assert agent in meta_agents.members_of(group)
+
+
+def test_remove_member_allows_removed_entities():
+    """remove_member is idempotent for removed members and removed group objects."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    member = Agent(model)
+    group = meta_agents.create("Group", [member])
+
+    member.remove()
+    meta_agents.remove_member(group, member)
+    assert meta_agents.backend.as_triplets() == set()
+
+    group.remove()
+    meta_agents.remove_member(group, member)
+    assert meta_agents.backend.as_triplets() == set()
+
+    with pytest.raises(ValueError, match="No group named"):
+        meta_agents.remove_member("Group", member)
 
 
 def test_query_memberships_with_agent_object():
@@ -461,46 +537,19 @@ def test_membership_view_properties_with_multiple_relations():
 # ── coverage for dissolve fallback (entity without _remove_from_model) ──
 
 
-def test_dissolve_entity_with_only_remove():
-    """Dissolve falls back to .remove() when _remove_from_model is absent."""
-
-    class SimpleRemovable:
-        """A non-Agent entity that only has .remove()."""
-
-        def __init__(self):
-            self.removed = False
-
-        def remove(self):
-            self.removed = True
-
-        def __hash__(self):
-            return id(self)
-
+def test_dissolve_plain_agent_group_uses_remove_fallback():
+    """Dissolve falls back to .remove() for a plain Agent group."""
     model = Model()
     meta_agents = MetaAgents(model)
-    agent = Agent(model)
-    entity = SimpleRemovable()
+    group = Agent(model)
+    member = Agent(model)
+    meta_agents.add_member(group, member)
 
-    # Register a membership with a non-agent group via public API
-    meta_agents.add_member(entity, agent, relation="member")
+    snapshot = meta_agents.dissolve(group)
 
-    snapshot = meta_agents.dissolve(entity)
-    assert entity.removed
+    assert group not in model.agents
     assert len(snapshot) == 1
-
-
-def test_dissolve_entity_without_remove():
-    """Dissolve gracefully handles entities that have neither remove method."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agent = Agent(model)
-    sentinel = object()
-
-    meta_agents.add_member(sentinel, agent, relation="member")
-
-    # Should not raise even though sentinel has no remove
-    snapshot = meta_agents.dissolve(sentinel)
-    assert len(snapshot) == 1
+    assert meta_agents.backend.as_triplets() == set()
 
 
 # ── coverage for evaluate_combination ──
