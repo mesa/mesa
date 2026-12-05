@@ -1,5 +1,4 @@
-<p align="center"><em>Mesa 4 is in active development! Checkout our latest <a href="https://github.com/mesa/mesa/releases">pre-releases</a> and <a href="https://github.com/mesa/mesa/issues/3132">issue tracker</a>.
-<br>For GSoC, checkout our <a href="https://github.com/projectmesa/mesa/wiki/Google-Summer-of-Code-2026">Google Summer of Code 2026</a> guide.</em></p>
+<p align="center"><em>Mesa 4 is in active development! Checkout our latest <a href="https://github.com/mesa/mesa/releases">pre-releases</a> and <a href="https://github.com/mesa/mesa/issues/3132">issue tracker</a>.</em></p>
 
 # Mesa: Agent-based modeling in Python
 

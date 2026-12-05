@@ -19,7 +19,6 @@ import json
 import os
 import pathlib
 import sqlite3
-import tempfile
 import warnings
 from collections import deque
 from dataclasses import dataclass, field
@@ -395,19 +394,8 @@ class JSONDataRecorder(BaseDataRecorder):
         """Save all data to JSON files."""
         for name, snapshots in self.data.items():
             filepath = self.output_dir / f"{name}.json"
-            temporary_path = None
-            try:
-                with tempfile.NamedTemporaryFile(
-                    mode="w", dir=filepath.parent, delete=False
-                ) as f:
-                    temporary_path = pathlib.Path(f.name)
-                    json.dump(list(snapshots), f, indent=2, cls=NumpyJSONEncoder)
-                if filepath.exists():
-                    temporary_path.chmod(filepath.stat().st_mode)
-                os.replace(temporary_path, filepath)
-            finally:
-                if temporary_path is not None:
-                    temporary_path.unlink(missing_ok=True)
+            with open(filepath, "w") as f:
+                json.dump(list(snapshots), f, indent=2, cls=NumpyJSONEncoder)
 
 
 class ParquetDataRecorder(BaseDataRecorder):
@@ -588,7 +576,8 @@ class SQLDataRecorder(BaseDataRecorder):
     ):
         """Initialize SQL storage backend."""
         self.db_path = db_path
-        self.conn = sqlite3.connect(db_path)
+        # __del__ can run in any thread that triggers garbage collection
+        self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.metadata: dict[str, dict] = {}
         super().__init__(model, config)
 
@@ -604,19 +593,20 @@ class SQLDataRecorder(BaseDataRecorder):
         is_overwrite: bool = False,
     ) -> None:
         """Store data snapshot in SQL."""
-        # handle overwrite
-        if is_overwrite and self.metadata[dataset_name]["table_created"]:
-            self.conn.execute(f'DELETE FROM "{dataset_name}" WHERE time = ?', (time,))  # noqa: S608
+        with self.conn:
+            if is_overwrite and self.metadata[dataset_name]["table_created"]:
+                self.conn.execute(
+                    f'DELETE FROM "{dataset_name}" WHERE time = ?',  # noqa: S608
+                    (time,),
+                )
 
-        match data:
-            case np.ndarray() if data.size > 0:
-                self._store_numpy_data(dataset_name, time, data)
-            case list() if data:
-                self._store_list_data(dataset_name, time, data)
-            case dict():
-                self._store_dict_data(dataset_name, time, data)
-            case _:
-                pass
+            match data:
+                case np.ndarray() if data.size > 0:
+                    self._store_numpy_data(dataset_name, time, data)
+                case list() if data:
+                    self._store_list_data(dataset_name, time, data)
+                case dict():
+                    self._store_dict_data(dataset_name, time, data)
 
     def _store_numpy_data(self, dataset_name: str, time: int | float, data: np.ndarray):
         """Store numpy array as SQL records."""

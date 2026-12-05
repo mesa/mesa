@@ -696,6 +696,17 @@ class HasActions:
     fires.
 
     Action instances require their agent to inherit from this mixin.
+
+    Example::
+
+        class Worker(HasActions, Agent):
+            def on_idle(self, previous):
+                self.start_action(Action(self, duration=1.0))
+
+        model = Model()
+        worker = Worker(model)
+        worker.start_action(Action(worker, duration=1.0))
+        model.run_for(3)  # each completion starts the next action
     """
 
     if TYPE_CHECKING:

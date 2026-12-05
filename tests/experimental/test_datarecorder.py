@@ -2,7 +2,10 @@
 
 import json
 import os
+import sqlite3
 import tempfile
+import threading
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -186,6 +189,46 @@ def test_base_recorder_manual_collect():
     assert len(recorder.storage["agent_data"].blocks) > 0
 
 
+def test_base_recorder_manual_collect_same_time_overwrites():
+    """A second collect() at the same model.time replaces, not duplicates.
+
+    collect()'s own docstring recommends calling it manually "for manual
+    mode or testing", and the observable-driven path already treats a
+    second collection at the same time as an overwrite (see
+    _on_time_change). Manual collect() must do the same, or every repeated
+    manual call silently appends a duplicate row for that time.
+    """
+    model = MockModel(n=5)
+    recorder = DataRecorder(model, config={"agent_data": DatasetConfig()})
+    recorder.clear()
+
+    recorder.collect()
+    recorder.collect()
+    recorder.collect()
+
+    storage = recorder.storage["agent_data"]
+    assert len(storage.blocks) == 1
+
+    df = recorder.get_table_dataframe("agent_data")
+    assert (df["time"] == model.time).sum() == 5  # 5 agents, one snapshot
+
+
+def test_base_recorder_manual_collect_distinct_times_append():
+    """collect() calls at genuinely different times still each append."""
+    model = MockModel(n=5)
+    recorder = DataRecorder(model, config={"agent_data": DatasetConfig()})
+    recorder.clear()
+
+    recorder.collect()
+    model.step()
+    recorder.collect()
+    model.step()
+    recorder.collect()
+
+    storage = recorder.storage["agent_data"]
+    assert len(storage.blocks) == 3
+
+
 def test_base_recorder_get_all_dataframes():
     """Test get_all_dataframes method."""
     model = MockModel(n=5)
@@ -337,9 +380,12 @@ def test_data_recorder_window_eviction_custom():
     recorder = DataRecorder(model, config={"custom_data": DatasetConfig(window_size=2)})
     recorder.clear()
 
-    # Fill window
+    # Fill window across three distinct times, so the third collect()
+    # evicts the first on genuine eviction, not a same-time overwrite.
     recorder.collect()
+    model.step()
     recorder.collect()
+    model.step()
     recorder.collect()  # Should evict first
 
     storage = recorder.storage["custom_data"]
@@ -504,6 +550,13 @@ def test_json_recorder_numpy_dataset_ids_stay_aligned_after_removal(tmp_path):
 
     # Removing agent 1 moves agent 4's row into row 0 (swap-with-last).
     next(agent for agent in model.agents if agent.unique_id == 1).remove()
+
+    # Advance to a distinct time so the second collect() below isn't an
+    # overwrite of the first. Auto-collection is disabled across the step so
+    # it doesn't fire its own snapshot at the old time and clobber "before".
+    recorder.disable_dataset("numpy_data")
+    model.step()
+    recorder.enable_dataset("numpy_data")
     recorder.collect()
 
     before, after = recorder.data["numpy_data"]
@@ -1084,6 +1137,19 @@ def test_sql_recorder_cleanup_on_delete():
         conn.execute("SELECT 1")
 
 
+def test_sql_recorder_closes_from_another_thread():
+    """__del__ closes the connection even when gc runs it in another thread."""
+    recorder = SQLDataRecorder(MockModel(n=5))
+    conn = recorder.conn
+
+    thread = threading.Thread(target=recorder.__del__)
+    thread.start()
+    thread.join()
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        conn.execute("SELECT 1")
+
+
 def test_sql_recorder_with_file_database():
     """Test SQL recorder with file database."""
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
@@ -1349,6 +1415,35 @@ def test_run_ended_before_start_can_resume(run_method):
     assert recorder.get_table_dataframe("state")["time"].tolist() == [10, 12]
 
 
+@pytest.mark.parametrize(
+    "recorder_class",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+@pytest.mark.parametrize(
+    ("config", "attach_at", "expected_times"),
+    [
+        ({"interval": 0.5, "end_time": 0.7}, 0, [0.0]),  # time steps over 0.5
+        ({"end_time": 3}, 5, []),  # recorder attached after end_time
+    ],
+)
+def test_no_snapshot_after_end_time(
+    tmp_path, recorder_class, config, attach_at, expected_times
+):
+    """Times after end_time are never recorded."""
+    model = Model(rng=3)
+    model.value = 4
+    model.data_registry.track_model(model, "state", fields=["value"])
+    model.run_until(attach_at)
+    kwargs = {}
+    if recorder_class in [JSONDataRecorder, ParquetDataRecorder]:
+        kwargs["output_dir"] = tmp_path
+    recorder = recorder_class(model, {"state": DatasetConfig(**config)}, **kwargs)
+
+    model.run_until(8)
+
+    assert recorder.get_table_dataframe("state")["time"].tolist() == expected_times
+
+
 class EventModel(Model):
     """A model that adds a row to a TableDataSet on selected steps."""
 
@@ -1422,93 +1517,96 @@ def test_table_dataset_overwrite_keeps_recorded_rows(recorder_cls, tmp_path):
     assert list(df["what"]) == list(df["time"])
 
 
-@pytest.mark.parametrize("existing_file", [False, True])
-def test_json_save_encoding_failure_preserves_destination(tmp_path, existing_file):
-    """An encoding failure leaves the destination untouched and no temporary file."""
+@pytest.mark.parametrize("numpy_dataset", [False, True])
+def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
+    """An empty overwrite stays deleted after the database connection closes."""
+
+    class TrackedAgent(Agent):
+        """Keep NumPy field descriptors local to this test."""
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.value = 1
+
     model = Model()
-    model.value = 1
-    model.data_registry.track_model(model, "state", fields=["value"])
-    recorder = JSONDataRecorder(model, {"state": DatasetConfig()}, output_dir=tmp_path)
-    model.step()
-    destination = tmp_path / "state.json"
-    if existing_file:
-        recorder.save_to_json()
-        original = destination.read_bytes()
-    model.value = object()
-    model.step()
-
-    with pytest.raises(TypeError):
-        recorder.save_to_json()
-
-    if existing_file:
-        assert destination.read_bytes() == original
-        assert json.loads(destination.read_text())
+    if numpy_dataset:
+        model.data_registry.track_agents_numpy(TrackedAgent, "agents", fields=["value"])
     else:
-        assert not destination.exists()
-    assert set(tmp_path.iterdir()) == ({destination} if existing_file else set())
+        model.data_registry.track_agents(model.agents, "agents", fields=["value"])
+    agent = TrackedAgent(model)
+    db_path = tmp_path / "snapshots.db"
+    recorder = SQLDataRecorder(model, {"agents": DatasetConfig()}, db_path=db_path)
+    try:
+        model.run_for(1)
+        assert recorder.get_table_dataframe("agents")["time"].tolist() == [0, 1]
+        agent.remove()
+        model.run_for(1)  # overwrite the previous run-end snapshot with no agents
+        assert recorder.get_table_dataframe("agents")["time"].tolist() == [0]
+    finally:
+        recorder.conn.close()
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        rows = connection.execute('SELECT time FROM "agents"').fetchall()
+    assert rows == [(0.0,)]
 
 
-def test_json_save_replaces_existing_file(tmp_path):
-    """A successful save replaces the old data and leaves no temporary file."""
+@pytest.mark.parametrize("storage", ["list", "dict", "numpy"])
+@pytest.mark.parametrize("failure", ["conversion", "insert"])
+def test_sql_failed_overwrite_preserves_previous_snapshot(
+    tmp_path, storage, failure, monkeypatch
+):
+    """A failed replacement rolls back its delete, including after reopening."""
     model = Model()
-    model.value = np.int64(1)
-    model.data_registry.track_model(model, "state", fields=["value"])
-    recorder = JSONDataRecorder(model, {"state": DatasetConfig()}, output_dir=tmp_path)
-    model.step()
-    recorder.save_to_json()
-    destination = tmp_path / "state.json"
-    original = destination.read_bytes()
-    model.value = np.int64(2)
-    model.step()
-    recorder.save_to_json()
 
-    assert destination.read_bytes() != original
-    assert json.loads(destination.read_text())[-1]["data"]["value"] == 2
-    assert set(tmp_path.iterdir()) == {destination}
+    class TrackedAgent(Agent):
+        pass
 
-
-@pytest.mark.parametrize("failure", ["write", "replace"])
-def test_json_save_io_failure_preserves_destination(tmp_path, monkeypatch, failure):
-    """Failed writes or replacements preserve the prior file and clean up."""
-    model = Model()
-    model.value = 1
-    model.data_registry.track_model(model, "state", fields=["value"])
-    recorder = JSONDataRecorder(model, {"state": DatasetConfig()}, output_dir=tmp_path)
-    model.step()
-    recorder.save_to_json()
-    destination = tmp_path / "state.json"
-    original = destination.read_bytes()
-
-    def fail_write(data, stream, **kwargs):
-        stream.write("[")
-        raise OSError("write failed")
-
-    def fail_replace(source, target):
-        raise OSError("replace failed")
-
-    if failure == "write":
-        monkeypatch.setattr(json, "dump", fail_write)
+    if storage == "numpy":
+        model.data_registry.track_agents_numpy(TrackedAgent, "state", fields="value")
     else:
-        monkeypatch.setattr(os, "replace", fail_replace)
-    with pytest.raises(OSError, match=f"{failure} failed"):
-        recorder.save_to_json()
+        model.value = 1
+        model.data_registry.track_model(model, "state", fields="value")
+    db_path = tmp_path / "snapshots.db"
+    recorder = SQLDataRecorder(model, db_path=db_path)
+    recorder._initialize_dataset_storage("state", None)
+    if storage == "numpy":
+        agent = TrackedAgent(model)
+        agent.value = 1
+        original = np.array([[1.0]])
+    elif storage == "list":
+        original = [{"value": 1}]
+    else:
+        original = {"value": 1}
+    recorder._store_dataset_snapshot("state", 0, original)
+    recorder._store_dataset_snapshot("state", 1, original)
+    bad_value = object()
+    data = {
+        "list": [{"value": bad_value}],
+        "dict": {"value": bad_value},
+        "numpy": np.array([[bad_value]], dtype=object),
+    }[storage]
+    try:
 
-    assert destination.read_bytes() == original
-    assert set(tmp_path.iterdir()) == {destination}
+        def fail_conversion(*args, **kwargs):
+            raise ValueError("snapshot conversion failed")
 
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
-def test_json_save_preserves_existing_permissions(tmp_path):
-    """Replacing a saved file keeps its existing permission bits."""
-    model = Model()
-    model.value = 1
-    model.data_registry.track_model(model, "state", fields=["value"])
-    recorder = JSONDataRecorder(model, {"state": DatasetConfig()}, output_dir=tmp_path)
-    destination = tmp_path / "state.json"
-    destination.write_text("[]")
-    destination.chmod(0o640)
-    model.step()
-    recorder.save_to_json()
-
-    assert destination.stat().st_mode & 0o777 == 0o640
-    assert json.loads(destination.read_text())[-1]["data"]["value"] == 1
+        if failure == "conversion":
+            monkeypatch.setattr(pd, "DataFrame", fail_conversion)
+            error = ValueError
+        else:
+            error = (sqlite3.Error, pd.errors.DatabaseError)
+        with pytest.raises(error):
+            recorder._store_dataset_snapshot("state", 1, data, is_overwrite=True)
+        assert not recorder.conn.in_transaction
+        assert recorder.conn.execute('SELECT time, value FROM "state"').fetchall() == [
+            (0.0, 1.0),
+            (1.0, 1.0),
+        ]
+    finally:
+        recorder.conn.close()
+        model.data_registry.close()
+    with closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute('SELECT time, value FROM "state"').fetchall() == [
+            (0.0, 1.0),
+            (1.0, 1.0),
+        ]
