@@ -82,7 +82,7 @@ def test_data_registry_rejects_duplicate_names(method):
     assert registry["state"] is original
     assert original.data == [{"value": 7}]
     assert "value" not in TrackedAgent.__dict__
-    assert TrackedAgent._datasets == set()
+    assert TrackedAgent not in registry._agent_datasets
 
 
 def test_data_registry_duplicate_does_not_construct_dataset():
@@ -493,6 +493,206 @@ def test_numpy_agent_dataset_is_isolated_per_model():
     ]
 
 
+def test_numpy_agent_dataset_in_a_model_that_does_not_track_the_class():
+    """A model that does not track an agent class is unaffected by one that does."""
+
+    class Cow(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    tracking = Model(rng=1)
+    dataset = tracking.data_registry.track_agents_numpy(Cow, "cows", "energy")
+    Cow(tracking, 4.0)
+
+    # the class has the accessor, but these agents are in no dataset
+    other = Model(rng=2)
+    cow = Cow(other, 7.0)
+    assert cow.energy == 7.0
+    cow.energy = 8.0
+    assert cow.energy == 8.0
+    cow.remove()
+
+    # a model tracking the class under another name has its own dataset
+    renamed = Model(rng=3)
+    herd = renamed.data_registry.track_agents_numpy(Cow, "herd", "energy")
+    Cow(renamed, 5.0)
+    assert herd.data[:, 0].tolist() == [5.0]
+
+    # the first model is unaffected
+    Cow(tracking, 6.0)
+    assert dataset.data[:, 0].tolist() == [4.0, 6.0]
+
+
+def test_numpy_agent_dataset_refuses_agents_that_already_exist():
+    """A dataset is refused if the model already has agents of its class."""
+
+    class Sheep(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    class Lamb(Sheep):
+        pass
+
+    for existing in (Sheep, Lamb):
+        model = Model(rng=1)
+        flock = [existing(model, 4.0) for _ in range(3)]
+        with pytest.raises(RuntimeError, match="already has"):
+            model.data_registry.track_agents_numpy(Sheep, "sheep", "energy")
+
+        # nothing changed: no dataset, no accessor, and the agents still work
+        assert "sheep" not in model.data_registry
+        assert "energy" not in Sheep.__dict__
+        assert flock[0].energy == 4.0
+        flock[0].remove()
+        assert len(model.agents) == 2
+
+
+def test_numpy_agent_dataset_refuses_a_subclass_of_the_tracked_class():
+    """An instance of a subclass is refused, since it would be missing from the dataset."""
+
+    class Cow(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    class Calf(Cow):
+        pass
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(Cow, "cows", "energy")
+    Cow(model, 4.0)
+    with pytest.raises(RuntimeError, match="subclass of Cow"):
+        Calf(model, 1.0)
+
+    # the refused agent is not left behind in the model
+    assert len(model.agents) == 1
+    assert dataset.data[:, 0].tolist() == [4.0]
+
+    # refused again on a second attempt
+    with pytest.raises(RuntimeError, match="subclass of Cow"):
+        Calf(model, 1.0)
+
+    # tracking the subclass as well makes it work
+    calves = model.data_registry.track_agents_numpy(Calf, "calves", "energy")
+    Calf(model, 1.0)
+    assert calves.data[:, 0].tolist() == [1.0]
+
+
+def test_numpy_agent_dataset_checks_classes_again_after_a_new_dataset():
+    """A class checked before is checked again when a base class becomes tracked."""
+
+    class Animal(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    class Dog(Animal):
+        pass
+
+    class Plant(Agent):
+        pass
+
+    model = Model(rng=1)
+    model.data_registry.track_agents_numpy(Plant, "plants", "size")
+    Dog(model, 1.0).remove()  # checked: Dog is not a subclass of Plant
+
+    model.data_registry.track_agents_numpy(Animal, "animals", "energy")
+    with pytest.raises(RuntimeError, match="subclass of Animal"):
+        Dog(model, 1.0)
+
+
+def test_numpy_agent_dataset_value_set_before_the_agent_joins():
+    """A tracked value set before super().__init__() ends up in the dataset."""
+
+    class Cow(Agent):
+        def __init__(self, model, energy):
+            self.energy = energy
+            super().__init__(model)
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(Cow, "cows", "energy")
+    cow = Cow(model, 4.0)
+    assert dataset.data[:, 0].tolist() == [4.0]
+    assert "energy" not in cow.__dict__
+    cow.energy = 5.0
+    assert dataset.data[:, 0].tolist() == [5.0]
+
+
+def test_numpy_agent_dataset_other_attributes_of_a_tracked_class():
+    """A model tracking one attribute leaves another model's tracked attribute alone."""
+
+    class Cow(Agent):
+        def __init__(self, model, energy, weight):
+            super().__init__(model)
+            self.energy = energy
+            self.weight = weight
+
+    model_a = Model(rng=1)
+    energy = model_a.data_registry.track_agents_numpy(Cow, "energy", "energy")
+    model_b = Model(rng=2)
+    weight = model_b.data_registry.track_agents_numpy(Cow, "weight", "weight")
+
+    cow_a = Cow(model_a, 4.0, 400.0)
+    cow_b = Cow(model_b, 5.0, 500.0)
+    assert (cow_a.energy, cow_a.weight) == (4.0, 400.0)
+    assert (cow_b.energy, cow_b.weight) == (5.0, 500.0)
+    assert energy.data[:, 0].tolist() == [4.0]
+    assert weight.data[:, 0].tolist() == [500.0]
+
+
+def test_agent_with_a_numpy_dataset_can_be_removed_twice():
+    """Removing a tracked agent twice works, as it does for any agent."""
+
+    class Sheep(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(Sheep, "sheep", "energy")
+    sheep = Sheep(model, 4.0)
+    sheep.remove()
+    sheep.remove()
+    assert len(dataset) == 0
+
+
+def test_data_registry_remove_agent_skips_datasets_without_the_agent():
+    """Removing an agent that is not in a dataset of its class works."""
+
+    class Cow(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(Cow, "cows", "energy")
+    cow = Cow(model, 4.0)
+    dataset.remove_agent(cow)
+    cow.remove()
+    assert len(model.agents) == 0
+
+
+def test_data_registry_keeps_its_model_after_copying():
+    """A copied or unpickled registry refers to the copied model."""
+    model = Model(rng=42)
+    model.data_registry.track_agents_numpy(_RestoredAgent, "test", "value")
+    _RestoredAgent(model, 4.0)
+    assert model.data_registry.model is model
+
+    clone = copy.deepcopy(model)
+    assert clone.data_registry.model is clone
+
+    restored = pickle.loads(pickle.dumps(model))  # noqa: S301
+    assert restored.data_registry.model is restored
+
+    # leave no accessor behind on the shared agent class
+    for registry in (model.data_registry, clone.data_registry, restored.data_registry):
+        registry.close()
+    assert not hasattr(_RestoredAgent, "value")
+
+
 class _RestoredAgent(Agent):
     """Module-level agent so models using it can be pickled."""
 
@@ -508,9 +708,8 @@ def test_numpy_agent_dataset_unpickle_reinstalls_accessors():
     _RestoredAgent(model, 4.0)
     state = pickle.dumps(model)
 
-    # mimic a fresh interpreter: no accessor and no registered dataset name
+    # closing the only dataset removes the accessor, like a fresh interpreter
     model.data_registry.close()
-    _RestoredAgent._datasets.clear()
     assert not hasattr(_RestoredAgent, "value")
 
     restored = pickle.loads(state)  # noqa: S301
