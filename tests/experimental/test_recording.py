@@ -89,6 +89,20 @@ def test_a_run_ending_between_samples_adds_a_final_sample():
     assert model.data.to_pandas("stats")["time"].tolist() == [0, 2, 3]
 
 
+def test_manual_tables_are_only_sampled_when_asked():
+    """A manual table has no schedule and no extra sample at run end."""
+    model = Counter()
+    model.data.track_model("stats", "count").record(manual=True)
+    model.run_for(2)
+    model.data.sample("stats")
+    model.run_for(1)
+    assert model.data.to_pandas("stats")["time"].tolist() == [2]
+    with pytest.raises(ValueError, match="not both"):
+        model.data.track_model("other", "count").record(
+            Schedule(interval=2), manual=True
+        )
+
+
 def test_recorded_history_does_not_change_when_agents_do():
     """Lists are copied into the history, so later changes don't affect it."""
     model = Counter(n=1)

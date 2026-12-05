@@ -9,7 +9,8 @@ Tables declare what can be observed in a model; recording keeps their history.
 - Field tables hold an array of fixed shape, such as a property layer.
 - Recording samples a table on a ``Schedule``, as a recurring event on the
   model's event list after everything else at that time. So ``model.time``
-  equals the time a sample is stored under.
+  equals the time a sample is stored under. A table recorded with
+  ``manual=True`` is only sampled when the model calls ``sample()``.
 - Samples are Arrow record batches. A column's type is fixed by its first data
   and can only widen without loss (int to float). Values are restricted to
   numbers, bools, strings and lists of these, so recorded history owns its data
@@ -182,9 +183,9 @@ class _Table:
             arrays.append(array)
         return pa.RecordBatch.from_arrays(arrays, names=self.names)
 
-    def record(self, schedule: Schedule | None = None) -> _Table:
+    def record(self, schedule: Schedule | None = None, manual: bool = False) -> _Table:
         """Keep the history of this table; see ``ModelData.record``."""
-        self.data.record(self.name, schedule)
+        self.data.record(self.name, schedule, manual)
         return self
 
 
@@ -279,9 +280,11 @@ class FieldTable:
             raise ValueError(f"field '{self.name}': shape changed to {array.shape}")
         return array
 
-    def record(self, schedule: Schedule | None = None) -> FieldTable:
+    def record(
+        self, schedule: Schedule | None = None, manual: bool = False
+    ) -> FieldTable:
         """Keep the history of this field; see ``ModelData.record``."""
-        self.data.record(self.name, schedule)
+        self.data.record(self.name, schedule, manual)
         return self
 
 
@@ -386,34 +389,39 @@ class ModelData:
         return self.tables[name]
 
     # --- recording
-    def record(self, name: str, schedule: Schedule | None = None) -> None:
+    def record(
+        self, name: str, schedule: Schedule | None = None, manual: bool = False
+    ) -> None:
         """Keep the history of a table.
 
         A state table is sampled on a schedule: after everything else that
         happens at a sample's time, and once more when a run ends between
-        samples; so is a field table. An event table keeps every row added; it
-        has no schedule.
+        samples; so is a field table. With ``manual=True`` it is only sampled
+        when the model calls ``sample()``, e.g. when something of interest
+        happens. An event table keeps every row added; it has no schedule.
 
         Args:
             name: the table
             schedule: when to sample; by default every time unit from now. If
                 the schedule has no start, sampling starts now.
+            manual: only sample when ``sample()`` is called
         """
         if name in self._chunks or name in self._fields:
             raise ValueError(f"table '{name}' is already recorded")
+        if manual and schedule is not None:
+            raise ValueError(f"table '{name}': pass a schedule or manual, not both")
         table = self.tables[name]
+        if isinstance(table, EventTable) and (schedule is not None or manual):
+            raise ValueError(f"event table '{name}' takes no schedule")
         if isinstance(table, FieldTable):
             self._fields[name] = []
-            self._schedule(name, schedule or Schedule(interval=1))
-            return
-        self._chunks[name], self._pending[name], self._pending_rows[name] = [], [], 0
-        self._written[name] = 0
+        else:
+            self._chunks[name], self._pending[name] = [], []
+            self._pending_rows[name], self._written[name] = 0, 0
         if isinstance(table, EventTable):
-            if schedule is not None:
-                raise ValueError(f"event table '{name}' takes no schedule")
             table.recorded = True
-            return
-        self._schedule(name, schedule or Schedule(interval=1))
+        elif not manual:
+            self._schedule(name, schedule or Schedule(interval=1))
 
     def _schedule(self, name: str, schedule: Schedule) -> None:
         if schedule.start is None:
