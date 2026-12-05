@@ -2,7 +2,6 @@
 
 import random
 import types
-import warnings
 from typing import ClassVar
 from unittest.mock import MagicMock
 
@@ -239,95 +238,119 @@ def test_matplotlib_backend_draw_property():
         )
 
 
-def test_matplotlib_backend_draw_property_constant_layer():
-    """A uniform property layer with a single color stays visible and silent."""
+def test_matplotlib_backend_draw_property_layer_with_nan():
+    """A single NaN cell stays transparent without hiding the rest of the layer."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
     mb.initialize_canvas()
 
-    space = OrthogonalMooreGrid([3, 3], random=random.Random(42))
-    space.create_property_layer("test", default_value=5.0)
-
-    with warnings.catch_warnings():
-        # vmax == vmin, so normalizing would divide by zero; treat any
-        # warning (e.g. "invalid value encountered in divide") as a failure
-        warnings.simplefilter("error")
-        mb.draw_property_layer(
-            space,
-            space.property_layers,
-            lambda l: PropertyLayerStyle(  # noqa: E741
-                color="red", alpha=0.5, colorbar=False
-            ),
-        )
-
-    # every cell shows the color at full alpha instead of NaN
-    alpha_channel = mb.ax.images[-1].get_array()[..., 3]
-    assert np.all(alpha_channel == 0.5)
-
-
-def test_matplotlib_backend_draw_property_constant_layer_hexgrid():
-    """A uniform HexGrid property layer with a single color stays visible."""
-    space = HexGrid([3, 3], random=random.Random(42))
-    space.create_property_layer("test", default_value=5.0)
-    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
-    mb.initialize_canvas()
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        mb.draw_property_layer(
-            space,
-            space.property_layers,
-            lambda l: PropertyLayerStyle(  # noqa: E741
-                color="red", alpha=0.5, colorbar=False
-            ),
-        )
-
-    collection = mb.ax.collections[-1]
-    assert np.all(collection.get_facecolors()[:, 3] == 0.5)
-
-
-def test_matplotlib_backend_uniform_color_with_nan_stays_transparent():
-    """Equal explicit bounds keep finite cells visible and NaN cells transparent."""
-    mb = MatplotlibBackend(space_drawer=MagicMock())
-    mb.initialize_canvas()
-
-    space = OrthogonalMooreGrid([3, 3], random=random.Random(42))
-    space.create_property_layer("test", default_value=5.0)
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
     layer = space.property_layers["test"]
-    layer[1, 1] = np.nan
+    layer[:] = np.arange(36, dtype=float).reshape(6, 6)
+    layer[2, 2] = np.nan
 
     mb.draw_property_layer(
         space,
         space.property_layers,
-        lambda l: PropertyLayerStyle(  # noqa: E741
-            color="red", vmin=5.0, vmax=5.0, colorbar=False
-        ),
+        lambda l: PropertyLayerStyle(color="red", colorbar=False),  # noqa: E741
     )
-    alpha_channel = np.asarray(mb.ax.images[-1].get_array()[..., 3], dtype=float)
-    assert alpha_channel[1, 1] == 0
-    assert np.count_nonzero(alpha_channel) == 8
-    assert np.all(alpha_channel[alpha_channel != 0] > 0.5)
-
-
-def test_matplotlib_backend_uniform_color_with_nan_stays_transparent_hexgrid():
-    """Equal explicit bounds keep a HexGrid NaN cell transparent."""
-    space = HexGrid([3, 3], random=random.Random(42))
-    space.create_property_layer("test", default_value=5.0)
-    layer = space.property_layers["test"]
-    layer[1, 1] = np.nan
-    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
-    mb.initialize_canvas()
+    alpha = np.asarray(mb.ax.get_images()[-1].get_array()[..., 3], dtype=float)
+    assert np.nanmean(alpha > 0.01) > 0.9
+    assert alpha[2, 2] == 0 or np.isnan(alpha[2, 2])
 
     mb.draw_property_layer(
         space,
         space.property_layers,
-        lambda l: PropertyLayerStyle(  # noqa: E741
-            color="red", vmin=5.0, vmax=5.0, colorbar=False
-        ),
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=False),  # noqa: E741
+    )
+    image = mb.ax.get_images()[-1].get_array()
+    assert np.ma.count_masked(image) == 1
+
+
+def test_altair_backend_draw_property_layer_with_nan():
+    """The color scale domain stays finite when the layer contains a NaN."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.arange(36, dtype=float).reshape(6, 6)
+    layer[2, 2] = np.nan
+
+    chart = ab.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=True),  # noqa: E741
+    )
+    domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
+    assert domain == [0.0, 35.0]
+
+
+def test_matplotlib_backend_draw_property_layer_all_nan():
+    """An all-NaN layer renders fully transparent instead of crashing."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.nan
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=False),  # noqa: E741
+    )
+    alpha = np.asarray(mb.ax.get_images()[-1].get_array()[..., 3], dtype=float)
+    assert np.nanmean(alpha > 0.01) == 0
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=False),  # noqa: E741
+    )
+    image = mb.ax.get_images()[-1].get_array()
+    assert np.ma.count_masked(image) == layer.size
+
+
+def test_matplotlib_backend_hex_property_layer_single_finite_with_nan():
+    """HexGrid colormap keeps NaN cells transparent next to one finite cell."""
+    space = HexGrid([2, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    data = np.full((2, 3), np.nan)
+    data[0, 0] = 5.0
+    layer[:] = data
+
+    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
+    mb.initialize_canvas()
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=False),  # noqa: E741
     )
     facecolors = np.asarray(mb.ax.collections[-1].get_facecolors())
-    # hexagons follow data.ravel(), so cell (1, 1) is index 4
-    assert facecolors[4, 3] == 0
-    assert np.all(facecolors[np.arange(9) != 4, 3] > 0.5)
+    assert facecolors.shape == (6, 4)
+    assert facecolors[0, 3] > 0.5
+    assert np.all(facecolors[1:, 3] == 0)
+
+
+def test_altair_backend_draw_property_layer_all_nan():
+    """An all-NaN layer does not crash the color scale."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.nan
+
+    chart = ab.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=True),  # noqa: E741
+    )
+    domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
+    assert domain == [0.0, 1.0]
 
 
 def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):

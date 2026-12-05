@@ -407,12 +407,17 @@ class MatplotlibBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            vmin = portrayal.vmin if portrayal.vmin is not None else np.min(data)
-            vmax = portrayal.vmax if portrayal.vmax is not None else np.max(data)
-            # A uniform layer has no contrast, so vmax == vmin and
-            # normalization would divide by zero. Map every cell to full
-            # intensity instead: one value is drawn as one even color.
-            uniform = vmax == vmin
+            has_valid_data = bool(np.isfinite(data).any())
+            vmin = (
+                portrayal.vmin
+                if portrayal.vmin is not None
+                else (np.nanmin(data) if has_valid_data else 0.0)
+            )
+            vmax = (
+                portrayal.vmax
+                if portrayal.vmax is not None
+                else (np.nanmax(data) if has_valid_data else 1.0)
+            )
 
             # Set up colormap
             if color:
@@ -435,11 +440,7 @@ class MatplotlibBackend(AbstractRenderer):
             if isinstance(space, OrthogonalGrid):
                 if color:
                     data = data.T
-                    normalized_data = (
-                        np.where(np.isnan(data), 0.0, 1.0)
-                        if uniform
-                        else (data - vmin) / (vmax - vmin)
-                    )
+                    normalized_data = (data - vmin) / (vmax - vmin)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)
@@ -460,15 +461,11 @@ class MatplotlibBackend(AbstractRenderer):
                 colors = data.ravel()
 
                 if color:
-                    normalized_colors = (
-                        np.where(np.isnan(colors), 0.0, 1.0)
-                        if uniform
-                        else np.clip(norm(colors), 0, 1)
-                    )
+                    normalized_colors = np.clip(norm(colors), 0, 1)
                     rgba_colors = np.full((len(colors), 4), rgba_color)
                     rgba_colors[:, 3] = normalized_colors * alpha
                 else:
-                    rgba_colors = cmap(norm(colors))
+                    rgba_colors = cmap(norm(np.ma.masked_invalid(colors)))
                     rgba_colors[..., 3] *= alpha
 
                 collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)

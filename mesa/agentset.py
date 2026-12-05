@@ -382,6 +382,13 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             w = _resolve_weights(items, weights)
 
             if replace:
+                # Avoid fixed-width NumPy arithmetic in random.choices' cumulative sum.
+                w = [
+                    weight.item()
+                    if isinstance(weight, (np.integer, np.floating))
+                    else weight
+                    for weight in w
+                ]
                 # Scale weights only when their total overflows.
                 if not math.isfinite(sum(float(weight) for weight in w)):
                     largest = max(w)
