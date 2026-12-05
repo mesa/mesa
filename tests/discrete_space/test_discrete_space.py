@@ -1085,6 +1085,23 @@ def test_cell_collection_getitem_does_not_mutate_cell():
     assert agent in model.agents
 
 
+def test_cell_collection_agents_visits_agents_that_move_during_iteration():
+    """Every agent is visited once even if agents move while looping."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((5, 5), torus=False, random=model.random)
+    agents = [CellAgent(model) for _ in range(4)]
+    for agent in agents:
+        agent.cell = grid[(1, 1)]
+
+    visited = []
+    for agent in grid[(2, 2)].neighborhood.agents:
+        agent.cell = grid[(4, 4)]
+        visited.append(agent)
+
+    assert visited == agents
+    assert grid[(1, 1)].is_empty
+
+
 def test_cell_collection_accepts_non_dict_mapping():
     """CellCollection preserves values from any Mapping, not just dicts."""
     cell = Cell((0,), random=random.Random(1))

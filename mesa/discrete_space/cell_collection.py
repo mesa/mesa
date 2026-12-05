@@ -101,8 +101,12 @@ class CellCollection[T: Cell]:
         return tuple(self._cells)
 
     @property
-    def agents(self) -> Iterable[CellAgent]:  # noqa
-        return itertools.chain.from_iterable(self._cells.values())
+    def agents(self) -> list[CellAgent]:
+        """A list of the agents in this collection, made on each access.
+
+        Because it is a copy, agents can move while you loop over it.
+        """
+        return list(itertools.chain.from_iterable(self._cells.values()))
 
     def select_random_cell(self, default=RAISES) -> T | None:
         """Select a random cell from the collection.
@@ -137,7 +141,7 @@ class CellCollection[T: Cell]:
         Raises:
             LookupError: If collection is empty and no default is provided.
         """
-        agents = list(self.agents)
+        agents = self.agents
 
         if not agents:
             if default is RAISES:
