@@ -34,6 +34,7 @@ from mesa.exceptions import (
     AgentMissingException,
     CellFullException,
     CellMissingException,
+    CellNotEmptyException,
     ConnectionMissingException,
     SpaceException,
 )
@@ -607,6 +608,59 @@ def test_network_undirected_remove_cell_unchanged():
     assert _connected_to(grid._cells[0]) == set()
     assert _connected_to(grid._cells[2]) == set()
     assert list(grid.G.nodes) == [0, 2]
+
+
+@pytest.mark.parametrize("kind", ["directed", "undirected", "voronoi"])
+def test_remove_occupied_cell_is_rejected_without_mutation(kind):
+    """Occupied cells stay registered, connected, and spatially indexed."""
+    if kind == "directed":
+        space = Network(
+            nx.DiGraph([(0, 1), (1, 2), (2, 0)]),
+            layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
+            random=random.Random(42),
+        )
+    elif kind == "undirected":
+        space = Network(
+            nx.Graph([(0, 1), (1, 2), (2, 0)]),
+            layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
+            random=random.Random(42),
+        )
+    else:
+        space = VoronoiGrid([(0, 0), (2, 0), (0, 2)], random=random.Random(42))
+
+    model = Model(rng=42)
+    cell = next(iter(space.all_cells))
+    cell_agent = CellAgent(model)
+    cell_agent.cell = cell
+    fixed_agent = FixedAgent(model)
+    fixed_agent.cell = cell
+
+    # Snapshot observable topology and agent state before attempting removal.
+    neighborhoods = {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in space.all_cells
+    }
+    graph = space.G.copy() if isinstance(space, Network) else None
+    connections = {other: dict(other.connections) for other in space.all_cells}
+    cell_agents = list(cell.agents)
+
+    with pytest.raises(CellNotEmptyException, match="contains 2 agents") as exc_info:
+        space.remove_cell(cell)
+
+    assert str(cell.coordinate) in str(exc_info.value)
+    assert cell in space.all_cells
+    assert {other: dict(other.connections) for other in space.all_cells} == connections
+    assert {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in space.all_cells
+    } == neighborhoods
+    assert list(cell.agents) == cell_agents == [cell_agent, fixed_agent]
+    assert cell_agent.cell is cell
+    assert fixed_agent.cell is cell
+    assert cell_agent in model.agents and fixed_agent in model.agents
+    assert cell_agent in space.agents and fixed_agent in space.agents
+    if graph is not None:
+        assert nx.utils.graphs_equal(space.G, graph)
 
 
 def test_voronoigrid():
