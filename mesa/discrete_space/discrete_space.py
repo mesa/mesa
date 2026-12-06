@@ -132,6 +132,15 @@ class DiscreteSpace[T: Cell](ABC):
         self.__dict__.pop("all_cells", None)
         self._cells[cell.coordinate] = cell
 
+    def _validate_cell_removal(self, cell: T) -> None:
+        """Raise if a cell is missing or still contains agents."""
+        if self._cells.get(cell.coordinate) is not cell:
+            raise CellMissingException(cell.coordinate)
+        if not cell.is_empty:
+            raise ValueError(
+                f"Cannot remove cell {cell.coordinate}: it contains agents."
+            )
+
     def remove_cell(self, cell: T):
         """Remove a cell from the space.
 
@@ -143,12 +152,9 @@ class DiscreteSpace[T: Cell](ABC):
 
 
         """
+        self._validate_cell_removal(cell)
         neighbors = cell.neighborhood
-
-        try:
-            self._cells.pop(cell.coordinate)
-        except KeyError as e:
-            raise CellMissingException(cell.coordinate) from e
+        self._cells.pop(cell.coordinate)
 
         self.__dict__.pop("all_cells", None)
 

@@ -21,7 +21,7 @@ from scipy.spatial import KDTree
 
 from mesa.discrete_space.cell import Cell
 from mesa.discrete_space.discrete_space import DiscreteSpace
-from mesa.exceptions import CellMissingException, SpaceException
+from mesa.exceptions import SpaceException
 
 
 class Network(DiscreteSpace[Cell]):
@@ -172,11 +172,9 @@ class Network(DiscreteSpace[Cell]):
 
     def _remove_cell_directed(self, cell: Cell):
         """Remove a cell whose connections follow the edges of a directed graph."""
+        self._validate_cell_removal(cell)
         node = cell.coordinate
-        try:
-            self._cells.pop(node)
-        except KeyError as e:
-            raise CellMissingException(node) from e
+        self._cells.pop(node)
         self.__dict__.pop("all_cells", None)
 
         for predecessor in list(self.G.predecessors(node)):

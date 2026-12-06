@@ -13,7 +13,7 @@ import networkx as nx
 import numpy as np
 import pytest
 
-from mesa import Model
+from mesa import Agent, Model
 from mesa.discrete_space import (
     Cell,
     CellAgent,
@@ -37,6 +37,7 @@ from mesa.exceptions import (
     ConnectionMissingException,
     SpaceException,
 )
+from mesa.experimental.locations import CellLocation
 
 
 def test_orthogonal_grid_neumann():
@@ -582,6 +583,58 @@ def test_network_directed_remove_cell():
 
     with pytest.raises(CellMissingException):
         grid.remove_cell(Cell(5, random=random.Random(42)))
+
+    # Occupied cells are rejected before the directed graph is changed.
+    model = Model(rng=42)
+    grid = Network(nx.DiGraph([(0, 1)]), random=model.random)
+    cell = grid._cells[1]
+    agent = CellAgent(model)
+    agent.cell = cell
+    with pytest.raises(ValueError, match="contains agents"):
+        grid.remove_cell(cell)
+    assert grid._cells[1] is cell
+    assert 1 in grid.G
+    assert agent in grid.agents
+
+
+def test_remove_occupied_cell_is_rejected_without_changing_the_space():
+    """An occupied cell cannot be removed, leaving its agents and connections intact."""
+    model = Model(rng=42)
+    grid = Network(nx.Graph([(0, 1)]), random=model.random)
+    cell = grid._cells[0]
+    neighbor = grid._cells[1]
+    agent = CellAgent(model)
+    agent.cell = cell
+
+    with pytest.raises(ValueError, match="contains agents"):
+        grid.remove_cell(cell)
+
+    assert grid._cells[cell.coordinate] is cell
+    assert cell in neighbor.neighborhood
+    assert agent.cell is cell
+    assert agent in cell.agents
+    assert agent in grid.agents
+
+
+def test_remove_cell_occupied_by_named_cell_location_is_rejected():
+    """Named CellLocation memberships also prevent removing their occupied cell."""
+
+    class LocatedAgent(Agent):
+        place = CellLocation("grid")
+
+    model = Model(rng=42)
+    grid = Network(nx.Graph([(0, 1)]), random=model.random)
+    model.grid = grid
+    cell = grid._cells[0]
+    agent = LocatedAgent(model)
+    agent.place = cell
+
+    with pytest.raises(ValueError, match="contains agents"):
+        grid.remove_cell(cell)
+
+    assert grid._cells[0] is cell
+    assert agent.place is cell
+    assert agent in grid.agents
 
 
 def test_network_directed_connections():
