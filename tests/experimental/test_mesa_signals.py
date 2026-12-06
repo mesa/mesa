@@ -1801,7 +1801,7 @@ def test_observe_rejects_inline_partial_and_dead_bound_method(use_class):
 
     class TemporaryReceiver:
         def on_change(self, msg):
-            pass
+            seen.append(("method", msg.additional_kwargs["new"]))
 
     seen = []
 
@@ -1824,9 +1824,11 @@ def test_observe_rejects_inline_partial_and_dead_bound_method(use_class):
     assert not model._has_subscribers("value", ObservableSignals.CHANGED)
 
     kept_partial = partial(record, "kept")
+    kept_receiver = TemporaryReceiver()
     subscribe("value", ObservableSignals.CHANGED, kept_partial)
+    subscribe("value", ObservableSignals.CHANGED, kept_receiver.on_change)
     model.value = 5
-    assert seen == [("kept", 5)]
+    assert seen == [("kept", 5), ("method", 5)]
 
 
 @pytest.mark.parametrize("use_class", [False, True])
@@ -1848,5 +1850,8 @@ def test_observe_rejects_non_callable_and_non_weakrefable(use_class):
     with pytest.raises(TypeError, match="callable"):
         subscribe("value", ObservableSignals.CHANGED, None)
 
+    no_weakref = NoWeakRef()
+    assert no_weakref(None) is None
+
     with pytest.raises(TypeError, match="weak referenceable"):
-        subscribe("value", ObservableSignals.CHANGED, NoWeakRef())
+        subscribe("value", ObservableSignals.CHANGED, no_weakref)
