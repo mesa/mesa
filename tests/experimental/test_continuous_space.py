@@ -249,6 +249,20 @@ def test_agent_position_invalid_dimensions():
         agent.position = np.array([5.0])
 
 
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("point", [[np.nan, 5.0], [5.0, np.inf], [-np.inf, 5.0]])
+def test_agent_position_rejects_nan_and_inf(torus, point):
+    """NaN or infinite coordinates raise in bounded and torus spaces; nothing moves."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    agent = ContinuousSpaceAgent(space, model)
+    agent.position = [3.0, 3.0]
+
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        agent.position = point
+    np.testing.assert_array_equal(agent.position, [3.0, 3.0])
+
+
 def test_continuous_space_torus_out_of_bounds_query():
     """Test torus distances and difference vectors for out-of-bounds query points.
 
@@ -721,6 +735,25 @@ def test_get_nearest_neighbors_co_located_agents():
             assert agent not in neighbors
             # repeated queries return the same neighbors
             assert agent.get_nearest_neighbors(k=k)[0] == neighbors
+
+
+def test_get_nearest_neighbors_zero_k_and_warning():
+    """k=0 returns empty even with co-located agents, and warnings reflect k excluding self."""
+    model = Model(rng=1)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    a1 = ContinuousSpaceAgent(space, model)
+    a2 = ContinuousSpaceAgent(space, model)
+    a1.position = (5.0, 5.0)
+    a2.position = (5.0, 5.0)
+
+    neighbors, dists = a2.get_nearest_neighbors(k=0)
+    assert neighbors == []
+    assert len(dists) == 0
+
+    with pytest.warns(UserWarning, match=r"Requested k=2.*only 1 agent\(s\)"):
+        neighbors, dists = a1.get_nearest_neighbors(k=2)
+    assert neighbors == [a2]
+    assert len(dists) == 1
 
 
 def test_continuous_space_k_exact():

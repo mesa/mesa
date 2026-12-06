@@ -41,6 +41,9 @@ class ContinuousSpaceAgent(Agent):
             raise ValueError(f"Position must have {self.space.ndims} dimensions.")
 
         if not self.space.in_bounds(value):
+            # NaN and inf are never in bounds, and a torus would wrap them to NaN.
+            if not np.isfinite(position).all():
+                raise ValueError(f"point {value} has a NaN or infinite coordinate")
             if self.space.torus:
                 value = self.space.torus_correct(value)
             else:
@@ -88,24 +91,12 @@ class ContinuousSpaceAgent(Agent):
     def get_nearest_neighbors(
         self, k: int = 1
     ) -> tuple[list[ContinuousSpaceAgent], np.ndarray]:
-        """Get neighbors within radius.
+        """Get the k nearest neighbors.
 
         Args:
             k: the number of nearest neighbors to return
 
         """
-        # return includes self, so we need to get k+1
-        agents, dists = self.space.get_k_nearest_agents(
-            self.position, k=k + 1, _in_bounds=True
+        return self.space.get_k_nearest_agents(
+            self.position, k=k, exclude=self, _in_bounds=True
         )
-        # self is not always among the k+1 nearest when more than k other agents
-        # share its position, so stop at k neighbors instead of dropping one entry.
-        neighbors = []
-        neighbor_dists = []
-        for agent, dist in zip(agents, dists):
-            if agent is not self:
-                neighbors.append(agent)
-                neighbor_dists.append(dist)
-                if len(neighbors) == k:
-                    break
-        return neighbors, np.asarray(neighbor_dists, dtype=float)

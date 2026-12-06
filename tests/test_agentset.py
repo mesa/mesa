@@ -142,6 +142,56 @@ def test_agentset():
     assert len(another_set) == len(other_agents)
 
 
+@pytest.mark.parametrize(
+    ("at_most", "expected"),
+    [
+        (np.int8(2), 2),
+        (np.int64(2), 2),
+        (np.uint8(2), 2),
+        (np.uint64(0), 0),
+        (np.float16(0.5), 5),
+        (np.float32(0.5), 5),
+        (np.float64(0.5), 5),
+        (np.float32(1.0), 10),
+        (np.float32("inf"), 10),
+    ],
+)
+def test_agentset_select_accepts_numpy_numbers(at_most, expected):
+    """Test that numpy integer and float scalars are accepted for at_most."""
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(10)], random=model.random)
+
+    assert len(agentset.select(lambda a: True, at_most=at_most)) == expected
+
+
+@pytest.mark.parametrize(
+    "at_most",
+    [
+        np.int64(-1),
+        np.float32(0.0),
+        np.float32(-0.5),
+        np.float32(1.5),
+        np.float32("nan"),
+    ],
+)
+def test_agentset_select_rejects_invalid_numpy_values(at_most):
+    """Test that out-of-range numpy values raise a ValueError."""
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(10)], random=model.random)
+
+    with pytest.raises(ValueError):
+        agentset.select(at_most=at_most)
+
+
+def test_agentset_select_rejects_numpy_bool():
+    """Test that numpy booleans are rejected like Python booleans."""
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(3)], random=model.random)
+
+    with pytest.raises(TypeError, match="at_most must be an integer or float"):
+        agentset.select(at_most=np.True_)
+
+
 def test_agentset_initialization():
     """Test agentset initialization."""
     model = Model()
@@ -806,6 +856,20 @@ def test_agentset_groupby():
     )
 
 
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_groupby_rejects_invalid_result_type(agentset_class):
+    """Reject unsupported group result types for both AgentSet implementations."""
+    model = Model()
+    agents = [AgentTest(model)]
+    agentset = agentset_class(agents, random=model.random)
+
+    with pytest.raises(
+        ValueError,
+        match="result_type must be 'agentset' or 'list', got 'agset'",
+    ):
+        agentset.groupby("unique_id", result_type="agset")
+
+
 def test_agentset_repr_and_str():
     """AgentSet and its subclasses have informative repr/str showing the count."""
     model = Model()
@@ -1353,13 +1417,71 @@ def test_select_random_weighted_without_replacement_excludes_zero_weights():
     assert agents[3] not in sampled
 
 
+def test_select_random_weighted_without_replacement_handles_tiny_weights():
+    """Tiny positive weights retain their relative ordering."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=Random(0))
+
+    sampled = agentset.select_random(1, weights=[5e-324, 1e-320])
+
+    assert sampled.to_list() == [agents[1]]
+
+
+def test_select_random_weighted_without_replacement_orders_extreme_weights(
+    monkeypatch,
+):
+    """Extreme weights and a zero uniform draw produce ordered keys."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=Random(0))
+    monkeypatch.setattr(agentset.random, "random", lambda: 1.0 - 2**-53)
+    max_float = float.fromhex("0x1.fffffffffffffp+1023")
+
+    sampled = agentset.select_random(1, weights=[5e-324, max_float / 2, max_float])
+
+    assert sampled.to_list() == [agents[2]]
+
+    draws = iter([0.0, 0.5, 0.5])
+    monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
+    sampled = agentset.select_random(2, weights=[5e-324, max_float / 2, max_float])
+
+    assert sampled.to_list() == [agents[2], agents[1]]
+
+
+def test_select_random_weighted_without_replacement_is_scale_invariant(
+    monkeypatch,
+):
+    """Common scaling preserves selection, even when old keys round to zero."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    draw = 1.0 - 2**-53
+
+    base_set = AgentSet(agents, random=Random(0))
+    scaled_set = AgentSet(agents, random=Random(0))
+    monkeypatch.setattr(base_set.random, "random", lambda: draw)
+    monkeypatch.setattr(scaled_set.random, "random", lambda: draw)
+
+    weights = [0.5, 0.75, 1.0]
+    scale = 1.7e308
+    scaled_weights = [weight * scale for weight in weights]
+
+    assert all(0 < weight < float("inf") for weight in scaled_weights)
+
+    base_sample = base_set.select_random(1, weights=weights)
+    scaled_sample = scaled_set.select_random(1, weights=scaled_weights)
+
+    assert base_sample.to_list() == [agents[2]]
+    assert scaled_sample.to_list() == base_sample.to_list()
+
+
 def test_select_random_weighted_without_replacement_with_probabilities():
     """Weights normalized to probabilities select the same agents as the raw weights."""
     model = Model()
     agents = [AgentTest(model) for _ in range(2000)]
     fitness = [float(1 + i % 5) for i in range(2000)]
     total = sum(fitness)
-    # The normalized weights are O(1e-4), small enough to expose key underflow.
+    # Common scaling should preserve the seeded sample ordering.
     probabilities = [f / total for f in fitness]
 
     expected = AgentSet(agents, random=Random(42)).select_random(1000, weights=fitness)
@@ -1609,3 +1731,73 @@ def test_model_agents_set_operations_no_leak_on_remove():
 
     assert ref2() is None
     assert set(diff) == {a3}
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [1e308, 1e308],
+        [8e307, 1e308],
+        np.array([1e308, 1e308]),
+    ],
+)
+def test_select_random_weighted_overflow(weights):
+    """Weighted sampling should accept large finite weights."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(2)]
+    agentset = AgentSet(agents, random=model.random)
+
+    selected = agentset.select_random(
+        1,
+        weights=weights,
+        replace=True,
+    )
+
+    assert len(selected) == 1
+    assert selected.to_list()[0] in agents
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param(np.array([100, 150, 100], dtype=np.uint8), id="uint8"),
+        pytest.param(np.full(3, 32768, dtype=np.float16), id="float16"),
+    ],
+)
+def test_select_random_weighted_fixed_width_overflow(weights):
+    """Fixed-width NumPy weights give the same draws as Python weights."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=Random(42))
+
+    expected = Random(42).choices(agents, weights=weights.tolist(), k=12)
+    draws = [
+        agentset.select_random(weights=weights, replace=True).to_list()[0]
+        for _ in expected
+    ]
+
+    assert draws == expected
+
+
+def test_weighted_overflow_preserves_selection():
+    """Scaling large weights preserves seeded selections."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(3)]
+
+    large_weights = [8e307, 1e308, 9e307]
+    normalized = [w / max(large_weights) for w in large_weights]
+
+    large_set = AgentSet(agents, random=Random(42))
+    normalized_set = AgentSet(agents, random=Random(42))
+
+    large_draws = [
+        large_set.select_random(1, weights=large_weights, replace=True).to_list()[0]
+        for _ in range(100)
+    ]
+
+    normalized_draws = [
+        normalized_set.select_random(1, weights=normalized, replace=True).to_list()[0]
+        for _ in range(100)
+    ]
+
+    assert large_draws == normalized_draws

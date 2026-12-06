@@ -19,6 +19,7 @@ from mesa.visualization.solara_viz import (
     ModelCreator,
     Slider,
     SolaraViz,
+    SpaceRendererComponent,
     UserInputs,
     _build_model_init_kwargs,
     _check_model_params,
@@ -692,3 +693,29 @@ def test_solara_viz_population_recovery(backend):
         assert any(len(c.get_offsets()) > 0 for c in collections)
     else:
         assert renderer.agent_mesh is not None
+
+
+def test_post_process_reapplied_on_rerender():
+    """post_process overlays survive re-renders of the matplotlib space (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.axhline(2, color="red")
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.lines) == 1
+
+
+def test_post_process_texts_not_duplicated_on_rerender():
+    """Text overlays are re-applied, not duplicated, on re-render (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.annotate("target", xy=(2, 2))
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.texts) == 1
