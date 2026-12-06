@@ -184,8 +184,6 @@ class DataCollector:
             TypeError: If reporter type is not supported
             RuntimeError: If reporter execution fails
         """
-        self._validated = True
-
         if isinstance(reporter, (types.LambdaType, partial)):
             try:
                 return reporter(model)
@@ -208,10 +206,7 @@ class DataCollector:
             try:
                 return getattr(model, reporter)
             except AttributeError as e:
-                raise AttributeError(
-                    f"Model reporter '{name}' attribute validation failed: "
-                    f"Model reporter '{name}' references non-existent attribute '{reporter}'\n"
-                ) from e
+                raise AttributeError(f"Model reporter '{name}' failed: {e}") from e
 
         if isinstance(reporter, list):
             self._check_list_reporter(name, reporter)
@@ -408,6 +403,10 @@ class DataCollector:
 
                 # Store a copy so references cannot change values across steps.
                 model_values[var] = deepcopy(value)
+
+            # Only once every reporter in the row has passed, so a reporter that
+            # fails on the first collect() is validated again on the next call.
+            self._validated = True
 
             for var, value in model_values.items():
                 self.model_vars[var].append(value)

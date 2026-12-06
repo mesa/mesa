@@ -130,6 +130,41 @@ def test_resetting_model_reporter_records_first_value():
     assert collector.model_vars["Births"] == [5, 3]
 
 
+def test_attribute_reporter_error_keeps_original_message():
+    """A property that raises AttributeError is reported with its own message."""
+
+    class BrokenModel(Model):
+        @property
+        def broken(self):
+            return self.missing_value
+
+    model = BrokenModel()
+    collector = DataCollector(model_reporters={"Broken": "broken"})
+
+    with pytest.raises(AttributeError, match="Model reporter 'Broken' failed") as e:
+        collector.collect(model)
+    assert "missing_value" in str(e.value)
+
+
+def test_failed_first_collect_validates_again():
+    """A reporter failing on the first collect() is validated on the next call too."""
+    model = Model()
+    model.fail = True
+    collector = DataCollector(
+        model_reporters={"value": lambda m: 1 / 0 if m.fail else 1}
+    )
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="'value' failed validation"):
+            collector.collect(model)
+    assert not collector._validated
+
+    model.fail = False
+    collector.collect(model)
+    assert collector._validated
+    assert collector.model_vars["value"] == [1]
+
+
 class MockAgent(Agent):
     """Minimalistic agent for testing purposes."""
 
