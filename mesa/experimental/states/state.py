@@ -19,7 +19,6 @@ from mesa.experimental.mesa_signals import Observable, ObservableSignals
 from mesa.experimental.mesa_signals.core import (
     BaseObservable,
     ComputedState,
-    _hashable_signal,
 )
 
 if TYPE_CHECKING:
@@ -253,19 +252,15 @@ class ContinuousState(BaseObservable):
         dt = current_time - state["last_time"]
         current_value = self._extrapolate(state, dt)
 
-        if core.CURRENT_COMPUTED is not None:
-            core.CURRENT_COMPUTED._record_access(
-                instance, self.public_name, current_value
-            )
-            core.PROCESSING_SIGNALS.add(_hashable_signal(instance, self.public_name))
+        if core._EVALUATIONS:
+            core._record_read(instance, self.public_name, current_value)
 
         return current_value
 
     def __set__(self, instance: HasEmitters, value: float) -> None:
         """Assign a new mathematical baseline to the state."""
-        if (
-            core.CURRENT_COMPUTED is not None
-            and _hashable_signal(instance, self.public_name) in core.PROCESSING_SIGNALS
+        if core._EVALUATIONS and core._find_dependent_computation(
+            instance, self.public_name
         ):
             raise ValueError("Cyclical dependency detected in ContinuousState.")
 
@@ -292,9 +287,6 @@ class ContinuousState(BaseObservable):
                 ObservableSignals.CHANGED,
                 old=old_value,
                 new=float(value),
-            )
-            core.PROCESSING_SIGNALS.discard(
-                _hashable_signal(instance, self.public_name)
             )
 
 

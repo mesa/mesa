@@ -12,7 +12,12 @@ import pytest
 
 import mesa.experimental.mesa_signals.core as signals_core
 from mesa import Agent, Model
-from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
+from mesa.experimental.mesa_signals import (
+    HasEmitters,
+    Observable,
+    ObservableSignals,
+    computed_property,
+)
 from mesa.experimental.mesa_signals.core import _hashable_signal
 from mesa.experimental.states import (
     ContinuousState,
@@ -484,13 +489,33 @@ class TestCyclicalDependency:
         computed = type(tram).position._get_state(tram)["rate_computed"]
 
         # Stand in for being inside an evaluation that has already read position.
-        monkeypatch.setattr(signals_core, "CURRENT_COMPUTED", computed)
-        signals_core.PROCESSING_SIGNALS.add(_hashable_signal(tram, "position"))
-        try:
-            with pytest.raises(ValueError, match="Cyclical dependency"):
-                tram.position = 1.0
-        finally:
-            signals_core.PROCESSING_SIGNALS.clear()
+        monkeypatch.setattr(
+            signals_core,
+            "_EVALUATIONS",
+            [(computed, {_hashable_signal(tram, "position")})],
+        )
+        with pytest.raises(ValueError, match="Cyclical dependency"):
+            tram.position = 1.0
+
+    def test_chained_states_read_inside_a_computed_property(
+        self, model: TramModel
+    ) -> None:
+        """Rates evaluated inside another computation are not mistaken for cycles."""
+
+        class Reporter(Tram):
+            @computed_property
+            def distance_left(self) -> float:
+                # reading position evaluates its rate, which reads speed, which
+                # evaluates the rate of speed
+                return 100.0 - self.position
+
+        tram = Reporter(model, initial_acceleration=1.0)
+        model.run_for(4)
+        assert tram.distance_left == pytest.approx(92.0)
+        tram.acceleration = 0.0
+        model.run_for(1)
+        assert tram.distance_left == pytest.approx(88.0)
+        assert signals_core._EVALUATIONS == []
 
 
 class TestThresholdRemoval:
