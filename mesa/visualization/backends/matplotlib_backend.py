@@ -418,10 +418,6 @@ class MatplotlibBackend(AbstractRenderer):
                 if portrayal.vmax is not None
                 else (np.nanmax(data) if has_valid_data else 1.0)
             )
-            # With vmax == vmin there is no range to normalize over. Follow
-            # matplotlib's Normalize and map every value to 0, instead of
-            # dividing by zero.
-            uniform = vmax == vmin
 
             # Set up colormap
             if color:
@@ -444,11 +440,8 @@ class MatplotlibBackend(AbstractRenderer):
             if isinstance(space, OrthogonalGrid):
                 if color:
                     data = data.T
-                    normalized_data = (
-                        np.zeros(data.shape)
-                        if uniform
-                        else (data - vmin) / (vmax - vmin)
-                    )
+                    norm = Normalize(vmin=vmin, vmax=vmax)
+                    normalized_data = norm(data)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)

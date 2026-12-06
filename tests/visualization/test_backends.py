@@ -982,3 +982,23 @@ def test_matplotlib_backend_uniform_color_layer_matches_across_grids():
     hex_alpha = mb_h.ax.collections[-1].get_facecolors()[:, 3]
     assert np.all(ortho_alpha == 0)
     assert np.all(hex_alpha == 0)
+
+
+def test_matplotlib_backend_uniform_color_layer_visible_with_range():
+    """A uniform layer is drawn when vmin and vmax span a range, on both grids."""
+    ortho = OrthogonalMooreGrid([3, 3], random=random.Random(42))
+    ortho.create_property_layer("test", default_value=5.0)
+    mb_o = MatplotlibBackend(space_drawer=MagicMock())
+    mb_o.initialize_canvas()
+    _uniform_alpha(ortho, mb_o, vmin=0.0, vmax=10.0)
+
+    hexg = HexGrid([3, 3], random=random.Random(42))
+    hexg.create_property_layer("test", default_value=5.0)
+    mb_h = MatplotlibBackend(space_drawer=HexSpaceDrawer(hexg))
+    mb_h.initialize_canvas()
+    _uniform_alpha(hexg, mb_h, vmin=0.0, vmax=10.0)
+
+    ortho_alpha = np.asarray(mb_o.ax.images[-1].get_array()[..., 3], dtype=float)
+    hex_alpha = mb_h.ax.collections[-1].get_facecolors()[:, 3]
+    assert np.allclose(ortho_alpha, 0.25)
+    assert np.allclose(hex_alpha, 0.25)
