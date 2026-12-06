@@ -11,8 +11,10 @@ import solara
 import mesa
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
 from mesa.experimental.scenarios import Scenario
+from mesa.visualization import command_console
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
+from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.solara_viz import (
     ModelController,
@@ -575,6 +577,46 @@ def test_step_button_stops_when_model_stops_running():
 
     assert model.step_calls == 3
     assert not model.running
+
+
+def test_command_console_uses_new_model_after_reset(monkeypatch):
+    """After Reset, ``model`` in the CommandConsole is the model shown in the UI."""
+    consoles = []
+
+    class RecordingConsoleManager(command_console.ConsoleManager):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            consoles.append(self)
+
+    monkeypatch.setattr(command_console, "ConsoleManager", RecordingConsoleManager)
+
+    model = solara.reactive(mesa.Model(rng=42))
+
+    @solara.component
+    def Page():
+        # Same wiring as the SolaraViz sidebar
+        ModelController(
+            model,
+            model_parameters=solara.reactive({}),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+        CommandConsole(model.value)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    console = consoles[-1]
+    console.execute_code("x = 1", lambda _: None)
+
+    old_model = model.value
+    rc.find(vw.Btn, children=["Reset"]).widget.click()
+    assert model.value is not old_model
+
+    console.execute_code("result = model", lambda _: None)
+    assert console.console.locals["result"] is model.value
+    # the console itself is kept, with the user's variables
+    assert len(consoles) == 1
+    assert console.console.locals["x"] == 1
 
 
 def test_copy_renderer_keeps_setup_kwargs():

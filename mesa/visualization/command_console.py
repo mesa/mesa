@@ -280,6 +280,11 @@ class ConsoleManager:
 
         set_input_text("")
 
+    def set_model(self, model) -> None:
+        """Make ``model`` in the console refer to the given model."""
+        self.locals_dict["model"] = model
+        self.console.locals["model"] = model
+
     def clear_console(self) -> None:
         """Clear the console history and reset the console state."""
         self.history.clear()
@@ -430,6 +435,13 @@ def CommandConsole(model=None, additional_imports=None):
         console_ref.current = ConsoleManager(
             model=model, additional_imports=additional_imports
         )
+
+    def follow_model():
+        # SolaraViz passes a new model instance after Reset
+        if model is not None:
+            console_ref.current.set_model(model)
+
+    solara.use_effect(follow_model, [model])
 
     # State to trigger re-renders
     refresh, set_refresh = solara.use_state(0)
