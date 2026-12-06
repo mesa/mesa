@@ -199,8 +199,10 @@ class VoronoiGrid(DiscreteSpace):
         if self.capacity is not None and not isinstance(self.capacity, float | int):
             raise ValueError("Capacity must be a number or None.")
 
-        if not isinstance(self.centroids_coordinates, Sequence) or not isinstance(
-            self.centroids_coordinates[0], Sequence
+        if (
+            not isinstance(self.centroids_coordinates, Sequence)
+            or not self.centroids_coordinates
+            or not isinstance(self.centroids_coordinates[0], Sequence)
         ):
             raise ValueError("Centroids should be a list of lists")
         dimension_1 = len(self.centroids_coordinates[0])
@@ -215,6 +217,34 @@ class VoronoiGrid(DiscreteSpace):
                     f"Centroids must be distinct, {list(coordinate)} appears more than once"
                 )
             seen.add(tuple(coordinate))
+
+    def _disconnect_regions_apart(self, polygons: dict[int, list]) -> None:
+        """Disconnect Delaunay neighbours whose regions don't touch inside the bounds.
+
+        Two regions touch where a point is as close to both centroids as to any
+        other, so the border lies on their bisector. A Delaunay neighbour on the
+        hull can share a border only outside the bounds; clipping then leaves no
+        vertex of either polygon on the bisector.
+        """
+        extent = float(np.max(self.bounds[:, 1] - self.bounds[:, 0]))
+        tolerance = 1e-9 * max(extent, 1.0)
+
+        def touches(i: int, j: int) -> bool:
+            p, q = self._points[i], self._points[j]
+            nx, ny = q[0] - p[0], q[1] - p[1]
+            norm = (nx * nx + ny * ny) ** 0.5
+            offset = (nx * (p[0] + q[0]) + ny * (p[1] + q[1])) / 2
+            return any(
+                abs(nx * x + ny * y - offset) <= tolerance * norm
+                for x, y in polygons[i]
+            )
+
+        for i, cell in self._cells.items():
+            for j in [j for j in cell.connections if i < j]:
+                if not (touches(i, j) or touches(j, i)):
+                    other = self._cells[j]
+                    cell.disconnect(other)
+                    other.disconnect(cell)
 
     @staticmethod
     def _compute_polygon_area(polygon: list) -> float:
@@ -231,12 +261,18 @@ class VoronoiGrid(DiscreteSpace):
     def _build_cell_polygons(self):
         (x_min, x_max), (y_min, y_max) = self.bounds - self._offset[:, None]
         box = [(x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max)]
+        polygons = {}
         for i, cell in self._cells.items():
             # A Voronoi region is the part of the plane closer to its centroid
             # than to any other, and its Delaunay neighbours alone fix its edges.
             polygon = box
             for j in cell.connections:
                 polygon = _clip(polygon, self._points[i], self._points[j])
+            polygons[i] = polygon
+        self._disconnect_regions_apart(polygons)
+
+        for i, cell in self._cells.items():
+            polygon = polygons[i]
             polygon_area = self._compute_polygon_area(polygon)
             cell.properties["polygon"] = list(np.array(polygon) + self._offset)
             cell.properties["area"] = polygon_area
