@@ -70,6 +70,66 @@ def test_model_reporter_copy_failure_preserves_collected_rows():
     }
 
 
+class _CountingModel(Model):
+    """Model whose reporters count how often they are evaluated."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def count(self, *args):
+        self.calls += 1
+        return self.calls
+
+    @property
+    def counted(self):
+        return self.count()
+
+
+@pytest.mark.parametrize(
+    "make_reporter",
+    [
+        lambda m: lambda model: model.count(),
+        lambda m: partial(_CountingModel.count, m),
+        lambda m: m.count,
+        lambda m: [m.count, []],
+        lambda m: "counted",
+    ],
+    ids=["lambda", "partial", "method", "list", "attribute"],
+)
+def test_model_reporter_evaluated_once_per_collect(make_reporter):
+    """Each model reporter runs once per collect(), including the first (#4357)."""
+    model = _CountingModel()
+    collector = DataCollector(model_reporters={"calls": make_reporter(model)})
+
+    collector.collect(model)
+    collector.collect(model)
+
+    assert model.calls == 2
+    assert collector.model_vars["calls"] == [1, 2]
+
+
+def test_resetting_model_reporter_records_first_value():
+    """A reporter that resets state records its real value on the first collect()."""
+
+    class Pasture(Model):
+        def __init__(self):
+            super().__init__()
+            self.births = 5
+
+        def report_births(self):
+            births, self.births = self.births, 0
+            return births
+
+    model = Pasture()
+    collector = DataCollector(model_reporters={"Births": model.report_births})
+    collector.collect(model)
+    model.births = 3
+    collector.collect(model)
+
+    assert collector.model_vars["Births"] == [5, 3]
+
+
 class MockAgent(Agent):
     """Minimalistic agent for testing purposes."""
 
