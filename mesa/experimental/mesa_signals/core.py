@@ -749,14 +749,15 @@ class HasEmitters:
                 continue
 
             has_dead = False
-            for observer in observers:
+            # Loop over a copy: a handler subscribed or unsubscribed while the
+            # signal is sent takes effect from the next signal
+            for observer in tuple(observers):
                 if active_observer := observer():
                     active_observer(signal)
                 else:
                     has_dead = True
 
-            # Prune the current list, not this one: a handler may have
-            # unsubscribed or subscribed while the signal was sent
+            # Prune the current list, not the copy, to keep those changes
             if has_dead:
                 if alive := [ref for ref in subs_dict.get(key, ()) if ref()]:
                     subs_dict[key] = alive
