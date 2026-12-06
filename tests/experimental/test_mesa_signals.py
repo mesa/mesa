@@ -14,6 +14,7 @@ from mesa.experimental.mesa_signals import (
     ALL,
     HasEmitters,
     ListSignals,
+    ModelSignals,
     Observable,
     ObservableList,
     ObservableSignals,
@@ -932,6 +933,31 @@ def test_non_observable_attribute_overrides_inherited_observable():
         value = 42
 
     assert "value" not in Child.observables
+
+
+def test_overridden_emitter_remains_registered():
+    """Test that a method overriding an @emit method keeps its signal observable."""
+
+    class Parent(HasEmitters):
+        @emit("value", "changed")
+        def update(self):
+            pass
+
+    class Child(Parent):
+        def update(self):
+            super().update()
+
+    child = Child()
+    handler = Mock()
+    child.observe("value", "changed", handler)
+    child.update()
+    handler.assert_called_once()
+
+    class CountingModel(Model):
+        def deregister_agent(self, agent):
+            super().deregister_agent(agent)
+
+    assert ModelSignals.AGENT_REMOVED in CountingModel.observables["agents"]
 
 
 def test_ObservableList_slice_delitem():

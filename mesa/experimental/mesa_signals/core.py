@@ -890,6 +890,11 @@ def descriptor_generator(
         base_dict = vars(base)
 
         for name, entry in base_dict.items():
+            # Not shadowed, since an override can still emit through super()
+            if hasattr(entry, "_mesa_signal_emitter"):
+                observable_name, signal = entry._mesa_signal_emitter
+                emitters[observable_name].add(signal)
+
             if name in seen:
                 continue
 
@@ -899,9 +904,6 @@ def descriptor_generator(
                 yield name, entry.signal_types
             elif isinstance(entry, BaseObservable):
                 yield entry.public_name, entry.signal_types
-            elif hasattr(entry, "_mesa_signal_emitter"):
-                observable_name, signal = entry._mesa_signal_emitter
-                emitters[observable_name].add(signal)
 
     for name, signals in emitters.items():
         yield name, frozenset(signals)
