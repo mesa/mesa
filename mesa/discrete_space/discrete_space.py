@@ -26,7 +26,7 @@ import numpy as np
 from mesa.agent import AgentSet
 from mesa.discrete_space.cell import Cell
 from mesa.discrete_space.cell_collection import CellCollection
-from mesa.exceptions import CellMissingException, SpaceException
+from mesa.exceptions import CellMissingException, CellNotEmptyException, SpaceException
 
 T = TypeVar("T", bound=Cell)
 
@@ -141,14 +141,14 @@ class DiscreteSpace[T: Cell](ABC):
             if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
             correctly if you are adding or removing cells and connections at runtime.
 
+        Raises:
+            CellMissingException: If the cell does not belong to this space.
+            CellNotEmptyException: If the cell contains one or more agents.
 
         """
+        self._validate_cell_removal(cell)
         neighbors = cell.neighborhood
-
-        try:
-            self._cells.pop(cell.coordinate)
-        except KeyError as e:
-            raise CellMissingException(cell.coordinate) from e
+        self._cells.pop(cell.coordinate)
 
         self.__dict__.pop("all_cells", None)
 
@@ -156,6 +156,13 @@ class DiscreteSpace[T: Cell](ABC):
         for neighbor in neighbors.cells:
             neighbor.disconnect(cell)
             cell.disconnect(neighbor)
+
+    def _validate_cell_removal(self, cell: T) -> None:
+        """Ensure a cell belongs to this space and is empty before removal."""
+        if self._cells.get(cell.coordinate) is not cell:
+            raise CellMissingException(cell.coordinate)
+        if not cell.is_empty:
+            raise CellNotEmptyException(cell.coordinate, len(cell.agents))
 
     def add_connection(self, cell1: T, cell2: T):
         """Add a connection between the two cells.
