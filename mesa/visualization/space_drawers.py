@@ -678,13 +678,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             space: The Voronoi grid space to draw
         """
         super().__init__(space)
-        # Use the Cell.position property for calculations
-        positions = np.array([cell.position for cell in self.space.all_cells])
-        if len(positions) > 0:
-            x_min, y_min = positions.min(axis=0)
-            x_max, y_max = positions.max(axis=0)
-        else:
-            x_max, x_min, y_max, y_min = 1, 0, 1, 0
+        (x_min, x_max), (y_min, y_max) = self.space.bounds
 
         width = x_max - x_min
         height = y_max - y_min
