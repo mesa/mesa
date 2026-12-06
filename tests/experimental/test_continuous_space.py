@@ -737,6 +737,25 @@ def test_get_nearest_neighbors_co_located_agents():
             assert agent.get_nearest_neighbors(k=k)[0] == neighbors
 
 
+def test_get_nearest_neighbors_zero_k_and_warning():
+    """k=0 returns empty even with co-located agents, and warnings reflect k excluding self."""
+    model = Model(rng=1)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    a1 = ContinuousSpaceAgent(space, model)
+    a2 = ContinuousSpaceAgent(space, model)
+    a1.position = (5.0, 5.0)
+    a2.position = (5.0, 5.0)
+
+    neighbors, dists = a2.get_nearest_neighbors(k=0)
+    assert neighbors == []
+    assert len(dists) == 0
+
+    with pytest.warns(UserWarning, match=r"Requested k=2.*only 1 agent\(s\)"):
+        neighbors, dists = a1.get_nearest_neighbors(k=2)
+    assert neighbors == [a2]
+    assert len(dists) == 1
+
+
 def test_continuous_space_k_exact():
     """Test that exact k nearest agents are returned."""
     model = Model(rng=42)

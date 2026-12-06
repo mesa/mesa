@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
+from PIL import Image
 
 from mesa import Model
 from mesa.discrete_space import HexGrid
@@ -153,6 +154,47 @@ def test_matplotlib_backend_collects_tuple_markers_without_flattening():
 
     assert data["marker"].shape == (2,)
     assert list(data["marker"]) == [(3, 0, 0), (3, 0, 0)]
+
+
+def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
+    """Image markers should respect portrayal alpha independently."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    sizes = np.array([20, 20, 40, 40])
+    alphas = np.array([0.0, 0.5, 1.0, 0.25])
+
+    locations = np.array([[0, 0], [1, 1], [2, 2], [3, 3]])
+
+    arguments = {
+        "loc": locations,
+        "marker": np.array([str(image_path)] * 4, dtype=object),
+        "zorder": np.array([1, 1, 1, 1]),
+        "s": sizes,
+        "c": np.array(["red"] * 4),
+        "alpha": alphas,
+        "edgecolors": np.array(["black"] * 4),
+        "linewidths": np.array([1] * 4),
+    }
+
+    mb.draw_agents(arguments)
+
+    image_artists = mb.ax.artists
+
+    assert len(image_artists) == 4
+
+    expected_alphas = {
+        tuple(position): alpha for position, alpha in zip(locations, alphas)
+    }
+
+    actual_alphas_by_position = {
+        tuple(artist.xy): artist.offsetbox.image.get_alpha() for artist in image_artists
+    }
+
+    assert actual_alphas_by_position == pytest.approx(expected_alphas)
 
 
 def test_matplotlib_backend_draw_agents():
@@ -676,6 +718,50 @@ def test_backends_handle_errors():
 @pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
 def test_collect_agent_data_does_not_mutate_shared_portrayal(backend_cls):
     """Shared AgentPortrayalStyle instances should not be mutated during data collection."""
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend])
+def test_collect_agent_data_preserves_explicit_zero_size(backend_cls):
+    """Explicit size=0 should be preserved and not replaced by default_size."""
+
+
+@pytest.mark.parametrize(
+    ("portrayal_size", "default_size", "expected_size"),
+    [
+        (0, 100, 0),  # Explicit zero preserved (the bug)
+        (5, 100, 5),  # Explicit positive preserved
+        (None, 100, 100),  # size=None -> default_size
+        (None, 0, 0),  # size=None -> default_size=0
+        (None, None, 50),  # Both None -> class default
+    ],
+)
+def test_collect_agent_data_size_fallback(portrayal_size, default_size, expected_size):
+    """Test size fallback logic: explicit size preserved, None falls back correctly."""
+
+    class DummyAgent:
+        def __init__(self, position):
+            self.position = position
+
+    class DummySpace:
+        pass
+
+    portrayal = AgentPortrayalStyle(size=portrayal_size)
+    space = DummySpace()
+    space.agents = [DummyAgent((0, 1)), DummyAgent((2, 3))]
+
+    backend = MatplotlibBackend(space_drawer=MagicMock())
+    data = backend.collect_agent_data(
+        space,
+        lambda agent: portrayal,
+        default_size=default_size,
+    )
+
+    assert data["s"].tolist() == [expected_size, expected_size]
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+def test_collect_agent_data_uses_space_coordinates_when_portrayal_none(backend_cls):
+    """Space coordinates should be used when portrayal x, y are None."""
 
     class DummyAgent:
         def __init__(self, position):
