@@ -89,7 +89,7 @@ class BasicMovement:
             ValueError: If there is no cell in the given direction.
         """
         cell = _require_cell(self, "move")
-        new_cell = cell.connections.get(direction)
+        new_cell = cell.directions.get(direction)
         if new_cell is not None:
             self.cell = new_cell
         else:

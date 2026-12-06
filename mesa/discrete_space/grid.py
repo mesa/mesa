@@ -121,18 +121,7 @@ class Grid(DiscreteSpace[T]):
         self._ndims = len(dimensions)
         self._validate_parameters()
         self._set_mapping(cell_size, origin)
-        # A class-local reducer avoids copyreg retaining the class and its layers.
-        self.cell_klass = type(
-            "GridCell",
-            (self.cell_klass,),
-            {
-                "property_layers": set(),
-                "__slots__": (),
-                "_mesa_scale": self.cell_size,
-                "_mesa_offset": self.origin,
-                "__reduce__": pickle_gridcell,
-            },
-        )
+        self.cell_klass = self._create_cell_class(self.cell_klass)
         self.property_layers: dict[str, np.ndarray] = {}
         # Track which property layers are read-only so the constraint survives
         # pickling and deepcopy (see __getstate__/__setstate__).
@@ -147,6 +136,28 @@ class Grid(DiscreteSpace[T]):
         self._celllist = list(self._cells.values())
         self._connect_cells()
         self.create_property_layer("empty", default_value=True, dtype=bool)
+
+    def _create_cell_class(self, base: type[T]) -> type[T]:
+        """Create the cell class for this grid.
+
+        The class carries what cells need to know about the grid, so cells need
+        no reference to their space. A class-local reducer avoids copyreg
+        retaining the class and its layers.
+        """
+        return type(
+            "GridCell",
+            (base,),
+            {
+                "property_layers": set(),
+                "__slots__": (),
+                "_mesa_scale": self.cell_size,
+                "_mesa_offset": self.origin,
+                "_mesa_offsets": self._get_offsets(),
+                "_mesa_dimensions": tuple(self.dimensions),
+                "_mesa_torus": self.torus,
+                "__reduce__": pickle_gridcell,
+            },
+        )
 
     def _set_mapping(
         self, cell_size: float | Sequence[float], origin: Sequence[float] | None
@@ -354,21 +365,30 @@ class Grid(DiscreteSpace[T]):
 
         return self._cells[tuple(coord)]
 
+    def _get_offsets(self) -> tuple[list[tuple[int, ...]], ...]:
+        """Return the offsets from a cell to its neighbors.
+
+        Returns a tuple with one list of offsets or, if the offsets depend on the
+        row, one list per row parity (as in a hex grid).
+        """
+        raise NotImplementedError(  # pragma: no cover
+            f"{type(self).__name__} does not implement _get_offsets()."
+        )
+
     def _connect_cells(self) -> None:
-        if self._ndims == 2:
-            self._connect_cells_2d()
-        else:
-            self._connect_cells_nd()
-
-    def _connect_cells_2d(self) -> None:
-        raise NotImplementedError(  # pragma: no cover
-            f"{type(self).__name__} does not implement _connect_cells_2d(). "
+        offsets = self.cell_klass._mesa_offsets
+        connect = (
+            self._connect_single_cell_2d
+            if self._ndims == 2
+            else self._connect_single_cell_nd
         )
-
-    def _connect_cells_nd(self) -> None:
-        raise NotImplementedError(  # pragma: no cover
-            f"{type(self).__name__} does not implement _connect_cells_nd(). "
-        )
+        for cell in self.all_cells:
+            cell_offsets = (
+                offsets[0]
+                if len(offsets) == 1
+                else offsets[cell.coordinate[1] % len(offsets)]
+            )
+            connect(cell, cell_offsets)
 
     def _validate_parameters(self):
         if not all(isinstance(dim, int) and dim > 0 for dim in self.dimensions):
@@ -513,7 +533,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 n_coord = tuple(nc % d for nc, d in zip(n_coord, self.dimensions))
             if all(0 <= nc < d for nc, d in zip(n_coord, self.dimensions)):
-                cell.connect(self._cells[n_coord], d_coord)
+                cell.connect(self._cells[n_coord])
 
     def _connect_single_cell_2d(self, cell: T, offsets: list[tuple[int, int]]) -> None:
         i, j = cell.coordinate
@@ -524,7 +544,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 ni, nj = ni % height, nj % width
             if 0 <= ni < height and 0 <= nj < width:
-                cell.connect(self._cells[ni, nj], (di, dj))
+                cell.connect(self._cells[ni, nj])
 
     def __getstate__(self) -> dict[str, Any]:
         """Custom __getstate__ for handling dynamic GridCell class and property_layer accessors."""
@@ -546,17 +566,7 @@ class Grid(DiscreteSpace[T]):
         super().__setstate__(state)
         self._freeze_mapping()  # pickling doesn't keep arrays read-only
         base_klass = self.cell_klass
-        self.cell_klass = type(
-            "GridCell",
-            (base_klass,),
-            {
-                "property_layers": set(),
-                "__slots__": (),
-                "_mesa_scale": self.cell_size,
-                "_mesa_offset": self.origin,
-                "__reduce__": pickle_gridcell,
-            },
-        )
+        self.cell_klass = self._create_cell_class(base_klass)
         for cell in self._cells.values():
             # cells of other classes added at runtime are left untouched
             if type(cell) is base_klass:
@@ -594,24 +604,19 @@ class OrthogonalMooreGrid(Grid[T]):
     ]
     """
 
-    def _connect_cells_2d(self) -> None:
-        # fmt: off
-        offsets = [
-            (-1, -1), (-1, 0), (-1, 1),
-            ( 0, -1),          ( 0, 1),
-            ( 1, -1), ( 1, 0), ( 1, 1),
-        ]
-        # fmt: on
-
-        for cell in self.all_cells:
-            self._connect_single_cell_2d(cell, offsets)
-
-    def _connect_cells_nd(self) -> None:
-        offsets = list(product([-1, 0, 1], repeat=len(self.dimensions)))
-        offsets.remove((0,) * len(self.dimensions))  # Remove the central cell
-
-        for cell in self.all_cells:
-            self._connect_single_cell_nd(cell, offsets)
+    def _get_offsets(self) -> tuple[list[tuple[int, ...]], ...]:
+        if self._ndims == 2:
+            # fmt: off
+            offsets = [
+                (-1, -1), (-1, 0), (-1, 1),
+                ( 0, -1),          ( 0, 1),
+                ( 1, -1), ( 1, 0), ( 1, 1),
+            ]
+            # fmt: on
+        else:
+            offsets = list(product([-1, 0, 1], repeat=self._ndims))
+            offsets.remove((0,) * self._ndims)  # Remove the central cell
+        return (offsets,)
 
 
 class OrthogonalVonNeumannGrid(Grid[T]):
@@ -625,32 +630,25 @@ class OrthogonalVonNeumannGrid(Grid[T]):
     ]
     """
 
-    def _connect_cells_2d(self) -> None:
-        # fmt: off
-        offsets = [
-                    (-1, 0),
-            (0, -1),         (0, 1),
-                    ( 1, 0),
-        ]
-        # fmt: on
+    def _get_offsets(self) -> tuple[list[tuple[int, ...]], ...]:
+        if self._ndims == 2:
+            # fmt: off
+            offsets = [
+                        (-1, 0),
+                (0, -1),         (0, 1),
+                        ( 1, 0),
+            ]
+            # fmt: on
+            return (offsets,)
 
-        for cell in self.all_cells:
-            self._connect_single_cell_2d(cell, offsets)
-
-    def _connect_cells_nd(self) -> None:
         offsets: list[tuple[int, ...]] = []
-        dimensions = len(self.dimensions)
-        for dim in range(dimensions):
-            for delta in [
-                -1,
-                1,
-            ]:  # Move one step in each direction for the current dimension
-                offset = [0] * dimensions
+        for dim in range(self._ndims):
+            # Move one step in each direction for the current dimension
+            for delta in [-1, 1]:
+                offset = [0] * self._ndims
                 offset[dim] = delta
                 offsets.append(tuple(offset))
-
-        for cell in self.all_cells:
-            self._connect_single_cell_nd(cell, offsets)
+        return (offsets,)
 
 
 class HexGrid(Grid[T]):
@@ -733,7 +731,7 @@ class HexGrid(Grid[T]):
         coord = self._kdtree_coords[index]
         return self._cells[coord]
 
-    def _connect_cells_2d(self) -> None:
+    def _get_offsets(self) -> tuple[list[tuple[int, ...]], ...]:
         # fmt: off
         odd_offsets = [
                         (-1, -1), (0, -1),
@@ -746,14 +744,8 @@ class HexGrid(Grid[T]):
                         ( 0, 1), ( 1, 1),
                 ]
         # fmt: on
-
-        for cell in self.all_cells:
-            i = cell.coordinate[1]
-            offsets = even_offsets if i % 2 == 0 else odd_offsets
-            self._connect_single_cell_2d(cell, offsets=offsets)
-
-    def _connect_cells_nd(self) -> None:
-        raise NotImplementedError("HexGrids are only defined for 2 dimensions")
+        # indexed by the parity of the row, coordinate[1]
+        return (even_offsets, odd_offsets)
 
     def _validate_parameters(self):
         super()._validate_parameters()
