@@ -157,6 +157,8 @@ class FixedAgent(Agent, FixedCell):
                 treated as an error. The check runs before anything is removed, so
                 the agent is left untouched.
         """
+        if self._removed:
+            return
         cell = _require_cell(self, "remove")
         super().remove()
 
@@ -265,6 +267,8 @@ class HexGridMovingAgent(CellAgent):
         """
         _require_cell(self, "move")
         direction = direction.lower()
+        if direction not in self.DIRECTION_MAP_EVEN:
+            raise ValueError(f"Invalid hex direction: {direction}")
 
         for _ in range(distance):
             row_index = self.cell.coordinate[1]
@@ -273,9 +277,4 @@ class HexGridMovingAgent(CellAgent):
                 if row_index % 2 == 0
                 else self.DIRECTION_MAP_ODD
             )
-
-            if direction not in offset_map:
-                raise ValueError(f"Invalid hex direction: {direction}")
-
-            move_vector = offset_map[direction]
-            self.move_relative(move_vector)
+            self.move_relative(offset_map[direction])

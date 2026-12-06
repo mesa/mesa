@@ -213,7 +213,9 @@ class MatplotlibBackend(AbstractRenderer):
             arguments["loc"].append((agent_x, agent_y))
 
             # Determine final size
-            size_to_collect = aps.size or default_size or class_default_size
+            size_to_collect = aps.size if aps.size is not None else default_size
+            if size_to_collect is None:
+                size_to_collect = class_default_size
 
             arguments["s"].append(size_to_collect)
             arguments["c"].append(aps.color)
@@ -314,16 +316,6 @@ class MatplotlibBackend(AbstractRenderer):
             unique_sizes = np.unique(msize[mask_marker])
 
             for m_size in unique_sizes:
-                if m_size not in cache_entry["offset_images"]:
-                    im = OffsetImage(
-                        cache_entry["image"],
-                        zoom=cache_entry["base_zoom"] * m_size,
-                    )
-                    im.image.axes = self.ax
-                    cache_entry["offset_images"][m_size] = im
-
-                im = cache_entry["offset_images"][m_size]
-
                 size_marker_mask = mask_marker & (msize == m_size)
 
                 unique_zorders = np.unique(zorder[size_marker_mask])
@@ -331,6 +323,19 @@ class MatplotlibBackend(AbstractRenderer):
 
                 for z_order in unique_zorders:
                     for m_alpha in unique_alphas:
+                        cache_key = (m_size, m_alpha)
+
+                        if cache_key not in cache_entry["offset_images"]:
+                            im = OffsetImage(
+                                cache_entry["image"],
+                                zoom=cache_entry["base_zoom"] * m_size,
+                                alpha=m_alpha,
+                            )
+                            im.image.axes = self.ax
+                            cache_entry["offset_images"][cache_key] = im
+
+                        im = cache_entry["offset_images"][cache_key]
+
                         final_mask = (
                             (zorder == z_order) & (malpha == m_alpha) & size_marker_mask
                         )
@@ -407,8 +412,17 @@ class MatplotlibBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            vmin = portrayal.vmin if portrayal.vmin is not None else np.min(data)
-            vmax = portrayal.vmax if portrayal.vmax is not None else np.max(data)
+            has_valid_data = bool(np.isfinite(data).any())
+            vmin = (
+                portrayal.vmin
+                if portrayal.vmin is not None
+                else (np.nanmin(data) if has_valid_data else 0.0)
+            )
+            vmax = (
+                portrayal.vmax
+                if portrayal.vmax is not None
+                else (np.nanmax(data) if has_valid_data else 1.0)
+            )
 
             # Set up colormap
             if color:
@@ -431,7 +445,8 @@ class MatplotlibBackend(AbstractRenderer):
             if isinstance(space, OrthogonalGrid):
                 if color:
                     data = data.T
-                    normalized_data = (data - vmin) / (vmax - vmin)
+                    norm = Normalize(vmin=vmin, vmax=vmax)
+                    normalized_data = norm(data)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)
@@ -456,7 +471,7 @@ class MatplotlibBackend(AbstractRenderer):
                     rgba_colors = np.full((len(colors), 4), rgba_color)
                     rgba_colors[:, 3] = normalized_colors * alpha
                 else:
-                    rgba_colors = cmap(norm(colors))
+                    rgba_colors = cmap(norm(np.ma.masked_invalid(colors)))
                     rgba_colors[..., 3] *= alpha
 
                 collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)

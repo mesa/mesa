@@ -2,6 +2,7 @@
 
 import random
 import types
+import warnings
 from typing import ClassVar
 from unittest.mock import MagicMock
 
@@ -9,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
+from PIL import Image
 
 from mesa import Model
 from mesa.discrete_space import HexGrid
@@ -154,6 +156,47 @@ def test_matplotlib_backend_collects_tuple_markers_without_flattening():
     assert list(data["marker"]) == [(3, 0, 0), (3, 0, 0)]
 
 
+def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
+    """Image markers should respect portrayal alpha independently."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    sizes = np.array([20, 20, 40, 40])
+    alphas = np.array([0.0, 0.5, 1.0, 0.25])
+
+    locations = np.array([[0, 0], [1, 1], [2, 2], [3, 3]])
+
+    arguments = {
+        "loc": locations,
+        "marker": np.array([str(image_path)] * 4, dtype=object),
+        "zorder": np.array([1, 1, 1, 1]),
+        "s": sizes,
+        "c": np.array(["red"] * 4),
+        "alpha": alphas,
+        "edgecolors": np.array(["black"] * 4),
+        "linewidths": np.array([1] * 4),
+    }
+
+    mb.draw_agents(arguments)
+
+    image_artists = mb.ax.artists
+
+    assert len(image_artists) == 4
+
+    expected_alphas = {
+        tuple(position): alpha for position, alpha in zip(locations, alphas)
+    }
+
+    actual_alphas_by_position = {
+        tuple(artist.xy): artist.offsetbox.image.get_alpha() for artist in image_artists
+    }
+
+    assert actual_alphas_by_position == pytest.approx(expected_alphas)
+
+
 def test_matplotlib_backend_draw_agents():
     """Test drawing agents."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
@@ -236,6 +279,121 @@ def test_matplotlib_backend_draw_property():
                 color=None, colormap=None, alpha=1.0, vmin=0, vmax=1, colorbar=False
             ),
         )
+
+
+def test_matplotlib_backend_draw_property_layer_with_nan():
+    """A single NaN cell stays transparent without hiding the rest of the layer."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.arange(36, dtype=float).reshape(6, 6)
+    layer[2, 2] = np.nan
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=False),  # noqa: E741
+    )
+    alpha = np.asarray(mb.ax.get_images()[-1].get_array()[..., 3], dtype=float)
+    assert np.nanmean(alpha > 0.01) > 0.9
+    assert alpha[2, 2] == 0 or np.isnan(alpha[2, 2])
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=False),  # noqa: E741
+    )
+    image = mb.ax.get_images()[-1].get_array()
+    assert np.ma.count_masked(image) == 1
+
+
+def test_altair_backend_draw_property_layer_with_nan():
+    """The color scale domain stays finite when the layer contains a NaN."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.arange(36, dtype=float).reshape(6, 6)
+    layer[2, 2] = np.nan
+
+    chart = ab.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=True),  # noqa: E741
+    )
+    domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
+    assert domain == [0.0, 35.0]
+
+
+def test_matplotlib_backend_draw_property_layer_all_nan():
+    """An all-NaN layer renders fully transparent instead of crashing."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.nan
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=False),  # noqa: E741
+    )
+    alpha = np.asarray(mb.ax.get_images()[-1].get_array()[..., 3], dtype=float)
+    assert np.nanmean(alpha > 0.01) == 0
+
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=False),  # noqa: E741
+    )
+    image = mb.ax.get_images()[-1].get_array()
+    assert np.ma.count_masked(image) == layer.size
+
+
+def test_matplotlib_backend_hex_property_layer_single_finite_with_nan():
+    """HexGrid colormap keeps NaN cells transparent next to one finite cell."""
+    space = HexGrid([2, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    data = np.full((2, 3), np.nan)
+    data[0, 0] = 5.0
+    layer[:] = data
+
+    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
+    mb.initialize_canvas()
+    mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=False),  # noqa: E741
+    )
+    facecolors = np.asarray(mb.ax.collections[-1].get_facecolors())
+    assert facecolors.shape == (6, 4)
+    assert facecolors[0, 3] > 0.5
+    assert np.all(facecolors[1:, 3] == 0)
+
+
+def test_altair_backend_draw_property_layer_all_nan():
+    """An all-NaN layer does not crash the color scale."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    layer = space.property_layers["test"]
+    layer[:] = np.nan
+
+    chart = ab.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(color="red", colorbar=True),  # noqa: E741
+    )
+    domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
+    assert domain == [0.0, 1.0]
 
 
 def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
@@ -561,6 +719,50 @@ def test_backends_handle_errors():
 def test_collect_agent_data_does_not_mutate_shared_portrayal(backend_cls):
     """Shared AgentPortrayalStyle instances should not be mutated during data collection."""
 
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend])
+def test_collect_agent_data_preserves_explicit_zero_size(backend_cls):
+    """Explicit size=0 should be preserved and not replaced by default_size."""
+
+
+@pytest.mark.parametrize(
+    ("portrayal_size", "default_size", "expected_size"),
+    [
+        (0, 100, 0),  # Explicit zero preserved (the bug)
+        (5, 100, 5),  # Explicit positive preserved
+        (None, 100, 100),  # size=None -> default_size
+        (None, 0, 0),  # size=None -> default_size=0
+        (None, None, 50),  # Both None -> class default
+    ],
+)
+def test_collect_agent_data_size_fallback(portrayal_size, default_size, expected_size):
+    """Test size fallback logic: explicit size preserved, None falls back correctly."""
+
+    class DummyAgent:
+        def __init__(self, position):
+            self.position = position
+
+    class DummySpace:
+        pass
+
+    portrayal = AgentPortrayalStyle(size=portrayal_size)
+    space = DummySpace()
+    space.agents = [DummyAgent((0, 1)), DummyAgent((2, 3))]
+
+    backend = MatplotlibBackend(space_drawer=MagicMock())
+    data = backend.collect_agent_data(
+        space,
+        lambda agent: portrayal,
+        default_size=default_size,
+    )
+
+    assert data["s"].tolist() == [expected_size, expected_size]
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+def test_collect_agent_data_uses_space_coordinates_when_portrayal_none(backend_cls):
+    """Space coordinates should be used when portrayal x, y are None."""
+
     class DummyAgent:
         def __init__(self, position):
             self.position = position
@@ -805,3 +1007,84 @@ def test_altair_tooltip_preserves_chart_title(title):
     """Tooltip labels must not replace the chart title."""
     chart = _tooltip_chart([{"wealth": 3}], title=title)
     assert chart.to_dict()["title"] == title
+
+
+def _uniform_alpha(space, mb, **style):
+    with warnings.catch_warnings():
+        # vmax == vmin: any warning (e.g. "invalid value encountered in
+        # divide") is a failure
+        warnings.simplefilter("error")
+        mb.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda layer: PropertyLayerStyle(
+                color="red", alpha=0.5, colorbar=False, **style
+            ),
+        )
+
+
+def test_matplotlib_backend_uniform_color_layer_orthogonal():
+    """A uniform layer with a single color maps to 0, like matplotlib's Normalize."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    space = OrthogonalMooreGrid([3, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=5.0)
+    layer = space.property_layers["test"]
+    layer[1, 1] = np.nan
+
+    _uniform_alpha(space, mb, vmin=5.0, vmax=5.0)
+
+    alpha_channel = np.asarray(mb.ax.images[-1].get_array()[..., 3], dtype=float)
+    assert np.all(alpha_channel == 0)
+
+
+def test_matplotlib_backend_uniform_color_layer_hexgrid():
+    """Same result on a HexGrid: no warning, every cell maps to 0."""
+    space = HexGrid([3, 3], random=random.Random(42))
+    space.create_property_layer("test", default_value=5.0)
+    mb = MatplotlibBackend(space_drawer=HexSpaceDrawer(space))
+    mb.initialize_canvas()
+
+    _uniform_alpha(space, mb)
+
+    assert np.all(mb.ax.collections[-1].get_facecolors()[:, 3] == 0)
+
+
+def test_matplotlib_backend_uniform_color_layer_matches_across_grids():
+    """Default bounds on a uniform layer give the same alpha on both grids."""
+    ortho = OrthogonalMooreGrid([3, 3], random=random.Random(42))
+    ortho.create_property_layer("test", default_value=5.0)
+    mb_o = MatplotlibBackend(space_drawer=MagicMock())
+    mb_o.initialize_canvas()
+    _uniform_alpha(ortho, mb_o)
+
+    hexg = HexGrid([3, 3], random=random.Random(42))
+    hexg.create_property_layer("test", default_value=5.0)
+    mb_h = MatplotlibBackend(space_drawer=HexSpaceDrawer(hexg))
+    mb_h.initialize_canvas()
+    _uniform_alpha(hexg, mb_h)
+
+    ortho_alpha = np.asarray(mb_o.ax.images[-1].get_array()[..., 3], dtype=float)
+    hex_alpha = mb_h.ax.collections[-1].get_facecolors()[:, 3]
+    assert np.all(ortho_alpha == 0)
+    assert np.all(hex_alpha == 0)
+
+
+def test_matplotlib_backend_uniform_color_layer_visible_with_range():
+    """A uniform layer is drawn when vmin and vmax span a range, on both grids."""
+    ortho = OrthogonalMooreGrid([3, 3], random=random.Random(42))
+    ortho.create_property_layer("test", default_value=5.0)
+    mb_o = MatplotlibBackend(space_drawer=MagicMock())
+    mb_o.initialize_canvas()
+    _uniform_alpha(ortho, mb_o, vmin=0.0, vmax=10.0)
+
+    hexg = HexGrid([3, 3], random=random.Random(42))
+    hexg.create_property_layer("test", default_value=5.0)
+    mb_h = MatplotlibBackend(space_drawer=HexSpaceDrawer(hexg))
+    mb_h.initialize_canvas()
+    _uniform_alpha(hexg, mb_h, vmin=0.0, vmax=10.0)
+
+    ortho_alpha = np.asarray(mb_o.ax.images[-1].get_array()[..., 3], dtype=float)
+    hex_alpha = mb_h.ax.collections[-1].get_facecolors()[:, 3]
+    assert np.allclose(ortho_alpha, 0.25)
+    assert np.allclose(hex_alpha, 0.25)

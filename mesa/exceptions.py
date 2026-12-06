@@ -22,6 +22,25 @@ class CellFullException(SpaceException):
         super().__init__(f"Cell at coordinate {coordinate} is full.")
 
 
+class CellNotEmptyException(SpaceException):
+    """Raised when attempting to remove a cell that contains agents."""
+
+    def __init__(self, coordinate, agent_count):
+        """Initialize the exception.
+
+        Args:
+            coordinate: The coordinate tuple of the occupied cell.
+            agent_count: The number of agents occupying the cell.
+        """
+        self.coordinate = coordinate
+        self.agent_count = agent_count
+        agent_label = "agent" if agent_count == 1 else "agents"
+        super().__init__(
+            f"Cell at coordinate {coordinate} is not empty; it contains "
+            f"{agent_count} {agent_label}."
+        )
+
+
 class AgentMissingException(MesaException):
     """Raised when attempting to remove an agent that is not in the cell."""
 

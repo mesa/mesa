@@ -884,6 +884,56 @@ def test_ObservableList_slice_setitem():
     )
 
 
+def test_overridden_observable_is_not_registered():
+    """Test that a property overriding an inherited Observable is not registered."""
+
+    class Parent(HasEmitters):
+        value = Observable()
+
+    class Child(Parent):
+        @property
+        def value(self):
+            return 100
+
+    assert "value" not in Child.observables
+
+
+def test_inherited_observable_remains_registered():
+    """Test that an inherited Observable remains registered when not overridden."""
+
+    class Parent(HasEmitters):
+        value = Observable()
+
+    class Child(Parent):
+        pass
+
+    assert "value" in Child.observables
+
+
+def test_overridden_observable_remains_registered():
+    """Test that an Observable overriding an inherited Observable is registered."""
+
+    class Parent(HasEmitters):
+        value = Observable()
+
+    class Child(Parent):
+        value = Observable()
+
+    assert "value" in Child.observables
+
+
+def test_non_observable_attribute_overrides_inherited_observable():
+    """Test that a regular class attribute overriding an inherited Observable is not registered."""
+
+    class Parent(HasEmitters):
+        value = Observable()
+
+    class Child(Parent):
+        value = 42
+
+    assert "value" not in Child.observables
+
+
 def test_ObservableList_slice_delitem():
     """Test that __delitem__ with a slice emits a REMOVED signal with normalized index."""
 
@@ -1669,3 +1719,23 @@ def test_base_observable_set_raises():
 
     with pytest.raises(NotImplementedError, match="Incomplete"):
         Holder().value = 1
+
+
+def test_generator_signal_types_register_observer():
+    """Verify that generator-based signal types register observers properly."""
+
+    class Model(HasEmitters):
+        value = Observable()
+
+    model = Model()
+    calls = []
+
+    def handler(signal):
+        calls.append(signal)
+
+    signal_types = (signal for signal in [ObservableSignals.CHANGED])
+
+    model.observe("value", signal_types, handler)
+    model.value = 10
+
+    assert len(calls) == 1
