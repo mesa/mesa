@@ -211,6 +211,8 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
         assert sorted(actual, key=repr) == sorted(expected, key=repr)
     finally:
         plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
     """Image markers should respect portrayal alpha independently."""
     image_path = tmp_path / "marker.png"
