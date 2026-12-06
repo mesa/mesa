@@ -59,13 +59,19 @@ def _create_callable_reference(
     return function_ref
 
 
+_agent_class: type | None = None
+
+
 def _is_agent_owned(function: Callable[..., None]) -> bool:
     """Return whether the callable is a method of an Agent, or a partial of one."""
-    from mesa.agent import Agent  # noqa: PLC0415
+    global _agent_class  # noqa: PLW0603
+    if _agent_class is None:
+        from mesa.agent import Agent  # noqa: PLC0415
 
-    while isinstance(function, partial):
+        _agent_class = Agent
+    while type(function) is partial:
         function = function.func
-    return isinstance(getattr(function, "__self__", None), Agent)
+    return isinstance(getattr(function, "__self__", None), _agent_class)
 
 
 def _warn_callable_collected(name: str, what: str) -> None:
@@ -142,7 +148,12 @@ class Event:
 
         self.fn = weak_ref_fn
         self._agent_owned = _is_agent_owned(function)
-        self._fn_name = getattr(function, "__qualname__", repr(function))
+        # Only needed for the warning, which an agent's callable never triggers.
+        self._fn_name = (
+            None
+            if self._agent_owned
+            else getattr(function, "__qualname__", repr(function))
+        )
 
         self.unique_id = next(self._ids)
         self.function_args = function_args if function_args else []
@@ -309,7 +320,12 @@ class EventGenerator:
         self.model = model
         self.function = _create_callable_reference(function)
         self._agent_owned = _is_agent_owned(function)
-        self._fn_name = getattr(function, "__qualname__", repr(function))
+        # Only needed for the warning, which an agent's callable never triggers.
+        self._fn_name = (
+            None
+            if self._agent_owned
+            else getattr(function, "__qualname__", repr(function))
+        )
         self.schedule = schedule
         self.priority = priority
 
