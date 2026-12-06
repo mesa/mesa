@@ -145,6 +145,8 @@ class FixedAgent(Agent, FixedCell):
                 treated as an error. The check runs before anything is removed, so
                 the agent is left untouched.
         """
+        if self._removed:
+            return
         cell = _require_cell(self, "remove")
         super().remove()
 
