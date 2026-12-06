@@ -214,6 +214,54 @@ def test_to_reference_is_atomic_across_outputs_on_validation_failure(tmp_path):
 
 
 # ============================================================
+# The frame's index and its own identity columns
+# ============================================================
+
+
+def test_unnamed_integer_index_is_not_written(tmp_path):
+    """An unnamed integer index is dropped whatever its values.
+
+    So a filtered frame has the same columns in every run, whether or not
+    the filter removed a row.
+    """
+    writer = DiskStreamWriter(tmp_path, session="s1")
+    frame = pd.DataFrame({"value": [1, 0, 3]})
+
+    writer.to_reference(RunId(0, -1), {"results": frame[frame.value >= 0]})
+    writer.to_reference(RunId(1, -1), {"results": frame[frame.value > 0]})
+
+    with pa.OSFile(str(writer._file_for("results")), "rb") as source:
+        table = pa.ipc.open_stream(source).read_all()
+    assert table.column_names == ["value", "scenario_id", "replication_id"]
+
+
+def test_index_written_as_columns_is_checked_against_declared_schema(tmp_path):
+    """Index levels written as columns are declared like any other column."""
+    schema = {
+        "results": pa.schema(
+            [pa.field("step", pa.int64()), pa.field("value", pa.float64())]
+        )
+    }
+    writer = DiskStreamWriter(tmp_path, session="s1", schemas=schema)
+    frame = pd.DataFrame({"step": [0, 1], "value": [1.0, 2.0]}).set_index("step")
+
+    writer.to_reference(RunId(0, -1), {"results": frame})  # does not raise
+
+
+@pytest.mark.parametrize("in_index", [False, True], ids=["column", "index"])
+@pytest.mark.parametrize("column", ["scenario_id", "replication_id"])
+def test_frame_with_identity_column_raises(tmp_path, column, in_index):
+    """A frame's own scenario_id or replication_id is rejected, not overwritten."""
+    writer = DiskStreamWriter(tmp_path, session="s1")
+    frame = pd.DataFrame({column: [99], "value": [1]})
+    if in_index:
+        frame = frame.set_index(column)
+
+    with pytest.raises(ValueError, match=column):
+        writer.to_reference(RunId(7, 2), {"results": frame})
+
+
+# ============================================================
 # Session rotation
 # ============================================================
 

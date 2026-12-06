@@ -308,6 +308,22 @@ def test_retrieve_output_filters_to_the_requested_run(populated_disk_store):
     assert list(store.retrieve_output(run_id_1)["results"]["value"]) == [2.0]
 
 
+def test_retrieve_output_returns_the_index_as_columns(populated_disk_store):
+    """An output's index, like the (Step, AgentID) one of agent data, comes back."""
+    store, scenarios = populated_disk_store
+    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
+    frame = pd.DataFrame(
+        {"Step": [0, 0, 1], "AgentID": [1, 2, 1], "Wealth": [1, 1, 2]}
+    ).set_index(["Step", "AgentID"])
+
+    store.mark_succeeded(store.writer().to_reference(run_id, {"agents": frame}))
+
+    output = store.retrieve_output(run_id)["agents"]
+    pd.testing.assert_frame_equal(
+        output.drop(columns=["scenario_id", "replication_id"]), frame.reset_index()
+    )
+
+
 def test_retrieve_output_zero_row_output_reads_back_empty(populated_disk_store):
     """A run that wrote a valid zero-row batch reads back as an empty (not missing) frame."""
     store, scenarios = populated_disk_store
