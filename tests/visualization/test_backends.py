@@ -9,11 +9,13 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
+from matplotlib.colors import to_rgba
 
 from mesa import Model
-from mesa.discrete_space import HexGrid
+from mesa.discrete_space import CellAgent, HexGrid
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import AltairBackend, MatplotlibBackend
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
@@ -152,6 +154,61 @@ def test_matplotlib_backend_collects_tuple_markers_without_flattening():
 
     assert data["marker"].shape == (2,)
     assert list(data["marker"]) == [(3, 0, 0), (3, 0, 0)]
+
+
+@pytest.mark.parametrize(
+    ("markers", "zorders"),
+    [pytest.param([(5, 0, 0)] * n, [1] * n, id=f"tuple-{n}") for n in (1, 2, 3, 4)]
+    + [
+        pytest.param(["o", (3, 0, 0), "s", (3, 0, 0)], [1, 1, 2, 2], id="mixed"),
+        pytest.param(
+            [(3, 0, 0), (4, 0, 45), (5, 1, 0), (3, 0, 0)],
+            [1, 2, 1, 2],
+            id="distinct-tuples",
+        ),
+        pytest.param(["o", "s", "o", "s"], [1, 1, 2, 2], id="strings"),
+    ],
+)
+def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
+    """Render each marker group exactly once at its position and requested z-order."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 3), random=model.random)
+    marker_colors = dict(
+        zip(dict.fromkeys(markers), ["red", "green", "blue", "orange"])
+    )
+    expected = []
+    for i, (marker, zorder) in enumerate(zip(markers, zorders)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, i % 2]
+        agent.marker = marker
+        agent.zorder = zorder
+        expected.append((marker, zorder, i, i % 2))
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            marker=agent.marker,
+            color=marker_colors[agent.marker],
+            zorder=agent.zorder,
+        )
+    )
+    try:
+        renderer.render()
+
+        actual = []
+        for collection in renderer.canvas.collections:
+            collection_marker = next(
+                marker
+                for marker, color in marker_colors.items()
+                if np.allclose(collection.get_facecolors()[0], to_rgba(color))
+            )
+            actual.extend(
+                (collection_marker, collection.get_zorder(), x, y)
+                for x, y in collection.get_offsets()
+            )
+
+        assert sorted(actual, key=repr) == sorted(expected, key=repr)
+    finally:
+        plt.close(renderer.canvas.figure)
 
 
 def test_matplotlib_backend_draw_agents():

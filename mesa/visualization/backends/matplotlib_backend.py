@@ -348,7 +348,10 @@ class MatplotlibBackend(AbstractRenderer):
                             self.ax.add_artist(ab)
 
         for mark in regular_markers:
-            mask_marker = marker == mark
+            if isinstance(mark, tuple):
+                mask_marker = np.array([item == mark for item in marker], dtype=bool)
+            else:
+                mask_marker = marker == mark
 
             unique_zorders = np.unique(zorder[mask_marker])
 
