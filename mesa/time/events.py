@@ -59,19 +59,21 @@ def _create_callable_reference(
     return function_ref
 
 
-_agent_class: type | None = None
+def _get_owner(function: Callable[..., Any]) -> tuple[Callable[..., Any], Any]:
+    """Unwrap partials and return the underlying callable and its ``__self__``.
 
-
-def _is_agent_owned(function: Callable[..., None]) -> bool:
-    """Return whether the callable is a method of an Agent, or a partial of one."""
-    global _agent_class  # noqa: PLW0603
-    if _agent_class is None:
-        from mesa.agent import Agent  # noqa: PLC0415
-
-        _agent_class = Agent
+    A callable counts as owned by an agent when that ``__self__`` has ``_removed``,
+    so a method of the agent itself or a partial of one. A method of an object the
+    agent holds (e.g. ``self.brain.decide``) is owned by that object, not the agent.
+    """
     while type(function) is partial:
         function = function.func
-    return isinstance(getattr(function, "__self__", None), _agent_class)
+    return function, getattr(function, "__self__", None)
+
+
+def _name_of(function: Callable[..., Any]) -> str:
+    """Return the name used when warning about a collected callable."""
+    return getattr(function, "__qualname__", type(function).__qualname__)
 
 
 def _warn_callable_collected(name: str, what: str) -> None:
@@ -112,6 +114,13 @@ class Event:
         Simulation events use a weak reference to the callable.
         If the callback no longer exists at execution time (e.g., because an agent
         has been removed), execution will fail silently.
+        If a callable that no agent owns is garbage-collected before it runs, a
+        RuntimeWarning is emitted instead. A callable is owned by an agent when it
+        is a method of the agent itself, or a functools.partial of one. A method of
+        an object the agent holds (e.g. ``self.brain.decide``) is not: that object
+        is collected with the agent, so the warning appears when the agent is
+        removed. Scheduling a method of the agent that calls the component avoids
+        this.
         Lambda callbacks are rejected at Event creation.
 
     """
@@ -147,13 +156,10 @@ class Event:
         weak_ref_fn = _create_callable_reference(function)
 
         self.fn = weak_ref_fn
-        self._agent_owned = _is_agent_owned(function)
+        unwrapped, owner = _get_owner(function)
+        self._agent_owned = hasattr(owner, "_removed")
         # Only needed for the warning, which an agent's callable never triggers.
-        self._fn_name = (
-            None
-            if self._agent_owned
-            else getattr(function, "__qualname__", repr(function))
-        )
+        self._fn_name = None if self._agent_owned else _name_of(unwrapped)
 
         self.unique_id = next(self._ids)
         self.function_args = function_args if function_args else []
@@ -171,7 +177,7 @@ class Event:
                 # reference to its method is expected and stays silent.
                 if not self._agent_owned:
                     _warn_callable_collected(self._fn_name, "event")
-            elif not getattr(getattr(fn, "__self__", None), "_removed", False):
+            elif not getattr(_get_owner(fn)[1], "_removed", False):
                 fn(*self.function_args, **self.function_kwargs)
 
     def cancel(self) -> None:
@@ -292,6 +298,10 @@ class EventGenerator:
         A simulation event where the callable no longer exists (e.g., because the agent has been removed from the model)
         cancels the generator silently. If you want to use functools.partial, please assign the partial function to a variable
         prior to creating the generator.
+        If a callable that no agent owns is garbage-collected, the generator is canceled with a RuntimeWarning instead.
+        A callable is owned by an agent when it is a method of the agent itself, or a functools.partial of one. A method
+        of an object the agent holds (e.g. ``self.brain.decide``) is not: that object is collected with the agent, so the
+        warning appears when the agent is removed. Scheduling a method of the agent that calls the component avoids this.
 
         An exception from the callback or from a callable interval propagates
         to the caller. After a callback raises, the generator continues as
@@ -319,13 +329,10 @@ class EventGenerator:
         """
         self.model = model
         self.function = _create_callable_reference(function)
-        self._agent_owned = _is_agent_owned(function)
+        unwrapped, owner = _get_owner(function)
+        self._agent_owned = hasattr(owner, "_removed")
         # Only needed for the warning, which an agent's callable never triggers.
-        self._fn_name = (
-            None
-            if self._agent_owned
-            else getattr(function, "__qualname__", repr(function))
-        )
+        self._fn_name = None if self._agent_owned else _name_of(unwrapped)
         self.schedule = schedule
         self.priority = priority
 
@@ -394,7 +401,7 @@ class EventGenerator:
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
         fn = self.function() if self.function is not None else None
-        if fn is None or getattr(getattr(fn, "__self__", None), "_removed", False):
+        if fn is None or getattr(_get_owner(fn)[1], "_removed", False):
             # Cancel the generator if weakref is dead or its agent was removed.
             # Only a dead callable that no agent owned is worth a warning: a
             # removed agent is collected right away, so it also shows up as dead.
