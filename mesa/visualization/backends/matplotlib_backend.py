@@ -440,7 +440,8 @@ class MatplotlibBackend(AbstractRenderer):
             if isinstance(space, OrthogonalGrid):
                 if color:
                     data = data.T
-                    normalized_data = (data - vmin) / (vmax - vmin)
+                    norm = Normalize(vmin=vmin, vmax=vmax)
+                    normalized_data = norm(data)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)

@@ -97,7 +97,8 @@ class PropertyLayerStyle:
 
     Note: vmin and vmax are the lower and upper bounds for the colorbar and the data is
     normalized between these values for color/colormap rendering. If they are not
-    declared the values are automatically determined from the data range.
+    declared the values are automatically determined from the data range. A uniform
+    layer drawn with a single color is transparent unless vmin and vmax span a range.
 
     Note: You can specify either a 'colormap' (for varying data) or a single
     'color' (for a uniform layer appearance), but not both simultaneously.
