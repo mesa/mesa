@@ -116,9 +116,11 @@ class Grid(DiscreteSpace[T]):
         """
         super().__init__(capacity=capacity, random=random, cell_klass=cell_klass)
         self.torus = torus
-        self.dimensions = dimensions
+        # Keep the grid shape independent from the mutable sequence supplied by
+        # the caller.  Cells and property layers are built from this shape.
+        self.dimensions = tuple(dimensions)
         self._try_random = True
-        self._ndims = len(dimensions)
+        self._ndims = len(self.dimensions)
         self._validate_parameters()
         self._set_mapping(cell_size, origin)
         # A class-local reducer avoids copyreg retaining the class and its layers.

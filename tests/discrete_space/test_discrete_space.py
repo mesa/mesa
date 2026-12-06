@@ -39,6 +39,18 @@ from mesa.exceptions import (
 )
 
 
+def test_grid_dimensions_are_not_affected_by_input_mutation():
+    """Changing the constructor input must not change an existing grid."""
+    dimensions = [2, 2]
+    grid = OrthogonalMooreGrid(dimensions, random=random.Random(42))
+
+    dimensions[0] = 3
+
+    assert grid.dimensions == (2, 2)
+    assert grid.property_layers["empty"].shape == (2, 2)
+    assert len(grid.all_cells) == 4
+
+
 def test_orthogonal_grid_neumann():
     """Test orthogonal grid with von Neumann neighborhood."""
     width = 10
