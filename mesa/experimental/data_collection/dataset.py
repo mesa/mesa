@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import abc
 import operator
+from collections import Counter
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -268,10 +269,32 @@ class TableDataSet:
 
     @property
     def data(self) -> list[dict[str, Any]]:
-        """Return the data of the dataset."""
+        """Return the data of the dataset.
+
+        This is the live list of rows, not a copy. Rows are shared with any
+        data recorder, so modifying a returned row also modifies recorded data.
+        """
         if self.rows is None:
             raise RuntimeError(f"DataSet '{self.name}' has been closed")
         return self.rows
+
+    def get_rows_since(self, index: int) -> list[dict[str, Any]]:
+        """Return the rows added since the given row index.
+
+        Rows are only ever appended, so a row index identifies a position in
+        the table that stays valid. The returned list is new, but the row dicts
+        are shared with the dataset.
+
+        Args:
+            index: the number of rows already seen
+
+        Raises:
+            RuntimeError: if the dataset has been closed
+
+        """
+        if self.rows is None:
+            raise RuntimeError(f"DataSet '{self.name}' has been closed")
+        return self.rows[index:]
 
     def close(self):
         """Close the data set."""
@@ -298,6 +321,11 @@ class NumpyAgentDataSet[A: Agent]:
 
     _GROWTH_FACTOR = 2.0
     _MIN_GROWTH = 100
+
+    # (agent class, attribute) -> number of open datasets relying on the accessor
+    # installed on that class, so closing one model's dataset does not strip the
+    # accessor from agents of other models that are still running.
+    _accessor_users: ClassVar[Counter] = Counter()
 
     def __init__(
         self,
@@ -330,6 +358,10 @@ class NumpyAgentDataSet[A: Agent]:
         self._closed = False
         self.dtype = dtype
         self._index_in_table = f"_index_datatable_{name}"
+        # Each agent stores a reference to the dataset that owns its row. The
+        # accessors installed on the (shared) agent class resolve storage through
+        # it, so several models (or a deepcopy) never read each other's arrays.
+        self._dataset_in_table = f"_datatable_{name}"
 
         # Core data storage - always contiguous from 0 to _n_active-1
         self._agent_data: np.ndarray = np.empty((n, len(self._attributes)), dtype=dtype)
@@ -355,13 +387,15 @@ class NumpyAgentDataSet[A: Agent]:
         """Generate getter and setter for the specified attribute."""
         j = self._attribute_to_index[attribute_name]
         index_attr = self._index_in_table
-        data = self._agent_data
+        dataset_attr = self._dataset_in_table
 
         def getter(agent: A):
-            return data[agent.__dict__[index_attr], j]
+            state = agent.__dict__
+            return state[dataset_attr]._agent_data[state[index_attr], j]
 
         def setter(agent: A, value):
-            data[agent.__dict__[index_attr], j] = value
+            state = agent.__dict__
+            state[dataset_attr]._agent_data[state[index_attr], j] = value
 
         return getter, setter
 
@@ -369,6 +403,7 @@ class NumpyAgentDataSet[A: Agent]:
         """Install properties on the agent class for all attributes."""
         for attr in self._attributes:
             setattr(self.agent_type, attr, property(*self._make_getter_setter(attr)))
+            NumpyAgentDataSet._accessor_users[(self.agent_type, attr)] += 1
 
     def _expand_storage(self) -> None:
         """Expand the internal array when out of space."""
@@ -383,9 +418,6 @@ class NumpyAgentDataSet[A: Agent]:
         new_ids = np.zeros(new_size, dtype=int)
         new_ids[:current_size] = self._agent_ids
         self._agent_ids = new_ids
-
-        # Reinstall properties to capture new array reference
-        self._install_properties()
 
     def _check_closed(self) -> None:
         """Raise if dataset has been closed."""
@@ -412,8 +444,9 @@ class NumpyAgentDataSet[A: Agent]:
         if index >= self._agent_data.shape[0]:
             self._expand_storage()
 
-        # Store index on agent
+        # Store index and owning dataset on agent
         agent.__dict__[self._index_in_table] = index
+        agent.__dict__[self._dataset_in_table] = self
 
         # Update mappings
 
@@ -457,6 +490,7 @@ class NumpyAgentDataSet[A: Agent]:
         del self._agent_to_index[agent]
         del self._index_to_agent[last_index]
         agent.__dict__.pop(self._index_in_table, None)
+        agent.__dict__.pop(self._dataset_in_table, None)
         self._n_active -= 1
 
     @property
@@ -511,11 +545,29 @@ class NumpyAgentDataSet[A: Agent]:
             return
 
         self._reset()
-        # Remove properties from agent class
+        # Remove properties from agent class once no open dataset relies on them
         for attr in self._attributes:
-            with suppress(AttributeError):
-                delattr(self.agent_type, attr)
+            key = (self.agent_type, attr)
+            NumpyAgentDataSet._accessor_users[key] -= 1
+            if NumpyAgentDataSet._accessor_users[key] <= 0:
+                del NumpyAgentDataSet._accessor_users[key]
+                with suppress(AttributeError):
+                    delattr(self.agent_type, attr)
         self._closed = True
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore state and reinstall the accessors on the agent class.
+
+        In a fresh process the agent class has neither the accessors nor the
+        dataset name in ``_datasets``, so both are restored here; otherwise new
+        agents would not be added to the dataset.
+        """
+        self.__dict__.update(state)
+        if not self._closed:
+            self._install_properties()
+            if not hasattr(self.agent_type, "_datasets"):
+                self.agent_type._datasets = set()
+            self.agent_type._datasets.add(self.name)
 
     def record(
         self, recorder: BaseDataRecorder, configuration: DatasetConfig | None = None
@@ -551,6 +603,8 @@ class DataRegistry:
         self, dataset_type, name, *args, fields: str | list[str] | None = None, **kwargs
     ) -> DataSet:
         """Create a dataset of the specified type and add it to the registry."""
+        if name in self.datasets:
+            raise RuntimeError(f"Dataset '{name}' already registered")
         dataset = dataset_type(name, *args, fields=fields, **kwargs)
         self.datasets[name] = dataset
         return dataset
@@ -602,9 +656,9 @@ class DataRegistry:
             The created NumpyAgentDataSet
 
         """
-        dataset = NumpyAgentDataSet(name, agent_type, fields=fields, n=n, dtype=dtype)
-        self.datasets[name] = dataset
-        return dataset
+        return self.create_dataset(
+            NumpyAgentDataSet, name, agent_type, fields=fields, n=n, dtype=dtype
+        )
 
     def close(self):
         """Close all datasets."""

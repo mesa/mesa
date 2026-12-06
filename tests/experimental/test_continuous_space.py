@@ -1,5 +1,6 @@
 """Tests for continuous space."""
 
+import pickle
 from unittest.mock import patch
 
 import numpy as np
@@ -230,6 +231,36 @@ def test_continous_space_calculate_distances():
             agent,
         ]
     )
+
+
+def test_agent_position_invalid_dimensions():
+    """Verify that setting an agent's position with mismatched dimensions raises a ValueError.
+
+    Initializes a 2D ContinuousSpace and assigns a 1D NumPy array to the
+    ContinuousSpaceAgent's position attribute. Confirms that the dimension
+    mismatch triggers a ValueError.
+    """
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model)
+
+    with pytest.raises(ValueError):
+        agent.position = np.array([5.0])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("point", [[np.nan, 5.0], [5.0, np.inf], [-np.inf, 5.0]])
+def test_agent_position_rejects_nan_and_inf(torus, point):
+    """NaN or infinite coordinates raise in bounded and torus spaces; nothing moves."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    agent = ContinuousSpaceAgent(space, model)
+    agent.position = [3.0, 3.0]
+
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        agent.position = point
+    np.testing.assert_array_equal(agent.position, [3.0, 3.0])
 
 
 def test_continuous_space_torus_out_of_bounds_query():
@@ -688,6 +719,43 @@ def test_continuous_space_k_zero():
     assert len(dists) == 0
 
 
+def test_get_nearest_neighbors_co_located_agents():
+    """Test that co-located agents get exactly k neighbors, never themselves."""
+    model = Model(rng=1)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agents = [ContinuousSpaceAgent(space, model) for _ in range(5)]
+    for agent in agents:
+        agent.position = (5.0, 5.0)
+
+    for agent in agents:
+        for k in (1, 2, 4):
+            neighbors, distances = agent.get_nearest_neighbors(k=k)
+            assert len(neighbors) == k
+            assert len(distances) == k
+            assert agent not in neighbors
+            # repeated queries return the same neighbors
+            assert agent.get_nearest_neighbors(k=k)[0] == neighbors
+
+
+def test_get_nearest_neighbors_zero_k_and_warning():
+    """k=0 returns empty even with co-located agents, and warnings reflect k excluding self."""
+    model = Model(rng=1)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    a1 = ContinuousSpaceAgent(space, model)
+    a2 = ContinuousSpaceAgent(space, model)
+    a1.position = (5.0, 5.0)
+    a2.position = (5.0, 5.0)
+
+    neighbors, dists = a2.get_nearest_neighbors(k=0)
+    assert neighbors == []
+    assert len(dists) == 0
+
+    with pytest.warns(UserWarning, match=r"Requested k=2.*only 1 agent\(s\)"):
+        neighbors, dists = a1.get_nearest_neighbors(k=2)
+    assert neighbors == [a2]
+    assert len(dists) == 1
+
+
 def test_continuous_space_k_exact():
     """Test that exact k nearest agents are returned."""
     model = Model(rng=42)
@@ -734,3 +802,19 @@ def test_continuous_space_generics():
     k_nearest, _ = space.get_k_nearest_agents([1.0, 1.0], k=1)
     assert len(k_nearest) == 1
     assert isinstance(k_nearest[0], CustomAgent)
+
+
+def test_pickled_space_keeps_position_view():
+    """After unpickling, positions written through agents must reach the space array."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(space, model)
+    agent.position = [1.0, 1.0]
+
+    restored = pickle.loads(pickle.dumps(model))  # noqa: S301
+    restored_agent = next(iter(restored.agents))
+    restored_agent.position = [5.0, 5.0]
+
+    space = restored_agent.space
+    assert space._agent_positions[restored_agent._mesa_index].tolist() == [5.0, 5.0]
+    assert np.shares_memory(space.agent_positions, space._agent_positions)

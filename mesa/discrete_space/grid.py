@@ -13,8 +13,8 @@ or Hex for more uniform distances.
 
 from __future__ import annotations
 
-import copyreg
 import math
+import numbers
 from collections.abc import Sequence
 from itertools import chain, product
 from random import Random
@@ -30,23 +30,25 @@ from mesa.exceptions import SpaceException
 T = TypeVar("T", bound=Cell)
 
 
+def _new_gridcell(base):
+    """Allocate a Cell without rerunning its constructor during restoration."""
+    return base.__new__(base)
+
+
 def pickle_gridcell(obj):
-    """Helper function for pickling GridCell instances."""
-    # we have the base class and the state via __getstate__
-    args = obj.__class__.__bases__[0], obj.__getstate__()
-    return unpickle_gridcell, args
+    """Reduce a GridCell for pickle or deepcopy without a global registration."""
+    # Restore state after memoizing the cell so agent references reuse it.
+    return _new_gridcell, (obj.__class__.__bases__[0],), obj.__getstate__()
 
 
 def unpickle_gridcell(parent, fields):
-    """Helper function for unpickling GridCell instances.
+    """Helper function for unpickling GridCell instances from older pickles.
 
     The cell is restored as an instance of ``parent``, the base cell class of the
     grid. ``Grid.__setstate__`` then moves all restored cells to a single, freshly
     created GridCell class and re-attaches the property_layer accessors to it.
     """
-    instance = parent(
-        (0, 0)
-    )  # we use a default coordinate and overwrite it with the correct value next
+    instance = _new_gridcell(parent)
 
     # __getstate__ returns a (dict, slots) tuple. The slots part holds Cell's own
     # attributes; the dict part is only non-empty for a user-supplied cell class
@@ -95,6 +97,8 @@ class Grid(DiscreteSpace[T]):
         capacity: float | None = None,
         random: Random | None = None,
         cell_klass: type[T] = Cell,
+        cell_size: float | Sequence[float] = 1.0,
+        origin: Sequence[float] | None = None,
     ) -> None:
         """Initialise the grid class.
 
@@ -104,6 +108,11 @@ class Grid(DiscreteSpace[T]):
             capacity: capacity of the grid cell
             random: a random number generator
             cell_klass: the base class to use for the cells
+            cell_size: the size of a cell, as one number or one per dimension. A 50
+                by 50 grid with ``cell_size=2.0`` covers the same area as a
+                continuous space of 100 by 100.
+            origin: the position of the corner of cell (0, 0, ...), by default
+                all zeros
         """
         super().__init__(capacity=capacity, random=random, cell_klass=cell_klass)
         self.torus = torus
@@ -111,18 +120,23 @@ class Grid(DiscreteSpace[T]):
         self._try_random = True
         self._ndims = len(dimensions)
         self._validate_parameters()
+        self._set_mapping(cell_size, origin)
+        # A class-local reducer avoids copyreg retaining the class and its layers.
         self.cell_klass = type(
             "GridCell",
             (self.cell_klass,),
-            {"property_layers": set(), "__slots__": ()},
+            {
+                "property_layers": set(),
+                "__slots__": (),
+                "_mesa_scale": self.cell_size,
+                "_mesa_offset": self.origin,
+                "__reduce__": pickle_gridcell,
+            },
         )
         self.property_layers: dict[str, np.ndarray] = {}
         # Track which property layers are read-only so the constraint survives
         # pickling and deepcopy (see __getstate__/__setstate__).
         self._read_only_layers: set[str] = set()
-
-        # we register the pickle_gridcell helper function
-        copyreg.pickle(self.cell_klass, pickle_gridcell)
 
         coordinates = product(*(range(dim) for dim in self.dimensions))
 
@@ -133,6 +147,49 @@ class Grid(DiscreteSpace[T]):
         self._celllist = list(self._cells.values())
         self._connect_cells()
         self.create_property_layer("empty", default_value=True, dtype=bool)
+
+    def _set_mapping(
+        self, cell_size: float | Sequence[float], origin: Sequence[float] | None
+    ) -> None:
+        """Store how cell coordinates map to positions.
+
+        The mapping is a scale and an offset per dimension. Only ``Cell.position``
+        and ``find_nearest_cell`` use it, so it can grow into an affine transform.
+        """
+        n = self._ndims
+        if isinstance(cell_size, numbers.Real):
+            sizes = [float(cell_size)] * n
+        else:
+            sizes = [float(size) for size in cell_size]
+        origins = [0.0] * n if origin is None else [float(o) for o in origin]
+        if len(sizes) != n or len(origins) != n:
+            raise ValueError(
+                f"cell_size and origin must be a number or have one value for each of "
+                f"the {n} dimensions."
+            )
+        if not all(size > 0 for size in sizes):
+            raise ValueError("cell_size must be positive.")
+        # Plain floats keep find_nearest_cell fast for the handful of values involved
+        self._mapping = (origins, sizes)
+        self._cell_size = np.array(sizes)
+        self._origin = np.array(origins)
+        self._freeze_mapping()
+
+    def _freeze_mapping(self) -> None:
+        # Lookups use _mapping, so changing these in place would move cell centers
+        # away from the cells that find_nearest_cell returns
+        self._cell_size.flags.writeable = False
+        self._origin.flags.writeable = False
+
+    @property
+    def cell_size(self) -> np.ndarray:
+        """The size of a cell in each dimension (read-only)."""
+        return self._cell_size
+
+    @property
+    def origin(self) -> np.ndarray:
+        """The position of the corner of cell (0, 0, ...) (read-only)."""
+        return self._origin
 
     def create_property_layer(
         self,
@@ -261,22 +318,41 @@ class Grid(DiscreteSpace[T]):
 
         Raises:
             ValueError: If position is outside grid bounds and not a torus
+
+        Notes:
+            A bounded grid includes its upper edge, like ``ContinuousSpace``: a
+            position on it belongs to the last cell. Positions within a billionth
+            of a cell of the edge count as on it, so that rounding in a cell size
+            such as ``1 / 49`` doesn't push the edge out of the grid.
         """
-        # Floor to get cell coordinate
-        coord = tuple(np.floor(position).astype(int))
+        if isinstance(position, np.ndarray):
+            position = position.tolist()
+        origin, cell_size = self._mapping
+        # Floor to get cell coordinate; plain floats are several times faster than
+        # numpy for the handful of values involved
+        coord = [
+            math.floor((p - o) / s)
+            for p, o, s in zip(position, origin, cell_size, strict=True)
+        ]
 
         # Handle torus wrapping
         if self.torus:
-            coord = tuple(c % d for c, d in zip(coord, self.dimensions))
+            coord = [c % d for c, d in zip(coord, self.dimensions)]
+        else:
+            for i, (c, d) in enumerate(zip(coord, self.dimensions)):
+                if (
+                    c == d
+                    and abs(position[i] - origin[i] - d * cell_size[i])
+                    <= 1e-9 * cell_size[i]
+                ):
+                    coord[i] = d - 1
+                elif not 0 <= c < d:
+                    raise ValueError(
+                        f"Position {position} is outside grid bounds. "
+                        f"Dimensions: {self.dimensions}"
+                    )
 
-        # Check bounds for non-torus grids
-        elif not all(0 <= c < d for c, d in zip(coord, self.dimensions)):
-            raise ValueError(
-                f"Position {position} is outside grid bounds. "
-                f"Dimensions: {self.dimensions}"
-            )
-
-        return self._cells[coord]
+        return self._cells[tuple(coord)]
 
     def _connect_cells(self) -> None:
         if self._ndims == 2:
@@ -301,6 +377,32 @@ class Grid(DiscreteSpace[T]):
             raise TypeError("Torus must be a boolean.")
         if self.capacity is not None and not isinstance(self.capacity, float | int):
             raise TypeError("Capacity must be a number or None.")
+
+    def add_cell(self, cell: T):
+        """Not supported: a grid has a fixed set of cells.
+
+        Raises:
+            TypeError: always. Use a Network or VoronoiGrid if you need to add
+                or remove cells.
+        """
+        raise TypeError(
+            f"{type(self).__name__} does not support add_cell: a grid has a fixed "
+            "set of cells. Use a Network or VoronoiGrid if you need to add or "
+            "remove cells."
+        )
+
+    def remove_cell(self, cell: T):
+        """Not supported: a grid has a fixed set of cells.
+
+        Raises:
+            TypeError: always. Use a Network or VoronoiGrid if you need to add
+                or remove cells.
+        """
+        raise TypeError(
+            f"{type(self).__name__} does not support remove_cell: a grid has a fixed "
+            "set of cells. Use a Network or VoronoiGrid if you need to add or "
+            "remove cells."
+        )
 
     def select_random_empty_cell(self) -> T:  # noqa
         # Use a heuristic: try random sampling first for performance (O(1))
@@ -435,20 +537,26 @@ class Grid(DiscreteSpace[T]):
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state and re-attach property_layer accessors to the cell class.
 
-        ``unpickle_gridcell`` restores every cell as an instance of the base cell
-        class, so a single GridCell class is recreated here, exactly as in
+        Cells are restored as instances of the base cell class, so a single
+        GridCell class is recreated here, exactly as in
         ``__init__``, and all cells are moved to it before the accessors are
         attached. Read-only layers (tracked in ``_read_only_layers``) are restored
         without a setter so the read-only constraint survives the round trip.
         """
         super().__setstate__(state)
+        self._freeze_mapping()  # pickling doesn't keep arrays read-only
         base_klass = self.cell_klass
         self.cell_klass = type(
             "GridCell",
             (base_klass,),
-            {"property_layers": set(), "__slots__": ()},
+            {
+                "property_layers": set(),
+                "__slots__": (),
+                "_mesa_scale": self.cell_size,
+                "_mesa_offset": self.origin,
+                "__reduce__": pickle_gridcell,
+            },
         )
-        copyreg.pickle(self.cell_klass, pickle_gridcell)
         for cell in self._cells.values():
             # cells of other classes added at runtime are left untouched
             if type(cell) is base_klass:
@@ -595,7 +703,8 @@ class HexGrid(Grid[T]):
         size = 1.0
         for coord, cell in self._cells.items():
             col, row = coord
-            x = size * math.sqrt(3) * (col + 0.5 * (row % 2))
+            # even-r: even rows are shifted right, matching _connect_cells_2d
+            x = size * math.sqrt(3) * (col + 0.5 * ((row + 1) % 2))
             y = size * 1.5 * row
             position = np.array([x, y])
 
@@ -603,7 +712,11 @@ class HexGrid(Grid[T]):
             positions.append(position)
             self._kdtree_coords.append(coord)
 
-        self._kdtree = KDTree(np.array(positions))
+        # On a torus, the nearest cell may lie across an edge, so the tree must be periodic.
+        boxsize = (self.dimensions[0] * math.sqrt(3), self.dimensions[1] * 1.5)
+        self._kdtree = KDTree(
+            np.array(positions), boxsize=boxsize if self.torus else None
+        )
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
         """Find the hex cell at the given position."""

@@ -19,8 +19,9 @@ The skeleton of a model might look like this:
 
 ```python
 import mesa
+from mesa.discrete_space import CellAgent
 
-class MyAgent(mesa.Agent):
+class MyAgent(CellAgent):
     def __init__(self, model, age):
         super().__init__(model)
         self.age = age
@@ -33,7 +34,7 @@ class MyAgent(mesa.Agent):
 class MyModel(mesa.Model):
     def __init__(self, n_agents):
         super().__init__()
-        self.grid = mesa.discrete_space.OrthogonalMooreGrid((10, 10), torus=True)
+        self.grid = mesa.discrete_space.OrthogonalMooreGrid((10, 10), torus=True, random=self.random)
         initial_ages = self.rng.integers(0, 80, size=n_agents)
         agents = MyAgent.create_agents(self, n_agents, initial_ages)
         for agent in agents:
@@ -60,25 +61,25 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
 1. **Grid-based Spaces:**
    ```python
    # Create a Von Neumann grid (4 neighbors per cell)
-   grid = mesa.discrete_space.OrthogonalVonNeumannGrid((width, height), torus=False)
+   grid = mesa.discrete_space.OrthogonalVonNeumannGrid((width, height), torus=False, random=model.random)
 
    # Create a Moore grid (8 neighbors per cell)
-   grid = mesa.discrete_space.OrthogonalMooreGrid((width, height), torus=True)
+   grid = mesa.discrete_space.OrthogonalMooreGrid((width, height), torus=True, random=model.random)
 
    # Create a hexagonal grid
-   grid = mesa.discrete_space.HexGrid((width, height), torus=False)
+   grid = mesa.discrete_space.HexGrid((width, height), torus=False, random=model.random)
    ```
 
 2. **Network Space:**
    ```python
    # Create a network-based space
-   network = mesa.discrete_space.Network(graph)
+   network = mesa.discrete_space.Network(graph, random=model.random)
    ```
 
 3. **Voronoi Space:**
    ```python
    # Create an irregular tessellation
-   mesh = mesa.discrete_space.VoronoiMesh(points)
+   mesh = mesa.discrete_space.VoronoiGrid(points, random=model.random)
    ```
 
 #### Property Layers
@@ -114,9 +115,9 @@ Mesa supports multiple approaches to advancing time and activating agents.
 Use the time advancement methods on `Model` to run your simulation:
 
 ```python
-model = MyModel()
-model.run_for(100)     # Run for 100 time units
-model.run_until(50.0)  # Run until absolute time 50
+model = MyModel(5)
+model.run_for(10)     # Run for 10 time units
+model.run_until(15)  # Run until absolute time 15
 ```
 By default, the model's `step()` method is scheduled to run every 1.0 time units, so `model.run_for(10)` executes 10 steps.
 
@@ -158,9 +159,11 @@ model.schedule_recurring(func, Schedule(interval=10))            # Every 10 time
 model.schedule_recurring(func, Schedule(interval=10, start=0))   # Starting immediately
 model.schedule_recurring(func, Schedule(interval=1.0, count=10)) # Limited to 10 executions
 
-# Stop a recurring event
+# Pause, resume or cancel a recurring event
 gen = model.schedule_recurring(func, Schedule(interval=5.0))
-gen.stop()
+gen.pause()   # hold it; resume() continues at now + interval
+gen.resume()
+gen.cancel()  # end it for good
 
 # Advance time, processing all scheduled events along the way
 model.run_for(50)
@@ -275,7 +278,7 @@ The core components for building your own visualizations reside in the [`mesa.vi
 Here's a basic example of how to set up a visualization:
 
 ```python
-from mesa.visualization import Slider, SolaraViz, make_space_component, make_plot_component
+from mesa.visualization import Slider, SolaraViz, SpaceRenderer, make_plot_component
 from mesa.visualization.components import AgentPortrayalStyle
 
 
@@ -293,12 +296,13 @@ model_params = {
     )
 }
 
+model = MyModel(n_agents=42)
+renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(agent_portrayal).render()
+
 page = SolaraViz(
-    MyModel(n_agents=42),
-    [
-        make_space_component(agent_portrayal),
-        make_plot_component("mean_age")
-    ],
+    model,
+    renderer,
+    components=[make_plot_component("mean_age")],
     model_params=model_params
 )
 page
@@ -326,6 +330,7 @@ Property Layer Visualization <tutorials/9_visualization_property_layer_visualiza
 Custom Visualization Components <tutorials/10_visualization_custom>
 Discrete Event Simulation <tutorials/11_discrete_event_simulation>
 Hybrid ABM-DEVS Models <tutorials/12_hybrid_abm_devs>
+Agent Actions <tutorials/13_agent_actions>
 Best Practices <best-practices>
 
 
