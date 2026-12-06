@@ -607,9 +607,19 @@ class DiskStreamWriter:
         frame = frame.assign(
             scenario_id=run_id.scenario_id, replication_id=run_id.replication_id
         )
+        # preserve_index alone only keeps the index when Arrow infers the schema.
+        # With a declared schema, Arrow drops any field the schema does not list,
+        # so the index has to be added to it or a schema'd output silently loses
+        # its index while an unschema'd one keeps it.
+        full_schema = self._full_schema(name)
+        if full_schema is not None:
+            inferred = pa.Schema.from_pandas(frame, preserve_index=True)
+            index_fields = [f for f in inferred if f.name not in frame.columns]
+            if index_fields:
+                full_schema = pa.schema([*full_schema, *index_fields])
         try:
             return pa.RecordBatch.from_pandas(
-                frame, schema=self._full_schema(name), preserve_index=False
+                frame, schema=full_schema, preserve_index=True
             )
         except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError) as e:
             raise ValueError(

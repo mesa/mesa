@@ -537,3 +537,40 @@ def test_run_scenarios_disk_store_without_schema_hits_corner_case(tmp_path):
     assert len(store.failed()) == 1
     [failure_record] = store.failed().values()
     assert failure_record.failure.origin == FailureOrigin.WRITING
+
+
+def test_disk_store_preserves_the_frame_index(tmp_path):
+    """A frame's index must survive DiskStore, as it does with InMemoryStore.
+
+    ``DataCollector.get_agent_vars_dataframe()`` is indexed by ``(Step, AgentID)``.
+    The writer used to hand Arrow ``preserve_index=False``, so the index was
+    dropped on write and every read came back with a plain ``RangeIndex`` — the
+    run still reported SUCCEEDED, but there was no way to tell which step or
+    agent a row belonged to (#4377). A declared schema had to keep the index too:
+    Arrow drops any field the schema does not list.
+    """
+    from mesa.examples.basic.boltzmann_wealth_model.model import (
+        BoltzmannScenario,
+        BoltzmannWealth,
+    )
+
+    class AgentWealth(RunConfiguration):
+        def extract_output(self, model):
+            return {"agents": model.datacollector.get_agent_vars_dataframe()}
+
+    design = pd.DataFrame({"n": [5]})
+    config = AgentWealth(BoltzmannWealth, until=2)
+
+    frames = {}
+    for name, store in (("memory", None), ("disk", DiskStore(tmp_path / "sweep"))):
+        result = run_scenarios(
+            BoltzmannScenario.from_dataframe(design, rng=1),
+            config,
+            store=store,
+            progress=False,
+        )
+        run_id = RunId(*result.status().index[0])
+        frames[name] = result.retrieve_output(run_id)["agents"]
+
+    assert frames["disk"].index.names != [None]
+    pd.testing.assert_index_equal(frames["disk"].index, frames["memory"].index)
