@@ -40,13 +40,14 @@ if TYPE_CHECKING:
 
 def _create_callable_reference(
     function: Callable[..., None],
+    error_message: str = "function must be alive at Event creation.",
 ) -> ReferenceType[Any] | WeakMethod:
-    """Validate and create a weak-reference wrapper for an event callback."""
+    """Validate and create a weak-reference wrapper for a callback."""
     if not callable(function):
         raise TypeError("function must be a callable")
 
     if isinstance(function, types.FunctionType) and function.__name__ == "<lambda>":
-        raise ValueError("function must be alive at Event creation.")
+        raise ValueError(error_message)
 
     if isinstance(function, MethodType):
         function_ref = WeakMethod(function)

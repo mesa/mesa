@@ -4,6 +4,7 @@ import copy
 import doctest
 import gc
 import pickle
+from functools import partial
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -1765,3 +1766,87 @@ def test_generator_signal_types_register_observer():
     model.value = 10
 
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_lambda_handler(use_class):
+    """observe() and observe_class() fail fast when passed an inline lambda."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 0
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe("value", ObservableSignals.CHANGED, lambda m: None)
+
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_inline_partial_and_dead_bound_method(use_class):
+    """Handlers already collected at subscription raise ValueError; live ones work."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 0
+
+    class TemporaryReceiver:
+        def on_change(self, msg):
+            pass
+
+    seen = []
+
+    def record(tag, msg):
+        seen.append((tag, msg.additional_kwargs["new"]))
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe("value", ObservableSignals.CHANGED, partial(record, "dead"))
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe(
+            "value",
+            ObservableSignals.CHANGED,
+            TemporaryReceiver().on_change,
+        )
+
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
+    kept_partial = partial(record, "kept")
+    subscribe("value", ObservableSignals.CHANGED, kept_partial)
+    model.value = 5
+    assert seen == [("kept", 5)]
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_non_callable_and_non_weakrefable(use_class):
+    """Non-callable and non-weakrefable handlers raise TypeError."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+    class NoWeakRef:
+        __slots__ = ()
+
+        def __call__(self, msg):
+            pass
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(TypeError, match="callable"):
+        subscribe("value", ObservableSignals.CHANGED, None)
+
+    with pytest.raises(TypeError, match="weak referenceable"):
+        subscribe("value", ObservableSignals.CHANGED, NoWeakRef())

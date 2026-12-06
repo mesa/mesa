@@ -30,6 +30,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     _has_changed,
     create_weakref,
 )
+from mesa.time.events import _create_callable_reference
 
 from .signal_types import ObservableSignals
 
@@ -456,10 +457,11 @@ class HasEmitters:
 
     Subscriptions hold their handlers by weak reference, so subscribing does
     not keep a handler alive. A bound method stays subscribed as long as its
-    object exists. A lambda, or a function defined inside another function, is
-    dropped as soon as nothing else refers to it, and is then no longer called.
-    Keep a reference to such a handler, or use a method or a module-level
-    function instead.
+    object exists. A function defined inside another function is dropped as soon
+    as nothing else refers to it, and is then no longer called; keep a
+    reference to such a handler, or use a method or a module-level function
+    instead. Passing a ``lambda`` or an already-collected handler (such as an
+    inline ``functools.partial``) raises ``ValueError``.
 
     Subscriptions are kept when the object is deep-copied or pickled, as far
     as their handlers come along. A bound method is re-bound to a copy of its
@@ -576,11 +578,22 @@ class HasEmitters:
             handler: the callable to call with a Message
 
         Raises:
-            ValueError: if the Observable <name> is not registered or if the Observable
-            does not emit the given signal_type
+            ValueError: if the Observable <name> is not registered, if the
+                Observable does not emit the given signal_type, or if ``handler``
+                is a ``lambda`` or already dead at subscription.
+            TypeError: if ``handler`` is not callable or cannot be weak-referenced.
 
         """
-        self._register_observer(self.subscribers, observable_name, signal_type, handler)
+        handler_ref = _create_callable_reference(
+            handler,
+            error_message="handler must be alive at subscription.",
+        )
+        handler = None
+        if handler_ref() is None:
+            raise ValueError("handler must be alive at subscription.")
+        self._register_observer(
+            self.subscribers, observable_name, signal_type, handler_ref
+        )
 
     @classmethod
     def _unregister_observer(
@@ -829,9 +842,22 @@ class HasEmitters:
             signal_type: the type of signal to subscribe to (a SignalType member
                 or its string value), an iterable of these, or ALL
             handler: the callable to call with a Message
+
+        Raises:
+            ValueError: if the Observable <name> is not registered, if the
+                Observable does not emit the given signal_type, or if ``handler``
+                is a ``lambda`` or already dead at subscription.
+            TypeError: if ``handler`` is not callable or cannot be weak-referenced.
         """
+        handler_ref = _create_callable_reference(
+            handler,
+            error_message="handler must be alive at subscription.",
+        )
+        handler = None
+        if handler_ref() is None:
+            raise ValueError("handler must be alive at subscription.")
         cls._register_observer(
-            cls._class_subscribers, observable_name, signal_type, handler
+            cls._class_subscribers, observable_name, signal_type, handler_ref
         )
 
     @classmethod
@@ -840,9 +866,9 @@ class HasEmitters:
         subs_dict: dict,
         observable_name: ObservableName,
         signal_type: SignalSpec,
-        handler: Callable,
+        handler_ref: weakref.ref,
     ):
-        """Shared logic to validate and register an observer to a dictionary."""
+        """Shared logic to validate and register an observer reference to a dictionary."""
         names = cls._process_name(observable_name)
         target_signals = cls._process_signal_type(signal_type)
 
@@ -860,9 +886,8 @@ class HasEmitters:
                 if st not in cls.observables[name]:
                     raise ValueError(f"Signal {st} not supported by {name}")
 
-            ref = create_weakref(handler)
             for st in current_signals:
-                subs_dict[(name, st)].append(ref)
+                subs_dict[(name, st)].append(handler_ref)
 
     def peek(self, name: str, default: Any = None) -> Any:
         """Retrieve an attribute without registering it in the dependency graph."""
