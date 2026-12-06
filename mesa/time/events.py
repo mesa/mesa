@@ -24,9 +24,11 @@ from __future__ import annotations
 import itertools
 import math
 import types
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum, auto
+from functools import partial
 from heapq import heapify, heappop, heappush, nsmallest
 from types import MethodType
 from typing import TYPE_CHECKING, Any
@@ -55,6 +57,26 @@ def _create_callable_reference(
             raise TypeError("function must be weak referenceable") from exc
 
     return function_ref
+
+
+def _is_agent_owned(function: Callable[..., None]) -> bool:
+    """Return whether the callable is a method of an Agent, or a partial of one."""
+    from mesa.agent import Agent  # noqa: PLC0415
+
+    while isinstance(function, partial):
+        function = function.func
+    return isinstance(getattr(function, "__self__", None), Agent)
+
+
+def _warn_callable_collected(name: str, what: str) -> None:
+    """Warn that a callable that isn't owned by an agent was garbage-collected."""
+    warnings.warn(
+        f"The callable {name!r} of this {what} was garbage-collected before it "
+        f"could run, so the {what} did nothing. Keep a reference to the "
+        "callable (or the object it belongs to) for as long as it is scheduled.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
 
 
 class Priority(IntEnum):
@@ -119,6 +141,8 @@ class Event:
         weak_ref_fn = _create_callable_reference(function)
 
         self.fn = weak_ref_fn
+        self._agent_owned = _is_agent_owned(function)
+        self._fn_name = getattr(function, "__qualname__", repr(function))
 
         self.unique_id = next(self._ids)
         self.function_args = function_args if function_args else []
@@ -130,10 +154,13 @@ class Event:
     def execute(self) -> None:
         """Execute this event."""
         if not self._canceled:
-            fn = self.fn()
-            if fn is not None and not getattr(
-                getattr(fn, "__self__", None), "_removed", False
-            ):
+            fn = self.fn() if self.fn is not None else None
+            if fn is None:
+                # An agent that was removed is collected right away, so a dead
+                # reference to its method is expected and stays silent.
+                if not self._agent_owned:
+                    _warn_callable_collected(self._fn_name, "event")
+            elif not getattr(getattr(fn, "__self__", None), "_removed", False):
                 fn(*self.function_args, **self.function_kwargs)
 
     def cancel(self) -> None:
@@ -281,6 +308,8 @@ class EventGenerator:
         """
         self.model = model
         self.function = _create_callable_reference(function)
+        self._agent_owned = _is_agent_owned(function)
+        self._fn_name = getattr(function, "__qualname__", repr(function))
         self.schedule = schedule
         self.priority = priority
 
@@ -348,11 +377,15 @@ class EventGenerator:
 
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
-        fn = self.function()
+        fn = self.function() if self.function is not None else None
         if fn is None or getattr(getattr(fn, "__self__", None), "_removed", False):
-            # Cancel the generator if weakref is dead or its agent was removed
+            # Cancel the generator if weakref is dead or its agent was removed.
+            # Only a dead callable that no agent owned is worth a warning: a
+            # removed agent is collected right away, so it also shows up as dead.
+            if fn is None and not self._agent_owned:
+                _warn_callable_collected(self._fn_name, "event generator")
             self._end(EventGeneratorState.CANCELED)
-            return  # Silent no-op (no error raised)
+            return
 
         # Use up the count before the call, so a callback that pauses and
         # resumes this generator already sees the budget spent.
