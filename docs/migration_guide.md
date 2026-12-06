@@ -265,8 +265,13 @@ grid = SingleGrid(width, height, torus=True)
 # New
 from mesa.discrete_space import OrthogonalMooreGrid
 
-grid = OrthogonalMooreGrid((width, height), torus=True, random=model.random)
+grid = OrthogonalMooreGrid((width, height), torus=True, capacity=1, random=model.random)
 ```
+
+Set `capacity=1` to preserve the single-agent-per-cell constraint of
+`SingleGrid`. By default, `OrthogonalMooreGrid` has unlimited cell
+capacity (`capacity=None`).
+
 Networks migrate the same way — `NetworkGrid` becomes `discrete_space.Network`, and placing an agent becomes assigning its `cell` rather than calling a `place_agent` method:
 
 ```python

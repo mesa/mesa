@@ -822,7 +822,7 @@ class HasEmitters:
         if isinstance(signal_type, (str, SignalType)):
             return [signal_type]
         else:
-            return signal_type
+            return tuple(signal_type)
 
     @classmethod
     def observe_class(
@@ -895,17 +895,26 @@ def descriptor_generator(
     This handles both legacy BaseObservable descriptors and new @computed_properties.
     """
     emitters = defaultdict(set)
+    seen = set()
+
     for base in cls.__mro__:
         base_dict = vars(base)
 
         for name, entry in base_dict.items():
+            # Not shadowed, since an override can still emit through super()
+            if hasattr(entry, "_mesa_signal_emitter"):
+                observable_name, signal = entry._mesa_signal_emitter
+                emitters[observable_name].add(signal)
+
+            if name in seen:
+                continue
+
+            seen.add(name)
+
             if isinstance(entry, ComputedProperty):
                 yield name, entry.signal_types
             elif isinstance(entry, BaseObservable):
                 yield entry.public_name, entry.signal_types
-            elif hasattr(entry, "_mesa_signal_emitter"):
-                observable_name, signal = entry._mesa_signal_emitter
-                emitters[observable_name].add(signal)
 
     for name, signals in emitters.items():
         yield name, frozenset(signals)

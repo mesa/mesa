@@ -15,10 +15,10 @@ implementation to represent neighborhoods, selections, and other cell groupings.
 
 from __future__ import annotations
 
-import itertools
+import operator
 import warnings
 from collections.abc import Callable, Iterable, Mapping
-from functools import cached_property
+from functools import cached_property, reduce
 from random import Random
 from typing import TYPE_CHECKING, TypeVar
 
@@ -81,18 +81,20 @@ class CellCollection[T: Cell]:
             random = Random()
         self.random = random
 
-    def __iter__(self):  # noqa
+    def __iter__(self):
+        """Iterate over the cells in this collection."""
         return iter(self._cells)
 
     def __getitem__(self, key: T) -> list[CellAgent]:
         """Return a shallow copy of the agents associated with a cell."""
         return self._cells[key].copy()
 
-    # @cached_property
-    def __len__(self) -> int:  # noqa
+    def __len__(self) -> int:
+        """Return the number of cells in this collection."""
         return len(self._cells)
 
-    def __repr__(self):  # noqa
+    def __repr__(self):
+        """Return a string representation of this collection."""
         return f"CellCollection({self._cells})"
 
     @cached_property
@@ -101,8 +103,15 @@ class CellCollection[T: Cell]:
         return tuple(self._cells)
 
     @property
-    def agents(self) -> Iterable[CellAgent]:  # noqa
-        return itertools.chain.from_iterable(self._cells.values())
+    def agents(self) -> list[CellAgent]:
+        """The agents in the cells of this collection, as a new list.
+
+        It is a snapshot, so agents that move while you loop over it are still
+        each visited once.
+        """
+        # Extending one new list is faster than iterating a chain of the live
+        # lists, and leaves the cells' own lists untouched.
+        return reduce(operator.iadd, self._cells.values(), [])
 
     def select_random_cell(self, default=RAISES) -> T | None:
         """Select a random cell from the collection.
