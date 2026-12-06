@@ -1399,3 +1399,23 @@ def test_has_changed_propagates_other_errors():
 
     with pytest.raises(RuntimeError, match="broken comparison"):
         _has_changed(Broken(), 1)
+
+
+def test_generator_signal_types_register_observer():
+    """Verify that generator-based signal types register observers properly."""
+
+    class Model(HasObservables):
+        value = Observable()
+
+    model = Model()
+    calls = []
+
+    def handler(signal):
+        calls.append(signal)
+
+    signal_types = (signal for signal in [ObservableSignals.CHANGED])
+
+    model.observe("value", signal_types, handler)
+    model.value = 10
+
+    assert len(calls) == 1

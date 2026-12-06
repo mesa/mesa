@@ -571,7 +571,7 @@ class HasObservables:
         elif isinstance(signal_type, str):
             return [signal_type]
         else:
-            return signal_type
+            return tuple(signal_type)
 
 
 def descriptor_generator(
