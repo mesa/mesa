@@ -1088,6 +1088,26 @@ def test_cell_collection_getitem_does_not_mutate_cell():
     assert agent in model.agents
 
 
+def test_cell_collection_agents_survive_moves_during_iteration():
+    """Every agent is visited once, even if agents move while iterating.
+
+    See https://github.com/mesa/mesa/issues/4347.
+    """
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((5, 5), torus=False, random=model.random)
+    agents = [CellAgent(model) for _ in range(4)]
+    for agent in agents:
+        agent.cell = grid[(1, 1)]
+
+    visited = []
+    for agent in grid[(2, 2)].neighborhood.agents:
+        agent.cell = grid[(4, 4)]
+        visited.append(agent)
+
+    assert visited == agents
+    assert grid[(1, 1)].is_empty
+
+
 def test_cell_collection_accepts_non_dict_mapping():
     """CellCollection preserves values from any Mapping, not just dicts."""
     cell = Cell((0,), random=random.Random(1))
@@ -2243,19 +2263,19 @@ def test_fixed_agent_remove_unplaced_raises():
     assert agent.cell is None
 
 
-def test_fixed_agent_remove_twice_raises():
-    """A second remove() raises SpaceException, since the agent is no longer in a cell."""
+def test_fixed_agent_remove_twice_is_noop():
+    """A second remove() leaves a removed FixedAgent unchanged."""
     model = Model()
     cell = Cell((1,), capacity=None, random=random.Random())
     agent = FixedAgent(model)
     agent.cell = cell
 
     agent.remove()
-    with pytest.raises(
-        SpaceException,
-        match=f"Cannot remove FixedAgent {agent.unique_id}:.*not in a cell",
-    ):
-        agent.remove()
+    agent.remove()
+
+    assert agent not in model.agents
+    assert agent.cell is None
+    assert agent not in cell.agents
 
 
 def test_fixed_agent_cannot_unassign_after_placement():
