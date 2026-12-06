@@ -15,10 +15,10 @@ implementation to represent neighborhoods, selections, and other cell groupings.
 
 from __future__ import annotations
 
-import itertools
+import operator
 import warnings
 from collections.abc import Callable, Iterable, Mapping
-from functools import cached_property
+from functools import cached_property, reduce
 from random import Random
 from typing import TYPE_CHECKING, TypeVar
 
@@ -101,8 +101,15 @@ class CellCollection[T: Cell]:
         return tuple(self._cells)
 
     @property
-    def agents(self) -> Iterable[CellAgent]:  # noqa
-        return itertools.chain.from_iterable(self._cells.values())
+    def agents(self) -> list[CellAgent]:
+        """The agents in the cells of this collection, as a new list.
+
+        It is a snapshot, so agents that move while you loop over it are still
+        each visited once.
+        """
+        # Extending one new list is faster than iterating a chain of the live
+        # lists, and leaves the cells' own lists untouched.
+        return reduce(operator.iadd, self._cells.values(), [])
 
     def select_random_cell(self, default=RAISES) -> T | None:
         """Select a random cell from the collection.
