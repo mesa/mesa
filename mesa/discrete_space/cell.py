@@ -212,11 +212,13 @@ class Cell:
 
         A direction is the offset from this cell to the neighbor, such as
         ``(0, 1)``. On a torus, the neighbor across the edge is included. A
-        connection that is not one of the grid's offsets has no direction. Cells
-        that are not part of a grid have no directions.
+        connection that is not one of the grid's offsets has no direction.
 
         The mapping is built on first use and rebuilt after the connections of
         this cell change.
+
+        Raises:
+            TypeError: if the cell is not part of a grid.
         """
         if self._directions is None:
             self._directions = self._build_directions()
@@ -225,7 +227,10 @@ class Cell:
     def _build_directions(self) -> dict[Coordinate, Cell]:
         offsets = self._mesa_offsets
         if offsets is None:
-            return {}
+            raise TypeError(
+                f"{type(self).__name__} has no directions: directions are only "
+                "defined for cells in a grid."
+            )
         coordinate = self.coordinate
         # hex grids have different offsets for even and odd rows
         offsets = (

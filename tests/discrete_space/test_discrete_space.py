@@ -2787,7 +2787,14 @@ def test_directions_are_rebuilt_after_pickle():
 
 
 def test_cells_outside_a_grid_have_no_directions():
-    """Only grid cells have directions."""
+    """Asking a cell outside a grid for its directions raises."""
     cells = [Cell((i,), random=random.Random(42)) for i in range(2)]
     cells[0].connect(cells[1])
-    assert cells[0].directions == {}
+    with pytest.raises(TypeError):
+        cells[0].directions  # noqa: B018
+
+    network = Network(nx.path_graph(3), random=random.Random(42))
+    agent = CellAgent(Model(rng=42))
+    agent.cell = network[0]
+    with pytest.raises(TypeError):
+        agent.move_relative(1)
