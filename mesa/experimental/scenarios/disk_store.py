@@ -99,7 +99,9 @@ class DiskStore:
                 a given worker — needed as soon as a run can return a zero-row
                 frame for that output, since an empty column's inferred type
                 does not reliably match the type inferred from a later non-empty
-                batch of the same output.
+                batch of the same output. An output's index is written as
+                columns unless it is an unnamed integer index, so declare its
+                levels in the schema too.
             on_schema_conflict: how the read path resolves outputs whose schemas
                 differ across workers — ``"warn"`` unifies with null-fill and
                 warns, ``"raise"`` raises. Within-worker deviation is always an

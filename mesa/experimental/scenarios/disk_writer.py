@@ -116,6 +116,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pandas as pd
 import pyarrow as pa
 import pyarrow.ipc
 
@@ -123,8 +124,6 @@ from mesa.experimental.scenarios.store import RunId
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-
-    import pandas as pd
 
 # Output names become directory names, so they must be safe path segments.
 # Reject anything outside this set rather than percent-encoding: the failure is
@@ -379,7 +378,9 @@ class DiskStreamWriter:
             schemas: optional per-output Arrow schema, keyed by output name,
                 describing that output's columns exactly as returned by
                 ``extract_output`` — identity columns are appended
-                automatically and must not appear here. When present for an
+                automatically and must not appear here. Index levels that are
+                written as columns (see ``_to_batch``) must be declared like
+                any other column. When present for an
                 output, its stream is fixed to this schema (plus identity
                 columns) on first open, instead of inferring one from the
                 first batch written — see ``_to_batch``. A frame missing a
@@ -572,6 +573,12 @@ class DiskStreamWriter:
         than pyarrow's raw error) and is recorded as a ``WRITING`` failure by
         the worker-side ``_safe_call``.
 
+        Any index other than an unnamed integer one (for example ``Step`` and
+        ``AgentID`` from ``DataCollector.get_agent_vars_dataframe``) is first
+        turned into columns, so its values are written. A frame with a
+        ``scenario_id`` or ``replication_id`` column, including an index level
+        of that name, raises, since those columns hold the run's identity.
+
         If an explicit schema was supplied for ``name``, the frame's columns
         are reconciled against it first via ``_conform_to_schema`` — a
         missing declared column raises, an extra undeclared column is warned
@@ -600,6 +607,18 @@ class DiskStreamWriter:
         schema-mismatch corner case for that output — see the ``schemas``
         parameter on ``__init__``.
         """
+        # An unnamed integer index only numbers the rows. Its values are not
+        # checked, so a filtered frame keeps the same columns in every run
+        index = frame.index
+        if index.name is not None or not pd.api.types.is_integer_dtype(index):
+            frame = frame.reset_index()
+
+        reserved = _RESERVED_IDENTITY_COLUMNS.intersection(frame.columns)
+        if reserved:
+            raise ValueError(
+                f"output {name!r} has reserved identity column(s) {sorted(reserved)}"
+            )
+
         user_schema = self.schemas.get(name)
         if user_schema is not None:
             frame = self._conform_to_schema(name, user_schema, frame)
