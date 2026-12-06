@@ -34,7 +34,7 @@ class MyAgent(CellAgent):
 class MyModel(mesa.Model):
     def __init__(self, n_agents):
         super().__init__()
-        self.grid = mesa.discrete_space.OrthogonalMooreGrid((10, 10), torus=True)
+        self.grid = mesa.discrete_space.OrthogonalMooreGrid((10, 10), torus=True, random=self.random)
         initial_ages = self.rng.integers(0, 80, size=n_agents)
         agents = MyAgent.create_agents(self, n_agents, initial_ages)
         for agent in agents:
@@ -61,25 +61,25 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
 1. **Grid-based Spaces:**
    ```python
    # Create a Von Neumann grid (4 neighbors per cell)
-   grid = mesa.discrete_space.OrthogonalVonNeumannGrid((width, height), torus=False)
+   grid = mesa.discrete_space.OrthogonalVonNeumannGrid((width, height), torus=False, random=model.random)
 
    # Create a Moore grid (8 neighbors per cell)
-   grid = mesa.discrete_space.OrthogonalMooreGrid((width, height), torus=True)
+   grid = mesa.discrete_space.OrthogonalMooreGrid((width, height), torus=True, random=model.random)
 
    # Create a hexagonal grid
-   grid = mesa.discrete_space.HexGrid((width, height), torus=False)
+   grid = mesa.discrete_space.HexGrid((width, height), torus=False, random=model.random)
    ```
 
 2. **Network Space:**
    ```python
    # Create a network-based space
-   network = mesa.discrete_space.Network(graph)
+   network = mesa.discrete_space.Network(graph, random=model.random)
    ```
 
 3. **Voronoi Space:**
    ```python
    # Create an irregular tessellation
-   mesh = mesa.discrete_space.VoronoiGrid(points)
+   mesh = mesa.discrete_space.VoronoiGrid(points, random=model.random)
    ```
 
 #### Property Layers
