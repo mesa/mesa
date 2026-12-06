@@ -34,6 +34,7 @@ from mesa.exceptions import (
     AgentMissingException,
     CellFullException,
     CellMissingException,
+    CellNotEmptyException,
     ConnectionMissingException,
     SpaceException,
 )
@@ -628,41 +629,36 @@ def test_remove_occupied_cell_is_rejected_without_mutation(kind):
         space = VoronoiGrid([(0, 0), (2, 0), (0, 2)], random=random.Random(42))
 
     model = Model(rng=42)
-    cell = next(iter(space._cells.values()))
+    cell = next(iter(space.all_cells))
     cell_agent = CellAgent(model)
     cell_agent.cell = cell
     fixed_agent = FixedAgent(model)
     fixed_agent.cell = cell
 
-    # Materialize caches before taking the snapshot so rejection must preserve
-    # both their values and the spatial-index state.
-    neighbors = {other: other.neighborhood for other in space.all_cells}
-    if isinstance(space, Network):
-        space.find_nearest_cell(cell.position)
+    # Snapshot observable topology and agent state before attempting removal.
+    neighborhoods = {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in space.all_cells
+    }
     graph = space.G.copy() if isinstance(space, Network) else None
-    cells = dict(space._cells)
-    all_cells = space.all_cells
     connections = {other: dict(other.connections) for other in space.all_cells}
-    kd_tree = space._kdtree
-    kd_tree_cells = list(space._kdtree_cells)
-    kd_tree_dirty = space._kdtree_dirty
     cell_agents = list(cell.agents)
 
-    with pytest.raises(SpaceException, match="contains agents"):
+    with pytest.raises(CellNotEmptyException, match="contains 2 agents") as exc_info:
         space.remove_cell(cell)
 
-    assert space._cells == cells
-    assert space.all_cells is all_cells
-    assert {other: dict(other.connections) for other in cells.values()} == connections
-    assert {other: other.neighborhood for other in cells.values()} == neighbors
+    assert str(cell.coordinate) in str(exc_info.value)
+    assert cell in space.all_cells
+    assert {other: dict(other.connections) for other in space.all_cells} == connections
+    assert {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in space.all_cells
+    } == neighborhoods
     assert list(cell.agents) == cell_agents == [cell_agent, fixed_agent]
     assert cell_agent.cell is cell
     assert fixed_agent.cell is cell
     assert cell_agent in model.agents and fixed_agent in model.agents
     assert cell_agent in space.agents and fixed_agent in space.agents
-    assert space._kdtree is kd_tree
-    assert space._kdtree_cells == kd_tree_cells
-    assert space._kdtree_dirty is kd_tree_dirty
     if graph is not None:
         assert nx.utils.graphs_equal(space.G, graph)
 

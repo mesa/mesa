@@ -15,7 +15,7 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
-from mesa.exceptions import CellFullException, SpaceException
+from mesa.exceptions import CellFullException, CellNotEmptyException
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.experimental.locations import CellLocation, ContinuousLocation
 
@@ -97,15 +97,29 @@ def test_occupied_voronoi_cell_location_cannot_be_removed(model):
     cell = mapper.cell
     point = mapper.position
     agents = list(cell.agents)
+    connections = {other: dict(other.connections) for other in model.ground.all_cells}
+    neighborhoods = {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in model.ground.all_cells
+    }
 
-    with pytest.raises(SpaceException, match="contains agents"):
+    with pytest.raises(CellNotEmptyException, match="contains 1 agent") as exc_info:
         model.ground.remove_cell(cell)
 
+    assert str(cell.coordinate) in str(exc_info.value)
+    assert cell in model.ground.all_cells
     assert mapper.cell is cell
     np.testing.assert_array_equal(mapper.position, point)
     assert list(cell.agents) == agents == [mapper]
     assert mapper in model.agents
-    assert model.ground._cells[cell.coordinate] is cell
+    assert mapper in model.ground.agents
+    assert {other: dict(other.connections) for other in model.ground.all_cells} == (
+        connections
+    )
+    assert {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in model.ground.all_cells
+    } == neighborhoods
 
 
 def test_cell_location_full_cell_keeps_agent_in_place(model):
