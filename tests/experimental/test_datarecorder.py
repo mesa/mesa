@@ -936,8 +936,13 @@ def test_parquet_recorder_cleanup_on_delete():
 def test_parquet_recorder_writes_buffers_at_exit(tmp_path):
     """Rows still buffered when a script exits are written to the file."""
     script = textwrap.dedent("""
+        import sys
+
         from mesa import Agent, Model
         from mesa.experimental.data_collection import DatasetConfig, ParquetDataRecorder
+
+        # Not imported yet, as with older pandas: the write at exit must not need it
+        sys.modules.pop("concurrent.futures.thread", None)
 
         model = Model(rng=1)
         Agent.create_agents(model, 3)

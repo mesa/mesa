@@ -415,7 +415,13 @@ class ParquetDataRecorder(BaseDataRecorder):
         # Buffers for batching writes
         self.buffers: dict[str, list] = {}
         self.buffer_size = 1000  # Write every N rows
-        # Write what is still buffered when the recorder is collected or Python exits
+        # Write what is still buffered when the recorder is collected or Python exits.
+        # Import what that write needs now: at exit, pyarrow.pandas_compat can't be
+        # imported if it still has to import concurrent.futures.thread, which
+        # registers an atexit handler
+        import pyarrow.pandas_compat  # noqa: PLC0415
+        import pyarrow.parquet  # noqa: F401, PLC0415
+
         weakref.finalize(self, _write_buffers, self.buffers, self.output_dir)
 
         super().__init__(model, config)
