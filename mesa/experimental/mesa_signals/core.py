@@ -808,7 +808,7 @@ class HasEmitters:
         if isinstance(signal_type, (str, SignalType)):
             return [signal_type]
         else:
-            return signal_type
+            return tuple(signal_type)
 
     @classmethod
     def observe_class(
