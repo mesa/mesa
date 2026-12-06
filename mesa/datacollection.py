@@ -164,12 +164,15 @@ class DataCollector:
             )
 
     def _validate_model_reporter(self, name, reporter, model):
-        """Validate model reporter and handle validation results appropriately.
+        """Validate a model reporter and return its evaluated value.
 
         Args:
             name: Name of the reporter
             reporter: Reporter definition (lambda/method/attribute/function list)
             model: Model instance
+
+        Returns:
+            The value produced by evaluating the reporter.
 
         Raises:
             ValueError: If reporter is None or has invalid format
@@ -177,20 +180,18 @@ class DataCollector:
             TypeError: If reporter type is not supported
             RuntimeError: If reporter execution fails
         """
-        self._validated = True
-
-        if isinstance(reporter, (types.LambdaType, partial)):
+        if isinstance(reporter, types.LambdaType | partial):
             try:
-                reporter(model)
+                return reporter(model)
             except Exception as e:
                 raise RuntimeError(
                     f"Lambda reporter '{name}' failed validation: {e!s}\n"
                     f"Example: lambda m: len(m.agents)"
                 ) from e
 
-        if callable(reporter) and not isinstance(reporter, (types.LambdaType, partial)):
+        if callable(reporter):
             try:
-                reporter()
+                return reporter()
             except Exception as e:
                 raise RuntimeError(
                     f"Method reporter '{name}' failed validation: {e!s}"
@@ -198,18 +199,18 @@ class DataCollector:
 
         if isinstance(reporter, str):
             try:
-                if not hasattr(model, reporter):
-                    raise AttributeError(
-                        f"Model reporter '{name}' references non-existent attribute '{reporter}'\n"
-                    )
-                getattr(model, reporter)
+                return getattr(model, reporter)
             except AttributeError as e:
                 raise AttributeError(
-                    f"Model reporter '{name}' attribute validation failed: {e!s}\n"
+                    f"Model reporter '{name}' attribute validation failed: "
+                    f"Model reporter '{name}' references non-existent attribute '{reporter}'\n"
                 ) from e
 
         if isinstance(reporter, list):
             self._check_list_reporter(name, reporter)
+            return reporter[0](*reporter[1])
+
+        return reporter()
 
     def _new_model_reporter(self, name, reporter):
         """Add a new model-level reporter to collect.
@@ -374,15 +375,14 @@ class DataCollector:
         Reporter side effects are not rolled back.
         """
         if self.model_reporters:
-            if not self._validated:
-                for name, reporter in self.model_reporters.items():
-                    self._validate_model_reporter(name, reporter, model)
-
             # Evaluate the whole model row before updating stored columns.
             model_values = {}
+            validate = not self._validated
             for var, reporter in self.model_reporters.items():
+                if validate:
+                    value = self._validate_model_reporter(var, reporter, model)
                 # Check if lambda or partial function
-                if isinstance(reporter, types.LambdaType | partial):
+                elif isinstance(reporter, types.LambdaType | partial):
                     value = reporter(model)
                 # Check if model attribute
                 elif isinstance(reporter, str):
@@ -397,6 +397,8 @@ class DataCollector:
 
                 # Store a copy so references cannot change values across steps.
                 model_values[var] = deepcopy(value)
+
+            self._validated = True
 
             for var, value in model_values.items():
                 self.model_vars[var].append(value)

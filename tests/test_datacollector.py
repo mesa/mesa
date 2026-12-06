@@ -920,6 +920,105 @@ class TestPartialReporterValidation(unittest.TestCase):
         self.assertEqual(data["AgentsTimesTwo"][0], 6)
 
 
+def test_model_reporters_evaluated_once_on_first_collect():
+    """Each model reporter must run exactly once on first collect() (#4357)."""
+    calls = {
+        "lambda": 0,
+        "partial": 0,
+        "method": 0,
+        "list": 0,
+        "property": 0,
+    }
+
+    def partial_reporter(model, step_val):
+        calls["partial"] += 1
+        return step_val
+
+    def list_reporter(arg):
+        calls["list"] += 1
+        return arg
+
+    class SideEffectModel(Model):
+        def __init__(self):
+            super().__init__()
+            self.births = 5
+            self.datacollector = DataCollector(
+                model_reporters={
+                    "Lambda": lambda m: _bump("lambda", m.births),
+                    "Partial": partial(partial_reporter, step_val=2),
+                    "Method": self.report_births,
+                    "List": [list_reporter, ["ok"]],
+                    "Property": "prop_value",
+                }
+            )
+
+        def report_births(self):
+            calls["method"] += 1
+            births = self.births
+            self.births = 0
+            return births
+
+        @property
+        def prop_value(self):
+            calls["property"] += 1
+            return 99
+
+    def _bump(key, val):
+        calls[key] += 1
+        return val
+
+    model = SideEffectModel()
+    model.datacollector.collect(model)
+
+    assert calls == {
+        "lambda": 1,
+        "partial": 1,
+        "method": 1,
+        "list": 1,
+        "property": 1,
+    }
+    df = model.datacollector.get_model_vars_dataframe()
+    assert df["Lambda"].tolist() == [5]
+    assert df["Partial"].tolist() == [2]
+    assert df["Method"].tolist() == [5]
+    assert df["List"].tolist() == ["ok"]
+    assert df["Property"].tolist() == [99]
+
+    model.births = 3
+    model.datacollector.collect(model)
+
+    assert calls == {
+        "lambda": 2,
+        "partial": 2,
+        "method": 2,
+        "list": 2,
+        "property": 2,
+    }
+    df = model.datacollector.get_model_vars_dataframe()
+    assert df["Method"].tolist() == [5, 3]
+
+
+def test_failed_validation_leaves_collector_unvalidated():
+    """A validation failure must not mark the DataCollector as validated."""
+    model = Model()
+    dc = DataCollector(
+        model_reporters={
+            "ok": lambda m: 1,
+            "missing": "not_yet_defined",
+        }
+    )
+    with pytest.raises(AttributeError, match="not_yet_defined"):
+        dc.collect(model)
+
+    assert dc._validated is False
+    assert dc.model_vars == {"ok": [], "missing": []}
+
+    model.not_yet_defined = 42
+    dc.collect(model)
+    assert dc._validated is True
+    assert dc.model_vars == {"ok": [1], "missing": [42]}
+
+
 def test_mutable_data_independence():
     """Test that mutable agent data is deep-copied, preventing historical records from changing."""
 
