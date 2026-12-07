@@ -453,6 +453,7 @@ def ComponentsView(
                                 lambda old: {**old, current_page_id: new_layout}
                             )
 
+                        solara.Style(_GRID_ITEM_IMAGE_CSS)
                         solara.GridDraggable(
                             items=[c(model) for c in page_components],
                             grid_layout=page_layout,
@@ -887,6 +888,17 @@ def UserInputs(user_params, on_change=None):
             )
         else:
             raise ValueError(f"{input_type} is not a supported input type")
+
+
+# Space views are drawn as images at their natural size. Scale them down to fit
+# their grid card instead of letting the tab window cut off the bottom.
+_GRID_ITEM_IMAGE_CSS = """
+.vgl-item img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+"""
 
 
 def make_initial_grid_layout(num_components):
