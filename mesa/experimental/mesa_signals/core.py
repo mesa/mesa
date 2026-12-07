@@ -744,20 +744,23 @@ class HasEmitters:
         key = (observable, signal_type)
 
         for subs_dict in (self.subscribers, self._class_subscribers):
-            observers = subs_dict.get(key, [])
+            observers = list(subs_dict.get(key, ()))
             if not observers:
                 continue
 
-            active_observers = []
             for observer in observers:
-                if active_observer := observer():
-                    active_observer(signal)
-                    active_observers.append(observer)
+                if (active_observer := observer()) is None:
+                    continue
+                if observer not in subs_dict.get(key, ()):
+                    continue
+                active_observer(signal)
 
-            if active_observers:
-                subs_dict[key] = active_observers
-            else:
-                del subs_dict[key]
+            if key in subs_dict:
+                live = [ref for ref in subs_dict[key] if ref() is not None]
+                if live:
+                    subs_dict[key] = live
+                else:
+                    del subs_dict[key]
 
     def batch(self):
         """Return a context manager that batches signals.

@@ -1765,3 +1765,121 @@ def test_generator_signal_types_register_observer():
     model.value = 10
 
     assert len(calls) == 1
+
+
+def test_unobserve_and_observe_during_notification():
+    """Handlers calling unobserve/observe during notification update subscriptions."""
+
+    class Trader(HasEmitters):
+        wealth = Observable()
+
+    trader = Trader()
+    trader.wealth = 0
+    calls = []
+
+    def later(signal):
+        calls.append(("later", signal.additional_kwargs["new"]))
+
+    def once(signal):
+        calls.append(("once", signal.additional_kwargs["new"]))
+        trader.unobserve("wealth", ObservableSignals.CHANGED, once)
+        trader.observe("wealth", ObservableSignals.CHANGED, later)
+
+    trader.observe("wealth", ObservableSignals.CHANGED, once)
+    for val in (1, 2, 3):
+        trader.wealth = val
+
+    assert calls == [("once", 1), ("later", 2), ("later", 3)]
+
+
+def test_unobserve_sole_handler_during_notification_clears_subscribers():
+    """A sole handler unobserving itself is not re-added after notification."""
+
+    class Trader(HasEmitters):
+        wealth = Observable()
+
+    trader = Trader()
+    calls = []
+
+    def once(signal):
+        calls.append(signal.additional_kwargs["new"])
+        trader.unobserve("wealth", ObservableSignals.CHANGED, once)
+
+    trader.observe("wealth", ObservableSignals.CHANGED, once)
+    trader.wealth = 1
+    trader.wealth = 2
+
+    assert calls == [1]
+    assert ("wealth", ObservableSignals.CHANGED) not in trader.subscribers
+
+
+def test_unobserve_class_during_notification():
+    """Class-level handlers calling unobserve_class/observe_class stay updated."""
+
+    class ClassTrader(HasEmitters):
+        wealth = Observable()
+
+    calls = []
+
+    def later(signal):
+        calls.append(("later", signal.additional_kwargs["new"]))
+
+    def once(signal):
+        calls.append(("once", signal.additional_kwargs["new"]))
+        ClassTrader.unobserve_class("wealth", ObservableSignals.CHANGED, once)
+        ClassTrader.observe_class("wealth", ObservableSignals.CHANGED, later)
+
+    try:
+        ClassTrader.observe_class("wealth", ObservableSignals.CHANGED, once)
+        trader = ClassTrader()
+        for val in (1, 2, 3):
+            trader.wealth = val
+        assert calls == [("once", 1), ("later", 2), ("later", 3)]
+    finally:
+        ClassTrader.clear_all_class_subscriptions("wealth")
+
+
+def test_handler_unobserving_sibling_during_notification():
+    """A sibling unobserved earlier in the same notification is not called."""
+
+    class Trader(HasEmitters):
+        wealth = Observable()
+
+    trader = Trader()
+    calls = []
+
+    def second(signal):
+        calls.append(("second", signal.additional_kwargs["new"]))
+
+    def first(signal):
+        calls.append(("first", signal.additional_kwargs["new"]))
+        trader.unobserve("wealth", ObservableSignals.CHANGED, second)
+
+    trader.observe("wealth", ObservableSignals.CHANGED, first)
+    trader.observe("wealth", ObservableSignals.CHANGED, second)
+    trader.wealth = 1
+    trader.wealth = 2
+
+    assert calls == [("first", 1), ("first", 2)]
+
+
+def test_dead_weakref_observer_pruned_during_notification():
+    """Garbage-collected weakref observers are skipped and pruned after notify."""
+    import gc  # noqa: PLC0415
+
+    class Trader(HasEmitters):
+        wealth = Observable()
+
+    class Listener:
+        def on_change(self, signal):
+            pass
+
+    trader = Trader()
+    listener = Listener()
+    trader.observe("wealth", ObservableSignals.CHANGED, listener.on_change)
+
+    del listener
+    gc.collect()
+
+    trader.wealth = 1
+    assert ("wealth", ObservableSignals.CHANGED) not in trader.subscribers
