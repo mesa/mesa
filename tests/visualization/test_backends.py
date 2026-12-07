@@ -664,9 +664,32 @@ def test_altair_backend_draw_agents():
         "filled": np.array([True, True]),
         "stroke": np.array(["black", "black"]),
         "tooltip": np.array([None, None]),
+        "order": np.array([1, 1]),
     }
     ab.space_drawer.get_viz_limits = MagicMock(return_value=(0, 10, 0, 10))
     assert ab.draw_agents(arguments) is not None
+
+
+def test_altair_backend_draw_agents_paints_higher_zorder_on_top():
+    """A higher zorder is painted on top, whatever order the agents were placed in."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    for zorder in (2, 1):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(0, 0)]
+        agent.zorder = zorder
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(zorder=agent.zorder)
+    )
+    chart = renderer.draw_agents()
+
+    # Vega-Lite paints marks that aren't stacked in the order of this field
+    assert chart.to_dict()["encoding"]["order"] == {
+        "field": "order",
+        "type": "quantitative",
+    }
+    assert chart.data["order"].tolist() == [2, 1]
 
 
 def test_altair_backend_draw_property_layer():
@@ -958,6 +981,7 @@ def test_to_numpy_argument_array_mixed_face_colors():
         "original_stroke",
         "viz_fill_color",
         "viz_stroke_color",
+        "order",
     ],
 )
 @pytest.mark.parametrize("colors", [["red", "blue"], [2, 4]])
@@ -975,6 +999,7 @@ def test_altair_tooltip_does_not_overwrite_rendering_columns(key, colors):
         "filled": np.array([True, False]),
         "stroke": np.array(["black", "green"]),
         "tooltip": np.array([None, None]),
+        "order": np.array([1, 1]),
     }
     control = backend.draw_agents(arguments)
     arguments["tooltip"] = np.array([{key: 99}, {key: None}], dtype=object)
@@ -1014,6 +1039,7 @@ def test_altair_tooltip_heterogeneous_keys_and_labels():
             ],
             dtype=object,
         ),
+        "order": np.ones(3),
     }
     chart = backend.draw_agents(arguments)
     tooltips = chart.to_dict()["encoding"]["tooltip"]
@@ -1046,6 +1072,7 @@ def _tooltip_chart(tooltips, **kwargs):
             "filled": np.ones(count, dtype=bool),
             "stroke": np.array(["black"] * count),
             "tooltip": np.array(tooltips, dtype=object),
+            "order": np.ones(count),
         },
         **kwargs,
     )

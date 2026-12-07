@@ -247,6 +247,7 @@ class AltairBackend(AbstractRenderer):
             "original_color": arguments["color"],
             "is_filled": arguments["filled"],
             "original_stroke": arguments["stroke"],
+            "order": arguments["order"],
         }
         df = pd.DataFrame(df_data)
 
@@ -386,6 +387,8 @@ class AltairBackend(AbstractRenderer):
                     "strokeWidth:Q", scale=alt.Scale(domain=[0, 1])
                 ),
                 tooltip=tooltip_list,
+                # A higher zorder is painted on top, as in Matplotlib
+                order=alt.Order("order:Q"),
             )
             .properties(title=title, width=chart_width, height=chart_height)
         )
