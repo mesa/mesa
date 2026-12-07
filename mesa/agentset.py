@@ -39,6 +39,9 @@ _MISSING = object()
 # numpy scalars (other than np.float64) are not subclasses of int / float
 _INT_TYPES = (int, np.integer)
 _FLOAT_TYPES = (float, np.floating)
+# numpy scalars whose arithmetic differs from Python's: fixed-width numbers
+# overflow, and numpy bools add as logical OR (True + True is True)
+_NUMPY_NUMBER_TYPES = (np.integer, np.floating, np.bool_)
 
 
 def _normalize_count(value: Any, name: str) -> int | float:
@@ -384,9 +387,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             if replace:
                 # Avoid fixed-width NumPy arithmetic in random.choices' cumulative sum.
                 w = [
-                    weight.item()
-                    if isinstance(weight, (np.integer, np.floating))
-                    else weight
+                    weight.item() if isinstance(weight, _NUMPY_NUMBER_TYPES) else weight
                     for weight in w
                 ]
                 # Scale weights only when their total overflows.

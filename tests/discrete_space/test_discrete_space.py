@@ -34,6 +34,7 @@ from mesa.exceptions import (
     AgentMissingException,
     CellFullException,
     CellMissingException,
+    CellNotEmptyException,
     ConnectionMissingException,
     SpaceException,
 )
@@ -609,6 +610,59 @@ def test_network_undirected_remove_cell_unchanged():
     assert list(grid.G.nodes) == [0, 2]
 
 
+@pytest.mark.parametrize("kind", ["directed", "undirected", "voronoi"])
+def test_remove_occupied_cell_is_rejected_without_mutation(kind):
+    """Occupied cells stay registered, connected, and spatially indexed."""
+    if kind == "directed":
+        space = Network(
+            nx.DiGraph([(0, 1), (1, 2), (2, 0)]),
+            layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
+            random=random.Random(42),
+        )
+    elif kind == "undirected":
+        space = Network(
+            nx.Graph([(0, 1), (1, 2), (2, 0)]),
+            layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
+            random=random.Random(42),
+        )
+    else:
+        space = VoronoiGrid([(0, 0), (2, 0), (0, 2)], random=random.Random(42))
+
+    model = Model(rng=42)
+    cell = next(iter(space.all_cells))
+    cell_agent = CellAgent(model)
+    cell_agent.cell = cell
+    fixed_agent = FixedAgent(model)
+    fixed_agent.cell = cell
+
+    # Snapshot observable topology and agent state before attempting removal.
+    neighborhoods = {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in space.all_cells
+    }
+    graph = space.G.copy() if isinstance(space, Network) else None
+    connections = {other: dict(other.connections) for other in space.all_cells}
+    cell_agents = list(cell.agents)
+
+    with pytest.raises(CellNotEmptyException, match="contains 2 agents") as exc_info:
+        space.remove_cell(cell)
+
+    assert str(cell.coordinate) in str(exc_info.value)
+    assert cell in space.all_cells
+    assert {other: dict(other.connections) for other in space.all_cells} == connections
+    assert {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in space.all_cells
+    } == neighborhoods
+    assert list(cell.agents) == cell_agents == [cell_agent, fixed_agent]
+    assert cell_agent.cell is cell
+    assert fixed_agent.cell is cell
+    assert cell_agent in model.agents and fixed_agent in model.agents
+    assert cell_agent in space.agents and fixed_agent in space.agents
+    if graph is not None:
+        assert nx.utils.graphs_equal(space.G, graph)
+
+
 def test_voronoigrid():
     """Test VoronoiGrid."""
     # Index 0: [0, 1]
@@ -643,6 +697,10 @@ def test_voronoigrid():
         with pytest.raises(ValueError, match="distinct"):
             VoronoiGrid(duplicated, random=random.Random(42))
 
+    for empty in ([], ()):
+        with pytest.raises(ValueError, match="Centroids"):
+            VoronoiGrid(empty, random=random.Random(42))
+
 
 @pytest.mark.parametrize(
     ("points", "edges"),
@@ -657,7 +715,11 @@ def test_voronoigrid():
 )
 def test_voronoigrid_full_triangulation(points, edges):
     """Every pair of centroids whose regions share an edge is connected."""
-    grid = VoronoiGrid(points, random=random.Random(42))
+    # Bounds wide enough that every pair of neighbouring regions meets inside
+    # them; the long hull edge in the last case only meets far from the points.
+    grid = VoronoiGrid(
+        points, random=random.Random(42), bounds=[[-1e6, 1e6], [-1e6, 1e6]]
+    )
 
     # A full triangulation of n points, h of them on the hull, has 3n - 3 - h
     # edges. Which diagonal joins points on one circle can vary, so only the
@@ -668,6 +730,22 @@ def test_voronoigrid_full_triangulation(points, edges):
         for other in cell.connections.values()
     }
     assert len(found) == edges
+
+
+def test_voronoigrid_regions_apart_are_not_connected():
+    """Cells are connected only if their regions touch inside the bounds."""
+    # Cells 0 and 1 are Delaunay neighbours, but cell 2 lies between them, so
+    # their regions only meet below y = -24.75.
+    points = [[0, 0], [10, 0], [5, 0.5], [5, 5]]
+
+    grid = VoronoiGrid(points, random=random.Random(42))
+    assert grid._cells[1] not in grid._cells[0].neighborhood
+    assert grid._cells[0] not in grid._cells[1].neighborhood
+    assert sorted(grid._cells[0].connections) == [2, 3]
+
+    grid = VoronoiGrid(points, random=random.Random(42), bounds=[[0, 10], [-30, 5]])
+    assert grid._cells[1] in grid._cells[0].neighborhood
+    assert grid._cells[0] in grid._cells[1].neighborhood
 
 
 def test_voronoigrid_far_from_origin():
@@ -1998,6 +2076,12 @@ def test_hexGridMovingAgent():
     agent.move("w")
     assert agent.cell.coordinate == (4, 2)
 
+    # Invalid direction must still raise even when distance is 0.
+    with pytest.raises(ValueError, match="Invalid hex direction"):
+        agent.move("invalid", distance=0)
+    agent.move("w", distance=0)
+    assert agent.cell.coordinate == (4, 2)
+
 
 def test_move_unplaced_agent_raises():
     """Moving an unplaced discrete-space agent raises SpaceException with context."""
@@ -2263,19 +2347,19 @@ def test_fixed_agent_remove_unplaced_raises():
     assert agent.cell is None
 
 
-def test_fixed_agent_remove_twice_raises():
-    """A second remove() raises SpaceException, since the agent is no longer in a cell."""
+def test_fixed_agent_remove_twice_is_noop():
+    """A second remove() leaves a removed FixedAgent unchanged."""
     model = Model()
     cell = Cell((1,), capacity=None, random=random.Random())
     agent = FixedAgent(model)
     agent.cell = cell
 
     agent.remove()
-    with pytest.raises(
-        SpaceException,
-        match=f"Cannot remove FixedAgent {agent.unique_id}:.*not in a cell",
-    ):
-        agent.remove()
+    agent.remove()
+
+    assert agent not in model.agents
+    assert agent.cell is None
+    assert agent not in cell.agents
 
 
 def test_fixed_agent_cannot_unassign_after_placement():
