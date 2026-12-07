@@ -7,6 +7,7 @@ It contains:
 
 - Number checks: accepting Python and numpy numbers alike for counts and
   fractions, and converting numpy scalars to plain Python values.
+- A check that a time value is not NaN or infinite.
 - Type aliases for seeds and random number generators.
 - Weak references to callbacks, as used by events and signals.
 
@@ -16,6 +17,7 @@ import it without creating an import cycle.
 
 from __future__ import annotations
 
+import math
 import types
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -31,6 +33,7 @@ __all__ = [
     "NUMPY_NUMBER_TYPES",
     "RNGLike",
     "SeedLike",
+    "check_time",
     "convert_numpy_scalar",
     "create_callable_reference",
     "get_owner",
@@ -69,6 +72,14 @@ def normalize_count(value: Any, name: str) -> int | float:
             f"{name} must be an integer or float, got {type(value).__name__}."
         )
     return int(value) if isinstance(value, INT_TYPES) else float(value)
+
+
+def check_time(
+    value: float | int, name: str = "time", *, allow_inf: bool = False
+) -> None:
+    """Raise ValueError if value is NaN, or infinite unless allow_inf is True."""
+    if math.isnan(value) or (not allow_inf and math.isinf(value)):
+        raise ValueError(f"{name} must be a finite number, got {value}")
 
 
 def resolve_at_most(at_most: Any, size: int) -> int | float:

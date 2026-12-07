@@ -31,7 +31,7 @@ from heapq import heapify, heappop, heappush, nsmallest
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
-from mesa.utils import create_callable_reference, get_owner
+from mesa.utils import check_time, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -115,6 +115,7 @@ class Event:
             function_kwargs: keyword arguments for the callable
         """
         super().__init__()
+        check_time(time)
         self.time = time
         self.priority = priority.value
         self._canceled = False
@@ -217,6 +218,9 @@ class Schedule:
             raise ValueError(
                 f"Schedule count must be > 0 if provided, got {self.count}"
             )
+
+        if self.end is not None:
+            check_time(self.end, "end", allow_inf=True)
 
         if self.start is not None and self.end is not None and self.start > self.end:
             raise ValueError(

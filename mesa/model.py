@@ -31,7 +31,7 @@ from mesa.time import (
     Priority,
     Schedule,
 )
-from mesa.utils import RNGLike, SeedLike, create_callable_reference
+from mesa.utils import RNGLike, SeedLike, check_time, create_callable_reference
 
 _mesa_logger = create_module_logger()
 
@@ -155,7 +155,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Args:
             until: The time to advance to
 
+        Raises:
+            ValueError: If until is not a finite number.
         """
+        check_time(until, "until")
         if until < self.time:
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
@@ -337,13 +340,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             The scheduled Event (can be used to cancel)
 
         Raises:
-            ValueError: If both or neither of at/after are specified
-            ValueError: If both or neither of at/after are specified, or if the scheduled time is in the past.
+            ValueError: If both or neither of at/after are specified, if the scheduled
+                time is in the past or not finite, or if function is not alive at Event creation.
         """
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
         time = at if at is not None else self.time + after
+
         # Enforce monotonic time progression
         if time < self.time:
             raise ValueError(
@@ -396,6 +400,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Args:
             duration: Time units to advance
+
+        Raises:
+            ValueError: If duration or resulting target time is not finite.
         """
         self._advance_time(self.time + duration)
 
@@ -405,6 +412,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Args:
             end_time: Absolute time to run until
+
+        Raises:
+            ValueError: If end_time is not finite.
 
         If model.time is larger than end_time, the method returns directly.
 
