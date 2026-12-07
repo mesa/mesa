@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import random
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -31,11 +31,7 @@ from mesa.time import (
     Priority,
     Schedule,
 )
-from mesa.time.events import _create_callable_reference
-
-SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
-RNGLike = np.random.Generator | np.random.BitGenerator
-
+from mesa.utils import RNGLike, SeedLike, create_callable_reference
 
 _mesa_logger = create_module_logger()
 
@@ -355,7 +351,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 f"Scheduled time is {time}, but current time is {self.time}"
             )
 
-        callback_ref = _create_callable_reference(function)
+        callback_ref = create_callable_reference(function)
         function = None
         function = callback_ref()
         if function is None:
@@ -385,7 +381,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             ValueError: If the schedule start time is in the past, or if nothing
                 else keeps the function alive (e.g., an inline functools.partial).
         """
-        callback_ref = _create_callable_reference(function)
+        callback_ref = create_callable_reference(function)
         function = None
         function = callback_ref()
         if function is None:

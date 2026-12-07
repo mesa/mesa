@@ -1,0 +1,153 @@
+"""Helpers shared across Mesa's modules.
+
+This module is for Mesa's internal use. It is not exposed through ``mesa`` and
+is not part of the public API, so its contents can change without notice.
+
+It contains:
+
+- Number checks: accepting Python and numpy numbers alike for counts and
+  fractions, and converting numpy scalars to plain Python values.
+- Type aliases for seeds and random number generators.
+- Weak references to callbacks, as used by events and signals.
+
+It only depends on the standard library and numpy, so any Mesa module can
+import it without creating an import cycle.
+"""
+
+from __future__ import annotations
+
+import types
+from collections.abc import Callable, Sequence
+from functools import partial
+from types import MethodType
+from typing import Any
+from weakref import ReferenceType, WeakMethod, ref
+
+import numpy as np
+
+__all__ = [
+    "FLOAT_TYPES",
+    "INT_TYPES",
+    "NUMPY_NUMBER_TYPES",
+    "RNGLike",
+    "SeedLike",
+    "convert_numpy_scalar",
+    "create_callable_reference",
+    "get_owner",
+    "normalize_count",
+    "resolve_at_most",
+]
+
+# Seeds and random number generators accepted by models and scenarios
+SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
+RNGLike = np.random.Generator | np.random.BitGenerator
+
+# numpy scalars (other than np.float64) are not subclasses of int / float
+INT_TYPES = (int, np.integer)
+FLOAT_TYPES = (float, np.floating)
+# numpy scalars whose arithmetic differs from Python's: fixed-width numbers
+# overflow, and numpy bools add as logical OR (True + True is True)
+NUMPY_NUMBER_TYPES = (np.integer, np.floating, np.bool_)
+
+
+def normalize_count(value: Any, name: str) -> int | float:
+    """Check that value is a real number and return it as a plain Python int or float.
+
+    Accepts Python and numpy integers and floats. Booleans (Python and numpy) are rejected.
+
+    Args:
+        value: the value to check
+        name: the name of the argument, used in the error message
+
+    Raises:
+        TypeError: If value is not an integer or float, or is a boolean.
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, INT_TYPES + FLOAT_TYPES
+    ):
+        raise TypeError(
+            f"{name} must be an integer or float, got {type(value).__name__}."
+        )
+    return int(value) if isinstance(value, INT_TYPES) else float(value)
+
+
+def resolve_at_most(at_most: Any, size: int) -> int | float:
+    """Turn an ``at_most`` argument into a maximum count.
+
+    Args:
+        at_most: a non-negative integer, a fraction in (0.0, 1.0], or infinity
+        size: the number of items the fraction applies to
+
+    Returns:
+        The maximum number of items to select; infinity if there is no limit.
+
+    Raises:
+        TypeError: If at_most is not an integer or float, or is a boolean.
+        ValueError: If at_most is a negative integer, or a float not in the range (0.0, 1.0].
+    """
+    at_most = normalize_count(at_most, "at_most")
+
+    if isinstance(at_most, int):
+        if at_most < 0:
+            raise ValueError(f"Integer at_most must be non-negative, got {at_most}.")
+        return at_most
+
+    if at_most == float("inf"):
+        return at_most
+
+    if not (0.0 < at_most <= 1.0):  # also rejects NaN
+        raise ValueError(
+            f"Fractional at_most must be in the range (0.0, 1.0], got {at_most}."
+        )
+    return int(size * at_most)  # Note that it rounds down (floor)
+
+
+def convert_numpy_scalar(value: Any) -> int | float | bool:
+    """Return a numpy integer, float or bool as the matching plain Python value.
+
+    np.integer and np.floating cover every width (e.g. int8..int64, uint*,
+    float16/float32/float64), so narrower dtypes are not missed.
+
+    Raises:
+        TypeError: If value is not a numpy integer, float or bool.
+    """
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, np.bool_):
+        return bool(value)
+    raise TypeError(f"{type(value).__name__} is not a numpy scalar")
+
+
+def create_callable_reference(
+    function: Callable[..., None],
+) -> ReferenceType[Any] | WeakMethod:
+    """Validate and create a weak-reference wrapper for a callback."""
+    if not callable(function):
+        raise TypeError("function must be a callable")
+
+    if isinstance(function, types.FunctionType) and function.__name__ == "<lambda>":
+        raise ValueError("function must be alive at Event creation.")
+
+    if isinstance(function, MethodType):
+        function_ref = WeakMethod(function)
+    else:
+        try:
+            function_ref = ref(function)
+        except TypeError as exc:
+            raise TypeError("function must be weak referenceable") from exc
+
+    return function_ref
+
+
+def get_owner(function: Callable[..., Any]) -> tuple[Callable[..., Any], Any]:
+    """Unwrap partials and return the underlying callable and its ``__self__``.
+
+    A callable counts as owned by an agent when that ``__self__`` has ``_removed``,
+    so a method of the agent itself or a partial of one. A method of an object the
+    agent holds (e.g. ``self.brain.decide``) is owned by that object, not the agent.
+    """
+    while type(function) is partial:
+        function = function.func
+    return function, getattr(function, "__self__", None)

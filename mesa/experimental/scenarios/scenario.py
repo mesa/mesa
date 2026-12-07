@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import warnings
 from collections import defaultdict
-from collections.abc import Sequence
 from functools import partial
 from itertools import count
 from typing import Any, ClassVar
@@ -12,8 +11,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pandas as pd
 
-SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
-RNGLike = np.random.Generator | np.random.BitGenerator
+from mesa.utils import RNGLike, SeedLike
 
 # Reserved replication_id for a source/parent scenario: one that has not been
 # derived from spawn_replications (its rng is the original seed, not a
