@@ -102,7 +102,7 @@ class InteractiveConsole(code.InteractiveConsole):
 
     def __init__(self, locals_dict=None):
         """Initialize the InteractiveConsole with the provided locals dictionary."""
-        super().__init__(locals=locals_dict or {})
+        super().__init__(locals=locals_dict if locals_dict is not None else {})
         self.capturer = CaptureOutput()
 
     def push(self, line):
@@ -283,7 +283,6 @@ class ConsoleManager:
     def set_model(self, model) -> None:
         """Make ``model`` in the console refer to the given model."""
         self.locals_dict["model"] = model
-        self.console.locals["model"] = model
 
     def clear_console(self) -> None:
         """Clear the console history and reset the console state."""
