@@ -1,6 +1,7 @@
 # noqa: D100
 import copy
 import gc
+import math
 import random
 import weakref
 
@@ -167,6 +168,14 @@ def test_boid_flockers():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_boid_initial_headings():
+    """Each boid faces its travel direction before the first simulation step."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=4))
+    for boid in model.agents:
+        dx, dy = boid.direction
+        assert boid.angle == pytest.approx(math.degrees(math.atan2(dy, dx)))
 
 
 def test_epstein():  # noqa: D103
