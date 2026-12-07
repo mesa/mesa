@@ -456,11 +456,11 @@ class HasEmitters:
 
     Subscriptions hold their handlers by weak reference, so subscribing does
     not keep a handler alive. A bound method stays subscribed as long as its
-    object exists. Passing a ``lambda`` raises ``ValueError``. Other
-    short-lived handlers (such as a function defined inside another function or
-    an inline ``functools.partial``) are dropped as soon as nothing else refers
-    to them, and are then no longer called; keep a reference to such a
-    handler, or use a method or a module-level function instead.
+    object exists. A function defined inside another function is dropped as soon
+    as nothing else refers to it, and is then no longer called; keep a
+    reference to such a handler, or use a method or a module-level function
+    instead. Passing a ``lambda`` or an already-collected handler (such as an
+    inline ``functools.partial``) raises ``ValueError``.
 
     Subscriptions are kept when the object is deep-copied or pickled, as far
     as their handlers come along. A bound method is re-bound to a copy of its
@@ -585,11 +585,18 @@ class HasEmitters:
         Raises:
             ValueError: if the Observable <name> is not registered, if the
                 Observable does not emit the given signal_type, or if ``handler``
-                is a ``lambda``.
+                is a ``lambda`` or already dead at subscription.
             TypeError: if ``handler`` is not callable or cannot be weak-referenced.
 
         """
-        self._register_observer(self.subscribers, observable_name, signal_type, handler)
+        handler_ref = _create_callable_reference(
+            handler,
+            error_message="handler must be alive at subscription.",
+        )
+        handler = None
+        self._register_observer(
+            self.subscribers, observable_name, signal_type, handler_ref
+        )
 
     @classmethod
     def _unregister_observer(
@@ -842,11 +849,16 @@ class HasEmitters:
         Raises:
             ValueError: if the Observable <name> is not registered, if the
                 Observable does not emit the given signal_type, or if ``handler``
-                is a ``lambda``.
+                is a ``lambda`` or already dead at subscription.
             TypeError: if ``handler`` is not callable or cannot be weak-referenced.
         """
+        handler_ref = _create_callable_reference(
+            handler,
+            error_message="handler must be alive at subscription.",
+        )
+        handler = None
         cls._register_observer(
-            cls._class_subscribers, observable_name, signal_type, handler
+            cls._class_subscribers, observable_name, signal_type, handler_ref
         )
 
     @classmethod
@@ -855,13 +867,11 @@ class HasEmitters:
         subs_dict: dict,
         observable_name: ObservableName,
         signal_type: SignalSpec,
-        handler: Callable,
+        handler_ref: weakref.ref,
     ):
-        """Shared logic to validate and register an observer to a dictionary."""
-        handler_ref = _create_callable_reference(
-            handler,
-            error_message="handler must be alive at subscription.",
-        )
+        """Shared logic to validate and register an observer reference to a dictionary."""
+        if handler_ref() is None:
+            raise ValueError("handler must be alive at subscription.")
         names = cls._process_name(observable_name)
         target_signals = cls._process_signal_type(signal_type)
 

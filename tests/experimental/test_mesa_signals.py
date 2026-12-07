@@ -1789,8 +1789,8 @@ def test_observe_rejects_lambda_handler(use_class):
 
 
 @pytest.mark.parametrize("use_class", [False, True])
-def test_observe_accepts_live_bound_method_and_partial(use_class):
-    """Retained partial and bound-method handlers stay subscribed while kept alive."""
+def test_observe_rejects_inline_partial_and_dead_bound_method(use_class):
+    """Handlers already collected at subscription raise ValueError; live ones work."""
 
     class TrackedModel(HasEmitters):
         value = Observable()
@@ -1799,7 +1799,7 @@ def test_observe_accepts_live_bound_method_and_partial(use_class):
             super().__init__()
             self.value = 0
 
-    class Receiver:
+    class TemporaryReceiver:
         def on_change(self, msg):
             seen.append(("method", msg.additional_kwargs["new"]))
 
@@ -1811,8 +1811,20 @@ def test_observe_accepts_live_bound_method_and_partial(use_class):
     model = TrackedModel()
     subscribe = TrackedModel.observe_class if use_class else model.observe
 
+    with pytest.raises(ValueError, match="alive"):
+        subscribe("value", ObservableSignals.CHANGED, partial(record, "dead"))
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe(
+            "value",
+            ObservableSignals.CHANGED,
+            TemporaryReceiver().on_change,
+        )
+
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
     kept_partial = partial(record, "kept")
-    kept_receiver = Receiver()
+    kept_receiver = TemporaryReceiver()
     subscribe("value", ObservableSignals.CHANGED, kept_partial)
     subscribe("value", ObservableSignals.CHANGED, kept_receiver.on_change)
     model.value = 5
