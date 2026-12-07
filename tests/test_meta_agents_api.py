@@ -601,19 +601,18 @@ def test_find_combinations_evaluation_returns_none():
 
 
 def test_find_combinations_with_range_size():
-    """find_combinations with tuple size generates combinations across range."""
+    """Lists and generators produce the same ordered groups for every size."""
     model = Model()
     agents = [Agent(model) for _ in range(4)]
 
-    combos = MetaAgents.find_combinations(
-        agents,
-        size=(2, 3),
-        evaluation_func=lambda g: float(len(g)),
-    )
-    sizes = {len(group) for group, _ in combos}
-    assert sizes == {2, 3}
-    # C(4,2) + C(4,3) = 6 + 4 = 10
+    combos = MetaAgents.find_combinations(agents, size=(2, 3), evaluation_func=len)
     assert len(combos) == 10
+    assert [len(group) for group, _ in combos] == [2] * 6 + [3] * 4
+
+    generator_combos = MetaAgents.find_combinations(
+        (agent for agent in agents), size=(2, 3), evaluation_func=len
+    )
+    assert generator_combos == combos
 
 
 # ── coverage for at_level BFS depth-skip branch ──
