@@ -215,15 +215,41 @@ class TestEventExecution:
         with pytest.warns(RuntimeWarning, match="Brain.decide"):
             event.execute()
 
-    def test_silent_when_dead_callable_was_a_partial_of_an_agent_method(self):
+    def test_warns_when_dead_partial_belongs_to_a_live_agent(self):
+        model = Model()
+        agent = Agent(model)
+        callback = partial(agent.remove)
+        event = Event(10, callback)
+        del callback
+        gc.collect()
+
+        with pytest.warns(RuntimeWarning, match="Agent.remove"):
+            event.execute()
+        assert agent in model.agents
+
+    def test_silent_when_dead_partial_belongs_to_a_removed_agent(self):
         model = Model()
         agent = Agent(model)
         event = Event(10, partial(agent.remove))
+        agent.remove()
         del agent
         gc.collect()
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             event.execute()
+
+    def test_pickled_event_warns_when_dead_partial_belongs_to_a_live_agent(self):
+        model = Model()
+        agent = Agent(model)
+        callback = partial(agent.remove)
+        event = Event(10, callback)
+        del callback
+        gc.collect()
+
+        restored_model, restored_event = pickle.loads(pickle.dumps((model, event)))  # noqa: S301
+        assert len(restored_model.agents) == 1
+        with pytest.warns(RuntimeWarning, match="Agent.remove"):
+            restored_event.execute()
 
     def test_named_callback_executes(self):
         called = []
@@ -1538,6 +1564,26 @@ class TestEventGeneratorWeakref:
             model.run_for(1.0)
         assert gen.state is EventGeneratorState.CANCELED
         assert call_count[0] == 1
+
+    @pytest.mark.parametrize("remove_agent", [False, True])
+    def test_dead_agent_partial_warns_only_while_owner_is_in_model(self, remove_agent):
+        model = Model()
+        agent = Agent(model)
+        callback = partial(agent.remove)
+        gen = model.schedule_recurring(callback, Schedule(interval=1.0))
+        del callback
+        gc.collect()
+
+        if remove_agent:
+            agent.remove()
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                model.run_for(1.0)
+        else:
+            with pytest.warns(RuntimeWarning, match="Agent.remove"):
+                model.run_for(1.0)
+            assert agent in model.agents
+        assert gen.state is EventGeneratorState.CANCELED
 
     def test_removed_agents_partial_stops_the_generator(self):
         class Sheep(Agent):
