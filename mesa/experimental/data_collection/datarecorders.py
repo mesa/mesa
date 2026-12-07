@@ -283,7 +283,8 @@ class NumpyJSONEncoder(json.JSONEncoder):
         try:
             return convert_numpy_scalar(obj)
         except TypeError:
-            return super().default(obj)
+            pass
+        return super().default(obj)
 
 
 class JSONDataRecorder(BaseDataRecorder):
