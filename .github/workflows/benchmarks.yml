@@ -37,6 +37,7 @@ jobs:
         with:
           ref: main
           repository: mesa/mesa
+          persist-credentials: false
       - name: Install Mesa
         run: pip install --no-deps .
       - name: Run benchmarks on main branch
