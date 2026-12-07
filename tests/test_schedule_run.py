@@ -113,9 +113,6 @@ class TestRunUntil:
         model.run_for(2.0)
         initial_events = len(model._event_list)
 
-        def noop():
-            pass
-
         with pytest.raises(ValueError, match="finite"):
             model.run_for(bad_value)
         assert model.time == 2.0
@@ -129,15 +126,15 @@ class TestRunUntil:
         assert model.time == 2.0
 
         with pytest.raises(ValueError, match="finite"):
-            model.schedule_event(noop, at=bad_value)
+            model.schedule_event(model.step, at=bad_value)
         assert len(model._event_list) == initial_events
 
         with pytest.raises(ValueError, match="finite"):
-            model.schedule_event(noop, after=bad_value)
+            model.schedule_event(model.step, after=bad_value)
         assert len(model._event_list) == initial_events
 
         with pytest.raises(ValueError, match="finite"):
-            model.schedule_recurring(noop, Schedule(start=bad_value))
+            model.schedule_recurring(model.step, Schedule(start=bad_value))
         assert len(model._event_list) == initial_events
 
     def test_neg_inf_past_time_behavior(self):
@@ -146,9 +143,6 @@ class TestRunUntil:
         model.run_for(2.0)
         initial_events = len(model._event_list)
         neg_inf = float("-inf")
-
-        def noop():
-            pass
 
         with pytest.raises(ValueError, match="finite"):
             model.run_for(neg_inf)
@@ -163,17 +157,17 @@ class TestRunUntil:
         assert model.time == 2.0
 
         with pytest.raises(ValueError, match="Cannot schedule event in the past"):
-            model.schedule_event(noop, at=neg_inf)
+            model.schedule_event(model.step, at=neg_inf)
         assert len(model._event_list) == initial_events
 
         with pytest.raises(ValueError, match="Cannot schedule event in the past"):
-            model.schedule_event(noop, after=neg_inf)
+            model.schedule_event(model.step, after=neg_inf)
         assert len(model._event_list) == initial_events
 
         with pytest.raises(
             ValueError, match="Cannot start recurring schedule in the past"
         ):
-            model.schedule_recurring(noop, Schedule(start=neg_inf))
+            model.schedule_recurring(model.step, Schedule(start=neg_inf))
         assert len(model._event_list) == initial_events
 
     def test_schedule_nan_start_and_end(self):
@@ -186,11 +180,8 @@ class TestRunUntil:
 
         model = SimpleModel()
 
-        def noop():
-            pass
-
         with pytest.raises(ValueError, match="finite"):
-            model.schedule_recurring(noop, Schedule(start=float("nan")))
+            model.schedule_recurring(model.step, Schedule(start=float("nan")))
 
 
 # --- schedule_event ---
