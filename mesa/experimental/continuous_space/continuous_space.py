@@ -154,6 +154,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             new_positions[:current_capacity] = self._agent_positions
             self._agent_positions = new_positions
 
+        # A new agent has no position yet. Clear the row, which can hold the
+        # position of a removed agent or uninitialized memory. NaN is never
+        # within a radius, and the k nearest query skips it.
+        self._agent_positions[index] = np.nan
+
         if holder is None:
             agent._mesa_index = index
         else:
@@ -358,10 +363,15 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         dists, agents = self.calculate_distances(point, _in_bounds=_in_bounds)
-        n = len(dists)
+        # agents without a position yet (NaN) are not candidates
+        unplaced = np.isnan(dists)
+        n = len(dists) - np.count_nonzero(unplaced)
+        if np.any(unplaced):
+            dists[unplaced] = np.inf
         if exclude is not None and (index := self._index_of(exclude)) is not None:
+            if np.isfinite(dists[index]):
+                n -= 1
             dists[index] = np.inf
-            n -= 1
         # Handle empty space or invalid k
         if n == 0 or k <= 0:
             return [], np.array([])

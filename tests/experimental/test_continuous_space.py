@@ -846,3 +846,54 @@ def test_continuous_space_agent_repeated_remove():
     assert agent._removed
     assert agent.space is None
     assert agent._mesa_index is None
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_agent_without_position_is_not_a_neighbor(torus):
+    """An agent that has no position yet has a NaN position and is in no query."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    a = ContinuousSpaceAgent(space, model)
+    a.position = np.array([1.0, 1.0])
+    c = ContinuousSpaceAgent(space, model)
+    c.position = np.array([5.0, 5.0])
+    unplaced = ContinuousSpaceAgent(space, model)
+
+    assert np.isnan(unplaced.position).all()
+
+    agents, _ = a.get_neighbors_in_radius(radius=100)
+    assert agents == [c]
+
+    # asking for more agents than are placed returns the placed ones, never
+    # the unplaced agent or the asking agent
+    with pytest.warns(UserWarning, match="only 1 agent"):
+        agents, dists = a.get_nearest_neighbors(k=2)
+    assert agents == [c]
+    assert len(dists) == 1
+
+    with pytest.warns(UserWarning, match="only 2 agent"):
+        agents, _ = space.get_k_nearest_agents(a.position, k=3)
+    assert set(agents) == {a, c}
+
+    # once it is placed, it takes part
+    unplaced.position = np.array([2.0, 2.0])
+    agents, _ = a.get_nearest_neighbors(k=1)
+    assert agents == [unplaced]
+
+
+def test_new_agent_does_not_inherit_position_of_removed_agent():
+    """A new agent does not take the position row of an agent that was removed."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+
+    c = ContinuousSpaceAgent(space, model)
+    c.position = np.array([5.0, 5.0])
+    b = ContinuousSpaceAgent(space, model)
+    b.position = np.array([9.0, 9.0])
+    b.remove()
+
+    d = ContinuousSpaceAgent(space, model)
+    assert np.isnan(d.position).all()
+    agents, _ = c.get_neighbors_in_radius(radius=100)
+    assert agents == []
