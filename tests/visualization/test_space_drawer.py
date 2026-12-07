@@ -320,23 +320,16 @@ class TestVoronoiSpaceDrawer:
         assert len(limits) == 4
         assert all(isinstance(limit, int | float) for limit in limits)
 
-    def test_get_clipped_segments(self, voronoi_space):  # noqa: D102
+    def test_get_unique_segments(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)
-        segments, clip_box = drawer._get_clipped_segments()
+        segments = drawer._get_unique_segments()
         assert isinstance(segments, list)
-        assert isinstance(clip_box, tuple)
-        assert len(clip_box) == 4
         # Four square cells have 16 polygon edges, but only 12 unique edges.
         expected_segments = {
             ((x, y), (x + 0.5, y)) for x in (0, 0.5) for y in (0, 0.5, 1)
         } | {((x, y), (x, y + 0.5)) for x in (0, 0.5, 1) for y in (0, 0.5)}
         assert len(segments) == len(expected_segments)
         assert set(segments) == expected_segments
-        assert all(
-            clip_box[0] <= x <= clip_box[2] and clip_box[1] <= y <= clip_box[3]
-            for segment in segments
-            for x, y in segment
-        )
 
 
 class TestEdgeCases:  # noqa: D101

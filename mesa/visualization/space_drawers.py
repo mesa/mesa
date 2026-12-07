@@ -692,15 +692,8 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         self.viz_ymin = y_min - height / 20
         self.viz_ymax = y_max + height / 20
 
-    def _get_clipped_segments(self):
+    def _get_unique_segments(self):
         """Extract unique edges from the polygons already clipped by VoronoiGrid."""
-        clip_box = (
-            self.viz_xmin,
-            self.viz_ymin,
-            self.viz_xmax,
-            self.viz_ymax,
-        )
-
         unique_segments = set()
         for cell in self.space.all_cells.cells:
             vertices = [tuple(v) for v in cell.properties["polygon"]]
@@ -708,7 +701,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 # Sort to avoid duplicate segments going in opposite directions
                 unique_segments.add(tuple(sorted((p1, p2))))
 
-        return list(unique_segments), clip_box
+        return list(unique_segments)
 
     def draw_matplotlib(self, ax=None, **draw_space_kwargs):
         """Draw the Voronoi diagram using matplotlib.
@@ -726,10 +719,10 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots()
 
-        final_segments, clip_box = self._get_clipped_segments()
+        final_segments = self._get_unique_segments()
 
-        ax.set_xlim(clip_box[0], clip_box[2])
-        ax.set_ylim(clip_box[1], clip_box[3])
+        ax.set_xlim(self.viz_xmin, self.viz_xmax)
+        ax.set_ylim(self.viz_ymin, self.viz_ymax)
 
         if final_segments:
             # Define default styles for the plot
@@ -757,7 +750,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         Returns:
             An Altair Chart object representing the Voronoi diagram.
         """
-        final_segments, clip_box = self._get_clipped_segments()
+        final_segments = self._get_unique_segments()
 
         # Prepare data
         final_data = []
@@ -783,10 +776,14 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             .mark_line(**mark_kwargs)
             .encode(
                 x=alt.X(
-                    "x:Q", scale=alt.Scale(domain=[clip_box[0], clip_box[2]]), axis=None
+                    "x:Q",
+                    scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax]),
+                    axis=None,
                 ),
                 y=alt.Y(
-                    "y:Q", scale=alt.Scale(domain=[clip_box[1], clip_box[3]]), axis=None
+                    "y:Q",
+                    scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax]),
+                    axis=None,
                 ),
                 detail="line_id:N",
             )
