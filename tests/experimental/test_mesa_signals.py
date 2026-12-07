@@ -1416,11 +1416,13 @@ def test_dead_handlers_pruned_without_undoing_unobserve(with_live_handler):
     def live(signal):
         live_calls.append(signal.additional_kwargs["new"])
 
-    # only weakly referenced, so this handler is gone right away
-    farmer.observe("wealth", ObservableSignals.CHANGED, Listener().handler)
+    # Keep listener alive for subscription, then drop it before emitting
+    listener = Listener()
+    farmer.observe("wealth", ObservableSignals.CHANGED, listener.handler)
     farmer.observe("wealth", ObservableSignals.CHANGED, once)
     if with_live_handler:
         farmer.observe("wealth", ObservableSignals.CHANGED, live)
+    del listener
     gc.collect()
 
     farmer.wealth = 1
