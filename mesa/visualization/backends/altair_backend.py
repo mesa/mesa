@@ -444,17 +444,15 @@ class AltairBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            has_valid_data = bool(np.isfinite(data).any())
-            vmin = (
-                portrayal.vmin
-                if portrayal.vmin is not None
-                else (np.nanmin(data) if has_valid_data else 0.0)
-            )
-            vmax = (
-                portrayal.vmax
-                if portrayal.vmax is not None
-                else (np.nanmax(data) if has_valid_data else 1.0)
-            )
+            finite_mask = np.isfinite(data)
+            finite_data = data if finite_mask.all() else data[finite_mask]
+
+            vmin, vmax = portrayal.vmin, portrayal.vmax
+
+            if vmin is None:
+                vmin = finite_data.min() if finite_data.size else 0.0
+            if vmax is None:
+                vmax = finite_data.max() if finite_data.size else 1.0
 
             if color:
                 # For a single color gradient, we define the range from transparent to solid.

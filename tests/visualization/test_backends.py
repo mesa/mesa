@@ -504,6 +504,83 @@ def test_altair_backend_draw_property_layer_all_nan():
     assert domain == [0.0, 1.0]
 
 
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+@pytest.mark.parametrize(
+    ("values", "limits", "expected"),
+    [
+        ([0, 1, np.inf, -np.inf], (None, None), (0, 1)),
+        ([0, 1, np.inf, -np.inf], (-1, 2), (-1, 2)),
+        ([0, 1, np.inf, -np.inf], (-1, None), (-1, 1)),
+        ([0, 1, np.inf, -np.inf], (None, 2), (0, 2)),
+        ([np.inf, -np.inf, np.nan, np.inf], (None, None), (0, 1)),
+    ],
+    ids=["automatic", "explicit", "explicit-minimum", "explicit-maximum", "no-finite"],
+)
+def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
+    """Automatic scale limits ignore infinities and preserve explicit bounds."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = np.array(values).reshape(2, 2)
+    backend = backend_cls(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    try:
+        result = backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(
+                colormap="viridis", vmin=limits[0], vmax=limits[1], colorbar=True
+            ),
+        )
+        if backend_cls is AltairBackend:
+            actual = result.to_dict()["layer"][0]["encoding"]["color"]["scale"][
+                "domain"
+            ]
+        else:
+            actual = (result[1].norm.vmin, result[1].norm.vmax)
+        assert tuple(actual) == expected
+    finally:
+        if backend_cls is MatplotlibBackend:
+            plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
+def test_matplotlib_property_layer_nonfinite_cells_keep_finite_colors(grid_cls):
+    """Infinities leave finite cells' single-color and colormap gradients intact."""
+    space = grid_cls((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = [[0, 1], [np.inf, -np.inf]]
+    drawer = HexSpaceDrawer(space) if grid_cls is HexGrid else MagicMock()
+    backend = MatplotlibBackend(space_drawer=drawer)
+    backend.initialize_canvas()
+    try:
+        backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(color="red", alpha=0.8, colorbar=False),
+        )
+        if grid_cls is HexGrid:
+            alpha = backend.ax.collections[-1].get_facecolors()[:2, 3]
+        else:
+            alpha = backend.ax.images[-1].get_array()[:, 0, 3]
+        np.testing.assert_allclose(np.asarray(alpha), [0.0, 0.8])
+
+        backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(
+                colormap=["black", "white"], alpha=0.8, colorbar=False
+            ),
+        )
+        if grid_cls is HexGrid:
+            colors = backend.ax.collections[-1].get_facecolors()[:2]
+        else:
+            image = backend.ax.images[-1]
+            colors = image.to_rgba(image.get_array(), alpha=0.8)[:, 0]
+        np.testing.assert_allclose(colors, [[0, 0, 0, 0.8], [1, 1, 1, 0.8]])
+    finally:
+        plt.close(backend.ax.figure)
+
+
 def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
     """A layer without a colorbar does not clear the previous layer's colorbar."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
