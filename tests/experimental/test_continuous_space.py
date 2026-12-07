@@ -68,9 +68,8 @@ def test_continuous_agent():
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
 
     for _ in range(10):
-        agent = ContinuousSpaceAgent(space, model)
-        position = [agent.random.random(), agent.random.random()]
-        agent.position = position
+        position = [model.random.random(), model.random.random()]
+        agent = ContinuousSpaceAgent(space, model, position=position)
         agent.coordinate = position
 
     assert space.agent_positions.shape == (10, 2)
@@ -82,9 +81,8 @@ def test_continuous_agent():
 
     # add more agents, triggering a resizeing of the array
     for _ in range(100):
-        agent = ContinuousSpaceAgent(space, model)
-        position = [agent.random.random(), agent.random.random()]
-        agent.position = position
+        position = [model.random.random(), model.random.random()]
+        agent = ContinuousSpaceAgent(space, model, position=position)
         agent.coordinate = position
 
     assert space.agent_positions.shape == (110, 2)
@@ -106,15 +104,16 @@ def test_continuous_agent():
 
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=True, random=model.random)
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [1.1, 1.1]
+    agent = ContinuousSpaceAgent(space, model, position=[1.1, 1.1])
     assert np.allclose(agent.position, [0.1, 0.1])
 
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
-    agent = ContinuousSpaceAgent(space, model)
+    n_agents = len(model.agents)
     with pytest.raises(ValueError):
-        agent.position = [1.1, 1.1]
+        ContinuousSpaceAgent(space, model, position=[1.1, 1.1])
+    assert len(space.active_agents) == 0
+    assert len(model.agents) == n_agents
 
 
 def test_continous_space_calculate_distances():
@@ -124,8 +123,7 @@ def test_continous_space_calculate_distances():
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.1]
+    agent = ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
 
     distances, agents = space.calculate_distances([0.1, 0.9])
     assert np.all(
@@ -160,8 +158,7 @@ def test_continous_space_calculate_distances():
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=True, random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.1]
+    agent = ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
 
     distances, agents = space.calculate_distances([0.1, 0.9])
     assert np.all(
@@ -243,8 +240,11 @@ def test_agent_position_invalid_dimensions():
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
+    with pytest.raises(ValueError):
+        ContinuousSpaceAgent(space, model, position=np.array([5.0]))
+    assert len(space.active_agents) == 0
 
+    agent = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
     with pytest.raises(ValueError):
         agent.position = np.array([5.0])
 
@@ -255,8 +255,7 @@ def test_agent_position_rejects_nan_and_inf(torus, point):
     """NaN or infinite coordinates raise in bounded and torus spaces; nothing moves."""
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [3.0, 3.0]
+    agent = ContinuousSpaceAgent(space, model, position=[3.0, 3.0])
 
     with pytest.raises(ValueError, match="NaN or infinite"):
         agent.position = point
@@ -275,8 +274,7 @@ def test_continuous_space_torus_out_of_bounds_query():
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=True, random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.1]
+    ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
 
     # every point here is congruent to [0.9, 0.1] modulo the space size
     congruent_points = [
@@ -308,10 +306,8 @@ def test_continuous_space_torus_agent_queries_skip_bounds_check():
     """
     model = Model(rng=42)
     space = ContinuousSpace([[0, 1], [0, 1]], torus=True, random=model.random)
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.1]
-    other = ContinuousSpaceAgent(space, model)
-    other.position = [0.9, 0.1]
+    agent = ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
+    other = ContinuousSpaceAgent(space, model, position=[0.9, 0.1])
 
     with patch.object(space, "_wrap_point", wraps=space._wrap_point) as wrap_point:
         agents, distances = agent.get_neighbors_in_radius(radius=0.5)
@@ -342,10 +338,9 @@ def test_calculate_distances_with_agent_iterables(agents_factory, torus):
     """Distances and returned agents stay aligned for all supported iterables."""
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
-    agents = [ContinuousSpaceAgent(space, model) for _ in range(3)]
-    agents[0].position = [1.0, 0.0]
-    agents[1].position = [2.0, 0.0]
-    agents[2].position = [4.0, 0.0]
+    agents = [
+        ContinuousSpaceAgent(space, model, position=[x, 0.0]) for x in (1.0, 2.0, 4.0)
+    ]
     point = [0.0, 0.0]
     selected_agents = [agents[1], agents[0]]
 
@@ -387,8 +382,7 @@ def test_calculate_distances_iterates_supplied_agents_once():
 
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [1.0, 0.0]
+    agent = ContinuousSpaceAgent(space, model, position=[1.0, 0.0])
     supplied_agents = CountingIterable([agent])
 
     distances, returned_agents = space.calculate_distances(
@@ -404,9 +398,7 @@ def test_calculate_distances_without_agents_returns_all_agents_in_order():
     """Omitting agents continues to return all space agents in insertion order."""
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-    agents = [ContinuousSpaceAgent(space, model) for _ in range(2)]
-    agents[0].position = [1.0, 0.0]
-    agents[1].position = [2.0, 0.0]
+    agents = [ContinuousSpaceAgent(space, model, position=[x, 0.0]) for x in (1.0, 2.0)]
 
     distances, returned_agents = space.calculate_distances([0.0, 0.0])
 
@@ -421,8 +413,7 @@ def test_continous_space_difference_vector():
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.1]
+    ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
 
     vector = space.calculate_difference_vector([0.1, 0.9])
     assert np.all(vector == [0, -0.8])
@@ -435,8 +426,7 @@ def test_continous_space_difference_vector():
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=True, random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.1]
+    ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
 
     vector = space.calculate_difference_vector([0.1, 0.9])
     assert np.allclose(vector, [0, 0.2])
@@ -454,20 +444,15 @@ def test_continuous_space_get_k_nearest_agents():  # noqa: D103
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.1]
+    ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.9]
+    ContinuousSpaceAgent(space, model, position=[0.1, 0.9])
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.9, 0.1]
+    ContinuousSpaceAgent(space, model, position=[0.9, 0.1])
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.9, 0.9]
+    ContinuousSpaceAgent(space, model, position=[0.9, 0.9])
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.5, 0.5]
+    ContinuousSpaceAgent(space, model, position=[0.5, 0.5])
 
     agents, distances = space.get_k_nearest_agents([0.1, 0.1], k=1)
     assert len(agents) == 1
@@ -491,14 +476,11 @@ def test_continuous_space_get_k_nearest_agents():  # noqa: D103
     dimensions = np.asarray([[0, 1], [0, 1]])
     space = ContinuousSpace(dimensions, torus=True, random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.1, 0.1]
+    ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.9, 0.1]
+    ContinuousSpaceAgent(space, model, position=[0.9, 0.1])
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [0.9, 0.9]
+    ContinuousSpaceAgent(space, model, position=[0.9, 0.9])
 
     agents, distances = space.get_k_nearest_agents([0.0, 0.1], k=2)
     assert len(agents) == 2
@@ -520,8 +502,7 @@ def test_continuous_space_get_agents_in_radius():  # noqa: D103
     ]
 
     for position in positions:
-        agent = ContinuousSpaceAgent(space, model)
-        agent.position = position
+        ContinuousSpaceAgent(space, model, position=position)
 
     agents, distances = space.get_agents_in_radius([0.1, 0.1], radius=0.1)
     assert len(agents) == 1
@@ -553,8 +534,7 @@ def test_continuous_space_get_agents_in_radius():  # noqa: D103
     ]
 
     for position in positions:
-        agent = ContinuousSpaceAgent(space, model)
-        agent.position = position
+        ContinuousSpaceAgent(space, model, position=position)
 
     agents, distances = space.get_agents_in_radius([0.0, 0.1], radius=0.1)
     assert len(agents) == 2
@@ -576,8 +556,7 @@ def test_get_neighbor_methos():  # noqa: D103
     ]
 
     for position in positions:
-        agent = ContinuousSpaceAgent(space, model)
-        agent.position = position
+        agent = ContinuousSpaceAgent(space, model, position=position)
 
     agent: ContinuousSpaceAgent = model.agents[-1]  # 0.5, 0.5
     agents, distances = agent.get_neighbors_in_radius(1)
@@ -604,8 +583,7 @@ def test_get_neighbor_methos():  # noqa: D103
     ]
 
     for position in positions:
-        agent = ContinuousSpaceAgent(space, model)
-        agent.position = position
+        agent = ContinuousSpaceAgent(space, model, position=position)
 
     agent: ContinuousSpaceAgent = model.agents[-1]  # 0.5, 0.5
     agents, distances = agent.get_neighbors_in_radius(1)
@@ -635,8 +613,7 @@ def test_agent_removal_no_ghost_entries():
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
     agents = []
     for i in range(3):
-        agent = ContinuousSpaceAgent(space, model)
-        agent.position = [float(i), float(i)]
+        agent = ContinuousSpaceAgent(space, model, position=[float(i), float(i)])
         agents.append(agent)
 
     space._remove_agent(agents[1])
@@ -649,9 +626,10 @@ def test_agent_removal_no_ghost_entries():
 
     # Test 2: Remove last agent
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
-    agents = [ContinuousSpaceAgent(space, model) for _ in range(3)]
-    for i, agent in enumerate(agents):
-        agent.position = [float(i), float(i)]
+    agents = [
+        ContinuousSpaceAgent(space, model, position=[float(i), float(i)])
+        for i in range(3)
+    ]
 
     space._remove_agent(agents[2])
     assert len(space.active_agents) == 2
@@ -659,9 +637,10 @@ def test_agent_removal_no_ghost_entries():
 
     # Test 3: Sequential removals
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
-    agents = [ContinuousSpaceAgent(space, model) for _ in range(5)]
-    for i, agent in enumerate(agents):
-        agent.position = [float(i), float(i)]
+    agents = [
+        ContinuousSpaceAgent(space, model, position=[float(i), float(i)])
+        for i in range(5)
+    ]
 
     space._remove_agent(agents[2])
     assert len(space.active_agents) == 4
@@ -681,11 +660,9 @@ def test_continuous_space_k_larger_than_population():
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
 
-    a1 = ContinuousSpaceAgent(space, model)
-    a1.position = np.array([1.0, 1.0])
+    ContinuousSpaceAgent(space, model, position=np.array([1.0, 1.0]))
 
-    a2 = ContinuousSpaceAgent(space, model)
-    a2.position = np.array([9.0, 9.0])
+    ContinuousSpaceAgent(space, model, position=np.array([9.0, 9.0]))
 
     with pytest.warns(UserWarning, match="only 2 agent"):
         agents, dists = space.get_k_nearest_agents(np.array([5.0, 5.0]), k=10)
@@ -710,8 +687,7 @@ def test_continuous_space_k_zero():
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
 
-    a = ContinuousSpaceAgent(space, model)
-    a.position = np.array([1.0, 1.0])
+    ContinuousSpaceAgent(space, model, position=np.array([1.0, 1.0]))
 
     agents, dists = space.get_k_nearest_agents(np.array([5.0, 5.0]), k=0)
 
@@ -723,9 +699,7 @@ def test_get_nearest_neighbors_co_located_agents():
     """Test that co-located agents get exactly k neighbors, never themselves."""
     model = Model(rng=1)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-    agents = [ContinuousSpaceAgent(space, model) for _ in range(5)]
-    for agent in agents:
-        agent.position = (5.0, 5.0)
+    agents = [ContinuousSpaceAgent(space, model, position=(5.0, 5.0)) for _ in range(5)]
 
     for agent in agents:
         for k in (1, 2, 4):
@@ -741,10 +715,8 @@ def test_get_nearest_neighbors_zero_k_and_warning():
     """k=0 returns empty even with co-located agents, and warnings reflect k excluding self."""
     model = Model(rng=1)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-    a1 = ContinuousSpaceAgent(space, model)
-    a2 = ContinuousSpaceAgent(space, model)
-    a1.position = (5.0, 5.0)
-    a2.position = (5.0, 5.0)
+    a1 = ContinuousSpaceAgent(space, model, position=(5.0, 5.0))
+    a2 = ContinuousSpaceAgent(space, model, position=(5.0, 5.0))
 
     neighbors, dists = a2.get_nearest_neighbors(k=0)
     assert neighbors == []
@@ -761,15 +733,13 @@ def test_continuous_space_k_exact():
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
 
-    agents_list = [ContinuousSpaceAgent(space, model) for _ in range(3)]
     positions = [
         np.array([1.0, 1.0]),
         np.array([2.0, 2.0]),
         np.array([9.0, 9.0]),
     ]
-
-    for agent, pos in zip(agents_list, positions):
-        agent.position = pos
+    for pos in positions:
+        ContinuousSpaceAgent(space, model, position=pos)
 
     agents, dists = space.get_k_nearest_agents(np.array([0.0, 0.0]), k=2)
 
@@ -787,8 +757,7 @@ def test_continuous_space_generics():
     dimensions = np.asarray([[0, 10], [0, 10]])
     space = ContinuousSpace[CustomAgent](dimensions, torus=False, random=model.random)
 
-    agent = CustomAgent(space, model)
-    agent.position = [1.0, 1.0]
+    CustomAgent(space, model, position=[1.0, 1.0])
 
     # Verify return types statically & dynamically
     agents: AgentSet[CustomAgent] = space.agents
@@ -808,8 +777,7 @@ def test_pickled_space_keeps_position_view():
     """After unpickling, positions written through agents must reach the space array."""
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [1.0, 1.0]
+    ContinuousSpaceAgent(space, model, position=[1.0, 1.0])
 
     restored = pickle.loads(pickle.dumps(model))  # noqa: S301
     restored_agent = next(iter(restored.agents))
@@ -826,8 +794,7 @@ def test_continuous_space_agent_repeated_remove():
     dimensions = np.asarray([[0, 10], [0, 10]])
     space = ContinuousSpace(dimensions, torus=False, random=model.random)
 
-    agent = ContinuousSpaceAgent(space, model)
-    agent.position = [5.0, 5.0]
+    agent = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
 
     assert agent in space.active_agents
     assert agent in model.agents
@@ -848,75 +815,58 @@ def test_continuous_space_agent_repeated_remove():
     assert agent._mesa_index is None
 
 
-@pytest.mark.parametrize("torus", [False, True])
-def test_agent_without_position_is_not_a_neighbor(torus):
-    """An agent that has no position yet has a NaN position and is in no query."""
-    model = Model(rng=42)
-    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
-
-    a = ContinuousSpaceAgent(space, model)
-    a.position = np.array([1.0, 1.0])
-    c = ContinuousSpaceAgent(space, model)
-    c.position = np.array([5.0, 5.0])
-    unplaced = ContinuousSpaceAgent(space, model)
-
-    assert np.isnan(unplaced.position).all()
-
-    agents, _ = a.get_neighbors_in_radius(radius=100)
-    assert agents == [c]
-
-    # asking for more agents than are placed returns the placed ones, never
-    # the unplaced agent or the asking agent
-    with pytest.warns(UserWarning, match="only 1 agent"):
-        agents, dists = a.get_nearest_neighbors(k=2)
-    assert agents == [c]
-    assert len(dists) == 1
-
-    with pytest.warns(UserWarning, match="only 2 agent"):
-        agents, _ = space.get_k_nearest_agents(a.position, k=3)
-    assert set(agents) == {a, c}
-
-    # an agent without a position asks and finds nobody, in either query
-    agents, dists = unplaced.get_neighbors_in_radius(radius=100)
-    assert agents == []
-    assert len(dists) == 0
-    agents, dists = unplaced.get_nearest_neighbors(k=3)
-    assert agents == []
-    assert len(dists) == 0
-
-    # once it is placed, it takes part
-    unplaced.position = np.array([2.0, 2.0])
-    agents, _ = a.get_nearest_neighbors(k=1)
-    assert agents == [unplaced]
-
-
-def test_new_agent_does_not_inherit_position_of_removed_agent():
-    """A new agent does not take the position row of an agent that was removed."""
+def test_agent_needs_a_position():
+    """The position is a required keyword, so no agent exists without one."""
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
 
-    c = ContinuousSpaceAgent(space, model)
-    c.position = np.array([5.0, 5.0])
-    b = ContinuousSpaceAgent(space, model)
-    b.position = np.array([9.0, 9.0])
-    b.remove()
-
-    d = ContinuousSpaceAgent(space, model)
-    assert np.isnan(d.position).all()
-    agents, _ = c.get_neighbors_in_radius(radius=100)
-    assert agents == []
+    with pytest.raises(TypeError):
+        ContinuousSpaceAgent(space, model)
+    with pytest.raises(TypeError):
+        ContinuousSpaceAgent(space, model, [1.0, 1.0])
+    assert len(space.active_agents) == 0
+    assert len(model.agents) == 0
 
 
-def test_new_agents_beyond_initial_capacity_have_no_position():
-    """Agents added after the position array has grown also start without a position."""
+@pytest.mark.parametrize(
+    "point", [[1.0], [1.0, 2.0, 3.0], [np.nan, 5.0], [5.0, np.inf], [11.0, 5.0]]
+)
+def test_invalid_position_leaves_no_agent_behind(point):
+    """An invalid position raises before the agent is added to the model or space."""
     model = Model(rng=42)
-    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random, n_agents=2)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    ContinuousSpaceAgent(space, model, position=[1.0, 1.0])
 
-    placed = ContinuousSpaceAgent(space, model)
-    placed.position = np.array([5.0, 5.0])
-    unplaced = [ContinuousSpaceAgent(space, model) for _ in range(5)]
+    with pytest.raises(ValueError):
+        ContinuousSpaceAgent(space, model, position=point)
 
-    assert space._agent_positions.shape[0] > 2
-    assert all(np.isnan(agent.position).all() for agent in unplaced)
-    agents, _ = space.get_agents_in_radius([5.0, 5.0], radius=100)
-    assert agents == [placed]
+    assert len(model.agents) == 1
+    assert len(space.active_agents) == 1
+    assert space.agent_positions.shape == (1, 2)
+    np.testing.assert_array_equal(space.agent_positions, [[1.0, 1.0]])
+
+
+def test_torus_position_is_wrapped_when_the_agent_is_created():
+    """On a torus a position outside the bounds wraps, as the setter does."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 1], [0, 1]], torus=True, random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=[1.1, -0.1])
+
+    np.testing.assert_allclose(agent.position, [0.1, 0.9])
+
+
+def test_new_agent_does_not_inherit_a_removed_position():
+    """A new agent starts at its own position, not at that of an agent removed before."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    first = ContinuousSpaceAgent(space, model, position=[1.0, 1.0])
+    last = ContinuousSpaceAgent(space, model, position=[2.0, 2.0])
+    last.remove()
+    first.remove()
+
+    agent = ContinuousSpaceAgent(space, model, position=[7.0, 8.0])
+
+    np.testing.assert_array_equal(agent.position, [7.0, 8.0])
+    assert space.agent_positions.shape == (1, 2)
+    assert not np.isnan(space.agent_positions).any()
