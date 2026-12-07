@@ -1762,6 +1762,7 @@ def test_select_random_weighted_overflow(weights):
     [
         pytest.param(np.array([100, 150, 100], dtype=np.uint8), id="uint8"),
         pytest.param(np.full(3, 32768, dtype=np.float16), id="float16"),
+        pytest.param(np.array([False, True, True]), id="bool"),
     ],
 )
 def test_select_random_weighted_fixed_width_overflow(weights):
