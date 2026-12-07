@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import altair as alt
 import numpy as np
 import pytest
+from matplotlib import pyplot as plt
 
 import mesa
 from mesa.discrete_space import (
@@ -65,6 +66,72 @@ def test_space_drawer_selection(grid, expected_drawer):
     with patch.object(model, "grid", new=grid):
         sr = SpaceRenderer(model)
         assert isinstance(sr.space_drawer, expected_drawer)
+
+
+@pytest.mark.parametrize(
+    ("points", "bounds"),
+    [
+        pytest.param(
+            [(2, 2), (8, 2), (5, 8)],
+            [[0, 10], [0, 10]],
+            id="explicit-square-bounds",
+        ),
+        pytest.param(
+            [(2, 2), (8, 2), (5, 8)],
+            None,
+            id="default-bounds",
+        ),
+        pytest.param(
+            [(-4, -1), (2, -1), (-1, 5)],
+            [[-10, 8], [-5, 9]],
+            id="asymmetric-negative-nonsquare-bounds",
+        ),
+    ],
+)
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_voronoi_renderer_limits_contain_cell_polygons(points, bounds, backend):
+    """The rendered view includes the polygons clipped to the Voronoi bounds."""
+    grid_kwargs = {"random": random.Random(42)}
+    if bounds is not None:
+        grid_kwargs["bounds"] = bounds
+    grid = VoronoiGrid(points, **grid_kwargs)
+    model = mesa.Model(rng=42)
+    model.grid = grid
+    renderer = SpaceRenderer(model, backend=backend)
+
+    polygons = np.concatenate(
+        [np.asarray(cell.properties["polygon"]) for cell in grid.all_cells]
+    )
+    x_min, x_max = grid.bounds[0]
+    y_min, y_max = grid.bounds[1]
+    x_padding = (x_max - x_min) / 20
+    y_padding = (y_max - y_min) / 20
+    expected_limits = (
+        x_min - x_padding,
+        x_max + x_padding,
+        y_min - y_padding,
+        y_max + y_padding,
+    )
+
+    if backend == "matplotlib":
+        ax = renderer.canvas
+        try:
+            renderer.render()
+            actual_limits = (*ax.get_xlim(), *ax.get_ylim())
+        finally:
+            plt.close(ax.figure)
+    else:
+        renderer.render()
+        encoding = renderer.canvas.to_dict()["encoding"]
+        actual_limits = (
+            *encoding["x"]["scale"]["domain"],
+            *encoding["y"]["scale"]["domain"],
+        )
+
+    assert actual_limits == pytest.approx(expected_limits)
+    x_min, x_max, y_min, y_max = actual_limits
+    assert np.all((polygons[:, 0] >= x_min) & (polygons[:, 0] <= x_max))
+    assert np.all((polygons[:, 1] >= y_min) & (polygons[:, 1] <= y_max))
 
 
 def test_map_coordinates():
