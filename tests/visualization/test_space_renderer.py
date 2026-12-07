@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import altair as alt
 import numpy as np
 import pytest
+from matplotlib import colormaps
 from matplotlib import pyplot as plt
 
 import mesa
@@ -401,7 +402,8 @@ def test_altair_layers_and_agents_keep_their_own_color_scale(grid_class):
 
     # sugar, spice and the agents each get a scale of their own
     assert [len(group) for group in scales] == [1, 1, 1]
-    assert [{"scheme": "viridis", "domain": [0, 3]}] in scales
+    viridis = altair_backend._colormap_scale(colormaps["viridis"]).to_dict()
+    assert [viridis] in scales
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])

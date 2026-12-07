@@ -20,7 +20,7 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
-from mesa.visualization.backends.abstract_renderer import AbstractRenderer
+from mesa.visualization.backends.abstract_renderer import AbstractRenderer, get_colormap
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -487,11 +487,7 @@ class MatplotlibBackend(AbstractRenderer):
                     layer_name, [(0, 0, 0, 0), (*rgba_color[:3], alpha)]
                 )
             elif colormap:
-                cmap = colormap
-                if isinstance(cmap, list):
-                    cmap = LinearSegmentedColormap.from_list(layer_name, cmap)
-                elif isinstance(cmap, str):
-                    cmap = plt.get_cmap(cmap)
+                cmap = get_colormap(colormap, layer_name)
             else:
                 raise ValueError(
                     f"Property Layer {layer_name} must include 'color' or 'colormap'"

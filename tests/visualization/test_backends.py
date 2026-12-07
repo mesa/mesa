@@ -10,8 +10,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib import colormaps
 from matplotlib import pyplot as plt
-from matplotlib.colors import to_rgba
+from matplotlib.colors import to_hex, to_rgba
 from PIL import Image
 
 from mesa import Model
@@ -24,6 +25,7 @@ from mesa.visualization.backends import (
     MatplotlibBackend,
     matplotlib_backend,
 )
+from mesa.visualization.backends.abstract_renderer import get_colormap
 from mesa.visualization.backends.altair_backend import _SHAPE_PATHS
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
@@ -446,7 +448,7 @@ def test_matplotlib_backend_draw_property_layer_with_nan():
 
 
 def test_altair_backend_draw_property_layer_with_nan():
-    """The color scale domain stays finite when the layer contains a NaN."""
+    """Vmin and vmax stay finite when the layer contains a NaN."""
     ab = AltairBackend(space_drawer=MagicMock())
 
     space = OrthogonalMooreGrid([6, 6], random=random.Random(42))
@@ -460,8 +462,71 @@ def test_altair_backend_draw_property_layer_with_nan():
         space.property_layers,
         lambda l: PropertyLayerStyle(color="red", colorbar=True),  # noqa: E741
     )
-    domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
-    assert domain == [0.0, 35.0]
+    legend = chart.to_dict()["layer"][0]["encoding"]["color"]["legend"]
+    assert legend["labelExpr"] == "format(0.0 + datum.value * 35.0, '.3~g')"
+    values = chart.data["value"]  # a single layer's data moves up to the chart
+    assert values.isna().sum() == 1
+    assert (values.min(), values.max()) == (0.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    "colormap",
+    ["coolwarm", colormaps["Blues"], ["white", "green"]],
+    ids=["name", "Colormap", "list"],
+)
+def test_altair_backend_property_layer_takes_matplotlib_colormaps(colormap):
+    """Altair takes a layer's colors from the Matplotlib colormap, like Matplotlib."""
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("food", default_value=0.0)
+    space.property_layers["food"][:] = [[0.0, 1.0], [2.0, 3.0]]
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space,
+        space.property_layers,
+        lambda _: PropertyLayerStyle(colormap=colormap),
+    )
+
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    cmap = get_colormap(colormap, "food")
+    assert scale["range"][0] == to_hex(cmap(0.0), keep_alpha=True)
+    assert scale["range"][-1] == to_hex(cmap(1.0), keep_alpha=True)
+
+
+@pytest.mark.parametrize(
+    "style", [PropertyLayerStyle(color="red"), PropertyLayerStyle(colormap="viridis")]
+)
+def test_altair_backend_uniform_property_layer_gets_the_lowest_color(style):
+    """With vmin equal to vmax every cell gets the lowest color, as in Matplotlib."""
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("pollution", default_value=5.0)
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space, space.property_layers, lambda _: style
+    )
+
+    assert (chart.data["value"] == 0.0).all()
+    encoding = chart.to_dict()["layer"][0]["encoding"]["color"]
+    assert encoding["scale"]["domain"] == [0, 1]
+    # one legend label, as every tick would show the same value
+    assert encoding["legend"]["values"] == [0]
+
+
+def test_altair_backend_numeric_agent_colors_follow_matplotlib():
+    """Agents colored by a number are normalized and colored as Matplotlib's scatter does."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    for cell in list(model.grid.all_cells)[:2]:
+        CellAgent(model).cell = cell
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(color=1), cmap=plt.cm.coolwarm
+    )
+    chart = renderer.draw_agents()
+
+    # equal values get the lowest color, as with Matplotlib's Normalize
+    assert chart.data["color_value"].tolist() == [0.0, 0.0]
+    scale = chart.to_dict()["encoding"]["fill"]["scale"]
+    assert scale["range"][0] == to_hex(plt.cm.coolwarm(0.0), keep_alpha=True)
 
 
 def test_matplotlib_backend_draw_property_layer_all_nan():
@@ -1004,6 +1069,7 @@ def test_to_numpy_argument_array_mixed_face_colors():
         "opacity",
         "strokeWidth",
         "original_color",
+        "color_value",
         "is_filled",
         "original_stroke",
         "viz_fill_color",
