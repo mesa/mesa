@@ -1557,7 +1557,9 @@ def test_sql_recorder_rejects_existing_dataset_table(tmp_path):
     first_model = Model()
     first_model.value = 10
     first_model.data_registry.track_model(first_model, "stats", fields=["value"])
-    first_recorder = SQLDataRecorder(first_model, db_path=db_path)
+    first_recorder = SQLDataRecorder(
+        first_model, {"stats": DatasetConfig()}, db_path=db_path
+    )
     first_model.run_for(1)
     first_recorder.conn.close()
 
@@ -1566,7 +1568,7 @@ def test_sql_recorder_rejects_existing_dataset_table(tmp_path):
     second_model.data_registry.track_model(second_model, "stats", fields=["value"])
 
     with pytest.raises(ValueError, match="table 'stats' already exists"):
-        SQLDataRecorder(second_model, db_path=db_path)
+        SQLDataRecorder(second_model, {"stats": DatasetConfig()}, db_path=db_path)
 
 
 @pytest.mark.parametrize("storage", ["list", "dict", "numpy"])
