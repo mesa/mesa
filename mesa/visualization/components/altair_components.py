@@ -3,6 +3,8 @@
 from collections.abc import Callable
 
 import altair as alt
+import numpy as np
+import pandas as pd
 import solara
 
 from mesa.visualization.utils import update_counter
@@ -57,15 +59,13 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     else:
         measures_to_plot = list(dict.fromkeys(measure))
 
-    # Keep steps in the index and give melt a label no reporter can have.
-    # Assign the public chart column names once the reporter names are data.
-    value_column = object()
-    df_long = (
-        df[measures_to_plot]
-        .melt(ignore_index=False, var_name="Measure", value_name=value_column)
-        .rename(columns={value_column: "Value"})
-        .rename_axis("Step")
-        .reset_index()
+    values = df[measures_to_plot]
+    df_long = pd.DataFrame(
+        {
+            "Step": np.tile(values.index, len(measures_to_plot)),
+            "Measure": np.repeat(measures_to_plot, len(values)),
+            "Value": values.to_numpy().ravel(order="F"),
+        }
     )
 
     chart = (
