@@ -748,16 +748,21 @@ class HasEmitters:
             if not observers:
                 continue
 
-            active_observers = []
-            for observer in observers:
+            has_dead = False
+            # Loop over a copy: a handler subscribed or unsubscribed while the
+            # signal is sent takes effect from the next signal
+            for observer in tuple(observers):
                 if active_observer := observer():
                     active_observer(signal)
-                    active_observers.append(observer)
+                else:
+                    has_dead = True
 
-            if active_observers:
-                subs_dict[key] = active_observers
-            else:
-                del subs_dict[key]
+            # Prune the current list, not the copy, to keep those changes
+            if has_dead:
+                if alive := [ref for ref in subs_dict.get(key, ()) if ref()]:
+                    subs_dict[key] = alive
+                else:
+                    subs_dict.pop(key, None)
 
     def batch(self):
         """Return a context manager that batches signals.
@@ -808,7 +813,7 @@ class HasEmitters:
         if isinstance(signal_type, (str, SignalType)):
             return [signal_type]
         else:
-            return signal_type
+            return tuple(signal_type)
 
     @classmethod
     def observe_class(
@@ -884,17 +889,26 @@ def descriptor_generator(
     This handles both legacy BaseObservable descriptors and new @computed_properties.
     """
     emitters = defaultdict(set)
+    seen = set()
+
     for base in cls.__mro__:
         base_dict = vars(base)
 
         for name, entry in base_dict.items():
+            # Not shadowed, since an override can still emit through super()
+            if hasattr(entry, "_mesa_signal_emitter"):
+                observable_name, signal = entry._mesa_signal_emitter
+                emitters[observable_name].add(signal)
+
+            if name in seen:
+                continue
+
+            seen.add(name)
+
             if isinstance(entry, ComputedProperty):
                 yield name, entry.signal_types
             elif isinstance(entry, BaseObservable):
                 yield entry.public_name, entry.signal_types
-            elif hasattr(entry, "_mesa_signal_emitter"):
-                observable_name, signal = entry._mesa_signal_emitter
-                emitters[observable_name].add(signal)
 
     for name, signals in emitters.items():
         yield name, frozenset(signals)

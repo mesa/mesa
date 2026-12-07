@@ -4,13 +4,14 @@
 import gc
 import math
 import pickle
+import warnings
 from collections.abc import Callable
 from functools import partial
 from unittest.mock import MagicMock
 
 import pytest
 
-from mesa import Model
+from mesa import Agent, Model
 from mesa.time import (
     Event,
     EventGenerator,
@@ -156,13 +157,73 @@ class TestEventExecution:
         Event(10, callback, priority=Priority.DEFAULT).execute()
         fn.assert_called_once_with("x")
 
-    def test_silent_noop_when_weakref_dead(self):
+    def test_warns_when_weakref_dead(self):
         def temp_fn(x, y):
             return x + y
 
         event = Event(10, temp_fn, priority=Priority.DEFAULT)
         del temp_fn
-        event.execute()  # should not raise
+        with pytest.warns(RuntimeWarning, match="temp_fn"):
+            event.execute()
+
+    def test_silent_when_dead_callable_belonged_to_an_agent(self):
+        model = Model()
+        agent = Agent(model)
+        event = Event(10, agent.remove)
+        agent.remove()
+        del agent
+        gc.collect()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            event.execute()
+
+    def test_removed_agents_partial_does_not_run(self):
+        class Sheep(Agent):
+            def __init__(self, model):
+                super().__init__(model)
+                self.eaten = 0
+
+            def eat(self, amount):
+                self.eaten += amount
+
+        model = Model()
+        sheep = Sheep(model)
+        callback = partial(sheep.eat, 1)  # kept alive, like an agent attribute
+        event = Event(10, callback)
+        event.execute()
+        assert sheep.eaten == 1
+        sheep.remove()
+        event.execute()
+        assert sheep.eaten == 1
+
+    def test_warns_when_agent_removed_with_component_method(self):
+        class Brain:
+            def decide(self):
+                pass
+
+        class Animal(Agent):
+            def __init__(self, model):
+                super().__init__(model)
+                self.brain = Brain()
+
+        model = Model()
+        animal = Animal(model)
+        event = Event(10, animal.brain.decide)
+        animal.remove()
+        del animal
+        gc.collect()
+        with pytest.warns(RuntimeWarning, match="Brain.decide"):
+            event.execute()
+
+    def test_silent_when_dead_callable_was_a_partial_of_an_agent_method(self):
+        model = Model()
+        agent = Agent(model)
+        event = Event(10, partial(agent.remove))
+        del agent
+        gc.collect()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            event.execute()
 
     def test_named_callback_executes(self):
         called = []
@@ -1457,7 +1518,7 @@ class TestEventGeneratorPickle:
 
 
 class TestEventGeneratorWeakref:
-    def test_stops_silently_when_weakref_dies(self):
+    def test_stops_with_warning_when_weakref_dies(self):
         model = Model()
         call_count = [0]
 
@@ -1473,6 +1534,64 @@ class TestEventGeneratorWeakref:
         del temp_func
         gc.collect()
 
-        model.run_for(1.0)
+        with pytest.warns(RuntimeWarning, match="temp_func"):
+            model.run_for(1.0)
         assert gen.state is EventGeneratorState.CANCELED
         assert call_count[0] == 1
+
+    def test_removed_agents_partial_stops_the_generator(self):
+        class Sheep(Agent):
+            def __init__(self, model):
+                super().__init__(model)
+                self.eaten = 0
+                self._graze = partial(self.eat, 1)
+                self.generator = model.schedule_recurring(
+                    self._graze, Schedule(interval=1.0)
+                )
+
+            def eat(self, amount):
+                self.eaten += amount
+
+        model = Model()
+        sheep = Sheep(model)
+        model.run_for(2.0)
+        assert sheep.eaten == 2
+        sheep.remove()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            model.run_for(3.0)
+        assert sheep.eaten == 2
+        assert sheep.generator.state is EventGeneratorState.CANCELED
+
+    def test_stops_silently_when_removed_agent_is_collected(self):
+        model = Model()
+        agent = Agent(model)
+        gen = model.schedule_recurring(agent.remove, Schedule(interval=1.0))
+        agent.remove()
+        del agent
+        gc.collect()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            model.run_for(2.0)
+        assert gen.state is EventGeneratorState.CANCELED
+
+    def test_warns_for_helper_object_kept_in_a_local_variable(self):
+        class Logger:
+            def record(self):
+                pass
+
+        class MyModel(Model):
+            def __init__(self):
+                super().__init__(rng=1)
+                logger = Logger()
+                self.gen = self.schedule_recurring(
+                    logger.record, Schedule(interval=1.0)
+                )
+                self.schedule_event(logger.record, at=0.5)
+
+        model = MyModel()
+        with pytest.warns(RuntimeWarning) as record:
+            model.run_for(5.0)
+        assert len(record) == 2
+        assert model.gen.state is EventGeneratorState.CANCELED

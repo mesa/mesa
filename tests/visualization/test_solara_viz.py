@@ -5,12 +5,14 @@ import re
 import unittest
 
 import ipyvuetify as vw
+import pandas as pd
 import pytest
 import solara
 
 import mesa
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
 from mesa.experimental.scenarios import Scenario
+from mesa.visualization import make_plot_component
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
@@ -110,6 +112,72 @@ class TestMakeUserInput(unittest.TestCase):  # noqa: D101
         assert slider_int.min is None
         assert slider_int.max is None
         assert slider_int.step is None
+
+
+@pytest.mark.parametrize(
+    ("reporter", "measure"),
+    [
+        ("Volume", "Balance"),
+        ("index", "Balance"),
+        ("Value", "Balance"),
+        ("index", "index"),
+        ("Step", "Step"),
+        ("Value", "Value"),
+        ("Measure", "Measure"),
+        ("Step", {"Step": "red", "Balance": "blue"}),
+    ],
+)
+def test_altair_plot_reporter_names(reporter, measure, mocker):
+    """Reporter names must preserve the step index and the values of each series."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", reporter: "indicator"}
+    )
+    values = {"Balance": [37, 51], reporter: [108, 103]}
+    for model.balance, model.indicator in zip(values["Balance"], values[reporter]):
+        model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    names = [measure] if isinstance(measure, str) else list(measure)
+    assert list(chart.data.itertuples(index=False, name=None)) == [
+        (step, name, value) for name in names for step, value in enumerate(values[name])
+    ]
+    encoding = chart.to_dict()["encoding"]
+    assert encoding["x"]["field"] == "Step"
+    assert encoding["y"]["field"] == "Value"
+    assert [tip["field"] for tip in encoding["tooltip"]] == ["Step", "Measure", "Value"]
+    if isinstance(measure, dict):
+        assert encoding["color"]["field"] == "Measure"
+        assert encoding["color"]["scale"] == {
+            "domain": list(measure),
+            "range": list(measure.values()),
+        }
+
+
+def test_altair_plot_preserves_named_index(mocker):
+    """Use the collector index as Step without altering the source frame."""
+    frame = pd.DataFrame({"Balance": [37, 51]}, index=pd.Index([26, 7], name="tick"))
+    original = frame.copy(deep=True)
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = frame
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(
+        "Balance", backend="altair", post_process=post_process
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    assert chart.data["Step"].tolist() == [26, 7]
+    assert chart.data["Value"].tolist() == [37, 51]
+    pd.testing.assert_frame_equal(frame, original)
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
