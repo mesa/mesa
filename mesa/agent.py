@@ -79,12 +79,15 @@ class Agent[M: Model]:
         self.unique_id = None
         self.model.register_agent(self)
 
-        try:
-            self.model.data_registry.add_agent(self)
-        except Exception:
-            # leave no half-registered agent behind
-            self.model.deregister_agent(self)
-            raise
+        # Only models with agent datasets pay for the registry call
+        registry = self.model.data_registry
+        if registry._agent_datasets:
+            try:
+                registry.add_agent(self)
+            except Exception:
+                # leave no half-registered agent behind
+                self.model.deregister_agent(self)
+                raise
 
     def remove(self) -> None:
         """Remove and delete the agent from the model."""
@@ -92,7 +95,9 @@ class Agent[M: Model]:
             self.model.deregister_agent(self)
 
         # ensures the agent is also removed from datasets
-        self.model.data_registry.remove_agent(self)
+        registry = self.model.data_registry
+        if registry._agent_datasets:
+            registry.remove_agent(self)
 
         # ensures the agent also leaves the spaces of its declared locations
         for location in self._mesa_locations:
