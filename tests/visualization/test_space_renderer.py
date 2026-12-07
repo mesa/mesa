@@ -118,11 +118,6 @@ def test_voronoi_renderer_limits_contain_cell_polygons(points, bounds, backend):
         try:
             renderer.render()
             actual_limits = (*ax.get_xlim(), *ax.get_ylim())
-            assert actual_limits == pytest.approx(expected_limits)
-            assert np.all(polygons[:, 0] >= actual_limits[0])
-            assert np.all(polygons[:, 0] <= actual_limits[1])
-            assert np.all(polygons[:, 1] >= actual_limits[2])
-            assert np.all(polygons[:, 1] <= actual_limits[3])
         finally:
             plt.close(ax.figure)
     else:
@@ -132,11 +127,11 @@ def test_voronoi_renderer_limits_contain_cell_polygons(points, bounds, backend):
             *encoding["x"]["scale"]["domain"],
             *encoding["y"]["scale"]["domain"],
         )
-        assert actual_limits == pytest.approx(expected_limits)
-        assert np.all(polygons[:, 0] >= actual_limits[0])
-        assert np.all(polygons[:, 0] <= actual_limits[1])
-        assert np.all(polygons[:, 1] >= actual_limits[2])
-        assert np.all(polygons[:, 1] <= actual_limits[3])
+
+    assert actual_limits == pytest.approx(expected_limits)
+    x_min, x_max, y_min, y_max = actual_limits
+    assert np.all((polygons[:, 0] >= x_min) & (polygons[:, 0] <= x_max))
+    assert np.all((polygons[:, 1] >= y_min) & (polygons[:, 1] <= y_max))
 
 
 def test_map_coordinates():

@@ -692,76 +692,8 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         self.viz_ymin = y_min - height / 20
         self.viz_ymax = y_max + height / 20
 
-    def _clip_line(self, p1, p2, box):
-        """Clip a line segment to a bounding box using the Cohen-Sutherland algorithm.
-
-        Args:
-            p1: Starting ``(x, y)`` coordinates of the line segment.
-            p2: Ending ``(x, y)`` coordinates of the line segment.
-            box: Clipping bounding box as ``(min_x, min_y, max_x, max_y)``.
-
-        Returns:
-            A tuple of clipped endpoints ``((x1, y1), (x2, y2))``, or ``None``
-            if the segment lies completely outside the bounding box.
-        """
-        x1, y1 = p1
-        x2, y2 = p2
-        min_x, min_y, max_x, max_y = box
-
-        # Define region codes
-        INSIDE, LEFT, RIGHT, BOTTOM, TOP = 0, 1, 2, 4, 8  # noqa: N806
-
-        def compute_outcode(x, y):
-            code = INSIDE
-            if x < min_x:
-                code |= LEFT
-            elif x > max_x:
-                code |= RIGHT
-            if y < min_y:
-                code |= BOTTOM
-            elif y > max_y:
-                code |= TOP
-            return code
-
-        outcode1 = compute_outcode(x1, y1)
-        outcode2 = compute_outcode(x2, y2)
-
-        while True:
-            if not (outcode1 | outcode2):  # Both points inside
-                return (x1, y1), (x2, y2)
-            elif outcode1 & outcode2:  # Both points share an outside region
-                return None
-            else:
-                outcode_out = outcode1 if outcode1 else outcode2
-                x, y = 0.0, 0.0
-
-                # Intersect with horizontal clipping boundaries (top/bottom)
-                if y1 != y2:
-                    if outcode_out & TOP:
-                        x = x1 + (x2 - x1) * (max_y - y1) / (y2 - y1)
-                        y = max_y
-                    elif outcode_out & BOTTOM:
-                        x = x1 + (x2 - x1) * (min_y - y1) / (y2 - y1)
-                        y = min_y
-
-                # Intersect with vertical clipping boundaries (left/right)
-                if x1 != x2:
-                    if outcode_out & RIGHT:
-                        y = y1 + (y2 - y1) * (max_x - x1) / (x2 - x1)
-                        x = max_x
-                    elif outcode_out & LEFT:
-                        y = y1 + (y2 - y1) * (min_x - x1) / (x2 - x1)
-                        x = min_x
-
-                if outcode_out == outcode1:
-                    x1, y1 = x, y
-                    outcode1 = compute_outcode(x1, y1)
-                else:
-                    x2, y2 = x, y
-                    outcode2 = compute_outcode(x2, y2)
-
     def _get_clipped_segments(self):
-        """Helper method to perform the segment extraction, de-duplication and clipping logic."""
+        """Extract unique edges from the polygons already clipped by VoronoiGrid."""
         clip_box = (
             self.viz_xmin,
             self.viz_ymin,
@@ -776,14 +708,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 # Sort to avoid duplicate segments going in opposite directions
                 unique_segments.add(tuple(sorted((p1, p2))))
 
-        # Clip each unique segment
-        final_segments = []
-        for p1, p2 in unique_segments:
-            clipped_segment = self._clip_line(p1, p2, clip_box)
-            if clipped_segment:
-                final_segments.append(clipped_segment)
-
-        return final_segments, clip_box
+        return list(unique_segments), clip_box
 
     def draw_matplotlib(self, ax=None, **draw_space_kwargs):
         """Draw the Voronoi diagram using matplotlib.

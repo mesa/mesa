@@ -293,23 +293,6 @@ class TestVoronoiSpaceDrawer:
         assert drawer.space == voronoi_space
         assert hasattr(drawer, "s_default")
 
-    def test_clip_line(self, voronoi_space):  # noqa: D102
-        drawer = VoronoiSpaceDrawer(voronoi_space)
-        box = (0, 0, 1, 1)
-
-        # Line inside
-        result = drawer._clip_line((0.1, 0.1), (0.9, 0.9), box)
-        assert result is not None
-        assert len(result) == 2
-
-        # Line outside
-        result = drawer._clip_line((1.1, 1.1), (1.9, 1.9), box)
-        assert result is None
-
-        # Line partially inside
-        result = drawer._clip_line((0.5, 0.5), (1.5, 0.5), box)
-        assert result is not None
-
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, voronoi_space):  # noqa: D102
         mock_ax = MagicMock()
@@ -343,6 +326,17 @@ class TestVoronoiSpaceDrawer:
         assert isinstance(segments, list)
         assert isinstance(clip_box, tuple)
         assert len(clip_box) == 4
+        # Four square cells have 16 polygon edges, but only 12 unique edges.
+        expected_segments = {
+            ((x, y), (x + 0.5, y)) for x in (0, 0.5) for y in (0, 0.5, 1)
+        } | {((x, y), (x, y + 0.5)) for x in (0, 0.5, 1) for y in (0, 0.5)}
+        assert len(segments) == len(expected_segments)
+        assert set(segments) == expected_segments
+        assert all(
+            clip_box[0] <= x <= clip_box[2] and clip_box[1] <= y <= clip_box[3]
+            for segment in segments
+            for x, y in segment
+        )
 
 
 class TestEdgeCases:  # noqa: D101
