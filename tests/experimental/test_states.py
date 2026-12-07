@@ -614,3 +614,12 @@ class TestApexRejection:
         tram.brake_point = float("inf")
         assert math.isinf(tram._brake_point)
         assert vars(tram)["__brake_point_event"] is None
+
+        # When model.time + time_to_cross overflows float64, mark as never-crosses.
+        overflow_model = TramModel()
+        overflow_model.time = 1e308
+        overflow_tram = Tram(overflow_model)
+        overflow_tram.speed = 1.0
+        overflow_tram.brake_point = 1e308
+        assert math.isinf(vars(overflow_tram)["__brake_point_projected_time"])
+        assert vars(overflow_tram)["__brake_point_event"] is None

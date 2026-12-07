@@ -6,7 +6,6 @@ Core Objects: Model
 # Postpone annotation evaluation to avoid NameError from forward references (PEP 563). Remove once Python 3.14+ is required.
 from __future__ import annotations
 
-import math
 import random
 import warnings
 from collections.abc import Callable, Sequence
@@ -32,16 +31,10 @@ from mesa.time import (
     Priority,
     Schedule,
 )
-from mesa.time.events import _create_callable_reference
+from mesa.time.events import _create_callable_reference, check_time
 
 SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
 RNGLike = np.random.Generator | np.random.BitGenerator
-
-
-def _validate_finite_time(value: float | int, name: str) -> None:
-    """Raise ValueError if a time-related value is not finite."""
-    if not math.isfinite(value):
-        raise ValueError(f"{name} must be a finite number, got {value}")
 
 
 _mesa_logger = create_module_logger()
@@ -169,7 +162,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If until is not a finite number.
         """
-        _validate_finite_time(until, "until")
+        check_time(until, "until")
         if until < self.time:
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
@@ -351,19 +344,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             The scheduled Event (can be used to cancel)
 
         Raises:
-            ValueError: If both or neither of at/after are specified
-            ValueError: If both or neither of at/after are specified, or if the scheduled time is in the past.
+            ValueError: If both or neither of at/after are specified, if the scheduled
+                time is in the past or not finite, or if function is not alive at Event creation.
         """
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
-        if at is not None:
-            _validate_finite_time(at, "at")
-            time = at
-        else:
-            _validate_finite_time(after, "after")
-            time = self.time + after
-            _validate_finite_time(time, "time")
+        time = at if at is not None else self.time + after
 
         # Enforce monotonic time progression
         if time < self.time:
@@ -421,7 +408,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If duration or resulting target time is not finite.
         """
-        _validate_finite_time(duration, "duration")
         self._advance_time(self.time + duration)
 
     @emit("model", ModelSignals.RUN_ENDED, when="after")
@@ -437,7 +423,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         If model.time is larger than end_time, the method returns directly.
 
         """
-        _validate_finite_time(end_time, "end_time")
         if self.time > end_time:
             warnings.warn(
                 f"end_time {end_time} is earlier than current time {self.time}",

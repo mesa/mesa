@@ -38,6 +38,14 @@ if TYPE_CHECKING:
     from mesa import Model
 
 
+def check_time(
+    value: float | int, name: str = "time", *, allow_inf: bool = False
+) -> None:
+    """Raise ValueError if value is NaN, or infinite unless allow_inf is True."""
+    if math.isnan(value) or (not allow_inf and math.isinf(value)):
+        raise ValueError(f"{name} must be a finite number, got {value}")
+
+
 def _create_callable_reference(
     function: Callable[..., None],
 ) -> ReferenceType[Any] | WeakMethod:
@@ -149,6 +157,7 @@ class Event:
             function_kwargs: keyword arguments for the callable
         """
         super().__init__()
+        check_time(time)
         self.time = time
         self.priority = priority.value
         self._canceled = False
@@ -251,6 +260,9 @@ class Schedule:
             raise ValueError(
                 f"Schedule count must be > 0 if provided, got {self.count}"
             )
+
+        if self.end is not None:
+            check_time(self.end, "end", allow_inf=True)
 
         if self.start is not None and self.end is not None and self.start > self.end:
             raise ValueError(
