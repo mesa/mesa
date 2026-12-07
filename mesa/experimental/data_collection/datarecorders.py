@@ -574,7 +574,11 @@ class SQLDataRecorder(BaseDataRecorder):
         config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
         db_path: str = ":memory:",
     ):
-        """Initialize SQL storage backend."""
+        """Initialize SQL storage backend.
+
+        Existing tables for registered datasets are rejected to avoid silently
+        mixing data from separate recorder instances.
+        """
         self.db_path = db_path
         # __del__ can run in any thread that triggers garbage collection
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
@@ -583,6 +587,17 @@ class SQLDataRecorder(BaseDataRecorder):
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize SQL table metadata."""
+        table_exists = self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (dataset_name,),
+        ).fetchone()
+        if table_exists:
+            raise ValueError(
+                f"SQLite table '{dataset_name}' already exists in database "
+                f"'{self.db_path}'. Use a fresh database path or remove the "
+                "existing table before creating the recorder."
+            )
+
         self.metadata[dataset_name] = {"table_created": False, "columns": []}
 
     def _store_dataset_snapshot(

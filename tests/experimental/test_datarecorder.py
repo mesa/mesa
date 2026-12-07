@@ -1550,6 +1550,25 @@ def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
     assert rows == [(0.0,)]
 
 
+def test_sql_recorder_rejects_existing_dataset_table(tmp_path):
+    """A new recorder must not silently append to an existing dataset table."""
+    db_path = tmp_path / "runs.sqlite"
+
+    first_model = Model()
+    first_model.value = 10
+    first_model.data_registry.track_model(first_model, "stats", fields=["value"])
+    first_recorder = SQLDataRecorder(first_model, db_path=db_path)
+    first_model.run_for(1)
+    first_recorder.conn.close()
+
+    second_model = Model()
+    second_model.value = 20
+    second_model.data_registry.track_model(second_model, "stats", fields=["value"])
+
+    with pytest.raises(ValueError, match="table 'stats' already exists"):
+        SQLDataRecorder(second_model, db_path=db_path)
+
+
 @pytest.mark.parametrize("storage", ["list", "dict", "numpy"])
 @pytest.mark.parametrize("failure", ["conversion", "insert"])
 def test_sql_failed_overwrite_preserves_previous_snapshot(

@@ -124,6 +124,7 @@ A replacement for `batch_run` takes shape in `mesa.experimental.scenarios`. `Run
 * BUG: Validate result_type in AgentSet.groupby() by @Anjikya08 in #4275
 * fix(discrete_space): prevent CellCollection lookups from mutating cell occupancy by @arzaanxeng in #4261
 * Fix find_nearest_cell on a toroidal HexGrid near the edges by @ARYAMANN7279 in #3979
+* Reject existing SQLite dataset tables to prevent mixing separate SQLDataRecorder runs (#4407)
 ### 🔍 Examples updated
 * Fix mirrored boid markers in the boid flockers example by @EwoutH in #4246
 * refactor(examples): migrate visualization apps to SpaceRenderer.render() (#3282) by @Dilraj07 in #3821
