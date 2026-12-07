@@ -563,10 +563,11 @@ def test_altair_backend_draw_property_hexgrid_fills_hexagons():
     )
 
     layer_spec = chart.to_dict()["layer"][0]
-    # Hex cells are drawn as filled closed polygons (a line mark with a fill),
+    # Hex cells are drawn as filled closed polygons (a filled line mark),
     # not the square rect grid used for orthogonal spaces.
     assert layer_spec["mark"]["type"] == "line"
-    assert "fill" in layer_spec["encoding"]
+    assert layer_spec["mark"]["filled"] is True
+    assert "color" in layer_spec["encoding"]
 
 
 def test_altair_backend_draw_property_orthogonal_uses_rect():
