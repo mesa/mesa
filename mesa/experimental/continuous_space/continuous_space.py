@@ -131,7 +131,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         """Helper method for adding an agent to the space.
 
         This method manages the numpy array with the agent positions and ensuring it is
-        enlarged if and when needed. It is called automatically by ContinousSpaceAgent when created.
+        enlarged if and when needed. It is called automatically when an agent is first
+        placed in the space.
 
         Args:
             agent: the agent to add
@@ -160,6 +161,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             holder._mesa_index = index
             self._holders[agent] = holder
         self._index_to_agent[index] = agent
+        self._agent_positions[index] = np.nan
 
         # we want to maintain a view rather than a copy on the active agents and positions
         # this is essential for the performance of the rest of this code
@@ -194,6 +196,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # Pop the last elements
         self.active_agents.pop()
         self._index_to_agent.pop(last_index, None)
+        self._agent_positions[last_index] = np.nan
         self._n_agents -= 1
         self.agent_positions = self._agent_positions[0 : self._n_agents]
 
@@ -291,8 +294,19 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return dists, agents
 
     def _indices(self, agents: Iterable[Agent]) -> list[int]:
-        holders = self._holders
-        return [holders.get(a, a)._mesa_index for a in agents]
+        indices = []
+        for agent in agents:
+            index = self._index_of(agent)
+            if index is None:
+                agent_id = getattr(agent, "unique_id", None)
+                label = (
+                    f"{type(agent).__name__} {agent_id}"
+                    if agent_id is not None
+                    else type(agent).__name__
+                )
+                raise ValueError(f"{label} is not placed in this space.")
+            indices.append(index)
+        return indices
 
     def _index_of(self, agent: Agent) -> int | None:
         """Return the agent's row in the position array, or None if it is not here."""

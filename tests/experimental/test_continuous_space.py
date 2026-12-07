@@ -846,3 +846,73 @@ def test_continuous_space_agent_repeated_remove():
     assert agent._removed
     assert agent.space is None
     assert agent._mesa_index is None
+
+
+def test_unplaced_agent_position_and_neighbor_queries():
+    """Unplaced agents raise on position read and are excluded from queries (#4390)."""
+    model = Model(rng=1)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    a = ContinuousSpaceAgent(space, model)
+    a.position = [1, 1]
+    c = ContinuousSpaceAgent(space, model)
+    c.position = [5, 5]
+    b = ContinuousSpaceAgent(space, model)  # not placed yet
+
+    assert b._mesa_index is None
+    assert b not in space.active_agents
+    assert b not in space.agents
+    assert space.agent_positions.shape == (2, 2)
+
+    with pytest.raises(ValueError, match="not been placed"):
+        _ = b.position
+    with pytest.raises(ValueError, match="not been placed"):
+        b.get_nearest_neighbors(k=1)
+    with pytest.raises(ValueError, match="not been placed"):
+        b.get_neighbors_in_radius(radius=5)
+
+    with pytest.warns(UserWarning, match="only 1 agent"):
+        neighbors, _ = a.get_nearest_neighbors(k=2)
+    assert neighbors == [c]
+
+    in_radius, _ = c.get_neighbors_in_radius(radius=100)
+    assert in_radius == [a]
+
+    # Placing b after failed invalid assignments keeps it unplaced until valid
+    with pytest.raises(ValueError, match="outside the bounds"):
+        b.position = [20, 20]
+    assert b._mesa_index is None
+    assert b not in space.active_agents
+
+    # Place b, then remove it, then create a new unplaced agent d
+    b.position = [9, 9]
+    assert b in space.active_agents
+    b.remove()
+
+    d = ContinuousSpaceAgent(space, model)  # not placed yet
+    with pytest.raises(ValueError, match="not been placed"):
+        _ = d.position
+    in_radius_after, _ = c.get_neighbors_in_radius(radius=100)
+    assert in_radius_after == [a]
+
+    # Explicit agents iterable containing an unplaced agent raises clearly
+    with pytest.raises(ValueError, match="not placed in this space"):
+        space.calculate_distances([0, 0], agents=[d])
+    with pytest.raises(ValueError, match="not placed in this space"):
+        space.calculate_difference_vector([0, 0], agents=[d])
+
+
+def test_unplaced_and_removed_agent_lifecycle():
+    """Removing an unplaced agent succeeds; accessing removed position raises."""
+    model = Model(rng=1)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    unplaced = ContinuousSpaceAgent(space, model)
+
+    unplaced.remove()
+    assert unplaced._removed
+    assert unplaced.space is None
+    assert unplaced._mesa_index is None
+
+    with pytest.raises(ValueError, match="removed"):
+        _ = unplaced.position
+    with pytest.raises(ValueError, match="removed"):
+        unplaced.position = [1, 1]

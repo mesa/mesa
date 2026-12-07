@@ -31,10 +31,24 @@ class ContinuousSpaceAgent(Agent):
     @property
     def position(self) -> np.ndarray:
         """Position of the agent."""
+        if self._mesa_index is None:
+            if self._removed:
+                raise ValueError(
+                    f"{type(self).__name__} {self.unique_id} has been removed from the space."
+                )
+            raise ValueError(
+                f"{type(self).__name__} {self.unique_id} has not been placed in the space yet. "
+                "Set `agent.position` before reading it."
+            )
         return self.space.agent_positions[self._mesa_index]
 
     @position.setter
     def position(self, value: np.ndarray) -> None:
+        if self._removed or self.space is None:
+            raise ValueError(
+                f"{type(self).__name__} {self.unique_id} has been removed from the space."
+            )
+
         position = np.asarray(value)
 
         if position.shape != (self.space.ndims,):
@@ -49,6 +63,13 @@ class ContinuousSpaceAgent(Agent):
             else:
                 raise ValueError(f"point {value} is outside the bounds of the space")
 
+        if self._mesa_index is None:
+            if self.space._index_of(self) is not None:
+                raise ValueError(
+                    f"{type(self).__name__} {self.unique_id} is already placed in this space."
+                )
+            self.space._add_agent(self)
+
         self.space.agent_positions[self._mesa_index] = value
 
     def __init__(self, space: ContinuousSpace, model):
@@ -61,15 +82,15 @@ class ContinuousSpaceAgent(Agent):
         """
         super().__init__(model)
         self.space: ContinuousSpace = space
-        self.space._add_agent(self)
-        # self.position[:] = np.nan
+        self._mesa_index: int | None = None
 
     def remove(self) -> None:
         """Remove and delete the agent from the model and continuous space."""
         if self._removed:
             return
         super().remove()
-        self.space._remove_agent(self)
+        if self._mesa_index is not None:
+            self.space._remove_agent(self)
         self._mesa_index = None
         self.space = None
 
