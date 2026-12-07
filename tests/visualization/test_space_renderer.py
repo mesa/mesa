@@ -283,6 +283,60 @@ def test_altair_canvas_with_property_layer(with_agents):
         assert chart.layer[2].to_dict()["mark"]["type"] == "point"
 
 
+def _merged_color_scales(spec, channels=("color", "fill")):
+    """Group the color scales of a layered Altair spec the way Vega-Lite merges them.
+
+    Layers that encode the same channel share one scale, unless the layer chart
+    around them resolves that channel as independent.
+    """
+    groups = {}
+
+    def walk(node, owners):
+        for channel in channels:
+            scale = node.get("encoding", {}).get(channel, {}).get("scale")
+            if scale is not None:
+                groups.setdefault((owners[channel], channel), []).append(scale)
+        resolve = node.get("resolve", {}).get("scale", {})
+        for child in node.get("layer", []):
+            child_owners = {
+                channel: id(child)
+                if resolve.get(channel) == "independent"
+                else owners[channel]
+                for channel in channels
+            }
+            walk(child, child_owners)
+
+    walk(spec, dict.fromkeys(channels, id(spec)))
+    return list(groups.values())
+
+
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def test_altair_layers_and_agents_keep_their_own_color_scale(grid_class):
+    """Each property layer has its own color scale and agents keep theirs, on every grid."""
+    model = mesa.Model(rng=42)
+    model.grid = grid_class((3, 3), random=model.random)
+    model.grid.create_property_layer("sugar", default_value=0.0)
+    model.grid.create_property_layer("spice", default_value=0.0)
+    CellAgent(model).cell = model.grid[(0, 0)]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_property_layer(
+        lambda name: PropertyLayerStyle(
+            color="blue" if name == "sugar" else "red", vmin=0, vmax=10
+        )
+    )
+    sr.setup_agents(
+        lambda _: AgentPortrayalStyle(color=1), cmap="viridis", vmin=0, vmax=3
+    )
+    sr.render()
+
+    scales = _merged_color_scales(sr.canvas.to_dict())
+
+    # sugar, spice and the agents each get a scale of their own
+    assert [len(group) for group in scales] == [1, 1, 1]
+    assert [{"scheme": "viridis", "domain": [0, 3]}] in scales
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_hexgrid_property_layer_alignment(backend):
     """Test that property layer values on HexGrid align with their cell coordinates."""
