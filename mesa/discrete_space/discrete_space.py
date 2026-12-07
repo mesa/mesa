@@ -27,6 +27,7 @@ from mesa.agent import AgentSet
 from mesa.discrete_space.cell import Cell
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.exceptions import CellMissingException, CellNotEmptyException, SpaceException
+from mesa.utils import normalize_count
 
 T = TypeVar("T", bound=Cell)
 
@@ -58,12 +59,17 @@ class DiscreteSpace[T: Cell](ABC):
         """Instantiate a DiscreteSpace.
 
         Args:
-            capacity: capacity of cells
+            capacity: capacity of cells, a Python or numpy number, or None for no limit
             cell_klass: base class for all cells
             random: random number generator
+
+        Raises:
+            TypeError: if capacity is not a number or None
         """
         super().__init__()
-        self.capacity = capacity
+        self.capacity = (
+            None if capacity is None else normalize_count(capacity, "capacity")
+        )
         self._cells: dict[tuple[int, ...], T] = {}
         if random is None:
             warnings.warn(

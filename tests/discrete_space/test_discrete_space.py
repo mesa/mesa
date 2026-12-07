@@ -681,7 +681,7 @@ def test_voronoigrid():
     for connection in grid._cells[0].connections.values():
         assert connection.coordinate in [1, 3]
 
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         VoronoiGrid(points, capacity="str", random=random.Random(42))
 
     with pytest.raises(ValueError):
@@ -914,7 +914,7 @@ def test_grid_validate_parameters():
     with pytest.raises(TypeError, match="Torus must be a boolean"):
         OrthogonalMooreGrid((5, 5), torus="true", random=random.Random(42))
 
-    with pytest.raises(TypeError, match="Capacity must be a number or None"):
+    with pytest.raises(TypeError, match="capacity must be an integer or float"):
         OrthogonalMooreGrid((5, 5), capacity="invalid", random=random.Random(42))
 
 
@@ -2946,3 +2946,57 @@ def test_grid_add_and_remove_cell_raise(factory) -> None:
     assert grid._cells[(1, 1)] is cell
     assert list(cell.neighborhood) == neighbors
     assert len(grid.all_cells) == 16
+
+
+_SPACE_FACTORIES = {
+    "moore": lambda capacity: OrthogonalMooreGrid(
+        (3, 3), capacity=capacity, random=random.Random(42)
+    ),
+    "hex": lambda capacity: HexGrid(
+        (4, 4), capacity=capacity, random=random.Random(42)
+    ),
+    "network": lambda capacity: Network(
+        nx.path_graph(3), capacity=capacity, random=random.Random(42)
+    ),
+    "voronoi": lambda capacity: VoronoiGrid(
+        [[0, 0], [0, 1], [1, 0], [1, 1]], capacity=capacity, random=random.Random(42)
+    ),
+}
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+@pytest.mark.parametrize(
+    ("capacity", "expected"),
+    [(3, 3), (np.int64(3), 3), (np.uint8(3), 3), (np.float32(2.0), 2.0)],
+)
+def test_capacity_accepts_python_and_numpy_numbers(space, capacity, expected):
+    """Capacity may be a Python or numpy number, and cells get a plain Python number."""
+    grid = _SPACE_FACTORIES[space](capacity)
+    assert grid.capacity == expected
+    assert type(grid.capacity) is type(expected)
+    for cell in grid.all_cells:
+        assert type(cell.capacity) is type(expected)
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+@pytest.mark.parametrize("capacity", [True, np.True_, "3"])
+def test_capacity_rejects_non_numbers(space, capacity):
+    """Capacity must be a number or None, not a boolean."""
+    with pytest.raises(TypeError, match="capacity must be an integer or float"):
+        _SPACE_FACTORIES[space](capacity)
+
+
+@pytest.mark.parametrize(
+    "cell_size", [np.float32(2.0), np.int64(2), [2.0, np.int64(2)], (2, np.float32(2))]
+)
+def test_cell_size_accepts_python_and_numpy_numbers(cell_size):
+    """cell_size may be one number or one per dimension, Python or numpy."""
+    grid = OrthogonalMooreGrid((3, 3), cell_size=cell_size, random=random.Random(42))
+    assert grid.cell_size.tolist() == [2.0, 2.0]
+
+
+@pytest.mark.parametrize("cell_size", [True, [2.0, True], ["2", 2.0]])
+def test_cell_size_rejects_non_numbers(cell_size):
+    """cell_size must be numbers, not booleans or strings."""
+    with pytest.raises(TypeError, match="cell_size must be an integer or float"):
+        OrthogonalMooreGrid((3, 3), cell_size=cell_size, random=random.Random(42))

@@ -14,7 +14,6 @@ or Hex for more uniform distances.
 from __future__ import annotations
 
 import math
-import numbers
 from collections.abc import Sequence
 from itertools import chain, product
 from random import Random
@@ -26,6 +25,7 @@ from scipy.spatial import KDTree
 from mesa.discrete_space import Cell, DiscreteSpace
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.exceptions import SpaceException
+from mesa.utils import FLOAT_TYPES, INT_TYPES, normalize_count
 
 T = TypeVar("T", bound=Cell)
 
@@ -141,7 +141,7 @@ class Grid(DiscreteSpace[T]):
         coordinates = product(*(range(dim) for dim in self.dimensions))
 
         self._cells = {
-            coord: self.cell_klass(coord, capacity=capacity, random=self.random)
+            coord: self.cell_klass(coord, capacity=self.capacity, random=self.random)
             for coord in coordinates
         }
         self._celllist = list(self._cells.values())
@@ -157,10 +157,9 @@ class Grid(DiscreteSpace[T]):
         and ``find_nearest_cell`` use it, so it can grow into an affine transform.
         """
         n = self._ndims
-        if isinstance(cell_size, numbers.Real):
-            sizes = [float(cell_size)] * n
-        else:
-            sizes = [float(size) for size in cell_size]
+        if isinstance(cell_size, INT_TYPES + FLOAT_TYPES):
+            cell_size = [cell_size] * n
+        sizes = [float(normalize_count(size, "cell_size")) for size in cell_size]
         origins = [0.0] * n if origin is None else [float(o) for o in origin]
         if len(sizes) != n or len(origins) != n:
             raise ValueError(
@@ -375,8 +374,6 @@ class Grid(DiscreteSpace[T]):
             raise ValueError("Dimensions must be a list of positive integers.")
         if not isinstance(self.torus, bool):
             raise TypeError("Torus must be a boolean.")
-        if self.capacity is not None and not isinstance(self.capacity, float | int):
-            raise TypeError("Capacity must be a number or None.")
 
     def add_cell(self, cell: T):
         """Not supported: a grid has a fixed set of cells.
