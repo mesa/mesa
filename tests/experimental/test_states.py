@@ -600,3 +600,17 @@ class TestApexRejection:
 
         model.run_until(10.0)
         assert tram.brake_events == []
+
+    def test_infinite_limit_does_not_schedule_event(self, model: TramModel) -> None:
+        """Thresholds with infinite limits should mark never-crosses cleanly."""
+        tram = Tram(model, initial_acceleration=2.0)
+        assert math.isinf(tram._brake_point)
+        assert vars(tram)["__brake_point_event"] is None
+
+        tram.brake_point = 100.0
+        assert math.isfinite(tram._brake_point)
+        assert vars(tram)["__brake_point_event"] is not None
+
+        tram.brake_point = float("inf")
+        assert math.isinf(tram._brake_point)
+        assert vars(tram)["__brake_point_event"] is None
