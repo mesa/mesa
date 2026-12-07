@@ -254,6 +254,57 @@ def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
     assert actual_alphas_by_position == pytest.approx(expected_alphas)
 
 
+def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
+    """Image, string, and tuple markers keep their groups and positions."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+    image_marker = str(image_path)
+    markers = ["o", (3, 0, 0), image_marker] * 2
+    zorders = [1, 2, 3, 1, 4, 3]
+    marker_colors = {"o": "red", (3, 0, 0): "green", image_marker: "blue"}
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((6, 3), random=model.random)
+    expected = []
+    for i, (marker, zorder) in enumerate(zip(markers, zorders)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, i % 2]
+        agent.marker = marker
+        agent.zorder = zorder
+        expected.append((marker, zorder, i, i % 2))
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            marker=agent.marker,
+            color=marker_colors[agent.marker],
+            zorder=agent.zorder,
+        )
+    )
+    try:
+        renderer.render()
+
+        actual = []
+        for collection in renderer.canvas.collections:
+            collection_marker = next(
+                marker
+                for marker, color in marker_colors.items()
+                if marker != image_marker
+                and np.allclose(collection.get_facecolors()[0], to_rgba(color))
+            )
+            actual.extend(
+                (collection_marker, collection.get_zorder(), x, y)
+                for x, y in collection.get_offsets()
+            )
+        actual.extend(
+            (image_marker, artist.get_zorder(), *artist.xy)
+            for artist in renderer.canvas.artists
+        )
+
+        assert sorted(actual, key=repr) == sorted(expected, key=repr)
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_draw_agents():
     """Test drawing agents."""
     mb = MatplotlibBackend(space_drawer=MagicMock())

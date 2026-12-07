@@ -287,12 +287,17 @@ class MatplotlibBackend(AbstractRenderer):
         # Cache for loaded images and their zoom factors
         image_cache = {}
 
+        codes = {}
+        marker_ids = np.array(
+            [codes.setdefault(m, len(codes)) for m in marker],
+            dtype=int,
+        )
+
         # Separate image and non-image markers
-        unique_markers = set(marker)
         image_markers = set()
         regular_markers = set()
 
-        for mark in unique_markers:
+        for mark in codes:
             if isinstance(mark, str | os.PathLike) and os.path.isfile(mark):
                 image_markers.add(mark)
             else:
@@ -311,7 +316,7 @@ class MatplotlibBackend(AbstractRenderer):
                 }
 
             cache_entry = image_cache[mark]
-            mask_marker = marker == mark
+            mask_marker = marker_ids == codes[mark]
 
             unique_sizes = np.unique(msize[mask_marker])
 
@@ -353,10 +358,7 @@ class MatplotlibBackend(AbstractRenderer):
                             self.ax.add_artist(ab)
 
         for mark in regular_markers:
-            if isinstance(mark, tuple):
-                mask_marker = np.array([item == mark for item in marker], dtype=bool)
-            else:
-                mask_marker = marker == mark
+            mask_marker = marker_ids == codes[mark]
 
             unique_zorders = np.unique(zorder[mask_marker])
 
