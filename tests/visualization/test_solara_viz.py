@@ -15,7 +15,7 @@ from mesa.experimental.scenarios import Scenario
 from mesa.visualization import command_console, make_plot_component
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
-from mesa.visualization.command_console import CommandConsole
+from mesa.visualization.command_console import CommandConsole, ConsoleManager
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.solara_viz import (
     ModelController,
@@ -650,7 +650,7 @@ def test_command_console_uses_new_model_after_reset(monkeypatch):
     """After Reset, ``model`` in the CommandConsole is the model shown in the UI."""
     consoles = []
 
-    class RecordingConsoleManager(command_console.ConsoleManager):
+    class RecordingConsoleManager(ConsoleManager):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             consoles.append(self)
@@ -684,6 +684,15 @@ def test_command_console_uses_new_model_after_reset(monkeypatch):
     # the console itself is kept, with the user's variables
     assert len(consoles) == 1
     assert console.console.locals["x"] == 1
+
+
+def test_console_manager_set_model_without_initial_locals():
+    """set_model works when the console starts with no model or imports."""
+    console = ConsoleManager()
+    model = mesa.Model(rng=42)
+    console.set_model(model)
+    console.execute_code("result = model", lambda _: None)
+    assert console.console.locals["result"] is model
 
 
 def test_copy_renderer_keeps_setup_kwargs():
