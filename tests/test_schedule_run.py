@@ -106,6 +106,36 @@ class TestRunUntil:
         assert fired == [3.0]
         assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
 
+    @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_time_rejected(self, bad_value):
+        """run_for, run_until, _advance_time, and schedule_event reject non-finite times."""
+        model = SimpleModel()
+        model.run_for(2.0)
+        initial_events = len(model._event_list)
+
+        def noop():
+            pass
+
+        with pytest.raises(ValueError, match="finite"):
+            model.run_for(bad_value)
+        assert model.time == 2.0
+
+        with pytest.raises(ValueError, match="finite"):
+            model.run_until(bad_value)
+        assert model.time == 2.0
+
+        with pytest.raises(ValueError, match="finite"):
+            model._advance_time(bad_value)
+        assert model.time == 2.0
+
+        with pytest.raises(ValueError, match="finite"):
+            model.schedule_event(noop, at=bad_value)
+        assert len(model._event_list) == initial_events
+
+        with pytest.raises(ValueError, match="finite"):
+            model.schedule_event(noop, after=bad_value)
+        assert len(model._event_list) == initial_events
+
 
 # --- schedule_event ---
 class TestScheduleEvent:
