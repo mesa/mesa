@@ -168,20 +168,62 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
 
             return
+
+        event_list = self._event_list
+        signal = ModelSignals.TIME_ADVANCING
+
+        # The time we last announced as coming next. A handler of the
+        # announcement may schedule an event before that time, so after each
+        # announcement we look at the event list again.
+        announced = None
         while True:
             try:
-                event = self._event_list.pop_event()
+                event = event_list.pop_event()
             except IndexError:
+                event = None
+            due = event is not None and event.time <= until
+            target = event.time if due else until
+
+            # self._time is where the Observable model.time keeps its value;
+            # reading it directly keeps this loop cheap
+            if (
+                target != self._time
+                and target != announced
+                and self._has_subscribers("model", signal)
+            ):
+                # put the event back first, so events that handlers schedule
+                # are ordered together with it
+                if event is not None:
+                    event_list.add_event(event)
+                announced = target
+                self._announce_time_advance(new_time=target)
+                continue
+
+            if not due:
+                if event is not None:
+                    event_list.add_event(event)
                 break
 
-            if event.time <= until:
-                self.time = float(event.time)
-                event.execute()
-            else:
-                self._event_list.add_event(event)
-                break
+            self.time = float(event.time)
+            event.execute()
+            # an event may change state that was read for the last announcement,
+            # so announce again before time moves on
+            announced = None
 
         self.time = float(until)
+
+    @emit("model", ModelSignals.TIME_ADVANCING, when="before")
+    def _announce_time_advance(self, new_time: float) -> None:
+        """Tell observers that time is about to move from model.time to new_time.
+
+        The signal is sent after all events at the current time have run and
+        before any event at new_time, so observers read the state at the
+        current time while model.time still has that value. It is sent only
+        when time actually changes.
+
+        Args:
+            new_time: the time the model is about to move to
+        """
 
     @property
     def agents(self) -> _HardKeyAgentSet[A]:

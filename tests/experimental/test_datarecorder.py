@@ -195,7 +195,7 @@ def test_base_recorder_manual_collect_same_time_overwrites():
     collect()'s own docstring recommends calling it manually "for manual
     mode or testing", and the observable-driven path already treats a
     second collection at the same time as an overwrite (see
-    _on_time_change). Manual collect() must do the same, or every repeated
+    _on_time_advancing). Manual collect() must do the same, or every repeated
     manual call silently appends a duplicate row for that time.
     """
     model = MockModel(n=5)
@@ -1623,3 +1623,31 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
             (0.0, 1.0),
             (1.0, 1.0),
         ]
+
+
+def test_continuous_state_recorded_at_its_own_time():
+    """A ContinuousState is recorded with the value it has at the recorded time.
+
+    The state is computed from model.time when it is read, so it must be read
+    before time moves on. Recording on the change of time read it one time
+    unit late.
+    """
+    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
+    from mesa.experimental.states import ContinuousState  # noqa: PLC0415
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=100.0, rate=-1.0)
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.charge = 100.0
+
+    model = Model()
+    Battery(model)
+    recorder = DataRecorder(model)
+    model.data_registry.track_agents(model.agents, "charge", "charge").record(recorder)
+    model.run_for(3)
+
+    df = recorder.get_table_dataframe("charge")
+    assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert df["charge"].tolist() == [100.0, 99.0, 98.0, 97.0]

@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.mesa_signals import ModelSignals
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -183,14 +183,20 @@ class BaseDataRecorder(ABC):
         self._subscribe_to_model()
 
     def _subscribe_to_model(self) -> None:
-        """Subscribe to model.time for automatic collection."""
-        # Subscribe to observables
-        self.model.observe("time", ObservableSignals.CHANGED, self._on_time_change)
+        """Subscribe to the model for automatic collection."""
+        self.model.observe(
+            "model", ModelSignals.TIME_ADVANCING, self._on_time_advancing
+        )
         self.model.observe("model", ModelSignals.RUN_ENDED, self._on_run_ended)
 
-    def _on_time_change(self, signal) -> None:
-        """Handle time change signal."""
-        current_time = signal.additional_kwargs.get("old")
+    def _on_time_advancing(self, signal) -> None:
+        """Record due datasets just before time moves on.
+
+        All events at the current time have run and model.time still has its
+        current value, so state that is computed from model.time (such as a
+        ContinuousState) is read at the time it is recorded under.
+        """
+        current_time = self.model.time
 
         for name, config in self.configs.items():
             is_overwrite = current_time == config._last_collection
@@ -233,7 +239,7 @@ class BaseDataRecorder(ABC):
     ) -> None:
         """Record the current data of a dataset at the given time.
 
-        This is the single place where all collection paths (time changes,
+        This is the single place where all collection paths (time advancing,
         the end of a run, and manual ``collect()``) record a dataset.
 
         Args:
@@ -313,7 +319,7 @@ class BaseDataRecorder(ABC):
 
             # A second collect() at the same time (e.g. two manual calls
             # between real steps) replaces the prior snapshot for that time
-            # instead of appending a duplicate, matching _on_time_change.
+            # instead of appending a duplicate, matching _on_time_advancing.
             # _record_dataset() ignores this for append-only datasets, since
             # their rows never change and an overwrite would otherwise drop
             # rows the new snapshot doesn't re-include.
@@ -376,4 +382,4 @@ class BaseDataRecorder(ABC):
     # def __del__(self):
     #     """Cleanup when recorder is destroyed."""
     #     with contextlib.suppress(ValueError, KeyError):
-    #         self.model.unobserve("time", ObservableSignals.CHANGE, self._on_time_change)
+    #         self.model.unobserve("model", ModelSignals.TIME_ADVANCING, self._on_time_advancing)
