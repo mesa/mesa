@@ -3,6 +3,7 @@
 import pickle
 from concurrent.futures import ProcessPoolExecutor
 
+import numpy as np
 import pandas as pd
 import pytest
 from conftest import (
@@ -74,6 +75,35 @@ def test_run_configuration(mocker):
     output = configuration(scenario)
     assert "a" in output
     assert "b" not in output
+
+
+@pytest.mark.parametrize(
+    ("until", "expected"),
+    [(5, 5), (2.5, 2.5), (np.int64(5), 5), (np.uint8(5), 5), (np.float32(2.5), 2.5)],
+)
+def test_run_configuration_accepts_python_and_numpy_numbers(until, expected):
+    """Until may be a Python or numpy number, and is stored as a plain Python number."""
+    configuration = RunConfiguration(Model, until=until)
+    assert configuration.until == expected
+    assert type(configuration.until) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("until", "error"),
+    [
+        (True, TypeError),
+        (np.True_, TypeError),
+        ("10", TypeError),
+        (0, ValueError),
+        (-1.0, ValueError),
+        (np.float64("nan"), ValueError),
+        (float("inf"), ValueError),
+    ],
+)
+def test_run_configuration_rejects_invalid_until(until, error):
+    """Until must be a positive, finite number, not a boolean."""
+    with pytest.raises(error):
+        RunConfiguration(Model, until=until)
 
 
 # ============================================================
