@@ -608,7 +608,10 @@ Currently, we have reserved the following variables:
   - Model: `agents`, `current_id`, `random`, `running`, `steps`, `time`.
   - Agent: `unique_id`, `model`.
 
-Reserved names are managed by Mesa and should not be used for custom state; this does not make every listed attribute immutable. For `model.agents`, reading is supported, assigning raises the `AttributeError` described in [AgentSet and `Model.agents`](#agentset-and-modelagents), and directly adding or removing agents through its returned `AgentSet` is unsupported. Create agents with `Agent(model)` (or your agent subclass) and remove them with `agent.remove()`.
+Reserved names are managed by Mesa and should not be used for custom state; this does not make every listed attribute immutable.
+
+- `model.agents` can be read, but assigning to it raises an `AttributeError` (see [AgentSet and `Model.agents`](#agentset-and-modelagents)).
+- Don't add or remove agents through `model.agents`. It is Mesa's own record of the agents; removing an agent from it does not deregister the agent and leaves the model internally inconsistent. Create agents with `Agent(model)` (or your agent subclass) and remove them with `agent.remove()`.
 
 #### Private variables
 Any variables starting with an underscore (`_`) are considered private and for Mesa's internal use. We might use any of those. Modifying or overwriting any private variable is at your own risk.
