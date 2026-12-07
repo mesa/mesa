@@ -60,10 +60,6 @@ class BoidFlockers(Model):
 
         super().__init__(scenario=scenario)
 
-        self.agent_angles = np.zeros(
-            scenario.population_size
-        )  # holds the angle representing the direction of all agents at a given step
-
         # Set up the space
         self.space = ContinuousSpace(
             [[0, scenario.width], [0, scenario.height]],
@@ -90,6 +86,8 @@ class BoidFlockers(Model):
             vision=scenario.vision,
             separation=scenario.separation,
         )
+
+        self.calculate_angles()
 
         # For tracking statistics
         self.average_heading = None
