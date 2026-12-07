@@ -876,6 +876,14 @@ def test_agent_without_position_is_not_a_neighbor(torus):
         agents, _ = space.get_k_nearest_agents(a.position, k=3)
     assert set(agents) == {a, c}
 
+    # an agent without a position asks and finds nobody, in either query
+    agents, dists = unplaced.get_neighbors_in_radius(radius=100)
+    assert agents == []
+    assert len(dists) == 0
+    agents, dists = unplaced.get_nearest_neighbors(k=3)
+    assert agents == []
+    assert len(dists) == 0
+
     # once it is placed, it takes part
     unplaced.position = np.array([2.0, 2.0])
     agents, _ = a.get_nearest_neighbors(k=1)
@@ -897,3 +905,18 @@ def test_new_agent_does_not_inherit_position_of_removed_agent():
     assert np.isnan(d.position).all()
     agents, _ = c.get_neighbors_in_radius(radius=100)
     assert agents == []
+
+
+def test_new_agents_beyond_initial_capacity_have_no_position():
+    """Agents added after the position array has grown also start without a position."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random, n_agents=2)
+
+    placed = ContinuousSpaceAgent(space, model)
+    placed.position = np.array([5.0, 5.0])
+    unplaced = [ContinuousSpaceAgent(space, model) for _ in range(5)]
+
+    assert space._agent_positions.shape[0] > 2
+    assert all(np.isnan(agent.position).all() for agent in unplaced)
+    agents, _ = space.get_agents_in_radius([5.0, 5.0], radius=100)
+    assert agents == [placed]
