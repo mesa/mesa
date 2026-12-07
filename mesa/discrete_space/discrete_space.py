@@ -237,3 +237,5 @@ class DiscreteSpace[T: Cell](ABC):
             cell.connections = {
                 key: self._cells[coord] for key, coord in cell.connections.items()
             }
+            cell._neighborhood_cache = {}
+            cell._neighborhood_radius1 = None

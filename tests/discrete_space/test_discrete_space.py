@@ -2,8 +2,6 @@
 
 import copy
 import gc
-import copy
-import gc
 import itertools
 import pickle
 import random
@@ -366,8 +364,8 @@ def test_dynamic_modifications_to_space():
 def test_neighborhood_cache_invalidated_on_topology_change():
     """connect() and disconnect() must invalidate the cached neighborhood.
 
-    get_neighborhood() is cached, so a topology change has to clear that cache
-    or callers keep seeing the old neighbourhood. See #3379.
+    A topology change must clear cached neighborhood results or callers keep
+    seeing the old neighbourhood. See #3379.
     """
     c1 = Cell((1,), capacity=None, random=random.Random())
     c2 = Cell((2,), capacity=None, random=random.Random())
@@ -2445,48 +2443,29 @@ def test_pickling_cell_after_warming_neighborhood_cache():
     assert len(unpickled_cell.get_neighborhood()) == 0
 
 
-def test_neighborhood_property_initializes_cache_for_legacy_cell():
-    """The neighborhood property initializes cache slots missing from old pickles."""
-    cell = Cell((0,), random=random.Random(42))
-    neighbor = Cell((1,), random=random.Random(42))
-    cell.connect(neighbor)
+def test_pickling_discrete_space_resets_neighborhood_caches():
+    """Unpickling a space restores empty derived caches for every cell."""
+    grid = OrthogonalMooreGrid((3, 3), torus=False, random=random.Random(42))
 
-    # Simulate a Cell restored from a pickle written before the cache slots existed.
-    for slot in (
-        "_neighborhood_cache",
-        "_neighborhood_radius1",
-        "_neighborhood_radius1_with_center",
-        "_neighborhood_radius2",
-        "_neighborhood_radius2_with_center",
-    ):
-        delattr(cell, slot)
+    # Warm both cache paths on every cell before serializing the space.
+    for cell in grid._cells.values():
+        _ = cell.neighborhood
+        _ = cell.get_neighborhood(radius=2, include_center=True)
 
-    neighborhood = cell.neighborhood
+    restored_grid = pickle.loads(pickle.dumps(grid, protocol=pickle.HIGHEST_PROTOCOL))  # noqa: S301
 
-    assert list(neighborhood) == [neighbor]
-    assert cell.neighborhood is neighborhood
+    # DiscreteSpace.__setstate__ reconnects cells and initializes their caches.
+    for cell in restored_grid._cells.values():
+        assert cell._neighborhood_cache == {}
+        assert cell._neighborhood_radius1 is None
 
+    center = restored_grid[(1, 1)]
+    assert len(center.neighborhood) == 8
+    assert center.neighborhood is center.neighborhood
 
-def test_get_neighborhood_initializes_cache_for_legacy_cell():
-    """get_neighborhood initializes cache slots missing from older pickles."""
-    cell = Cell((0,), random=random.Random(42))
-    neighbor = Cell((1,), random=random.Random(42))
-    cell.connect(neighbor)
-
-    # Simulate a Cell restored from a pickle written before the cache slots existed.
-    for slot in (
-        "_neighborhood_cache",
-        "_neighborhood_radius1",
-        "_neighborhood_radius1_with_center",
-        "_neighborhood_radius2",
-        "_neighborhood_radius2_with_center",
-    ):
-        delattr(cell, slot)
-
-    neighborhood = cell.get_neighborhood(radius=2, include_center=True)
-
-    assert set(neighborhood) == {cell, neighbor}
-    assert cell.get_neighborhood(radius=2, include_center=True) is neighborhood
+    radius2 = center.get_neighborhood(radius=2, include_center=True)
+    assert len(radius2) == 9
+    assert center.get_neighborhood(radius=2, include_center=True) is radius2
 
 
 @pytest.mark.parametrize(
@@ -2503,7 +2482,7 @@ def test_get_neighborhood_initializes_cache_for_legacy_cell():
 def test_neighborhood_cache_is_reused_and_invalidated_for_each_query_key(
     radius: int, include_center: bool
 ):
-    """All specialized and fallback cache keys must be reused and invalidated."""
+    """The direct-neighborhood slot and dictionary keys are reused and invalidated."""
     cells = [Cell((i,), random=random.Random(42)) for i in range(4)]
     for left, right in itertools.pairwise(cells):
         left.connect(right)

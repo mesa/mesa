@@ -52,9 +52,6 @@ class Cell:
         "_empty",
         "_neighborhood_cache",
         "_neighborhood_radius1",
-        "_neighborhood_radius1_with_center",
-        "_neighborhood_radius2",
-        "_neighborhood_radius2_with_center",
         "_position",  # physical position
         "capacity",
         "connections",
@@ -129,13 +126,8 @@ class Cell:
             Coordinate, object
         ] = {}  # fixme still used by voronoi mesh
         self.random = random
-        self._neighborhood_cache: (
-            dict[tuple[int, bool], CellCollection[Cell]] | None
-        ) = None
+        self._neighborhood_cache: dict[tuple[int, bool], CellCollection[Cell]] = {}
         self._neighborhood_radius1: CellCollection[Cell] | None = None
-        self._neighborhood_radius1_with_center: CellCollection[Cell] | None = None
-        self._neighborhood_radius2: CellCollection[Cell] | None = None
-        self._neighborhood_radius2_with_center: CellCollection[Cell] | None = None
 
     def connect(self, other: Cell, key: Coordinate | None = None) -> None:
         """Connects this cell to another cell.
@@ -219,14 +211,7 @@ class Cell:
 
         This is equivalent to cell.get_neighborhood(radius=1).
         """
-        try:
-            neighborhood = self._neighborhood_radius1
-        except AttributeError:
-            # Older pickles lack these cache slots because unpickling does not
-            # invoke __init__.
-            self._initialize_neighborhood_cache()
-            neighborhood = None
-
+        neighborhood = self._neighborhood_radius1
         if neighborhood is None:
             neighborhood = self._create_neighborhood(1, False)
             self._neighborhood_radius1 = neighborhood
@@ -258,70 +243,17 @@ class Cell:
         Returns:
             a CellCollection of all neighboring cells
         """
+        if radius == 1 and not include_center:
+            return self.neighborhood
+
+        cache_key = (radius, include_center)
         try:
-            radius1_neighborhood = self._neighborhood_radius1
-        except AttributeError:
-            # Older pickles lack these cache slots because unpickling does not
-            # invoke __init__.
-            self._initialize_neighborhood_cache()
-            radius1_neighborhood = None
-
-        # Radius 1 and 2 are common model queries; dedicated slots avoid
-        # tuple creation and dictionary lookup on these cache-hit paths.
-        if radius == 1:
-            if include_center:
-                neighborhood = self._neighborhood_radius1_with_center
-                if neighborhood is not None:
-                    return neighborhood
-
-                neighborhood = self._create_neighborhood(1, True)
-                self._neighborhood_radius1_with_center = neighborhood
-            else:
-                if radius1_neighborhood is not None:
-                    return radius1_neighborhood
-
-                neighborhood = self._create_neighborhood(1, False)
-                self._neighborhood_radius1 = neighborhood
-
-        elif radius == 2:
-            if include_center:
-                neighborhood = self._neighborhood_radius2_with_center
-                if neighborhood is not None:
-                    return neighborhood
-
-                neighborhood = self._create_neighborhood(2, True)
-                self._neighborhood_radius2_with_center = neighborhood
-            else:
-                neighborhood = self._neighborhood_radius2
-                if neighborhood is not None:
-                    return neighborhood
-
-                neighborhood = self._create_neighborhood(2, False)
-                self._neighborhood_radius2 = neighborhood
-
-        else:
-            neighborhood_cache = self._neighborhood_cache
-            if neighborhood_cache is None:
-                neighborhood_cache = {}
-                self._neighborhood_cache = neighborhood_cache
-
-            cache_key = (radius, include_center)
-            try:
-                return neighborhood_cache[cache_key]
-            except KeyError:
-                neighborhood = self._create_neighborhood(radius, include_center)
-                neighborhood_cache[cache_key] = neighborhood
-
-        _ACTIVE_NEIGHBORHOOD_CELLS.add(self)
-        return neighborhood
-
-    def _initialize_neighborhood_cache(self) -> None:
-        """Initialize derived cache slots for cells restored from older pickles."""
-        self._neighborhood_cache = None
-        self._neighborhood_radius1 = None
-        self._neighborhood_radius1_with_center = None
-        self._neighborhood_radius2 = None
-        self._neighborhood_radius2_with_center = None
+            return self._neighborhood_cache[cache_key]
+        except KeyError:
+            neighborhood = self._create_neighborhood(radius, include_center)
+            self._neighborhood_cache[cache_key] = neighborhood
+            _ACTIVE_NEIGHBORHOOD_CELLS.add(self)
+            return neighborhood
 
     def _neighborhood(
         self, radius: int = 1, include_center: bool = False
@@ -385,12 +317,10 @@ class Cell:
         """
         state = super().__getstate__()
         # Neighborhoods are derived from connections and must not be serialized.
-        # Store empty cache slots so they are initialized after unpickling.
-        state[1]["_neighborhood_cache"] = None
+        # Store empty cache state for multiprocessing; DiscreteSpace.__setstate__
+        # also initializes it after reconnecting cells.
+        state[1]["_neighborhood_cache"] = {}
         state[1]["_neighborhood_radius1"] = None
-        state[1]["_neighborhood_radius1_with_center"] = None
-        state[1]["_neighborhood_radius2"] = None
-        state[1]["_neighborhood_radius2_with_center"] = None
         # Replace neighbor objects with their coordinates to avoid deep recursion
         # while preserving the connection keys.
         state[1]["connections"] = {
@@ -410,11 +340,8 @@ class Cell:
             return
 
         for cell in _ACTIVE_NEIGHBORHOOD_CELLS:
-            cell._neighborhood_cache = None
+            cell._neighborhood_cache.clear()
             cell._neighborhood_radius1 = None
-            cell._neighborhood_radius1_with_center = None
-            cell._neighborhood_radius2 = None
-            cell._neighborhood_radius2_with_center = None
         _ACTIVE_NEIGHBORHOOD_CELLS.clear()
 
 
