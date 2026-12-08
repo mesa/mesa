@@ -1366,7 +1366,8 @@ def test_matplotlib_backend_checks_each_distinct_marker_once(monkeypatch):
     monkeypatch.setattr(matplotlib_backend, "MarkerStyle", counting_marker_style)
     matplotlib_backend._is_marker_style.cache_clear()
     try:
-        data = _to_numpy_argument_array("marker", ["o", "s", "not-a-marker"] * 100)
+        with pytest.warns(UserWarning, match="not supported in Matplotlib"):
+            data = _to_numpy_argument_array("marker", ["o", "s", "not-a-marker"] * 100)
     finally:
         matplotlib_backend._is_marker_style.cache_clear()
 
