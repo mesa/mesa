@@ -457,6 +457,9 @@ class Threshold:
             ):
                 continue
 
+            if not math.isfinite(t):
+                continue
+
             future_crossings.append(t)
 
         if not future_crossings:
@@ -464,6 +467,9 @@ class Threshold:
         else:
             time_to_cross = min(future_crossings)
             projected_time = instance.model.time + time_to_cross
+            if not math.isfinite(projected_time):
+                self._never_crosses(instance)
+                return
             setattr(instance, self.time_attr, projected_time)
 
             # Cancel any previously tracked native event for this threshold

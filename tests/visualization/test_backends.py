@@ -10,12 +10,14 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
+from matplotlib.colors import to_rgba
 from PIL import Image
 
 from mesa import Model
-from mesa.discrete_space import HexGrid
+from mesa.discrete_space import CellAgent, HexGrid
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import AltairBackend, MatplotlibBackend
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
@@ -156,6 +158,61 @@ def test_matplotlib_backend_collects_tuple_markers_without_flattening():
     assert list(data["marker"]) == [(3, 0, 0), (3, 0, 0)]
 
 
+@pytest.mark.parametrize(
+    ("markers", "zorders"),
+    [pytest.param([(5, 0, 0)] * n, [1] * n, id=f"tuple-{n}") for n in (1, 2, 3, 4)]
+    + [
+        pytest.param(["o", (3, 0, 0), "s", (3, 0, 0)], [1, 1, 2, 2], id="mixed"),
+        pytest.param(
+            [(3, 0, 0), (4, 0, 45), (5, 1, 0), (3, 0, 0)],
+            [1, 2, 1, 2],
+            id="distinct-tuples",
+        ),
+        pytest.param(["o", "s", "o", "s"], [1, 1, 2, 2], id="strings"),
+    ],
+)
+def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
+    """Render each marker group exactly once at its position and requested z-order."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 3), random=model.random)
+    marker_colors = dict(
+        zip(dict.fromkeys(markers), ["red", "green", "blue", "orange"])
+    )
+    expected = []
+    for i, (marker, zorder) in enumerate(zip(markers, zorders)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, i % 2]
+        agent.marker = marker
+        agent.zorder = zorder
+        expected.append((marker, zorder, i, i % 2))
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            marker=agent.marker,
+            color=marker_colors[agent.marker],
+            zorder=agent.zorder,
+        )
+    )
+    try:
+        renderer.render()
+
+        actual = []
+        for collection in renderer.canvas.collections:
+            collection_marker = next(
+                marker
+                for marker, color in marker_colors.items()
+                if np.allclose(collection.get_facecolors()[0], to_rgba(color))
+            )
+            actual.extend(
+                (collection_marker, collection.get_zorder(), x, y)
+                for x, y in collection.get_offsets()
+            )
+
+        assert sorted(actual, key=repr) == sorted(expected, key=repr)
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
     """Image markers should respect portrayal alpha independently."""
     image_path = tmp_path / "marker.png"
@@ -195,6 +252,57 @@ def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
     }
 
     assert actual_alphas_by_position == pytest.approx(expected_alphas)
+
+
+def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
+    """Image, string, and tuple markers keep their groups and positions."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+    image_marker = str(image_path)
+    markers = ["o", (3, 0, 0), image_marker] * 2
+    zorders = [1, 2, 3, 1, 4, 3]
+    marker_colors = {"o": "red", (3, 0, 0): "green", image_marker: "blue"}
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((6, 3), random=model.random)
+    expected = []
+    for i, (marker, zorder) in enumerate(zip(markers, zorders)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, i % 2]
+        agent.marker = marker
+        agent.zorder = zorder
+        expected.append((marker, zorder, i, i % 2))
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            marker=agent.marker,
+            color=marker_colors[agent.marker],
+            zorder=agent.zorder,
+        )
+    )
+    try:
+        renderer.render()
+
+        actual = []
+        for collection in renderer.canvas.collections:
+            collection_marker = next(
+                marker
+                for marker, color in marker_colors.items()
+                if marker != image_marker
+                and np.allclose(collection.get_facecolors()[0], to_rgba(color))
+            )
+            actual.extend(
+                (collection_marker, collection.get_zorder(), x, y)
+                for x, y in collection.get_offsets()
+            )
+        actual.extend(
+            (image_marker, artist.get_zorder(), *artist.xy)
+            for artist in renderer.canvas.artists
+        )
+
+        assert sorted(actual, key=repr) == sorted(expected, key=repr)
+    finally:
+        plt.close(renderer.canvas.figure)
 
 
 def test_matplotlib_backend_draw_agents():
@@ -455,10 +563,11 @@ def test_altair_backend_draw_property_hexgrid_fills_hexagons():
     )
 
     layer_spec = chart.to_dict()["layer"][0]
-    # Hex cells are drawn as filled closed polygons (a line mark with a fill),
+    # Hex cells are drawn as filled closed polygons (a filled line mark),
     # not the square rect grid used for orthogonal spaces.
     assert layer_spec["mark"]["type"] == "line"
-    assert "fill" in layer_spec["encoding"]
+    assert layer_spec["mark"]["filled"] is True
+    assert "color" in layer_spec["encoding"]
 
 
 def test_altair_backend_draw_property_orthogonal_uses_rect():
@@ -555,9 +664,32 @@ def test_altair_backend_draw_agents():
         "filled": np.array([True, True]),
         "stroke": np.array(["black", "black"]),
         "tooltip": np.array([None, None]),
+        "order": np.array([1, 1]),
     }
     ab.space_drawer.get_viz_limits = MagicMock(return_value=(0, 10, 0, 10))
     assert ab.draw_agents(arguments) is not None
+
+
+def test_altair_backend_draw_agents_paints_higher_zorder_on_top():
+    """A higher zorder is painted on top, whatever order the agents were placed in."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    for zorder in (2, 1):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(0, 0)]
+        agent.zorder = zorder
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(zorder=agent.zorder)
+    )
+    chart = renderer.draw_agents()
+
+    # Vega-Lite paints marks that aren't stacked in the order of this field
+    assert chart.to_dict()["encoding"]["order"] == {
+        "field": "order",
+        "type": "quantitative",
+    }
+    assert chart.data["order"].tolist() == [2, 1]
 
 
 def test_altair_backend_draw_property_layer():
@@ -847,6 +979,7 @@ def test_to_numpy_argument_array_mixed_face_colors():
         "original_stroke",
         "viz_fill_color",
         "viz_stroke_color",
+        "order",
     ],
 )
 @pytest.mark.parametrize("colors", [["red", "blue"], [2, 4]])
@@ -864,6 +997,7 @@ def test_altair_tooltip_does_not_overwrite_rendering_columns(key, colors):
         "filled": np.array([True, False]),
         "stroke": np.array(["black", "green"]),
         "tooltip": np.array([None, None]),
+        "order": np.array([1, 1]),
     }
     control = backend.draw_agents(arguments)
     arguments["tooltip"] = np.array([{key: 99}, {key: None}], dtype=object)
@@ -903,6 +1037,7 @@ def test_altair_tooltip_heterogeneous_keys_and_labels():
             ],
             dtype=object,
         ),
+        "order": np.ones(3),
     }
     chart = backend.draw_agents(arguments)
     tooltips = chart.to_dict()["encoding"]["tooltip"]
@@ -935,6 +1070,7 @@ def _tooltip_chart(tooltips, **kwargs):
             "filled": np.ones(count, dtype=bool),
             "stroke": np.array(["black"] * count),
             "tooltip": np.array(tooltips, dtype=object),
+            "order": np.ones(count),
         },
         **kwargs,
     )
