@@ -191,12 +191,22 @@ class SpaceRenderer:
 
         return self
 
-    def _altair_chart_size(self):
-        """Chart size for the Altair backend, or no arguments for other backends."""
+    def _get_altair_chart_size(self):
+        """Chart size for the Altair backend, or no arguments for other backends.
+
+        A chart_width or chart_height given to setup_structure or setup_agents is
+        used for every layer, and the size that keeps the cells in proportion
+        otherwise. Altair can only layer charts that have the same size.
+        """
         if self.backend != "altair":
             return {}
         width, height = self.space_drawer.get_chart_size()
-        return {"chart_width": width, "chart_height": height}
+        size = {"chart_width": width, "chart_height": height}
+        for kwargs in (self.draw_agent_kwargs, self.draw_space_kwargs):
+            for key in size:
+                if kwargs.get(key) is not None:
+                    size[key] = kwargs[key]
+        return size
 
     def draw_structure(self, **kwargs):
         """Draw the space structure.
@@ -229,7 +239,7 @@ class SpaceRenderer:
             self.backend_renderer.space_drawer = self.space_drawer
 
         self.space_mesh = self.backend_renderer.draw_structure(
-            **{**self._altair_chart_size(), **self.draw_space_kwargs}
+            **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
         )
         return self.space_mesh
 
@@ -269,7 +279,7 @@ class SpaceRenderer:
         arguments = self._map_coordinates(arguments)
 
         self.agent_mesh = self.backend_renderer.draw_agents(
-            arguments, **{**self._altair_chart_size(), **self.draw_agent_kwargs}
+            arguments, **{**self._get_altair_chart_size(), **self.draw_agent_kwargs}
         )
         return self.agent_mesh
 
@@ -360,7 +370,7 @@ class SpaceRenderer:
             self.space,
             property_layers,
             self.property_layer_portrayal,
-            **self._altair_chart_size(),
+            **self._get_altair_chart_size(),
         )
         return self.property_layer_mesh
 

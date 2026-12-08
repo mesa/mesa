@@ -479,6 +479,38 @@ def test_altair_grid_chart_fits_the_default_box():
     assert square.get_chart_size() == (350, 350)
 
 
+@pytest.mark.parametrize("setup", ["setup_structure", "setup_agents"])
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ({"chart_width": 600, "chart_height": 300}, (600, 300)),
+        ({"chart_width": 600}, (600, 350)),
+        ({"chart_height": 300}, (350, 300)),
+    ],
+)
+def test_altair_chart_size_given_by_the_user_is_used_for_every_layer(
+    setup, given, expected
+):
+    """A chart_width or chart_height from the user decides the size of all layers."""
+    model = _grid_model(OrthogonalMooreGrid, (10, 10))
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure(**(given if setup == "setup_structure" else {}))
+    sr.setup_agents(
+        lambda _: AgentPortrayalStyle(),
+        **(given if setup == "setup_agents" else {}),
+    )
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {
+        (node["width"], node["height"])
+        for node in [canvas, *canvas.get("layer", [])]
+        if "width" in node
+    }
+    assert sizes == {expected}
+
+
 def test_altair_chart_size_is_unchanged_for_other_spaces():
     """Only grids keep their proportions, other spaces fill the default box."""
     model = mesa.Model(rng=42)
