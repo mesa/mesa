@@ -2,6 +2,7 @@
 
 import copy
 import gc
+import itertools
 import pickle
 import random
 import random as stdlib_random
@@ -34,6 +35,7 @@ from mesa.exceptions import (
     AgentMissingException,
     CellFullException,
     CellMissingException,
+    CellNotEmptyException,
     ConnectionMissingException,
     SpaceException,
 )
@@ -362,8 +364,8 @@ def test_dynamic_modifications_to_space():
 def test_neighborhood_cache_invalidated_on_topology_change():
     """connect() and disconnect() must invalidate the cached neighborhood.
 
-    get_neighborhood() is cached, so a topology change has to clear that cache
-    or callers keep seeing the old neighbourhood. See #3379.
+    A topology change must clear cached neighborhood results or callers keep
+    seeing the old neighbourhood. See #3379.
     """
     c1 = Cell((1,), capacity=None, random=random.Random())
     c2 = Cell((2,), capacity=None, random=random.Random())
@@ -609,6 +611,59 @@ def test_network_undirected_remove_cell_unchanged():
     assert list(grid.G.nodes) == [0, 2]
 
 
+@pytest.mark.parametrize("kind", ["directed", "undirected", "voronoi"])
+def test_remove_occupied_cell_is_rejected_without_mutation(kind):
+    """Occupied cells stay registered, connected, and spatially indexed."""
+    if kind == "directed":
+        space = Network(
+            nx.DiGraph([(0, 1), (1, 2), (2, 0)]),
+            layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
+            random=random.Random(42),
+        )
+    elif kind == "undirected":
+        space = Network(
+            nx.Graph([(0, 1), (1, 2), (2, 0)]),
+            layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
+            random=random.Random(42),
+        )
+    else:
+        space = VoronoiGrid([(0, 0), (2, 0), (0, 2)], random=random.Random(42))
+
+    model = Model(rng=42)
+    cell = next(iter(space.all_cells))
+    cell_agent = CellAgent(model)
+    cell_agent.cell = cell
+    fixed_agent = FixedAgent(model)
+    fixed_agent.cell = cell
+
+    # Snapshot observable topology and agent state before attempting removal.
+    neighborhoods = {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in space.all_cells
+    }
+    graph = space.G.copy() if isinstance(space, Network) else None
+    connections = {other: dict(other.connections) for other in space.all_cells}
+    cell_agents = list(cell.agents)
+
+    with pytest.raises(CellNotEmptyException, match="contains 2 agents") as exc_info:
+        space.remove_cell(cell)
+
+    assert str(cell.coordinate) in str(exc_info.value)
+    assert cell in space.all_cells
+    assert {other: dict(other.connections) for other in space.all_cells} == connections
+    assert {
+        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
+        for other in space.all_cells
+    } == neighborhoods
+    assert list(cell.agents) == cell_agents == [cell_agent, fixed_agent]
+    assert cell_agent.cell is cell
+    assert fixed_agent.cell is cell
+    assert cell_agent in model.agents and fixed_agent in model.agents
+    assert cell_agent in space.agents and fixed_agent in space.agents
+    if graph is not None:
+        assert nx.utils.graphs_equal(space.G, graph)
+
+
 def test_voronoigrid():
     """Test VoronoiGrid."""
     # Index 0: [0, 1]
@@ -643,6 +698,10 @@ def test_voronoigrid():
         with pytest.raises(ValueError, match="distinct"):
             VoronoiGrid(duplicated, random=random.Random(42))
 
+    for empty in ([], ()):
+        with pytest.raises(ValueError, match="Centroids"):
+            VoronoiGrid(empty, random=random.Random(42))
+
 
 @pytest.mark.parametrize(
     ("points", "edges"),
@@ -657,7 +716,11 @@ def test_voronoigrid():
 )
 def test_voronoigrid_full_triangulation(points, edges):
     """Every pair of centroids whose regions share an edge is connected."""
-    grid = VoronoiGrid(points, random=random.Random(42))
+    # Bounds wide enough that every pair of neighbouring regions meets inside
+    # them; the long hull edge in the last case only meets far from the points.
+    grid = VoronoiGrid(
+        points, random=random.Random(42), bounds=[[-1e6, 1e6], [-1e6, 1e6]]
+    )
 
     # A full triangulation of n points, h of them on the hull, has 3n - 3 - h
     # edges. Which diagonal joins points on one circle can vary, so only the
@@ -668,6 +731,22 @@ def test_voronoigrid_full_triangulation(points, edges):
         for other in cell.connections.values()
     }
     assert len(found) == edges
+
+
+def test_voronoigrid_regions_apart_are_not_connected():
+    """Cells are connected only if their regions touch inside the bounds."""
+    # Cells 0 and 1 are Delaunay neighbours, but cell 2 lies between them, so
+    # their regions only meet below y = -24.75.
+    points = [[0, 0], [10, 0], [5, 0.5], [5, 5]]
+
+    grid = VoronoiGrid(points, random=random.Random(42))
+    assert grid._cells[1] not in grid._cells[0].neighborhood
+    assert grid._cells[0] not in grid._cells[1].neighborhood
+    assert sorted(grid._cells[0].connections) == [2, 3]
+
+    grid = VoronoiGrid(points, random=random.Random(42), bounds=[[0, 10], [-30, 5]])
+    assert grid._cells[1] in grid._cells[0].neighborhood
+    assert grid._cells[0] in grid._cells[1].neighborhood
 
 
 def test_voronoigrid_far_from_origin():
@@ -1998,6 +2077,12 @@ def test_hexGridMovingAgent():
     agent.move("w")
     assert agent.cell.coordinate == (4, 2)
 
+    # Invalid direction must still raise even when distance is 0.
+    with pytest.raises(ValueError, match="Invalid hex direction"):
+        agent.move("invalid", distance=0)
+    agent.move("w", distance=0)
+    assert agent.cell.coordinate == (4, 2)
+
 
 def test_move_unplaced_agent_raises():
     """Moving an unplaced discrete-space agent raises SpaceException with context."""
@@ -2263,19 +2348,19 @@ def test_fixed_agent_remove_unplaced_raises():
     assert agent.cell is None
 
 
-def test_fixed_agent_remove_twice_raises():
-    """A second remove() raises SpaceException, since the agent is no longer in a cell."""
+def test_fixed_agent_remove_twice_is_noop():
+    """A second remove() leaves a removed FixedAgent unchanged."""
     model = Model()
     cell = Cell((1,), capacity=None, random=random.Random())
     agent = FixedAgent(model)
     agent.cell = cell
 
     agent.remove()
-    with pytest.raises(
-        SpaceException,
-        match=f"Cannot remove FixedAgent {agent.unique_id}:.*not in a cell",
-    ):
-        agent.remove()
+    agent.remove()
+
+    assert agent not in model.agents
+    assert agent.cell is None
+    assert agent not in cell.agents
 
 
 def test_fixed_agent_cannot_unassign_after_placement():
@@ -2298,6 +2383,124 @@ def test_pickling_cell():
 
     assert cell.coordinate == unpickled_cell.coordinate
     assert cell.capacity == unpickled_cell.capacity
+
+
+def test_neighborhood_cache_does_not_keep_discarded_models_alive():
+    """Cached neighborhoods must not retain cells, agents, or their model."""
+
+    def make_model_reference():
+        model = Model()
+        cells = [Cell((i,), random=random.Random(42)) for i in range(3)]
+        agents = [CellAgent(model) for _ in cells]
+
+        for cell, agent in zip(cells, agents, strict=True):
+            cell.add_agent(agent)
+
+        for left, right in itertools.pairwise(cells):
+            left.connect(right)
+            right.connect(left)
+
+        for cell in cells:
+            cell.get_neighborhood(radius=2)
+
+        return weakref.ref(model)
+
+    model_ref = make_model_reference()
+    gc.collect()
+
+    assert model_ref() is None
+
+
+def test_neighborhood_cache_is_invalidated_by_topology_changes():
+    """A topology change must invalidate cached neighborhoods on other cells."""
+    cells = [Cell((i,), random=random.Random(42)) for i in range(3)]
+    first, second, third = cells
+
+    first.connect(second)
+    initial_neighborhood = first.get_neighborhood(radius=2)
+    assert set(initial_neighborhood) == {second}
+    assert first.get_neighborhood(radius=2) is initial_neighborhood
+
+    # The first cell is not directly modified, but its radius-2 neighborhood
+    # changes when a connection is added one hop away.
+    second.connect(third)
+    updated_neighborhood = first.get_neighborhood(radius=2)
+    assert set(updated_neighborhood) == {second, third}
+    assert updated_neighborhood is not initial_neighborhood
+
+    second.disconnect(third)
+    assert set(first.get_neighborhood(radius=2)) == {second}
+
+
+def test_pickling_cell_after_warming_neighborhood_cache():
+    """Derived neighborhood caches are not serialized and are rebuilt on use."""
+    cell = Cell((1,), random=random.Random(42))
+    cell.get_neighborhood()
+
+    unpickled_cell = pickle.loads(pickle.dumps(cell))  # noqa: S301
+
+    assert unpickled_cell.coordinate == cell.coordinate
+    assert len(unpickled_cell.get_neighborhood()) == 0
+
+
+def test_pickling_discrete_space_resets_neighborhood_caches():
+    """Unpickling a space restores empty derived caches for every cell."""
+    grid = OrthogonalMooreGrid((3, 3), torus=False, random=random.Random(42))
+
+    # Warm both cache paths on every cell before serializing the space.
+    for cell in grid._cells.values():
+        _ = cell.neighborhood
+        _ = cell.get_neighborhood(radius=2, include_center=True)
+
+    restored_grid = pickle.loads(pickle.dumps(grid, protocol=pickle.HIGHEST_PROTOCOL))  # noqa: S301
+
+    # DiscreteSpace.__setstate__ reconnects cells and initializes their caches.
+    for cell in restored_grid._cells.values():
+        assert cell._neighborhood_cache == {}
+        assert cell._neighborhood_radius1 is None
+
+    center = restored_grid[(1, 1)]
+    assert len(center.neighborhood) == 8
+    assert center.neighborhood is center.neighborhood
+
+    radius2 = center.get_neighborhood(radius=2, include_center=True)
+    assert len(radius2) == 9
+    assert center.get_neighborhood(radius=2, include_center=True) is radius2
+
+
+@pytest.mark.parametrize(
+    ("radius", "include_center"),
+    [
+        (1, False),
+        (1, True),
+        (2, False),
+        (2, True),
+        (3, False),
+        (3, True),
+    ],
+)
+def test_neighborhood_cache_is_reused_and_invalidated_for_each_query_key(
+    radius: int, include_center: bool
+):
+    """The direct-neighborhood slot and dictionary keys are reused and invalidated."""
+    cells = [Cell((i,), random=random.Random(42)) for i in range(4)]
+    for left, right in itertools.pairwise(cells):
+        left.connect(right)
+        right.connect(left)
+
+    cell = cells[0]
+    cached = cell.get_neighborhood(radius=radius, include_center=include_center)
+    assert cell.get_neighborhood(radius=radius, include_center=include_center) is cached
+    assert (cell in cached) is include_center
+
+    if radius == 1 and not include_center:
+        assert cell.neighborhood is cached
+
+    cell.disconnect(cells[1])
+    updated = cell.get_neighborhood(radius=radius, include_center=include_center)
+    assert updated is not cached
+    assert (cell in updated) is include_center
+    assert cells[1] not in updated
 
 
 def test_large_radius_neighborhood():

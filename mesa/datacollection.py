@@ -164,12 +164,19 @@ class DataCollector:
             )
 
     def _validate_model_reporter(self, name, reporter, model):
-        """Validate model reporter and handle validation results appropriately.
+        """Validate a model reporter by evaluating it, and return its value.
+
+        Validation evaluates the reporter, so collect() records the returned value
+        instead of evaluating the reporter a second time. A reporter with side
+        effects therefore runs once per collect(), including the first.
 
         Args:
             name: Name of the reporter
             reporter: Reporter definition (lambda/method/attribute/function list)
             model: Model instance
+
+        Returns:
+            The value the reporter produced.
 
         Raises:
             ValueError: If reporter is None or has invalid format
@@ -177,39 +184,36 @@ class DataCollector:
             TypeError: If reporter type is not supported
             RuntimeError: If reporter execution fails
         """
-        self._validated = True
-
         if isinstance(reporter, (types.LambdaType, partial)):
             try:
-                reporter(model)
+                return reporter(model)
             except Exception as e:
                 raise RuntimeError(
                     f"Lambda reporter '{name}' failed validation: {e!s}\n"
                     f"Example: lambda m: len(m.agents)"
                 ) from e
 
-        if callable(reporter) and not isinstance(reporter, (types.LambdaType, partial)):
+        if callable(reporter):
             try:
-                reporter()
+                return reporter()
             except Exception as e:
                 raise RuntimeError(
                     f"Method reporter '{name}' failed validation: {e!s}"
                 ) from e
 
         if isinstance(reporter, str):
+            # A single getattr, as hasattr would evaluate a property a second time.
             try:
-                if not hasattr(model, reporter):
-                    raise AttributeError(
-                        f"Model reporter '{name}' references non-existent attribute '{reporter}'\n"
-                    )
-                getattr(model, reporter)
+                return getattr(model, reporter)
             except AttributeError as e:
-                raise AttributeError(
-                    f"Model reporter '{name}' attribute validation failed: {e!s}\n"
-                ) from e
+                raise AttributeError(f"Model reporter '{name}' failed: {e}") from e
 
         if isinstance(reporter, list):
             self._check_list_reporter(name, reporter)
+            return reporter[0](*reporter[1])
+
+        # Any other type fails here just as it would in collect().
+        return reporter()
 
     def _new_model_reporter(self, name, reporter):
         """Add a new model-level reporter to collect.
@@ -374,15 +378,17 @@ class DataCollector:
         Reporter side effects are not rolled back.
         """
         if self.model_reporters:
-            if not self._validated:
-                for name, reporter in self.model_reporters.items():
-                    self._validate_model_reporter(name, reporter, model)
+            # Validation evaluates each reporter, so reuse its value rather than
+            # evaluating the reporter a second time.
+            validate = not self._validated
 
             # Evaluate the whole model row before updating stored columns.
             model_values = {}
             for var, reporter in self.model_reporters.items():
+                if validate:
+                    value = self._validate_model_reporter(var, reporter, model)
                 # Check if lambda or partial function
-                if isinstance(reporter, types.LambdaType | partial):
+                elif isinstance(reporter, types.LambdaType | partial):
                     value = reporter(model)
                 # Check if model attribute
                 elif isinstance(reporter, str):
@@ -397,6 +403,10 @@ class DataCollector:
 
                 # Store a copy so references cannot change values across steps.
                 model_values[var] = deepcopy(value)
+
+            # Only once every reporter in the row has passed, so a reporter that
+            # fails on the first collect() is validated again on the next call.
+            self._validated = True
 
             for var, value in model_values.items():
                 self.model_vars[var].append(value)
