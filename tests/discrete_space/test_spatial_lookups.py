@@ -71,6 +71,18 @@ def test_grid_upper_edge_survives_rounding(n, width, origin):
         grid.find_nearest_cell([edge + 1e-6, edge])
 
 
+def test_grid_lower_edge_survives_rounding():
+    """The lower edge stays in the grid when float rounding places a point just below origin."""
+    origin = 0.1 + 0.2
+    grid = OrthogonalMooreGrid(
+        (10, 10), cell_size=0.1, origin=(origin, origin), random=random.Random(42)
+    )
+    assert grid.find_nearest_cell([0.3, 0.3]).coordinate == (0, 0)
+    assert grid.find_nearest_cell([origin - 1e-12, origin]).coordinate == (0, 0)
+    with pytest.raises(ValueError):
+        grid.find_nearest_cell([origin - 1e-6, origin])
+
+
 @pytest.mark.parametrize(
     ("cell_size", "origin"),
     [(1.0, None), (2.0, None), (1 / 3, None), ((0.5, 4.0), (-10.0, 7.5))],
