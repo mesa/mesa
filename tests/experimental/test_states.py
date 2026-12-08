@@ -662,3 +662,28 @@ class TestDeepcopy:
 
         assert tank.fired == [50.0]
         assert tank_copy.fired == [20.0]
+
+    def test_copy_rate_change_updates_copy(self):
+        """Changing only the copy's rate updates only the copy's trajectory."""
+
+        class Reservoir(Agent, HasEmitters):
+            inflow = Observable(fallback_value=1.0)
+            level = ContinuousState(fallback_value=0.0, rate=lambda self: self.inflow)
+
+            def __init__(self, model):
+                super().__init__(model)
+                _ = self.level
+
+        model = Model(rng=1)
+        reservoir = Reservoir(model)
+        model.run_for(10)
+
+        copied = copy.deepcopy(model)
+        reservoir_copy = next(iter(copied.agents))
+        reservoir_copy.inflow = 3.0
+
+        model.run_for(10)
+        copied.run_for(10)
+
+        assert reservoir.level == pytest.approx(20.0)
+        assert reservoir_copy.level == pytest.approx(40.0)
