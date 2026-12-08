@@ -33,17 +33,37 @@ _THIN_DIAMOND_PATH = "M0,-1 L0.56,0 L0,1 L-0.56,0Z"
 _VLINE_PATH = "M-0.12,-1 L0.12,-1 L0.12,1 L-0.12,1Z"
 _HLINE_PATH = "M-1,-0.12 L1,-0.12 L1,0.12 L-1,0.12Z"
 _PIXEL_PATH = "M-0.2,-0.2 L0.2,-0.2 L0.2,0.2 L-0.2,0.2Z"
-_X_PATH = "M0.552,-0.862 L0.862,-0.552 L0.312,0 L0.862,0.552 L0.552,0.862 L0,0.312 L-0.552,0.862 L-0.862,0.552 L-0.312,0 L-0.862,-0.552 L-0.552,-0.862 L0,-0.312Z"
+# Thin markers ("+", "x", "1" to "4") are bars as thin as "|" and "_", the filled
+# ones follow Matplotlib's outlines, and "." is half as wide as "o".
+_X_PATH = "M-1,0.844 L-0.844,1 L0,0.156 L0.844,1 L1,0.844 L0.156,0 L1,-0.844 L0.844,-1 L0,-0.156 L-0.844,-1 L-1,-0.844 L-0.156,0Z"
+_PLUS_PATH = "M-0.12,1 L0.12,1 L0.12,0.12 L1,0.12 L1,-0.12 L0.12,-0.12 L0.12,-1 L-0.12,-1 L-0.12,-0.12 L-1,-0.12 L-1,0.12 L-0.12,0.12Z"
+_TRI_DOWN_PATH = "M-0.12,1 L0.12,1 L0.12,0.067 L0.864,-0.398 L0.736,-0.602 L0,-0.142 L-0.736,-0.602 L-0.864,-0.398 L-0.12,0.067Z"
+_TRI_UP_PATH = "M-0.864,0.398 L-0.736,0.602 L0,0.142 L0.736,0.602 L0.864,0.398 L0.12,-0.067 L0.12,-1 L-0.12,-1 L-0.12,-0.067Z"
+_TRI_LEFT_PATH = "M0.398,0.864 L0.602,0.736 L0.142,0 L0.602,-0.736 L0.398,-0.864 L-0.067,-0.12 L-1,-0.12 L-1,0.12 L-0.067,0.12Z"
+_TRI_RIGHT_PATH = "M-0.602,0.736 L-0.398,0.864 L0.067,0.12 L1,0.12 L1,-0.12 L0.067,-0.12 L-0.398,-0.864 L-0.602,-0.736 L-0.142,0Z"
+_PLUS_FILLED_PATH = "M-0.333,1 L0.333,1 L0.333,0.333 L1,0.333 L1,-0.333 L0.333,-0.333 L0.333,-1 L-0.333,-1 L-0.333,-0.333 L-1,-0.333 L-1,0.333 L-0.333,0.333Z"
+_X_FILLED_PATH = "M-0.5,1 L0,0.5 L0.5,1 L1,0.5 L0.5,0 L1,-0.5 L0.5,-1 L0,-0.5 L-0.5,-1 L-1,-0.5 L-0.5,0 L-1,0.5Z"
+_OCTAGON_PATH = "M-0.383,-0.924 L-0.924,-0.383 L-0.924,0.383 L-0.383,0.924 L0.383,0.924 L0.924,0.383 L0.924,-0.383 L0.383,-0.924Z"
+_POINT_PATH = "M0.5,0 A0.5,0.5 0 1,1 -0.5,0 A0.5,0.5 0 1,1 0.5,0Z"
 
 # Readable shape names (shown in the legend) mapped to their SVG paths.
 _SHAPE_PATHS = {
     "x": _X_PATH,
+    "plus": _PLUS_PATH,
+    "tri down": _TRI_DOWN_PATH,
+    "tri up": _TRI_UP_PATH,
+    "tri left": _TRI_LEFT_PATH,
+    "tri right": _TRI_RIGHT_PATH,
+    "plus (filled)": _PLUS_FILLED_PATH,
+    "x (filled)": _X_FILLED_PATH,
+    "octagon": _OCTAGON_PATH,
     "star": _STAR_PATH,
     "pentagon": _PENTAGON_PATH,
     "thin diamond": _THIN_DIAMOND_PATH,
     "vertical line": _VLINE_PATH,
     "horizontal line": _HLINE_PATH,
-    "point": _PIXEL_PATH,
+    "pixel": _PIXEL_PATH,
+    "point": _POINT_PATH,
     "hexagon": _HEXAGON1_PATH,
     "hexagon (rotated)": _HEXAGON2_PATH,
 }
@@ -121,20 +141,23 @@ class AltairBackend(AbstractRenderer):
             "v": "triangle-down",
             "<": "triangle-left",
             ">": "triangle-right",
-            "+": "cross",
-            ".": "circle",  # Small point becomes circle
-            "1": "triangle-down",
-            "2": "triangle-up",
-            "3": "triangle-left",
-            "4": "triangle-right",
             # No named Vega shape exists for these; draw them as SVG paths.
+            "+": "plus",
+            ".": "point",
+            "1": "tri down",
+            "2": "tri up",
+            "3": "tri left",
+            "4": "tri right",
+            "P": "plus (filled)",
+            "X": "x (filled)",
+            "8": "octagon",
             "x": "x",
             "*": "star",
             "p": "pentagon",
             "d": "thin diamond",
             "|": "vertical line",
             "_": "horizontal line",
-            ",": "point",
+            ",": "pixel",
             "h": "hexagon",
             "H": "hexagon (rotated)",
         }

@@ -1297,6 +1297,33 @@ def test_altair_backend_maps_matplotlib_markers_to_drawable_shapes(marker):
     assert shape != marker or shape in _NAMED_VEGA_SHAPES or shape == "x"
 
 
+@pytest.mark.parametrize(
+    ("marker", "shape"),
+    [
+        ("1", "tri down"),
+        ("2", "tri up"),
+        ("3", "tri left"),
+        ("4", "tri right"),
+        ("+", "plus"),
+        ("x", "x"),
+        ("P", "plus (filled)"),
+        ("X", "x (filled)"),
+        ("8", "octagon"),
+        (".", "point"),
+        (",", "pixel"),
+    ],
+)
+def test_altair_backend_draws_each_marker_in_its_own_shape(marker, shape):
+    """Thin Matplotlib markers stay thin, and filled ones keep their outline."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    data = ab.collect_agent_data(
+        _MarkerDummySpace(),
+        lambda agent: AgentPortrayalStyle(size=5, color="red", marker=marker),
+    )
+
+    assert data["shape"][0] == shape
+
+
 def test_altair_backend_draws_custom_shapes_as_svg_paths():
     """Custom shapes keep a readable legend name and are drawn from an SVG path."""
     model = Model(rng=1)
@@ -1371,7 +1398,7 @@ def test_altair_svg_paths_fill_the_vega_box():
     for name, path in _SHAPE_PATHS.items():
         numbers = [float(n) for n in re.findall(r"-?\d+\.?\d*", path)]
         assert max(abs(n) for n in numbers) <= 1, name
-        if name != "point":  # the pixel marker is meant to be tiny
+        if name not in ("pixel", "point"):  # "," and "." are meant to be small
             assert max(abs(n) for n in numbers) >= 0.8, name
 
 
