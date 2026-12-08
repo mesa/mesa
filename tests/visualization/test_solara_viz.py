@@ -723,7 +723,7 @@ def test_post_process_texts_not_duplicated_on_rerender():
 
 
 def test_grid_cards_scale_images_to_fit():
-    """Images in the default grid cards must be constrained to their card."""
+    """Space views in the default grid cards must be constrained to their card."""
 
     class EmptyModel(mesa.Model):
         def __init__(self):
@@ -742,6 +742,10 @@ def test_grid_cards_scale_images_to_fit():
         if ".vgl-item img" in str(widget.template)
     ]
     assert len(css) == 1
+    assert ".vgl-item img" in css[0]
+    assert ".vgl-item .vega-embed canvas" in css[0]
     assert "max-height: 100%" in css[0]
     assert "max-width: 100%" in css[0]
+    assert "max-height: 100cqh" in css[0]
+    assert "container-type: size" in css[0]
     assert "object-fit: contain" in css[0]
