@@ -19,7 +19,11 @@ from mesa.discrete_space import CellAgent, HexGrid
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.visualization import SpaceRenderer
-from mesa.visualization.backends import AltairBackend, MatplotlibBackend
+from mesa.visualization.backends import (
+    AltairBackend,
+    MatplotlibBackend,
+    matplotlib_backend,
+)
 from mesa.visualization.backends.altair_backend import _SHAPE_PATHS
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
@@ -1348,6 +1352,38 @@ def test_altair_svg_paths_fill_the_vega_box():
         assert max(abs(n) for n in numbers) <= 1, name
         if name != "point":  # the pixel marker is meant to be tiny
             assert max(abs(n) for n in numbers) >= 0.8, name
+
+
+def test_matplotlib_backend_checks_each_distinct_marker_once(monkeypatch):
+    """The marker check runs once per distinct marker, not once per agent."""
+    calls = []
+    original = matplotlib_backend.MarkerStyle
+
+    def counting_marker_style(marker, *args, **kwargs):
+        calls.append(marker)
+        return original(marker, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib_backend, "MarkerStyle", counting_marker_style)
+    matplotlib_backend._is_marker_style.cache_clear()
+    try:
+        data = _to_numpy_argument_array("marker", ["o", "s", "not-a-marker"] * 100)
+    finally:
+        matplotlib_backend._is_marker_style.cache_clear()
+
+    assert sorted(calls) == ["not-a-marker", "o", "s"]
+    assert list(data[:3]) == ["o", "s", "o"]
+
+
+def test_matplotlib_backend_unhashable_marker_is_passed_through():
+    """Markers that cannot be hashed, such as vertex lists, skip the check."""
+    vertices = [(0, 0), (1, 0), (0, 1)]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data = _to_numpy_argument_array("marker", [vertices, "o", vertices])
+
+    assert data[0] == vertices
+    assert data[1] == "o"
 
 
 def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
