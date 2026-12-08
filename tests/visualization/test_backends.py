@@ -101,6 +101,30 @@ def test_matplotlib_backend_collects_agent_data():
     assert "loc" in data and data["loc"].shape[0] == 1
 
 
+@pytest.mark.parametrize(
+    ("field", "expected"), [("alpha", 1.0), ("linewidths", 1.0)]
+)
+def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
+    """None alpha and linewidths use the AgentPortrayalStyle defaults."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent()]
+
+    data = mb.collect_agent_data(
+        DummySpace(), lambda _: AgentPortrayalStyle(**{field: None})
+    )
+
+    argument = "alpha" if field == "alpha" else "linewidths"
+    assert data[argument].tolist() == [expected]
+    mb.draw_agents(data)
+
+
 @pytest.mark.parametrize("edgecolor", ["black", (1.0, 0.0, 0.0, 1.0)])
 def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
     """Collecting agent data preserves edgecolor alignment across agents."""

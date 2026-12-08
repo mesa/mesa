@@ -219,9 +219,15 @@ class MatplotlibBackend(AbstractRenderer):
             arguments["c"].append(aps.color)
             arguments["marker"].append(aps.marker)
             arguments["zorder"].append(aps.zorder)
-            arguments["alpha"].append(aps.alpha)
+            arguments["alpha"].append(
+                aps.alpha if aps.alpha is not None else style_fields.get("alpha")
+            )
             arguments["edgecolors"].append(aps.edgecolors)
-            arguments["linewidths"].append(aps.linewidths)
+            arguments["linewidths"].append(
+                aps.linewidths
+                if aps.linewidths is not None
+                else style_fields.get("linewidths")
+            )
 
         return {
             key: _to_numpy_argument_array(key, value)
