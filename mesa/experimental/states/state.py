@@ -8,6 +8,7 @@ the standard Mesa event queue.
 from __future__ import annotations
 
 import contextlib
+import functools
 import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -83,18 +84,6 @@ class ContinuousState(BaseObservable):
     def _get_state(self, instance: HasEmitters) -> dict[str, Any]:
         """Retrieve or initialize the internal state tracking dictionary."""
         if not hasattr(instance, self.private_state_name):
-            # Automatically bind any declarative Thresholds the first time
-            # a continuous state initializes, entirely bypassing the need for a scheduler.
-            if not getattr(instance, "_thresholds_bound", False):
-                instance._thresholds_bound = True
-                cls = instance.__class__
-                for klass in cls.__mro__:
-                    if "_continuous_thresholds" in klass.__dict__:
-                        for t_name in klass.__dict__["_continuous_thresholds"]:
-                            thresh = getattr(cls, t_name, None)
-                            if thresh is not None and hasattr(thresh, "bind"):
-                                thresh.bind(instance)
-
             time = instance.model.peek("time", 0.0)
 
             state: dict[str, Any] = {
@@ -121,15 +110,28 @@ class ContinuousState(BaseObservable):
                 # Defer the first rate evaluation: the rate lambda may access other
                 # Observable attributes whose private backing stores don't exist yet because
                 # we are still inside Agent.__init__ -> register_agent -> bind().
-                def on_rate_change(message: Any) -> None:
-                    self._snapshot_trajectory(instance)
-
-                state["_rate_handler"] = on_rate_change
+                # A partial rather than a closure, so a deep-copied agent's handler
+                # snapshots the copy instead of the original agent.
+                state["_rate_handler"] = functools.partial(
+                    _snapshot_continuous_state, instance, self.public_name
+                )
                 instance.observe(
                     self.rate_name, ObservableSignals.CHANGED, state["_rate_handler"]
                 )
             else:
                 state["current_rate"] = float(self._rate_input)
+
+            # Automatically bind any declarative Thresholds the first time
+            # a continuous state initializes, entirely bypassing the need for a scheduler.
+            if not getattr(instance, "_thresholds_bound", False):
+                instance._thresholds_bound = True
+                cls = instance.__class__
+                for klass in cls.__mro__:
+                    if "_continuous_thresholds" in klass.__dict__:
+                        for t_name in klass.__dict__["_continuous_thresholds"]:
+                            thresh = getattr(cls, t_name, None)
+                            if thresh is not None and hasattr(thresh, "bind"):
+                                thresh.bind(instance)
 
         return getattr(instance, self.private_state_name)
 
@@ -280,6 +282,12 @@ class ContinuousState(BaseObservable):
         state["base_value"] = float(value)
         state["last_time"] = current_time
 
+        # A chained rate is never marked dirty, so re-read it at the new anchor.
+        comp_state = state["rate_computed"]
+        if comp_state is not None:
+            state["current_rate"] = self._evaluate_rate(instance)
+            state["second_order_rate"] = self._find_chained_rate(comp_state, instance)
+
         if has_subscribers:
             instance.notify(
                 self.public_name,
@@ -290,6 +298,21 @@ class ContinuousState(BaseObservable):
             core.PROCESSING_SIGNALS.discard(
                 _hashable_signal(instance, self.public_name)
             )
+
+
+def _snapshot_continuous_state(instance: Agent, name: str, message: Any = None) -> None:
+    """Signal handler: snapshot the trajectory of continuous state ``name``."""
+    getattr(type(instance), name)._snapshot_trajectory(instance)
+
+
+def _recalculate_threshold(instance: Agent, name: str, message: Any = None) -> None:
+    """Signal handler: recalculate the threshold ``name`` of ``instance``."""
+    getattr(type(instance), name).recalculate(instance)
+
+
+def _execute_threshold(instance: Agent, name: str) -> None:
+    """Event callback: fire the threshold ``name`` of ``instance``."""
+    getattr(type(instance), name).execute(instance)
 
 
 class Threshold:
@@ -359,11 +382,12 @@ class Threshold:
         setattr(instance, self.time_attr, math.inf)
         setattr(instance, self.event_attr, None)
 
-        def _recalc(message: Any = None, _inst: Agent = instance) -> None:
-            self.recalculate(_inst)
-
-        def _trigger(_inst: Agent = instance) -> None:
-            self.execute(_inst)
+        # Partials of module-level functions rather than closures: deepcopy and
+        # pickle copy a partial's arguments, so a copied agent's handlers act on
+        # the copy. A closure is copied by reference and would keep acting on the
+        # original agent.
+        _recalc = functools.partial(_recalculate_threshold, instance, self.public_name)
+        _trigger = functools.partial(_execute_threshold, instance, self.public_name)
 
         # Strong references to prevent weakref event queue from silently dropping them
         setattr(instance, f"_{self.public_name}_recalc", _recalc)
@@ -393,6 +417,9 @@ class Threshold:
         a = state_dict["second_order_rate"]
 
         current_value = self.state.__get__(instance)
+        # current_rate is the rate at the trajectory's base time (last_time); the
+        # crossing is solved from the current value, so bring the rate to now too.
+        v += a * (instance.model.time - state_dict["last_time"])
         limit = self._resolve_limit(instance)
 
         valid_times = []
@@ -448,6 +475,9 @@ class Threshold:
             ):
                 continue
 
+            if not math.isfinite(t):
+                continue
+
             future_crossings.append(t)
 
         if not future_crossings:
@@ -455,6 +485,9 @@ class Threshold:
         else:
             time_to_cross = min(future_crossings)
             projected_time = instance.model.time + time_to_cross
+            if not math.isfinite(projected_time):
+                self._never_crosses(instance)
+                return
             setattr(instance, self.time_attr, projected_time)
 
             # Cancel any previously tracked native event for this threshold

@@ -39,6 +39,9 @@ _MISSING = object()
 # numpy scalars (other than np.float64) are not subclasses of int / float
 _INT_TYPES = (int, np.integer)
 _FLOAT_TYPES = (float, np.floating)
+# numpy scalars whose arithmetic differs from Python's: fixed-width numbers
+# overflow, and numpy bools add as logical OR (True + True is True)
+_NUMPY_NUMBER_TYPES = (np.integer, np.floating, np.bool_)
 
 
 def _normalize_count(value: Any, name: str) -> int | float:
@@ -382,6 +385,11 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             w = _resolve_weights(items, weights)
 
             if replace:
+                # Avoid fixed-width NumPy arithmetic in random.choices' cumulative sum.
+                w = [
+                    weight.item() if isinstance(weight, _NUMPY_NUMBER_TYPES) else weight
+                    for weight in w
+                ]
                 # Scale weights only when their total overflows.
                 if not math.isfinite(sum(float(weight) for weight in w)):
                     largest = max(w)
@@ -390,14 +398,19 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 chosen = self.random.choices(items, weights=w, k=sample_size)
 
             else:
-                # Efraimidis & Spirakis (A-Res) algorithm for weighted sampling without replacement.
-                # Keys are log(u) / w, which orders agents like u ** (1 / w) but cannot
-                # underflow to 0.0 for small weights or round to 1.0 for large ones.
+                # Efraimidis-Spirakis (A-Res) as an exponential race in log space:
                 keys = []
+                # key = log(E) - log(wi), where E = -log(u); the smallest key wins.
+                # This avoids overflow for positive finite weights when 0 < u < 1;
+                # u == 0 is handled as +inf below.
                 for agent, wi in zip(items, w):
                     if wi > 0:
                         u = self.random.random()
-                        key = math.log(u) / wi if u > 0.0 else -math.inf
+                        key = (
+                            math.log(-math.log(u)) - math.log(wi)
+                            if u > 0.0
+                            else math.inf
+                        )
                         keys.append((key, agent))
 
                 positive_weight_count = len(keys)
@@ -407,7 +420,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                         f"agents with positive weights ({positive_weight_count}) when "
                         "replace=False."
                     )
-                keys.sort(key=lambda x: x[0], reverse=True)
+
+                keys.sort(key=lambda x: x[0])
                 chosen = [agent for _, agent in keys[:sample_size]]
 
         return self._update(chosen) if inplace else type(self)(chosen, self.random)

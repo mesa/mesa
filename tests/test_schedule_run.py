@@ -106,6 +106,83 @@ class TestRunUntil:
         assert fired == [3.0]
         assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
 
+    @pytest.mark.parametrize("bad_value", [float("nan"), float("inf")])
+    def test_non_finite_time_rejected(self, bad_value):
+        """run_for, run_until, _advance_time, and schedule_* reject nan and inf."""
+        model = SimpleModel()
+        model.run_for(2.0)
+        initial_events = len(model._event_list)
+
+        with pytest.raises(ValueError, match="finite"):
+            model.run_for(bad_value)
+        assert model.time == 2.0
+
+        with pytest.raises(ValueError, match="finite"):
+            model.run_until(bad_value)
+        assert model.time == 2.0
+
+        with pytest.raises(ValueError, match="finite"):
+            model._advance_time(bad_value)
+        assert model.time == 2.0
+
+        with pytest.raises(ValueError, match="finite"):
+            model.schedule_event(model.step, at=bad_value)
+        assert len(model._event_list) == initial_events
+
+        with pytest.raises(ValueError, match="finite"):
+            model.schedule_event(model.step, after=bad_value)
+        assert len(model._event_list) == initial_events
+
+        with pytest.raises(ValueError, match="finite"):
+            model.schedule_recurring(model.step, Schedule(start=bad_value))
+        assert len(model._event_list) == initial_events
+
+    def test_neg_inf_past_time_behavior(self):
+        """-inf is handled as a past time in run_until and schedule_*, and rejected in _advance_time."""
+        model = SimpleModel()
+        model.run_for(2.0)
+        initial_events = len(model._event_list)
+        neg_inf = float("-inf")
+
+        with pytest.raises(ValueError, match="finite"):
+            model.run_for(neg_inf)
+        assert model.time == 2.0
+
+        with pytest.raises(ValueError, match="finite"):
+            model._advance_time(neg_inf)
+        assert model.time == 2.0
+
+        with pytest.warns(RuntimeWarning, match="earlier than current time"):
+            model.run_until(neg_inf)
+        assert model.time == 2.0
+
+        with pytest.raises(ValueError, match="Cannot schedule event in the past"):
+            model.schedule_event(model.step, at=neg_inf)
+        assert len(model._event_list) == initial_events
+
+        with pytest.raises(ValueError, match="Cannot schedule event in the past"):
+            model.schedule_event(model.step, after=neg_inf)
+        assert len(model._event_list) == initial_events
+
+        with pytest.raises(
+            ValueError, match="Cannot start recurring schedule in the past"
+        ):
+            model.schedule_recurring(model.step, Schedule(start=neg_inf))
+        assert len(model._event_list) == initial_events
+
+    def test_schedule_nan_start_and_end(self):
+        """Schedule(end=nan) raises immediately, end=inf is allowed, and start=nan fails when scheduled."""
+        with pytest.raises(ValueError, match="finite"):
+            Schedule(end=float("nan"))
+
+        sched_inf_end = Schedule(end=float("inf"))
+        assert sched_inf_end.end == float("inf")
+
+        model = SimpleModel()
+
+        with pytest.raises(ValueError, match="finite"):
+            model.schedule_recurring(model.step, Schedule(start=float("nan")))
+
 
 # --- schedule_event ---
 class TestScheduleEvent:

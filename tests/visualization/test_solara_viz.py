@@ -5,20 +5,24 @@ import re
 import unittest
 
 import ipyvuetify as vw
+import pandas as pd
 import pytest
 import solara
 
 import mesa
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
 from mesa.experimental.scenarios import Scenario
+from mesa.visualization import command_console, make_plot_component
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
+from mesa.visualization.command_console import CommandConsole, ConsoleManager
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.solara_viz import (
     ModelController,
     ModelCreator,
     Slider,
     SolaraViz,
+    SpaceRendererComponent,
     UserInputs,
     _build_model_init_kwargs,
     _check_model_params,
@@ -109,6 +113,72 @@ class TestMakeUserInput(unittest.TestCase):  # noqa: D101
         assert slider_int.min is None
         assert slider_int.max is None
         assert slider_int.step is None
+
+
+@pytest.mark.parametrize(
+    ("reporter", "measure"),
+    [
+        ("Volume", "Balance"),
+        ("index", "Balance"),
+        ("Value", "Balance"),
+        ("index", "index"),
+        ("Step", "Step"),
+        ("Value", "Value"),
+        ("Measure", "Measure"),
+        ("Step", {"Step": "red", "Balance": "blue"}),
+    ],
+)
+def test_altair_plot_reporter_names(reporter, measure, mocker):
+    """Reporter names must preserve the step index and the values of each series."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", reporter: "indicator"}
+    )
+    values = {"Balance": [37, 51], reporter: [108, 103]}
+    for model.balance, model.indicator in zip(values["Balance"], values[reporter]):
+        model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    names = [measure] if isinstance(measure, str) else list(measure)
+    assert list(chart.data.itertuples(index=False, name=None)) == [
+        (step, name, value) for name in names for step, value in enumerate(values[name])
+    ]
+    encoding = chart.to_dict()["encoding"]
+    assert encoding["x"]["field"] == "Step"
+    assert encoding["y"]["field"] == "Value"
+    assert [tip["field"] for tip in encoding["tooltip"]] == ["Step", "Measure", "Value"]
+    if isinstance(measure, dict):
+        assert encoding["color"]["field"] == "Measure"
+        assert encoding["color"]["scale"] == {
+            "domain": list(measure),
+            "range": list(measure.values()),
+        }
+
+
+def test_altair_plot_preserves_named_index(mocker):
+    """Use the collector index as Step without altering the source frame."""
+    frame = pd.DataFrame({"Balance": [37, 51]}, index=pd.Index([26, 7], name="tick"))
+    original = frame.copy(deep=True)
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = frame
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(
+        "Balance", backend="altair", post_process=post_process
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    assert chart.data["Step"].tolist() == [26, 7]
+    assert chart.data["Value"].tolist() == [37, 51]
+    pd.testing.assert_frame_equal(frame, original)
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
@@ -576,6 +646,55 @@ def test_step_button_stops_when_model_stops_running():
     assert not model.running
 
 
+def test_command_console_uses_new_model_after_reset(monkeypatch):
+    """After Reset, ``model`` in the CommandConsole is the model shown in the UI."""
+    consoles = []
+
+    class RecordingConsoleManager(ConsoleManager):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            consoles.append(self)
+
+    monkeypatch.setattr(command_console, "ConsoleManager", RecordingConsoleManager)
+
+    model = solara.reactive(mesa.Model(rng=42))
+
+    @solara.component
+    def Page():
+        # Same wiring as the SolaraViz sidebar
+        ModelController(
+            model,
+            model_parameters=solara.reactive({}),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+        CommandConsole(model.value)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    console = consoles[-1]
+    console.execute_code("x = 1", lambda _: None)
+
+    old_model = model.value
+    rc.find(vw.Btn, children=["Reset"]).widget.click()
+    assert model.value is not old_model
+
+    console.execute_code("result = model", lambda _: None)
+    assert console.console.locals["result"] is model.value
+    # the console itself is kept, with the user's variables
+    assert len(consoles) == 1
+    assert console.console.locals["x"] == 1
+
+
+def test_console_manager_set_model_without_initial_locals():
+    """set_model works when the console starts with no model or imports."""
+    console = ConsoleManager()
+    model = mesa.Model(rng=42)
+    console.set_model(model)
+    console.execute_code("result = model", lambda _: None)
+    assert console.console.locals["result"] is model
+
+
 def test_copy_renderer_keeps_setup_kwargs():
     """Reset rebuilds the renderer with copy_renderer, which must keep the setup kwargs."""
     model = mesa.Model(rng=42)
@@ -692,3 +811,29 @@ def test_solara_viz_population_recovery(backend):
         assert any(len(c.get_offsets()) > 0 for c in collections)
     else:
         assert renderer.agent_mesh is not None
+
+
+def test_post_process_reapplied_on_rerender():
+    """post_process overlays survive re-renders of the matplotlib space (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.axhline(2, color="red")
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.lines) == 1
+
+
+def test_post_process_texts_not_duplicated_on_rerender():
+    """Text overlays are re-applied, not duplicated, on re-render (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.annotate("target", xy=(2, 2))
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.texts) == 1

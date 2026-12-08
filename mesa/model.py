@@ -31,7 +31,7 @@ from mesa.time import (
     Priority,
     Schedule,
 )
-from mesa.time.events import _create_callable_reference
+from mesa.time.events import _create_callable_reference, check_time
 
 SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
 RNGLike = np.random.Generator | np.random.BitGenerator
@@ -159,7 +159,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Args:
             until: The time to advance to
 
+        Raises:
+            ValueError: If until is not a finite number.
         """
+        check_time(until, "until")
         if until < self.time:
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
@@ -312,12 +315,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             e.g., a SingleGrid, you can either explicitly implement your own agent.remove method or clean this up
             near where you are calling this method.
 
+            Datasets stay open, so a model can replace its whole population and keep
+            recording. Use ``model.data_registry.close()`` to close them.
+
         """
         # we need to wrap keys in a list to avoid a RunTimeError: dictionary changed size during iteration
         for agent in list(self._all_agents):
             agent.remove()
-
-        self.data_registry.close()  # this is needed to ensure GC works properly
 
     ### Event scheduling and time progression methods ###
     def schedule_event(
@@ -340,13 +344,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             The scheduled Event (can be used to cancel)
 
         Raises:
-            ValueError: If both or neither of at/after are specified
-            ValueError: If both or neither of at/after are specified, or if the scheduled time is in the past.
+            ValueError: If both or neither of at/after are specified, if the scheduled
+                time is in the past or not finite, or if function is not alive at Event creation.
         """
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
         time = at if at is not None else self.time + after
+
         # Enforce monotonic time progression
         if time < self.time:
             raise ValueError(
@@ -399,6 +404,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Args:
             duration: Time units to advance
+
+        Raises:
+            ValueError: If duration or resulting target time is not finite.
         """
         self._advance_time(self.time + duration)
 
@@ -408,6 +416,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Args:
             end_time: Absolute time to run until
+
+        Raises:
+            ValueError: If end_time is not finite.
 
         If model.time is larger than end_time, the method returns directly.
 
