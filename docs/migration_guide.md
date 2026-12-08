@@ -8,6 +8,30 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
+### `ContinuousSpaceAgent` requires a `position`
+A new `ContinuousSpaceAgent` used to start with an uninitialized position, or with the position of an agent that was removed earlier, until you set it. It could be returned as a neighbor before it was placed. `position` is now a required keyword-only argument, so an agent has a valid position from the moment it exists. The position is checked (shape, bounds, torus wrapping) before the agent is added to the model or the space, so an invalid position raises and leaves no agent and no row behind.
+
+Subclasses must pass `position` to `super().__init__`, and code that created an agent and then set `agent.position` must pass it at creation.
+
+```python
+# Old
+agent = MyAgent(space, model)
+agent.position = (1.0, 2.0)
+
+class MyAgent(ContinuousSpaceAgent):
+    def __init__(self, space, model):
+        super().__init__(space, model)
+
+# New
+agent = MyAgent(space, model, position=(1.0, 2.0))
+
+class MyAgent(ContinuousSpaceAgent):
+    def __init__(self, space, model, position):
+        super().__init__(space, model, position=position)
+```
+
+- Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393)
+
 ### Agent tooltip columns and post-processing
 
 In the Altair backend, agent tooltip values are stored in columns named
