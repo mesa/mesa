@@ -40,8 +40,29 @@ def _to_numpy_argument_array(key: str, value: list) -> np.ndarray:
         A NumPy array suitable for passing to Matplotlib's scatter call.
     """
     if key == "marker":
+        from matplotlib.markers import MarkerStyle  # noqa: PLC0415
+
+        normalized = []
+        warned_markers = set()
+        for marker in value:
+            if (
+                isinstance(marker, str)
+                and marker not in MarkerStyle.markers
+                and not os.path.isfile(marker)
+            ):
+                if marker not in warned_markers:
+                    warnings.warn(
+                        f"Marker '{marker}' is not supported in Matplotlib. "
+                        "Using 'o' as default.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                    warned_markers.add(marker)
+                normalized.append("o")
+            else:
+                normalized.append(marker)
         arr = np.empty(len(value), dtype=object)
-        arr[:] = value
+        arr[:] = normalized
         return arr
 
     if key == "edgecolors":

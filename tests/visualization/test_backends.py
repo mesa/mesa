@@ -19,6 +19,7 @@ from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import AltairBackend, MatplotlibBackend
+from mesa.visualization.backends.altair_backend import _SHAPE_PATHS
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.space_drawers import HexSpaceDrawer
@@ -1224,3 +1225,118 @@ def test_matplotlib_backend_uniform_color_layer_visible_with_range():
     hex_alpha = mb_h.ax.collections[-1].get_facecolors()[:, 3]
     assert np.allclose(ortho_alpha, 0.25)
     assert np.allclose(hex_alpha, 0.25)
+
+
+_NAMED_VEGA_SHAPES = {
+    "circle",
+    "square",
+    "cross",
+    "diamond",
+    "triangle-up",
+    "triangle-down",
+    "triangle-right",
+    "triangle-left",
+    "stroke",
+    "arrow",
+    "wedge",
+    "triangle",
+}
+
+
+class _MarkerDummyAgent:
+    position = (0, 0)
+    cell = types.SimpleNamespace(coordinate=(0, 0))
+
+
+class _MarkerDummySpace:
+    agents: ClassVar[list] = [_MarkerDummyAgent()]
+
+
+@pytest.mark.parametrize(
+    "marker", ["*", "p", "d", "|", "_", ",", "h", "H", "x", "1", "2", "3", "4"]
+)
+def test_altair_backend_maps_matplotlib_markers_to_drawable_shapes(marker):
+    """Every Matplotlib marker maps to a named Vega shape or an SVG path string."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # supported markers must not warn
+        data = ab.collect_agent_data(
+            _MarkerDummySpace(),
+            lambda agent: AgentPortrayalStyle(size=5, color="red", marker=marker),
+        )
+
+    shape = data["shape"][0]
+    assert shape in _NAMED_VEGA_SHAPES or shape in _SHAPE_PATHS
+    assert shape != marker or shape in _NAMED_VEGA_SHAPES or shape == "x"
+
+
+def test_altair_backend_draws_custom_shapes_as_svg_paths():
+    """Custom shapes keep a readable legend name and are drawn from an SVG path."""
+    model = Model(rng=1)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for i, marker in enumerate(["*", "o"]):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(i, 0)]
+        agent.marker = marker
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker)
+    )
+    renderer.render()
+    scales = [
+        layer["encoding"]["shape"]["scale"]
+        for layer in renderer.canvas.to_dict()["layer"]
+        if "shape" in layer.get("encoding", {})
+    ]
+
+    assert len(scales) == 1
+    assert set(scales[0]["domain"]) == {"star", "circle"}
+    assert (
+        dict(zip(scales[0]["domain"], scales[0]["range"]))["star"]
+        == (_SHAPE_PATHS["star"])
+    )
+
+
+def test_altair_backend_unsupported_marker_warns_and_falls_back_to_circle():
+    """Markers Altair cannot draw (e.g. image paths) warn and become circles."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    with pytest.warns(UserWarning, match="not supported in Altair"):
+        data = ab.collect_agent_data(
+            _MarkerDummySpace(),
+            lambda agent: AgentPortrayalStyle(
+                size=5, color="red", marker="/does/not/exist.png"
+            ),
+        )
+
+    assert list(data["shape"]) == ["circle"]
+
+
+def test_matplotlib_backend_unsupported_marker_warns_and_falls_back_to_circle():
+    """Markers Matplotlib cannot draw warn and fall back to 'o' instead of raising."""
+    with pytest.warns(UserWarning, match="not supported in Matplotlib"):
+        data = _to_numpy_argument_array("marker", ["o", "not-a-marker"])
+
+    assert list(data) == ["o", "o"]
+
+
+def test_matplotlib_backend_unsupported_marker_warns_once_per_marker():
+    """The same unsupported marker warns only once per collection call."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _to_numpy_argument_array("marker", ["not-a-marker", "not-a-marker"])
+
+    assert len([w for w in caught if issubclass(w.category, UserWarning)]) == 1
+
+
+def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
+    """Existing image files are valid Matplotlib markers and must not warn."""
+    image_path = tmp_path / "icon.png"
+    Image.new("RGB", (4, 4)).save(image_path)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data = _to_numpy_argument_array("marker", [str(image_path)])
+
+    assert list(data) == [str(image_path)]
