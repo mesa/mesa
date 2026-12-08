@@ -249,6 +249,21 @@ def test_agent_position_invalid_dimensions():
         agent.position = np.array([5.0])
 
 
+def test_in_bounds_edges_and_dimensions():
+    """in_bounds includes the edges, rejects NaN, and needs one value per dimension."""
+    space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
+
+    assert space.in_bounds(np.array([0.0, 20.0]))
+    assert space.in_bounds((10, 0))
+    assert not space.in_bounds([10.0000001, 5])
+    assert not space.in_bounds([np.nan, 5])
+    assert not space.in_bounds([np.inf, 5])
+
+    for point in ([5.0], [5.0, 5.0, 5.0]):
+        with pytest.raises(ValueError):
+            space.in_bounds(point)
+
+
 @pytest.mark.parametrize("torus", [False, True])
 @pytest.mark.parametrize("point", [[np.nan, 5.0], [5.0, np.inf], [-np.inf, 5.0]])
 def test_agent_position_rejects_nan_and_inf(torus, point):

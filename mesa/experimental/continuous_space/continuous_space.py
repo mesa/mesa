@@ -405,13 +405,16 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return agents, dists[indices]
 
     def in_bounds(self, point: ArrayLike) -> bool:
-        """Check if point is inside the bounds of the space."""
-        return bool(
-            (
-                (np.asanyarray(point) >= self.dimensions[:, 0])
-                & (point <= self.dimensions[:, 1])
-            ).all()
-        )
+        """Check if point is inside the bounds of the space.
+
+        Raises:
+            ValueError: If the point doesn't have one coordinate per dimension.
+        """
+        # Plain floats are faster than numpy for the handful of values involved
+        for value, lower, upper in zip(point, self._lower, self._upper, strict=True):
+            if not lower <= value <= upper:
+                return False
+        return True
 
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:
         """Wrap point into the bounds, skipping the numpy work if it is already inside."""
