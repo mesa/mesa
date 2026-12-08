@@ -247,6 +247,7 @@ class AltairBackend(AbstractRenderer):
             "original_color": arguments["color"],
             "is_filled": arguments["filled"],
             "original_stroke": arguments["stroke"],
+            "order": arguments["order"],
         }
         df = pd.DataFrame(df_data)
 
@@ -386,6 +387,8 @@ class AltairBackend(AbstractRenderer):
                     "strokeWidth:Q", scale=alt.Scale(domain=[0, 1])
                 ),
                 tooltip=tooltip_list,
+                # A higher zorder is painted on top, as in Matplotlib
+                order=alt.Order("order:Q"),
             )
             .properties(title=title, width=chart_width, height=chart_height)
         )
@@ -441,15 +444,16 @@ class AltairBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            vmin = portrayal.vmin if portrayal.vmin is not None else np.min(data)
-            vmax = portrayal.vmax if portrayal.vmax is not None else np.max(data)
-
-            df = pd.DataFrame(
-                {
-                    "x": np.repeat(np.arange(data.shape[0]), data.shape[1]),
-                    "y": np.tile(np.arange(data.shape[1] - 1, -1, -1), data.shape[0]),
-                    "value": data.flatten(),
-                }
+            has_valid_data = bool(np.isfinite(data).any())
+            vmin = (
+                portrayal.vmin
+                if portrayal.vmin is not None
+                else (np.nanmin(data) if has_valid_data else 0.0)
+            )
+            vmax = (
+                portrayal.vmax
+                if portrayal.vmax is not None
+                else (np.nanmax(data) if has_valid_data else 1.0)
             )
 
             if color:
@@ -479,48 +483,76 @@ class AltairBackend(AbstractRenderer):
                 if portrayal.colorbar
                 else None
             )
+            # Square and hex cells share this encoding, so the resolve_scale below
+            # keeps each layer's scale separate on every grid type.
+            color_encoding = alt.Color(
+                "value:Q", scale=color_scale, title=layer_name, legend=legend
+            )
 
-            if isinstance(space, HexGrid):
-                current_chart = self._draw_hex_property_layer(
+            draw_layer = (
+                self._draw_hex_property_layer
+                if isinstance(space, HexGrid)
+                else self._draw_square_property_layer
+            )
+            main_charts.append(
+                draw_layer(
                     data=data,
-                    color_scale=color_scale,
+                    color=color_encoding,
                     opacity=opacity,
-                    layer_name=layer_name,
-                    legend=legend,
                     chart_width=chart_width,
                     chart_height=chart_height,
                 )
-            else:
-                current_chart = (
-                    alt.Chart(df)
-                    .mark_rect(opacity=opacity)
-                    .encode(
-                        x=alt.X("x:O", axis=None),
-                        y=alt.Y("y:O", axis=None),
-                        color=alt.Color(
-                            "value:Q",
-                            scale=color_scale,
-                            title=layer_name,
-                            legend=legend,
-                        ),
-                    )
-                    .properties(width=chart_width, height=chart_height)
-                )
-
-            if current_chart is not None:
-                main_charts.append(current_chart)
+            )
 
         base = alt.layer(*main_charts).resolve_scale(color="independent")
         return base
+
+    def _draw_square_property_layer(
+        self,
+        *,
+        data: np.ndarray,
+        color: alt.Color,
+        opacity: float,
+        chart_width: int,
+        chart_height: int,
+    ) -> alt.Chart:
+        """Render a property layer as one square per cell.
+
+        Args:
+            data: The property layer values with shape ``(space.width, space.height)``.
+            color: The Altair color encoding of the cell values.
+            opacity: The cell opacity.
+            chart_width: The width of the chart.
+            chart_height: The height of the chart.
+
+        Returns:
+            An Altair chart of the squares for the property layer.
+        """
+        df = pd.DataFrame(
+            {
+                "x": np.repeat(np.arange(data.shape[0]), data.shape[1]),
+                "y": np.tile(np.arange(data.shape[1] - 1, -1, -1), data.shape[0]),
+                "value": data.flatten(),
+            }
+        )
+
+        return (
+            alt.Chart(df)
+            .mark_rect(opacity=opacity)
+            .encode(
+                x=alt.X("x:O", axis=None),
+                y=alt.Y("y:O", axis=None),
+                color=color,
+            )
+            .properties(width=chart_width, height=chart_height)
+        )
 
     def _draw_hex_property_layer(
         self,
         *,
         data: np.ndarray,
-        color_scale: alt.Scale,
+        color: alt.Color,
         opacity: float,
-        layer_name: str,
-        legend,
         chart_width: int,
         chart_height: int,
     ) -> alt.Chart:
@@ -537,10 +569,8 @@ class AltairBackend(AbstractRenderer):
 
         Args:
             data: The property layer values with shape ``(space.width, space.height)``.
-            color_scale: The Altair color scale for the fill.
+            color: The Altair color encoding of the cell values.
             opacity: The fill opacity.
-            layer_name: The property layer name, used as the legend title.
-            legend: The Altair legend definition, or None to hide it.
             chart_width: The width of the chart.
             chart_height: The height of the chart.
 
@@ -569,7 +599,8 @@ class AltairBackend(AbstractRenderer):
 
         return (
             alt.Chart(df)
-            .mark_line(stroke=None, fillOpacity=opacity)
+            # filled=True makes the color encoding fill each closed hexagon
+            .mark_line(filled=True, stroke=None, fillOpacity=opacity)
             .encode(
                 x=alt.X(
                     "x:Q",
@@ -581,9 +612,7 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(domain=[ymin, ymax], zero=False),
                     axis=None,
                 ),
-                fill=alt.Fill(
-                    "value:Q", scale=color_scale, title=layer_name, legend=legend
-                ),
+                color=color,
                 detail="cell:N",
                 order="order:Q",
             )

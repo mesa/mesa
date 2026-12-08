@@ -229,6 +229,19 @@ def test_base_recorder_manual_collect_distinct_times_append():
     assert len(storage.blocks) == 3
 
 
+def test_manual_collect_before_start_time_keeps_the_schedule():
+    """collect() before start_time records once and leaves the schedule at start_time."""
+    model = Model(rng=3)
+    model.value = 4
+    model.data_registry.track_model(model, "state", fields=["value"])
+    recorder = DataRecorder(model, {"state": DatasetConfig(start_time=10, interval=5)})
+
+    recorder.collect()
+    model.run_for(12)
+
+    assert recorder.get_table_dataframe("state")["time"].tolist() == [0.0, 10.0, 12.0]
+
+
 def test_base_recorder_get_all_dataframes():
     """Test get_all_dataframes method."""
     model = MockModel(n=5)
@@ -1467,6 +1480,35 @@ def test_run_ended_before_start_can_resume(run_method):
     getattr(model, run_method)(10 if run_method == "run_for" else 12)
 
     assert recorder.get_table_dataframe("state")["time"].tolist() == [10, 12]
+
+
+@pytest.mark.parametrize(
+    "recorder_class",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+@pytest.mark.parametrize(
+    ("config", "attach_at", "expected_times"),
+    [
+        ({"interval": 0.5, "end_time": 0.7}, 0, [0.0]),  # time steps over 0.5
+        ({"end_time": 3}, 5, []),  # recorder attached after end_time
+    ],
+)
+def test_no_snapshot_after_end_time(
+    tmp_path, recorder_class, config, attach_at, expected_times
+):
+    """Times after end_time are never recorded."""
+    model = Model(rng=3)
+    model.value = 4
+    model.data_registry.track_model(model, "state", fields=["value"])
+    model.run_until(attach_at)
+    kwargs = {}
+    if recorder_class in [JSONDataRecorder, ParquetDataRecorder]:
+        kwargs["output_dir"] = tmp_path
+    recorder = recorder_class(model, {"state": DatasetConfig(**config)}, **kwargs)
+
+    model.run_until(8)
+
+    assert recorder.get_table_dataframe("state")["time"].tolist() == expected_times
 
 
 class EventModel(Model):

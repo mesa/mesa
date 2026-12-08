@@ -199,6 +199,7 @@ class BaseDataRecorder(ABC):
                 not config.enabled
                 or current_time < config._last_collection
                 or (current_time < config._next_collection and not is_overwrite)
+                or (config.end_time is not None and current_time > config.end_time)
             ):
                 continue
 
@@ -218,6 +219,7 @@ class BaseDataRecorder(ABC):
                 not config.enabled
                 or current_time < config.start_time
                 or current_time < config._last_collection
+                or (config.end_time is not None and current_time > config.end_time)
             ):
                 continue
 
@@ -320,7 +322,10 @@ class BaseDataRecorder(ABC):
             self._record_dataset(name, current_time, is_overwrite)
             config._last_collection = current_time
 
-            if (current_time - config.start_time) % config.interval == 0:
+            if (
+                current_time >= config.start_time
+                and (current_time - config.start_time) % config.interval == 0
+            ):
                 config.update_next_collection(current_time)
 
     @abstractmethod
