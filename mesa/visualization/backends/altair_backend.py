@@ -305,7 +305,10 @@ class AltairBackend(AbstractRenderer):
             )
             if filled:
                 fill_colors.append(main_color)
-                stroke_colors.append(stroke_spec)
+                # Matplotlib outlines a marker in its own colour by default
+                stroke_colors.append(
+                    stroke_spec if stroke_spec is not None else main_color
+                )
             else:
                 fill_colors.append(None)
                 stroke_colors.append(main_color)

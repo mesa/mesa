@@ -1408,6 +1408,38 @@ def test_matplotlib_backend_unhashable_marker_is_passed_through():
     assert data[1] == "o"
 
 
+@pytest.mark.parametrize(
+    ("filled", "stroke", "expected"),
+    [
+        (True, None, "red"),
+        (True, "black", "black"),
+        (False, None, "red"),
+    ],
+)
+def test_altair_backend_outline_colour_defaults_to_marker_colour(
+    filled, stroke, expected
+):
+    """Like Matplotlib, a marker without an edge colour is outlined in its own colour."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2]]),
+        "size": np.array([5]),
+        "shape": np.array(["circle"]),
+        "opacity": np.array([1.0]),
+        "strokeWidth": np.array([1]),
+        "color": np.array(["red"]),
+        "filled": np.array([filled]),
+        "stroke": np.array([stroke]),
+        "tooltip": np.array([None]),
+        "order": np.array([1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    assert chart.data["viz_stroke_color"].iloc[0] == expected
+
+
 def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
     """Existing image files are valid Matplotlib markers and must not warn."""
     image_path = tmp_path / "icon.png"
