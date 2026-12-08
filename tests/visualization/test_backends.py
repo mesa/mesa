@@ -750,6 +750,31 @@ def test_altair_backend_collects_agent_data_marker_mapping():
     assert data["shape"][0] == "square"
 
 
+def test_altair_backend_draws_tuple_colors():
+    """RGB and RGBA tuples work as color and edgecolors, as in Matplotlib."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits = MagicMock(return_value=(0, 10, 0, 10))
+
+    class DummyAgent:
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent(), DummyAgent()]
+
+    colors = iter([(1.0, 0.0, 0.0, 0.5), "blue"])
+
+    def agent_portrayal(agent):
+        return AgentPortrayalStyle(x=0, y=0, color=next(colors), edgecolors=(0, 0, 1))
+
+    data = ab.collect_agent_data(DummySpace(), agent_portrayal)
+    assert list(data["color"]) == ["#ff0000", "blue"]
+    assert list(data["stroke"]) == ["#0000ff", "#0000ff"]
+
+    chart = ab.draw_agents(data)
+    rows = next(iter(chart.to_dict()["datasets"].values()))
+    assert [row["viz_stroke_color"] for row in rows] == ["#0000ff", "#0000ff"]
+
+
 def test_altair_backend_draw_agents():
     """Test draw_agents."""
     # Test with empty data

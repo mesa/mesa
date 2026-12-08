@@ -7,7 +7,7 @@ import altair as alt
 import numpy as np
 import pandas as pd
 from altair.utils.core import infer_vegalite_type_for_pandas
-from matplotlib.colors import to_rgb
+from matplotlib.colors import to_hex, to_rgb
 
 import mesa
 from mesa.discrete_space import (
@@ -67,6 +67,15 @@ _SHAPE_PATHS = {
     "hexagon": _HEXAGON1_PATH,
     "hexagon (rotated)": _HEXAGON2_PATH,
 }
+
+
+def _tuple_to_hex(color):
+    """Return an RGB or RGBA tuple as a hex string, and any other color unchanged.
+
+    A column of tuples can't be put in a DataFrame. The alpha is dropped because
+    the portrayal's ``alpha`` sets the opacity, as in the Matplotlib backend.
+    """
+    return to_hex(color) if isinstance(color, tuple) else color
 
 
 class AltairBackend(AbstractRenderer):
@@ -224,7 +233,9 @@ class AltairBackend(AbstractRenderer):
             arguments["size"].append(size_to_collect)
 
             arguments["color"].append(
-                aps.color if aps.color is not None else style_fields.get("color")
+                _tuple_to_hex(
+                    aps.color if aps.color is not None else style_fields.get("color")
+                )
             )
 
             arguments["tooltip"].append(aps.tooltip)
@@ -254,7 +265,7 @@ class AltairBackend(AbstractRenderer):
             arguments["opacity"].append(
                 aps.alpha if aps.alpha is not None else style_fields.get("alpha")
             )
-            arguments["stroke"].append(aps.edgecolors)
+            arguments["stroke"].append(_tuple_to_hex(aps.edgecolors))
             arguments["strokeWidth"].append(
                 aps.linewidths
                 if aps.linewidths is not None
