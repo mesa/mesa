@@ -79,13 +79,31 @@ def _get_owner(function: Callable[..., Any]) -> tuple[Callable[..., Any], Any]:
     return function, getattr(function, "__self__", None)
 
 
+def _make_owner_ref(owner: Any) -> ReferenceType[Any] | None:
+    """Return a weak reference to an agent owner (an object with ``_removed``), or None."""
+    if not hasattr(owner, "_removed"):
+        return None
+    try:
+        return ref(owner)
+    except TypeError:
+        return None
+
+
+def _owner_is_gone(owner_ref: ReferenceType[Any] | None) -> bool:
+    """Return True if the owning agent was garbage-collected or marked removed."""
+    if owner_ref is None:
+        return False
+    owner = owner_ref()
+    return owner is None or getattr(owner, "_removed", False)
+
+
 def _name_of(function: Callable[..., Any]) -> str:
     """Return the name used when warning about a collected callable."""
     return getattr(function, "__qualname__", type(function).__qualname__)
 
 
 def _warn_callable_collected(name: str, what: str) -> None:
-    """Warn that a callable that isn't owned by an agent was garbage-collected."""
+    """Warn that a scheduled callable was garbage-collected unexpectedly."""
     warnings.warn(
         f"The callable {name!r} of this {what} was garbage-collected before it "
         f"could run, so the {what} did nothing. Keep a reference to the "
@@ -120,11 +138,11 @@ class Event:
 
     Notes:
         Simulation events use a weak reference to the callable.
-        If the callback no longer exists at execution time (e.g., because an agent
-        has been removed), execution will fail silently.
-        If a callable that no agent owns is garbage-collected before it runs, a
-        RuntimeWarning is emitted instead. A callable is owned by an agent when it
-        is a method of the agent itself, or a functools.partial of one. A method of
+        If a callback is collected before it runs, a RuntimeWarning is emitted
+        unless its owning agent was removed or collected. A callable is owned by
+        an agent when it is a method of the agent itself, or a functools.partial
+        of one. Keep a reference to the partial itself while it is scheduled.
+        A method of
         an object the agent holds (e.g. ``self.brain.decide``) is not: that object
         is collected with the agent, so the warning appears when the agent is
         removed. Scheduling a method of the agent that calls the component avoids
@@ -166,9 +184,8 @@ class Event:
 
         self.fn = weak_ref_fn
         unwrapped, owner = _get_owner(function)
-        self._agent_owned = hasattr(owner, "_removed")
-        # Only needed for the warning, which an agent's callable never triggers.
-        self._fn_name = None if self._agent_owned else _name_of(unwrapped)
+        self._owner_ref = _make_owner_ref(owner)
+        self._fn_name = _name_of(unwrapped)
 
         self.unique_id = next(self._ids)
         self.function_args = function_args if function_args else []
@@ -183,8 +200,10 @@ class Event:
             fn = self.fn() if self.fn is not None else None
             if fn is None:
                 # An agent that was removed is collected right away, so a dead
-                # reference to its method is expected and stays silent.
-                if not self._agent_owned:
+                # reference to its method is expected and stays silent. However,
+                # if a wrapper (e.g. functools.partial) was collected while the
+                # owning agent is still alive, warn so the silent drop is noticed.
+                if self._fn_name is not None and not _owner_is_gone(self._owner_ref):
                     _warn_callable_collected(self._fn_name, "event")
             elif not getattr(_get_owner(fn)[1], "_removed", False):
                 fn(*self.function_args, **self.function_kwargs)
@@ -215,18 +234,31 @@ class Event:
     def __getstate__(self) -> dict[str, Any]:
         """Prepare state for pickling."""
         state = self.__dict__.copy()
-        # Convert weak reference back to strong reference for pickling
+        # Convert weak references back to strong references for pickling
         fn = self.fn() if self.fn is not None else None
         state["_fn_strong"] = fn
         state["fn"] = None  # Don't pickle the weak reference
+        state["_owner_strong"] = (
+            self._owner_ref() if self._owner_ref is not None else None
+        )
+        state["_owner_ref"] = None
+        if _owner_is_gone(self._owner_ref):
+            # Preserve expected silence if the owner is already gone when pickled.
+            state["_fn_name"] = None
         state["_owner"] = None  # Weak references cannot be pickled
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state after unpickling."""
         fn = state.pop("_fn_strong")
+        owner_strong = state.pop("_owner_strong", None)
         self.__dict__.update(state)
         self._owner = None
+        # Older pickles store the callable but do not store its owner separately.
+        if fn is not None:
+            unwrapped, owner_strong = _get_owner(fn)
+            self._fn_name = _name_of(unwrapped)
+        self._owner_ref = _make_owner_ref(owner_strong)
         # Recreate callable reference strategy.
         if fn is not None:
             self.fn = _create_callable_reference(fn)
@@ -307,10 +339,8 @@ class EventGenerator:
 
     Notes:
         Event generators use a weak reference to the callable. Therefore, you cannot pass a lambda function in fn.
-        A simulation event where the callable no longer exists (e.g., because the agent has been removed from the model)
-        cancels the generator silently. If you want to use functools.partial, please assign the partial function to a variable
-        prior to creating the generator.
-        If a callable that no agent owns is garbage-collected, the generator is canceled with a RuntimeWarning instead.
+        If the callback is collected, the generator is canceled with a RuntimeWarning unless its owning agent was removed
+        or collected. Keep a reference to the partial itself while it is scheduled, for example on the agent.
         A callable is owned by an agent when it is a method of the agent itself, or a functools.partial of one. A method
         of an object the agent holds (e.g. ``self.brain.decide``) is not: that object is collected with the agent, so the
         warning appears when the agent is removed. Scheduling a method of the agent that calls the component avoids this.
@@ -342,9 +372,8 @@ class EventGenerator:
         self.model = model
         self.function = _create_callable_reference(function)
         unwrapped, owner = _get_owner(function)
-        self._agent_owned = hasattr(owner, "_removed")
-        # Only needed for the warning, which an agent's callable never triggers.
-        self._fn_name = None if self._agent_owned else _name_of(unwrapped)
+        self._owner_ref = _make_owner_ref(owner)
+        self._fn_name = _name_of(unwrapped)
         self.schedule = schedule
         self.priority = priority
 
@@ -415,9 +444,12 @@ class EventGenerator:
         fn = self.function() if self.function is not None else None
         if fn is None or getattr(_get_owner(fn)[1], "_removed", False):
             # Cancel the generator if weakref is dead or its agent was removed.
-            # Only a dead callable that no agent owned is worth a warning: a
-            # removed agent is collected right away, so it also shows up as dead.
-            if fn is None and not self._agent_owned:
+            # An agent's partial can disappear on its own while its owner is alive.
+            if (
+                fn is None
+                and self._fn_name is not None
+                and not _owner_is_gone(self._owner_ref)
+            ):
                 _warn_callable_collected(self._fn_name, "event generator")
             self._end(EventGeneratorState.CANCELED)
             return
@@ -587,15 +619,28 @@ class EventGenerator:
         fn = self.function() if self.function is not None else None
         state["_fn_strong"] = fn
         state["function"] = None
+        state["_owner_strong"] = (
+            self._owner_ref() if self._owner_ref is not None else None
+        )
+        state["_owner_ref"] = None
+        if _owner_is_gone(self._owner_ref):
+            # Preserve expected silence if the owner is already gone when pickled.
+            state["_fn_name"] = None
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state after unpickling."""
-        # Keep strong reference alive during entire method
+        # Keep strong references alive during entire method
         fn = state.pop("_fn_strong")
+        owner_strong = state.pop("_owner_strong", None)
 
         # Update state first (keeps references alive)
         self.__dict__.update(state)
+        # Older pickles store the callable but do not store its owner separately.
+        if fn is not None:
+            unwrapped, owner_strong = _get_owner(fn)
+            self._fn_name = _name_of(unwrapped)
+        self._owner_ref = _make_owner_ref(owner_strong)
 
         # Now recreate weak reference
         if fn is not None:
