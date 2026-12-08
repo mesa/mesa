@@ -101,9 +101,7 @@ def test_matplotlib_backend_collects_agent_data():
     assert "loc" in data and data["loc"].shape[0] == 1
 
 
-@pytest.mark.parametrize(
-    ("field", "expected"), [("alpha", 1.0), ("linewidths", 1.0)]
-)
+@pytest.mark.parametrize(("field", "expected"), [("alpha", 1.0), ("linewidths", 1.0)])
 def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
     """None alpha and linewidths use the AgentPortrayalStyle defaults."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
