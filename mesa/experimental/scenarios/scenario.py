@@ -285,6 +285,10 @@ class Scenario:
         Returns:
             A list of n Scenario instances with consecutive replication ids.
         """
+        if not isinstance(n, (int, np.integer)) or isinstance(n, bool):
+            raise TypeError(f"n must be an integer, got {type(n).__name__}")
+        if n < 0:
+            raise ValueError(f"n must be non-negative, got {n}")
         child_seeds = self.seed_sequence.spawn(n)
         if self.replication_id != PARENT_REPLICATION_ID:
             warnings.warn(
