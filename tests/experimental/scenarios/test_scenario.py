@@ -510,6 +510,8 @@ def test_spawn_replications_invalid_count():
     child = parent.spawn_replications(1)[0]
     assert child.replication_id == 2
     assert child.seed_sequence.spawn_key == (2,)
+    # NumPy integers are accepted, as before
+    assert len(parent.spawn_replications(np.int64(2))) == 2
 
 
 def test_spawn_replications_after_pickle():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import operator
 import warnings
 from collections import defaultdict
 from collections.abc import Sequence
@@ -284,7 +285,15 @@ class Scenario:
 
         Returns:
             A list of n Scenario instances with consecutive replication ids.
+
+        Raises:
+            TypeError: If n is not an integer.
+            ValueError: If n is negative.
         """
+        # Check n here rather than relying on NumPy, whose error differs by version
+        n = operator.index(n)
+        if n < 0:
+            raise ValueError(f"n must be non-negative, got {n}")
         child_seeds = self.seed_sequence.spawn(n)
         if self.replication_id != PARENT_REPLICATION_ID:
             warnings.warn(
