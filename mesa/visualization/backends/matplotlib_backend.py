@@ -222,7 +222,11 @@ class MatplotlibBackend(AbstractRenderer):
             arguments["marker"].append(aps.marker)
             arguments["zorder"].append(aps.zorder)
             arguments["alpha"].append(
-                aps.alpha if aps.alpha is not None else style_fields.get("alpha")
+                0.0
+                if isinstance(aps.color, str) and aps.color.lower() == "none"
+                else aps.alpha
+                if aps.alpha is not None
+                else style_fields.get("alpha")
             )
             arguments["edgecolors"].append(aps.edgecolors)
             arguments["linewidths"].append(

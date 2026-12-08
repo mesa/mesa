@@ -125,6 +125,30 @@ def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
     mb.draw_agents(data)
 
 
+def test_matplotlib_backend_converts_none_color_to_transparent():
+    """color='none' stays transparent when an alpha override is provided.
+
+    Regression test for issue #4427: Matplotlib's scatter applies alpha after
+    color, so c='none' with alpha=1.0 would draw a black dot.
+    """
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent()]
+
+    data = mb.collect_agent_data(
+        DummySpace(), lambda _: AgentPortrayalStyle(color="none", alpha=1.0)
+    )
+
+    ax = mb.draw_agents(data)
+    assert ax.collections[0].get_facecolors()[0, 3] == 0.0
+
+
 @pytest.mark.parametrize("edgecolor", ["black", (1.0, 0.0, 0.0, 1.0)])
 def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
     """Collecting agent data preserves edgecolor alignment across agents."""
