@@ -417,15 +417,7 @@ class MatplotlibBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            finite_mask = np.isfinite(data)
-            finite_data = data if finite_mask.all() else data[finite_mask]
-
-            vmin, vmax = portrayal.vmin, portrayal.vmax
-
-            if vmin is None:
-                vmin = finite_data.min() if finite_data.size else 0.0
-            if vmax is None:
-                vmax = finite_data.max() if finite_data.size else 1.0
+            vmin, vmax = self._get_value_range(data, portrayal)
 
             # Set up colormap
             if color:
@@ -449,7 +441,7 @@ class MatplotlibBackend(AbstractRenderer):
                 if color:
                     data = data.T
                     norm = Normalize(vmin=vmin, vmax=vmax)
-                    normalized_data = norm(data)
+                    normalized_data = np.where(np.isfinite(data), norm(data), 0.0)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)
@@ -470,7 +462,8 @@ class MatplotlibBackend(AbstractRenderer):
                 colors = data.ravel()
 
                 if color:
-                    normalized_colors = np.clip(norm(colors), 0, 1)
+                    normalized_colors = np.where(np.isfinite(colors), norm(colors), 0.0)
+                    normalized_colors = np.clip(normalized_colors, 0, 1)
                     rgba_colors = np.full((len(colors), 4), rgba_color)
                     rgba_colors[:, 3] = normalized_colors * alpha
                 else:

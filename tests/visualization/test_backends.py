@@ -545,10 +545,10 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
 
 @pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
 def test_matplotlib_property_layer_nonfinite_cells_keep_finite_colors(grid_cls):
-    """Infinities leave finite cells' single-color and colormap gradients intact."""
-    space = grid_cls((2, 2), random=random.Random(42))
+    """Nonfinite cells are transparent without changing finite cells' colors."""
+    space = grid_cls((2, 3), random=random.Random(42))
     space.create_property_layer("test", default_value=0.0)
-    space.property_layers["test"][:] = [[0, 1], [np.inf, -np.inf]]
+    space.property_layers["test"][:] = [[0, 1, 0.5], [np.inf, -np.inf, np.nan]]
     drawer = HexSpaceDrawer(space) if grid_cls is HexGrid else MagicMock()
     backend = MatplotlibBackend(space_drawer=drawer)
     backend.initialize_canvas()
@@ -559,10 +559,10 @@ def test_matplotlib_property_layer_nonfinite_cells_keep_finite_colors(grid_cls):
             lambda _: PropertyLayerStyle(color="red", alpha=0.8, colorbar=False),
         )
         if grid_cls is HexGrid:
-            alpha = backend.ax.collections[-1].get_facecolors()[:2, 3]
+            alpha = backend.ax.collections[-1].get_facecolors()[:, 3].reshape(2, 3)
         else:
-            alpha = backend.ax.images[-1].get_array()[:, 0, 3]
-        np.testing.assert_allclose(np.asarray(alpha), [0.0, 0.8])
+            alpha = np.asarray(backend.ax.images[-1].get_array())[..., 3].T
+        np.testing.assert_allclose(alpha, [[0.0, 0.8, 0.4], [0.0, 0.0, 0.0]])
 
         backend.draw_property_layer(
             space,
@@ -575,7 +575,7 @@ def test_matplotlib_property_layer_nonfinite_cells_keep_finite_colors(grid_cls):
             colors = backend.ax.collections[-1].get_facecolors()[:2]
         else:
             image = backend.ax.images[-1]
-            colors = image.to_rgba(image.get_array(), alpha=0.8)[:, 0]
+            colors = image.to_rgba(image.get_array(), alpha=0.8)[:2, 0]
         np.testing.assert_allclose(colors, [[0, 0, 0, 0.8], [1, 1, 1, 0.8]])
     finally:
         plt.close(backend.ax.figure)
