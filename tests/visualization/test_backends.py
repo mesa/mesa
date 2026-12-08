@@ -1224,3 +1224,28 @@ def test_matplotlib_backend_uniform_color_layer_visible_with_range():
     hex_alpha = mb_h.ax.collections[-1].get_facecolors()[:, 3]
     assert np.allclose(ortho_alpha, 0.25)
     assert np.allclose(hex_alpha, 0.25)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_agent_portrayal_none_hides_agent(backend):
+    """An agent whose portrayal is None is left out of the drawing."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=model.random)
+    for cell in list(model.grid.all_cells)[:4]:
+        CellAgent(model).cell = cell
+    hidden = {agent for agent in model.agents if agent.unique_id % 2 == 0}
+
+    renderer = SpaceRenderer(model, backend=backend)
+    renderer.setup_agents(
+        lambda agent: None if agent in hidden else AgentPortrayalStyle(color="red")
+    )
+    data = renderer.backend_renderer.collect_agent_data(
+        model.grid, renderer.agent_portrayal
+    )
+    visible = sorted(agent.cell.coordinate for agent in model.agents - hidden)
+    assert sorted(map(tuple, data["loc"].tolist())) == visible
+    renderer.render()
+
+    # Hiding every agent draws the space without agents
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(lambda agent: None)
+    renderer.render()

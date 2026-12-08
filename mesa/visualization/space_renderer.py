@@ -161,7 +161,8 @@ class SpaceRenderer:
         """Setup agents on the space without drawing.
 
         Args:
-            agent_portrayal (Callable): Function that takes an agent and returns AgentPortrayalStyle.
+            agent_portrayal (Callable): Function that takes an agent and returns AgentPortrayalStyle,
+                or None to leave the agent out of the drawing.
             **kwargs: Additional keyword arguments for the setup function.
             Checkout respective `SpaceDrawer` class on details how to pass **kwargs.
 
