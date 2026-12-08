@@ -1,4 +1,6 @@
 # noqa: D100
+import contextlib
+import functools
 import os
 import warnings
 from dataclasses import fields
@@ -9,6 +11,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
 from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgba
 from matplotlib.figure import Figure
+from matplotlib.markers import MarkerStyle
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from PIL import Image
 
@@ -26,6 +29,23 @@ HexGrid = mesa.discrete_space.HexGrid
 CORRECTION_FACTOR_MARKER_ZOOM = 0.01
 
 
+@functools.lru_cache(maxsize=256)
+def _is_marker_style(marker: str) -> bool:
+    """Return whether Matplotlib accepts this string as a marker style."""
+    try:
+        MarkerStyle(marker)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_usable_marker(marker) -> bool:
+    """Return whether Matplotlib can draw this marker."""
+    if not isinstance(marker, str) or _is_marker_style(marker):
+        return True
+    return os.path.isfile(marker)  # an image file
+
+
 def _to_numpy_argument_array(key: str, value: list) -> np.ndarray:
     """Convert a per-agent argument list into a NumPy array for Matplotlib.
 
@@ -40,8 +60,33 @@ def _to_numpy_argument_array(key: str, value: list) -> np.ndarray:
         A NumPy array suitable for passing to Matplotlib's scatter call.
     """
     if key == "marker":
+        # Check each distinct marker once, not once per agent. Markers that
+        # cannot be hashed (e.g. a list of vertices) skip the check.
+        try:
+            distinct = set(value)
+        except TypeError:
+            distinct = set()
+            for marker in value:
+                with contextlib.suppress(TypeError):
+                    distinct.add(marker)
+        unsupported = {m for m in distinct if not _is_usable_marker(m)}
+        for marker in unsupported:
+            warnings.warn(
+                f"Marker '{marker}' is not supported in Matplotlib. "
+                "Using 'o' as default.",
+                UserWarning,
+                stacklevel=2,
+            )
+        normalized = value
+        if unsupported:
+            normalized = []
+            for marker in value:
+                try:
+                    normalized.append("o" if marker in unsupported else marker)
+                except TypeError:
+                    normalized.append(marker)
         arr = np.empty(len(value), dtype=object)
-        arr[:] = value
+        arr[:] = normalized
         return arr
 
     if key == "edgecolors":
