@@ -457,8 +457,10 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         Returns:
             Altair chart object representing the network.
         """
-        nodes_df = pd.DataFrame(self.pos).T.reset_index()
-        nodes_df.columns = ["node", "x", "y"]
+        nodes_df = pd.DataFrame(
+            [(node, pos[0], pos[1]) for node, pos in self.pos.items()],
+            columns=["node", "x", "y"],
+        )
 
         edges_df = pd.DataFrame(self.graph.edges(), columns=["source", "target"])
         edge_positions = edges_df.merge(
