@@ -317,8 +317,7 @@ class Cell:
         """
         state = super().__getstate__()
         # Neighborhoods are derived from connections and must not be serialized.
-        # Store empty cache state for multiprocessing; DiscreteSpace.__setstate__
-        # also initializes it after reconnecting cells.
+        # Store empty cache state for multiprocessing.
         state[1]["_neighborhood_cache"] = {}
         state[1]["_neighborhood_radius1"] = None
         # Replace neighbor objects with their coordinates to avoid deep recursion
