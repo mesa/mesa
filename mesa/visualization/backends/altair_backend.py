@@ -20,6 +20,9 @@ OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
 
+# Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
+_POINTS_TO_PIXELS = 100 / 72
+
 # SVG paths (a box from -1 to 1 centered on the origin) for Matplotlib markers
 # that have no named Vega shape. Vega scales a custom path to the mark size.
 _STAR_PATH = "M0,-1 L0.224,-0.308 L0.952,-0.31 L0.362,0.118 L0.588,0.81 L0,0.38 L-0.588,0.81 L-0.362,0.118 L-0.952,-0.31 L-0.224,-0.308Z"
@@ -271,9 +274,8 @@ class AltairBackend(AbstractRenderer):
         if arguments["loc"].size == 0:
             return None
 
-        # To get a continuous scale for color the domain should be between [0, 1]
-        # that's why changing the the domain of strokeWidth beforehand.
-        stroke_width = [data / 10 for data in arguments["strokeWidth"]]
+        # Matplotlib line widths are in points, Altair's are in pixels.
+        stroke_width = [data * _POINTS_TO_PIXELS for data in arguments["strokeWidth"]]
 
         # Agent data preparation
         df_data = {
@@ -425,9 +427,7 @@ class AltairBackend(AbstractRenderer):
                 ),
                 fill=fill_encoding,
                 stroke=alt.Stroke("viz_stroke_color:N", scale=None),
-                strokeWidth=alt.StrokeWidth(
-                    "strokeWidth:Q", scale=alt.Scale(domain=[0, 1])
-                ),
+                strokeWidth=alt.StrokeWidth("strokeWidth:Q", scale=None),
                 tooltip=tooltip_list,
                 # A higher zorder is painted on top, as in Matplotlib
                 order=alt.Order("order:Q"),

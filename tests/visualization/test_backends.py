@@ -1418,3 +1418,32 @@ def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
         data = _to_numpy_argument_array("marker", [str(image_path)])
 
     assert list(data) == [str(image_path)]
+
+
+@pytest.mark.parametrize(
+    ("linewidth", "pixels"), [(0, 0), (1, 100 / 72), (3, 300 / 72)]
+)
+def test_altair_backend_linewidths_are_converted_from_points_to_pixels(
+    linewidth, pixels
+):
+    """Altair draws the outline as wide as Matplotlib does at 100 dpi."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2]]),
+        "size": np.array([5]),
+        "shape": np.array(["circle"]),
+        "opacity": np.array([1.0]),
+        "strokeWidth": np.array([linewidth]),
+        "color": np.array(["red"]),
+        "filled": np.array([True]),
+        "stroke": np.array(["black"]),
+        "tooltip": np.array([None]),
+        "order": np.array([1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    assert chart.data["strokeWidth"].iloc[0] == pytest.approx(pixels)
+    # the value is used as pixels, not squeezed into a range
+    assert chart.to_dict()["encoding"]["strokeWidth"]["scale"] is None
