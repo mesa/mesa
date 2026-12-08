@@ -351,6 +351,13 @@ class TestEdgeCases:  # noqa: D101
         assert len(drawer.pos) == 0
         assert drawer.s_default == 1  # Default when no nodes
 
+    def test_network_empty_graph_draw_altair(self):  # noqa: D102
+        network = Network(nx.Graph(), random=random.Random(42))
+        drawer = NetworkSpaceDrawer(network)
+        chart = drawer.draw_altair()
+        assert isinstance(chart, alt.LayerChart)
+        assert len(chart.layer) == 2
+
     def test_hex_grid_single_cell(self):  # noqa: D102
         grid = HexGrid([1, 1], random=random.Random(42))
         drawer = HexSpaceDrawer(grid)
