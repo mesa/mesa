@@ -20,6 +20,31 @@ OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
 
+# SVG paths (a box from -1 to 1 centered on the origin) for Matplotlib markers
+# that have no named Vega shape. Vega scales a custom path to the mark size.
+_STAR_PATH = "M0,-1 L0.224,-0.308 L0.952,-0.31 L0.362,0.118 L0.588,0.81 L0,0.38 L-0.588,0.81 L-0.362,0.118 L-0.952,-0.31 L-0.224,-0.308Z"
+_PENTAGON_PATH = "M0,-1 L0.952,-0.31 L0.588,0.81 L-0.588,0.81 L-0.952,-0.31Z"
+_HEXAGON1_PATH = "M0.866,0.5 L0,1 L-0.866,0.5 L-0.866,-0.5 L0,-1 L0.866,-0.5Z"
+_HEXAGON2_PATH = "M1,0 L0.5,0.866 L-0.5,0.866 L-1,0 L-0.5,-0.866 L0.5,-0.866Z"
+_THIN_DIAMOND_PATH = "M0,-1 L0.56,0 L0,1 L-0.56,0Z"
+_VLINE_PATH = "M-0.12,-1 L0.12,-1 L0.12,1 L-0.12,1Z"
+_HLINE_PATH = "M-1,-0.12 L1,-0.12 L1,0.12 L-1,0.12Z"
+_PIXEL_PATH = "M-0.2,-0.2 L0.2,-0.2 L0.2,0.2 L-0.2,0.2Z"
+_X_PATH = "M0.552,-0.862 L0.862,-0.552 L0.312,0 L0.862,0.552 L0.552,0.862 L0,0.312 L-0.552,0.862 L-0.862,0.552 L-0.312,0 L-0.862,-0.552 L-0.552,-0.862 L0,-0.312Z"
+
+# Readable shape names (shown in the legend) mapped to their SVG paths.
+_SHAPE_PATHS = {
+    "x": _X_PATH,
+    "star": _STAR_PATH,
+    "pentagon": _PENTAGON_PATH,
+    "thin diamond": _THIN_DIAMOND_PATH,
+    "vertical line": _VLINE_PATH,
+    "horizontal line": _HLINE_PATH,
+    "point": _PIXEL_PATH,
+    "hexagon": _HEXAGON1_PATH,
+    "hexagon (rotated)": _HEXAGON2_PATH,
+}
+
 
 class AltairBackend(AbstractRenderer):
     """Altair-based renderer for Mesa spaces.
@@ -94,16 +119,26 @@ class AltairBackend(AbstractRenderer):
             "<": "triangle-left",
             ">": "triangle-right",
             "+": "cross",
-            "x": "cross",  # Both '+' and 'x' map to cross in Altair
             ".": "circle",  # Small point becomes circle
             "1": "triangle-down",
             "2": "triangle-up",
             "3": "triangle-left",
             "4": "triangle-right",
+            # No named Vega shape exists for these; draw them as SVG paths.
+            "x": "x",
+            "*": "star",
+            "p": "pentagon",
+            "d": "thin diamond",
+            "|": "vertical line",
+            "_": "horizontal line",
+            ",": "point",
+            "h": "hexagon",
+            "H": "hexagon (rotated)",
         }
 
         # Warn only once per call instead of once per agent
         dict_portrayal_warned = False
+        unsupported_markers_warned = set()
 
         for agent in space.agents:
             portray_input = agent_portrayal(agent)
@@ -168,18 +203,22 @@ class AltairBackend(AbstractRenderer):
 
             arguments["tooltip"].append(aps.tooltip)
 
-            # Map marker to Altair shape if defined, else use raw marker
+            # Map marker to Altair shape; warn and fall back to circle for
+            # markers Vega cannot draw (including image paths).
             raw_marker = (
                 aps.marker if aps.marker is not None else style_fields.get("marker")
             )
-            shape_value = marker_to_shape_map.get(raw_marker, raw_marker)
-            if shape_value is None:
-                warnings.warn(
-                    f"Marker '{raw_marker}' is not supported in Altair. "
-                    "Using 'circle' as default.",
-                    UserWarning,
-                    stacklevel=2,
-                )
+            if raw_marker in marker_to_shape_map:
+                shape_value = marker_to_shape_map[raw_marker]
+            else:
+                if raw_marker not in unsupported_markers_warned:
+                    warnings.warn(
+                        f"Marker '{raw_marker}' is not supported in Altair. "
+                        "Using 'circle' as default.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                    unsupported_markers_warned.add(raw_marker)
                 shape_value = "circle"
             arguments["shape"].append(shape_value)
 
@@ -372,7 +411,10 @@ class AltairBackend(AbstractRenderer):
                     "shape:N",
                     scale=alt.Scale(
                         domain=unique_shape_names_in_data,
-                        range=unique_shape_names_in_data,
+                        range=[
+                            _SHAPE_PATHS.get(name, name)
+                            for name in unique_shape_names_in_data
+                        ],
                     ),
                     title="Shape",
                 ),
