@@ -3,6 +3,8 @@
 from collections.abc import Callable
 
 import altair as alt
+import numpy as np
+import pandas as pd
 import solara
 
 from mesa.visualization.utils import update_counter
@@ -48,23 +50,22 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         solara.FigureAltair: A component for rendering the plot.
     """
     update_counter.get()
-    df = model.datacollector.get_model_vars_dataframe().reset_index()
-    df = df.rename(columns={"index": "Step"})
+    df = model.datacollector.get_model_vars_dataframe()
 
     y_title = "Value"
     if isinstance(measure, str):
         measures_to_plot = [measure]
         y_title = measure
-    elif isinstance(measure, list | tuple):
-        measures_to_plot = list(measure)
-    elif isinstance(measure, dict):
-        measures_to_plot = list(measure.keys())
+    else:
+        measures_to_plot = list(dict.fromkeys(measure))
 
-    df_long = df.melt(
-        id_vars=["Step"],
-        value_vars=measures_to_plot,
-        var_name="Measure",
-        value_name="Value",
+    values = df[measures_to_plot]
+    df_long = pd.DataFrame(
+        {
+            "Step": np.tile(values.index, len(measures_to_plot)),
+            "Measure": np.repeat(measures_to_plot, len(values)),
+            "Value": values.to_numpy().ravel(order="F"),
+        }
     )
 
     chart = (

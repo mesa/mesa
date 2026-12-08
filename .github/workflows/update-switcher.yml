@@ -13,7 +13,7 @@ jobs:
   update-switcher:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
       - name: Update switcher.json
@@ -30,7 +30,7 @@ jobs:
               entries.append({"name": tag, "version": tag, "url": f"https://mesa.readthedocs.io/{tag}/"})
           path.write_text(json.dumps(entries, indent=2) + "\n")
       - name: Open PR
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           commit-message: "docs: add ${{ github.ref_name }} to version switcher"
