@@ -45,22 +45,21 @@ def _to_numpy_argument_array(key: str, value: list) -> np.ndarray:
         normalized = []
         warned_markers = set()
         for marker in value:
-            if (
-                isinstance(marker, str)
-                and marker not in MarkerStyle.markers
-                and not os.path.isfile(marker)
-            ):
-                if marker not in warned_markers:
-                    warnings.warn(
-                        f"Marker '{marker}' is not supported in Matplotlib. "
-                        "Using 'o' as default.",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-                    warned_markers.add(marker)
-                normalized.append("o")
-            else:
-                normalized.append(marker)
+            if isinstance(marker, str) and not os.path.isfile(marker):
+                try:
+                    MarkerStyle(marker)
+                except ValueError:
+                    if marker not in warned_markers:
+                        warnings.warn(
+                            f"Marker '{marker}' is not supported in Matplotlib. "
+                            "Using 'o' as default.",
+                            UserWarning,
+                            stacklevel=2,
+                        )
+                        warned_markers.add(marker)
+                    normalized.append("o")
+                    continue
+            normalized.append(marker)
         arr = np.empty(len(value), dtype=object)
         arr[:] = normalized
         return arr

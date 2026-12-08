@@ -20,17 +20,17 @@ OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
 
-# SVG paths (unit box centered on the origin) for Matplotlib markers that have
-# no named Vega shape. Vega scales a custom path to the mark size.
-_STAR_PATH = "M0,-0.5 L0.112,-0.154 L0.476,-0.155 L0.181,0.059 L0.294,0.405 L0,0.19 L-0.294,0.405 L-0.181,0.059 L-0.476,-0.155 L-0.112,-0.154Z"
-_PENTAGON_PATH = "M0,-0.5 L0.476,-0.155 L0.294,0.405 L-0.294,0.405 L-0.476,-0.155Z"
-_HEXAGON1_PATH = "M0.433,0.25 L0,0.5 L-0.433,0.25 L-0.433,-0.25 L0,-0.5 L0.433,-0.25Z"
-_HEXAGON2_PATH = "M0.5,0 L0.25,0.433 L-0.25,0.433 L-0.5,0 L-0.25,-0.433 L0.25,-0.433Z"
-_THIN_DIAMOND_PATH = "M0,-0.5 L0.28,0 L0,0.5 L-0.28,0Z"
-_VLINE_PATH = "M-0.06,-0.5 L0.06,-0.5 L0.06,0.5 L-0.06,0.5Z"
-_HLINE_PATH = "M-0.5,-0.06 L0.5,-0.06 L0.5,0.06 L-0.5,0.06Z"
-_PIXEL_PATH = "M-0.1,-0.1 L0.1,-0.1 L0.1,0.1 L-0.1,0.1Z"
-_X_PATH = "M0.276,-0.431 L0.431,-0.276 L0.156,0 L0.431,0.276 L0.276,0.431 L0,0.156 L-0.276,0.431 L-0.431,0.276 L-0.156,0 L-0.431,-0.276 L-0.276,-0.431 L0,-0.156Z"
+# SVG paths (a box from -1 to 1 centered on the origin) for Matplotlib markers
+# that have no named Vega shape. Vega scales a custom path to the mark size.
+_STAR_PATH = "M0,-1 L0.224,-0.308 L0.952,-0.31 L0.362,0.118 L0.588,0.81 L0,0.38 L-0.588,0.81 L-0.362,0.118 L-0.952,-0.31 L-0.224,-0.308Z"
+_PENTAGON_PATH = "M0,-1 L0.952,-0.31 L0.588,0.81 L-0.588,0.81 L-0.952,-0.31Z"
+_HEXAGON1_PATH = "M0.866,0.5 L0,1 L-0.866,0.5 L-0.866,-0.5 L0,-1 L0.866,-0.5Z"
+_HEXAGON2_PATH = "M1,0 L0.5,0.866 L-0.5,0.866 L-1,0 L-0.5,-0.866 L0.5,-0.866Z"
+_THIN_DIAMOND_PATH = "M0,-1 L0.56,0 L0,1 L-0.56,0Z"
+_VLINE_PATH = "M-0.12,-1 L0.12,-1 L0.12,1 L-0.12,1Z"
+_HLINE_PATH = "M-1,-0.12 L1,-0.12 L1,0.12 L-1,0.12Z"
+_PIXEL_PATH = "M-0.2,-0.2 L0.2,-0.2 L0.2,0.2 L-0.2,0.2Z"
+_X_PATH = "M0.552,-0.862 L0.862,-0.552 L0.312,0 L0.862,0.552 L0.552,0.862 L0,0.312 L-0.552,0.862 L-0.862,0.552 L-0.312,0 L-0.862,-0.552 L-0.552,-0.862 L0,-0.312Z"
 
 # Readable shape names (shown in the legend) mapped to their SVG paths.
 _SHAPE_PATHS = {

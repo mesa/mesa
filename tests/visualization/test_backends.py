@@ -1,6 +1,7 @@
 """Test the backends of the visualization package."""
 
 import random
+import re
 import types
 import warnings
 from typing import ClassVar
@@ -1328,6 +1329,25 @@ def test_matplotlib_backend_unsupported_marker_warns_once_per_marker():
         _to_numpy_argument_array("marker", ["not-a-marker", "not-a-marker"])
 
     assert len([w for w in caught if issubclass(w.category, UserWarning)]) == 1
+
+
+def test_matplotlib_backend_text_marker_is_kept():
+    """Text markers such as a heart are valid for Matplotlib and must not warn."""
+    markers = ["$\u2665$", "$a$", "o"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data = _to_numpy_argument_array("marker", markers)
+
+    assert list(data) == markers
+
+
+def test_altair_svg_paths_fill_the_vega_box():
+    """Vega expects custom paths in a box from -1 to 1, as the named shapes use."""
+    for name, path in _SHAPE_PATHS.items():
+        numbers = [float(n) for n in re.findall(r"-?\d+\.?\d*", path)]
+        assert max(abs(n) for n in numbers) <= 1, name
+        if name != "point":  # the pixel marker is meant to be tiny
+            assert max(abs(n) for n in numbers) >= 0.8, name
 
 
 def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
