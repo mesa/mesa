@@ -306,8 +306,11 @@ class AltairBackend(AbstractRenderer):
             if filled:
                 fill_colors.append(main_color)
                 # Matplotlib outlines a marker in its own colour by default
+                # a number colour goes through a colormap for the fill only,
+                # vega can't read it as a stroke colour
+                default_stroke = main_color if isinstance(main_color, str) else None
                 stroke_colors.append(
-                    stroke_spec if stroke_spec is not None else main_color
+                    stroke_spec if stroke_spec is not None else default_stroke
                 )
             else:
                 fill_colors.append(None)
