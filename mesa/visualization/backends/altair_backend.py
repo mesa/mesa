@@ -7,7 +7,7 @@ import altair as alt
 import numpy as np
 import pandas as pd
 from altair.utils.core import infer_vegalite_type_for_pandas
-from matplotlib.colors import Colormap, Normalize, to_hex, to_rgb
+from matplotlib.colors import Colormap, to_hex, to_rgb
 
 import mesa
 from mesa.discrete_space import (
@@ -46,25 +46,20 @@ _SHAPE_PATHS = {
 }
 
 
-# Values are normalized with Matplotlib's Normalize and colored on a 0 to 1 scale,
-# so both backends give a value the same color, also when vmin equals vmax.
-def _normalize(values, vmin, vmax) -> np.ndarray:
-    """Scale values to 0 to 1 the way the Matplotlib backend does. NaN stays NaN."""
-    return np.ma.filled(Normalize(vmin, vmax)(np.ma.masked_invalid(values)), np.nan)
+def _colormap_colors(cmap: Colormap) -> list[str]:
+    """Return 64 colors sampled from a Matplotlib colormap, for a Vega color range."""
+    return [to_hex(c, keep_alpha=True) for c in cmap(np.linspace(0, 1, 64))]
 
 
-def _colormap_scale(cmap: Colormap) -> alt.Scale:
-    """Return a 0 to 1 color scale with the colors of a Matplotlib colormap."""
-    colors = [to_hex(c, keep_alpha=True) for c in cmap(np.linspace(0, 1, 64))]
-    return alt.Scale(domain=[0, 1], range=colors, interpolate="rgb", clamp=True)
+def _color_scale(colors: list[str], vmin, vmax) -> alt.Scale:
+    """Return a Vega scale that colors vmin to vmax the way Matplotlib's Normalize does.
 
-
-def _value_legend(vmin, vmax, **kwargs) -> alt.Legend:
-    """Return a legend that labels each 0 to 1 tick with the value it stands for."""
-    if vmin == vmax:
-        kwargs["values"] = [0]  # every tick would show the same value
-    label = f"format({float(vmin)} + datum.value * {float(vmax) - float(vmin)}, '.3~g')"
-    return alt.Legend(labelExpr=label, **kwargs)
+    Values outside vmin and vmax get the end colors. When vmin equals vmax,
+    Normalize gives every value the lowest color, where Vega would give it the
+    middle one, so the domain becomes [vmin, vmin + 1].
+    """
+    domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
+    return alt.Scale(domain=domain, range=colors, interpolate="rgb", clamp=True)
 
 
 class AltairBackend(AbstractRenderer):
@@ -397,14 +392,11 @@ class AltairBackend(AbstractRenderer):
             color_min = vmin if vmin is not None else df["original_color"].min()
             color_max = vmax if vmax is not None else df["original_color"].max()
 
-            df["color_value"] = _normalize(
-                df["original_color"].to_numpy(dtype=float), color_min, color_max
-            )
             fill_encoding = alt.Fill(
-                "color_value:Q",
-                scale=_colormap_scale(get_colormap(cmap, "agents")),
-                title="original_color",
-                legend=_value_legend(color_min, color_max),
+                "original_color:Q",
+                scale=_color_scale(
+                    _colormap_colors(get_colormap(cmap, "agents")), color_min, color_max
+                ),
             )
         else:
             fill_encoding = alt.Fill(
@@ -524,7 +516,6 @@ class AltairBackend(AbstractRenderer):
                 else (np.nanmax(data) if has_valid_data else 1.0)
             )
 
-            data = _normalize(data, vmin, vmax)
             if color:
                 # For a single color gradient, we define the range from transparent to solid.
                 rgb = to_rgb(color)
@@ -533,12 +524,12 @@ class AltairBackend(AbstractRenderer):
                 min_color = f"rgba({r},{g},{b},0)"
                 max_color = f"rgba({r},{g},{b},{alpha})"
                 opacity = 1
-                color_scale = alt.Scale(
-                    range=[min_color, max_color], domain=[0, 1], clamp=True
-                )
+                color_scale = _color_scale([min_color, max_color], vmin, vmax)
 
             elif colormap:
-                color_scale = _colormap_scale(get_colormap(colormap, layer_name))
+                color_scale = _color_scale(
+                    _colormap_colors(get_colormap(colormap, layer_name)), vmin, vmax
+                )
                 opacity = alpha
 
             else:
@@ -547,7 +538,7 @@ class AltairBackend(AbstractRenderer):
                 )
 
             legend = (
-                _value_legend(vmin, vmax, title=layer_name, orient="bottom")
+                alt.Legend(title=layer_name, orient="bottom")
                 if portrayal.colorbar
                 else None
             )
