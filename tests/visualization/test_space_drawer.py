@@ -177,6 +177,19 @@ class TestNetworkSpaceDrawer:
             assert len(pos) == 2
             assert all(isinstance(coord, int | float) for coord in pos)
 
+    def test_network_layout_comes_from_network(self):
+        """Nodes are drawn where the Network's layout puts them."""
+        graph = nx.path_graph(5)
+        network = Network(
+            graph,
+            layout=lambda g: nx.spring_layout(g, seed=0),
+            random=random.Random(42),
+        )
+        drawer = NetworkSpaceDrawer(network)
+        expected = nx.spring_layout(graph, seed=0)
+        for node in graph:
+            assert tuple(drawer.pos[node]) == pytest.approx(tuple(expected[node]))
+
 
 class TestContinuousSpaceDrawer:
     """Test cases for ContinuousSpaceDrawer class."""
