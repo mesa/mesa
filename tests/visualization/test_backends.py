@@ -121,8 +121,7 @@ def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
         DummySpace(), lambda _: AgentPortrayalStyle(**{field: None})
     )
 
-    argument = "alpha" if field == "alpha" else "linewidths"
-    assert data[argument].tolist() == [expected]
+    assert data[field].tolist() == [expected]
     mb.draw_agents(data)
 
 
