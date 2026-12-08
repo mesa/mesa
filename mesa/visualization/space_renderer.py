@@ -191,6 +191,13 @@ class SpaceRenderer:
 
         return self
 
+    def _altair_chart_size(self):
+        """Chart size for the Altair backend, or no arguments for other backends."""
+        if self.backend != "altair":
+            return {}
+        width, height = self.space_drawer.get_chart_size()
+        return {"chart_width": width, "chart_height": height}
+
     def draw_structure(self, **kwargs):
         """Draw the space structure.
 
@@ -221,7 +228,9 @@ class SpaceRenderer:
             self.space_drawer = self._get_space_drawer()
             self.backend_renderer.space_drawer = self.space_drawer
 
-        self.space_mesh = self.backend_renderer.draw_structure(**self.draw_space_kwargs)
+        self.space_mesh = self.backend_renderer.draw_structure(
+            **{**self._altair_chart_size(), **self.draw_space_kwargs}
+        )
         return self.space_mesh
 
     def draw_agents(self, agent_portrayal=None, **kwargs):
@@ -260,7 +269,7 @@ class SpaceRenderer:
         arguments = self._map_coordinates(arguments)
 
         self.agent_mesh = self.backend_renderer.draw_agents(
-            arguments, **self.draw_agent_kwargs
+            arguments, **{**self._altair_chart_size(), **self.draw_agent_kwargs}
         )
         return self.agent_mesh
 
@@ -348,7 +357,10 @@ class SpaceRenderer:
             raise Exception("No property layers were found on the space.")
 
         self.property_layer_mesh = self.backend_renderer.draw_property_layer(
-            self.space, property_layers, self.property_layer_portrayal
+            self.space,
+            property_layers,
+            self.property_layer_portrayal,
+            **self._altair_chart_size(),
         )
         return self.property_layer_mesh
 

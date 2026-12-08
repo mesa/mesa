@@ -4,6 +4,7 @@ import random
 from unittest.mock import MagicMock, patch
 
 import altair as alt
+import networkx as nx
 import numpy as np
 import pytest
 from matplotlib import pyplot as plt
@@ -19,6 +20,7 @@ from mesa.discrete_space import (
 from mesa.visualization.backends import altair_backend, matplotlib_backend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.space_drawers import (
+    NetworkSpaceDrawer,
     OrthogonalSpaceDrawer,
     VoronoiSpaceDrawer,
 )
@@ -428,3 +430,58 @@ def test_hexgrid_property_layer_alignment(backend):
         data = next(iter(chart.to_dict()["datasets"].values()))
         max_idx = max(data, key=lambda row: row["value"])["cell"]
         assert cells[max_idx].coordinate == (3, 0)
+
+
+def _grid_model(grid_class, shape):
+    model = mesa.Model(rng=42)
+    model.grid = grid_class(shape, random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    return model
+
+
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+@pytest.mark.parametrize("shape", [(10, 10), (20, 10), (6, 12)])
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_grid_cells_keep_their_proportions(backend, shape, grid_class):
+    """A unit in x and in y take the same number of pixels in both backends."""
+    model = _grid_model(grid_class, shape)
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+    sr.render()
+    xmin, xmax, ymin, ymax = sr.space_drawer.get_viz_limits()
+
+    if backend == "matplotlib":
+        ax = sr.canvas
+        ax.figure.canvas.draw()
+        box = ax.get_position()
+        width = box.width * ax.figure.get_figwidth()
+        height = box.height * ax.figure.get_figheight()
+    else:
+        sizes = {
+            (node["width"], node["height"])
+            for node in [sr.canvas.to_dict(), *sr.canvas.to_dict().get("layer", [])]
+            if "width" in node
+        }
+        assert len(sizes) == 1
+        width, height = sizes.pop()
+
+    assert width / (xmax - xmin) == pytest.approx(height / (ymax - ymin), rel=0.01)
+
+
+def test_altair_grid_chart_fits_the_default_box():
+    """The chart is as large as possible inside 450 by 350 pixels."""
+    wide = OrthogonalSpaceDrawer(_grid_model(OrthogonalMooreGrid, (20, 10)).grid)
+    tall = OrthogonalSpaceDrawer(_grid_model(OrthogonalMooreGrid, (10, 20)).grid)
+    square = OrthogonalSpaceDrawer(_grid_model(OrthogonalMooreGrid, (10, 10)).grid)
+
+    assert wide.get_chart_size() == (450, 225)
+    assert tall.get_chart_size() == (175, 350)
+    assert square.get_chart_size() == (350, 350)
+
+
+def test_altair_chart_size_is_unchanged_for_other_spaces():
+    """Only grids keep their proportions, other spaces fill the default box."""
+    model = mesa.Model(rng=42)
+    network = Network(nx.path_graph(4), random=model.random)
+
+    assert NetworkSpaceDrawer(network).get_chart_size() == (450, 350)
