@@ -493,6 +493,43 @@ def test_numpy_agent_dataset_is_isolated_per_model():
     ]
 
 
+def test_numpy_agent_dataset_field_order_per_model():
+    """Models that track the same fields in a different order keep their own columns.
+
+    Regression test for #4415: a second model tracking the fields in reverse
+    order made the first model's agents read and write the wrong columns.
+    """
+
+    class Forager(Agent):
+        def __init__(self, model, energy, wealth):
+            super().__init__(model)
+            self.energy = energy
+            self.wealth = wealth
+
+    def make_model(fields, energy, wealth):
+        model = Model(rng=7)
+        model.data_registry.track_agents_numpy(Forager, "state", fields=fields)
+        Forager(model, energy, wealth)
+        return model
+
+    first = make_model(["energy", "wealth"], 10.0, 20.0)
+    second = make_model(["wealth", "energy"], 30.0, 40.0)
+    forager_1 = next(iter(first.agents))
+    forager_2 = next(iter(second.agents))
+
+    # reading goes to each model's own columns
+    assert (forager_1.energy, forager_1.wealth) == (10.0, 20.0)
+    assert (forager_2.energy, forager_2.wealth) == (30.0, 40.0)
+
+    # and so does writing
+    forager_1.energy = 11.0
+    forager_2.wealth = 41.0
+    assert first.data_registry["state"].data.tolist() == [[11.0, 20.0]]
+    assert second.data_registry["state"].data.tolist() == [[41.0, 30.0]]
+    assert (forager_1.energy, forager_1.wealth) == (11.0, 20.0)
+    assert (forager_2.energy, forager_2.wealth) == (30.0, 41.0)
+
+
 def test_numpy_agent_dataset_in_a_model_that_does_not_track_the_class():
     """A model that does not track an agent class is unaffected by one that does."""
 
