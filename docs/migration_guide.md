@@ -310,6 +310,19 @@ Reassigning `grid.sugar = new_array` instead of mutating it in place (`grid.suga
 
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 
+### `NetworkSpaceDrawer` no longer takes `layout_alg` and `layout_kwargs`
+`NetworkSpaceDrawer` had `layout_alg` and `layout_kwargs` arguments, but it hasn't used them since node positions moved to `Network`. They are removed. Choose the layout on the network instead; it defaults to `nx.circular_layout`.
+
+```python
+# Old
+drawer = NetworkSpaceDrawer(space, layout_alg=nx.spring_layout, layout_kwargs={"seed": 0})
+
+# New
+space = Network(graph, layout=lambda g: nx.spring_layout(g, seed=0), random=model.random)
+```
+
+- Ref: [#4440](https://github.com/mesa/mesa/issues/4440)
+
 ### Legacy space drawing API removed
 The space drawing API from before Mesa 3.3 is gone; draw spaces with `SpaceRenderer` instead. This removes `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `SpaceMatplotlib`, `SpaceAltair`, the `make_space_matplotlib` and `make_space_altair` aliases, and the `mesa.visualization.mpl_space_drawing` module (`draw_space` and the per-space helpers such as `draw_orthogonal_grid`). From Mesa 3.5.3, the 3.5 series warns when you use them.
 
@@ -613,7 +626,10 @@ Currently, we have reserved the following variables:
   - Model: `agents`, `current_id`, `random`, `running`, `steps`, `time`.
   - Agent: `unique_id`, `model`.
 
-You can use (read) any reserved variable, but Mesa may update them automatically and rely on them, so modify/update at your own risk.
+Reserved names are managed by Mesa and should not be used for custom state; this does not make every listed attribute immutable.
+
+- `model.agents` can be read, but assigning to it raises an `AttributeError` (see [AgentSet and `Model.agents`](#agentset-and-modelagents)).
+- Don't add or remove agents through `model.agents`. It is Mesa's own record of the agents; removing an agent from it does not deregister the agent and leaves the model internally inconsistent. Create agents with `Agent(model)` (or your agent subclass) and remove them with `agent.remove()`.
 
 #### Private variables
 Any variables starting with an underscore (`_`) are considered private and for Mesa's internal use. We might use any of those. Modifying or overwriting any private variable is at your own risk.

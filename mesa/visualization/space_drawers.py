@@ -51,6 +51,32 @@ class BaseSpaceDrawer:
         self.viz_ymin = None
         self.viz_ymax = None
 
+    # Grid cells and hexagons keep their shape when this is True.
+    keeps_aspect = False
+
+    def get_chart_size(self, max_width=450, max_height=350):
+        """Get the size of an Altair chart that fits the space.
+
+        Spaces that keep their aspect ratio (grids) get a chart with the same
+        proportions as their limits, as the Matplotlib backend draws them. Other
+        spaces fill the given box.
+
+        Args:
+            max_width: Largest width of the chart in pixels.
+            max_height: Largest height of the chart in pixels.
+
+        Returns:
+            A tuple of (width, height) in pixels.
+        """
+        if not self.keeps_aspect:
+            return max_width, max_height
+        x_range = self.viz_xmax - self.viz_xmin
+        y_range = self.viz_ymax - self.viz_ymin
+        if x_range <= 0 or y_range <= 0:
+            return max_width, max_height
+        scale = min(max_width / x_range, max_height / y_range)
+        return round(x_range * scale), round(y_range * scale)
+
     def get_viz_limits(self):
         """Get visualization limits for the space.
 
@@ -67,6 +93,8 @@ class BaseSpaceDrawer:
 
 class OrthogonalSpaceDrawer(BaseSpaceDrawer):
     """Drawer for orthogonal grid spaces (OrthogonalMooreGrid, OrthogonalVonNeumannGrid)."""
+
+    keeps_aspect = True
 
     def __init__(self, space: OrthogonalGrid):
         """Initialize the orthogonal space drawer.
@@ -115,6 +143,7 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
+        ax.set_aspect("equal", adjustable="box")
 
         # Draw grid lines
         for x in np.arange(-0.5, self.space.width, 1):
@@ -124,12 +153,14 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
         return ax
 
-    def draw_altair(self, chart_width=450, chart_height=350, **draw_chart_kwargs):
+    def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the orthogonal grid using Altair.
 
         Args:
-            chart_width: Width for the shown chart
-            chart_height: Height for the shown chart
+            chart_width: Width for the shown chart. Defaults to a width that
+                keeps the cells in proportion.
+            chart_height: Height for the shown chart. Defaults to a height that
+                keeps the cells in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
 
         Examples:
@@ -149,9 +180,10 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         }
 
         # for chart properties
+        default_width, default_height = self.get_chart_size()
         chart_props = {
-            "width": chart_width,
-            "height": chart_height,
+            "width": chart_width if chart_width is not None else default_width,
+            "height": chart_height if chart_height is not None else default_height,
         }
         chart_props.update(draw_chart_kwargs)
 
@@ -191,6 +223,8 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
 class HexSpaceDrawer(BaseSpaceDrawer):
     """Drawer for hexagonal grid spaces."""
+
+    keeps_aspect = True
 
     def __init__(self, space: HexGrid):
         """Initialize the hexagonal space drawer.
@@ -295,12 +329,14 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         ax.add_collection(LineCollection(list(edges), **line_kwargs))
         return ax
 
-    def draw_altair(self, chart_width=450, chart_height=350, **draw_chart_kwargs):
+    def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the hexagonal grid using Altair.
 
         Args:
-            chart_width: Width for the shown chart
-            chart_height: Height for the shown chart
+            chart_width: Width for the shown chart. Defaults to a width that
+                keeps the cells in proportion.
+            chart_height: Height for the shown chart. Defaults to a height that
+                keeps the cells in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
 
         Examples:
@@ -317,9 +353,10 @@ class HexSpaceDrawer(BaseSpaceDrawer):
             "opacity": draw_chart_kwargs.pop("opacity", 0.8),
         }
 
+        default_width, default_height = self.get_chart_size()
         chart_props = {
-            "width": chart_width,
-            "height": chart_height,
+            "width": chart_width if chart_width is not None else default_width,
+            "height": chart_height if chart_height is not None else default_height,
         }
         chart_props.update(draw_chart_kwargs)
 
@@ -358,22 +395,16 @@ class HexSpaceDrawer(BaseSpaceDrawer):
 class NetworkSpaceDrawer(BaseSpaceDrawer):
     """Drawer for network-based spaces."""
 
-    def __init__(
-        self,
-        space: Network,
-        layout_alg=nx.spring_layout,
-        layout_kwargs=None,
-    ):
+    def __init__(self, space: Network):
         """Initialize the network space drawer.
+
+        Nodes are drawn at their cell positions, which the ``layout`` argument
+        of :class:`~mesa.discrete_space.Network` sets.
 
         Args:
             space: The network space to draw
-            layout_alg: NetworkX layout algorithm to use
-            layout_kwargs: Keyword arguments for the layout algorithm
         """
         super().__init__(space)
-        self.layout_alg = layout_alg
-        self.layout_kwargs = layout_kwargs if layout_kwargs is not None else {"seed": 0}
 
         # gather locations for nodes in network
         self.graph = self.space.G
@@ -457,8 +488,10 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         Returns:
             Altair chart object representing the network.
         """
-        nodes_df = pd.DataFrame(self.pos).T.reset_index()
-        nodes_df.columns = ["node", "x", "y"]
+        nodes_df = pd.DataFrame(
+            [(node, pos[0], pos[1]) for node, pos in self.pos.items()],
+            columns=["node", "x", "y"],
+        )
 
         edges_df = pd.DataFrame(self.graph.edges(), columns=["source", "target"])
         edge_positions = edges_df.merge(
@@ -678,13 +711,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             space: The Voronoi grid space to draw
         """
         super().__init__(space)
-        # Use the Cell.position property for calculations
-        positions = np.array([cell.position for cell in self.space.all_cells])
-        if len(positions) > 0:
-            x_min, y_min = positions.min(axis=0)
-            x_max, y_max = positions.max(axis=0)
-        else:
-            x_max, x_min, y_max, y_min = 1, 0, 1, 0
+        (x_min, x_max), (y_min, y_max) = self.space.bounds
 
         width = x_max - x_min
         height = y_max - y_min
@@ -698,83 +725,8 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         self.viz_ymin = y_min - height / 20
         self.viz_ymax = y_max + height / 20
 
-    def _clip_line(self, p1, p2, box):
-        """Clip a line segment to a bounding box using the Cohen-Sutherland algorithm.
-
-        Args:
-            p1: Starting ``(x, y)`` coordinates of the line segment.
-            p2: Ending ``(x, y)`` coordinates of the line segment.
-            box: Clipping bounding box as ``(min_x, min_y, max_x, max_y)``.
-
-        Returns:
-            A tuple of clipped endpoints ``((x1, y1), (x2, y2))``, or ``None``
-            if the segment lies completely outside the bounding box.
-        """
-        x1, y1 = p1
-        x2, y2 = p2
-        min_x, min_y, max_x, max_y = box
-
-        # Define region codes
-        INSIDE, LEFT, RIGHT, BOTTOM, TOP = 0, 1, 2, 4, 8  # noqa: N806
-
-        def compute_outcode(x, y):
-            code = INSIDE
-            if x < min_x:
-                code |= LEFT
-            elif x > max_x:
-                code |= RIGHT
-            if y < min_y:
-                code |= BOTTOM
-            elif y > max_y:
-                code |= TOP
-            return code
-
-        outcode1 = compute_outcode(x1, y1)
-        outcode2 = compute_outcode(x2, y2)
-
-        while True:
-            if not (outcode1 | outcode2):  # Both points inside
-                return (x1, y1), (x2, y2)
-            elif outcode1 & outcode2:  # Both points share an outside region
-                return None
-            else:
-                outcode_out = outcode1 if outcode1 else outcode2
-                x, y = 0.0, 0.0
-
-                # Intersect with horizontal clipping boundaries (top/bottom)
-                if y1 != y2:
-                    if outcode_out & TOP:
-                        x = x1 + (x2 - x1) * (max_y - y1) / (y2 - y1)
-                        y = max_y
-                    elif outcode_out & BOTTOM:
-                        x = x1 + (x2 - x1) * (min_y - y1) / (y2 - y1)
-                        y = min_y
-
-                # Intersect with vertical clipping boundaries (left/right)
-                if x1 != x2:
-                    if outcode_out & RIGHT:
-                        y = y1 + (y2 - y1) * (max_x - x1) / (x2 - x1)
-                        x = max_x
-                    elif outcode_out & LEFT:
-                        y = y1 + (y2 - y1) * (min_x - x1) / (x2 - x1)
-                        x = min_x
-
-                if outcode_out == outcode1:
-                    x1, y1 = x, y
-                    outcode1 = compute_outcode(x1, y1)
-                else:
-                    x2, y2 = x, y
-                    outcode2 = compute_outcode(x2, y2)
-
-    def _get_clipped_segments(self):
-        """Helper method to perform the segment extraction, de-duplication and clipping logic."""
-        clip_box = (
-            self.viz_xmin,
-            self.viz_ymin,
-            self.viz_xmax,
-            self.viz_ymax,
-        )
-
+    def _get_unique_segments(self):
+        """Extract unique edges from the polygons already clipped by VoronoiGrid."""
         unique_segments = set()
         for cell in self.space.all_cells.cells:
             vertices = [tuple(v) for v in cell.properties["polygon"]]
@@ -782,14 +734,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 # Sort to avoid duplicate segments going in opposite directions
                 unique_segments.add(tuple(sorted((p1, p2))))
 
-        # Clip each unique segment
-        final_segments = []
-        for p1, p2 in unique_segments:
-            clipped_segment = self._clip_line(p1, p2, clip_box)
-            if clipped_segment:
-                final_segments.append(clipped_segment)
-
-        return final_segments, clip_box
+        return list(unique_segments)
 
     def draw_matplotlib(self, ax=None, **draw_space_kwargs):
         """Draw the Voronoi diagram using matplotlib.
@@ -807,10 +752,10 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots()
 
-        final_segments, clip_box = self._get_clipped_segments()
+        final_segments = self._get_unique_segments()
 
-        ax.set_xlim(clip_box[0], clip_box[2])
-        ax.set_ylim(clip_box[1], clip_box[3])
+        ax.set_xlim(self.viz_xmin, self.viz_xmax)
+        ax.set_ylim(self.viz_ymin, self.viz_ymax)
 
         if final_segments:
             # Define default styles for the plot
@@ -838,7 +783,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         Returns:
             An Altair Chart object representing the Voronoi diagram.
         """
-        final_segments, clip_box = self._get_clipped_segments()
+        final_segments = self._get_unique_segments()
 
         # Prepare data
         final_data = []
@@ -864,10 +809,14 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             .mark_line(**mark_kwargs)
             .encode(
                 x=alt.X(
-                    "x:Q", scale=alt.Scale(domain=[clip_box[0], clip_box[2]]), axis=None
+                    "x:Q",
+                    scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax]),
+                    axis=None,
                 ),
                 y=alt.Y(
-                    "y:Q", scale=alt.Scale(domain=[clip_box[1], clip_box[3]]), axis=None
+                    "y:Q",
+                    scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax]),
+                    axis=None,
                 ),
                 detail="line_id:N",
             )

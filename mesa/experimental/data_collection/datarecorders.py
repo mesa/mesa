@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
+from mesa.utils import convert_numpy_scalar
+
 from .basedatarecorder import BaseDataRecorder, DatasetConfig
 
 if TYPE_CHECKING:
@@ -276,17 +278,12 @@ class NumpyJSONEncoder(json.JSONEncoder):
 
     def default(self, obj):
         """Convert Numpy types to native Python types."""
-        # np.integer and np.floating cover every int and float width (e.g.
-        # int8..int64, uint*, float16/float32/float64), so narrower dtypes are
-        # not missed.
-        if isinstance(obj, np.integer):
-            return int(obj)
-        elif isinstance(obj, np.floating):
-            return float(obj)
-        elif isinstance(obj, np.bool_):
-            return bool(obj)
-        elif isinstance(obj, np.ndarray):
+        if isinstance(obj, np.ndarray):
             return obj.tolist()
+        try:
+            return convert_numpy_scalar(obj)
+        except TypeError:
+            pass
         return super().default(obj)
 
 
@@ -621,7 +618,7 @@ class SQLDataRecorder(BaseDataRecorder):
             columns = ["agent_id", *columns]
 
         if not self.metadata[dataset_name]["table_created"]:
-            col_defs = ", ".join([f'"{col}" REAL' for col in columns])
+            col_defs = ", ".join([f'"{col}"' for col in columns])
             self.conn.execute(
                 f'CREATE TABLE IF NOT EXISTS "{dataset_name}" (time REAL, {col_defs})'
             )
@@ -629,6 +626,7 @@ class SQLDataRecorder(BaseDataRecorder):
             self.metadata[dataset_name]["columns"] = columns
 
         df = pd.DataFrame(data, columns=columns)
+        df["agent_id"] = df["agent_id"].astype(int)
         df["time"] = time
         df.to_sql(dataset_name, self.conn, if_exists="append", index=False)
 
@@ -636,7 +634,7 @@ class SQLDataRecorder(BaseDataRecorder):
         """Store list of dicts as SQL records."""
         if not self.metadata[dataset_name]["table_created"]:
             columns = [k for k in data[0] if k != "time"]
-            col_defs = ", ".join([f'"{col}" REAL' for col in columns])
+            col_defs = ", ".join([f'"{col}"' for col in columns])
             self.conn.execute(
                 f'CREATE TABLE IF NOT EXISTS "{dataset_name}" (time REAL, {col_defs})'
             )
@@ -651,7 +649,7 @@ class SQLDataRecorder(BaseDataRecorder):
         """Store single dict as SQL record."""
         if not self.metadata[dataset_name]["table_created"]:
             columns = [k for k in data if k != "time"]
-            col_defs = ", ".join([f'"{col}" REAL' for col in columns])
+            col_defs = ", ".join([f'"{col}"' for col in columns])
             self.conn.execute(
                 f'CREATE TABLE IF NOT EXISTS "{dataset_name}" (time REAL, {col_defs})'
             )

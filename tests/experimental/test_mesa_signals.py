@@ -1393,6 +1393,106 @@ def test_clear_all_class_subscriptions():
     assert len(handler_calls) == 1
 
 
+@pytest.mark.parametrize("level", ["instance", "class"])
+def test_unobserve_inside_handler(level):
+    """A handler can unsubscribe itself, and subscribe another, while a signal is sent."""
+
+    class Farmer(HasEmitters):
+        wealth = Observable()
+
+    farmer = Farmer()
+    if level == "instance":
+        observe, unobserve = farmer.observe, farmer.unobserve
+    else:
+        observe, unobserve = Farmer.observe_class, Farmer.unobserve_class
+    calls = []
+
+    def later(signal):
+        calls.append(("later", signal.additional_kwargs["new"]))
+
+    def once(signal):
+        calls.append(("once", signal.additional_kwargs["new"]))
+        unobserve("wealth", ObservableSignals.CHANGED, once)
+        observe("wealth", ObservableSignals.CHANGED, later)
+
+    observe("wealth", ObservableSignals.CHANGED, once)
+    for wealth in (1, 2, 3):
+        farmer.wealth = wealth
+
+    assert calls == [("once", 1), ("later", 2), ("later", 3)]
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("unobserve", [("first", 1), ("other", 1), ("first", 2)]),
+        ("observe", [("first", 1), ("first", 2), ("other", 2)]),
+    ],
+)
+def test_handler_changing_another_subscription(change, expected):
+    """A handler that (un)subscribes another one changes it from the next signal."""
+
+    class Farmer(HasEmitters):
+        wealth = Observable()
+
+    farmer = Farmer()
+    calls = []
+
+    def other(signal):
+        calls.append(("other", signal.additional_kwargs["new"]))
+
+    def first(signal):
+        calls.append(("first", signal.additional_kwargs["new"]))
+        if signal.additional_kwargs["new"] == 1:
+            getattr(farmer, change)("wealth", ObservableSignals.CHANGED, other)
+
+    farmer.observe("wealth", ObservableSignals.CHANGED, first)
+    if change == "unobserve":
+        farmer.observe("wealth", ObservableSignals.CHANGED, other)
+    farmer.wealth = 1
+    farmer.wealth = 2
+
+    assert calls == expected
+
+
+@pytest.mark.parametrize("with_live_handler", [False, True])
+def test_dead_handlers_pruned_without_undoing_unobserve(with_live_handler):
+    """Pruning a dead handler keeps an unobserve made while the signal was sent."""
+
+    class Farmer(HasEmitters):
+        wealth = Observable()
+
+    class Listener:
+        def handler(self, signal):
+            """Never called: the listener is gone before the signal."""
+
+    farmer = Farmer()
+    once_calls, live_calls = [], []
+
+    def once(signal):
+        once_calls.append(signal.additional_kwargs["new"])
+        farmer.unobserve("wealth", ObservableSignals.CHANGED, once)
+
+    def live(signal):
+        live_calls.append(signal.additional_kwargs["new"])
+
+    # only weakly referenced, so this handler is gone right away
+    farmer.observe("wealth", ObservableSignals.CHANGED, Listener().handler)
+    farmer.observe("wealth", ObservableSignals.CHANGED, once)
+    if with_live_handler:
+        farmer.observe("wealth", ObservableSignals.CHANGED, live)
+    gc.collect()
+
+    farmer.wealth = 1
+    farmer.wealth = 2
+
+    assert once_calls == [1]
+    assert live_calls == ([1, 2] if with_live_handler else [])
+    key = ("wealth", ObservableSignals.CHANGED)
+    remaining = [ref() for ref in farmer.subscribers.get(key, [])]
+    assert remaining == ([live] if with_live_handler else [])
+
+
 def test_peek():
     """Test that peek safely retrieves Observables, computed properties, and standard attributes."""
 

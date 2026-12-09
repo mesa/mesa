@@ -6,6 +6,7 @@ analytical threshold crossing detection, and initialization race condition safet
 
 from __future__ import annotations
 
+import copy
 import math
 
 import pytest
@@ -625,3 +626,89 @@ class TestApexRejection:
 
         model.run_until(10.0)
         assert tram.brake_events == []
+
+    def test_infinite_limit_does_not_schedule_event(self, model: TramModel) -> None:
+        """Thresholds with infinite limits should mark never-crosses cleanly."""
+        tram = Tram(model, initial_acceleration=2.0)
+        assert math.isinf(tram._brake_point)
+        assert vars(tram)["__brake_point_event"] is None
+
+        tram.brake_point = 100.0
+        assert math.isfinite(tram._brake_point)
+        assert vars(tram)["__brake_point_event"] is not None
+
+        tram.brake_point = float("inf")
+        assert math.isinf(tram._brake_point)
+        assert vars(tram)["__brake_point_event"] is None
+
+        # When model.time + time_to_cross overflows float64, mark as never-crosses.
+        overflow_model = TramModel()
+        overflow_model.time = 1e308
+        overflow_tram = Tram(overflow_model)
+        overflow_tram.speed = 1.0
+        overflow_tram.brake_point = 1e308
+        assert math.isinf(vars(overflow_tram)["__brake_point_projected_time"])
+        assert vars(overflow_tram)["__brake_point_event"] is None
+
+
+class Tank(Agent, HasEmitters):
+    """Fills at a constant rate and records when it reaches its capacity."""
+
+    level = ContinuousState(fallback_value=0.0, rate=2.0)
+    cap = Observable(fallback_value=100.0)
+    full = Threshold(state=level, limit=cap, callback="on_full", direction="rising")
+
+    def __init__(self, model):
+        """Start empty and arm the threshold."""
+        super().__init__(model)
+        self.fired = []
+        _ = self.level
+
+    def on_full(self):
+        """Record the time the tank filled up."""
+        self.fired.append(self.model.time)
+
+
+class TestDeepcopy:
+    """A deep-copied model's thresholds act on the copied agents."""
+
+    def test_copy_threshold_fires_on_copy(self):
+        """Changing only the copy's limit moves only the copy's crossing."""
+        model = Model(rng=1)
+        tank = Tank(model)
+        model.run_for(10)
+
+        copied = copy.deepcopy(model)
+        tank_copy = next(iter(copied.agents))
+        tank_copy.cap = 40.0
+
+        model.run_for(60)
+        copied.run_for(60)
+
+        assert tank.fired == [50.0]
+        assert tank_copy.fired == [20.0]
+
+    def test_copy_rate_change_updates_copy(self):
+        """Changing only the copy's rate updates only the copy's trajectory."""
+
+        class Reservoir(Agent, HasEmitters):
+            inflow = Observable(fallback_value=1.0)
+            level = ContinuousState(fallback_value=0.0, rate=lambda self: self.inflow)
+
+            def __init__(self, model):
+                super().__init__(model)
+                _ = self.level
+
+        model = Model(rng=1)
+        reservoir = Reservoir(model)
+        model.run_for(10)
+
+        copied = copy.deepcopy(model)
+        reservoir_copy = next(iter(copied.agents))
+        reservoir_copy.inflow = 3.0
+
+        model.run_for(10)
+        copied.run_for(10)
+
+        assert reservoir.level == pytest.approx(20.0)
+        assert reservoir_copy.level == pytest.approx(40.0)
