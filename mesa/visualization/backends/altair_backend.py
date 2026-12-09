@@ -46,6 +46,10 @@ _X_FILLED_PATH = "M-0.5,1 L0,0.5 L0.5,1 L1,0.5 L0.5,0 L1,-0.5 L0.5,-1 L0,-0.5 L-
 _OCTAGON_PATH = "M-0.383,-0.924 L-0.924,-0.383 L-0.924,0.383 L-0.383,0.924 L0.383,0.924 L0.924,0.383 L0.924,-0.383 L0.383,-0.924Z"
 _POINT_PATH = "M0.5,0 A0.5,0.5 0 1,1 -0.5,0 A0.5,0.5 0 1,1 0.5,0Z"
 
+# Matplotlib gives a marker size in points squared, Vega in pixels squared.
+# A browser draws 96 pixels per inch and a point is 1/72 inch.
+_MARKER_POINTS_TO_PIXELS = 96 / 72
+
 # Readable shape names (shown in the legend) mapped to their SVG paths.
 _SHAPE_PATHS = {
     "x": _X_PATH,
@@ -315,7 +319,8 @@ class AltairBackend(AbstractRenderer):
         df_data = {
             "x": arguments["loc"][:, 0],
             "y": arguments["loc"][:, 1],
-            "size": arguments["size"],
+            "size": np.asarray(arguments["size"], dtype=float)
+            * _MARKER_POINTS_TO_PIXELS**2,
             "shape": arguments["shape"],
             "opacity": arguments["opacity"],
             "strokeWidth": stroke_width,
@@ -448,7 +453,7 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(type="linear", domain=[ymin, ymax]),
                     axis=None,
                 ),
-                size=alt.Size("size:Q", legend=None, scale=alt.Scale(domain=[0, 50])),
+                size=alt.Size("size:Q", legend=None, scale=None),
                 shape=alt.Shape(
                     "shape:N",
                     scale=alt.Scale(
