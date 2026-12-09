@@ -553,6 +553,37 @@ def test_altair_backend_colormap_with_few_colors_splits_values_into_bins():
         assert scale["range"] == tab10
 
 
+def _agents_colored_by_kind(portrayal):
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    for kind in range(3):
+        agent = CellAgent(model)
+        agent.cell, agent.kind = model.grid[(kind, 0)], kind
+    renderer = SpaceRenderer(model, backend="altair")
+    return renderer.setup_agents(portrayal, cmap="tab10").draw_agents()
+
+
+def test_altair_backend_outlines_numeric_colors_in_their_own_color():
+    """Agents colored by a number are outlined in their own color, as in Matplotlib."""
+    chart = _agents_colored_by_kind(lambda a: AgentPortrayalStyle(color=a.kind))
+
+    encoding = chart.to_dict()["encoding"]
+    assert encoding["stroke"]["field"] == "original_color"
+    assert encoding["stroke"]["scale"] == encoding["fill"]["scale"]
+
+
+def test_altair_backend_numeric_colors_keep_their_edgecolors():
+    """An agent's own edgecolors still win over the color scale."""
+    chart = _agents_colored_by_kind(
+        lambda a: AgentPortrayalStyle(
+            color=a.kind, edgecolors="black" if a.kind == 0 else None
+        )
+    )
+
+    assert chart.to_dict()["encoding"]["stroke"]["field"] == "viz_stroke_color"
+    assert chart.data["viz_stroke_color"][0] == "black"
+
+
 def test_matplotlib_backend_draw_property_layer_all_nan():
     """An all-NaN layer renders fully transparent instead of crashing."""
     mb = MatplotlibBackend(space_drawer=MagicMock())

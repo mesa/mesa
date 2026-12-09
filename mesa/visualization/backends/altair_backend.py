@@ -367,9 +367,8 @@ class AltairBackend(AbstractRenderer):
             )
             if filled:
                 fill_colors.append(main_color)
-                # Matplotlib outlines a marker in its own colour by default
-                # a number colour goes through a colormap for the fill only,
-                # vega can't read it as a stroke colour
+                # Matplotlib outlines a marker in its own colour by default.
+                # A number colour gets its outline from the colour scale below.
                 default_stroke = main_color if isinstance(main_color, str) else None
                 stroke_colors.append(
                     stroke_spec if stroke_spec is not None else default_stroke
@@ -445,21 +444,26 @@ class AltairBackend(AbstractRenderer):
             color_max = vmax if vmax is not None else df["original_color"].max()
 
             cmap = get_colormap(cmap, "agents")
-            fill_encoding = alt.Fill(
-                "original_color:Q",
-                scale=_make_color_scale(
-                    _sample_colors(cmap),
-                    color_min,
-                    color_max,
-                    binned=cmap.N <= _SAMPLES,
-                ),
+            color_scale = _make_color_scale(
+                _sample_colors(cmap), color_min, color_max, binned=cmap.N <= _SAMPLES
             )
+            fill_encoding = alt.Fill("original_color:Q", scale=color_scale)
         else:
             fill_encoding = alt.Fill(
                 "viz_fill_color:N",
                 scale=None,
                 title="Color",
             )
+
+        # Matplotlib outlines a marker in its own colour, so a number colour uses the
+        # fill's scale. One encoding can't mix that scale with colours set through
+        # edgecolors, so it's only used when no agent sets them.
+        if color_is_numeric and df["original_stroke"].isna().all():
+            stroke_encoding = alt.Stroke(
+                "original_color:Q", scale=color_scale, legend=None
+            )
+        else:
+            stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
 
         # Determine space dimensions
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
@@ -498,7 +502,7 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(domain=[0, 1], range=[0, 1]),
                 ),
                 fill=fill_encoding,
-                stroke=alt.Stroke("viz_stroke_color:N", scale=None),
+                stroke=stroke_encoding,
                 strokeWidth=alt.StrokeWidth("strokeWidth:Q", scale=None),
                 tooltip=tooltip_list,
                 # A higher zorder is painted on top, as in Matplotlib
