@@ -8,13 +8,11 @@ The model generates mass uprising as self-reinforcing processes: if enough agent
 
 ## How to Run
 
-Install Mesa with recommended dependencies:
+Install Mesa with the recommended dependencies, following the [installation instructions](https://mesa.readthedocs.io/latest/#installation-options). Then run the example from this folder:
 
-pip install "mesa[rec]"
-
-Then run the example:
-
+```bash
 solara run app.py
+```
 
 Open the displayed local URL in your browser.
 
