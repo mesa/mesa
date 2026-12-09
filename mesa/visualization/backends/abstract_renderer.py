@@ -23,6 +23,30 @@ OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
 
+# Vega's names for the shapes Matplotlib also has, so a portrayal can use either.
+_VEGA_MARKERS = {
+    "circle": "o",
+    "square": "s",
+    "diamond": "D",
+    "cross": "P",
+    "triangle": "^",
+    "triangle-up": "^",
+    "triangle-down": "v",
+    "triangle-left": "<",
+    "triangle-right": ">",
+}
+
+
+def get_marker(marker):
+    """Return the Matplotlib marker for a Vega shape name, and any other marker unchanged.
+
+    Both backends read markers through it, so either name draws the same shape.
+
+    Args:
+        marker: A Matplotlib marker or one of Vega's shape names, such as "triangle-up".
+    """
+    return _VEGA_MARKERS.get(marker, marker) if isinstance(marker, str) else marker
+
 
 class AbstractRenderer(ABC):
     """Abstract base class for visualization backends.

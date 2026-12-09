@@ -1426,6 +1426,38 @@ def test_altair_backend_draws_each_marker_in_its_own_shape(marker, shape):
     assert data["shape"][0] == shape
 
 
+@pytest.mark.parametrize(
+    ("name", "marker"),
+    [
+        ("circle", "o"),
+        ("square", "s"),
+        ("diamond", "D"),
+        ("cross", "P"),
+        ("triangle", "^"),
+        ("triangle-up", "^"),
+        ("triangle-down", "v"),
+        ("triangle-left", "<"),
+        ("triangle-right", ">"),
+    ],
+)
+@pytest.mark.parametrize("backend", [AltairBackend, MatplotlibBackend])
+def test_backends_draw_vega_shape_names_as_matplotlib_markers(backend, name, marker):
+    """A Vega shape name draws the same shape as its Matplotlib marker in both backends."""
+    renderer = backend(space_drawer=MagicMock())
+    key = "shape" if backend is AltairBackend else "marker"
+
+    def drawn_shape(marker):
+        data = renderer.collect_agent_data(
+            _MarkerDummySpace(),
+            lambda agent: AgentPortrayalStyle(size=5, color="red", marker=marker),
+        )
+        return data[key][0]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the names must not fall back to a circle
+        assert drawn_shape(name) == drawn_shape(marker)
+
+
 def test_altair_backend_draws_custom_shapes_as_svg_paths():
     """Custom shapes keep a readable legend name and are drawn from an SVG path."""
     model = Model(rng=1)

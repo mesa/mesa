@@ -20,7 +20,7 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
-from mesa.visualization.backends.abstract_renderer import AbstractRenderer
+from mesa.visualization.backends.abstract_renderer import AbstractRenderer, get_marker
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -264,7 +264,7 @@ class MatplotlibBackend(AbstractRenderer):
 
             arguments["s"].append(size_to_collect)
             arguments["c"].append(aps.color)
-            arguments["marker"].append(aps.marker)
+            arguments["marker"].append(get_marker(aps.marker))
             arguments["zorder"].append(aps.zorder)
             arguments["alpha"].append(
                 aps.alpha if aps.alpha is not None else style_fields.get("alpha")
