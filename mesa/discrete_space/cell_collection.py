@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 import numpy as np
 
-from mesa.agentset import _resolve_at_most
+from mesa.utils import resolve_at_most
 
 if TYPE_CHECKING:
     from mesa.discrete_space.cell import Cell
@@ -179,7 +179,7 @@ class CellCollection[T: Cell]:
         if filter_func is None and at_most == float("inf"):
             return self
 
-        at_most = _resolve_at_most(at_most, len(self))
+        at_most = resolve_at_most(at_most, len(self))
 
         def cell_generator(filter_func, at_most):
             count = 0
