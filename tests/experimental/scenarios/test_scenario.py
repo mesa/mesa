@@ -352,6 +352,22 @@ def test_scenario_from():
         Scenario.from_ndarray(samples, parameter_names=[], rng=42)
 
 
+def test_scenario_from_ndarray_dimensions():
+    """1D arrays with one parameter work; other non-2D arrays raise ValueError."""
+    densities = np.linspace(0.1, 0.9, 5)
+    scenarios = Scenario.from_ndarray(densities, ["density"], rng=42)
+    assert len(scenarios) == 5
+    for i, scenario in enumerate(scenarios):
+        assert scenario.scenario_id == i
+        assert scenario.density == densities[i]
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(densities, ["density", "other"], rng=42)
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(np.zeros((2, 2, 2)), ["a", "b"], rng=42)
+
+
 def test_rescale_basic():
     """Test basic rescaling from unit interval to parameter ranges."""
     samples = np.array([[0.0, 0.5, 1.0], [0.25, 0.75, 0.5]])

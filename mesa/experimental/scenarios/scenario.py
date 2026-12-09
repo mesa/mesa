@@ -367,6 +367,13 @@ class Scenario:
            a list of scenario instances
 
         """
+        if experiments.ndim == 1 and len(parameter_names) == 1:
+            experiments = experiments.reshape(-1, 1)
+        elif experiments.ndim != 2:
+            raise ValueError(
+                "experiments must be a 2D array (or a 1D array with a single parameter name)."
+            )
+
         if len(parameter_names) != experiments.shape[1]:
             raise ValueError(
                 "The number of parameter names does not match the number of columns in the numpy array."
