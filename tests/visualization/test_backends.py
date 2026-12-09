@@ -1418,3 +1418,29 @@ def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
         data = _to_numpy_argument_array("marker", [str(image_path)])
 
     assert list(data) == [str(image_path)]
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+def test_agent_portrayal_returning_none_skips_agents(backend_cls):
+    """Returning None from agent_portrayal hides those agents in both backends."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    agents = []
+    for i in range(3):
+        a = CellAgent(model)
+        a.cell = grid[(i, 0)]
+        agents.append(a)
+
+    backend = backend_cls(space_drawer=MagicMock())
+
+    # Partial skip: hide agent 1
+    data = backend.collect_agent_data(
+        grid,
+        lambda a: None if a is agents[1] else AgentPortrayalStyle(color="red"),
+    )
+    assert len(data["loc"]) == 2
+
+    # All hidden: draw_agents returns None without error
+    empty_data = backend.collect_agent_data(grid, lambda a: None)
+    assert empty_data["loc"].size == 0
+    assert backend.draw_agents(empty_data) is None
