@@ -402,8 +402,8 @@ def test_altair_layers_and_agents_keep_their_own_color_scale(grid_class):
 
     # sugar, spice and the agents each get a scale of their own
     assert [len(group) for group in scales] == [1, 1, 1]
-    viridis = altair_backend._colormap_colors(colormaps["viridis"])
-    assert [altair_backend._color_scale(viridis, 0, 3).to_dict()] in scales
+    viridis = altair_backend._sample_colors(colormaps["viridis"])
+    assert [altair_backend._make_color_scale(viridis, 0, 3).to_dict()] in scales
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])

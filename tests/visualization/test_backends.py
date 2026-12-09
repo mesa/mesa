@@ -525,6 +525,34 @@ def test_altair_backend_numeric_agent_colors_follow_matplotlib():
     assert scale["range"][0] == to_hex(plt.cm.coolwarm(0.0), keep_alpha=True)
 
 
+def test_altair_backend_colormap_with_few_colors_splits_values_into_bins():
+    """A colormap with few colors, such as tab10, gives every value one of them.
+
+    Matplotlib splits vmin to vmax into one equal bin per color, so with the
+    values 0, 1 and 2 the middle one gets tab10's sixth color, not a blend.
+    """
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    model.grid.create_property_layer("kind", default_value=0.0)
+    model.grid.property_layers["kind"][:] = [[0.0], [1.0], [2.0]]
+    for kind, cell in enumerate(model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell, agent.kind = cell, kind
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_agents(lambda a: AgentPortrayalStyle(color=a.kind), cmap="tab10")
+    renderer.setup_property_layer(lambda _: PropertyLayerStyle(colormap="tab10"))
+    agent_scale = renderer.draw_agents().to_dict()["encoding"]["fill"]["scale"]
+    layer_chart = renderer.draw_property_layer().to_dict()
+    layer_scale = layer_chart["layer"][0]["encoding"]["color"]["scale"]
+
+    tab10 = [to_hex(c, keep_alpha=True) for c in colormaps["tab10"].colors]
+    for scale in (agent_scale, layer_scale):
+        assert scale["type"] == "quantize"
+        assert scale["domain"] == [0, 2]
+        assert scale["range"] == tab10
+
+
 def test_matplotlib_backend_draw_property_layer_all_nan():
     """An all-NaN layer renders fully transparent instead of crashing."""
     mb = MatplotlibBackend(space_drawer=MagicMock())

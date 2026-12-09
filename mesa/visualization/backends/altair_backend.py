@@ -78,19 +78,29 @@ def _tuple_to_hex(color):
     return to_hex(color) if isinstance(color, tuple) else color
 
 
-def _colormap_colors(cmap: Colormap) -> list[str]:
-    """Return 64 colors sampled from a Matplotlib colormap, for a Vega color range."""
-    return [to_hex(c, keep_alpha=True) for c in cmap(np.linspace(0, 1, 64))]
+# A colormap with at most this many colors, such as tab10, keeps its own colors.
+# Larger ones, such as viridis, are sampled and blended by Vega.
+_SAMPLES = 64
 
 
-def _color_scale(colors: list[str], vmin, vmax) -> alt.Scale:
+def _sample_colors(cmap: Colormap) -> list[str]:
+    """Return the colors of a Matplotlib colormap for a Vega color range."""
+    values = np.arange(cmap.N) if cmap.N <= _SAMPLES else np.linspace(0, 1, _SAMPLES)
+    return [to_hex(c, keep_alpha=True) for c in cmap(values)]
+
+
+def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Scale:
     """Return a Vega scale that colors vmin to vmax the way Matplotlib's Normalize does.
 
     Values outside vmin and vmax get the end colors. When vmin equals vmax,
     Normalize gives every value the lowest color, where Vega would give it the
-    middle one, so the domain becomes [vmin, vmin + 1].
+    middle one, so the domain becomes [vmin, vmin + 1]. With ``binned``, the
+    domain is split into one equal bin per color, as Matplotlib does for a
+    colormap with few colors. Otherwise Vega blends neighbouring colors.
     """
     domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
+    if binned:
+        return alt.Scale(type="quantize", domain=domain, range=colors)
     return alt.Scale(domain=domain, range=colors, interpolate="rgb", clamp=True)
 
 
@@ -434,10 +444,14 @@ class AltairBackend(AbstractRenderer):
             color_min = vmin if vmin is not None else df["original_color"].min()
             color_max = vmax if vmax is not None else df["original_color"].max()
 
+            cmap = get_colormap(cmap, "agents")
             fill_encoding = alt.Fill(
                 "original_color:Q",
-                scale=_color_scale(
-                    _colormap_colors(get_colormap(cmap, "agents")), color_min, color_max
+                scale=_make_color_scale(
+                    _sample_colors(cmap),
+                    color_min,
+                    color_max,
+                    binned=cmap.N <= _SAMPLES,
                 ),
             )
         else:
@@ -554,11 +568,12 @@ class AltairBackend(AbstractRenderer):
                 min_color = f"rgba({r},{g},{b},0)"
                 max_color = f"rgba({r},{g},{b},{alpha})"
                 opacity = 1
-                color_scale = _color_scale([min_color, max_color], vmin, vmax)
+                color_scale = _make_color_scale([min_color, max_color], vmin, vmax)
 
             elif colormap:
-                color_scale = _color_scale(
-                    _colormap_colors(get_colormap(colormap, layer_name)), vmin, vmax
+                cmap = get_colormap(colormap, layer_name)
+                color_scale = _make_color_scale(
+                    _sample_colors(cmap), vmin, vmax, binned=cmap.N <= _SAMPLES
                 )
                 opacity = alpha
 
