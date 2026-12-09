@@ -2742,6 +2742,37 @@ def test_available_cells_recovers_after_agent_leaves(factory) -> None:
     assert cell in list(grid.cells_with_capacity)
 
 
+@pytest.mark.parametrize(
+    "grid_class", [OrthogonalMooreGrid, OrthogonalVonNeumannGrid, HexGrid]
+)
+def test_available_cells_respects_dynamic_cell_capacity(grid_class) -> None:
+    """A grid with no default capacity must respect a cell's later capacity."""
+    model = make_model()
+    grid = grid_class((1, 2), capacity=None, random=random.Random(42))
+    full_cell = grid[(0, 0)]
+    make_agent(model).move_to(full_cell)
+    full_cell.capacity = 1
+
+    assert list(grid.cells_with_capacity) == [grid[(0, 1)]]
+    assert grid.select_random_cell_with_capacity() is grid[(0, 1)]
+
+
+@pytest.mark.parametrize(
+    "grid_class", [OrthogonalMooreGrid, OrthogonalVonNeumannGrid, HexGrid]
+)
+def test_dynamic_cell_capacities_raise_when_all_cells_full(grid_class) -> None:
+    """Dynamic cell capacities must make full grids unavailable for selection."""
+    model = make_model()
+    grid = grid_class((1, 1), capacity=None, random=random.Random(42))
+    cell = grid[(0, 0)]
+    make_agent(model).move_to(cell)
+    cell.capacity = 1
+
+    assert list(grid.cells_with_capacity) == []
+    with pytest.raises(IndexError, match="No available cells"):
+        grid.select_random_cell_with_capacity()
+
+
 # ---------------------------------------------------------------------------
 # Section 3 — select_random_available_cell()
 # ---------------------------------------------------------------------------
