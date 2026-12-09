@@ -20,7 +20,7 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
-from mesa.visualization.backends.abstract_renderer import AbstractRenderer
+from mesa.visualization.backends.abstract_renderer import AbstractRenderer, get_colormap
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -356,6 +356,7 @@ class MatplotlibBackend(AbstractRenderer):
 
         self.ax.get_figure().canvas.draw()
 
+        scatter_mask = np.ones(len(marker), dtype=bool)
         for mark in image_markers:
             if mark not in image_cache:
                 image = Image.open(mark)
@@ -368,6 +369,7 @@ class MatplotlibBackend(AbstractRenderer):
 
             cache_entry = image_cache[mark]
             mask_marker = marker_ids == codes[mark]
+            scatter_mask[mask_marker] = False
 
             unique_sizes = np.unique(msize[mask_marker])
 
@@ -407,6 +409,21 @@ class MatplotlibBackend(AbstractRenderer):
                                 **kwargs,
                             )
                             self.ax.add_artist(ab)
+
+        colors = arguments["c"]
+        if colors.ndim == 1 and colors.dtype.kind in "biuf":
+            norm = (
+                kwargs["colorizer"].norm
+                if kwargs.get("colorizer") is not None
+                else kwargs.get("norm")
+            )
+            if not isinstance(norm, Normalize):
+                norm = ScalarMappable(norm=norm).norm
+                norm.vmin = kwargs.pop("vmin", None)
+                norm.vmax = kwargs.pop("vmax", None)
+                kwargs["norm"] = norm
+            # Share the scale across groups; image colors do not contribute.
+            norm.autoscale_None(np.ma.masked_invalid(colors[scatter_mask]))
 
         for mark in regular_markers:
             mask_marker = marker_ids == codes[mark]
@@ -468,17 +485,7 @@ class MatplotlibBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            has_valid_data = bool(np.isfinite(data).any())
-            vmin = (
-                portrayal.vmin
-                if portrayal.vmin is not None
-                else (np.nanmin(data) if has_valid_data else 0.0)
-            )
-            vmax = (
-                portrayal.vmax
-                if portrayal.vmax is not None
-                else (np.nanmax(data) if has_valid_data else 1.0)
-            )
+            vmin, vmax = self._get_value_range(data, portrayal)
 
             # Set up colormap
             if color:
@@ -487,11 +494,7 @@ class MatplotlibBackend(AbstractRenderer):
                     layer_name, [(0, 0, 0, 0), (*rgba_color[:3], alpha)]
                 )
             elif colormap:
-                cmap = colormap
-                if isinstance(cmap, list):
-                    cmap = LinearSegmentedColormap.from_list(layer_name, cmap)
-                elif isinstance(cmap, str):
-                    cmap = plt.get_cmap(cmap)
+                cmap = get_colormap(colormap, layer_name)
             else:
                 raise ValueError(
                     f"Property Layer {layer_name} must include 'color' or 'colormap'"
@@ -502,7 +505,7 @@ class MatplotlibBackend(AbstractRenderer):
                 if color:
                     data = data.T
                     norm = Normalize(vmin=vmin, vmax=vmax)
-                    normalized_data = norm(data)
+                    normalized_data = np.where(np.isfinite(data), norm(data), 0.0)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)
@@ -523,7 +526,8 @@ class MatplotlibBackend(AbstractRenderer):
                 colors = data.ravel()
 
                 if color:
-                    normalized_colors = np.clip(norm(colors), 0, 1)
+                    normalized_colors = np.where(np.isfinite(colors), norm(colors), 0.0)
+                    normalized_colors = np.clip(normalized_colors, 0, 1)
                     rgba_colors = np.full((len(colors), 4), rgba_color)
                     rgba_colors[:, 3] = normalized_colors * alpha
                 else:

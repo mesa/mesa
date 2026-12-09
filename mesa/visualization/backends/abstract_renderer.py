@@ -5,6 +5,11 @@ visualization backends for Mesa agent-based models.
 """
 
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
+
+import numpy as np
+from matplotlib import colormaps
+from matplotlib.colors import Colormap, LinearSegmentedColormap
 
 import mesa
 from mesa.discrete_space import (
@@ -13,9 +18,26 @@ from mesa.discrete_space import (
     OrthogonalVonNeumannGrid,
 )
 
+if TYPE_CHECKING:
+    from mesa.visualization.components import PropertyLayerStyle
+
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
+
+
+def get_colormap(colormap: str | list | Colormap, name: str) -> Colormap:
+    """Return the Matplotlib colormap for a colormap name, a Colormap or a list of colors.
+
+    Both backends take their colors from it, so a colormap looks the same in each.
+
+    Args:
+        colormap: A Matplotlib colormap name, a Colormap, or a list of colors.
+        name: The name for a colormap made from a list of colors.
+    """
+    if isinstance(colormap, list):
+        return LinearSegmentedColormap.from_list(name, colormap)
+    return colormaps.get_cmap(colormap)
 
 
 class AbstractRenderer(ABC):
@@ -34,6 +56,29 @@ class AbstractRenderer(ABC):
         """
         self.space_drawer = space_drawer
         self._canvas = None
+
+    @staticmethod
+    def _get_value_range(
+        data: np.ndarray, portrayal: "PropertyLayerStyle"
+    ) -> tuple[float, float]:
+        """Return explicit limits or finite-data extrema, defaulting to 0 and 1.
+
+        Args:
+            data: Property-layer values.
+            portrayal: Layer style with optional vmin and vmax overrides.
+
+        Returns:
+            The lower and upper normalization limits.
+        """
+        finite_mask = np.isfinite(data)
+        finite_data = data if finite_mask.all() else data[finite_mask]
+
+        vmin, vmax = portrayal.vmin, portrayal.vmax
+        if vmin is None:
+            vmin = finite_data.min() if finite_data.size else 0.0
+        if vmax is None:
+            vmax = finite_data.max() if finite_data.size else 1.0
+        return vmin, vmax
 
     def _get_agent_pos(self, agent, space):
         """Get agent position based on space type."""
