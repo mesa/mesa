@@ -894,6 +894,10 @@ def descriptor_generator(
     for base in cls.__mro__:
         base_dict = vars(base)
 
+        # Signals sent with notify() rather than through @emit
+        for observable_name, signals in base_dict.get("emitted_signals", {}).items():
+            emitters[observable_name].update(signals)
+
         for name, entry in base_dict.items():
             # Not shadowed, since an override can still emit through super()
             if hasattr(entry, "_mesa_signal_emitter"):

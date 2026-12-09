@@ -9,7 +9,7 @@ from __future__ import annotations
 import random
 import warnings
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -61,6 +61,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         composition of this AgentSet, ensure you operate on a copy.
 
     """
+
+    # Signals the model sends with notify() rather than through @emit
+    emitted_signals: ClassVar[dict[str, set[ModelSignals]]] = {
+        "model": {ModelSignals.TIME_ADVANCING}
+    }
 
     # fixme how can we declare that "agents" is observable?
     time = (
@@ -176,10 +181,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         # announcement we look at the event list again.
         announced = None
         while True:
-            try:
-                event = event_list.pop_event()
-            except IndexError:
-                event = None
+            event = event_list.peek_event()
             due = event is not None and event.time <= until
             target = event.time if due else until
 
@@ -190,19 +192,18 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 and target != announced
                 and self._has_subscribers("model", signal)
             ):
-                # put the event back first, so events that handlers schedule
-                # are ordered together with it
-                if event is not None:
-                    event_list.add_event(event)
+                # Tell observers that time is about to move to target. All events
+                # at the current time have run and model.time still has its
+                # current value, so observers read the state at that time.
                 announced = target
-                self._announce_time_advance(new_time=target)
+                self.notify("model", signal, new_time=target)
+                # a handler may have scheduled an earlier event, so look again
                 continue
 
             if not due:
-                if event is not None:
-                    event_list.add_event(event)
                 break
 
+            event_list.pop_event()
             self.time = float(event.time)
             event.execute()
             # an event may change state that was read for the last announcement,
@@ -210,19 +211,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             announced = None
 
         self.time = float(until)
-
-    @emit("model", ModelSignals.TIME_ADVANCING, when="before")
-    def _announce_time_advance(self, new_time: float) -> None:
-        """Tell observers that time is about to move from model.time to new_time.
-
-        The signal is sent after all events at the current time have run and
-        before any event at new_time, so observers read the state at the
-        current time while model.time still has that value. It is sent only
-        when time actually changes.
-
-        Args:
-            new_time: the time the model is about to move to
-        """
 
     @property
     def agents(self) -> _HardKeyAgentSet[A]:

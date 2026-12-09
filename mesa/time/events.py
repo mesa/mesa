@@ -674,6 +674,18 @@ class EventList:
         # Filter out canceled events and get n smallest in correct chronological order
         return nsmallest(n, (e for e in self._events if not e.CANCELED))
 
+    def peek_event(self) -> Event | None:
+        """Return the next event that is not canceled, without removing it.
+
+        Canceled events at the front of the heap are dropped on the way, so
+        this costs O(1) on average. Returns None if the list holds no events.
+        """
+        events = self._events
+        while events and events[0].CANCELED:
+            heappop(events)
+            self._n_canceled -= 1
+        return events[0] if events else None
+
     def pop_event(self) -> Event:
         """Pop the first element from the event list."""
         while self._events:
