@@ -484,8 +484,8 @@ def test_altair_grid_chart_fits_the_default_box():
     ("given", "expected"),
     [
         ({"chart_width": 600, "chart_height": 300}, (600, 300)),
-        ({"chart_width": 600}, (600, 350)),
-        ({"chart_height": 300}, (350, 300)),
+        ({"chart_width": 600}, (600, 600)),
+        ({"chart_height": 300}, (300, 300)),
     ],
 )
 def test_altair_chart_size_given_by_the_user_is_used_for_every_layer(
@@ -509,6 +509,35 @@ def test_altair_chart_size_given_by_the_user_is_used_for_every_layer(
         if "width" in node
     }
     assert sizes == {expected}
+
+
+def test_altair_missing_chart_side_follows_the_proportions_of_the_space():
+    """chart_width=900 on a 20x10 grid gives 900x450, not 900x225."""
+    model = _grid_model(OrthogonalMooreGrid, (20, 10))
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure(chart_width=900)
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {
+        (node["width"], node["height"])
+        for node in [canvas, *canvas.get("layer", [])]
+        if "width" in node
+    }
+    assert sizes == {(900, 450)}
+
+
+def test_altair_different_chart_sizes_for_structure_and_agents_raise():
+    """setup_structure and setup_agents must agree on the chart size."""
+    model = _grid_model(OrthogonalMooreGrid, (10, 10))
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure(chart_width=300, chart_height=250)
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), chart_width=300, chart_height=200)
+
+    with pytest.raises(ValueError, match="chart_height"):
+        sr.render()
 
 
 def test_altair_chart_size_is_unchanged_for_other_spaces():
