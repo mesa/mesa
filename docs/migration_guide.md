@@ -310,6 +310,19 @@ Reassigning `grid.sugar = new_array` instead of mutating it in place (`grid.suga
 
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 
+### `NetworkSpaceDrawer` no longer takes `layout_alg` and `layout_kwargs`
+`NetworkSpaceDrawer` had `layout_alg` and `layout_kwargs` arguments, but it hasn't used them since node positions moved to `Network`. They are removed. Choose the layout on the network instead; it defaults to `nx.circular_layout`.
+
+```python
+# Old
+drawer = NetworkSpaceDrawer(space, layout_alg=nx.spring_layout, layout_kwargs={"seed": 0})
+
+# New
+space = Network(graph, layout=lambda g: nx.spring_layout(g, seed=0), random=model.random)
+```
+
+- Ref: [#4440](https://github.com/mesa/mesa/issues/4440)
+
 ### Legacy space drawing API removed
 The space drawing API from before Mesa 3.3 is gone; draw spaces with `SpaceRenderer` instead. This removes `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `SpaceMatplotlib`, `SpaceAltair`, the `make_space_matplotlib` and `make_space_altair` aliases, and the `mesa.visualization.mpl_space_drawing` module (`draw_space` and the per-space helpers such as `draw_orthogonal_grid`). From Mesa 3.5.3, the 3.5 series warns when you use them.
 

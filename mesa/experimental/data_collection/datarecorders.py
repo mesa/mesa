@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
+from mesa.utils import convert_numpy_scalar
+
 from .basedatarecorder import BaseDataRecorder, DatasetConfig
 
 if TYPE_CHECKING:
@@ -276,17 +278,12 @@ class NumpyJSONEncoder(json.JSONEncoder):
 
     def default(self, obj):
         """Convert Numpy types to native Python types."""
-        # np.integer and np.floating cover every int and float width (e.g.
-        # int8..int64, uint*, float16/float32/float64), so narrower dtypes are
-        # not missed.
-        if isinstance(obj, np.integer):
-            return int(obj)
-        elif isinstance(obj, np.floating):
-            return float(obj)
-        elif isinstance(obj, np.bool_):
-            return bool(obj)
-        elif isinstance(obj, np.ndarray):
+        if isinstance(obj, np.ndarray):
             return obj.tolist()
+        try:
+            return convert_numpy_scalar(obj)
+        except TypeError:
+            pass
         return super().default(obj)
 
 

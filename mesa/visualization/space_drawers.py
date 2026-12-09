@@ -358,22 +358,16 @@ class HexSpaceDrawer(BaseSpaceDrawer):
 class NetworkSpaceDrawer(BaseSpaceDrawer):
     """Drawer for network-based spaces."""
 
-    def __init__(
-        self,
-        space: Network,
-        layout_alg=nx.spring_layout,
-        layout_kwargs=None,
-    ):
+    def __init__(self, space: Network):
         """Initialize the network space drawer.
+
+        Nodes are drawn at their cell positions, which the ``layout`` argument
+        of :class:`~mesa.discrete_space.Network` sets.
 
         Args:
             space: The network space to draw
-            layout_alg: NetworkX layout algorithm to use
-            layout_kwargs: Keyword arguments for the layout algorithm
         """
         super().__init__(space)
-        self.layout_alg = layout_alg
-        self.layout_kwargs = layout_kwargs if layout_kwargs is not None else {"seed": 0}
 
         # gather locations for nodes in network
         self.graph = self.space.G
