@@ -6,21 +6,8 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import solara
-from matplotlib.colors import to_hex
 
-from mesa.visualization.utils import update_counter
-
-
-def _to_vega_color(color):
-    """Return a Matplotlib color, such as "tab:orange" or a tuple, as a hex string.
-
-    Vega doesn't know Matplotlib's names and tuples. Any other color, such as a
-    CSS "rgb(...)" string, is returned unchanged.
-    """
-    try:
-        return to_hex(color, keep_alpha=True)
-    except ValueError:
-        return color
+from mesa.visualization.utils import convert_to_vega_color, update_counter
 
 
 def make_altair_plot_component(
@@ -98,7 +85,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         if isinstance(measure, dict):
             color_args["scale"] = alt.Scale(
                 domain=list(measure.keys()),
-                range=[_to_vega_color(color) for color in measure.values()],
+                range=[convert_to_vega_color(color) for color in measure.values()],
             )
         chart = chart.encode(color=alt.Color("Measure:N", **color_args))
 

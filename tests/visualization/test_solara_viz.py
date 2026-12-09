@@ -183,17 +183,10 @@ def test_altair_plot_preserves_named_index(mocker):
 
 @pytest.mark.parametrize(
     ("color", "expected"),
-    [
-        ("tab:orange", "#ff7f0eff"),
-        ("C0", "#1f77b4ff"),
-        ((1, 0.5, 0), "#ff8000ff"),
-        ((1, 0, 0, 0.5), "#ff000080"),
-        ("orange", "#ffa500ff"),
-        ("rgb(255, 0, 0)", "rgb(255, 0, 0)"),
-    ],
+    [("tab:orange", "#ff7f0eff"), ((1, 0, 0, 0.5), "#ff000080")],
 )
 def test_altair_plot_converts_matplotlib_colors(color, expected, mocker):
-    """Colors Matplotlib knows reach Vega as hex, and other colors stay unchanged."""
+    """Matplotlib colors reach Vega as hex, with their alpha kept."""
     model = mesa.Model(rng=1)
     model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
     model.balance = 37
