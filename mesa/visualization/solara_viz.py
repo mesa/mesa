@@ -453,7 +453,7 @@ def ComponentsView(
                                 lambda old: {**old, current_page_id: new_layout}
                             )
 
-                        solara.Style(_GRID_ITEM_SPACE_CSS)
+                        solara.Style(_GRID_ITEM_IMAGE_CSS)
                         solara.GridDraggable(
                             items=[c(model) for c in page_components],
                             grid_layout=page_layout,
@@ -890,28 +890,13 @@ def UserInputs(user_params, on_change=None):
             raise ValueError(f"{input_type} is not a supported input type")
 
 
-# Space views are drawn as images (Matplotlib) or on a Vega canvas (Altair) at
-# their natural size. Scale both down to fit their grid card instead of letting
-# the tab window cut them off. The Vega canvas sits inside wrappers with no
-# set height, so its limits are in card units (cqw/cqh) instead of %.
-_GRID_ITEM_SPACE_CSS = """
-.vgl-item {
-    container-type: size;
-}
-
-.vgl-item img,
-.vgl-item .vega-embed canvas,
-.vgl-item .vega-embed svg.marks {
+# Space views are drawn as images at their natural size. Scale them down to fit
+# their grid card instead of letting the tab window cut off the bottom.
+_GRID_ITEM_IMAGE_CSS = """
+.vgl-item img {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
-}
-
-.vgl-item .vega-embed,
-.vgl-item .vega-embed canvas,
-.vgl-item .vega-embed svg.marks {
-    max-width: 100cqw;
-    max-height: 100cqh;
 }
 """
 
