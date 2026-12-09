@@ -74,6 +74,23 @@ class TestSchedule:
         with pytest.raises(ValueError):
             Schedule(interval=1.0, count=-5)
 
+    @pytest.mark.parametrize("count", [2.5, 0.5, math.nan, math.inf])
+    def test_rejects_non_whole_count(self, count):
+        """A fractional count used to run ceil(count) times; NaN and inf ran forever."""
+        with pytest.raises(ValueError, match="whole number"):
+            Schedule(interval=1.0, count=count)
+
+    def test_whole_float_count_runs_that_many_times(self):
+        model = Model(rng=42)
+        calls = []
+
+        def record():
+            calls.append(model.time)
+
+        model.schedule_recurring(record, Schedule(interval=1.0, count=3.0))
+        model.run_for(10)
+        assert len(calls) == 3
+
     def test_start_after_end_raises(self):
         with pytest.raises(ValueError):
             Schedule(interval=1.0, start=10, end=5)

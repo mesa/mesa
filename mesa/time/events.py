@@ -214,10 +214,18 @@ class Schedule:
         if not callable(self.interval):
             _check_interval(self.interval)
 
-        if self.count is not None and self.count <= 0:
-            raise ValueError(
-                f"Schedule count must be > 0 if provided, got {self.count}"
-            )
+        if self.count is not None:
+            # A fractional, NaN or infinite count used to run ceil(count) times
+            # or without limit. Whole-number floats such as 3.0 stay accepted.
+            if isinstance(self.count, float) and not self.count.is_integer():
+                raise ValueError(
+                    f"Schedule count must be a whole number, got {self.count}. "
+                    "Use count=None for no limit."
+                )
+            if self.count <= 0:
+                raise ValueError(
+                    f"Schedule count must be > 0 if provided, got {self.count}"
+                )
 
         if self.end is not None:
             check_time(self.end, "end", allow_inf=True)
