@@ -315,6 +315,18 @@ class MatplotlibBackend(AbstractRenderer):
         Returns:
             matplotlib.axes.Axes: The Matplotlib Axes with the agents drawn upon it.
         """
+        scatter_kwargs = kwargs.copy()
+        title = scatter_kwargs.pop("title", None)
+        xlabel = scatter_kwargs.pop("xlabel", None)
+        ylabel = scatter_kwargs.pop("ylabel", None)
+
+        if title is not None:
+            self.ax.set_title(title)
+        if xlabel is not None:
+            self.ax.set_xlabel(xlabel)
+        if ylabel is not None:
+            self.ax.set_ylabel(ylabel)
+
         if arguments["loc"].size == 0:
             return None
 
@@ -404,7 +416,7 @@ class MatplotlibBackend(AbstractRenderer):
                                 frameon=False,
                                 pad=0.0,
                                 zorder=z_order,
-                                **kwargs,
+                                **scatter_kwargs,
                             )
                             self.ax.add_artist(ab)
 
@@ -424,7 +436,7 @@ class MatplotlibBackend(AbstractRenderer):
                     marker=mark,
                     zorder=z_order,
                     **scatter_args,
-                    **kwargs,
+                    **scatter_kwargs,
                 )
 
         return self.ax
