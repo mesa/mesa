@@ -334,6 +334,17 @@ class ConsoleManager:
             set_input_text(self.history[self.history_index].command)
 
 
+def _escape_html(text: str) -> str:
+    """Escape HTML special characters and preserve spaces and newlines."""
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace(" ", "&nbsp;")
+        .replace("\n", "<br>")
+    )
+
+
 def format_command_html(entry):
     """Format the command part of a console entry as HTML."""
     prompt = "..: " if entry.is_continuation else ">>> "
@@ -346,8 +357,10 @@ def format_command_html(entry):
     for i, line in enumerate(command_lines):
         line_prompt = prompt if i == 0 else "..: "
         line_prompt_color = prompt_color if i == 0 else "#6c757d"
+        stripped_line = line.removeprefix(">>> ").removeprefix("..: ")
         formatted_lines.append(
-            f'<span style="color: {line_prompt_color};">{line_prompt}</span><span>{line.removeprefix(">>> ").removeprefix("..: ")}</span>'
+            f'<span style="color: {line_prompt_color};">{_escape_html(line_prompt)}</span>'
+            f"<span>{_escape_html(stripped_line)}</span>"
         )
 
     command_html = "<br>".join(formatted_lines)
@@ -365,13 +378,7 @@ def format_output_html(entry):
     if not entry.output:
         return "</div>"
 
-    escaped_output = (
-        entry.output.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace(" ", "&nbsp;")
-        .replace("\n", "<br>")
-    )
+    escaped_output = _escape_html(entry.output)
 
     return f"""
     <div style="background-color: #ffffff; padding: 6px 8px; border-left: 3px solid {"#ff3860" if entry.is_error else "#2196F3"}; margin-top: 2px; font-family: 'Consolas', monospace; font-size: 0.9em; {"color: #ff3860;" if entry.is_error else ""}">

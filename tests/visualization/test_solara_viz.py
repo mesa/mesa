@@ -15,7 +15,13 @@ from mesa.experimental.scenarios import Scenario
 from mesa.visualization import command_console, make_plot_component
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
-from mesa.visualization.command_console import CommandConsole, ConsoleManager
+from mesa.visualization.command_console import (
+    CommandConsole,
+    ConsoleEntry,
+    ConsoleManager,
+    format_command_html,
+    format_output_html,
+)
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.solara_viz import (
     ModelController,
@@ -693,6 +699,36 @@ def test_console_manager_set_model_without_initial_locals():
     console.set_model(model)
     console.execute_code("result = model", lambda _: None)
     assert console.console.locals["result"] is model
+
+
+def test_format_command_html_escapes_html_and_preserves_indentation():
+    """format_command_html must escape HTML special characters and keep indentation."""
+    entry = ConsoleEntry(
+        command='for a in agents:\n    if a.x<5 and a.y>0 & 1:\n        print("<b>ok</b>")'
+    )
+    html = format_command_html(entry)
+
+    assert "a.x&lt;5&nbsp;and&nbsp;a.y&gt;0&nbsp;&amp;&nbsp;1:" in html
+    assert "&nbsp;&nbsp;&nbsp;&nbsp;if&nbsp;" in html
+    assert (
+        '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;print("&lt;b&gt;ok&lt;/b&gt;")'
+        in html
+    )
+    assert "<b>" not in html
+
+
+def test_command_console_markdown_preserves_angle_brackets():
+    """Angle brackets in Python commands must not be stripped or parsed as HTML tags."""
+    entry = ConsoleEntry(command="x<y and y>z", output="True\n")
+    raw_html = format_command_html(entry) + format_output_html(entry)
+    box, rc = solara.render(solara.Markdown(raw_html), handle_error=False)
+    try:
+        rendered = box.children[0].html
+        assert "x&lt;y" in rendered
+        assert "y&gt;z" in rendered
+        assert "<span>xz</span>" not in rendered
+    finally:
+        rc.close()
 
 
 def test_copy_renderer_keeps_setup_kwargs():
