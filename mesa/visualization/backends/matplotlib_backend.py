@@ -1,4 +1,6 @@
 # noqa: D100
+import contextlib
+import functools
 import os
 import warnings
 from dataclasses import fields
@@ -9,6 +11,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
 from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgba
 from matplotlib.figure import Figure
+from matplotlib.markers import MarkerStyle
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from PIL import Image
 
@@ -17,13 +20,30 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
-from mesa.visualization.backends.abstract_renderer import AbstractRenderer
+from mesa.visualization.backends.abstract_renderer import AbstractRenderer, get_colormap
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 
 
 CORRECTION_FACTOR_MARKER_ZOOM = 0.01
+
+
+@functools.lru_cache(maxsize=256)
+def _is_marker_style(marker: str) -> bool:
+    """Return whether Matplotlib accepts this string as a marker style."""
+    try:
+        MarkerStyle(marker)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_usable_marker(marker) -> bool:
+    """Return whether Matplotlib can draw this marker."""
+    if not isinstance(marker, str) or _is_marker_style(marker):
+        return True
+    return os.path.isfile(marker)  # an image file
 
 
 def _to_numpy_argument_array(key: str, value: list) -> np.ndarray:
@@ -40,8 +60,33 @@ def _to_numpy_argument_array(key: str, value: list) -> np.ndarray:
         A NumPy array suitable for passing to Matplotlib's scatter call.
     """
     if key == "marker":
+        # Check each distinct marker once, not once per agent. Markers that
+        # cannot be hashed (e.g. a list of vertices) skip the check.
+        try:
+            distinct = set(value)
+        except TypeError:
+            distinct = set()
+            for marker in value:
+                with contextlib.suppress(TypeError):
+                    distinct.add(marker)
+        unsupported = {m for m in distinct if not _is_usable_marker(m)}
+        for marker in unsupported:
+            warnings.warn(
+                f"Marker '{marker}' is not supported in Matplotlib. "
+                "Using 'o' as default.",
+                UserWarning,
+                stacklevel=2,
+            )
+        normalized = value
+        if unsupported:
+            normalized = []
+            for marker in value:
+                try:
+                    normalized.append("o" if marker in unsupported else marker)
+                except TypeError:
+                    normalized.append(marker)
         arr = np.empty(len(value), dtype=object)
-        arr[:] = value
+        arr[:] = normalized
         return arr
 
     if key == "edgecolors":
@@ -475,17 +520,7 @@ class MatplotlibBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            has_valid_data = bool(np.isfinite(data).any())
-            vmin = (
-                portrayal.vmin
-                if portrayal.vmin is not None
-                else (np.nanmin(data) if has_valid_data else 0.0)
-            )
-            vmax = (
-                portrayal.vmax
-                if portrayal.vmax is not None
-                else (np.nanmax(data) if has_valid_data else 1.0)
-            )
+            vmin, vmax = self._get_value_range(data, portrayal)
 
             # Set up colormap
             if color:
@@ -494,11 +529,7 @@ class MatplotlibBackend(AbstractRenderer):
                     layer_name, [(0, 0, 0, 0), (*rgba_color[:3], alpha)]
                 )
             elif colormap:
-                cmap = colormap
-                if isinstance(cmap, list):
-                    cmap = LinearSegmentedColormap.from_list(layer_name, cmap)
-                elif isinstance(cmap, str):
-                    cmap = plt.get_cmap(cmap)
+                cmap = get_colormap(colormap, layer_name)
             else:
                 raise ValueError(
                     f"Property Layer {layer_name} must include 'color' or 'colormap'"
@@ -509,7 +540,7 @@ class MatplotlibBackend(AbstractRenderer):
                 if color:
                     data = data.T
                     norm = Normalize(vmin=vmin, vmax=vmax)
-                    normalized_data = norm(data)
+                    normalized_data = np.where(np.isfinite(data), norm(data), 0.0)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)
@@ -530,7 +561,8 @@ class MatplotlibBackend(AbstractRenderer):
                 colors = data.ravel()
 
                 if color:
-                    normalized_colors = np.clip(norm(colors), 0, 1)
+                    normalized_colors = np.where(np.isfinite(colors), norm(colors), 0.0)
+                    normalized_colors = np.clip(normalized_colors, 0, 1)
                     rgba_colors = np.full((len(colors), 4), rgba_color)
                     rgba_colors[:, 3] = normalized_colors * alpha
                 else:
