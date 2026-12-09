@@ -126,11 +126,7 @@ def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
 
 
 def test_matplotlib_backend_converts_none_color_to_transparent():
-    """color='none' stays transparent when an alpha override is provided.
-
-    Regression test for issue #4427: Matplotlib's scatter applies alpha after
-    color, so c='none' with alpha=1.0 would draw a black dot.
-    """
+    """color='none' stays transparent when an alpha override is provided."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
     mb.initialize_canvas()
 
@@ -149,10 +145,59 @@ def test_matplotlib_backend_converts_none_color_to_transparent():
     assert ax.collections[0].get_facecolors()[0, 3] == 0.0
 
 
+def test_matplotlib_backend_keeps_hollow_marker_outline_visible():
+    """An explicit edge remains visible around a transparent face."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent()]
+
+    data = mb.collect_agent_data(
+        DummySpace(),
+        lambda _: AgentPortrayalStyle(color="none", edgecolors="black", linewidths=2),
+    )
+
+    collection = mb.draw_agents(data).collections[0]
+    assert collection.get_facecolors()[0, 3] == 0.0
+    assert collection.get_edgecolors()[0, 3] == 1.0
+    assert collection.get_linewidths()[0] == 2
+
+
+def test_matplotlib_backend_numeric_colors_keep_scatter_alpha():
+    """Numeric colors retain the per-agent alpha passed to scatter."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+        def __init__(self, color, alpha):
+            self.color = color
+            self.alpha = alpha
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent(0.2, 0.25), DummyAgent(0.8, 0.75)]
+
+    data = mb.collect_agent_data(
+        DummySpace(),
+        lambda agent: AgentPortrayalStyle(color=agent.color, alpha=agent.alpha),
+    )
+
+    collection = mb.draw_agents(data, cmap="viridis").collections[0]
+    np.testing.assert_allclose(collection.get_facecolors()[:, 3], [0.25, 0.75])
+
+
 @pytest.mark.parametrize("edgecolor", ["black", (1.0, 0.0, 0.0, 1.0)])
 def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
-    """Collecting agent data preserves edgecolor alignment across agents."""
+    """Unset edges remain transparent when another agent sets an edgecolor."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
 
     class DummyAgent:
         position = (0, 0)
@@ -165,7 +210,7 @@ def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
         agents: ClassVar[list] = [DummyAgent(0), DummyAgent(1)]
 
     def agent_portrayal(agent):
-        portrayal = {"size": 5, "color": "red", "marker": "o"}
+        portrayal = {"size": 5, "color": "red", "marker": "o", "alpha": 1.0}
         if agent.kind == 0:
             portrayal["edgecolors"] = edgecolor
         return portrayal
@@ -173,8 +218,46 @@ def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
     with pytest.warns(FutureWarning):
         data = mb.collect_agent_data(DummySpace(), agent_portrayal)
 
-    assert data["edgecolors"].tolist() == [edgecolor, "none"]
+    expected_edgecolor = to_rgba(edgecolor)
+    expected_transparent_edgecolor = to_rgba("none", alpha=1.0)
+    np.testing.assert_allclose(
+        data["edgecolors"], [expected_edgecolor, expected_transparent_edgecolor]
+    )
     assert len(data["edgecolors"]) == data["loc"].shape[0]
+
+    collection = mb.draw_agents(data).collections[0]
+    assert collection.get_edgecolors()[0, 3] == 1.0
+    assert collection.get_edgecolors()[1, 3] == 0.0
+
+
+def test_matplotlib_backend_default_color_with_partial_edgecolors():
+    """Default color (None) with partial edgecolors works without KeyError."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+        def __init__(self, kind):
+            self.kind = kind
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent(0), DummyAgent(1)]
+
+    def agent_portrayal(agent):
+        portrayal = {"size": 5, "marker": "o", "alpha": 1.0}
+        if agent.kind == 0:
+            portrayal["edgecolors"] = "black"
+        return portrayal
+
+    with pytest.warns(FutureWarning):
+        data = mb.collect_agent_data(DummySpace(), agent_portrayal)
+
+    # Should not raise KeyError on 'c' when all agents have color=None
+    collection = mb.draw_agents(data).collections[0]
+    assert collection.get_edgecolors()[0, 3] == 1.0
+    assert collection.get_edgecolors()[1, 3] == 0.0
 
 
 def test_matplotlib_backend_collects_tuple_markers_without_flattening():

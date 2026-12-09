@@ -217,23 +217,33 @@ class MatplotlibBackend(AbstractRenderer):
             if size_to_collect is None:
                 size_to_collect = class_default_size
 
+            alpha = aps.alpha if aps.alpha is not None else style_fields.get("alpha")
+            color = aps.color
             arguments["s"].append(size_to_collect)
-            arguments["c"].append(aps.color)
+            arguments["c"].append(
+                color
+                if color is None or isinstance(color, int | float | np.number)
+                else to_rgba(color, alpha=alpha)
+            )
             arguments["marker"].append(aps.marker)
             arguments["zorder"].append(aps.zorder)
-            arguments["alpha"].append(
-                0.0
-                if isinstance(aps.color, str) and aps.color.lower() == "none"
-                else aps.alpha
-                if aps.alpha is not None
-                else style_fields.get("alpha")
+            arguments["alpha"].append(alpha)
+            arguments["edgecolors"].append(
+                to_rgba(aps.edgecolors, alpha=alpha)
+                if aps.edgecolors is not None
+                else None
             )
-            arguments["edgecolors"].append(aps.edgecolors)
             arguments["linewidths"].append(
                 aps.linewidths
                 if aps.linewidths is not None
                 else style_fields.get("linewidths")
             )
+
+        if any(edgecolor is not None for edgecolor in arguments["edgecolors"]):
+            arguments["edgecolors"] = [
+                to_rgba("none", alpha=alpha) if edgecolor is None else edgecolor
+                for edgecolor, alpha in zip(arguments["edgecolors"], arguments["alpha"])
+            ]
 
         return {
             key: _to_numpy_argument_array(key, value)
@@ -376,15 +386,53 @@ class MatplotlibBackend(AbstractRenderer):
                 zorder_mask = (zorder == z_order) & mask_marker
 
                 scatter_args = {k: v[zorder_mask] for k, v in arguments.items()}
+                raw_colors = scatter_args.get("c")
+                if raw_colors is not None:
+                    colors = np.asarray(raw_colors)
+                    precomputed_facecolors = colors.ndim == 2 and colors.shape[1] == 4
+                else:
+                    precomputed_facecolors = False
+                scatter_kwargs = kwargs.copy()
 
-                self.ax.scatter(
-                    loc_x[zorder_mask],
-                    loc_y[zorder_mask],
-                    marker=mark,
-                    zorder=z_order,
-                    **scatter_args,
-                    **kwargs,
-                )
+                if not precomputed_facecolors and "edgecolors" in scatter_args:
+                    edgecolors = scatter_args.pop("edgecolors")
+                    linewidths = scatter_args.pop("linewidths", None)
+                    self.ax.scatter(
+                        loc_x[zorder_mask],
+                        loc_y[zorder_mask],
+                        marker=mark,
+                        zorder=z_order,
+                        edgecolors="none",
+                        **scatter_args,
+                        **scatter_kwargs,
+                    )
+                    self.ax.scatter(
+                        loc_x[zorder_mask],
+                        loc_y[zorder_mask],
+                        marker=mark,
+                        zorder=z_order,
+                        s=scatter_args["s"],
+                        c="none",
+                        edgecolors=edgecolors,
+                        linewidths=linewidths,
+                        **{
+                            key: value
+                            for key, value in scatter_kwargs.items()
+                            if key not in {"alpha", "edgecolors", "linewidths"}
+                        },
+                    )
+                else:
+                    if precomputed_facecolors:
+                        scatter_args.pop("alpha")
+                        scatter_kwargs.pop("alpha", None)
+                    self.ax.scatter(
+                        loc_x[zorder_mask],
+                        loc_y[zorder_mask],
+                        marker=mark,
+                        zorder=z_order,
+                        **scatter_args,
+                        **scatter_kwargs,
+                    )
 
         return self.ax
 
