@@ -1705,3 +1705,46 @@ def test_continuous_state_recorded_at_its_own_time():
     df = recorder.get_table_dataframe("charge")
     assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
     assert df["charge"].tolist() == [100.0, 99.0, 98.0, 97.0]
+
+
+@pytest.mark.parametrize("recorder_first", [True, False])
+def test_event_scheduled_by_time_advancing_handler_is_recorded(recorder_first):
+    """An event scheduled at the current time from a TIME_ADVANCING handler is recorded.
+
+    The event runs after the first announcement at that time, so the model
+    announces again before time moves on and the recorder replaces its sample.
+    This holds whichever handler subscribed first.
+    """
+    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+
+    class Counter(Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.value = 0
+            self.scheduled_at = set()
+
+        def increase(self):
+            self.value += 10
+
+        def on_advancing(self, signal):
+            # schedule one extra event at the current time, once per time
+            if self.time not in self.scheduled_at:
+                self.scheduled_at.add(self.time)
+                self.schedule_event(self.increase, at=self.time)
+
+    model = Counter()
+    model.data_registry.track_model(model, "state", fields=["value"])
+    if recorder_first:
+        recorder = DataRecorder(model, {"state": DatasetConfig()})
+        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
+    else:
+        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
+        recorder = DataRecorder(model, {"state": DatasetConfig()})
+
+    model.run_for(2)
+
+    df = recorder.get_table_dataframe("state")
+    # times 0 and 1 include the extra event; time 2 is the end of the run, where
+    # time doesn't advance further, so no extra event is scheduled there
+    assert df["time"].tolist() == [0.0, 1.0, 2.0]
+    assert df["value"].tolist() == [10, 20, 20]

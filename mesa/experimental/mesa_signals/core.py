@@ -450,6 +450,14 @@ class HasEmitters:
     attributes; HasEmitters discovers them when the subclass is created. A
     subclass's ``__init__`` must call ``super().__init__()``.
 
+    A method decorated with ``emit`` sends a signal each time it is called. A
+    signal sent directly with ``notify`` must be declared in the class
+    attribute ``emitted_signals``, which maps an emitter name to the signal
+    types it sends, for example
+    ``emitted_signals = {"model": {ModelSignals.TIME_ADVANCING}}``. Declared
+    signals are inherited and combined with those from ``emit``; only declared
+    signals can be observed.
+
     Other code subscribes with ``observe`` (one instance) or ``observe_class``
     (all instances of the class). Handlers are called with a Message
     describing the signal.
