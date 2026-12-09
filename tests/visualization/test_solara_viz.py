@@ -4,6 +4,7 @@ import random
 import re
 import unittest
 
+import altair as alt
 import ipyvue
 import ipyvuetify as vw
 import pandas as pd
@@ -902,3 +903,22 @@ def test_space_renderer_component_sizes_altair_chart_from_state():
     # The first draw uses the drawer's size, in the proportions of the space.
     assert (chart.spec["width"], chart.spec["height"]) == (450, 225)
     assert chart.spec.get("autosize") is None
+
+
+def test_space_renderer_component_draws_concat_charts_as_they_are():
+    """A post_process chart that is not a single or layered chart is not resized."""
+
+    class GridModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((4, 2), torus=False, random=self.random)
+
+    model = GridModel()
+    renderer = SpaceRenderer(model, backend="altair").setup_structure().render()
+    renderer.post_process = lambda chart: alt.hconcat(chart, chart)
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []), handle_error=False
+    )
+    (chart,) = rc.find(VegaLite).widgets
+    assert "hconcat" in chart.spec
+    assert "width" not in chart.spec

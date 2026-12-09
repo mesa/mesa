@@ -306,6 +306,12 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
     """
     plot_size, set_plot_size = solara.use_state(drawer.get_chart_size())
 
+    if not isinstance(chart, alt.Chart | alt.LayerChart):
+        # A chart from post_process that is placed side by side or stacked
+        # (hconcat, vconcat) has no single plot to size, so draw it as it is.
+        solara.FigureAltair(chart, on_click=None, on_hover=None)
+        return
+
     ratio = None
     if drawer.keeps_aspect:
         x_range = drawer.viz_xmax - drawer.viz_xmin
