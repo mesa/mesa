@@ -10,8 +10,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib import colormaps
 from matplotlib import pyplot as plt
-from matplotlib.colors import to_rgba
+from matplotlib.colors import to_hex, to_rgba
 from PIL import Image
 
 from mesa import Model
@@ -24,6 +25,7 @@ from mesa.visualization.backends import (
     MatplotlibBackend,
     matplotlib_backend,
 )
+from mesa.visualization.backends.abstract_renderer import get_colormap
 from mesa.visualization.backends.altair_backend import _SHAPE_PATHS
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
@@ -462,6 +464,93 @@ def test_altair_backend_draw_property_layer_with_nan():
     )
     domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
     assert domain == [0.0, 35.0]
+
+
+@pytest.mark.parametrize(
+    "colormap",
+    ["coolwarm", colormaps["Blues"], ["white", "green"]],
+    ids=["name", "Colormap", "list"],
+)
+def test_altair_backend_property_layer_takes_matplotlib_colormaps(colormap):
+    """Altair takes a layer's colors from the Matplotlib colormap, like Matplotlib."""
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("food", default_value=0.0)
+    space.property_layers["food"][:] = [[0.0, 1.0], [2.0, 3.0]]
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space,
+        space.property_layers,
+        lambda _: PropertyLayerStyle(colormap=colormap),
+    )
+
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    assert scale["domain"] == [0.0, 3.0]
+    cmap = get_colormap(colormap, "food")
+    assert scale["range"][0] == to_hex(cmap(0.0), keep_alpha=True)
+    assert scale["range"][-1] == to_hex(cmap(1.0), keep_alpha=True)
+
+
+@pytest.mark.parametrize(
+    "style", [PropertyLayerStyle(color="red"), PropertyLayerStyle(colormap="viridis")]
+)
+def test_altair_backend_uniform_property_layer_gets_the_lowest_color(style):
+    """With vmin equal to vmax every cell gets the lowest color, as in Matplotlib."""
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("pollution", default_value=5.0)
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space, space.property_layers, lambda _: style
+    )
+
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    # a domain starting at the value gives it the lowest color, as Normalize does
+    assert scale["domain"] == [5.0, 6.0]
+
+
+def test_altair_backend_numeric_agent_colors_follow_matplotlib():
+    """Agents colored by a number get the colormap's colors, as with Matplotlib's scatter."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    for cell in list(model.grid.all_cells)[:2]:
+        CellAgent(model).cell = cell
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(color=1), cmap=plt.cm.coolwarm
+    )
+    chart = renderer.draw_agents()
+
+    scale = chart.to_dict()["encoding"]["fill"]["scale"]
+    # equal values get the lowest color, as with Matplotlib's Normalize
+    assert scale["domain"] == [1, 2]
+    assert scale["range"][0] == to_hex(plt.cm.coolwarm(0.0), keep_alpha=True)
+
+
+def test_altair_backend_colormap_with_few_colors_splits_values_into_bins():
+    """A colormap with few colors, such as tab10, gives every value one of them.
+
+    Matplotlib splits vmin to vmax into one equal bin per color, so with the
+    values 0, 1 and 2 the middle one gets tab10's sixth color, not a blend.
+    """
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    model.grid.create_property_layer("kind", default_value=0.0)
+    model.grid.property_layers["kind"][:] = [[0.0], [1.0], [2.0]]
+    for kind, cell in enumerate(model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell, agent.kind = cell, kind
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_agents(lambda a: AgentPortrayalStyle(color=a.kind), cmap="tab10")
+    renderer.setup_property_layer(lambda _: PropertyLayerStyle(colormap="tab10"))
+    agent_scale = renderer.draw_agents().to_dict()["encoding"]["fill"]["scale"]
+    layer_chart = renderer.draw_property_layer().to_dict()
+    layer_scale = layer_chart["layer"][0]["encoding"]["color"]["scale"]
+
+    tab10 = [to_hex(c, keep_alpha=True) for c in colormaps["tab10"].colors]
+    for scale in (agent_scale, layer_scale):
+        assert scale["type"] == "quantize"
+        assert scale["domain"] == [0, 2]
+        assert scale["range"] == tab10
 
 
 def test_matplotlib_backend_draw_property_layer_all_nan():
