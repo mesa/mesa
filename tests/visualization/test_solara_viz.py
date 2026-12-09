@@ -156,7 +156,7 @@ def test_altair_plot_reporter_names(reporter, measure, mocker):
         assert encoding["color"]["field"] == "Measure"
         assert encoding["color"]["scale"] == {
             "domain": list(measure),
-            "range": list(measure.values()),
+            "range": ["#ff0000ff", "#0000ffff"],
         }
 
 
@@ -179,6 +179,35 @@ def test_altair_plot_preserves_named_index(mocker):
     assert chart.data["Step"].tolist() == [26, 7]
     assert chart.data["Value"].tolist() == [37, 51]
     pd.testing.assert_frame_equal(frame, original)
+
+
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("tab:orange", "#ff7f0eff"),
+        ("C0", "#1f77b4ff"),
+        ((1, 0.5, 0), "#ff8000ff"),
+        ((1, 0, 0, 0.5), "#ff000080"),
+        ("orange", "#ffa500ff"),
+        ("rgb(255, 0, 0)", "rgb(255, 0, 0)"),
+    ],
+)
+def test_altair_plot_converts_matplotlib_colors(color, expected, mocker):
+    """Colors Matplotlib knows reach Vega as hex, and other colors stay unchanged."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
+    model.balance = 37
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(
+        {"Balance": color}, backend="altair", post_process=post_process
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    assert chart.to_dict()["encoding"]["color"]["scale"]["range"] == [expected]
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
