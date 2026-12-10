@@ -504,11 +504,15 @@ class AltairBackend(AbstractRenderer):
                         ],
                     ),
                     title="Shape",
+                    # As in Matplotlib, no legend unless the agents differ in shape
+                    legend=(
+                        alt.Undefined if len(unique_shape_names_in_data) > 1 else None
+                    ),
                 ),
                 opacity=alt.Opacity(
                     "opacity:Q",
-                    title="Opacity",
                     scale=alt.Scale(domain=[0, 1], range=[0, 1]),
+                    legend=None,
                 ),
                 fill=fill_encoding,
                 stroke=stroke_encoding,
