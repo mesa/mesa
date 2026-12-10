@@ -1177,6 +1177,7 @@ def test_agent_and_agenttype_reporters_mixed_types():
     w.wealth = 25
     model.time = 1.0
     dc._new_agent_reporter("wealth", lambda a: a.wealth + 1)
+    dc._new_agenttype_reporter(Worker, "wealth", lambda a: a.wealth * 3)
     dc.collect(model)
 
     df = dc.get_agent_vars_dataframe()
@@ -1187,6 +1188,8 @@ def test_agent_and_agenttype_reporters_mixed_types():
     assert df.loc[(1.0, w.unique_id), "items"] == [1, 2, 3]
 
     df_type = dc.get_agenttype_vars_dataframe(Worker)
+    assert df_type.loc[(0.0, w.unique_id), "wealth"] == 10
+    assert df_type.loc[(1.0, w.unique_id), "wealth"] == 75
     assert df_type.loc[(0.0, w.unique_id), "double"] == 20
     assert df_type.loc[(1.0, w.unique_id), "double"] == 50
 
@@ -1213,6 +1216,11 @@ def test_agenttype_missing_attribute_and_lambda_attribute_errors():
     with pytest.raises(AttributeError, match="no_such_attr") as exc_info:
         dc_lambda.collect(model)
     assert "reporter:" not in str(exc_info.value)
+
+    dc_lambda_only = DataCollector(agent_reporters={"calc": lambda ag: ag.no_such_attr})
+    with pytest.raises(AttributeError, match="no_such_attr") as exc_info_only:
+        dc_lambda_only.collect(model)
+    assert "reporter:" not in str(exc_info_only.value)
 
 
 def test_datacollector_pickle_with_string_agent_reporters():

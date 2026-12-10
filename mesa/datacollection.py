@@ -321,9 +321,6 @@ class DataCollector:
                             value if isinstance(value, imm) else deepcopy(value),
                         )
                     )
-            elif n_reps == 0:
-                for agent in agents:
-                    append((step, agent.unique_id))
             else:
                 for agent in agents:
                     row = [step, agent.unique_id]
@@ -416,22 +413,14 @@ class DataCollector:
 
         if self.agent_reporters:
             agent_records = self._record_agents(model)
-            self._agent_records[model.time] = (
-                agent_records
-                if isinstance(agent_records, list)
-                else list(agent_records)
-            )
+            self._agent_records[model.time] = list(agent_records)
 
         if self.agenttype_reporters:
             # Preserve the previous snapshot until every reporter succeeds.
             records_by_type = {}
             for agent_type in self.agenttype_reporters:
                 agenttype_records = self._record_agenttype(model, agent_type)
-                records_by_type[agent_type] = (
-                    agenttype_records
-                    if isinstance(agenttype_records, list)
-                    else list(agenttype_records)
-                )
+                records_by_type[agent_type] = list(agenttype_records)
             self._agenttype_records[model.time] = records_by_type
 
     def add_table_row(self, table_name, row, ignore_missing=False):
