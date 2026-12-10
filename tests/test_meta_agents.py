@@ -292,6 +292,7 @@ def test_serializable_method_equality_and_hash():
     assert first_owner == second_owner
     assert first != second
     assert first == _SerializableMethod(_record_power, first_owner)
+    assert first.__eq__(object()) is NotImplemented
     assert hash(first) == hash(MethodType(_record_power, first_owner))
 
 
