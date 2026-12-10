@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import solara
 
-from mesa.visualization.utils import update_counter
+from mesa.visualization.utils import convert_to_vega_color, update_counter
 
 
 def make_altair_plot_component(
@@ -84,7 +84,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         color_args = {}
         if isinstance(measure, dict):
             color_args["scale"] = alt.Scale(
-                domain=list(measure.keys()), range=list(measure.values())
+                domain=list(measure.keys()),
+                range=[convert_to_vega_color(color) for color in measure.values()],
             )
         chart = chart.encode(color=alt.Color("Measure:N", **color_args))
 
