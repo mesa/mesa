@@ -500,6 +500,7 @@ class MetaAgents:
             min_size, max_size = size
             size_range = range(min_size, max_size + 1)
 
+        group = tuple(group)
         combinations = []
         for candidate_group in itertools.chain.from_iterable(
             itertools.combinations(group, combination_size)
