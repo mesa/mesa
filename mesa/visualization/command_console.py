@@ -12,6 +12,7 @@ Notes:
 """
 
 import code
+import html
 import io
 import sys
 from collections.abc import Callable
@@ -336,13 +337,7 @@ class ConsoleManager:
 
 def _escape_html(text: str) -> str:
     """Escape HTML special characters and preserve spaces and newlines."""
-    return (
-        text.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace(" ", "&nbsp;")
-        .replace("\n", "<br>")
-    )
+    return html.escape(text, quote=False).replace(" ", "&nbsp;").replace("\n", "<br>")
 
 
 def format_command_html(entry):
