@@ -268,14 +268,22 @@ class MatplotlibBackend(AbstractRenderer):
             if size_to_collect is None:
                 size_to_collect = class_default_size
 
+            alpha = aps.alpha if aps.alpha is not None else style_fields.get("alpha")
+            color = aps.color
             arguments["s"].append(size_to_collect)
-            arguments["c"].append(aps.color)
+            arguments["c"].append(
+                color
+                if isinstance(color, int | float | np.number)
+                else to_rgba("none" if color is None else color, alpha=alpha)
+            )
             arguments["marker"].append(get_marker(aps.marker))
             arguments["zorder"].append(aps.zorder)
-            arguments["alpha"].append(
-                aps.alpha if aps.alpha is not None else style_fields.get("alpha")
+            arguments["alpha"].append(alpha)
+            arguments["edgecolors"].append(
+                to_rgba(aps.edgecolors, alpha=alpha)
+                if aps.edgecolors is not None
+                else None
             )
-            arguments["edgecolors"].append(aps.edgecolors)
             arguments["linewidths"].append(
                 aps.linewidths
                 if aps.linewidths is not None
@@ -427,20 +435,39 @@ class MatplotlibBackend(AbstractRenderer):
                             )
                             self.ax.add_artist(ab)
 
+        numeric_color_norm = None
+        numeric_color_map = None
+        numeric_colorizer = kwargs.get("colorizer")
         colors = arguments["c"]
+        precomputed_facecolors = colors.ndim == 2 and colors.shape[1] == 4
         if colors.ndim == 1 and colors.dtype.kind in "biuf":
-            norm = (
-                kwargs["colorizer"].norm
-                if kwargs.get("colorizer") is not None
+            numeric_color_norm = (
+                numeric_colorizer.norm
+                if numeric_colorizer is not None
                 else kwargs.get("norm")
             )
-            if not isinstance(norm, Normalize):
-                norm = ScalarMappable(norm=norm).norm
-                norm.vmin = kwargs.pop("vmin", None)
-                norm.vmax = kwargs.pop("vmax", None)
-                kwargs["norm"] = norm
+            if not isinstance(numeric_color_norm, Normalize):
+                numeric_color_norm = ScalarMappable(norm=numeric_color_norm).norm
+                numeric_color_norm.vmin = kwargs.get("vmin")
+                numeric_color_norm.vmax = kwargs.get("vmax")
             # Share the scale across groups; image colors do not contribute.
-            norm.autoscale_None(np.ma.masked_invalid(colors[scatter_mask]))
+            numeric_color_norm.autoscale_None(
+                np.ma.masked_invalid(colors[scatter_mask])
+            )
+            numeric_color_map = (
+                numeric_colorizer.cmap
+                if numeric_colorizer is not None
+                else get_colormap(kwargs.get("cmap", "viridis"), "agents")
+            )
+            rgba = np.asarray(numeric_color_map(numeric_color_norm(colors)))
+            rgba[:, 3] = arguments["alpha"]
+            rgba[~np.isfinite(colors), 3] = 0
+            arguments["c"] = rgba
+            precomputed_facecolors = True
+            # The colors have already been mapped. Do not ask scatter to map
+            # them a second time (it warns when cmap/norm accompany RGBA colors).
+            for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
+                kwargs.pop(key, None)
 
         for mark in regular_markers:
             mask_marker = marker_ids == codes[mark]
@@ -451,15 +478,23 @@ class MatplotlibBackend(AbstractRenderer):
                 zorder_mask = (zorder == z_order) & mask_marker
 
                 scatter_args = {k: v[zorder_mask] for k, v in arguments.items()}
+                scatter_kwargs = kwargs.copy()
+                if precomputed_facecolors:
+                    scatter_args.pop("alpha")
+                    for key in ("alpha", "colorizer", "cmap", "norm", "vmin", "vmax"):
+                        scatter_kwargs.pop(key, None)
 
-                self.ax.scatter(
+                collection = self.ax.scatter(
                     loc_x[zorder_mask],
                     loc_y[zorder_mask],
                     marker=mark,
                     zorder=z_order,
                     **scatter_args,
-                    **kwargs,
+                    **scatter_kwargs,
                 )
+                if numeric_color_norm is not None:
+                    collection.set_cmap(numeric_color_map)
+                    collection.set_norm(numeric_color_norm)
 
         return self.ax
 
