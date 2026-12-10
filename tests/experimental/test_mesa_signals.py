@@ -219,6 +219,28 @@ def test_HasEmitters():
         agent.observe("unknonw_attribute", ObservableSignals.CHANGED, handler)
 
 
+def test_observe_rejects_lambda():
+    """A lambda handler is rejected instead of being silently collected."""
+
+    class MyAgent(Agent, HasEmitters):
+        some_attribute = Observable()
+
+        def __init__(self, model, value):
+            super().__init__(model)
+            self.some_attribute = value
+
+    model = Model(rng=42)
+    agent = MyAgent(model, 1)
+
+    with pytest.raises(ValueError, match="lambda"):
+        agent.observe("some_attribute", ObservableSignals.CHANGED, lambda agent: None)
+
+    with pytest.raises(ValueError, match="lambda"):
+        MyAgent.observe_class(
+            "some_attribute", ObservableSignals.CHANGED, lambda agent: None
+        )
+
+
 def test_ObservableList():
     """Test ObservableList."""
 

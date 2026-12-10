@@ -18,6 +18,7 @@ clean separation of concerns.
 from __future__ import annotations
 
 import functools
+import types
 import weakref
 from collections import defaultdict, namedtuple
 from collections.abc import Callable, Generator, Iterable, MutableSequence
@@ -576,8 +577,10 @@ class HasEmitters:
             handler: the callable to call with a Message
 
         Raises:
-            ValueError: if the Observable <name> is not registered or if the Observable
-            does not emit the given signal_type
+            ValueError: if the Observable <name> is not registered, if the Observable
+            does not emit the given signal_type, or if the handler is a lambda
+            passed inline (a lambda is garbage collected immediately, so it could
+            never run; use a bound method or a named function instead)
 
         """
         self._register_observer(self.subscribers, observable_name, signal_type, handler)
@@ -834,6 +837,11 @@ class HasEmitters:
             signal_type: the type of signal to subscribe to (a SignalType member
                 or its string value), an iterable of these, or ALL
             handler: the callable to call with a Message
+
+        Raises:
+            ValueError: if the handler is a lambda passed inline (a lambda is
+            garbage collected immediately, so it could never run; use a bound
+            method or a named function instead)
         """
         cls._register_observer(
             cls._class_subscribers, observable_name, signal_type, handler
@@ -850,6 +858,14 @@ class HasEmitters:
         """Shared logic to validate and register an observer to a dictionary."""
         names = cls._process_name(observable_name)
         target_signals = cls._process_signal_type(signal_type)
+
+        if isinstance(handler, types.FunctionType) and handler.__name__ == "<lambda>":
+            raise ValueError(
+                "handler must stay alive after registration. A lambda passed "
+                "inline is garbage collected immediately, so it would never "
+                "run. Use a bound method or a named function instead "
+                "(see HasEmitters)."
+            )
 
         for name in names:
             if name not in cls.observables:
