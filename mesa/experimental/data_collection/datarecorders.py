@@ -391,8 +391,11 @@ class JSONDataRecorder(BaseDataRecorder):
         """Save all data to JSON files."""
         for name, snapshots in self.data.items():
             filepath = self.output_dir / f"{name}.json"
+            # Encode first, so a value that cannot be encoded fails before the
+            # existing file is opened and truncated.
+            text = json.dumps(list(snapshots), indent=2, cls=NumpyJSONEncoder)
             with open(filepath, "w") as f:
-                json.dump(list(snapshots), f, indent=2, cls=NumpyJSONEncoder)
+                f.write(text)
 
 
 class ParquetDataRecorder(BaseDataRecorder):

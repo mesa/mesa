@@ -1677,3 +1677,27 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
             (0.0, 1.0),
             (1.0, 1.0),
         ]
+
+
+@pytest.mark.parametrize("existing_file", [False, True])
+def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file):
+    """A value that cannot be encoded fails before the destination is opened."""
+    model = Model()
+    model.value = 1
+    model.data_registry.track_model(model, "state", fields=["value"])
+    recorder = JSONDataRecorder(model, {"state": DatasetConfig()}, output_dir=tmp_path)
+    model.step()
+    destination = tmp_path / "state.json"
+    if existing_file:
+        recorder.save_to_json()
+        original = destination.read_bytes()
+    model.value = object()
+    model.step()
+
+    with pytest.raises(TypeError):
+        recorder.save_to_json()
+
+    if existing_file:
+        assert destination.read_bytes() == original
+    else:
+        assert not destination.exists()
