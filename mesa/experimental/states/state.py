@@ -350,6 +350,7 @@ class Threshold:
         self.public_name = name
         self.time_attr = f"_{name}_projected_time"
         self.event_attr = f"_{name}_event"
+        self.recalc_count_attr = f"_{name}_recalc_count"
 
         if "_continuous_thresholds" not in owner.__dict__:
             owner._continuous_thresholds = []
@@ -381,6 +382,7 @@ class Threshold:
 
         setattr(instance, self.time_attr, math.inf)
         setattr(instance, self.event_attr, None)
+        setattr(instance, self.recalc_count_attr, 0)
 
         # Partials of module-level functions rather than closures: deepcopy and
         # pickle copy a partial's arguments, so a copied agent's handlers act on
@@ -411,6 +413,12 @@ class Threshold:
 
         Solves the intersection root using 0.5*a*t^2 + v*t + (x0 - limit) = 0.
         """
+        setattr(
+            instance,
+            self.recalc_count_attr,
+            getattr(instance, self.recalc_count_attr, 0) + 1,
+        )
+
         state_dict = self.state._get_state(instance)
         self.state._refresh_rate_if_dirty(state_dict, instance)
         v = state_dict["current_rate"]
@@ -435,22 +443,36 @@ class Threshold:
             qa = 0.5 * a
             qb = v
             qc = current_value - limit
-            discriminant = qb**2 - 4 * qa * qc
 
-            # Allow microscopic negative discriminants due to float inaccuracies near tangent touches
-            if discriminant >= -np.finfo(float).eps:
-                disc = max(0.0, discriminant)
-                sqrt_disc = math.sqrt(disc)
+            if qc == 0.0:
+                # One root is t = 0 (at the limit now); the other is t = -2*v/a.
+                valid_times.append((0.0, qb))
+                t_other = -qb / qa
+                if t_other > 0.0:
+                    valid_times.append((t_other, -qb))
+            else:
+                discriminant = qb**2 - 4 * qa * qc
 
-                t1 = (-qb - sqrt_disc) / (2 * qa)
-                t2 = (-qb + sqrt_disc) / (2 * qa)
+                # Allow microscopic negative discriminants due to float inaccuracies near tangent touches
+                if discriminant >= -np.finfo(float).eps:
+                    disc = max(0.0, discriminant)
+                    sqrt_disc = math.sqrt(disc)
 
-                for t in (t1, t2):
-                    if t >= -np.finfo(float).eps:
-                        t_clean = max(0.0, t)
-                        # Calculate exact velocity at the moment of intersection: v(t) = v0 + a*t
-                        v_cross = qb + a * t_clean
-                        valid_times.append((t_clean, v_cross))
+                    # Use Citardauq's formula to avoid catastrophic cancellation
+                    # when |4*qa*qc| << qb^2.
+                    q = (
+                        -0.5 * (qb + sqrt_disc)
+                        if qb >= 0.0
+                        else -0.5 * (qb - sqrt_disc)
+                    )
+                    roots = (q / qa, qc / q) if q != 0.0 else (0.0,)
+
+                    for t in roots:
+                        if t >= -np.finfo(float).eps:
+                            t_clean = max(0.0, t)
+                            # Calculate exact velocity at the moment of intersection: v(t) = v0 + a*t
+                            v_cross = qb + a * t_clean
+                            valid_times.append((t_clean, v_cross))
 
         future_crossings = []
         for t, v_cross in valid_times:
@@ -512,6 +534,50 @@ class Threshold:
 
         setattr(instance, self.event_attr, None)
 
+    def _snap_state_to_limit(self, instance: Agent) -> None:
+        """Anchor the watched state to ``limit`` at ``model.time`` if within float rounding.
+
+        When the event fires at ``projected_time``, IEEE-754 rounding in the
+        scheduled timestamp or trajectory extrapolation can leave the state a
+        few ULPs short of (or past) ``limit``. Re-anchoring the trajectory to
+        ``(now, limit)`` preserves mathematical continuity while ensuring any
+        subsequent ``recalculate()`` treats the just-fired crossing as ``t == 0``
+        instead of scheduling a spurious micro-step re-fire.
+        """
+        state_dict = self.state._get_state(instance)
+        self.state._refresh_rate_if_dirty(state_dict, instance)
+        now = instance.model.peek("time", 0.0)
+        dt = now - state_dict["last_time"]
+        current_value = self.state._extrapolate(state_dict, dt)
+        limit = self._resolve_limit(instance)
+
+        if not (math.isfinite(limit) and math.isfinite(current_value)):
+            return
+
+        v_base = state_dict["current_rate"]
+        a = state_dict["second_order_rate"]
+        v_now = v_base + a * dt
+        if not math.isfinite(v_now):
+            return
+
+        ulp_t = math.ulp(max(abs(now), abs(state_dict["last_time"]), 1.0))
+        value_scale = max(
+            abs(state_dict["base_value"]),
+            abs(v_base * dt),
+            abs(0.5 * a * dt * dt),
+            abs(limit),
+            1.0,
+        )
+        tol = (
+            4.0 * abs(v_now) * ulp_t
+            + 0.5 * abs(a) * ulp_t * ulp_t
+            + 16.0 * np.finfo(float).eps * value_scale
+        )
+        if abs(current_value - limit) <= tol:
+            state_dict["base_value"] = float(limit)
+            state_dict["last_time"] = now
+            state_dict["current_rate"] = v_now
+
     def execute(self, instance: Agent) -> None:
         """Fire the callback when a crossing is reached.
 
@@ -523,5 +589,14 @@ class Threshold:
         if instance._removed:
             return
 
+        self._snap_state_to_limit(instance)
+        recalc_before = getattr(instance, self.recalc_count_attr, 0)
+
         callback_method = getattr(instance, self.callback)
         callback_method()
+
+        if (
+            not instance._removed
+            and getattr(instance, self.recalc_count_attr, 0) == recalc_before
+        ):
+            self.recalculate(instance)
