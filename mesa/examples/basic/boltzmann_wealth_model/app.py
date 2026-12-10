@@ -43,9 +43,11 @@ model_params = {
 
 def post_process(chart):
     """Post-process the Altair chart to add a colorbar legend."""
+    # The agents are colored by their "original_color" values. An independent
+    # legend keeps this one from being merged into the agents' own.
     chart = chart.encode(
         color=alt.Color(
-            "color:N",
+            "original_color:Q",
             scale=alt.Scale(scheme="viridis", domain=[0, 10]),
             legend=alt.Legend(
                 title="Wealth",
@@ -54,7 +56,7 @@ def post_process(chart):
                 gradientLength=200,
             ),
         ),
-    )
+    ).resolve_legend(color="independent")
     return chart
 
 
