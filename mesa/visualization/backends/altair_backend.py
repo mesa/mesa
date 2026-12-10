@@ -379,14 +379,11 @@ class AltairBackend(AbstractRenderer):
 
         fill_colors = []
         stroke_colors = []
-        for i in range(len(df)):
-            filled = df["is_filled"][i]
-            main_color = df["original_color"][i]
-            stroke_spec = (
-                df["original_stroke"][i]
-                if isinstance(df["original_stroke"][i], str)
-                else None
-            )
+        # Iterate over the columns, as indexing df by row costs microseconds per value
+        for filled, main_color, stroke in zip(
+            df["is_filled"], df["original_color"], df["original_stroke"]
+        ):
+            stroke_spec = stroke if isinstance(stroke, str) else None
             if filled:
                 fill_colors.append(main_color)
                 # Matplotlib outlines a marker in its own colour by default.
