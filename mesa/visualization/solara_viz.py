@@ -43,6 +43,7 @@ from mesa.experimental.scenarios import Scenario
 from mesa.mesa_logging import create_module_logger, function_logger
 from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle
+from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider, UserParam
 from mesa.visualization.utils import force_update, update_counter
@@ -256,6 +257,81 @@ def create_space_component(renderer: SpaceRenderer):
     return SpaceVisualizationComponent
 
 
+# Smallest plot an Altair chart is fitted to, and the change in pixels that makes
+# it worth drawing the chart again.
+_MIN_PLOT_SIZE = 50
+_PLOT_SIZE_STEP = 2
+
+
+@solara.component_vue("chart_fit.vue")
+def _ChartFit(event_measured: Callable[[dict], None]):
+    """Report the size of the card and of the chart in it, as drawn in the browser."""
+
+
+def _fit_plot_size(
+    card: tuple[float, float],
+    chart: tuple[float, float],
+    plot: tuple[int, int],
+    ratio: float | None,
+) -> tuple[int, int]:
+    """Return the plot size that fills a card without scaling the chart.
+
+    The axes and legend take the room between the plot and the chart. The plot
+    gets the rest of the card, as the largest rectangle with the given ratio of
+    width to height, or all of it without a ratio.
+
+    Args:
+        card: Width and height of the card in pixels.
+        chart: Width and height of the chart as drawn, around a plot of size plot.
+        plot: Width and height of the plot as drawn.
+        ratio: Width over height the plot must keep, or None to fill the card.
+
+    Returns:
+        The (width, height) of the plot in pixels.
+    """
+    width = max(card[0] - (chart[0] - plot[0]), _MIN_PLOT_SIZE)
+    height = max(card[1] - (chart[1] - plot[1]), _MIN_PLOT_SIZE)
+    if ratio is not None:
+        width, height = min(width, height * ratio), min(height, width / ratio)
+    return round(width), round(height)
+
+
+@solara.component
+def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
+    """Draw a space chart so that it fills its card, with cells in proportion.
+
+    The plot is given an explicit size, as the largest rectangle that fits what the
+    card leaves after the axes and legend. Nothing is scaled with CSS, which would
+    put the tooltips off their marks.
+    """
+    plot_size, set_plot_size = solara.use_state(drawer.get_chart_size())
+
+    if not isinstance(chart, alt.Chart | alt.LayerChart):
+        # A chart from post_process that is placed side by side or stacked
+        # (hconcat, vconcat) has no single plot to size, so draw it as it is.
+        solara.FigureAltair(chart, on_click=None, on_hover=None)
+        return
+
+    ratio = None
+    if drawer.keeps_aspect:
+        x_range = drawer.viz_xmax - drawer.viz_xmin
+        y_range = drawer.viz_ymax - drawer.viz_ymin
+        if x_range > 0 and y_range > 0:
+            ratio = x_range / y_range
+
+    def on_measured(sizes):
+        new_size = _fit_plot_size(sizes["card"], sizes["chart"], plot_size, ratio)
+        if max(abs(a - b) for a, b in zip(new_size, plot_size)) >= _PLOT_SIZE_STEP:
+            set_plot_size(new_size)
+
+    _ChartFit(event_measured=on_measured)
+    solara.FigureAltair(
+        chart.properties(width=plot_size[0], height=plot_size[1]),
+        on_click=None,
+        on_hover=None,
+    )
+
+
 @solara.component
 def SpaceRendererComponent(
     model: Model,
@@ -350,8 +426,7 @@ def SpaceRendererComponent(
             final_chart = renderer.post_process(final_chart)
 
         final_chart = final_chart.configure_view(stroke="black", strokeWidth=1.5)
-
-        solara.FigureAltair(final_chart, on_click=None, on_hover=None)
+        _FittedAltairChart(final_chart, renderer.space_drawer)
         return None
 
 

@@ -4,11 +4,13 @@ import random
 import re
 import unittest
 
+import altair as alt
 import ipyvue
 import ipyvuetify as vw
 import pandas as pd
 import pytest
 import solara
+from solara.widgets import VegaLite
 
 import mesa
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
@@ -27,6 +29,7 @@ from mesa.visualization.solara_viz import (
     UserInputs,
     _build_model_init_kwargs,
     _check_model_params,
+    _fit_plot_size,
     _validate_model_params,
     copy_renderer,
 )
@@ -885,3 +888,59 @@ def test_grid_cards_scale_images_to_fit():
     assert "max-height: 100%" in css[0]
     assert "max-width: 100%" in css[0]
     assert "object-fit: contain" in css[0]
+
+
+def test_fit_plot_size_keeps_the_ratio_in_the_room_left_by_axes_and_legend():
+    """The plot is the largest rectangle with the space's ratio that fits."""
+    # A 450x350 plot drawn in a 547x392 chart leaves 97 px and 42 px for the extras.
+    chart, plot = (547, 392), (450, 350)
+
+    # Height limits a square plot: 390 - 42 = 348 px.
+    assert _fit_plot_size((456, 390), chart, plot, 1.0) == (348, 348)
+    # Width limits it: 300 - 97 = 203 px.
+    assert _fit_plot_size((300, 390), chart, plot, 1.0) == (203, 203)
+    # A wide space is limited by width, a tall one by height.
+    assert _fit_plot_size((600, 600), chart, plot, 3.0) == (503, 168)
+    assert _fit_plot_size((600, 600), chart, plot, 0.5) == (279, 558)
+    # Without a ratio the plot fills the room.
+    assert _fit_plot_size((600, 500), chart, plot, None) == (503, 458)
+    # A card too small for the extras still gets a drawable plot.
+    assert _fit_plot_size((10, 10), chart, plot, 1.0) == (50, 50)
+
+
+def test_space_renderer_component_sizes_altair_chart_from_state():
+    """The Altair chart is drawn at an explicit plot size, so nothing is scaled."""
+
+    class GridModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((4, 2), torus=False, random=self.random)
+
+    model = GridModel()
+    renderer = SpaceRenderer(model, backend="altair").setup_structure().render()
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []), handle_error=False
+    )
+    (chart,) = rc.find(VegaLite).widgets
+    # The first draw uses the drawer's size, in the proportions of the space.
+    assert (chart.spec["width"], chart.spec["height"]) == (450, 225)
+    assert chart.spec.get("autosize") is None
+
+
+def test_space_renderer_component_draws_concat_charts_as_they_are():
+    """A post_process chart that is not a single or layered chart is not resized."""
+
+    class GridModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((4, 2), torus=False, random=self.random)
+
+    model = GridModel()
+    renderer = SpaceRenderer(model, backend="altair").setup_structure().render()
+    renderer.post_process = lambda chart: alt.hconcat(chart, chart)
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []), handle_error=False
+    )
+    (chart,) = rc.find(VegaLite).widgets
+    assert "hconcat" in chart.spec
+    assert "width" not in chart.spec
