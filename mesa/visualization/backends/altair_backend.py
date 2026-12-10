@@ -476,6 +476,8 @@ class AltairBackend(AbstractRenderer):
 
         # Determine space dimensions
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
+        # The space drawer decides whether there are axes; the agents follow it.
+        axis = alt.Undefined if self.space_drawer.has_axes else None
 
         chart = (
             alt.Chart(df)
@@ -485,13 +487,13 @@ class AltairBackend(AbstractRenderer):
                     "x:Q",
                     title=xlabel,
                     scale=alt.Scale(type="linear", domain=[xmin, xmax]),
-                    axis=None,
+                    axis=axis,
                 ),
                 y=alt.Y(
                     "y:Q",
                     title=ylabel,
                     scale=alt.Scale(type="linear", domain=[ymin, ymax]),
-                    axis=None,
+                    axis=axis,
                 ),
                 size=alt.Size("size:Q", legend=None, scale=alt.Scale(domain=[0, 50])),
                 shape=alt.Shape(
@@ -645,20 +647,31 @@ class AltairBackend(AbstractRenderer):
         Returns:
             An Altair chart of the squares for the property layer.
         """
+        width, height = data.shape
+        x = np.repeat(np.arange(width), height)
+        y = np.tile(np.arange(height), width)
         df = pd.DataFrame(
             {
-                "x": np.repeat(np.arange(data.shape[0]), data.shape[1]),
-                "y": np.tile(np.arange(data.shape[1] - 1, -1, -1), data.shape[0]),
+                "x": x - 0.5,
+                "x2": x + 0.5,
+                "y": y - 0.5,
+                "y2": y + 0.5,
                 "value": data.flatten(),
             }
         )
 
+        # Each cell spans one unit around its centre, on the same scale as the grid
+        # and the agents, so all layers share their axes.
         return (
             alt.Chart(df)
             .mark_rect(opacity=opacity)
             .encode(
-                x=alt.X("x:O", axis=None),
-                y=alt.Y("y:O", axis=None),
+                x=alt.X("x:Q", scale=alt.Scale(domain=[-0.5, width - 0.5], nice=False)),
+                x2="x2",
+                y=alt.Y(
+                    "y:Q", scale=alt.Scale(domain=[-0.5, height - 0.5], nice=False)
+                ),
+                y2="y2",
                 color=color,
             )
             .properties(width=chart_width, height=chart_height)
@@ -719,16 +732,9 @@ class AltairBackend(AbstractRenderer):
             # filled=True makes the color encoding fill each closed hexagon
             .mark_line(filled=True, stroke=None, fillOpacity=opacity)
             .encode(
-                x=alt.X(
-                    "x:Q",
-                    scale=alt.Scale(domain=[xmin, xmax], zero=False),
-                    axis=None,
-                ),
-                y=alt.Y(
-                    "y:Q",
-                    scale=alt.Scale(domain=[ymin, ymax], zero=False),
-                    axis=None,
-                ),
+                # follow the axes of the hex grid drawn underneath
+                x=alt.X("x:Q", scale=alt.Scale(domain=[xmin, xmax], zero=False)),
+                y=alt.Y("y:Q", scale=alt.Scale(domain=[ymin, ymax], zero=False)),
                 color=color,
                 detail="cell:N",
                 order="order:Q",
