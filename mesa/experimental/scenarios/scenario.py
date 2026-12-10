@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import operator
 import warnings
 from collections import defaultdict
 from collections.abc import Sequence
@@ -281,19 +280,13 @@ class Scenario:
         is called has replication_id == PARENT_REPLICATION_ID. If this assumption does not hold, a user warning is issued.
 
         Args:
-            n: Number of replications to create.
+            n: Number of replications to create. It is passed to
+                :meth:`numpy.random.SeedSequence.spawn`, so it follows the same rules,
+                including which values are rejected and with which error.
 
         Returns:
             A list of n Scenario instances with consecutive replication ids.
-
-        Raises:
-            TypeError: If n is not an integer.
-            ValueError: If n is negative.
         """
-        # Check n here rather than relying on NumPy, whose error differs by version
-        n = operator.index(n)
-        if n < 0:
-            raise ValueError(f"n must be non-negative, got {n}")
         child_seeds = self.seed_sequence.spawn(n)
         if self.replication_id != PARENT_REPLICATION_ID:
             warnings.warn(

@@ -501,16 +501,17 @@ def test_spawn_replications_independent_parents():
 
 
 def test_spawn_replications_invalid_count():
-    """Rejected batch sizes do not consume replication ids or seeds."""
+    """Invalid counts are rejected by NumPy without using up ids or seeds."""
     parent = Scenario(rng=42)
-    parent.spawn_replications(2)
-    for n, error in [(-1, ValueError), (1.5, TypeError)]:
-        with pytest.raises(error):
-            parent.spawn_replications(n)
-    child = parent.spawn_replications(1)[0]
-    assert child.replication_id == 2
-    assert child.seed_sequence.spawn_key == (2,)
-    # NumPy integers are accepted, as before
+    # NumPy raises ValueError for a negative count from 2.5 and OverflowError before
+    with pytest.raises((ValueError, OverflowError)):
+        parent.spawn_replications(-1)
+    with pytest.raises(TypeError):
+        parent.spawn_replications(1.5)
+    children = parent.spawn_replications(2)
+    assert [child.replication_id for child in children] == [0, 1]
+    assert [child.seed_sequence.spawn_key for child in children] == [(0,), (1,)]
+    # NumPy integers are accepted
     assert len(parent.spawn_replications(np.int64(2))) == 2
 
 
