@@ -10,6 +10,7 @@ import pytest
 from mesa import Agent, Model
 from mesa.discrete_space import (
     CellAgent,
+    FixedAgent,
     HexGrid,
     Network,
     OrthogonalMooreGrid,
@@ -160,6 +161,25 @@ def test_one_cell_per_agent_in_a_discrete_space(model):
     with pytest.raises(ValueError, match="already has cell"):
         settler.home = model.ground[2, 2]
     assert model.ground[2, 2].agents == [settler]
+
+
+@pytest.mark.parametrize("agent_type", [CellAgent, FixedAgent])
+def test_cell_agent_cannot_enter_space_already_occupied_by_location(model, agent_type):
+    """A cell agent cannot be placed where its CellLocation already is."""
+
+    class Resident(agent_type):
+        home = CellLocation("ground")
+
+    resident = Resident(model)
+    resident.home = model.ground[1, 1]
+
+    for target in (model.ground[1, 1], model.ground[2, 2]):
+        with pytest.raises(ValueError, match="already has home"):
+            resident.cell = target
+
+    assert resident.cell is None
+    assert resident.home is model.ground[1, 1]
+    assert model.ground[1, 1].agents == [resident]
 
 
 @pytest.mark.parametrize("second_space", ["ground", "alias"])
