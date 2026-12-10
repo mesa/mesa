@@ -51,6 +51,32 @@ class BaseSpaceDrawer:
         self.viz_ymin = None
         self.viz_ymax = None
 
+    # Grid cells and hexagons keep their shape when this is True.
+    keeps_aspect = False
+
+    def get_chart_size(self, max_width=450, max_height=350):
+        """Get the size of an Altair chart that fits the space.
+
+        Spaces that keep their aspect ratio (grids) get a chart with the same
+        proportions as their limits, as the Matplotlib backend draws them. Other
+        spaces fill the given box.
+
+        Args:
+            max_width: Largest width of the chart in pixels.
+            max_height: Largest height of the chart in pixels.
+
+        Returns:
+            A tuple of (width, height) in pixels.
+        """
+        if not self.keeps_aspect:
+            return max_width, max_height
+        x_range = self.viz_xmax - self.viz_xmin
+        y_range = self.viz_ymax - self.viz_ymin
+        if x_range <= 0 or y_range <= 0:
+            return max_width, max_height
+        scale = min(max_width / x_range, max_height / y_range)
+        return round(x_range * scale), round(y_range * scale)
+
     def get_viz_limits(self):
         """Get visualization limits for the space.
 
@@ -67,6 +93,8 @@ class BaseSpaceDrawer:
 
 class OrthogonalSpaceDrawer(BaseSpaceDrawer):
     """Drawer for orthogonal grid spaces (OrthogonalMooreGrid, OrthogonalVonNeumannGrid)."""
+
+    keeps_aspect = True
 
     def __init__(self, space: OrthogonalGrid):
         """Initialize the orthogonal space drawer.
@@ -115,6 +143,7 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
+        ax.set_aspect("equal", adjustable="box")
 
         # Draw grid lines
         for x in np.arange(-0.5, self.space.width, 1):
@@ -124,12 +153,14 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
         return ax
 
-    def draw_altair(self, chart_width=450, chart_height=350, **draw_chart_kwargs):
+    def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the orthogonal grid using Altair.
 
         Args:
-            chart_width: Width for the shown chart
-            chart_height: Height for the shown chart
+            chart_width: Width for the shown chart. Defaults to a width that
+                keeps the cells in proportion.
+            chart_height: Height for the shown chart. Defaults to a height that
+                keeps the cells in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
 
         Examples:
@@ -149,9 +180,10 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         }
 
         # for chart properties
+        default_width, default_height = self.get_chart_size()
         chart_props = {
-            "width": chart_width,
-            "height": chart_height,
+            "width": chart_width if chart_width is not None else default_width,
+            "height": chart_height if chart_height is not None else default_height,
         }
         chart_props.update(draw_chart_kwargs)
 
@@ -191,6 +223,8 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
 class HexSpaceDrawer(BaseSpaceDrawer):
     """Drawer for hexagonal grid spaces."""
+
+    keeps_aspect = True
 
     def __init__(self, space: HexGrid):
         """Initialize the hexagonal space drawer.
@@ -295,12 +329,14 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         ax.add_collection(LineCollection(list(edges), **line_kwargs))
         return ax
 
-    def draw_altair(self, chart_width=450, chart_height=350, **draw_chart_kwargs):
+    def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the hexagonal grid using Altair.
 
         Args:
-            chart_width: Width for the shown chart
-            chart_height: Height for the shown chart
+            chart_width: Width for the shown chart. Defaults to a width that
+                keeps the cells in proportion.
+            chart_height: Height for the shown chart. Defaults to a height that
+                keeps the cells in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
 
         Examples:
@@ -317,9 +353,10 @@ class HexSpaceDrawer(BaseSpaceDrawer):
             "opacity": draw_chart_kwargs.pop("opacity", 0.8),
         }
 
+        default_width, default_height = self.get_chart_size()
         chart_props = {
-            "width": chart_width,
-            "height": chart_height,
+            "width": chart_width if chart_width is not None else default_width,
+            "height": chart_height if chart_height is not None else default_height,
         }
         chart_props.update(draw_chart_kwargs)
 
@@ -358,22 +395,16 @@ class HexSpaceDrawer(BaseSpaceDrawer):
 class NetworkSpaceDrawer(BaseSpaceDrawer):
     """Drawer for network-based spaces."""
 
-    def __init__(
-        self,
-        space: Network,
-        layout_alg=nx.spring_layout,
-        layout_kwargs=None,
-    ):
+    def __init__(self, space: Network):
         """Initialize the network space drawer.
+
+        Nodes are drawn at their cell positions, which the ``layout`` argument
+        of :class:`~mesa.discrete_space.Network` sets.
 
         Args:
             space: The network space to draw
-            layout_alg: NetworkX layout algorithm to use
-            layout_kwargs: Keyword arguments for the layout algorithm
         """
         super().__init__(space)
-        self.layout_alg = layout_alg
-        self.layout_kwargs = layout_kwargs if layout_kwargs is not None else {"seed": 0}
 
         # gather locations for nodes in network
         self.graph = self.space.G
@@ -457,8 +488,10 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         Returns:
             Altair chart object representing the network.
         """
-        nodes_df = pd.DataFrame(self.pos).T.reset_index()
-        nodes_df.columns = ["node", "x", "y"]
+        nodes_df = pd.DataFrame(
+            [(node, pos[0], pos[1]) for node, pos in self.pos.items()],
+            columns=["node", "x", "y"],
+        )
 
         edges_df = pd.DataFrame(self.graph.edges(), columns=["source", "target"])
         edge_positions = edges_df.merge(

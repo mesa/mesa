@@ -6,8 +6,9 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import solara
+from matplotlib import rcParams
 
-from mesa.visualization.utils import update_counter
+from mesa.visualization.utils import convert_to_vega_color, update_counter
 
 
 def make_altair_plot_component(
@@ -81,11 +82,21 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     )
 
     if len(measures_to_plot) > 0:
-        color_args = {}
         if isinstance(measure, dict):
-            color_args["scale"] = alt.Scale(
-                domain=list(measure.keys()), range=list(measure.values())
+            colors = list(measure.values())
+        else:
+            # Matplotlib's colour cycle, in the order the measures are given
+            cycle = rcParams["axes.prop_cycle"].by_key()["color"]
+            colors = [cycle[i % len(cycle)] for i in range(len(measures_to_plot))]
+        color_args = {
+            "scale": alt.Scale(
+                domain=measures_to_plot,
+                range=[convert_to_vega_color(color) for color in colors],
             )
+        }
+        if isinstance(measure, str):
+            # As in Matplotlib, a single measure gets no legend
+            color_args["legend"] = None
         chart = chart.encode(color=alt.Color("Measure:N", **color_args))
 
     if post_process is not None:

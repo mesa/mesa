@@ -29,9 +29,15 @@ from mesa.experimental.mesa_signals.signals_util import (
     SignalType,
     _has_changed,
 )
-from mesa.time.events import _create_callable_reference
+from mesa.utils import create_callable_reference
 
 from .signal_types import ObservableSignals
+
+# A handler is held by weak reference, so it must be kept alive by something else
+_DEAD_HANDLER_MESSAGE = (
+    "handler must stay alive after subscription; a lambda or an inline partial "
+    "is collected right away, so use a method or a named function"
+)
 
 __all__ = [
     "BaseObservable",
@@ -537,9 +543,8 @@ class HasEmitters:
             list,
             {
                 key: [
-                    _create_callable_reference(
-                        handler,
-                        error_message="handler must be alive at subscription.",
+                    create_callable_reference(
+                        handler, error_message=_DEAD_HANDLER_MESSAGE
                     )
                     for handler in handlers
                 ]
@@ -589,9 +594,8 @@ class HasEmitters:
             TypeError: if ``handler`` is not callable or cannot be weak-referenced.
 
         """
-        handler_ref = _create_callable_reference(
-            handler,
-            error_message="handler must be alive at subscription.",
+        handler_ref = create_callable_reference(
+            handler, error_message=_DEAD_HANDLER_MESSAGE
         )
         handler = None
         self._register_observer(
@@ -857,9 +861,8 @@ class HasEmitters:
                 is a ``lambda`` or already dead at subscription.
             TypeError: if ``handler`` is not callable or cannot be weak-referenced.
         """
-        handler_ref = _create_callable_reference(
-            handler,
-            error_message="handler must be alive at subscription.",
+        handler_ref = create_callable_reference(
+            handler, error_message=_DEAD_HANDLER_MESSAGE
         )
         handler = None
         cls._register_observer(
@@ -876,7 +879,7 @@ class HasEmitters:
     ):
         """Shared logic to validate and register an observer reference to a dictionary."""
         if handler_ref() is None:
-            raise ValueError("handler must be alive at subscription.")
+            raise ValueError(_DEAD_HANDLER_MESSAGE)
         names = cls._process_name(observable_name)
         target_signals = cls._process_signal_type(signal_type)
 

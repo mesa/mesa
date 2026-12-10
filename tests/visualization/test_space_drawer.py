@@ -177,6 +177,19 @@ class TestNetworkSpaceDrawer:
             assert len(pos) == 2
             assert all(isinstance(coord, int | float) for coord in pos)
 
+    def test_network_layout_comes_from_network(self):
+        """Nodes are drawn where the Network's layout puts them."""
+        graph = nx.path_graph(5)
+        network = Network(
+            graph,
+            layout=lambda g: nx.spring_layout(g, seed=0),
+            random=random.Random(42),
+        )
+        drawer = NetworkSpaceDrawer(network)
+        expected = nx.spring_layout(graph, seed=0)
+        for node in graph:
+            assert tuple(drawer.pos[node]) == pytest.approx(tuple(expected[node]))
+
 
 class TestContinuousSpaceDrawer:
     """Test cases for ContinuousSpaceDrawer class."""
@@ -350,6 +363,13 @@ class TestEdgeCases:  # noqa: D101
         drawer = NetworkSpaceDrawer(network)
         assert len(drawer.pos) == 0
         assert drawer.s_default == 1  # Default when no nodes
+
+    def test_network_empty_graph_draw_altair(self):  # noqa: D102
+        network = Network(nx.Graph(), random=random.Random(42))
+        drawer = NetworkSpaceDrawer(network)
+        chart = drawer.draw_altair()
+        assert isinstance(chart, alt.LayerChart)
+        assert len(chart.layer) == 2
 
     def test_hex_grid_single_cell(self):  # noqa: D102
         grid = HexGrid([1, 1], random=random.Random(42))
