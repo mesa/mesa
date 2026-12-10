@@ -2,6 +2,7 @@
 
 import copy
 import gc
+import itertools
 import pickle
 import random
 import random as stdlib_random
@@ -363,8 +364,8 @@ def test_dynamic_modifications_to_space():
 def test_neighborhood_cache_invalidated_on_topology_change():
     """connect() and disconnect() must invalidate the cached neighborhood.
 
-    get_neighborhood() is cached, so a topology change has to clear that cache
-    or callers keep seeing the old neighbourhood. See #3379.
+    A topology change must clear cached neighborhood results or callers keep
+    seeing the old neighbourhood. See #3379.
     """
     c1 = Cell((1,), capacity=None, random=random.Random())
     c2 = Cell((2,), capacity=None, random=random.Random())
@@ -2382,6 +2383,124 @@ def test_pickling_cell():
 
     assert cell.coordinate == unpickled_cell.coordinate
     assert cell.capacity == unpickled_cell.capacity
+
+
+def test_neighborhood_cache_does_not_keep_discarded_models_alive():
+    """Cached neighborhoods must not retain cells, agents, or their model."""
+
+    def make_model_reference():
+        model = Model()
+        cells = [Cell((i,), random=random.Random(42)) for i in range(3)]
+        agents = [CellAgent(model) for _ in cells]
+
+        for cell, agent in zip(cells, agents, strict=True):
+            cell.add_agent(agent)
+
+        for left, right in itertools.pairwise(cells):
+            left.connect(right)
+            right.connect(left)
+
+        for cell in cells:
+            cell.get_neighborhood(radius=2)
+
+        return weakref.ref(model)
+
+    model_ref = make_model_reference()
+    gc.collect()
+
+    assert model_ref() is None
+
+
+def test_neighborhood_cache_is_invalidated_by_topology_changes():
+    """A topology change must invalidate cached neighborhoods on other cells."""
+    cells = [Cell((i,), random=random.Random(42)) for i in range(3)]
+    first, second, third = cells
+
+    first.connect(second)
+    initial_neighborhood = first.get_neighborhood(radius=2)
+    assert set(initial_neighborhood) == {second}
+    assert first.get_neighborhood(radius=2) is initial_neighborhood
+
+    # The first cell is not directly modified, but its radius-2 neighborhood
+    # changes when a connection is added one hop away.
+    second.connect(third)
+    updated_neighborhood = first.get_neighborhood(radius=2)
+    assert set(updated_neighborhood) == {second, third}
+    assert updated_neighborhood is not initial_neighborhood
+
+    second.disconnect(third)
+    assert set(first.get_neighborhood(radius=2)) == {second}
+
+
+def test_pickling_cell_after_warming_neighborhood_cache():
+    """Derived neighborhood caches are not serialized and are rebuilt on use."""
+    cell = Cell((1,), random=random.Random(42))
+    cell.get_neighborhood()
+
+    unpickled_cell = pickle.loads(pickle.dumps(cell))  # noqa: S301
+
+    assert unpickled_cell.coordinate == cell.coordinate
+    assert len(unpickled_cell.get_neighborhood()) == 0
+
+
+def test_pickling_discrete_space_resets_neighborhood_caches():
+    """Unpickling a space restores empty derived caches for every cell."""
+    grid = OrthogonalMooreGrid((3, 3), torus=False, random=random.Random(42))
+
+    # Warm both cache paths on every cell before serializing the space.
+    for cell in grid._cells.values():
+        _ = cell.neighborhood
+        _ = cell.get_neighborhood(radius=2, include_center=True)
+
+    restored_grid = pickle.loads(pickle.dumps(grid, protocol=pickle.HIGHEST_PROTOCOL))  # noqa: S301
+
+    # DiscreteSpace.__setstate__ reconnects cells and initializes their caches.
+    for cell in restored_grid._cells.values():
+        assert cell._neighborhood_cache == {}
+        assert cell._neighborhood_radius1 is None
+
+    center = restored_grid[(1, 1)]
+    assert len(center.neighborhood) == 8
+    assert center.neighborhood is center.neighborhood
+
+    radius2 = center.get_neighborhood(radius=2, include_center=True)
+    assert len(radius2) == 9
+    assert center.get_neighborhood(radius=2, include_center=True) is radius2
+
+
+@pytest.mark.parametrize(
+    ("radius", "include_center"),
+    [
+        (1, False),
+        (1, True),
+        (2, False),
+        (2, True),
+        (3, False),
+        (3, True),
+    ],
+)
+def test_neighborhood_cache_is_reused_and_invalidated_for_each_query_key(
+    radius: int, include_center: bool
+):
+    """The direct-neighborhood slot and dictionary keys are reused and invalidated."""
+    cells = [Cell((i,), random=random.Random(42)) for i in range(4)]
+    for left, right in itertools.pairwise(cells):
+        left.connect(right)
+        right.connect(left)
+
+    cell = cells[0]
+    cached = cell.get_neighborhood(radius=radius, include_center=include_center)
+    assert cell.get_neighborhood(radius=radius, include_center=include_center) is cached
+    assert (cell in cached) is include_center
+
+    if radius == 1 and not include_center:
+        assert cell.neighborhood is cached
+
+    cell.disconnect(cells[1])
+    updated = cell.get_neighborhood(radius=radius, include_center=include_center)
+    assert updated is not cached
+    assert (cell in updated) is include_center
+    assert cells[1] not in updated
 
 
 def test_large_radius_neighborhood():

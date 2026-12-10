@@ -4,6 +4,7 @@ import random
 import re
 import unittest
 
+import ipyvue
 import ipyvuetify as vw
 import pandas as pd
 import pytest
@@ -837,3 +838,28 @@ def test_post_process_texts_not_duplicated_on_rerender():
     for _ in range(3):
         SpaceRendererComponent.f(model, renderer, [])
         assert len(renderer.canvas.texts) == 1
+
+
+def test_grid_cards_scale_images_to_fit():
+    """Images in the default grid cards must be constrained to their card."""
+
+    class EmptyModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+
+    def Text(model):
+        return solara.Text("component")
+
+    _, rc = solara.render(
+        SolaraViz(EmptyModel(), components=[Text]), handle_error=False
+    )
+
+    css = [
+        str(widget.template)
+        for widget in rc.find(ipyvue.VueTemplate).widgets
+        if ".vgl-item img" in str(widget.template)
+    ]
+    assert len(css) == 1
+    assert "max-height: 100%" in css[0]
+    assert "max-width: 100%" in css[0]
+    assert "object-fit: contain" in css[0]
