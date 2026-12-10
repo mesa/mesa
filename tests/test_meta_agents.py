@@ -2,6 +2,8 @@
 
 import copy
 import pickle
+from types import MethodType
+from weakref import WeakMethod
 
 import pytest
 
@@ -10,6 +12,7 @@ from mesa.discrete_space.cell_agent import CellAgent
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import extract_class
+from mesa.utils import _SerializableMethod
 
 
 class CustomAgent(Agent):
@@ -274,12 +277,37 @@ def test_create_repeated_instances_with_descriptor_parent():
     assert swarm1.cell == grid[2, 2]
 
 
+def _record_power(self):
+    self.recorded_power = sum(
+        agent.power for agent in self.model.meta_agents.members_of(self)
+    )
+
+
+def test_serializable_method_equality_and_hash():
+    """Equal, unhashable owners still have distinct, hashable bound methods."""
+    first_owner, second_owner = [], []
+    first = _SerializableMethod(_record_power, first_owner)
+    second = _SerializableMethod(_record_power, second_owner)
+
+    assert first_owner == second_owner
+    assert first != second
+    assert first == _SerializableMethod(_record_power, first_owner)
+    assert hash(first) == hash(MethodType(_record_power, first_owner))
+
+
 @pytest.mark.parametrize("copy_model", ["pickle", "deepcopy"])
 def test_model_with_meta_agents_can_be_copied(setup_agents, copy_model):
     """A model with meta-agents survives pickling and deep-copying."""
     model, agents = setup_agents
-    model.meta_agents.create("Team", agents[:2], meta_attributes={"size": 2})
+    agents[0].power, agents[1].power = 2, 3
+    original_team = model.meta_agents.create(
+        "Team",
+        agents[:2],
+        meta_attributes={"size": 2},
+        meta_methods={"record_power": _record_power},
+    )
     model.meta_agents.create("Team", agents[2:], meta_attributes={"size": 2})
+    model.schedule_event(WeakMethod(original_team.record_power)(), at=1)
 
     if copy_model == "pickle":
         copied = pickle.loads(pickle.dumps(model))  # noqa: S301
@@ -292,3 +320,10 @@ def test_model_with_meta_agents_can_be_copied(setup_agents, copy_model):
     for team in teams:
         assert team.size == 2
         assert len(set(copied.meta_agents.members_of(team))) == 2
+
+    copied.run_for(1)
+    assert teams[0].recorded_power == 5
+    assert teams[0].record_power.__self__ is teams[0]
+    assert teams[0].record_power.__func__ is _record_power
+    assert not hasattr(teams[1], "record_power")
+    assert not hasattr(original_team, "recorded_power")

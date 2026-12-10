@@ -131,6 +131,30 @@ def convert_numpy_scalar(value: Any) -> int | float | bool:
     raise TypeError(f"{type(value).__name__} is not a numpy scalar")
 
 
+class _SerializableMethod:
+    """Bind a callable while pickling its function and owner directly."""
+
+    __slots__ = ("__func__", "__self__", "__weakref__")
+
+    def __init__(self, function: Callable, owner: Any):
+        """Store the callable and its bound owner."""
+        self.__func__ = function
+        self.__self__ = owner
+
+    def __call__(self, *args, **kwargs):
+        """Call the function with its bound owner."""
+        return self.__func__(self.__self__, *args, **kwargs)
+
+    def __eq__(self, other):
+        if not isinstance(other, _SerializableMethod):
+            return NotImplemented
+        return self.__self__ is other.__self__ and self.__func__ == other.__func__
+
+    def __hash__(self):
+        # Native methods remain hashable even when their owner is unhashable.
+        return hash(MethodType(self.__func__, self.__self__))
+
+
 def create_callable_reference(
     function: Callable[..., None],
 ) -> ReferenceType[Any] | WeakMethod:
@@ -141,7 +165,7 @@ def create_callable_reference(
     if isinstance(function, types.FunctionType) and function.__name__ == "<lambda>":
         raise ValueError("function must be alive at Event creation.")
 
-    if isinstance(function, MethodType):
+    if isinstance(function, (MethodType, _SerializableMethod)):
         function_ref = WeakMethod(function)
     else:
         try:
