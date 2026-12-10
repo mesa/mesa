@@ -10,6 +10,7 @@ import pytest
 from mesa import Agent, Model
 from mesa.discrete_space import (
     CellAgent,
+    FixedAgent,
     HexGrid,
     Network,
     OrthogonalMooreGrid,
@@ -160,6 +161,63 @@ def test_one_cell_per_agent_in_a_discrete_space(model):
     with pytest.raises(ValueError, match="already has cell"):
         settler.home = model.ground[2, 2]
     assert model.ground[2, 2].agents == [settler]
+
+
+@pytest.mark.parametrize("base", [CellAgent, FixedAgent])
+def test_cell_agent_cell_after_a_location_in_the_same_space(model, base):
+    """A CellAgent's cell is refused where a location already placed the agent."""
+
+    class Settler(base):
+        home = CellLocation("ground")
+
+    settler = Settler(model)
+    settler.home = model.ground[2, 2]
+    for target in (model.ground[2, 2], model.ground[3, 3]):
+        with pytest.raises(ValueError, match="already has home"):
+            settler.cell = target
+        assert settler.cell is None
+        assert model.ground[2, 2].agents == [settler]
+        assert settler not in model.ground[3, 3].agents
+
+    settler.home = None
+    settler.cell = model.ground[3, 3]  # no other cell there now
+    assert model.ground[3, 3].agents == [settler]
+
+
+def test_cell_agent_move_into_a_space_where_a_location_has_a_cell(model):
+    """Moving a CellAgent from another space is checked as well."""
+
+    class Settler(CellAgent):
+        home = CellLocation("ground")
+
+    settler = Settler(model)
+    settler.home = model.ground[2, 2]
+    settler.cell = model.districts[1, 1]
+    with pytest.raises(ValueError, match="already has home"):
+        settler.cell = model.ground[3, 3]
+    assert settler.cell is model.districts[1, 1]
+    assert settler not in model.ground[3, 3].agents
+
+
+def test_plain_cell_attribute_is_not_checked(model):
+    """A plain ``cell`` attribute, on an agent that isn't a CellAgent, is ignored."""
+    for value in ("T-cell", model.ground[1, 1]):
+        citizen = Citizen(model)
+        citizen.cell = value
+        citizen.home = model.ground[2, 2]
+        assert citizen.home is model.ground[2, 2]
+
+
+def test_cell_agent_moves_when_a_location_space_is_missing(model):
+    """A location without a cell doesn't need its space for CellAgent moves."""
+
+    class Commuter(CellAgent):
+        work = CellLocation("nowhere")  # the model has no model.nowhere
+
+    commuter = Commuter(model)
+    commuter.cell = model.ground[1, 1]
+    commuter.cell = model.ground[2, 2]
+    assert commuter.cell is model.ground[2, 2]
 
 
 @pytest.mark.parametrize("second_space", ["ground", "alias"])

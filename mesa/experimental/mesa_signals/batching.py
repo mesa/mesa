@@ -79,6 +79,8 @@ def _aggregate_observable(
 ) -> list[Message]:
     """Aggregate ObservableSignals: keep old from first, new from last.
 
+    A computed property sends only old, since its new value is not known
+    until it is read, so its signals aggregate to the first one.
     If old == new after aggregation, return empty list (no net change).
     """
     if not signals:
@@ -86,6 +88,9 @@ def _aggregate_observable(
 
     first = signals[0]
     last = signals[-1]
+
+    if "new" not in last.additional_kwargs:
+        return [first]
 
     old = first.additional_kwargs["old"]
     new = last.additional_kwargs["new"]

@@ -55,6 +55,11 @@ class BaseSpaceDrawer:
     # Grid cells and hexagons keep their shape when this is True.
     keeps_aspect = False
 
+    # Whether the space is drawn with axes. Every Altair layer drawn on the space
+    # follows this, because Vega-Lite can't combine a layer that hides its axes
+    # with one that doesn't.
+    has_axes = True
+
     def get_chart_size(self, max_width=450, max_height=350):
         """Get the size of an Altair chart that fits the space.
 
@@ -172,8 +177,8 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         """
         # for axis and grid styling
         axis_kwargs = {
-            "xlabel": draw_chart_kwargs.pop("xlabel", "X"),
-            "ylabel": draw_chart_kwargs.pop("ylabel", "Y"),
+            "xlabel": draw_chart_kwargs.pop("xlabel", ""),
+            "ylabel": draw_chart_kwargs.pop("ylabel", ""),
             "grid_color": draw_chart_kwargs.pop("grid_color", "gray"),
             "grid_dash": draw_chart_kwargs.pop(
                 "grid_dash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
@@ -382,12 +387,14 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], zero=False),
-                    axis=None,
+                    axis=alt.Axis(grid=False),
+                    title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], zero=False),
-                    axis=None,
+                    axis=alt.Axis(grid=False),
+                    title="",
                 ),
                 detail="edge_id:N",
                 order="point_order:Q",
@@ -399,6 +406,8 @@ class HexSpaceDrawer(BaseSpaceDrawer):
 
 class NetworkSpaceDrawer(BaseSpaceDrawer):
     """Drawer for network-based spaces."""
+
+    has_axes = False
 
     def __init__(self, space: Network):
         """Initialize the network space drawer.
@@ -701,8 +710,18 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             alt.Chart(pd.DataFrame([{}]))
             .mark_rect(color="transparent")
             .encode(
-                x=alt.X(scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax])),
-                y=alt.Y(scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax])),
+                x=alt.X(
+                    "x:Q",
+                    scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax]),
+                    axis=alt.Axis(grid=False),
+                    title="",
+                ),
+                y=alt.Y(
+                    "y:Q",
+                    scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax]),
+                    axis=alt.Axis(grid=False),
+                    title="",
+                ),
             )
             .properties(**chart_props)
         )
@@ -822,12 +841,14 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax]),
-                    axis=None,
+                    axis=alt.Axis(grid=False),
+                    title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax]),
-                    axis=None,
+                    axis=alt.Axis(grid=False),
+                    title="",
                 ),
                 detail="line_id:N",
             )
