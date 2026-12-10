@@ -13,7 +13,7 @@ import numpy as np
 from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
 from mesa.experimental.data_collection import BaseDataRecorder, DatasetConfig
-from mesa.experimental.data_collection.snapshot import Snapshot
+from mesa.experimental.data_collection.snapshot import Schema, Snapshot
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -82,6 +82,7 @@ class BaseDataSet(abc.ABC):
             raise ValueError("please pass one or more fields to collect")
 
         self._attributes = fields
+        self._schema = Schema(fields)
         self._collector = operator.attrgetter(*self._attributes)
         self._closed = False
 
@@ -168,9 +169,9 @@ class AgentDataSet[A: Agent](BaseDataSet):
         self._check_closed()
         key = ("unique_id",)
         if self._use_dirty_flag:  # record the cached data, as .data returns it
-            return Snapshot.from_rows(self._attributes, self.data, key)
+            return Snapshot.from_rows(self._attributes, self.data, key, self._schema)
         rows = (self._collector(agent) for agent in self.agents)
-        return Snapshot.from_values(self._attributes, rows, key)
+        return Snapshot.from_values(self._attributes, rows, key, self._schema)
 
     def set_dirty_flag(self) -> None:
         """Mark the dataset as dirty.
@@ -217,7 +218,7 @@ class ModelDataSet[M: Model](BaseDataSet):
 
     def snapshot(self) -> Snapshot:
         """Return the current model data as a snapshot with one row."""
-        return Snapshot.from_rows(self._attributes, [self.data])
+        return Snapshot.from_rows(self._attributes, [self.data], schema=self._schema)
 
     def close(self):
         """Close the data set."""
@@ -246,6 +247,7 @@ class TableDataSet:
             raise ValueError("please pass one or more fields to collect")
 
         self.fields = fields if isinstance(fields, list) else [fields]
+        self._schema = Schema(self.fields)
         self.rows = []
 
     def add_row(self, row: dict[str, Any]):
@@ -324,7 +326,9 @@ class TableDataSet:
             RuntimeError: if the dataset has been closed
 
         """
-        return Snapshot.from_rows(self.fields, self.get_rows_since(start))
+        return Snapshot.from_rows(
+            self.fields, self.get_rows_since(start), schema=self._schema
+        )
 
     def close(self):
         """Close the data set."""
