@@ -337,6 +337,22 @@ class AltairBackend(AbstractRenderer):
         Returns:
             alt.Chart: The Altair chart representing the agents, or None if no agents.
         """
+        title = kwargs.pop("title", "")
+        xlabel = kwargs.pop("xlabel", "")
+        ylabel = kwargs.pop("ylabel", "")
+        cmap = kwargs.pop("cmap", "viridis")
+        vmin = kwargs.pop("vmin", None)
+        vmax = kwargs.pop("vmax", None)
+
+        if kwargs:
+            unused = ", ".join(sorted(kwargs))
+            warnings.warn(
+                f"The following arguments are unused with the Altair backend: {unused}. "
+                "They only apply with the Matplotlib backend.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         if arguments["loc"].size == 0:
             return None
 
@@ -384,12 +400,6 @@ class AltairBackend(AbstractRenderer):
                 stroke_colors.append(main_color)
         df["viz_fill_color"] = fill_colors
         df["viz_stroke_color"] = stroke_colors
-
-        # Extract additional parameters from kwargs
-        # FIXME: Add more parameters to kwargs
-        title = kwargs.pop("title", "")
-        xlabel = kwargs.pop("xlabel", "")
-        ylabel = kwargs.pop("ylabel", "")
 
         # Tooltip list for interactivity
         tooltip_list = []
@@ -440,10 +450,6 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Handle custom colormapping
-        cmap = kwargs.pop("cmap", "viridis")
-        vmin = kwargs.pop("vmin", None)
-        vmax = kwargs.pop("vmax", None)
-
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
         if color_is_numeric:
             color_min = vmin if vmin is not None else df["original_color"].min()

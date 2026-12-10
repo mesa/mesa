@@ -333,6 +333,32 @@ def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
     assert actual_alphas_by_position == pytest.approx(expected_alphas)
 
 
+def test_matplotlib_backend_image_markers_apply_axis_labels(tmp_path):
+    """Image markers apply setup labels without passing them to AnnotationBbox."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[(0, 0)]
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(marker=str(image_path)),
+        title="Population",
+        xlabel="Column",
+        ylabel="Row",
+    )
+    try:
+        result = renderer.draw_agents()
+
+        assert result.get_title() == "Population"
+        assert result.get_xlabel() == "Column"
+        assert result.get_ylabel() == "Row"
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
     """Image, string, and tuple markers keep their groups and positions."""
     image_path = tmp_path / "marker.png"
@@ -407,6 +433,101 @@ def test_matplotlib_backend_draw_agents():
     }
     result = mb.draw_agents(arguments)
     assert result == mb.ax
+
+
+def test_matplotlib_backend_forwards_scatter_kwargs_without_warning():
+    """Extra setup options reach scatter without warning or being consumed."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    scatter = MagicMock(wraps=mb.ax.scatter)
+    mb.ax.scatter = scatter
+    arguments = {
+        "loc": np.array([[0, 0]]),
+        "marker": np.array(["o"]),
+        "zorder": np.array([1]),
+        "s": np.array([5]),
+        "c": np.array([1.0]),
+        "alpha": np.array([1.0]),
+        "edgecolors": np.array([]),
+        "linewidths": np.array([1]),
+    }
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        mb.draw_agents(arguments, edgecolors="red")
+
+    assert not recorded
+    scatter.assert_called_once()
+    assert scatter.call_args.kwargs["edgecolors"] == "red"
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_setup_agents_shared_options_work_in_both_backends(backend):
+    """Shared setup options configure titles, labels, and numeric colors."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for kind, cell in enumerate(model.grid.all_cells, start=1):
+        agent = CellAgent(model)
+        agent.cell = cell
+        agent.kind = kind
+
+    options = {
+        "title": "Population",
+        "xlabel": "Column",
+        "ylabel": "Row",
+        "cmap": "plasma",
+        "vmin": 0,
+        "vmax": 3,
+    }
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.kind), **options
+    )
+
+    try:
+        with warnings.catch_warnings(record=True) as recorded:
+            warnings.simplefilter("always")
+            result = renderer.draw_agents()
+
+        assert not recorded
+        assert renderer.draw_agent_kwargs == options
+        if backend == "matplotlib":
+            assert result.get_title() == "Population"
+            assert result.get_xlabel() == "Column"
+            assert result.get_ylabel() == "Row"
+            collection = result.collections[0]
+            assert collection.get_cmap().name == "plasma"
+            assert (collection.norm.vmin, collection.norm.vmax) == (0, 3)
+        else:
+            chart = result.to_dict()
+            assert chart["title"] == "Population"
+            assert chart["encoding"]["x"]["title"] == "Column"
+            assert chart["encoding"]["y"]["title"] == "Row"
+            scale = chart["encoding"]["fill"]["scale"]
+            assert scale["domain"] == [0, 3]
+            plasma = colormaps["plasma"]
+            assert scale["range"][0] == to_hex(plasma(0.0), keep_alpha=True)
+            assert scale["range"][-1] == to_hex(plasma(1.0), keep_alpha=True)
+    finally:
+        if backend == "matplotlib":
+            plt.close(renderer.canvas.figure)
+
+
+def test_altair_backend_warns_for_unused_setup_agents_kwargs():
+    """Unused setup options identify their names and Matplotlib applicability."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(), edgecolors="red", plotnonfinite=True
+    )
+
+    with pytest.warns(UserWarning) as record:
+        renderer.draw_agents()
+
+    message = str(record[0].message)
+    assert "edgecolors" in message
+    assert "plotnonfinite" in message
+    assert "Matplotlib backend" in message
 
 
 def test_matplotlib_backend_draw_agents_bad_marker(monkeypatch):

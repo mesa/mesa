@@ -321,6 +321,17 @@ class MatplotlibBackend(AbstractRenderer):
         Returns:
             matplotlib.axes.Axes: The Matplotlib Axes with the agents drawn upon it.
         """
+        title = kwargs.pop("title", None)
+        xlabel = kwargs.pop("xlabel", None)
+        ylabel = kwargs.pop("ylabel", None)
+
+        if title is not None:
+            self.ax.set_title(title)
+        if xlabel is not None:
+            self.ax.set_xlabel(xlabel)
+        if ylabel is not None:
+            self.ax.set_ylabel(ylabel)
+
         if arguments["loc"].size == 0:
             return None
 
