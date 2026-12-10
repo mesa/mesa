@@ -31,7 +31,6 @@ def make_altair_plot_component(
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
     """
-
     if save_format is not None:
         warnings.warn(
             "save_format is unused with the Altair backend. "
