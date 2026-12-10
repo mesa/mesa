@@ -48,8 +48,7 @@ class Boid(ContinuousSpaceAgent):
             separate: Relative importance of avoiding close neighbors (default: 0.015)
             match: Relative importance of matching neighbors' directions (default: 0.05)
         """
-        super().__init__(space, model)
-        self.position = position
+        super().__init__(space, model, position=position)
         self.speed = speed
         self.direction = direction
         self.vision = vision

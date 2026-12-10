@@ -278,7 +278,9 @@ class Scenario:
         is called has replication_id == PARENT_REPLICATION_ID. If this assumption does not hold, a user warning is issued.
 
         Args:
-            n: Number of replications to create.
+            n: Number of replications to create. It is passed to
+                :meth:`numpy.random.SeedSequence.spawn`, so it follows the same rules,
+                including which values are rejected and with which error.
 
         Returns:
             A list of n Scenario instances with consecutive replication ids.
