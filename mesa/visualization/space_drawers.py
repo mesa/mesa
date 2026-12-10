@@ -545,7 +545,11 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_plot = (
             alt.Chart(nodes_df)
             .mark_point(**node_mark_kwargs)
-            .encode(x="x", y="y", tooltip=["node"])
+            .encode(
+                x=alt.X("x", axis=None),
+                y=alt.Y("y", axis=None),
+                tooltip=["node"],
+            )
         )
 
         chart = edge_plot + node_plot

@@ -14,7 +14,11 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
-from mesa.visualization.backends.abstract_renderer import AbstractRenderer, get_colormap
+from mesa.visualization.backends.abstract_renderer import (
+    AbstractRenderer,
+    get_colormap,
+    get_marker,
+)
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -203,6 +207,8 @@ class AltairBackend(AbstractRenderer):
 
         for agent in space.agents:
             portray_input = agent_portrayal(agent)
+            if portray_input is None:
+                continue  # a portrayal of None hides the agent
             aps: AgentPortrayalStyle
 
             if isinstance(portray_input, dict):
@@ -268,7 +274,7 @@ class AltairBackend(AbstractRenderer):
 
             # Map marker to Altair shape; warn and fall back to circle for
             # markers Vega cannot draw (including image paths).
-            raw_marker = (
+            raw_marker = get_marker(
                 aps.marker if aps.marker is not None else style_fields.get("marker")
             )
             if raw_marker in marker_to_shape_map:
@@ -331,6 +337,22 @@ class AltairBackend(AbstractRenderer):
         Returns:
             alt.Chart: The Altair chart representing the agents, or None if no agents.
         """
+        title = kwargs.pop("title", "")
+        xlabel = kwargs.pop("xlabel", "")
+        ylabel = kwargs.pop("ylabel", "")
+        cmap = kwargs.pop("cmap", "viridis")
+        vmin = kwargs.pop("vmin", None)
+        vmax = kwargs.pop("vmax", None)
+
+        if kwargs:
+            unused = ", ".join(sorted(kwargs))
+            warnings.warn(
+                f"The following arguments are unused with the Altair backend: {unused}. "
+                "They only apply with the Matplotlib backend.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         if arguments["loc"].size == 0:
             return None
 
@@ -357,19 +379,15 @@ class AltairBackend(AbstractRenderer):
 
         fill_colors = []
         stroke_colors = []
-        for i in range(len(df)):
-            filled = df["is_filled"][i]
-            main_color = df["original_color"][i]
-            stroke_spec = (
-                df["original_stroke"][i]
-                if isinstance(df["original_stroke"][i], str)
-                else None
-            )
+        # Iterate over the columns, as indexing df by row costs microseconds per value
+        for filled, main_color, stroke in zip(
+            df["is_filled"], df["original_color"], df["original_stroke"]
+        ):
+            stroke_spec = stroke if isinstance(stroke, str) else None
             if filled:
                 fill_colors.append(main_color)
-                # Matplotlib outlines a marker in its own colour by default
-                # a number colour goes through a colormap for the fill only,
-                # vega can't read it as a stroke colour
+                # Matplotlib outlines a marker in its own colour by default.
+                # A number colour gets its outline from the colour scale below.
                 default_stroke = main_color if isinstance(main_color, str) else None
                 stroke_colors.append(
                     stroke_spec if stroke_spec is not None else default_stroke
@@ -379,12 +397,6 @@ class AltairBackend(AbstractRenderer):
                 stroke_colors.append(main_color)
         df["viz_fill_color"] = fill_colors
         df["viz_stroke_color"] = stroke_colors
-
-        # Extract additional parameters from kwargs
-        # FIXME: Add more parameters to kwargs
-        title = kwargs.pop("title", "")
-        xlabel = kwargs.pop("xlabel", "")
-        ylabel = kwargs.pop("ylabel", "")
 
         # Tooltip list for interactivity
         tooltip_list = []
@@ -435,31 +447,32 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Handle custom colormapping
-        cmap = kwargs.pop("cmap", "viridis")
-        vmin = kwargs.pop("vmin", None)
-        vmax = kwargs.pop("vmax", None)
-
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
         if color_is_numeric:
             color_min = vmin if vmin is not None else df["original_color"].min()
             color_max = vmax if vmax is not None else df["original_color"].max()
 
             cmap = get_colormap(cmap, "agents")
-            fill_encoding = alt.Fill(
-                "original_color:Q",
-                scale=_make_color_scale(
-                    _sample_colors(cmap),
-                    color_min,
-                    color_max,
-                    binned=cmap.N <= _SAMPLES,
-                ),
+            color_scale = _make_color_scale(
+                _sample_colors(cmap), color_min, color_max, binned=cmap.N <= _SAMPLES
             )
+            fill_encoding = alt.Fill("original_color:Q", scale=color_scale)
         else:
             fill_encoding = alt.Fill(
                 "viz_fill_color:N",
                 scale=None,
                 title="Color",
             )
+
+        # Matplotlib outlines a marker in its own colour, so a number colour uses the
+        # fill's scale. One encoding can't mix that scale with colours set through
+        # edgecolors, so it's only used when no agent sets them.
+        if color_is_numeric and df["original_stroke"].isna().all():
+            stroke_encoding = alt.Stroke(
+                "original_color:Q", scale=color_scale, legend=None
+            )
+        else:
+            stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
 
         # Determine space dimensions
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
@@ -498,7 +511,7 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(domain=[0, 1], range=[0, 1]),
                 ),
                 fill=fill_encoding,
-                stroke=alt.Stroke("viz_stroke_color:N", scale=None),
+                stroke=stroke_encoding,
                 strokeWidth=alt.StrokeWidth("strokeWidth:Q", scale=None),
                 tooltip=tooltip_list,
                 # A higher zorder is painted on top, as in Matplotlib

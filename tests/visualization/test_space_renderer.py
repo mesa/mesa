@@ -548,3 +548,33 @@ def test_altair_chart_size_is_unchanged_for_other_spaces():
     network = Network(nx.path_graph(4), random=model.random)
 
     assert NetworkSpaceDrawer(network).get_chart_size() == (450, 350)
+
+
+def test_altair_network_with_agents_has_no_axes():
+    """Every layer of a network drawn with agents hides its axes.
+
+    Vega-Lite can't compile the layered chart when the node layer keeps its axes
+    and the edge and agent layers don't, so nothing was drawn (#4463).
+    """
+    model = mesa.Model(rng=42)
+    model.grid = Network(nx.cycle_graph(6), random=model.random)
+    for node in (0, 2, 4):
+        CellAgent(model).cell = model.grid[node]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+    sr.render()
+
+    def layer_encodings(spec):
+        # the structure is itself a layer of the edges and the nodes
+        for layer in spec.get("layer", []):
+            if "encoding" in layer:
+                yield layer["encoding"]
+            yield from layer_encodings(layer)
+
+    encodings = list(layer_encodings(sr.canvas.to_dict()))
+    assert len(encodings) == 3  # edges, nodes and agents
+    for encoding in encodings:
+        # a missing axis means the default axis is shown
+        assert encoding["x"].get("axis", "default") is None
+        assert encoding["y"].get("axis", "default") is None
