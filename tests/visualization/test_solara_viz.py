@@ -207,6 +207,33 @@ def test_altair_plot_converts_matplotlib_colors(color, expected, mocker):
     assert chart.to_dict()["encoding"]["color"]["scale"]["range"] == [expected]
 
 
+@pytest.mark.parametrize(
+    ("measure", "colors"),
+    [
+        ("Balance", ["#1f77b4ff"]),
+        (["Debt", "Balance", "Income"], ["#1f77b4ff", "#ff7f0eff", "#2ca02cff"]),
+    ],
+)
+def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
+    """Measures get Matplotlib's colors in the order given, and one measure no legend."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt", "Income": "income"}
+    )
+    model.balance, model.debt, model.income = 37, 5, 12
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    color = post_process.call_args.args[0].to_dict()["encoding"]["color"]
+    names = [measure] if isinstance(measure, str) else measure
+    assert color["scale"] == {"domain": names, "range": colors}
+    assert ("legend" in color and color["legend"] is None) == isinstance(measure, str)
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_solara_viz_backends(mocker, backend):
     """Validates BOTH backends using the modern API."""
