@@ -1344,10 +1344,8 @@ def test_backend_collect_agent_data_projects_3d_continuous_positions(backend_cls
         random=model.random,
     )
 
-    agent_1 = ContinuousSpaceAgent(space, model)
-    agent_1.position = [0.1, 0.2, 0.3]
-    agent_2 = ContinuousSpaceAgent(space, model)
-    agent_2.position = [0.4, 0.5, 0.6]
+    ContinuousSpaceAgent(space, model, position=[0.1, 0.2, 0.3])
+    ContinuousSpaceAgent(space, model, position=[0.4, 0.5, 0.6])
 
     def agent_portrayal(agent):
         return AgentPortrayalStyle(

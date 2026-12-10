@@ -287,11 +287,11 @@ def test_continuous_location_next_to_continuous_space_agent(model):
     class Boid(ContinuousSpaceAgent):
         view = ContinuousLocation("opinion")
 
-    others = [ContinuousSpaceAgent(model.opinion, model) for _ in range(3)]
-    for other in others:
-        other.position = [0.9, 0.9]
-    boid = Boid(model.air, model)
-    boid.position = [50.0, 50.0]
+    others = [
+        ContinuousSpaceAgent(model.opinion, model, position=[0.9, 0.9])
+        for _ in range(3)
+    ]
+    boid = Boid(model.air, model, position=[50.0, 50.0])
     boid.view = [0.1, 0.1]
 
     np.testing.assert_array_equal(boid.position, [50.0, 50.0])
@@ -325,8 +325,7 @@ def test_one_point_per_agent_in_a_continuous_space(model):
     class Viewer(ContinuousSpaceAgent):
         view = ContinuousLocation("opinion")
 
-    viewer = Viewer(model.opinion, model)
-    viewer.position = [0.5, 0.5]
+    viewer = Viewer(model.opinion, model, position=[0.5, 0.5])
     with pytest.raises(ValueError, match=r"already in model.opinion"):
         viewer.view = [0.5, 0.5]
 
