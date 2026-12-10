@@ -335,9 +335,7 @@ class TestVoronoiSpaceDrawer:
         assert "line_id" in chart.encoding.detail.shorthand
         mark = chart.to_dict()["mark"]
         assert mark["color"] == "black"
-        assert mark["strokeDash"] == pytest.approx(
-            [100 / 72, 1.65 * 100 / 72]
-        )
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
         assert mark["opacity"] == 1.0
 

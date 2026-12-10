@@ -27,6 +27,7 @@ OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
 
+
 class BaseSpaceDrawer:
     """Base class for all space drawers.
 
@@ -807,9 +808,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             "strokeDash": draw_chart_kwargs.pop(
                 "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
             ),
-            "strokeWidth": draw_chart_kwargs.pop(
-                "strokeWidth", _POINTS_TO_PIXELS
-            ),
+            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", _POINTS_TO_PIXELS),
             "opacity": draw_chart_kwargs.pop("opacity", 1.0),
         }
 
