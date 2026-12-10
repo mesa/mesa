@@ -1166,7 +1166,9 @@ def test_agent_and_agenttype_reporters_mixed_types():
 
     dc = DataCollector(
         agent_reporters={"wealth": "wealth", "note": "note", "items": "items"},
-        agenttype_reporters={Worker: {"wealth": "wealth", "double": lambda a: a.wealth * 2}},
+        agenttype_reporters={
+            Worker: {"wealth": "wealth", "double": lambda a: a.wealth * 2}
+        },
     )
     dc.collect(model)
 
