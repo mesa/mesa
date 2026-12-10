@@ -63,6 +63,16 @@ def test_boltzmann_model_init_variants():  # noqa: D103
     assert model.grid.height == 9
 
 
+def test_boltzmann_wealth_legend_matches_agent_colors():
+    """The Wealth legend reads the values the agents are colored by."""
+    from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
+
+    spec = app.post_process(app.renderer.canvas).to_dict()
+    agents = spec["layer"][-1]["encoding"]
+    assert spec["encoding"]["color"]["field"] == agents["fill"]["field"]
+    assert spec["encoding"]["color"]["type"] == "quantitative"
+
+
 def test_conways_game_model():  # noqa: D103
     from mesa.examples.basic.conways_game_of_life import app  # noqa: PLC0415
 

@@ -14,7 +14,11 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
-from mesa.visualization.backends.abstract_renderer import AbstractRenderer, get_colormap
+from mesa.visualization.backends.abstract_renderer import (
+    AbstractRenderer,
+    get_colormap,
+    get_marker,
+)
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -203,6 +207,8 @@ class AltairBackend(AbstractRenderer):
 
         for agent in space.agents:
             portray_input = agent_portrayal(agent)
+            if portray_input is None:
+                continue  # a portrayal of None hides the agent
             aps: AgentPortrayalStyle
 
             if isinstance(portray_input, dict):
@@ -268,7 +274,7 @@ class AltairBackend(AbstractRenderer):
 
             # Map marker to Altair shape; warn and fall back to circle for
             # markers Vega cannot draw (including image paths).
-            raw_marker = (
+            raw_marker = get_marker(
                 aps.marker if aps.marker is not None else style_fields.get("marker")
             )
             if raw_marker in marker_to_shape_map:
@@ -331,6 +337,22 @@ class AltairBackend(AbstractRenderer):
         Returns:
             alt.Chart: The Altair chart representing the agents, or None if no agents.
         """
+        title = kwargs.pop("title", "")
+        xlabel = kwargs.pop("xlabel", "")
+        ylabel = kwargs.pop("ylabel", "")
+        cmap = kwargs.pop("cmap", "viridis")
+        vmin = kwargs.pop("vmin", None)
+        vmax = kwargs.pop("vmax", None)
+
+        if kwargs:
+            unused = ", ".join(sorted(kwargs))
+            warnings.warn(
+                f"The following arguments are unused with the Altair backend: {unused}. "
+                "They only apply with the Matplotlib backend.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         if arguments["loc"].size == 0:
             return None
 
@@ -357,14 +379,11 @@ class AltairBackend(AbstractRenderer):
 
         fill_colors = []
         stroke_colors = []
-        for i in range(len(df)):
-            filled = df["is_filled"][i]
-            main_color = df["original_color"][i]
-            stroke_spec = (
-                df["original_stroke"][i]
-                if isinstance(df["original_stroke"][i], str)
-                else None
-            )
+        # Iterate over the columns, as indexing df by row costs microseconds per value
+        for filled, main_color, stroke in zip(
+            df["is_filled"], df["original_color"], df["original_stroke"]
+        ):
+            stroke_spec = stroke if isinstance(stroke, str) else None
             if filled:
                 fill_colors.append(main_color)
                 # Matplotlib outlines a marker in its own colour by default.
@@ -378,12 +397,6 @@ class AltairBackend(AbstractRenderer):
                 stroke_colors.append(main_color)
         df["viz_fill_color"] = fill_colors
         df["viz_stroke_color"] = stroke_colors
-
-        # Extract additional parameters from kwargs
-        # FIXME: Add more parameters to kwargs
-        title = kwargs.pop("title", "")
-        xlabel = kwargs.pop("xlabel", "")
-        ylabel = kwargs.pop("ylabel", "")
 
         # Tooltip list for interactivity
         tooltip_list = []
@@ -434,10 +447,6 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Handle custom colormapping
-        cmap = kwargs.pop("cmap", "viridis")
-        vmin = kwargs.pop("vmin", None)
-        vmax = kwargs.pop("vmax", None)
-
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
         if color_is_numeric:
             color_min = vmin if vmin is not None else df["original_color"].min()
