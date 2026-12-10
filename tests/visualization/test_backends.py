@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import to_hex, to_rgba
 from PIL import Image
 
@@ -240,6 +241,55 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
         assert sorted(actual, key=repr) == sorted(expected, key=repr)
     finally:
         plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize(
+    ("markers", "zorders", "values", "scatter_kwargs", "limits", "colors"),
+    [
+        (("o", "s"), (1, 1), (0, 1), {}, (0, 1), (0, 1)),
+        (("o", "o"), (1, 2), (0, 1), {}, (0, 1), None),
+        (("o", "s"), (1, 2), (0, 1), {"vmin": 0, "vmax": 2}, (0, 2), None),
+        (("o", "s"), (1, 2), (0, 1), {"vmin": -1}, (-1, 1), None),
+        (("o", "s", "o"), (1, 1, 2), (np.nan, 0, 1), {}, (0, 1), None),
+    ],
+)
+def test_matplotlib_numeric_agent_colors_share_normalization(
+    markers, zorders, values, scatter_kwargs, limits, colors
+):
+    """Numeric agent colors share limits across scatter groups."""
+    backend = MatplotlibBackend(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    data = {
+        "loc": np.array([(i, 0) for i in range(len(values))]),
+        "marker": np.array(markers),
+        "zorder": np.array(zorders),
+        "s": np.ones(len(values)),
+        "c": np.array(values),
+        "alpha": np.ones(len(values)),
+        "edgecolors": np.array(["none"] * len(values)),
+        "linewidths": np.zeros(len(values)),
+    }
+    try:
+        backend.draw_agents(data, **scatter_kwargs)
+        assert all(
+            (collection.norm.vmin, collection.norm.vmax) == limits
+            for collection in backend.ax.collections
+        )
+        if colors is not None:
+            FigureCanvasAgg(backend.ax.figure).draw()
+            actual = {
+                int(position[0]): color
+                for collection in backend.ax.collections
+                for position, color in zip(
+                    collection.get_offsets(), collection.get_facecolors()
+                )
+            }
+            np.testing.assert_allclose(
+                [actual[0], actual[1]],
+                colormaps["viridis"](np.asarray(colors, dtype=float)),
+            )
+    finally:
+        plt.close(backend.ax.figure)
 
 
 def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):

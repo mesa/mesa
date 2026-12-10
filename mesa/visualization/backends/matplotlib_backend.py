@@ -368,6 +368,7 @@ class MatplotlibBackend(AbstractRenderer):
 
         self.ax.get_figure().canvas.draw()
 
+        scatter_mask = np.ones(len(marker), dtype=bool)
         for mark in image_markers:
             if mark not in image_cache:
                 image = Image.open(mark)
@@ -380,6 +381,7 @@ class MatplotlibBackend(AbstractRenderer):
 
             cache_entry = image_cache[mark]
             mask_marker = marker_ids == codes[mark]
+            scatter_mask[mask_marker] = False
 
             unique_sizes = np.unique(msize[mask_marker])
 
@@ -419,6 +421,21 @@ class MatplotlibBackend(AbstractRenderer):
                                 **scatter_kwargs,
                             )
                             self.ax.add_artist(ab)
+
+        colors = arguments["c"]
+        if colors.ndim == 1 and colors.dtype.kind in "biuf":
+            norm = (
+                kwargs["colorizer"].norm
+                if kwargs.get("colorizer") is not None
+                else kwargs.get("norm")
+            )
+            if not isinstance(norm, Normalize):
+                norm = ScalarMappable(norm=norm).norm
+                norm.vmin = kwargs.pop("vmin", None)
+                norm.vmax = kwargs.pop("vmax", None)
+                kwargs["norm"] = norm
+            # Share the scale across groups; image colors do not contribute.
+            norm.autoscale_None(np.ma.masked_invalid(colors[scatter_mask]))
 
         for mark in regular_markers:
             mask_marker = marker_ids == codes[mark]
