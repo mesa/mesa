@@ -907,7 +907,7 @@ def test_parquet_recorder_summary_no_files():
 
 
 def test_parquet_recorder_cleanup_on_delete():
-    """Test that __del__ flushes buffers."""
+    """Test that deleting the recorder writes its buffers."""
     pytest.importorskip("pyarrow")
 
     with tempfile.TemporaryDirectory() as temp_dir:
