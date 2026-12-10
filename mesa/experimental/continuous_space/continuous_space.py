@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from itertools import compress
 from random import Random
 from typing import TYPE_CHECKING
@@ -405,16 +405,52 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return agents, dists[indices]
 
     def in_bounds(self, point: ArrayLike) -> bool:
-        """Check if point is inside the bounds of the space.
+        """Check if a point, or every point in an array of points, is inside the bounds.
+
+        Args:
+            point: One point with a coordinate per dimension, or several points
+                as an array (or nested sequence) of shape ``(n_points, n_dims)``.
+
+        Returns:
+            True if the point, or every one of the points, is inside the bounds.
+            The bounds are included.
 
         Raises:
-            ValueError: If the point doesn't have one coordinate per dimension.
+            ValueError: If a point doesn't have one coordinate per dimension.
         """
-        # Plain floats are faster than numpy for the handful of values involved
-        for value, lower, upper in zip(point, self._lower, self._upper, strict=True):
+        if (
+            not isinstance(point, np.ndarray)
+            and len(point)
+            and isinstance(point[0], Sequence | np.ndarray)
+        ):
+            point = np.asarray(point)  # a nested sequence holds several points
+
+        if isinstance(point, np.ndarray) and point.ndim != 1:
+            n_coordinates = point.shape[-1] if point.ndim else 0
+            if n_coordinates != self.ndims:
+                subject = "points have" if point.ndim > 1 else "point has"
+                raise ValueError(self._dimension_error(n_coordinates, subject))
+            return bool(
+                (
+                    (point >= self.dimensions[:, 0]) & (point <= self.dimensions[:, 1])
+                ).all()
+            )
+
+        # A single point: plain floats are faster than numpy for so few values
+        if len(point) != self.ndims:
+            raise ValueError(self._dimension_error(len(point), "point has"))
+        for value, lower, upper in zip(point, self._lower, self._upper):
             if not lower <= value <= upper:
                 return False
         return True
+
+    def _dimension_error(self, n_coordinates: int, subject: str) -> str:
+        """Return the message for a point with the wrong number of coordinates."""
+        plural = "" if n_coordinates == 1 else "s"
+        return (
+            f"{subject} {n_coordinates} coordinate{plural}, but the space has "
+            f"{self.ndims} dimensions"
+        )
 
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:
         """Wrap point into the bounds, skipping the numpy work if it is already inside."""

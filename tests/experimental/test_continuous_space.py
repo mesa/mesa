@@ -259,9 +259,27 @@ def test_in_bounds_edges_and_dimensions():
     assert not space.in_bounds([np.nan, 5])
     assert not space.in_bounds([np.inf, 5])
 
-    for point in ([5.0], [5.0, 5.0, 5.0]):
-        with pytest.raises(ValueError):
-            space.in_bounds(point)
+    message = "point has 1 coordinate, but the space has 2 dimensions"
+    with pytest.raises(ValueError, match=message):
+        space.in_bounds([5.0])
+    message = "point has 3 coordinates, but the space has 2 dimensions"
+    with pytest.raises(ValueError, match=message):
+        space.in_bounds(np.array([5.0, 5.0, 5.0]))
+
+
+def test_in_bounds_several_points():
+    """in_bounds checks that every point of an array of points is inside."""
+    space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
+
+    assert space.in_bounds(np.array([[1, 2], [10, 20]]))
+    assert not space.in_bounds(np.array([[1, 2], [30, 4]]))
+    assert space.in_bounds([[1, 2], (3, 4)])
+    assert not space.in_bounds([(1, 2), (-1, 4)])
+    assert space.in_bounds(np.empty((0, 2)))
+
+    message = "points have 3 coordinates, but the space has 2 dimensions"
+    with pytest.raises(ValueError, match=message):
+        space.in_bounds(np.ones((4, 3)))
 
 
 @pytest.mark.parametrize("torus", [False, True])
