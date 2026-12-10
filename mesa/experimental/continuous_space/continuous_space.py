@@ -418,18 +418,20 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         Raises:
             ValueError: If a point doesn't have one coordinate per dimension.
         """
-        if (
-            not isinstance(point, np.ndarray)
-            and len(point)
-            and isinstance(point[0], Sequence | np.ndarray)
-        ):
-            point = np.asarray(point)  # a nested sequence holds several points
+        if not isinstance(point, np.ndarray):
+            # Several points (a nested sequence) and a single number go through numpy
+            try:
+                use_numpy = len(point) and isinstance(point[0], Sequence | np.ndarray)
+            except TypeError:  # a number such as 5.0 or np.float64(5.0) has no len
+                use_numpy = True
+            if use_numpy:
+                point = np.asarray(point)
 
         if isinstance(point, np.ndarray) and point.ndim != 1:
             n_coordinates = point.shape[-1] if point.ndim else 0
             if n_coordinates != self.ndims:
                 subject = "points have" if point.ndim > 1 else "point has"
-                raise ValueError(self._dimension_error(n_coordinates, subject))
+                raise ValueError(self._describe_dimension_error(n_coordinates, subject))
             return bool(
                 (
                     (point >= self.dimensions[:, 0]) & (point <= self.dimensions[:, 1])
@@ -438,18 +440,19 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         # A single point: plain floats are faster than numpy for so few values
         if len(point) != self.ndims:
-            raise ValueError(self._dimension_error(len(point), "point has"))
+            raise ValueError(self._describe_dimension_error(len(point), "point has"))
         for value, lower, upper in zip(point, self._lower, self._upper):
             if not lower <= value <= upper:
                 return False
         return True
 
-    def _dimension_error(self, n_coordinates: int, subject: str) -> str:
+    def _describe_dimension_error(self, n_coordinates: int, subject: str) -> str:
         """Return the message for a point with the wrong number of coordinates."""
-        plural = "" if n_coordinates == 1 else "s"
+        coordinates = "coordinate" if n_coordinates == 1 else "coordinates"
+        dimensions = "dimension" if self.ndims == 1 else "dimensions"
         return (
-            f"{subject} {n_coordinates} coordinate{plural}, but the space has "
-            f"{self.ndims} dimensions"
+            f"{subject} {n_coordinates} {coordinates}, but the space has "
+            f"{self.ndims} {dimensions}"
         )
 
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:

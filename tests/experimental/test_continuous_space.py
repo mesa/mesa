@@ -266,6 +266,18 @@ def test_in_bounds_edges_and_dimensions():
     with pytest.raises(ValueError, match=message):
         space.in_bounds(np.array([5.0, 5.0, 5.0]))
 
+    # a single number is a point without coordinates, whatever its type
+    message = "point has 0 coordinates, but the space has 2 dimensions"
+    for number in (5.0, 5, np.float64(5.0), np.array(5.0)):
+        with pytest.raises(ValueError, match=message):
+            space.in_bounds(number)
+
+    line = ContinuousSpace([[0, 10]], random=Model(rng=42).random)
+    assert line.in_bounds([10.0])
+    message = "point has 2 coordinates, but the space has 1 dimension$"
+    with pytest.raises(ValueError, match=message):
+        line.in_bounds([1.0, 2.0])
+
 
 def test_in_bounds_several_points():
     """in_bounds checks that every point of an array of points is inside."""
