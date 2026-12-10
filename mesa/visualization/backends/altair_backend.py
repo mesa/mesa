@@ -19,13 +19,11 @@ from mesa.visualization.backends.abstract_renderer import (
     get_colormap,
     get_marker,
 )
+from mesa.visualization.utils import _POINTS_TO_PIXELS
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
-
-# Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
-_POINTS_TO_PIXELS = 100 / 72
 
 # SVG paths (a box from -1 to 1 centered on the origin) for Matplotlib markers
 # that have no named Vega shape. Vega scales a custom path to the mark size.

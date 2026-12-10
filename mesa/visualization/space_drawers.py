@@ -21,6 +21,7 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.visualization.utils import _POINTS_TO_PIXELS
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -178,9 +179,11 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         axis_kwargs = {
             "xlabel": draw_chart_kwargs.pop("xlabel", ""),
             "ylabel": draw_chart_kwargs.pop("ylabel", ""),
-            "grid_color": draw_chart_kwargs.pop("grid_color", "lightgray"),
-            "grid_dash": draw_chart_kwargs.pop("grid_dash", [2, 2]),
-            "grid_width": draw_chart_kwargs.pop("grid_width", 1),
+            "grid_color": draw_chart_kwargs.pop("grid_color", "gray"),
+            "grid_dash": draw_chart_kwargs.pop(
+                "grid_dash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
+            ),
+            "grid_width": draw_chart_kwargs.pop("grid_width", _POINTS_TO_PIXELS),
             "grid_opacity": draw_chart_kwargs.pop("grid_opacity", 1),
         }
 
@@ -353,8 +356,10 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         """
         mark_kwargs = {
             "color": draw_chart_kwargs.pop("color", "black"),
-            "strokeDash": draw_chart_kwargs.pop("strokeDash", [2, 2]),
-            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", 1),
+            "strokeDash": draw_chart_kwargs.pop(
+                "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
+            ),
+            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", _POINTS_TO_PIXELS),
             "opacity": draw_chart_kwargs.pop("opacity", 0.8),
         }
 
@@ -819,9 +824,11 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         # Define default properties for the mark
         mark_kwargs = {
             "color": draw_chart_kwargs.pop("color", "black"),
-            "strokeDash": draw_chart_kwargs.pop("strokeDash", [2, 2]),
-            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", 1),
-            "opacity": draw_chart_kwargs.pop("opacity", 0.8),
+            "strokeDash": draw_chart_kwargs.pop(
+                "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
+            ),
+            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", _POINTS_TO_PIXELS),
+            "opacity": draw_chart_kwargs.pop("opacity", 1.0),
         }
 
         chart_props = {"width": chart_width, "height": chart_height}

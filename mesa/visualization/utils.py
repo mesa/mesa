@@ -3,6 +3,9 @@
 import solara
 from matplotlib.colors import to_hex
 
+# Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
+_POINTS_TO_PIXELS = 100 / 72
+
 update_counter = solara.reactive(0)
 
 
