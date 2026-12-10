@@ -93,8 +93,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Args:
             args: arguments to pass onto super
             rng: Seed for the random number generator. Accepts any value accepted by
-                numpy.random.default_rng(). Ignored if a Scenario instance is passed;
-                used to instantiate the scenario when a Scenario class is passed.
+                numpy.random.default_rng(). ``model.random`` is seeded from the same
+                seed sequence, so models that share a generator share its initial
+                draws as well. Ignored if a Scenario instance is passed; used to
+                instantiate the scenario when a Scenario class is passed.
             scenario: A Scenario instance or subclass to use for this model. If a class
                 is passed it is instantiated with rng. If an instance is passed, rng
                 must not be set.

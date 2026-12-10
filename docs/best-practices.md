@@ -91,11 +91,26 @@ first = Model(rng=generator)
 generator.random()
 second = Model(rng=generator)
 
-assert first.rng is second.rng is generator
-assert first.random is not second.random
-assert first.random.getstate() == second.random.getstate()
+print(first.random.random() == second.random.random())
+# True
 ```
 
-For reproducible replications with different streams, create a scenario with
-an integer seed and pass each child from `scenario.spawn_replications(n)` to
-a separate model.
+For distinct, reproducible streams, give each model its own integer seed or
+its own generator from `generator.spawn()`:
+
+```python
+import numpy as np
+from mesa import Model
+
+model0 = Model(rng=0)
+model1 = Model(rng=1)
+
+generator = np.random.default_rng(42)
+first_generator, second_generator = generator.spawn(2)
+model2 = Model(rng=first_generator)
+model3 = Model(rng=second_generator)
+```
+
+`scenario.spawn_replications(n)` (experimental) does the same for you: create
+a scenario with an integer seed and pass each child from
+`scenario.spawn_replications(n)` to a separate model.
