@@ -44,6 +44,24 @@ def _require_cell(agent: HasCellProtocol, action: str) -> Cell:
     return agent.cell
 
 
+def _check_cell_location_conflicts(agent: HasCellProtocol, cell: Cell) -> None:
+    """Reject placing an agent twice in a space declared by a CellLocation."""
+    for location in getattr(agent, "_mesa_locations", ()):
+        space = location._space(agent)
+        cells = getattr(space, "_cells", None)
+        existing = agent.__dict__.get(location._key)
+        if (
+            cells is not None
+            and existing is not None
+            and cells.get(cell.coordinate) is cell
+        ):
+            raise ValueError(
+                f"{type(agent).__name__}.cell would put the agent in "
+                f"model.{location.space_name}, where it already has {location.name}: "
+                "an agent has at most one cell in a discrete space."
+            )
+
+
 class HasCell:
     """Descriptor for cell movement behavior."""
 
@@ -63,6 +81,8 @@ class HasCell:
 
         # Attempt to add first
         if cell is not None:
+            if old_cell is None:
+                _check_cell_location_conflicts(self, cell)
             cell.add_agent(self)
 
         if old_cell is not None:
@@ -117,6 +137,7 @@ class FixedCell(HasCell):
             raise ValueError("Cannot move agent in FixedCell")
         if cell is None:
             return  # still unplaced, nothing to do
+        _check_cell_location_conflicts(self, cell)
         cell.add_agent(self)
         self._mesa_cell = cell
 
