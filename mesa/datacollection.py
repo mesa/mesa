@@ -36,12 +36,15 @@ import types
 import warnings
 from copy import deepcopy
 from functools import partial
+from operator import attrgetter
 
 from mesa import Agent
 from mesa.exceptions import TableMissingException
 
 with contextlib.suppress(ImportError):
     import pandas as pd
+
+_IMMUTABLE_TYPES = (type(None), str, int, float, tuple)
 
 
 class DataCollector:
@@ -128,6 +131,8 @@ class DataCollector:
         self._agent_records = {}
         self._agenttype_records = {}
         self.tables = {}
+        self._agent_attr_names = {}
+        self._agenttype_attr_names = {}
 
         # add the signal of the validation of model reporter
         self._validated = False
@@ -231,6 +236,22 @@ class DataCollector:
         self.model_reporters[name] = reporter
         self.model_vars[name] = []
 
+    def _resolve_agent_reporter(self, name, reporter):
+        """Normalize an agent reporter spec to ``(callable, attr_name | None)``."""
+        if isinstance(reporter, str):
+            return attrgetter(reporter), reporter
+
+        if isinstance(reporter, list):
+            self._check_list_reporter(name, reporter)
+            func, params = reporter[0], reporter[1]
+
+            def func_with_params(agent):
+                return func(agent, *params)
+
+            return func_with_params, None
+
+        return reporter, None
+
     def _new_agent_reporter(self, name, reporter):
         """Add a new agent-level reporter to collect.
 
@@ -240,34 +261,12 @@ class DataCollector:
                       function with parameters placed in a list that returns the
                       variable when given an agent instance.
         """
-        # Check if the reporter is an attribute string
-        if isinstance(reporter, str):
-            attribute_name = reporter
-
-            def attr_reporter(agent):
-                try:
-                    return getattr(agent, attribute_name)
-                except AttributeError as e:
-                    raise AttributeError(
-                        f"Agent {agent.unique_id} of type {type(agent).__name__} "
-                        f"has no attribute '{attribute_name}' (reporter: '{name}')"
-                    ) from e
-
-            reporter = attr_reporter
-
-        elif isinstance(reporter, list):
-            self._check_list_reporter(name, reporter)
-            func, params = reporter[0], reporter[1]
-
-            def func_with_params(agent):
-                return func(agent, *params)
-
-            reporter = func_with_params
-
-        # For other types (like lambda functions, method of a class/instance),
-        # it's already suitable to be used as a reporter directly.
-
-        self.agent_reporters[name] = reporter
+        func, attr_name = self._resolve_agent_reporter(name, reporter)
+        self.agent_reporters[name] = func
+        if attr_name is not None:
+            self._agent_attr_names[name] = attr_name
+        else:
+            self._agent_attr_names.pop(name, None)
 
     def _new_agenttype_reporter(self, agent_type, name, reporter):
         """Add a new agent-type-level reporter to collect.
@@ -281,32 +280,14 @@ class DataCollector:
         """
         if agent_type not in self.agenttype_reporters:
             self.agenttype_reporters[agent_type] = {}
+            self._agenttype_attr_names[agent_type] = {}
 
-        # Use the same logic as _new_agent_reporter
-        if isinstance(reporter, str):
-            attribute_name = reporter
-
-            def attr_reporter(agent):
-                try:
-                    return getattr(agent, attribute_name)
-                except AttributeError as e:
-                    raise AttributeError(
-                        f"Agent {agent.unique_id} of type {type(agent).__name__} "
-                        f"has no attribute '{attribute_name}' (reporter: '{name}')"
-                    ) from e
-
-            reporter = attr_reporter
-
-        elif isinstance(reporter, list):
-            self._check_list_reporter(name, reporter)
-            func, params = reporter[0], reporter[1]
-
-            def func_with_params(agent):
-                return func(agent, *params)
-
-            reporter = func_with_params
-
-        self.agenttype_reporters[agent_type][name] = reporter
+        func, attr_name = self._resolve_agent_reporter(name, reporter)
+        self.agenttype_reporters[agent_type][name] = func
+        if attr_name is not None:
+            self._agenttype_attr_names[agent_type][name] = attr_name
+        else:
+            self._agenttype_attr_names[agent_type].pop(name, None)
 
     def _new_table(self, table_name, table_columns):
         """Add a new table that objects can write to.
@@ -318,45 +299,64 @@ class DataCollector:
         new_table = {column: [] for column in table_columns}
         self.tables[table_name] = new_table
 
+    @staticmethod
+    def _collect_agent_records(step, agents, reporters, attr_names):
+        """Collect ``(step, unique_id, ...)`` rows for ``agents``."""
+        rep_funcs = tuple(reporters.values())
+        n_reps = len(rep_funcs)
+        imm = _IMMUTABLE_TYPES
+        records = []
+        append = records.append
+        agent = None
+
+        try:
+            if n_reps == 1:
+                rep = rep_funcs[0]
+                for agent in agents:
+                    value = rep(agent)
+                    append(
+                        (
+                            step,
+                            agent.unique_id,
+                            value if isinstance(value, imm) else deepcopy(value),
+                        )
+                    )
+            elif n_reps == 0:
+                for agent in agents:
+                    append((step, agent.unique_id))
+            else:
+                for agent in agents:
+                    row = [step, agent.unique_id]
+                    row_append = row.append
+                    for rep in rep_funcs:
+                        value = rep(agent)
+                        row_append(value if isinstance(value, imm) else deepcopy(value))
+                    append(tuple(row))
+        except AttributeError:
+            if agent is not None and attr_names:
+                for name, rep in reporters.items():
+                    try:
+                        rep(agent)
+                    except AttributeError as rep_err:
+                        attr_name = attr_names.get(name)
+                        if attr_name is not None:
+                            raise AttributeError(
+                                f"Agent {agent.unique_id} of type {type(agent).__name__} "
+                                f"has no attribute '{attr_name}' (reporter: '{name}')"
+                            ) from rep_err
+                        raise
+            raise
+
+        return records
+
     def _record_agents(self, model):
-        """Record agents data in a mapping of functions and agents."""
-        rep_funcs = self.agent_reporters.values()
-        # Immutable types that don't need deepcopy
-        python_immutable_types = (str, int, bool, float, tuple)
-
-        def get_reports(agent):
-            _prefix = (agent.model.time, agent.unique_id)
-            reports = []
-            for rep in rep_funcs:
-                value = rep(agent)
-                # Only deepcopy mutable types to avoid performance overhead
-                if isinstance(value, python_immutable_types):
-                    reports.append(value)
-                else:
-                    reports.append(deepcopy(value))
-            return _prefix + tuple(reports)
-
-        agent_records = map(get_reports, model.agents)
-        return agent_records
+        """Record agents data in a list of tuples."""
+        return self._collect_agent_records(
+            model.time, model.agents, self.agent_reporters, self._agent_attr_names
+        )
 
     def _record_agenttype(self, model, agent_type):
-        """Record agent-type data in a mapping of functions and agents."""
-        rep_funcs = self.agenttype_reporters[agent_type].values()
-        # Immutable types that don't need deepcopy
-        python_immutable_types = (str, int, bool, float, tuple)
-
-        def get_reports(agent):
-            _prefix = (agent.model.time, agent.unique_id)
-            reports = []
-            for rep in rep_funcs:
-                value = rep(agent)
-                # Only deepcopy mutable types to avoid performance overhead
-                if isinstance(value, python_immutable_types):
-                    reports.append(value)
-                else:
-                    reports.append(deepcopy(value))
-            return _prefix + tuple(reports)
-
+        """Record agent-type data in a list of tuples."""
         if not (isinstance(agent_type, type) and issubclass(agent_type, Agent)):
             raise ValueError(
                 f"Agent type {agent_type} is not recognized as an Agent type in the model or Agent subclass. Use an Agent (sub)class, like {model.agent_types}."
@@ -365,10 +365,13 @@ class DataCollector:
         # Collect only agents whose type is exactly agent_type. Subclasses are not
         # included: a reporter keyed on a superclass does not pick up its subclasses.
         # This is consistent regardless of whether agent_type has direct instances.
-        agents = model.agents_by_type.get(agent_type, [])
-
-        agenttype_records = map(get_reports, agents)
-        return agenttype_records
+        agents = model.agents_by_type.get(agent_type, ())
+        return self._collect_agent_records(
+            model.time,
+            agents,
+            self.agenttype_reporters[agent_type],
+            self._agenttype_attr_names.get(agent_type, {}),
+        )
 
     def collect(self, model):
         """Collect all the data for the given model object.
@@ -413,14 +416,22 @@ class DataCollector:
 
         if self.agent_reporters:
             agent_records = self._record_agents(model)
-            self._agent_records[model.time] = list(agent_records)
+            self._agent_records[model.time] = (
+                agent_records
+                if isinstance(agent_records, list)
+                else list(agent_records)
+            )
 
         if self.agenttype_reporters:
             # Preserve the previous snapshot until every reporter succeeds.
             records_by_type = {}
             for agent_type in self.agenttype_reporters:
                 agenttype_records = self._record_agenttype(model, agent_type)
-                records_by_type[agent_type] = list(agenttype_records)
+                records_by_type[agent_type] = (
+                    agenttype_records
+                    if isinstance(agenttype_records, list)
+                    else list(agenttype_records)
+                )
             self._agenttype_records[model.time] = records_by_type
 
     def add_table_row(self, table_name, row, ignore_missing=False):
