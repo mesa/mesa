@@ -203,6 +203,8 @@ class AltairBackend(AbstractRenderer):
 
         for agent in space.agents:
             portray_input = agent_portrayal(agent)
+            if portray_input is None:
+                continue  # a portrayal of None hides the agent
             aps: AgentPortrayalStyle
 
             if isinstance(portray_input, dict):

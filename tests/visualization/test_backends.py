@@ -1800,3 +1800,28 @@ def test_altair_backend_linewidths_are_converted_from_points_to_pixels(
     assert chart.data["strokeWidth"].iloc[0] == pytest.approx(pixels)
     # the value is used as pixels, not squeezed into a range
     assert chart.to_dict()["encoding"]["strokeWidth"]["scale"] is None
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_agent_portrayal_none_hides_agent(backend):
+    """An agent whose portrayal is None is left out of the drawing."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=model.random)
+    for cell in list(model.grid.all_cells)[:4]:
+        CellAgent(model).cell = cell
+    hidden = {agent for agent in model.agents if agent.unique_id % 2 == 0}
+
+    renderer = SpaceRenderer(model, backend=backend)
+    renderer.setup_agents(
+        lambda agent: None if agent in hidden else AgentPortrayalStyle(color="red")
+    )
+    data = renderer.backend_renderer.collect_agent_data(
+        model.grid, renderer.agent_portrayal
+    )
+    visible = sorted(agent.cell.coordinate for agent in model.agents - hidden)
+    assert sorted(map(tuple, data["loc"].tolist())) == visible
+    renderer.render()
+
+    # Hiding every agent draws the space without agents
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(lambda agent: None)
+    renderer.render()
