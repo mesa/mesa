@@ -1580,7 +1580,7 @@ def _uniform_alpha(space, mb, **style):
 
 
 def test_altair_backend_marker_size_is_points_squared_in_pixels():
-    """A size is in points squared like in Matplotlib, drawn at 96 pixels per inch."""
+    """A size is an area in points squared, like in Matplotlib at its 100 dpi."""
     ab = AltairBackend(space_drawer=MagicMock())
     ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
     arguments = {
@@ -1598,8 +1598,11 @@ def test_altair_backend_marker_size_is_points_squared_in_pixels():
 
     chart = ab.draw_agents(arguments)
 
-    # 6 points are 8 pixels and 12 points are 16 pixels, so the areas are 64 and 256
-    assert chart.data["size"].tolist() == pytest.approx([64, 256])
+    # a point is 100 / 72 pixels, so 36 and 144 points squared are 69.4 and 277.8
+    points_to_pixels = 100 / 72
+    assert chart.data["size"].tolist() == pytest.approx(
+        [36 * points_to_pixels**2, 144 * points_to_pixels**2]
+    )
     # the size is used as it is, so Vega does not rescale it
     assert chart.to_dict()["encoding"]["size"]["scale"] is None
 
