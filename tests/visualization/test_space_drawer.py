@@ -333,6 +333,13 @@ class TestVoronoiSpaceDrawer:
         assert isinstance(chart, alt.Chart)
         assert chart.mark.type == "line"
         assert "line_id" in chart.encoding.detail.shorthand
+        mark = chart.to_dict()["mark"]
+        assert mark["color"] == "black"
+        assert mark["strokeDash"] == pytest.approx(
+            [100 / 72, 1.65 * 100 / 72]
+        )
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
+        assert mark["opacity"] == 1.0
 
     def test_get_viz_limits(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)

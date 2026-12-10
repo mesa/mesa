@@ -21,14 +21,11 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.visualization.utils import _POINTS_TO_PIXELS
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
-
-# Matplotlib uses points for line widths and dash patterns; Altair uses pixels.
-_POINTS_TO_PIXELS = 100 / 72
-
 
 class BaseSpaceDrawer:
     """Base class for all space drawers.
@@ -807,9 +804,13 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         # Define default properties for the mark
         mark_kwargs = {
             "color": draw_chart_kwargs.pop("color", "black"),
-            "strokeDash": draw_chart_kwargs.pop("strokeDash", [2, 2]),
-            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", 1),
-            "opacity": draw_chart_kwargs.pop("opacity", 0.8),
+            "strokeDash": draw_chart_kwargs.pop(
+                "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
+            ),
+            "strokeWidth": draw_chart_kwargs.pop(
+                "strokeWidth", _POINTS_TO_PIXELS
+            ),
+            "opacity": draw_chart_kwargs.pop("opacity", 1.0),
         }
 
         chart_props = {"width": chart_width, "height": chart_height}
