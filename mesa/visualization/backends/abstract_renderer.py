@@ -8,6 +8,8 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 import numpy as np
+from matplotlib import colormaps
+from matplotlib.colors import Colormap, LinearSegmentedColormap
 
 import mesa
 from mesa.discrete_space import (
@@ -46,6 +48,20 @@ def get_marker(marker):
         marker: A Matplotlib marker or one of Vega's shape names, such as "triangle-up".
     """
     return _VEGA_MARKERS.get(marker, marker) if isinstance(marker, str) else marker
+
+
+def get_colormap(colormap: str | list | Colormap, name: str) -> Colormap:
+    """Return the Matplotlib colormap for a colormap name, a Colormap or a list of colors.
+
+    Both backends take their colors from it, so a colormap looks the same in each.
+
+    Args:
+        colormap: A Matplotlib colormap name, a Colormap, or a list of colors.
+        name: The name for a colormap made from a list of colors.
+    """
+    if isinstance(colormap, list):
+        return LinearSegmentedColormap.from_list(name, colormap)
+    return colormaps.get_cmap(colormap)
 
 
 class AbstractRenderer(ABC):
