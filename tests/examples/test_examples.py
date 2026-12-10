@@ -259,6 +259,29 @@ def test_wolf_sheep_grass_disabled():
     assert "Sheep" in df.columns
 
 
+@pytest.mark.parametrize(
+    ("initial_wolves", "initial_sheep"),
+    [(0, 10), (10, 0), (0, 0)],
+)
+def test_wolf_sheep_zero_initial_population(initial_wolves, initial_sheep):
+    """WolfSheep should run when either or both populations start at 0."""
+    model = WolfSheep(
+        scenario=WolfSheepScenario(
+            initial_wolves=initial_wolves,
+            initial_sheep=initial_sheep,
+            rng=42,
+        )
+    )
+    for _ in range(5):
+        model.step()
+    df = model.datacollector.get_model_vars_dataframe()
+    assert df.shape[0] == 6
+    if initial_wolves == 0:
+        assert (df["Wolves"] == 0).all()
+    if initial_sheep == 0:
+        assert (df["Sheep"] == 0).all()
+
+
 def test_alliance_formation_model():  # noqa: D103
     from mesa.examples.advanced.alliance_formation import app  # noqa: PLC0415
 
