@@ -1761,6 +1761,33 @@ def test_altair_backend_number_colour_gets_no_default_outline():
     assert chart.data["viz_stroke_color"].tolist() == [None, None]
 
 
+def test_altair_backend_fill_and_outline_colours_per_agent():
+    """Each agent gets its own fill and outline colour, in the order of the agents."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2], [3, 4], [5, 6]]),
+        "size": np.array([5, 5, 5]),
+        "shape": np.array(["circle", "circle", "circle"]),
+        "opacity": np.array([1.0, 1.0, 1.0]),
+        "strokeWidth": np.array([1, 1, 1]),
+        "color": np.array(["red", "blue", "green"]),
+        "filled": np.array([True, True, False]),
+        "stroke": np.array([None, "black", None]),
+        "tooltip": np.array([None, None, None]),
+        "order": np.array([1, 1, 1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    # an outline defaults to the marker colour, and an unfilled marker is drawn
+    # as its outline only
+    fill = chart.data["viz_fill_color"]
+    assert fill[:2].tolist() == ["red", "blue"]
+    assert pd.isna(fill[2])
+    assert chart.data["viz_stroke_color"].tolist() == ["red", "black", "green"]
+
+
 def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
     """Existing image files are valid Matplotlib markers and must not warn."""
     image_path = tmp_path / "icon.png"
