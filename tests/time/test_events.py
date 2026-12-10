@@ -437,6 +437,45 @@ class TestEventListPeekAhead:
         assert event_times == sorted(times)[:5]
 
 
+class TestEventListPeekEvent:
+    def test_peek_event_returns_first_without_removing(self):
+        el = EventList()
+        for t in [5.0, 1.0, 3.0]:
+            el.add_event(Event(t, _noop))
+
+        event = el.peek_event()
+        assert event.time == 1.0
+        assert len(el) == 3
+        assert el.pop_event() is event
+
+    def test_peek_event_empty_returns_none(self):
+        assert EventList().peek_event() is None
+
+    def test_peek_event_skips_canceled(self):
+        el = EventList()
+        first = Event(1.0, _noop)
+        second = Event(2.0, _noop)
+        el.add_event(first)
+        el.add_event(second)
+        first.cancel()
+
+        assert el.peek_event() is second
+        # the canceled event is dropped, and the count stays consistent
+        assert el._n_canceled == 0
+        assert len(el) == 1
+        assert not el.is_empty()
+
+    def test_peek_event_only_canceled_returns_none(self):
+        el = EventList()
+        event = Event(1.0, _noop)
+        el.add_event(event)
+        event.cancel()
+
+        assert el.peek_event() is None
+        assert el.is_empty()
+        assert el._n_canceled == 0
+
+
 class TestEventListPop:
     def test_pop_returns_earliest(self):
         el = EventList()

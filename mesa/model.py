@@ -9,7 +9,7 @@ from __future__ import annotations
 import random
 import warnings
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -61,6 +61,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         composition of this AgentSet, ensure you operate on a copy.
 
     """
+
+    # Signals the model sends with notify() rather than through @emit
+    emitted_signals: ClassVar[dict[str, set[ModelSignals]]] = {
+        "model": {ModelSignals.TIME_ADVANCING}
+    }
 
     # fixme how can we declare that "agents" is observable?
     time = (
@@ -167,18 +172,43 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
 
             return
+
+        event_list = self._event_list
+        signal = ModelSignals.TIME_ADVANCING
+
+        # The time we last announced as coming next. A handler of the
+        # announcement may schedule an event before that time, so after each
+        # announcement we look at the event list again.
+        announced = None
         while True:
-            try:
-                event = self._event_list.pop_event()
-            except IndexError:
+            event = event_list.peek_event()
+            due = event is not None and event.time <= until
+            target = event.time if due else until
+
+            # self._time is where the Observable model.time keeps its value;
+            # reading it directly keeps this loop cheap
+            if (
+                target != self._time
+                and target != announced
+                and self._has_subscribers("model", signal)
+            ):
+                # Tell observers that time is about to move to target. All events
+                # at the current time have run and model.time still has its
+                # current value, so observers read the state at that time.
+                announced = target
+                self.notify("model", signal, new_time=target)
+                # a handler may have scheduled an earlier event, so look again
+                continue
+
+            if not due:
                 break
 
-            if event.time <= until:
-                self.time = float(event.time)
-                event.execute()
-            else:
-                self._event_list.add_event(event)
-                break
+            event_list.pop_event()
+            self.time = float(event.time)
+            event.execute()
+            # an event may change state that was read for the last announcement,
+            # so announce again before time moves on
+            announced = None
 
         self.time = float(until)
 

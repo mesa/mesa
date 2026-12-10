@@ -195,7 +195,7 @@ def test_base_recorder_manual_collect_same_time_overwrites():
     collect()'s own docstring recommends calling it manually "for manual
     mode or testing", and the observable-driven path already treats a
     second collection at the same time as an overwrite (see
-    _on_time_change). Manual collect() must do the same, or every repeated
+    _on_time_advancing). Manual collect() must do the same, or every repeated
     manual call silently appends a duplicate row for that time.
     """
     model = MockModel(n=5)
@@ -1677,3 +1677,74 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
             (0.0, 1.0),
             (1.0, 1.0),
         ]
+
+
+def test_continuous_state_recorded_at_its_own_time():
+    """A ContinuousState is recorded with the value it has at the recorded time.
+
+    The state is computed from model.time when it is read, so it must be read
+    before time moves on. Recording on the change of time read it one time
+    unit late.
+    """
+    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
+    from mesa.experimental.states import ContinuousState  # noqa: PLC0415
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=100.0, rate=-1.0)
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.charge = 100.0
+
+    model = Model()
+    Battery(model)
+    recorder = DataRecorder(model)
+    model.data_registry.track_agents(model.agents, "charge", "charge").record(recorder)
+    model.run_for(3)
+
+    df = recorder.get_table_dataframe("charge")
+    assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert df["charge"].tolist() == [100.0, 99.0, 98.0, 97.0]
+
+
+@pytest.mark.parametrize("recorder_first", [True, False])
+def test_event_scheduled_by_time_advancing_handler_is_recorded(recorder_first):
+    """An event scheduled at the current time from a TIME_ADVANCING handler is recorded.
+
+    The event runs after the first announcement at that time, so the model
+    announces again before time moves on and the recorder replaces its sample.
+    This holds whichever handler subscribed first.
+    """
+    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+
+    class Counter(Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.value = 0
+            self.scheduled_at = set()
+
+        def increase(self):
+            self.value += 10
+
+        def on_advancing(self, signal):
+            # schedule one extra event at the current time, once per time
+            if self.time not in self.scheduled_at:
+                self.scheduled_at.add(self.time)
+                self.schedule_event(self.increase, at=self.time)
+
+    model = Counter()
+    model.data_registry.track_model(model, "state", fields=["value"])
+    if recorder_first:
+        recorder = DataRecorder(model, {"state": DatasetConfig()})
+        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
+    else:
+        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
+        recorder = DataRecorder(model, {"state": DatasetConfig()})
+
+    model.run_for(2)
+
+    df = recorder.get_table_dataframe("state")
+    # times 0 and 1 include the extra event; time 2 is the end of the run, where
+    # time doesn't advance further, so no extra event is scheduled there
+    assert df["time"].tolist() == [0.0, 1.0, 2.0]
+    assert df["value"].tolist() == [10, 20, 20]
