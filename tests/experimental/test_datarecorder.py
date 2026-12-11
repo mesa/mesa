@@ -330,6 +330,13 @@ def test_data_recorder_window_eviction_numpy():
     recorder = DataRecorder(model, config={"numpy_data": DatasetConfig(window_size=2)})
     recorder.clear()
 
+    recorder.collect()
+    next(iter(model.agents)).value = 99
+    assert recorder.get_table_dataframe("numpy_data")["value"].iloc[0] == 0
+    recorder.collect()  # Replace the snapshot at the same time.
+    assert len(recorder.storage["numpy_data"].blocks) == 1
+    assert recorder.get_table_dataframe("numpy_data")["value"].iloc[0] == 99
+
     # Fill window
     model.step()  # 1
     model.step()  # 2
@@ -337,6 +344,13 @@ def test_data_recorder_window_eviction_numpy():
 
     storage = recorder.storage["numpy_data"]
     assert len(storage.blocks) == 2
+    assert storage.total_rows == 10
+    assert storage.estimated_size_bytes == sum(
+        block.nbytes for _, block in storage.blocks
+    )
+    recorder.clear("numpy_data")
+    assert not storage.blocks
+    assert storage.total_rows == storage.estimated_size_bytes == 0
 
 
 def test_data_recorder_window_eviction_list():
@@ -1442,25 +1456,56 @@ def test_run_ended(tmp_path, recorder_class):
     assert df.empty
 
 
-def test_numpy_agent_dataset_agent_id_dtype():
-    """Test that agent_id is stored as integer for numpy datasets in both recorders."""
-    pytest.importorskip("pyarrow")
-    model = MockModel(n=3)
-    recorder = DataRecorder(model, {"numpy_data": DatasetConfig()})
-    model.step()
-    df = recorder.get_table_dataframe("numpy_data")
-    assert pd.api.types.is_integer_dtype(df["agent_id"])
-    assert list(df["agent_id"]) == [1, 2, 3]
+@pytest.mark.parametrize(
+    "recorder_class", [DataRecorder, SQLDataRecorder, ParquetDataRecorder]
+)
+@pytest.mark.parametrize(
+    ("dtype", "first_id", "value"),
+    [(np.uint64, 1, 2**53 + 1), (np.float64, 2**53 + 1, 0.25)],
+)
+def test_numpy_agent_dataset_agent_id_dtype(
+    tmp_path, recorder_class, dtype, first_id, value
+):
+    """IDs and tracked values retain integer precision independently."""
+    model = Model(rng=42)
+    model.agent_id_counter = first_id
+    dataset = model.data_registry.track_agents_numpy(
+        MockAgent, "numpy_data", fields=["value", "other_value"], dtype=dtype
+    )
+    MockAgent.create_agents(model, 2, value)
+    kwargs = {"output_dir": tmp_path} if recorder_class is ParquetDataRecorder else {}
+    recorder = recorder_class(model, {"numpy_data": DatasetConfig()}, **kwargs)
+    try:
+        recorder.collect()
+        df = recorder.get_table_dataframe("numpy_data")
+        assert pd.api.types.is_integer_dtype(df["agent_id"])
+        assert [int(value) for value in df["agent_id"]] == [first_id, first_id + 1]
+        assert df["value"].tolist() == [value] * 2
+        assert df["other_value"].tolist() == [value * 2] * 2
+    finally:
+        dataset.close()
 
-    with tempfile.TemporaryDirectory() as temp_dir:
-        model2 = MockModel(n=3)
-        parquet_recorder = ParquetDataRecorder(
-            model2, {"numpy_data": DatasetConfig()}, output_dir=temp_dir
-        )
-        model2.step()
-        df_parquet = parquet_recorder.get_table_dataframe("numpy_data")
-        assert pd.api.types.is_integer_dtype(df_parquet["agent_id"])
-        assert list(df_parquet["agent_id"]) == [1, 2, 3]
+
+def test_parquet_numpy_integer_precision_across_flushes(tmp_path):
+    """Unsigned values retain precision when flushes straddle the signed limit."""
+    model = Model(rng=42)
+    dataset = model.data_registry.track_agents_numpy(
+        MockAgent, "numpy_data", fields="value", dtype=np.uint64
+    )
+    agent = MockAgent(model, 0)
+    recorder = ParquetDataRecorder(
+        model, {"numpy_data": DatasetConfig()}, output_dir=tmp_path
+    )
+    recorder.buffer_size = 1
+    values = [2**63 + 1, 2**63 - 1]
+    try:
+        for time, value in enumerate(values):
+            agent.value = value
+            recorder._store_dataset_snapshot("numpy_data", time, dataset.data)
+        df = recorder.get_table_dataframe("numpy_data")
+        assert [int(value) for value in df["value"]] == values
+    finally:
+        dataset.close()
 
 
 @pytest.mark.parametrize(

@@ -94,10 +94,15 @@ class DataRecorder(BaseDataRecorder):
                     ids = None
                     dataset = self.registry.datasets[dataset_name]
                     ids = getattr(dataset, "agent_ids", None)
-                    ids_col = ids.reshape(-1, 1)
-                    data_to_store = np.hstack([ids_col, data])
-
-                    data_copy = data_to_store.copy()
+                    data_copy = np.empty(
+                        len(data),
+                        dtype=[
+                            ("agent_id", ids.dtype),
+                            ("data", data.dtype, data.shape[1:]),
+                        ],
+                    )
+                    data_copy["agent_id"] = ids
+                    data_copy["data"] = data
                     storage.blocks.append((time, data_copy))
                     storage.total_rows += len(data_copy)
                     added_bytes = data_copy.nbytes
@@ -211,10 +216,9 @@ class DataRecorder(BaseDataRecorder):
             arrays.append(array)
             times.extend([time] * len(array))
 
-        combined_array = np.vstack(arrays)
-        df_cols = ["agent_id", *columns]
-        df = pd.DataFrame(combined_array, columns=df_cols)
-        df["agent_id"] = df["agent_id"].astype(int)
+        combined_array = np.concatenate(arrays)
+        df = pd.DataFrame(combined_array["data"], columns=columns)
+        df.insert(0, "agent_id", combined_array["agent_id"])
         df["time"] = times
         return df
 
@@ -458,17 +462,10 @@ class ParquetDataRecorder(BaseDataRecorder):
             case np.ndarray() if data.size > 0:
                 dataset = self.registry.datasets[dataset_name]
                 columns = list(dataset._attributes)
-                ids = dataset.agent_ids
-
-                data_to_store = data
-                ids_col = ids.reshape(-1, 1)
-                data_to_store = np.hstack([ids_col, data])
-                columns = ["agent_id", *columns]
-
-                df = pd.DataFrame(data_to_store, columns=columns)
-                df["agent_id"] = df["agent_id"].astype(int)
-                df["time"] = time
-                buffer.extend(df.to_dict("records"))
+                buffer.extend(
+                    {"agent_id": agent_id, **dict(zip(columns, row)), "time": time}
+                    for agent_id, row in zip(dataset.agent_ids, data)
+                )
 
             case list() if data:
                 buffer.extend([{**row, "time": time} for row in data])
@@ -625,12 +622,7 @@ class SQLDataRecorder(BaseDataRecorder):
         dataset = self.registry.datasets[dataset_name]
         columns = [col for col in dataset._attributes if col != "time"]
 
-        # Check for IDs
-        if dataset is not None:
-            ids = dataset.agent_ids
-            ids_col = ids.reshape(-1, 1)
-            data = np.hstack([ids_col, data])
-            columns = ["agent_id", *columns]
+        columns = ["agent_id", *columns]
 
         if not self.metadata[dataset_name]["table_created"]:
             col_defs = ", ".join([f'"{col}"' for col in columns])
@@ -640,8 +632,8 @@ class SQLDataRecorder(BaseDataRecorder):
             self.metadata[dataset_name]["table_created"] = True
             self.metadata[dataset_name]["columns"] = columns
 
-        df = pd.DataFrame(data, columns=columns)
-        df["agent_id"] = df["agent_id"].astype(int)
+        df = pd.DataFrame(data, columns=columns[1:])
+        df.insert(0, "agent_id", dataset.agent_ids)
         df["time"] = time
         df.to_sql(dataset_name, self.conn, if_exists="append", index=False)
 
