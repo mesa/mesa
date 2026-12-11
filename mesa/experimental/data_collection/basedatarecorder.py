@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.mesa_signals import ModelSignals
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -183,9 +183,10 @@ class BaseDataRecorder(ABC):
         self._subscribe_to_model()
 
     def _subscribe_to_model(self) -> None:
-        """Subscribe to model.time for automatic collection."""
-        # Subscribe to observables
-        self.model.observe("time", ObservableSignals.CHANGED, self._on_time_change)
+        """Subscribe to model time advancement for automatic collection."""
+        # Subscribe before model.time mutates so time-dependent fields and
+        # ContinuousState descriptors evaluate at the timestamp being recorded.
+        self.model.observe("model", ModelSignals.TIME_ADVANCING, self._on_time_change)
         self.model.observe("model", ModelSignals.RUN_ENDED, self._on_run_ended)
 
     def _on_time_change(self, signal) -> None:

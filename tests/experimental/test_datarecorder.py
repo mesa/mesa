@@ -1727,3 +1727,61 @@ def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file)
         assert destination.read_bytes() == original
     else:
         assert not destination.exists()
+
+
+def test_recorder_evaluates_time_dependent_fields_before_time_advances():
+    """Time-dependent model properties and ContinuousStates snapshot at the old time."""
+    from mesa.experimental.mesa_signals import HasEmitters, computed_property  # noqa: PLC0415
+    from mesa.experimental.states import ContinuousState  # noqa: PLC0415
+
+    class TimeAgent(Agent, HasEmitters):
+        distance = ContinuousState(fallback_value=0.0, rate=2.0)
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.distance = 0.0
+
+    class TimeTrackedModel(Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.agent = TimeAgent(self)
+            self.data_registry.track_model(
+                self, "model_state", fields=["time", "double_time", "computed_time"]
+            )
+            self.data_registry.track_agents(
+                self.agents, "agent_state", fields=["distance"]
+            )
+
+        @property
+        def double_time(self):
+            return self.time * 2
+
+        @computed_property
+        def computed_time(self):
+            return self.time * 3
+
+    model = TimeTrackedModel()
+
+    def mark():
+        pass
+
+    # Schedule an intermediate event between integer ticks so model.time jumps 1.0 -> 1.5 -> 2.0
+    model.schedule_event(mark, at=1.5)
+    recorder = DataRecorder(
+        model,
+        {
+            "model_state": DatasetConfig(interval=1, start_time=0),
+            "agent_state": DatasetConfig(interval=1, start_time=0),
+        },
+    )
+
+    model.run_until(3.0)
+
+    model_df = recorder.get_table_dataframe("model_state")
+    assert model_df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert model_df["double_time"].tolist() == [0.0, 2.0, 4.0, 6.0]
+    assert model_df["computed_time"].tolist() == [0.0, 3.0, 6.0, 9.0]
+
+    agent_df = recorder.get_table_dataframe("agent_state")
+    assert agent_df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert agent_df["distance"].tolist() == pytest.approx([0.0, 2.0, 4.0, 6.0])

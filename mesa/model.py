@@ -22,6 +22,7 @@ from mesa.experimental.mesa_signals import (
     Observable,
     emit,
 )
+from mesa.experimental.mesa_signals.signals_util import _has_changed
 from mesa.experimental.scenarios import Scenario
 from mesa.mesa_logging import create_module_logger, method_logger
 from mesa.time import (
@@ -34,6 +35,26 @@ from mesa.time import (
 from mesa.utils import RNGLike, SeedLike, check_time, create_callable_reference
 
 _mesa_logger = create_module_logger()
+
+
+class _TimeObservable(Observable):
+    """Observable for ``Model.time`` that emits ``TIME_ADVANCING`` before updating."""
+
+    _mesa_signal_emitter = ("model", ModelSignals.TIME_ADVANCING)
+
+    def __set__(self, instance: HasEmitters, value: Any) -> None:
+        if hasattr(instance, self.private_name) and instance._has_subscribers(
+            "model", ModelSignals.TIME_ADVANCING
+        ):
+            old_value = getattr(instance, self.private_name)
+            if _has_changed(old_value, value):
+                instance.notify(
+                    "model",
+                    ModelSignals.TIME_ADVANCING,
+                    old=old_value,
+                    new=value,
+                )
+        super().__set__(instance, value)
 
 
 # TODO: We can add `= Scenario` default type when Python 3.13+ is required
@@ -63,9 +84,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     """
 
     # fixme how can we declare that "agents" is observable?
-    time = (
-        Observable()
-    )  # we can now just subscribe to change events on the observable time
+    time = _TimeObservable()
 
     @property
     def scenario(self) -> S:
