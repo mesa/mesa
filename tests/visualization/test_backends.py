@@ -654,6 +654,41 @@ def test_setup_agents_shared_options_work_in_both_backends(backend):
             plt.close(renderer.canvas.figure)
 
 
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("tab:blue", "#1f77b4"),
+        ("C0", "#1f77b4"),
+        ("red", "#ff0000"),
+        ("#ff000080", "#ff0000"),
+        ("none", "none"),
+    ],
+)
+def test_altair_backend_converts_agent_colors(color, expected):
+    """Convert Matplotlib colors for agent fills and strokes."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent()]
+
+    def portrayal(agent):
+        return AgentPortrayalStyle(
+            x=0,
+            y=0,
+            color=color,
+            edgecolors=color,
+        )
+
+    data = ab.collect_agent_data(DummySpace(), portrayal)
+
+    assert data["color"][0] == expected
+    assert data["stroke"][0] == expected
+
+
 def test_altair_backend_warns_for_unused_setup_agents_kwargs():
     """Unused setup options identify their names and Matplotlib applicability."""
     model = Model(rng=42)
@@ -889,12 +924,12 @@ def test_altair_backend_numeric_colors_keep_their_edgecolors():
     """An agent's own edgecolors still win over the color scale."""
     chart = _agents_colored_by_kind(
         lambda a: AgentPortrayalStyle(
-            color=a.kind, edgecolors="black" if a.kind == 0 else None
+            color=a.kind, edgecolors="#000000" if a.kind == 0 else None
         )
     )
 
     assert chart.to_dict()["encoding"]["stroke"]["field"] == "viz_stroke_color"
-    assert chart.data["viz_stroke_color"][0] == "black"
+    assert chart.data["viz_stroke_color"][0] == "#000000"
 
 
 def test_matplotlib_backend_draw_property_layer_all_nan():
@@ -1142,7 +1177,7 @@ def test_altair_backend_collects_agent_data():
             x=0,
             y=0,
             size=5,
-            color="red",
+            color="tab:orange",
             marker="o",
             zorder=1,
             alpha=1.0,
@@ -1151,6 +1186,7 @@ def test_altair_backend_collects_agent_data():
         )
 
     data = ab.collect_agent_data(DummySpace(), agent_portrayal_style)
+    assert data["color"][0] == "#ff7f0e"
     assert "loc" in data and data["loc"].shape[0] == 1
 
     # Test with dict-based portrayal (deprecated, emits FutureWarning)
@@ -1200,7 +1236,7 @@ def test_altair_backend_draws_tuple_colors():
         return AgentPortrayalStyle(x=0, y=0, color=next(colors), edgecolors=(0, 0, 1))
 
     data = ab.collect_agent_data(DummySpace(), agent_portrayal)
-    assert list(data["color"]) == ["#ff0000", "blue"]
+    assert list(data["color"]) == ["#ff0000", "#0000ff"]
     assert list(data["stroke"]) == ["#0000ff", "#0000ff"]
 
     chart = ab.draw_agents(data)
