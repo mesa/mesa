@@ -237,8 +237,7 @@ class Observable(BaseObservable):
                 old=old_value,
                 new=value,
             )
-            if CURRENT_COMPUTED is None:
-                PROCESSING_SIGNALS.clear()  # we have notified our children, so we can clear this out
+            PROCESSING_SIGNALS.clear()  # we have notified our children, so we can clear this out
 
 
 class ComputedState:
@@ -351,7 +350,6 @@ class ComputedState:
             raise
         finally:
             CURRENT_COMPUTED = old_computed
-            PROCESSING_SIGNALS.clear()
             PROCESSING_SIGNALS.update(old_processing)
 
         # Diffing engine: subscribe/unsubscribe as dependencies come and go.
@@ -462,25 +460,18 @@ def computed_property(
             if state.is_dirty:
                 changed = False
 
-                # Check if parents actually changed without recording inner
-                # parent reads into an outer evaluating ComputedState.
+                # Check if parents actually changed
                 if not state.parents:
                     changed = True
                 else:
-                    global CURRENT_COMPUTED  # noqa: PLW0603
-                    prev_computed = CURRENT_COMPUTED
-                    CURRENT_COMPUTED = None
-                    try:
-                        for parent, observations in state.parents.items():
-                            for attr, old_val in observations.items():
-                                current_val = getattr(parent, attr)
-                                if _has_changed(old_val, current_val):
-                                    changed = True
-                                    break
-                            if changed:
+                    for parent, observations in state.parents.items():
+                        for attr, old_val in observations.items():
+                            current_val = getattr(parent, attr)
+                            if _has_changed(old_val, current_val):
+                                changed = True
                                 break
-                    finally:
-                        CURRENT_COMPUTED = prev_computed
+                        if changed:
+                            break
 
                 if changed:
                     state.evaluate()
