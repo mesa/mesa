@@ -22,7 +22,7 @@ class ContinuousSpaceAgent(Agent):
 
     Attributes:
         space (ContinuousSpace): the continuous space in which the agent is located
-        position (np.ndarray): the position of the agent
+        position (np.ndarray): the position of the agent, set when the agent is created
 
     """
 
@@ -35,37 +35,49 @@ class ContinuousSpaceAgent(Agent):
 
     @position.setter
     def position(self, value: np.ndarray) -> None:
+        self.space.agent_positions[self._mesa_index] = self._checked_position(
+            self.space, value
+        )
+
+    @staticmethod
+    def _checked_position(space: ContinuousSpace, value: np.ndarray) -> np.ndarray:
+        """Return value as a valid position in space, or raise a ValueError."""
         position = np.asarray(value)
 
-        if position.shape != (self.space.ndims,):
-            raise ValueError(f"Position must have {self.space.ndims} dimensions.")
+        if position.shape != (space.ndims,):
+            raise ValueError(f"Position must have {space.ndims} dimensions.")
 
-        if not self.space.in_bounds(value):
+        if not space.in_bounds(value):
             # NaN and inf are never in bounds, and a torus would wrap them to NaN.
             if not np.isfinite(position).all():
                 raise ValueError(f"point {value} has a NaN or infinite coordinate")
-            if self.space.torus:
-                value = self.space.torus_correct(value)
-            else:
-                raise ValueError(f"point {value} is outside the bounds of the space")
+            if space.torus:
+                return space.torus_correct(value)
+            raise ValueError(f"point {value} is outside the bounds of the space")
 
-        self.space.agent_positions[self._mesa_index] = value
+        return position
 
-    def __init__(self, space: ContinuousSpace, model):
+    def __init__(self, space: ContinuousSpace, model, *, position: np.ndarray):
         """Initialize a continuous space agent.
 
         Args:
             space: the continuous space in which the agent is located
             model: the model to which the agent belongs
+            position: the position of the agent. It is checked before the agent
+                is created, so an invalid position raises a ValueError and leaves
+                no agent and no row in the space behind.
 
         """
+        position = self._checked_position(space, position)
         super().__init__(model)
         self.space: ContinuousSpace = space
         self.space._add_agent(self)
-        # self.position[:] = np.nan
+        self.space.agent_positions[self._mesa_index] = position
 
     def remove(self) -> None:
         """Remove and delete the agent from the model and continuous space."""
+        if self._removed:
+            return
         super().remove()
         self.space._remove_agent(self)
         self._mesa_index = None
@@ -91,24 +103,12 @@ class ContinuousSpaceAgent(Agent):
     def get_nearest_neighbors(
         self, k: int = 1
     ) -> tuple[list[ContinuousSpaceAgent], np.ndarray]:
-        """Get neighbors within radius.
+        """Get the k nearest neighbors.
 
         Args:
             k: the number of nearest neighbors to return
 
         """
-        # return includes self, so we need to get k+1
-        agents, dists = self.space.get_k_nearest_agents(
-            self.position, k=k + 1, _in_bounds=True
+        return self.space.get_k_nearest_agents(
+            self.position, k=k, exclude=self, _in_bounds=True
         )
-        # self is not always among the k+1 nearest when more than k other agents
-        # share its position, so stop at k neighbors instead of dropping one entry.
-        neighbors = []
-        neighbor_dists = []
-        for agent, dist in zip(agents, dists):
-            if agent is not self:
-                neighbors.append(agent)
-                neighbor_dists.append(dist)
-                if len(neighbors) == k:
-                    break
-        return neighbors, np.asarray(neighbor_dists, dtype=float)

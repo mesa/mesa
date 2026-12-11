@@ -342,6 +342,11 @@ class TableDataSet:
         return self
 
 
+def _attribute_key(attribute_name: str) -> str:
+    """Return the key under which an agent stores the dataset for an attribute."""
+    return f"_mesa_numpy_{attribute_name}"
+
+
 class NumpyAgentDataSet[A: Agent]:
     """A NumPy array data set for storing agent data.
 
@@ -392,10 +397,6 @@ class NumpyAgentDataSet[A: Agent]:
         self._closed = False
         self.dtype = dtype
         self._index_in_table = f"_index_datatable_{name}"
-        # Each agent stores a reference to the dataset that owns its row. The
-        # accessors installed on the (shared) agent class resolve storage through
-        # it, so several models (or a deepcopy) never read each other's arrays.
-        self._dataset_in_table = f"_datatable_{name}"
 
         # Core data storage - always contiguous from 0 to _n_active-1
         self._agent_data: np.ndarray = np.empty((n, len(self._attributes)), dtype=dtype)
@@ -408,28 +409,48 @@ class NumpyAgentDataSet[A: Agent]:
         self._attribute_to_index: dict[str, int] = {
             attr: i for i, attr in enumerate(fields)
         }
+        # Each agent stores, per tracked attribute, the dataset that owns its row
+        # and the attribute's column. The accessors on the (shared) agent class
+        # resolve storage through it, so several models, a deepcopy, or datasets
+        # with different names never read each other's arrays.
+        self._agent_entries = [
+            (_attribute_key(attr), (self, j))
+            for attr, j in self._attribute_to_index.items()
+        ]
 
         # Install properties on the agent class
         self.agent_type = agent_type
-        if not hasattr(agent_type, "_datasets"):
-            agent_type._datasets = set()
-        agent_type._datasets.add(self.name)
-
         self._install_properties()
 
     def _make_getter_setter(self, attribute_name: str):
         """Generate getter and setter for the specified attribute."""
-        j = self._attribute_to_index[attribute_name]
-        index_attr = self._index_in_table
-        dataset_attr = self._dataset_in_table
+        key = _attribute_key(attribute_name)
 
+        # An agent of this class that is not in a dataset, such as one in a
+        # model that does not track the class, keeps the value as a plain
+        # attribute.
         def getter(agent: A):
             state = agent.__dict__
-            return state[dataset_attr]._agent_data[state[index_attr], j]
+            try:
+                dataset, j = state[key]
+            except KeyError:
+                try:
+                    return state[attribute_name]
+                except KeyError:
+                    raise AttributeError(
+                        f"{type(agent).__name__!r} object has no attribute "
+                        f"{attribute_name!r}"
+                    ) from None
+            return dataset._agent_data[state[dataset._index_in_table], j]
 
         def setter(agent: A, value):
             state = agent.__dict__
-            state[dataset_attr]._agent_data[state[index_attr], j] = value
+            try:
+                dataset, j = state[key]
+            except KeyError:
+                state[attribute_name] = value
+                return
+            dataset._agent_data[state[dataset._index_in_table], j] = value
 
         return getter, setter
 
@@ -479,8 +500,16 @@ class NumpyAgentDataSet[A: Agent]:
             self._expand_storage()
 
         # Store index and owning dataset on agent
-        agent.__dict__[self._index_in_table] = index
-        agent.__dict__[self._dataset_in_table] = self
+        state = agent.__dict__
+        state[self._index_in_table] = index
+        for key, entry in self._agent_entries:
+            state[key] = entry
+
+        # A value set before the agent joined (for example before
+        # super().__init__()) is kept as a plain attribute; move it into the array.
+        for attr, j in self._attribute_to_index.items():
+            if attr in state:
+                self._agent_data[index, j] = state.pop(attr)
 
         # Update mappings
 
@@ -523,8 +552,10 @@ class NumpyAgentDataSet[A: Agent]:
         # Remove the agent
         del self._agent_to_index[agent]
         del self._index_to_agent[last_index]
-        agent.__dict__.pop(self._index_in_table, None)
-        agent.__dict__.pop(self._dataset_in_table, None)
+        state = agent.__dict__
+        state.pop(self._index_in_table, None)
+        for key, _ in self._agent_entries:
+            state.pop(key, None)
         self._n_active -= 1
 
     @property
@@ -599,18 +630,10 @@ class NumpyAgentDataSet[A: Agent]:
         self._closed = True
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        """Restore state and reinstall the accessors on the agent class.
-
-        In a fresh process the agent class has neither the accessors nor the
-        dataset name in ``_datasets``, so both are restored here; otherwise new
-        agents would not be added to the dataset.
-        """
+        """Restore state and reinstall the accessors on the agent class."""
         self.__dict__.update(state)
         if not self._closed:
             self._install_properties()
-            if not hasattr(self.agent_type, "_datasets"):
-                self.agent_type._datasets = set()
-            self.agent_type._datasets.add(self.name)
 
     def record(
         self, recorder: BaseDataRecorder, configuration: DatasetConfig | None = None
@@ -623,9 +646,20 @@ class NumpyAgentDataSet[A: Agent]:
 class DataRegistry:
     """A registry for data sets."""
 
-    def __init__(self):
-        """Initialize the registry."""
+    def __init__(self, model: Model | None = None):
+        """Initialize the registry.
+
+        Args:
+            model: the model the registry belongs to. When given, a
+                NumpyAgentDataSet is refused if the model already has agents of its
+                class, since the dataset would not include them.
+        """
+        self.model = model
         self.datasets = {}
+        # agent class -> the NumpyAgentDataSets that new agents of it join
+        self._agent_datasets: dict[type[Agent], list[NumpyAgentDataSet]] = {}
+        # untracked agent classes already checked not to subclass a tracked one
+        self._checked_classes: set[type[Agent]] = set()
 
     def add_dataset(self, dataset: DataSet):
         """Add a dataset to the registry.
@@ -637,20 +671,87 @@ class DataRegistry:
             RuntimeError: if a dataset with the same name is already registered
 
         """
-        if dataset.name not in self.datasets:
-            self.datasets[dataset.name] = dataset
-        else:
-            raise RuntimeError(f"Dataset '{dataset.name}' already registered")
+        self._check_name_is_free(dataset.name)
+        if isinstance(dataset, NumpyAgentDataSet):
+            self._check_no_agents_of(dataset.agent_type)
+        self._register(dataset)
 
     def create_dataset(
         self, dataset_type, name, *args, fields: str | list[str] | None = None, **kwargs
     ) -> DataSet:
         """Create a dataset of the specified type and add it to the registry."""
+        # Checked before construction, since a NumpyAgentDataSet changes the
+        # agent class when it is created.
+        self._check_name_is_free(name)
+        if isinstance(dataset_type, type) and issubclass(
+            dataset_type, NumpyAgentDataSet
+        ):
+            self._check_no_agents_of(args[0] if args else kwargs["agent_type"])
+        dataset = dataset_type(name, *args, fields=fields, **kwargs)
+        self._register(dataset)
+        return dataset
+
+    def _check_name_is_free(self, name: str) -> None:
         if name in self.datasets:
             raise RuntimeError(f"Dataset '{name}' already registered")
-        dataset = dataset_type(name, *args, fields=fields, **kwargs)
-        self.datasets[name] = dataset
-        return dataset
+
+    def _check_no_agents_of(self, agent_type: type[Agent]) -> None:
+        """Refuse to track a class whose agents already exist in the model.
+
+        A NumpyAgentDataSet only includes agents created after it, so the
+        existing agents would silently be missing from it.
+        """
+        model = self.model
+        if model is None:
+            return
+        for agent_class, agents in model.agents_by_type.items():
+            if issubclass(agent_class, agent_type) and len(agents) > 0:
+                raise RuntimeError(
+                    f"Cannot track {agent_type.__name__}: the model already has "
+                    f"{agent_class.__name__} agents, which the dataset would not "
+                    "include. Create the dataset before creating the agents."
+                )
+
+    def _register(self, dataset: DataSet) -> None:
+        self.datasets[dataset.name] = dataset
+        if isinstance(dataset, NumpyAgentDataSet):
+            self._agent_datasets.setdefault(dataset.agent_type, []).append(dataset)
+            # a class checked before may subclass the newly tracked one
+            self._checked_classes.clear()
+
+    def add_agent(self, agent: Agent) -> None:
+        """Add a new agent to the datasets that track its class.
+
+        Raises:
+            RuntimeError: if the agent's class is not tracked but one of its
+                base classes is, since datasets track the exact class.
+        """
+        agent_class = type(agent)
+        datasets = self._agent_datasets.get(agent_class)
+        if datasets is None:
+            if self._agent_datasets and agent_class not in self._checked_classes:
+                self._check_not_a_tracked_subclass(agent_class)
+                self._checked_classes.add(agent_class)
+            return
+        for dataset in datasets:
+            dataset.add_agent(agent)
+
+    def _check_not_a_tracked_subclass(self, agent_class: type[Agent]) -> None:
+        for tracked in self._agent_datasets:
+            if issubclass(agent_class, tracked):
+                raise RuntimeError(
+                    f"{agent_class.__name__} is a subclass of {tracked.__name__}, "
+                    f"which a dataset tracks. Datasets track the exact class, so "
+                    f"{agent_class.__name__} agents would be missing from it; "
+                    f"track {agent_class.__name__} as well."
+                )
+
+    def remove_agent(self, agent: Agent) -> None:
+        """Remove an agent from the datasets of its class that include it."""
+        state = agent.__dict__
+        for dataset in self._agent_datasets.get(type(agent), ()):
+            if dataset._index_in_table in state:
+                dataset.remove_agent(agent)
 
     def track_agents(
         self,
@@ -707,6 +808,9 @@ class DataRegistry:
         """Close all datasets."""
         for dataset in self.datasets.values():
             dataset.close()
+        # agents created after closing are no longer added to any dataset
+        self._agent_datasets.clear()
+        self._checked_classes.clear()
 
     def __getitem__(self, name: str) -> DataSet:
         """Get a dataset by name."""

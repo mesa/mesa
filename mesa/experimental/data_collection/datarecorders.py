@@ -19,6 +19,7 @@ import json
 import os
 import pathlib
 import sqlite3
+import weakref
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -26,6 +27,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+
+from mesa.utils import convert_numpy_scalar
 
 from .basedatarecorder import BaseDataRecorder, DatasetConfig
 from .snapshot import Snapshot
@@ -178,17 +181,12 @@ class NumpyJSONEncoder(json.JSONEncoder):
 
     def default(self, obj):
         """Convert Numpy types to native Python types."""
-        # np.integer and np.floating cover every int and float width (e.g.
-        # int8..int64, uint*, float16/float32/float64), so narrower dtypes are
-        # not missed.
-        if isinstance(obj, np.integer):
-            return int(obj)
-        elif isinstance(obj, np.floating):
-            return float(obj)
-        elif isinstance(obj, np.bool_):
-            return bool(obj)
-        elif isinstance(obj, np.ndarray):
+        if isinstance(obj, np.ndarray):
             return obj.tolist()
+        try:
+            return convert_numpy_scalar(obj)
+        except TypeError:
+            pass
         return super().default(obj)
 
 
@@ -267,8 +265,11 @@ class JSONDataRecorder(BaseDataRecorder):
         """Save all data to JSON files."""
         for name, snapshots in self.data.items():
             filepath = self.output_dir / f"{name}.json"
+            # Encode first, so a value that cannot be encoded fails before the
+            # existing file is opened and truncated.
+            text = json.dumps(list(snapshots), indent=2, cls=NumpyJSONEncoder)
             with open(filepath, "w") as f:
-                json.dump(list(snapshots), f, indent=2, cls=NumpyJSONEncoder)
+                f.write(text)
 
 
 class ParquetDataRecorder(BaseDataRecorder):
@@ -288,6 +289,14 @@ class ParquetDataRecorder(BaseDataRecorder):
         # column's type, so it is the same in every write to the file.
         self.buffers: dict[str, list[tuple[int | float, Snapshot]]] = {}
         self.buffer_size = 1000  # Write every N rows
+        # Write what is still buffered when the recorder is collected or Python exits.
+        # Import what that write needs now: at exit, pyarrow.pandas_compat can't be
+        # imported if it still has to import concurrent.futures.thread, which
+        # registers an atexit handler
+        import pyarrow.pandas_compat  # noqa: PLC0415
+        import pyarrow.parquet  # noqa: F401, PLC0415
+
+        weakref.finalize(self, _write_buffers, self.buffers, self.output_dir)
 
         super().__init__(model, config)
 
@@ -329,20 +338,9 @@ class ParquetDataRecorder(BaseDataRecorder):
 
     def _flush_buffer(self, dataset_name: str):
         """Write buffer to Parquet file."""
-        buffer = self.buffers[dataset_name]
-        if not buffer:
-            return
-
-        df = _to_frame(buffer, list(buffer[0][1].columns))
-        filepath = self.output_dir / f"{dataset_name}.parquet"
-
-        # Append to existing file or create new
-        if filepath.exists():
-            existing = pd.read_parquet(filepath)
-            df = pd.concat([existing, df], ignore_index=True)
-
-        df.to_parquet(filepath, index=False, compression="snappy")
-        buffer.clear()
+        _write_buffer(
+            self.buffers[dataset_name], self.output_dir / f"{dataset_name}.parquet"
+        )
 
     def get_table_dataframe(self, name: str) -> pd.DataFrame:
         """Read data from Parquet file."""
@@ -411,14 +409,28 @@ class ParquetDataRecorder(BaseDataRecorder):
 
         return summary_data
 
-    def __del__(self):  # pragma : no cover
-        """Flush all buffers on cleanup."""
-        with contextlib.suppress(
-            RuntimeError, ImportError, NameError, OSError, FileNotFoundError
-        ):
-            for name in self.buffers:
-                self._flush_buffer(name)
-        # super().__del__()
+
+def _write_buffer(buffer: list, filepath: pathlib.Path) -> None:
+    """Append the buffered snapshots to a Parquet file and empty the buffer."""
+    if not buffer:
+        return
+    import pyarrow as pa  # noqa: PLC0415
+    import pyarrow.parquet as pq  # noqa: PLC0415
+
+    df = _to_frame(buffer, list(buffer[0][1].columns))
+    if filepath.exists():
+        df = pd.concat([pd.read_parquet(filepath), df], ignore_index=True)
+    # On one thread: at exit, Python has already stopped its thread pools
+    table = pa.Table.from_pandas(df, preserve_index=False, nthreads=1)
+    pq.write_table(table, filepath, compression="snappy")
+    buffer.clear()
+
+
+def _write_buffers(buffers: dict[str, list], output_dir: pathlib.Path) -> None:
+    """Write all buffers of a ParquetDataRecorder that is collected or at exit."""
+    for name, buffer in buffers.items():
+        with contextlib.suppress(OSError):  # the output directory may be gone by now
+            _write_buffer(buffer, output_dir / f"{name}.parquet")
 
 
 class SQLDataRecorder(BaseDataRecorder):

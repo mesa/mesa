@@ -56,6 +56,17 @@ class ComputedObj(HasEmitters):  # noqa: D101
         return self.base * 2
 
 
+class LinkedObj(HasEmitters):  # noqa: D101
+    def __init__(self, source):  # noqa: D107
+        super().__init__()
+        self.source = source
+
+    @computed_property
+    def doubled(self):
+        """Test."""
+        return self.source.value * 2
+
+
 def test_batch_observable_basic():
     """Batch two CHANGED signals on one Observable, verify single aggregated signal."""
     obj = MyObj(10)
@@ -297,6 +308,24 @@ def test_batch_computed_staleness():
     # After batch, computed should be updated
     handler.assert_called_once()
     assert obj.doubled == 40
+
+
+def test_batch_computed_on_other_object():
+    """Computed that depends on another object's Observable updates after the batch."""
+    source = MyObj(10)
+    reader = LinkedObj(source)
+    assert reader.doubled == 20
+
+    handler = Mock()
+    reader.observe("doubled", ObservableSignals.CHANGED, handler)
+
+    with reader.batch():
+        source.value = 20
+        source.value = 30
+
+    handler.assert_called_once()
+    assert handler.call_args[0][0].additional_kwargs == {"old": 20}
+    assert reader.doubled == 60
 
 
 def test_suppress_computed_staleness():

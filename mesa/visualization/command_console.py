@@ -12,6 +12,7 @@ Notes:
 """
 
 import code
+import html
 import io
 import sys
 from collections.abc import Callable
@@ -102,7 +103,7 @@ class InteractiveConsole(code.InteractiveConsole):
 
     def __init__(self, locals_dict=None):
         """Initialize the InteractiveConsole with the provided locals dictionary."""
-        super().__init__(locals=locals_dict or {})
+        super().__init__(locals=locals_dict if locals_dict is not None else {})
         self.capturer = CaptureOutput()
 
     def push(self, line):
@@ -280,6 +281,10 @@ class ConsoleManager:
 
         set_input_text("")
 
+    def set_model(self, model) -> None:
+        """Make ``model`` in the console refer to the given model."""
+        self.locals_dict["model"] = model
+
     def clear_console(self) -> None:
         """Clear the console history and reset the console state."""
         self.history.clear()
@@ -330,6 +335,11 @@ class ConsoleManager:
             set_input_text(self.history[self.history_index].command)
 
 
+def _escape_html(text: str) -> str:
+    """Escape HTML special characters and preserve spaces and newlines."""
+    return html.escape(text, quote=False).replace(" ", "&nbsp;").replace("\n", "<br>")
+
+
 def format_command_html(entry):
     """Format the command part of a console entry as HTML."""
     prompt = "..: " if entry.is_continuation else ">>> "
@@ -342,8 +352,10 @@ def format_command_html(entry):
     for i, line in enumerate(command_lines):
         line_prompt = prompt if i == 0 else "..: "
         line_prompt_color = prompt_color if i == 0 else "#6c757d"
+        stripped_line = line.removeprefix(">>> ").removeprefix("..: ")
         formatted_lines.append(
-            f'<span style="color: {line_prompt_color};">{line_prompt}</span><span>{line.removeprefix(">>> ").removeprefix("..: ")}</span>'
+            f'<span style="color: {line_prompt_color};">{_escape_html(line_prompt)}</span>'
+            f"<span>{_escape_html(stripped_line)}</span>"
         )
 
     command_html = "<br>".join(formatted_lines)
@@ -361,13 +373,7 @@ def format_output_html(entry):
     if not entry.output:
         return "</div>"
 
-    escaped_output = (
-        entry.output.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace(" ", "&nbsp;")
-        .replace("\n", "<br>")
-    )
+    escaped_output = _escape_html(entry.output)
 
     return f"""
     <div style="background-color: #ffffff; padding: 6px 8px; border-left: 3px solid {"#ff3860" if entry.is_error else "#2196F3"}; margin-top: 2px; font-family: 'Consolas', monospace; font-size: 0.9em; {"color: #ff3860;" if entry.is_error else ""}">
@@ -430,6 +436,13 @@ def CommandConsole(model=None, additional_imports=None):
         console_ref.current = ConsoleManager(
             model=model, additional_imports=additional_imports
         )
+
+    def follow_model():
+        # SolaraViz passes a new model instance after Reset
+        if model is not None:
+            console_ref.current.set_model(model)
+
+    solara.use_effect(follow_model, [model])
 
     # State to trigger re-renders
     refresh, set_refresh = solara.use_state(0)

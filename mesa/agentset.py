@@ -30,67 +30,13 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 import numpy as np
 import pandas as pd
 
+from mesa.utils import NUMPY_NUMBER_TYPES, normalize_count, resolve_at_most
+
 if TYPE_CHECKING:
     from mesa.agent import Agent
 
 
 _MISSING = object()
-
-# numpy scalars (other than np.float64) are not subclasses of int / float
-_INT_TYPES = (int, np.integer)
-_FLOAT_TYPES = (float, np.floating)
-
-
-def _normalize_count(value: Any, name: str) -> int | float:
-    """Check that value is a real number and return it as a plain Python int or float.
-
-    Accepts Python and numpy integers and floats. Booleans (Python and numpy) are rejected.
-
-    Args:
-        value: the value to check
-        name: the name of the argument, used in the error message
-
-    Raises:
-        TypeError: If value is not an integer or float, or is a boolean.
-    """
-    if isinstance(value, (bool, np.bool_)) or not isinstance(
-        value, _INT_TYPES + _FLOAT_TYPES
-    ):
-        raise TypeError(
-            f"{name} must be an integer or float, got {type(value).__name__}."
-        )
-    return int(value) if isinstance(value, _INT_TYPES) else float(value)
-
-
-def _resolve_at_most(at_most: Any, size: int) -> int | float:
-    """Turn an ``at_most`` argument into a maximum count.
-
-    Args:
-        at_most: a non-negative integer, a fraction in (0.0, 1.0], or infinity
-        size: the number of items the fraction applies to
-
-    Returns:
-        The maximum number of items to select; infinity if there is no limit.
-
-    Raises:
-        TypeError: If at_most is not an integer or float, or is a boolean.
-        ValueError: If at_most is a negative integer, or a float not in the range (0.0, 1.0].
-    """
-    at_most = _normalize_count(at_most, "at_most")
-
-    if isinstance(at_most, int):
-        if at_most < 0:
-            raise ValueError(f"Integer at_most must be non-negative, got {at_most}.")
-        return at_most
-
-    if at_most == float("inf"):
-        return at_most
-
-    if not (0.0 < at_most <= 1.0):  # also rejects NaN
-        raise ValueError(
-            f"Fractional at_most must be in the range (0.0, 1.0], got {at_most}."
-        )
-    return int(size * at_most)  # Note that it rounds down (floor)
 
 
 def _resolve_weights(
@@ -296,7 +242,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         if filter_func is None and agent_type is None and at_most == inf:
             return self if inplace else copy.copy(self)
 
-        at_most = _resolve_at_most(at_most, len(self))
+        at_most = resolve_at_most(at_most, len(self))
 
         def agent_generator(
             filter_func: Callable[[A], bool] | None,
@@ -350,7 +296,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         if len(self) == 0:
             raise ValueError("Cannot sample from an empty AgentSet.")
 
-        n = _normalize_count(n, "n")
+        n = normalize_count(n, "n")
 
         if isinstance(n, int):
             if n <= 0:
@@ -382,6 +328,11 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             w = _resolve_weights(items, weights)
 
             if replace:
+                # Avoid fixed-width NumPy arithmetic in random.choices' cumulative sum.
+                w = [
+                    weight.item() if isinstance(weight, NUMPY_NUMBER_TYPES) else weight
+                    for weight in w
+                ]
                 # Scale weights only when their total overflows.
                 if not math.isfinite(sum(float(weight) for weight in w)):
                     largest = max(w)

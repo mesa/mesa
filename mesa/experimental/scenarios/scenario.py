@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import warnings
 from collections import defaultdict
-from collections.abc import Sequence
 from functools import partial
 from itertools import count
 from typing import Any, ClassVar
@@ -12,8 +11,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pandas as pd
 
-SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
-RNGLike = np.random.Generator | np.random.BitGenerator
+from mesa.utils import RNGLike, SeedLike
 
 # Reserved replication_id for a source/parent scenario: one that has not been
 # derived from spawn_replications (its rng is the original seed, not a
@@ -280,7 +278,9 @@ class Scenario:
         is called has replication_id == PARENT_REPLICATION_ID. If this assumption does not hold, a user warning is issued.
 
         Args:
-            n: Number of replications to create.
+            n: Number of replications to create. It is passed to
+                :meth:`numpy.random.SeedSequence.spawn`, so it follows the same rules,
+                including which values are rejected and with which error.
 
         Returns:
             A list of n Scenario instances with consecutive replication ids.

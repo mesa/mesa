@@ -322,7 +322,10 @@ class BaseDataRecorder(ABC):
             self._record_dataset(name, current_time, is_overwrite)
             config._last_collection = current_time
 
-            if (current_time - config.start_time) % config.interval == 0:
+            if (
+                current_time >= config.start_time
+                and (current_time - config.start_time) % config.interval == 0
+            ):
                 config.update_next_collection(current_time)
 
     @abstractmethod

@@ -79,6 +79,10 @@ class TestOrthogonalSpaceDrawer:
         assert chart.encoding.x.shorthand == "X:Q"
         assert chart.encoding.y.shorthand == "Y:Q"
         assert chart.mark.type == "point"
+        axis = chart.to_dict()["encoding"]["x"]["axis"]
+        assert axis["gridColor"] == "gray"
+        assert axis["gridDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert axis["gridWidth"] == pytest.approx(100 / 72)
 
     def test_get_viz_limits(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
@@ -129,6 +133,9 @@ class TestHexSpaceDrawer:
         assert isinstance(chart, alt.Chart)
         assert chart.mark.type == "line"
         assert chart.encoding.detail.shorthand == "edge_id:N"
+        mark = chart.to_dict()["mark"]
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
 
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
@@ -176,6 +183,19 @@ class TestNetworkSpaceDrawer:
         for pos in drawer.pos.values():
             assert len(pos) == 2
             assert all(isinstance(coord, int | float) for coord in pos)
+
+    def test_network_layout_comes_from_network(self):
+        """Nodes are drawn where the Network's layout puts them."""
+        graph = nx.path_graph(5)
+        network = Network(
+            graph,
+            layout=lambda g: nx.spring_layout(g, seed=0),
+            random=random.Random(42),
+        )
+        drawer = NetworkSpaceDrawer(network)
+        expected = nx.spring_layout(graph, seed=0)
+        for node in graph:
+            assert tuple(drawer.pos[node]) == pytest.approx(tuple(expected[node]))
 
 
 class TestContinuousSpaceDrawer:
@@ -293,23 +313,6 @@ class TestVoronoiSpaceDrawer:
         assert drawer.space == voronoi_space
         assert hasattr(drawer, "s_default")
 
-    def test_clip_line(self, voronoi_space):  # noqa: D102
-        drawer = VoronoiSpaceDrawer(voronoi_space)
-        box = (0, 0, 1, 1)
-
-        # Line inside
-        result = drawer._clip_line((0.1, 0.1), (0.9, 0.9), box)
-        assert result is not None
-        assert len(result) == 2
-
-        # Line outside
-        result = drawer._clip_line((1.1, 1.1), (1.9, 1.9), box)
-        assert result is None
-
-        # Line partially inside
-        result = drawer._clip_line((0.5, 0.5), (1.5, 0.5), box)
-        assert result is not None
-
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, voronoi_space):  # noqa: D102
         mock_ax = MagicMock()
@@ -330,6 +333,11 @@ class TestVoronoiSpaceDrawer:
         assert isinstance(chart, alt.Chart)
         assert chart.mark.type == "line"
         assert "line_id" in chart.encoding.detail.shorthand
+        mark = chart.to_dict()["mark"]
+        assert mark["color"] == "black"
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
+        assert mark["opacity"] == 1.0
 
     def test_get_viz_limits(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)
@@ -337,12 +345,16 @@ class TestVoronoiSpaceDrawer:
         assert len(limits) == 4
         assert all(isinstance(limit, int | float) for limit in limits)
 
-    def test_get_clipped_segments(self, voronoi_space):  # noqa: D102
+    def test_get_unique_segments(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)
-        segments, clip_box = drawer._get_clipped_segments()
+        segments = drawer._get_unique_segments()
         assert isinstance(segments, list)
-        assert isinstance(clip_box, tuple)
-        assert len(clip_box) == 4
+        # Four square cells have 16 polygon edges, but only 12 unique edges.
+        expected_segments = {
+            ((x, y), (x + 0.5, y)) for x in (0, 0.5) for y in (0, 0.5, 1)
+        } | {((x, y), (x, y + 0.5)) for x in (0, 0.5, 1) for y in (0, 0.5)}
+        assert len(segments) == len(expected_segments)
+        assert set(segments) == expected_segments
 
 
 class TestEdgeCases:  # noqa: D101
@@ -363,6 +375,13 @@ class TestEdgeCases:  # noqa: D101
         drawer = NetworkSpaceDrawer(network)
         assert len(drawer.pos) == 0
         assert drawer.s_default == 1  # Default when no nodes
+
+    def test_network_empty_graph_draw_altair(self):  # noqa: D102
+        network = Network(nx.Graph(), random=random.Random(42))
+        drawer = NetworkSpaceDrawer(network)
+        chart = drawer.draw_altair()
+        assert isinstance(chart, alt.LayerChart)
+        assert len(chart.layer) == 2
 
     def test_hex_grid_single_cell(self):  # noqa: D102
         grid = HexGrid([1, 1], random=random.Random(42))

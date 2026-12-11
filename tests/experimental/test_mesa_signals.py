@@ -4,6 +4,7 @@ import copy
 import doctest
 import gc
 import pickle
+from functools import partial
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -14,6 +15,7 @@ from mesa.experimental.mesa_signals import (
     ALL,
     HasEmitters,
     ListSignals,
+    ModelSignals,
     Observable,
     ObservableList,
     ObservableSignals,
@@ -884,6 +886,81 @@ def test_ObservableList_slice_setitem():
     )
 
 
+def test_overridden_observable_is_not_registered():
+    """Test that a property overriding an inherited Observable is not registered."""
+
+    class Parent(HasEmitters):
+        value = Observable()
+
+    class Child(Parent):
+        @property
+        def value(self):
+            return 100
+
+    assert "value" not in Child.observables
+
+
+def test_inherited_observable_remains_registered():
+    """Test that an inherited Observable remains registered when not overridden."""
+
+    class Parent(HasEmitters):
+        value = Observable()
+
+    class Child(Parent):
+        pass
+
+    assert "value" in Child.observables
+
+
+def test_overridden_observable_remains_registered():
+    """Test that an Observable overriding an inherited Observable is registered."""
+
+    class Parent(HasEmitters):
+        value = Observable()
+
+    class Child(Parent):
+        value = Observable()
+
+    assert "value" in Child.observables
+
+
+def test_non_observable_attribute_overrides_inherited_observable():
+    """Test that a regular class attribute overriding an inherited Observable is not registered."""
+
+    class Parent(HasEmitters):
+        value = Observable()
+
+    class Child(Parent):
+        value = 42
+
+    assert "value" not in Child.observables
+
+
+def test_overridden_emitter_remains_registered():
+    """Test that a method overriding an @emit method keeps its signal observable."""
+
+    class Parent(HasEmitters):
+        @emit("value", "changed")
+        def update(self):
+            pass
+
+    class Child(Parent):
+        def update(self):
+            super().update()
+
+    child = Child()
+    handler = Mock()
+    child.observe("value", "changed", handler)
+    child.update()
+    handler.assert_called_once()
+
+    class CountingModel(Model):
+        def deregister_agent(self, agent):
+            super().deregister_agent(agent)
+
+    assert ModelSignals.AGENT_REMOVED in CountingModel.observables["agents"]
+
+
 def test_ObservableList_slice_delitem():
     """Test that __delitem__ with a slice emits a REMOVED signal with normalized index."""
 
@@ -1254,6 +1331,108 @@ def test_clear_all_class_subscriptions():
     DummyAgent.clear_all_class_subscriptions("state")
     agent1.state = "inactive"
     assert len(handler_calls) == 1
+
+
+@pytest.mark.parametrize("level", ["instance", "class"])
+def test_unobserve_inside_handler(level):
+    """A handler can unsubscribe itself, and subscribe another, while a signal is sent."""
+
+    class Farmer(HasEmitters):
+        wealth = Observable()
+
+    farmer = Farmer()
+    if level == "instance":
+        observe, unobserve = farmer.observe, farmer.unobserve
+    else:
+        observe, unobserve = Farmer.observe_class, Farmer.unobserve_class
+    calls = []
+
+    def later(signal):
+        calls.append(("later", signal.additional_kwargs["new"]))
+
+    def once(signal):
+        calls.append(("once", signal.additional_kwargs["new"]))
+        unobserve("wealth", ObservableSignals.CHANGED, once)
+        observe("wealth", ObservableSignals.CHANGED, later)
+
+    observe("wealth", ObservableSignals.CHANGED, once)
+    for wealth in (1, 2, 3):
+        farmer.wealth = wealth
+
+    assert calls == [("once", 1), ("later", 2), ("later", 3)]
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("unobserve", [("first", 1), ("other", 1), ("first", 2)]),
+        ("observe", [("first", 1), ("first", 2), ("other", 2)]),
+    ],
+)
+def test_handler_changing_another_subscription(change, expected):
+    """A handler that (un)subscribes another one changes it from the next signal."""
+
+    class Farmer(HasEmitters):
+        wealth = Observable()
+
+    farmer = Farmer()
+    calls = []
+
+    def other(signal):
+        calls.append(("other", signal.additional_kwargs["new"]))
+
+    def first(signal):
+        calls.append(("first", signal.additional_kwargs["new"]))
+        if signal.additional_kwargs["new"] == 1:
+            getattr(farmer, change)("wealth", ObservableSignals.CHANGED, other)
+
+    farmer.observe("wealth", ObservableSignals.CHANGED, first)
+    if change == "unobserve":
+        farmer.observe("wealth", ObservableSignals.CHANGED, other)
+    farmer.wealth = 1
+    farmer.wealth = 2
+
+    assert calls == expected
+
+
+@pytest.mark.parametrize("with_live_handler", [False, True])
+def test_dead_handlers_pruned_without_undoing_unobserve(with_live_handler):
+    """Pruning a dead handler keeps an unobserve made while the signal was sent."""
+
+    class Farmer(HasEmitters):
+        wealth = Observable()
+
+    class Listener:
+        def handler(self, signal):
+            """Never called: the listener is gone before the signal."""
+
+    farmer = Farmer()
+    once_calls, live_calls = [], []
+
+    def once(signal):
+        once_calls.append(signal.additional_kwargs["new"])
+        farmer.unobserve("wealth", ObservableSignals.CHANGED, once)
+
+    def live(signal):
+        live_calls.append(signal.additional_kwargs["new"])
+
+    # Keep listener alive for subscription, then drop it before emitting
+    listener = Listener()
+    farmer.observe("wealth", ObservableSignals.CHANGED, listener.handler)
+    farmer.observe("wealth", ObservableSignals.CHANGED, once)
+    if with_live_handler:
+        farmer.observe("wealth", ObservableSignals.CHANGED, live)
+    del listener
+    gc.collect()
+
+    farmer.wealth = 1
+    farmer.wealth = 2
+
+    assert once_calls == [1]
+    assert live_calls == ([1, 2] if with_live_handler else [])
+    key = ("wealth", ObservableSignals.CHANGED)
+    remaining = [ref() for ref in farmer.subscribers.get(key, [])]
+    assert remaining == ([live] if with_live_handler else [])
 
 
 def test_peek():
@@ -1669,3 +1848,118 @@ def test_base_observable_set_raises():
 
     with pytest.raises(NotImplementedError, match="Incomplete"):
         Holder().value = 1
+
+
+def test_generator_signal_types_register_observer():
+    """Verify that generator-based signal types register observers properly."""
+
+    class Model(HasEmitters):
+        value = Observable()
+
+    model = Model()
+    calls = []
+
+    def handler(signal):
+        calls.append(signal)
+
+    signal_types = (signal for signal in [ObservableSignals.CHANGED])
+
+    model.observe("value", signal_types, handler)
+    model.value = 10
+
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_lambda_handler(use_class):
+    """observe() and observe_class() fail fast when passed an inline lambda."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 0
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe("value", ObservableSignals.CHANGED, lambda m: None)
+
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_inline_partial_and_dead_bound_method(use_class):
+    """Handlers already collected at subscription raise ValueError; live ones work."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 0
+
+    class TemporaryReceiver:
+        def on_change(self, msg):
+            seen.append(("method", msg.additional_kwargs["new"]))
+
+    seen = []
+
+    def record(tag, msg):
+        seen.append((tag, msg.additional_kwargs["new"]))
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe("value", ObservableSignals.CHANGED, partial(record, "dead"))
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe(
+            "value",
+            ObservableSignals.CHANGED,
+            TemporaryReceiver().on_change,
+        )
+
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
+    kept_partial = partial(record, "kept")
+    kept_receiver = TemporaryReceiver()
+    subscribe("value", ObservableSignals.CHANGED, kept_partial)
+    subscribe("value", ObservableSignals.CHANGED, kept_receiver.on_change)
+    model.value = 5
+    assert seen == [("kept", 5), ("method", 5)]
+
+    del kept_partial, kept_receiver
+    gc.collect()
+    model.value = 6
+    assert seen == [("kept", 5), ("method", 5)]
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_non_callable_and_non_weakrefable(use_class):
+    """Non-callable and non-weakrefable handlers raise TypeError."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+    class NoWeakRef:
+        __slots__ = ()
+
+        def __call__(self, msg):
+            pass
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(TypeError, match="callable"):
+        subscribe("value", ObservableSignals.CHANGED, None)
+
+    no_weakref = NoWeakRef()
+    assert no_weakref(None) is None
+
+    with pytest.raises(TypeError, match="weak referenceable"):
+        subscribe("value", ObservableSignals.CHANGED, no_weakref)

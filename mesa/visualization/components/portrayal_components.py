@@ -97,7 +97,8 @@ class PropertyLayerStyle:
 
     Note: vmin and vmax are the lower and upper bounds for the colorbar and the data is
     normalized between these values for color/colormap rendering. If they are not
-    declared the values are automatically determined from the data range.
+    declared the values are automatically determined from the data range. A uniform
+    layer drawn with a single color is transparent unless vmin and vmax span a range.
 
     Note: You can specify either a 'colormap' (for varying data) or a single
     'color' (for a uniform layer appearance), but not both simultaneously.
@@ -120,8 +121,12 @@ class PropertyLayerStyle:
     vmax: float | None = None
 
     def __post_init__(self):
-        """Validate that color and colormap are not simultaneously specified."""
+        """Validate the color choice and the value range."""
         if self.color is not None and self.colormap is not None:
             raise ValueError("Specify either 'color' or 'colormap', not both.")
         if self.color is None and self.colormap is None:
             raise ValueError("Specify one of 'color' or 'colormap'")
+        if self.vmin is not None and self.vmax is not None and self.vmin > self.vmax:
+            raise ValueError(
+                f"vmin ({self.vmin}) must be less than or equal to vmax ({self.vmax})"
+            )
