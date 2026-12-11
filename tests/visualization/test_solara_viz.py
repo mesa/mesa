@@ -1064,3 +1064,38 @@ def test_altair_plot_component_warns_that_save_format_is_unused():
     """save_format only applies with Matplotlib, so Altair warns instead of failing."""
     with pytest.warns(UserWarning, match="save_format is unused"):
         make_plot_component("Balance", backend="altair", save_format="svg")
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [
+            "print(model.wealth); model.population",
+        ],
+        [
+            "if True:",
+            "    print(model.wealth)",
+            "    model.population",
+            "",
+        ],
+        [
+            "(",
+            "    print(model.wealth), model.population)",
+        ],
+    ],
+    ids=["single-line", "multiline-blank", "multiline-expression"],
+)
+def test_console_preserves_stdout_and_stderr(commands):
+    """Preserve normal output when a command also produces an error."""
+    model = mesa.Model(rng=42)
+    model.wealth = 100
+    console = ConsoleManager(model=model)
+
+    for command in commands:
+        console.execute_code(command, lambda _: None)
+
+    entry = console.get_entries()[-1]
+
+    assert "100\n" in entry.output
+    assert "AttributeError" in entry.output
+    assert entry.is_error

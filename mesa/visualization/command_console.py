@@ -225,7 +225,7 @@ class ConsoleManager:
                 # Completing a multi-line block
                 if self.history:
                     self.history[-1].command = full_code
-                    self.history[-1].output = error if error else output
+                    self.history[-1].output = output + error
                     self.history[-1].is_error = bool(error)
                     self.history[-1].is_continuation = False
                 self.buffer = []
@@ -259,7 +259,7 @@ class ConsoleManager:
                 self.history.append(
                     ConsoleEntry(
                         command=code_line,
-                        output=error if error else output,
+                        output=output + error,
                         is_error=bool(error),
                         is_continuation=False,
                     )
@@ -274,7 +274,7 @@ class ConsoleManager:
                 full_code = "\n".join(self.buffer)
                 if self.history:
                     self.history[-1].command = full_code
-                    self.history[-1].output = error if error else output
+                    self.history[-1].output = output + error
                     self.history[-1].is_error = bool(error)
                     self.history[-1].is_continuation = False
                 self.buffer = []
