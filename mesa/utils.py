@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import types
 from collections.abc import Callable, Sequence
+from copy import deepcopy
 from functools import partial
 from types import MethodType
 from typing import Any
@@ -138,21 +139,33 @@ class _SerializableMethod:
 
     def __init__(self, function: Callable, owner: Any):
         """Store the callable and its bound owner."""
+        if not callable(function):
+            raise TypeError("first argument must be callable")
         self.__func__ = function
         self.__self__ = owner
 
-    def __call__(self, *args, **kwargs):
+    def __call__(self, /, *args, **kwargs):
         """Call the function with its bound owner."""
         return self.__func__(self.__self__, *args, **kwargs)
 
     def __eq__(self, other):
-        if not isinstance(other, _SerializableMethod):
+        if not isinstance(other, (MethodType, _SerializableMethod)):
             return NotImplemented
         return self.__self__ is other.__self__ and self.__func__ == other.__func__
 
     def __hash__(self):
         # Native methods remain hashable even when their owner is unhashable.
         return hash(MethodType(self.__func__, self.__self__))
+
+    def __reduce__(self):
+        return type(self), (self.__func__, self.__self__)
+
+    def __deepcopy__(self, memo):
+        """Copy the owner while preserving the underlying callable."""
+        owner = deepcopy(self.__self__, memo)
+        if id(self) not in memo:
+            memo[id(self)] = type(self)(self.__func__, owner)
+        return memo[id(self)]
 
 
 def create_callable_reference(

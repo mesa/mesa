@@ -2,6 +2,7 @@
 
 import copy
 import pickle
+from threading import Lock
 from types import MethodType
 from weakref import WeakMethod
 
@@ -10,6 +11,7 @@ import pytest
 from mesa import Agent, Model
 from mesa.discrete_space.cell_agent import CellAgent
 from mesa.discrete_space.grid import OrthogonalMooreGrid
+from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import extract_class
 from mesa.utils import _SerializableMethod
@@ -45,15 +47,35 @@ def setup_agents():
 def test_create_records_attributes_and_methods(setup_agents):
     """Create a group with explicit attributes and methods."""
     model, agents = setup_agents
+
+    def apply(team, /, **values):
+        return values
+
     meta_agent = model.meta_agents.create(
         "MetaAgentClass",
         agents,
         meta_attributes={"attribute1": "value1"},
-        meta_methods={"function1": lambda self: "function1"},
+        meta_methods={"function1": lambda self: "function1", "apply": apply},
     )
     assert meta_agent.attribute1 == "value1"
     assert meta_agent.function1() == "function1"
+    assert meta_agent.apply(self=42) == {"self": 42}
     assert set(model.meta_agents.members_of(meta_agent)) == set(agents)
+
+
+@pytest.mark.parametrize("name", ["MetaAgentClass", "NewMetaAgentClass"])
+def test_create_rejects_noncallable_methods(setup_agents, name):
+    """Invalid methods fail immediately and leave existing bindings intact."""
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "MetaAgentClass", agents, meta_methods={"record": _record_power}
+    )
+    previous = team.record
+
+    with pytest.raises(TypeError, match="first argument must be callable"):
+        model.meta_agents.create(name, agents, meta_methods={"record": None})
+
+    assert team.record is previous
 
 
 def test_create_reuses_existing_class_for_new_instance(setup_agents):
@@ -293,7 +315,57 @@ def test_serializable_method_equality_and_hash():
     assert first != second
     assert first == _SerializableMethod(_record_power, first_owner)
     assert first.__eq__(object()) is NotImplemented
-    assert hash(first) == hash(MethodType(_record_power, first_owner))
+    native = MethodType(_record_power, first_owner)
+    assert first == native
+    assert native == first
+    assert hash(first) == hash(native)
+
+
+def test_injected_alias_can_unsubscribe_native_method(setup_agents):
+    """Equivalent injected and inherited methods identify the same subscriber."""
+    model, agents = setup_agents
+    received = []
+
+    class Listener(Agent):
+        def receive(self, signal):
+            received.append(signal.additional_kwargs["new"])
+
+    class Emitter(HasEmitters):
+        value = Observable()
+
+    team = model.meta_agents.create(
+        "ListeningTeam", agents, Listener, meta_methods={"alias": Listener.receive}
+    )
+    emitter = Emitter()
+    emitter.observe("value", ObservableSignals.CHANGED, team.alias)
+    emitter.value = 1
+    assert received == [1]
+
+    emitter.unobserve("value", ObservableSignals.CHANGED, team.receive)
+    emitter.value = 2
+    assert received == [1]
+
+
+def test_deepcopy_preserves_injected_callable(setup_agents):
+    """Copy the team without copying the original callable's unpicklable owner."""
+    model, agents = setup_agents
+
+    class Recorder:
+        def __init__(self):
+            self.lock = Lock()
+
+        def record(self, team):
+            return team
+
+    recorder = Recorder()
+    team = model.meta_agents.create(
+        "RecordedTeam", agents, meta_methods={"record": recorder.record}
+    )
+    copied = copy.deepcopy(team)
+
+    assert copied is not team
+    assert copied.record() is copied
+    assert copied.record.__func__ is team.record.__func__
 
 
 @pytest.mark.parametrize("copy_model", ["pickle", "deepcopy"])
@@ -309,11 +381,15 @@ def test_model_with_meta_agents_can_be_copied(setup_agents, copy_model):
     )
     model.meta_agents.create("Team", agents[2:], meta_attributes={"size": 2})
     model.schedule_event(WeakMethod(original_team.record_power)(), at=1)
+    agents[0].on_tick = original_team.record_power
+    original_team.priorities = {original_team.record_power: 1}
 
+    # Serialize the callback first to exercise reconstruction through a cycle.
+    root = (original_team.record_power, model)
     if copy_model == "pickle":
-        copied = pickle.loads(pickle.dumps(model))  # noqa: S301
+        copied_method, copied = pickle.loads(pickle.dumps(root))  # noqa: S301
     else:
-        copied = copy.deepcopy(model)
+        copied_method, copied = copy.deepcopy(root)
 
     teams = [a for a in copied.agents if type(a).__name__ == "Team"]
     assert len(teams) == 2
@@ -326,5 +402,10 @@ def test_model_with_meta_agents_can_be_copied(setup_agents, copy_model):
     assert teams[0].recorded_power == 5
     assert teams[0].record_power.__self__ is teams[0]
     assert teams[0].record_power.__func__ is _record_power
+    assert teams[0].priorities[teams[0].record_power] == 1
+    assert next(iter(teams[0].priorities)) is teams[0].record_power
+    assert copied_method is teams[0].record_power
+    member = next(a for a in copied.agents if hasattr(a, "on_tick"))
+    assert member.on_tick is teams[0].record_power
     assert not hasattr(teams[1], "record_power")
     assert not hasattr(original_team, "recorded_power")
