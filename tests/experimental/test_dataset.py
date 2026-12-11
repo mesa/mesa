@@ -1024,3 +1024,21 @@ def test_numpy_datasets_allow_distinct_fields():
         np.testing.assert_array_equal(welfare.data, [[80]])
     finally:
         registry.close()
+
+
+def test_numpy_dataset_registration_requires_fields():
+    """Registration without fields preserves constructor validation."""
+
+    class Household(Agent):
+        pass
+
+    registry = DataRegistry()
+
+    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
+        registry.create_dataset(
+            NumpyAgentDataSet,
+            "financial",
+            agent_type=Household,
+        )
+
+    assert "financial" not in registry
