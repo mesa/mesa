@@ -1407,16 +1407,6 @@ def test_backends_handle_errors():
         mb.draw_agents(arguments, edgecolors="blue")
 
 
-@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
-def test_collect_agent_data_does_not_mutate_shared_portrayal(backend_cls):
-    """Shared AgentPortrayalStyle instances should not be mutated during data collection."""
-
-
-@pytest.mark.parametrize("backend_cls", [MatplotlibBackend])
-def test_collect_agent_data_preserves_explicit_zero_size(backend_cls):
-    """Explicit size=0 should be preserved and not replaced by default_size."""
-
-
 @pytest.mark.parametrize(
     ("portrayal_size", "default_size", "expected_size"),
     [
