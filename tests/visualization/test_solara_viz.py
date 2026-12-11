@@ -1097,6 +1097,8 @@ def test_console_history_restores_current_input_after_execution():
 
     console.next_command(recalled.append)
     assert recalled[-1] == "new draft"
+
+
 @pytest.mark.parametrize(
     "commands",
     [
