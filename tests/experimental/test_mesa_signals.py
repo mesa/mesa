@@ -26,7 +26,7 @@ from mesa.experimental.mesa_signals import (
     emit,
     signal_types,
 )
-from mesa.experimental.mesa_signals.core import BaseObservable
+from mesa.experimental.mesa_signals.core import BaseObservable, ComputedState
 from mesa.experimental.mesa_signals.signals_util import (
     Message,
     _AllSentinel,
@@ -2048,3 +2048,34 @@ def test_nested_computed_dirty_check_does_not_leak_inner_dependencies():
     obj._computed_outer.is_dirty = True
     assert obj.outer == 14
     assert "x" not in obj._computed_outer.parents.get(obj, {})
+
+
+def _manual_computation(owner):
+    """Computation for a manually created ComputedState; module-level so it pickles."""
+    return owner.value * 2
+
+
+class ManualStateHolder(HasEmitters):
+    """Holder carrying a manually created ComputedState (no @computed_property)."""
+
+    value = Observable()
+
+    def __init__(self):
+        """Create the holder."""
+        super().__init__()
+        self.value = 3
+
+
+def test_computed_state_pickle_without_computed_property():
+    """A manually created ComputedState restores its func from the pickle."""
+    holder = ManualStateHolder()
+    state = ComputedState(holder, "manual", _manual_computation)
+    assert state.evaluate() == 6
+
+    restored = pickle.loads(pickle.dumps(state))  # noqa: S301
+    assert restored.func is _manual_computation
+    assert restored.value == 6
+    assert restored.owner.value == 3
+
+    restored.owner.value = 4
+    assert restored.evaluate() == 8

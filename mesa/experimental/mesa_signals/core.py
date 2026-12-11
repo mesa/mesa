@@ -472,9 +472,6 @@ def computed_property(
                     CURRENT_COMPUTED = None
                     try:
                         for parent, observations in state.parents.items():
-                            if parent is None:
-                                changed = True
-                                break
                             for attr, old_val in observations.items():
                                 current_val = getattr(parent, attr)
                                 if _has_changed(old_val, current_val):
