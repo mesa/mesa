@@ -26,6 +26,7 @@ def make_mpl_plot_component(
     post_process: Callable | None = None,
     page: int = 0,
     save_format="png",
+    grid=False,
 ):
     """Create a plotting function for a specified measure.
 
@@ -34,6 +35,7 @@ def make_mpl_plot_component(
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         page: Page number where the plot should be displayed.
         save_format: save format of figure in solara backend
+        grid: Bool to draw grid or not.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
@@ -41,7 +43,11 @@ def make_mpl_plot_component(
 
     def MakePlotMatplotlib(model):
         return PlotMatplotlib(
-            model, measure, post_process=post_process, save_format=save_format
+            model,
+            measure,
+            post_process=post_process,
+            save_format=save_format,
+            grid=grid,
         )
 
     return (MakePlotMatplotlib, page)
@@ -54,6 +60,7 @@ def PlotMatplotlib(
     dependencies: list[any] | None = None,
     post_process: Callable | None = None,
     save_format="png",
+    grid=False,
 ):
     """Create a Matplotlib-based plot for a measure or measures.
 
@@ -63,6 +70,7 @@ def PlotMatplotlib(
         dependencies (list[any] | None): Optional dependencies for the plot.
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         save_format: format used for saving the figure.
+        grid: Bool to draw grid or not.
 
     Returns:
         solara.FigureMatplotlib: A component for rendering the plot.
@@ -86,6 +94,8 @@ def PlotMatplotlib(
     ax.set_xlabel("Step")
     # Set integer x axis
     ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    if grid:
+        ax.grid(True)
 
     if post_process is not None:
         post_process(ax)
