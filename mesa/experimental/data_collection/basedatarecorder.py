@@ -48,8 +48,11 @@ class DatasetConfig:
             For a TableDataSet each snapshot holds the rows added since the
             previous collection, so the window keeps the rows of the last N
             collections rather than the last N rows.
-        enabled: Whether collection is active
+        enabled: Whether collection is active. Only the user sets this; the
+            recorder no longer clears it when the schedule runs past end_time.
         _next_collection: Next scheduled collection time (internal)
+        _schedule_exhausted: Whether the next collection would fall past
+            end_time, so no further scheduled collections happen (internal)
 
     Examples:
         # Collect every step from 0 to infinity
@@ -72,6 +75,7 @@ class DatasetConfig:
     enabled: bool = True
     _next_collection: int | float = 0
     _last_collection: int | float = -1
+    _schedule_exhausted: bool = False
 
     def __post_init__(self):
         """Validate configuration."""
@@ -97,7 +101,7 @@ class DatasetConfig:
         Returns:
             True if collection should happen, False otherwise
         """
-        if not self.enabled:
+        if not self.enabled or self._schedule_exhausted:
             return False
 
         # Before start time
@@ -119,9 +123,12 @@ class DatasetConfig:
         """
         self._next_collection = current_time + self.interval
 
-        # Auto-disable if we've passed end_time
+        # Once the next collection falls past end_time the schedule is
+        # exhausted. This stops scheduled collection only: it is not the user
+        # disabling the dataset, so `enabled` is left alone and the run-end
+        # handler can still record the run's final state.
         if self.end_time is not None and self._next_collection > self.end_time:
-            self.enabled = False
+            self._schedule_exhausted = True
 
 
 class BaseDataRecorder(ABC):
@@ -197,6 +204,7 @@ class BaseDataRecorder(ABC):
 
             if (
                 not config.enabled
+                or config._schedule_exhausted
                 or current_time < config._last_collection
                 or (current_time < config._next_collection and not is_overwrite)
                 or (config.end_time is not None and current_time > config.end_time)
