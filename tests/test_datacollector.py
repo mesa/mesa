@@ -1244,5 +1244,33 @@ def test_datacollector_pickle_with_string_agent_reporters():
     assert restored.get_agenttype_vars_dataframe(Agent)["wealth"].tolist() == [42, 99]
 
 
+def _scaled_wealth(agent, multiplier):
+    """Return the agent's wealth multiplied by a factor."""
+    return agent.wealth * multiplier
+
+
+@pytest.mark.parametrize("params", [[2], (2,)])
+def test_datacollector_pickle_with_parameterized_agent_reporters(params):
+    """List-style agent and agenttype reporters survive a pickle round-trip."""
+    model = Model()
+    agent = Agent(model)
+    agent.wealth = 10
+
+    dc = DataCollector(
+        agent_reporters={"scaled": [_scaled_wealth, params]},
+        agenttype_reporters={Agent: {"scaled": [_scaled_wealth, params]}},
+    )
+    dc.collect(model)
+
+    restored = pickle.loads(pickle.dumps(dc))  # noqa: S301
+
+    agent.wealth = 20
+    model.time = 1.0
+    restored.collect(model)
+
+    assert restored.get_agent_vars_dataframe()["scaled"].tolist() == [20, 40]
+    assert restored.get_agenttype_vars_dataframe(Agent)["scaled"].tolist() == [20, 40]
+
+
 if __name__ == "__main__":
     unittest.main()
