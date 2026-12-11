@@ -7,7 +7,9 @@ need to know which kind of dataset produced one.
 
 Agent, model and table datasets check their values against a ``Schema``. Values
 are restricted to numbers, bools, strings, missing values and lists of these. A column's type is
-fixed by its first data and can only widen without loss (int to float).
+fixed by its first data and can only widen from int to float. Ints that a float
+can't hold exactly (beyond 2**53) are never mixed with floats in one column:
+that raises, whichever of the two comes first.
 """
 
 from __future__ import annotations
@@ -65,6 +67,21 @@ def _widens(source: pa.DataType, target: pa.DataType) -> bool:
     return False
 
 
+def _holds_ints(type_: pa.DataType) -> bool:
+    """Return whether a type is ints, or lists of ints."""
+    return pa.types.is_integer(type_.value_type if _is_list(type_) else type_)
+
+
+def _fits_float(array: pa.Array) -> bool:
+    """Return whether a float can hold every int in the array exactly."""
+    float_ = pa.list_(pa.float64()) if _is_list(array.type) else pa.float64()
+    try:
+        array.cast(float_)  # a safe cast, so it raises on ints beyond 2**53
+    except pa.ArrowInvalid:
+        return False
+    return True
+
+
 def _to_array(name: str, values: list) -> pa.Array:
     """Convert a column of values to an Arrow array, inferring its type.
 
@@ -100,12 +117,16 @@ class Schema:
     def __init__(self, names: Iterable[str]):
         """Create a schema for the given columns, with no type known yet."""
         self.types: dict[str, pa.DataType | None] = dict.fromkeys(names)
+        # int columns that have held ints a float can't hold exactly
+        self._inexact: set[str] = set()
 
     def fit(self, name: str, values: Sequence[Any]) -> np.ndarray:
         """Return a column's values as an array, fixing its type on its first data.
 
-        A column's type can only widen without loss (int to float, also inside
-        lists). Ints that go into a numeric float column are returned as floats.
+        A column's type can only widen from int to float, also inside lists.
+        Ints that go into a numeric float column are returned as floats. Ints
+        that a float can't hold exactly (beyond 2**53) don't fit a float column,
+        and floats don't fit a column that has held such ints.
 
         Raises:
             TypeError: if values can't be recorded or don't fit the column's type
@@ -115,11 +136,28 @@ class Schema:
         if known is None or array.type == known:
             if known is None and not _unknown(array.type):
                 self.types[name] = array.type
+            if (
+                name not in self._inexact
+                and _holds_ints(array.type)
+                and not _fits_float(array)
+            ):
+                self._inexact.add(name)
         elif _unknown(array.type) or _widens(array.type, known):
-            array.cast(known)  # raises if the values don't fit, as in #4344
+            try:
+                array.cast(known)  # a safe cast, as in #4344
+            except pa.ArrowInvalid as e:
+                raise TypeError(
+                    f"column '{name}': ints that a float can't hold exactly "
+                    f"don't fit the column's type {known} ({e})"
+                ) from e
             if column.dtype != object:
                 column = column.astype(known.to_pandas_dtype())
         elif _widens(known, array.type):
+            if name in self._inexact:
+                raise TypeError(
+                    f"column '{name}': values of type {array.type} don't fit the "
+                    "column, which holds ints that a float can't hold exactly"
+                )
             self.types[name] = array.type
         else:
             raise TypeError(

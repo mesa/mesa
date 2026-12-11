@@ -60,6 +60,51 @@ def test_column_types_are_fixed_by_the_first_data_and_only_widen():
         recorder.collect()
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(2**53 + 1, 1.5), (1.5, 2**53 + 1), ([2**53 + 1], [1.5]), ([1.5], [2**53 + 1])],
+)
+def test_ints_a_float_cannot_hold_are_not_mixed_with_floats(first, second):
+    """Ints beyond 2**53 and floats don't go in one column, in either order."""
+    model = Counter(n=0)
+    model.thing = first
+    model.data_registry.track_model(model, "stats", fields=["thing"])
+    recorder = DataRecorder(model, {"stats": DatasetConfig()})
+    recorder.collect()
+    model.run_for(1)
+    model.thing = second
+    with pytest.raises(TypeError, match="can't hold exactly"):
+        recorder.collect()
+    # the rejected value changed nothing: the first one can still be recorded
+    model.thing = first
+    recorder.collect()
+    assert recorder.get_table_dataframe("stats")["thing"].tolist() == [first, first]
+
+
+def test_ints_a_float_cannot_hold_are_rejected_next_to_a_float():
+    """Within one snapshot, a big int next to a float is rejected as well."""
+    model = Counter(n=2)
+    first, second = model.agents
+    first.wealth, second.wealth = 2**53 + 1, 1.5
+    model.data_registry.track_agents(model.agents, "walkers", fields=["wealth"])
+    recorder = DataRecorder(model, {"walkers": DatasetConfig()})
+    with pytest.raises(TypeError, match="can't record"):
+        recorder.collect()
+
+
+def test_ints_beyond_2_53_are_recorded_exactly():
+    """A column of big ints alone keeps every digit, also after 2**53 is passed."""
+    model = Counter(n=0)
+    model.thing = 5
+    model.data_registry.track_model(model, "stats", fields=["thing"])
+    recorder = DataRecorder(model, {"stats": DatasetConfig()})
+    recorder.collect()
+    model.run_for(1)
+    model.thing = 2**53 + 1
+    recorder.collect()
+    assert recorder.get_table_dataframe("stats")["thing"].tolist() == [5, 2**53 + 1]
+
+
 @pytest.mark.parametrize("value", [object(), {"a": 1}, 2**70])
 def test_values_that_cannot_be_stored_are_rejected(value):
     """Only numbers, bools, strings and lists of these can be recorded."""

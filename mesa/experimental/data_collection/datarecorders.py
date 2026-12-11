@@ -20,6 +20,7 @@ import os
 import pathlib
 import sqlite3
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +32,27 @@ from .snapshot import Snapshot
 
 if TYPE_CHECKING:
     from mesa.model import Model
+
+
+_SQLITE_MAX_INT = 2**63 - 1  # the largest integer SQLite can store
+
+
+def _to_frame(
+    blocks: Iterable[tuple[int | float, Snapshot]], columns: list[str]
+) -> pd.DataFrame:
+    """Return (time, snapshot) blocks as one DataFrame with a time column.
+
+    Columns are joined as arrays, so each keeps its type.
+    """
+    times, snapshots = zip(*blocks)
+    frame = pd.DataFrame(
+        {
+            column: np.concatenate([s.columns[column] for s in snapshots])
+            for column in columns
+        }
+    )
+    frame["time"] = np.repeat(times, [len(s) for s in snapshots])
+    return frame
 
 
 @dataclass
@@ -115,15 +137,7 @@ class DataRecorder(BaseDataRecorder):
         if not storage.blocks:
             return pd.DataFrame(columns=[*storage.columns, "time"])
 
-        times, snapshots = zip(*storage.blocks)
-        frame = pd.DataFrame(
-            {
-                column: np.concatenate([s.columns[column] for s in snapshots])
-                for column in storage.columns
-            }
-        )
-        frame["time"] = np.repeat(times, [len(s) for s in snapshots])
-        return frame
+        return _to_frame(storage.blocks, storage.columns)
 
     def estimate_memory_usage(self) -> float:
         """Estimate current memory usage in MB."""
@@ -270,8 +284,9 @@ class ParquetDataRecorder(BaseDataRecorder):
         self.output_dir = pathlib.Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-        # Buffers for batching writes
-        self.buffers: dict[str, list] = {}
+        # Buffers of (time, snapshot) for batching writes. Snapshots keep each
+        # column's type, so it is the same in every write to the file.
+        self.buffers: dict[str, list[tuple[int | float, Snapshot]]] = {}
         self.buffer_size = 1000  # Write every N rows
 
         super().__init__(model, config)
@@ -292,23 +307,25 @@ class ParquetDataRecorder(BaseDataRecorder):
 
         # handle overwrite
         if is_overwrite:
-            removed_from_buffer = False
-            while buffer and buffer[-1]["time"] == time:
-                buffer.pop()
-                removed_from_buffer = True
-
-            # If the buffer was empty (flushed), we must remove it from the physical file
             filepath = self.output_dir / f"{dataset_name}.parquet"
-            if not removed_from_buffer and filepath.exists():
+            if buffer and buffer[-1][0] == time:
+                buffer.pop()
+            # If the buffer was empty (flushed), we must remove it from the physical file
+            elif filepath.exists():
                 df = pd.read_parquet(filepath)
                 df = df[df["time"] != time]  # Drop the overwritten rows
                 df.to_parquet(filepath, index=False, compression="snappy")
 
-        buffer.extend(snapshot.to_records(time=time))
+        if len(snapshot):
+            buffer.append((time, snapshot))
 
         # Flush to disk if buffer is full
-        if len(buffer) >= self.buffer_size:
+        if self._buffered_rows(dataset_name) >= self.buffer_size:
             self._flush_buffer(dataset_name)
+
+    def _buffered_rows(self, dataset_name: str) -> int:
+        """Return the number of rows waiting to be written."""
+        return sum(len(snapshot) for _, snapshot in self.buffers[dataset_name])
 
     def _flush_buffer(self, dataset_name: str):
         """Write buffer to Parquet file."""
@@ -316,7 +333,7 @@ class ParquetDataRecorder(BaseDataRecorder):
         if not buffer:
             return
 
-        df = pd.DataFrame(buffer)
+        df = _to_frame(buffer, list(buffer[0][1].columns))
         filepath = self.output_dir / f"{dataset_name}.parquet"
 
         # Append to existing file or create new
@@ -382,7 +399,7 @@ class ParquetDataRecorder(BaseDataRecorder):
                 row_count = 0
 
             # Add buffered rows
-            row_count += len(self.buffers[name])
+            row_count += self._buffered_rows(name)
 
             summary_data[name] = {
                 "enabled": self.configs[name].enabled,
@@ -431,7 +448,22 @@ class SQLDataRecorder(BaseDataRecorder):
         snapshot: Snapshot,
         is_overwrite: bool = False,
     ) -> None:
-        """Store data snapshot in SQL."""
+        """Store data snapshot in SQL.
+
+        Raises:
+            OverflowError: if a column holds integers above 2**63 - 1, which
+                SQLite can't store. Nothing is written in that case.
+        """
+        for name, column in snapshot.columns.items():
+            if (
+                column.dtype.kind == "u"
+                and len(column)
+                and int(column.max()) > _SQLITE_MAX_INT
+            ):
+                raise OverflowError(
+                    f"dataset '{dataset_name}': column '{name}' holds integers "
+                    "above 2**63 - 1, which SQLite can't store"
+                )
         with self.conn:
             if is_overwrite and self.metadata[dataset_name]["table_created"]:
                 self.conn.execute(
@@ -446,7 +478,9 @@ class SQLDataRecorder(BaseDataRecorder):
         metadata = self.metadata[dataset_name]
         if not metadata["table_created"]:
             columns = [column for column in frame.columns if column != "time"]
-            col_defs = ", ".join([f'"{col}" REAL' for col in columns])
+            # No column types, so SQLite stores each value as it is given: an
+            # int stays an int and is not turned into a float.
+            col_defs = ", ".join([f'"{col}"' for col in columns])
             self.conn.execute(
                 f'CREATE TABLE IF NOT EXISTS "{dataset_name}" (time REAL, {col_defs})'
             )
