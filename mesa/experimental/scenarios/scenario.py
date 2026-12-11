@@ -308,7 +308,7 @@ class Scenario:
     @classmethod
     def from_dataframe(
         cls,
-        experiments: pd.DataFrame,
+        experiments: pd.DataFrame | pd.Series,
         *,
         rng: SeedLike | None = None,
         replications: int | None = None,
@@ -316,7 +316,7 @@ class Scenario:
         """Turn a dataframe into a list of scenarios.
 
         Args:
-           experiments: Dataframe containing the parameters for the scenarios.
+           experiments: Dataframe or named Series containing the parameters for the scenarios.
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
                so with a fixed seed (e.g. an int) every design point starts from the
@@ -329,6 +329,13 @@ class Scenario:
            a list of scenario instances
 
         """
+        if isinstance(experiments, pd.Series):
+            if experiments.name is None:
+                raise ValueError(
+                    "A Series passed to from_dataframe must have a name to use as the parameter name."
+                )
+            experiments = experiments.to_frame()
+
         scenarios = []
 
         for i, entry in enumerate(experiments.to_dict(orient="records")):
@@ -353,7 +360,7 @@ class Scenario:
         """Turn a numpy array into a list of scenarios.
 
         Args:
-           experiments: Array containing the parameters for the scenarios.
+           experiments: 2D array containing the parameters for the scenarios, or a 1D array when there is exactly one parameter name.
            parameter_names: the names of the parameters
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,

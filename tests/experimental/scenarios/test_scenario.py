@@ -4,6 +4,7 @@ import copy
 import pickle
 
 import numpy as np
+import pandas as pd
 import pytest
 import scipy.stats.qmc as qmc
 
@@ -366,6 +367,23 @@ def test_scenario_from_ndarray_dimensions():
 
     with pytest.raises(ValueError):
         Scenario.from_ndarray(np.zeros((2, 2, 2)), ["a", "b"], rng=42)
+
+
+def test_scenario_from_dataframe_named_series():
+    """A named Series produces scenarios using its name as the parameter."""
+    series = pd.Series([0.1, 0.5, 0.9], name="density")
+    scenarios = Scenario.from_dataframe(series, rng=42)
+    assert len(scenarios) == len(series)
+    for i, scenario in enumerate(scenarios):
+        assert scenario.scenario_id == i
+        assert scenario.density == series.iloc[i]
+
+
+def test_scenario_from_dataframe_unnamed_series():
+    """An unnamed Series raises ValueError."""
+    series = pd.Series([0.1, 0.5, 0.9])
+    with pytest.raises(ValueError):
+        Scenario.from_dataframe(series, rng=42)
 
 
 def test_rescale_basic():
