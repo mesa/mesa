@@ -8,6 +8,7 @@ import pytest
 from mesa import Agent, Model
 from mesa.agent import AgentSet
 from mesa.experimental.meta_agents import MembershipEdge, MembershipView, MetaAgents
+from mesa.experimental.meta_agents.meta_agent import _unique_id_sort_key
 
 
 def test_meta_agents_create_records_memberships():
@@ -304,6 +305,70 @@ def test_at_level_order_is_deterministic():
     assert list(meta_agents.at_level(1, root=root)) == list(
         meta_agents.at_level(1, root=root)
     )
+
+
+def test_queries_ignore_custom_str_and_set_hash_order():
+    """members_of, groups_of, at_level, and query_memberships sort by unique_id, not __str__."""
+
+    class ConstantStrAgent(Agent):
+        def __init__(self, model, hash_value=None):
+            if hash_value is not None:
+                self._hash_value = hash_value
+            super().__init__(model)
+
+        def __str__(self):
+            return "constant"
+
+        def __hash__(self):
+            return self._hash_value
+
+    def run_order(hashes):
+        model = Model()
+        meta_agents = MetaAgents(model)
+        members = [ConstantStrAgent(model, h) for h in hashes]
+        assert {str(m) for m in members} == {"constant"}
+        groups = [
+            meta_agents.create(
+                f"Group{i}",
+                members,
+                mesa_agent_type=ConstantStrAgent,
+                meta_attributes={"_hash_value": h},
+            )
+            for i, h in enumerate(hashes[:2])
+        ]
+        return (
+            [a.unique_id for a in meta_agents.members_of(groups[0])],
+            [g.unique_id for g in meta_agents.groups_of(members[0])],
+            [a.unique_id for a in meta_agents.at_level(1, root=groups[0])],
+            [
+                (e.agent.unique_id, e.group.unique_id, e.relation)
+                for e in meta_agents.query_memberships(members[0])
+            ],
+        )
+
+    assert run_order([1, 2, 3, 4]) == run_order([4, 3, 2, 1])
+
+
+def test_unique_id_sort_key_handles_missing_and_mixed_ids():
+    """Sorting remains deterministic for entities without unique_id or mixed ID types."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent_int = Agent(model)
+    agent_str = Agent(model)
+    agent_str.unique_id = str(agent_int.unique_id)
+
+    # Bypass public Agent validation to verify backend hashables without unique_id
+    meta_agents.backend.bulk_add(
+        [
+            ("b", agent_int, "member"),
+            ("a", agent_int, "member"),
+            (agent_str, agent_int, "member"),
+            (agent_int, agent_int, "member"),
+        ]
+    )
+    view = meta_agents.query_memberships(agent_int)
+    assert [edge.agent for edge in view] == ["a", "b", agent_int, agent_str]
+    assert _unique_id_sort_key("z") > _unique_id_sort_key("a")
 
 
 def test_at_level_default_relation_and_explicit_relation():

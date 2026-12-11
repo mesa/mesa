@@ -17,6 +17,7 @@ from .meta_agent import (
     MetaAgent,
     _create_meta_agent_instance,
     _deduplicate_preserving_order,
+    _unique_id_sort_key,
 )
 
 
@@ -128,8 +129,8 @@ class MetaAgents:
         for agent, group, relation in sorted(
             triplets,
             key=lambda triplet: (
-                str(triplet[0]),
-                str(triplet[1]),
+                _unique_id_sort_key(triplet[0]),
+                _unique_id_sort_key(triplet[1]),
                 repr(triplet[2]),
             ),
         ):
@@ -332,14 +333,20 @@ class MetaAgents:
     ) -> AgentSet:
         """Return the live members of one group as an AgentSet."""
         group = self._resolve_group(group)
-        members = sorted(self.backend.agents_of(group, relation=relation), key=str)
+        members = sorted(
+            self.backend.agents_of(group, relation=relation),
+            key=_unique_id_sort_key,
+        )
         return AgentSet(members, random=self.model.random)
 
     def groups_of(
         self, agent: Hashable, relation: RelationKey | None = None
     ) -> AgentSet:
         """Return the live groups that contain one agent as an AgentSet."""
-        groups = sorted(self.backend.groups_of(agent, relation=relation), key=str)
+        groups = sorted(
+            self.backend.groups_of(agent, relation=relation),
+            key=_unique_id_sort_key,
+        )
         return AgentSet(groups, random=self.model.random)
 
     def query_memberships(
@@ -440,7 +447,7 @@ class MetaAgents:
                 continue
             members = sorted(
                 self.backend.agents_of(group, relation=relation),
-                key=str,
+                key=_unique_id_sort_key,
             )
             for member in members:
                 if member in visited:
