@@ -326,6 +326,7 @@ def test_queries_ignore_custom_str_and_set_hash_order():
         model = Model()
         meta_agents = MetaAgents(model)
         members = [ConstantStrAgent(model, h) for h in hashes]
+        assert {str(m) for m in members} == {"constant"}
         groups = [
             meta_agents.create(
                 f"Group{i}",
