@@ -1776,6 +1776,34 @@ def _uniform_alpha(space, mb, **style):
         )
 
 
+def test_altair_backend_marker_size_is_points_squared_in_pixels():
+    """A size is an area in points squared, like in Matplotlib at its 100 dpi."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2], [3, 4]]),
+        "size": np.array([36, 144]),
+        "shape": np.array(["circle", "circle"]),
+        "opacity": np.array([1.0, 1.0]),
+        "strokeWidth": np.array([1, 1]),
+        "color": np.array(["red", "red"]),
+        "filled": np.array([True, True]),
+        "stroke": np.array([None, None]),
+        "tooltip": np.array([None, None]),
+        "order": np.array([1, 1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    # a point is 100 / 72 pixels, so 36 and 144 points squared are 69.4 and 277.8
+    points_to_pixels = 100 / 72
+    assert chart.data["size"].tolist() == pytest.approx(
+        [36 * points_to_pixels**2, 144 * points_to_pixels**2]
+    )
+    # the size is used as it is, so Vega does not rescale it
+    assert chart.to_dict()["encoding"]["size"]["scale"] is None
+
+
 def test_matplotlib_backend_uniform_color_layer_orthogonal():
     """A uniform layer with a single color maps to 0, like matplotlib's Normalize."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
