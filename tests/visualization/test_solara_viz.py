@@ -189,6 +189,28 @@ def test_altair_plot_preserves_named_index(mocker):
     pd.testing.assert_frame_equal(frame, original)
 
 
+@pytest.mark.parametrize(
+    ("measure", "title"),
+    [("Balance", "Balance"), (["Debt", "Balance"], None), ({"Debt": "red"}, None)],
+)
+def test_altair_plot_titles_y_axis_like_matplotlib(measure, title, mocker):
+    """As in Matplotlib, only a single measure titles the y-axis."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    axis = post_process.call_args.args[0].to_dict()["encoding"]["y"]["axis"]
+    assert axis["title"] == title
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_solara_viz_backends(mocker, backend):
     """Validates BOTH backends using the modern API."""
