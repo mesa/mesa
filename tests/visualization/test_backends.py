@@ -532,6 +532,38 @@ def test_matplotlib_backend_image_markers_ignore_scatter_arguments(tmp_path):
         plt.close(renderer.canvas.figure)
 
 
+def test_matplotlib_backend_image_markers_apply_annotationbbox_init_kwargs(tmp_path):
+    """Image markers get AnnotationBbox __init__ arguments, not just setter properties."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[(0, 0)]
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(marker=str(image_path)),
+        cmap="plasma",
+        vmin=0,
+        vmax=2,
+        edgecolors="black",
+        clip_on=False,
+        frameon=True,
+        pad=2.0,
+        box_alignment=(0.25, 0.75),
+    )
+    try:
+        ax = renderer.draw_agents()
+        assert len(ax.artists) == 1
+        artist = ax.artists[0]
+        assert artist.get_clip_on() is False
+        assert artist._box_alignment == (0.25, 0.75)
+        assert artist.patch.get_visible() is True
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
     """Image, string, and tuple markers keep their groups and positions."""
     image_path = tmp_path / "marker.png"

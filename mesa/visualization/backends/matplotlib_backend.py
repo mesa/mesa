@@ -1,6 +1,7 @@
 # noqa: D100
 import contextlib
 import functools
+import inspect
 import os
 import warnings
 from dataclasses import fields
@@ -31,6 +32,12 @@ HexGrid = mesa.discrete_space.HexGrid
 
 
 CORRECTION_FACTOR_MARKER_ZOOM = 0.01
+
+# AnnotationBbox arguments that only its __init__ accepts (no setter),
+# such as pad, frameon and box_alignment.
+_ANNOTATION_BBOX_INIT_PARAMS = frozenset(
+    inspect.signature(AnnotationBbox.__init__).parameters
+) - {"self", "offsetbox", "xy", "kwargs"}
 
 
 @functools.lru_cache(maxsize=256)
@@ -381,12 +388,14 @@ class MatplotlibBackend(AbstractRenderer):
 
         self.ax.get_figure().canvas.draw()
 
-        # AnnotationBbox only accepts properties it has a setter for, while
-        # arguments such as cmap are meant for scatter
+        # AnnotationBbox only accepts its own __init__ arguments and
+        # properties it has a setter for, while arguments such as cmap
+        # are meant for scatter
         image_kwargs = {
             key: value
             for key, value in kwargs.items()
-            if callable(getattr(AnnotationBbox, f"set_{key}", None))
+            if key in _ANNOTATION_BBOX_INIT_PARAMS
+            or callable(getattr(AnnotationBbox, f"set_{key}", None))
         }
 
         scatter_mask = np.ones(len(marker), dtype=bool)
@@ -436,10 +445,12 @@ class MatplotlibBackend(AbstractRenderer):
                             ab = AnnotationBbox(
                                 im,
                                 (x, y),
-                                frameon=False,
-                                pad=0.0,
-                                zorder=z_order,
-                                **image_kwargs,
+                                **{
+                                    "frameon": False,
+                                    "pad": 0.0,
+                                    **image_kwargs,
+                                    "zorder": z_order,
+                                },
                             )
                             self.ax.add_artist(ab)
 
