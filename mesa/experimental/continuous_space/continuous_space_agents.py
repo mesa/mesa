@@ -92,9 +92,10 @@ class ContinuousSpaceAgent(Agent):
             radius: radius within which to look for neighbors
 
         """
-        # the position setter keeps the position inside the space
+        # the position setter keeps the position inside the space, and the
+        # query only reads it, so it can skip the copy the getter makes
         agents, dists = self.space.get_agents_in_radius(
-            self.position, radius=radius, _in_bounds=True
+            self.space.agent_positions[self._mesa_index], radius=radius, _in_bounds=True
         )
         logical = np.asarray([agent is not self for agent in agents])
         agents = list(compress(agents, logical))
@@ -110,5 +111,8 @@ class ContinuousSpaceAgent(Agent):
 
         """
         return self.space.get_k_nearest_agents(
-            self.position, k=k, exclude=self, _in_bounds=True
+            self.space.agent_positions[self._mesa_index],
+            k=k,
+            exclude=self,
+            _in_bounds=True,
         )
