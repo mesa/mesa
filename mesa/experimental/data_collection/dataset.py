@@ -313,6 +313,9 @@ def _attribute_key(attribute_name: str) -> str:
     return f"_mesa_numpy_{attribute_name}"
 
 
+_MISSING = object()
+
+
 class NumpyAgentDataSet[A: Agent]:
     """A NumPy array data set for storing agent data.
 
@@ -331,6 +334,8 @@ class NumpyAgentDataSet[A: Agent]:
     # installed on that class, so closing one model's dataset does not strip the
     # accessor from agents of other models that are still running.
     _accessor_users: ClassVar[Counter] = Counter()
+    # Original class attributes replaced by dataset accessors.
+    _original_attributes: ClassVar[dict[tuple[type[Agent], str], Any]] = {}
 
     def __init__(
         self,
@@ -391,22 +396,29 @@ class NumpyAgentDataSet[A: Agent]:
     def _make_getter_setter(self, attribute_name: str):
         """Generate getter and setter for the specified attribute."""
         key = _attribute_key(attribute_name)
+        agent_type = self.agent_type
+        original = agent_type.__dict__.get(attribute_name, _MISSING)
 
-        # An agent of this class that is not in a dataset, such as one in a
-        # model that does not track the class, keeps the value as a plain
-        # attribute.
+        fallback = (attribute_name, agent_type, original)
+
         def getter(agent: A):
             state = agent.__dict__
             try:
                 dataset, j = state[key]
             except KeyError:
+                name, owner, default = fallback
+
                 try:
-                    return state[attribute_name]
+                    return state[name]
                 except KeyError:
-                    raise AttributeError(
-                        f"{type(agent).__name__!r} object has no attribute "
-                        f"{attribute_name!r}"
-                    ) from None
+                    if default is not _MISSING:
+                        descriptor = getattr(type(default), "__get__", None)
+                        if descriptor is not None:
+                            return descriptor(default, agent, type(agent))
+                        return default
+
+                    return getattr(super(owner, agent), name)
+
             return dataset._agent_data[state[dataset._index_in_table], j]
 
         def setter(agent: A, value):
@@ -423,8 +435,21 @@ class NumpyAgentDataSet[A: Agent]:
     def _install_properties(self) -> None:
         """Install properties on the agent class for all attributes."""
         for attr in self._attributes:
-            setattr(self.agent_type, attr, property(*self._make_getter_setter(attr)))
-            NumpyAgentDataSet._accessor_users[(self.agent_type, attr)] += 1
+            key = (self.agent_type, attr)
+
+            if NumpyAgentDataSet._accessor_users[key] == 0:
+                if attr in self.agent_type.__dict__:
+                    NumpyAgentDataSet._original_attributes[key] = (
+                        self.agent_type.__dict__[attr]
+                    )
+
+                setattr(
+                    self.agent_type,
+                    attr,
+                    property(*self._make_getter_setter(attr)),
+                )
+
+            NumpyAgentDataSet._accessor_users[key] += 1
 
     def _expand_storage(self) -> None:
         """Expand the internal array when out of space."""
@@ -576,14 +601,22 @@ class NumpyAgentDataSet[A: Agent]:
             return
 
         self._reset()
-        # Remove properties from agent class once no open dataset relies on them
+
         for attr in self._attributes:
             key = (self.agent_type, attr)
             NumpyAgentDataSet._accessor_users[key] -= 1
+
             if NumpyAgentDataSet._accessor_users[key] <= 0:
                 del NumpyAgentDataSet._accessor_users[key]
-                with suppress(AttributeError):
-                    delattr(self.agent_type, attr)
+
+                original = NumpyAgentDataSet._original_attributes.pop(key, _MISSING)
+
+                if original is not _MISSING:
+                    setattr(self.agent_type, attr, original)
+                else:
+                    with suppress(AttributeError):
+                        delattr(self.agent_type, attr)
+
         self._closed = True
 
     def __setstate__(self, state: dict[str, Any]) -> None:

@@ -695,6 +695,83 @@ def test_agent_with_a_numpy_dataset_can_be_removed_twice():
     assert len(dataset) == 0
 
 
+def test_numpy_dataset_preserves_untracked_class_defaults():
+    """Tracking one model must not erase another model's class defaults."""
+
+    class Farmer(Agent):
+        energy = 100
+
+        def step(self):
+            self.energy -= 10
+
+    normal = Model(rng=42)
+    farmer = Farmer(normal)
+
+    tracking = Model(rng=42)
+    tracking.data_registry.track_agents_numpy(Farmer, "farmers", fields="energy")
+
+    tracked_farmer = Farmer(tracking)
+    tracked_farmer.energy = 50
+
+    farmer.step()
+
+    assert farmer.energy == 90
+    assert tracked_farmer.energy == 50
+    assert Farmer(normal).energy == 100
+
+
+def test_numpy_dataset_restores_class_default_on_close():
+    """Closing datasets must restore the original class attribute."""
+
+    class Farmer(Agent):
+        energy = 100
+
+    first = Model(rng=42)
+    second = Model(rng=43)
+
+    first.data_registry.track_agents_numpy(Farmer, "farmers", fields="energy")
+    second.data_registry.track_agents_numpy(Farmer, "farmers", fields="energy")
+
+    first.data_registry.close()
+
+    normal = Model(rng=44)
+    assert Farmer(normal).energy == 100
+
+    second.data_registry.close()
+
+    assert Farmer.energy == 100
+    assert Farmer(normal).energy == 100
+
+
+def test_numpy_dataset_preserves_inherited_defaults():
+    """Tracking must preserve defaults inherited from a base class."""
+
+    class Animal(Agent):
+        energy = 100
+
+    class Cow(Animal):
+        pass
+
+    normal = Model(rng=42)
+    cow = Cow(normal)
+
+    tracking = Model(rng=42)
+    tracking.data_registry.track_agents_numpy(Cow, "cows", fields="energy")
+
+    try:
+        assert cow.energy == 100
+
+        cow.energy -= 10
+
+        assert cow.energy == 90
+        assert Cow(normal).energy == 100
+    finally:
+        tracking.data_registry.close()
+
+    assert Cow.energy == 100
+    assert Animal.energy == 100
+
+
 def test_data_registry_remove_agent_skips_datasets_without_the_agent():
     """Removing an agent that is not in a dataset of its class works."""
 
