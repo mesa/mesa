@@ -798,7 +798,10 @@ def test_command_console_markdown_preserves_angle_brackets():
     raw_html = format_command_html(entry) + format_output_html(entry)
     box, rc = solara.render(solara.Markdown(raw_html), handle_error=False)
     try:
-        rendered = box.children[0].html
+        widget = box.children[0]
+        # Support both HTML-based and template-based Markdown widgets.
+        rendered = widget.html if hasattr(widget, "html") else widget.template
+
         assert "x&lt;y" in rendered
         assert "y&gt;z" in rendered
         assert "<span>xz</span>" not in rendered
