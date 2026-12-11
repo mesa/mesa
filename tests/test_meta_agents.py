@@ -4,7 +4,6 @@ import copy
 import pickle
 from threading import Lock
 from types import MethodType
-from weakref import WeakMethod
 
 import pytest
 
@@ -380,7 +379,7 @@ def test_model_with_meta_agents_can_be_copied(setup_agents, copy_model):
         meta_methods={"record_power": _record_power},
     )
     model.meta_agents.create("Team", agents[2:], meta_attributes={"size": 2})
-    model.schedule_event(WeakMethod(original_team.record_power)(), at=1)
+    model.schedule_event(original_team.record_power, at=1)
     agents[0].on_tick = original_team.record_power
     original_team.priorities = {original_team.record_power: 1}
 
