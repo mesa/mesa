@@ -595,7 +595,62 @@ class SQLDataRecorder(BaseDataRecorder):
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize SQL table metadata."""
-        self.metadata[dataset_name] = {"table_created": False, "columns": []}
+        self.metadata[dataset_name] = {
+            "table_created": False,
+            "columns": [],
+            "bool_columns": set(),
+        }
+
+    @staticmethod
+    def _detect_bool_columns(df: pd.DataFrame) -> set[str]:
+        """Return column names in ``df`` containing boolean data."""
+        bool_cols: set[str] = set()
+        for col in df.columns:
+            if col in ("time", "agent_id"):
+                continue
+            series = df[col]
+            if pd.api.types.is_bool_dtype(series):
+                bool_cols.add(col)
+            elif series.dtype == object:
+                saw_bool = False
+                all_bool_or_null = True
+                for val in series:
+                    if isinstance(val, (bool, np.bool_)):
+                        saw_bool = True
+                    elif val is not None and not (
+                        isinstance(val, float) and np.isnan(val)
+                    ):
+                        all_bool_or_null = False
+                        break
+                if saw_bool and all_bool_or_null:
+                    bool_cols.add(col)
+        return bool_cols
+
+    def _ensure_table(
+        self, dataset_name: str, columns: list[str], bool_cols: set[str]
+    ) -> None:
+        """Create the SQLite table on first write and record boolean columns."""
+        meta = self.metadata[dataset_name]
+        meta["bool_columns"].update(bool_cols)
+        if not meta["table_created"]:
+            col_defs = ", ".join(
+                f'"{col}" BOOLEAN' if col in meta["bool_columns"] else f'"{col}"'
+                for col in columns
+            )
+            self.conn.execute(
+                f'CREATE TABLE IF NOT EXISTS "{dataset_name}" (time REAL, {col_defs})'
+            )
+            meta["table_created"] = True
+            meta["columns"] = columns
+
+    def _get_bool_columns(self, dataset_name: str) -> set[str]:
+        """Return known boolean columns from metadata and SQLite schema."""
+        bool_cols = set(self.metadata[dataset_name].get("bool_columns", ()))
+        cursor = self.conn.execute(f'PRAGMA table_info("{dataset_name}")')
+        for row in cursor.fetchall():
+            if isinstance(row[2], str) and row[2].upper() == "BOOLEAN":
+                bool_cols.add(row[1])
+        return bool_cols
 
     def _store_dataset_snapshot(
         self,
@@ -623,7 +678,9 @@ class SQLDataRecorder(BaseDataRecorder):
     def _store_numpy_data(self, dataset_name: str, time: int | float, data: np.ndarray):
         """Store numpy array as SQL records."""
         dataset = self.registry.datasets[dataset_name]
-        columns = [col for col in dataset._attributes if col != "time"]
+        attr_columns = [col for col in dataset._attributes if col != "time"]
+        bool_cols = set(attr_columns) if np.issubdtype(data.dtype, np.bool_) else set()
+        columns = list(attr_columns)
 
         # Check for IDs
         if dataset is not None:
@@ -632,47 +689,28 @@ class SQLDataRecorder(BaseDataRecorder):
             data = np.hstack([ids_col, data])
             columns = ["agent_id", *columns]
 
-        if not self.metadata[dataset_name]["table_created"]:
-            col_defs = ", ".join([f'"{col}"' for col in columns])
-            self.conn.execute(
-                f'CREATE TABLE IF NOT EXISTS "{dataset_name}" (time REAL, {col_defs})'
-            )
-            self.metadata[dataset_name]["table_created"] = True
-            self.metadata[dataset_name]["columns"] = columns
-
         df = pd.DataFrame(data, columns=columns)
         df["agent_id"] = df["agent_id"].astype(int)
         df["time"] = time
+        self._ensure_table(dataset_name, columns, bool_cols)
         df.to_sql(dataset_name, self.conn, if_exists="append", index=False)
 
     def _store_list_data(self, dataset_name: str, time: int | float, data: list[dict]):
         """Store list of dicts as SQL records."""
-        if not self.metadata[dataset_name]["table_created"]:
-            columns = [k for k in data[0] if k != "time"]
-            col_defs = ", ".join([f'"{col}"' for col in columns])
-            self.conn.execute(
-                f'CREATE TABLE IF NOT EXISTS "{dataset_name}" (time REAL, {col_defs})'
-            )
-            self.metadata[dataset_name]["table_created"] = True
-            self.metadata[dataset_name]["columns"] = columns
-
         rows = [{**row, "time": time} for row in data]
         df = pd.DataFrame(rows)
+        bool_cols = self._detect_bool_columns(df)
+        columns = [k for k in data[0] if k != "time"]
+        self._ensure_table(dataset_name, columns, bool_cols)
         df.to_sql(dataset_name, self.conn, if_exists="append", index=False)
 
     def _store_dict_data(self, dataset_name: str, time: int | float, data: dict):
         """Store single dict as SQL record."""
-        if not self.metadata[dataset_name]["table_created"]:
-            columns = [k for k in data if k != "time"]
-            col_defs = ", ".join([f'"{col}"' for col in columns])
-            self.conn.execute(
-                f'CREATE TABLE IF NOT EXISTS "{dataset_name}" (time REAL, {col_defs})'
-            )
-            self.metadata[dataset_name]["table_created"] = True
-            self.metadata[dataset_name]["columns"] = columns
-
         row = {**data, "time": time}
         df = pd.DataFrame([row])
+        bool_cols = self._detect_bool_columns(df)
+        columns = [k for k in data if k != "time"]
+        self._ensure_table(dataset_name, columns, bool_cols)
         df.to_sql(dataset_name, self.conn, if_exists="append", index=False)
 
     def get_table_dataframe(self, name: str) -> pd.DataFrame:
@@ -683,7 +721,14 @@ class SQLDataRecorder(BaseDataRecorder):
         if not self.metadata[name]["table_created"]:
             return pd.DataFrame(columns=["time"])
 
-        return pd.read_sql(f'SELECT * FROM "{name}"', self.conn)  # noqa: S608
+        df = pd.read_sql(f'SELECT * FROM "{name}"', self.conn)  # noqa: S608
+        for col in self._get_bool_columns(name):
+            if col in df.columns:
+                if df[col].isna().any():
+                    df[col] = df[col].astype("boolean")
+                else:
+                    df[col] = df[col].astype(bool)
+        return df
 
     def query(self, sql: str) -> pd.DataFrame:
         """Execute custom SQL query."""
@@ -695,12 +740,14 @@ class SQLDataRecorder(BaseDataRecorder):
             for name in self.metadata:
                 self.conn.execute(f'DROP TABLE IF EXISTS "{name}"')
                 self.metadata[name]["table_created"] = False
+                self.metadata[name]["bool_columns"].clear()
         else:
             if dataset_name not in self.metadata:
                 raise KeyError(f"Dataset '{dataset_name}' not found")
 
             self.conn.execute(f'DROP TABLE IF EXISTS "{dataset_name}"')
             self.metadata[dataset_name]["table_created"] = False
+            self.metadata[dataset_name]["bool_columns"].clear()
 
         self.conn.commit()
 

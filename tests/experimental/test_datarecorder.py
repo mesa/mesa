@@ -1727,3 +1727,117 @@ def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file)
         assert destination.read_bytes() == original
     else:
         assert not destination.exists()
+
+
+@pytest.mark.parametrize(
+    "recorder_cls",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+def test_recorder_preserves_boolean_agent_and_model_columns(recorder_cls, tmp_path):
+    """Boolean columns return bool dtype consistently across all recorders."""
+    if recorder_cls is ParquetDataRecorder:
+        pytest.importorskip("pyarrow")
+
+    class Person(Agent):
+        def __init__(self, model, vaccinated):
+            super().__init__(model)
+            self.vaccinated = vaccinated
+
+    model = Model(rng=1)
+    Person(model, True)
+    Person(model, False)
+    model.active = True
+    model.count = 1
+    kwargs = {
+        JSONDataRecorder: {"output_dir": tmp_path},
+        ParquetDataRecorder: {"output_dir": tmp_path},
+    }.get(recorder_cls, {})
+    recorder = recorder_cls(model, **kwargs)
+    try:
+        model.data_registry.track_agents(model.agents, "people", "vaccinated").record(
+            recorder
+        )
+        model.data_registry.track_model(
+            model, "summary", fields=["active", "count"]
+        ).record(recorder)
+        model.run_for(1)
+        model.active = False
+        model.count = 0
+        model.run_for(1)
+
+        people_df = recorder.get_table_dataframe("people")
+        assert pd.api.types.is_bool_dtype(people_df["vaccinated"])
+        assert people_df["vaccinated"].tolist() == [
+            True,
+            False,
+            True,
+            False,
+            True,
+            False,
+        ]
+        assert len(people_df[people_df["vaccinated"]]) == 3
+
+        summary_df = recorder.get_table_dataframe("summary")
+        assert pd.api.types.is_bool_dtype(summary_df["active"])
+        assert summary_df["active"].tolist() == [True, False, False]
+        assert not pd.api.types.is_bool_dtype(summary_df["count"])
+    finally:
+        if isinstance(recorder, SQLDataRecorder):
+            recorder.conn.close()
+
+
+def test_sql_recorder_preserves_bool_with_nulls_and_numpy_and_reopen(tmp_path):
+    """SQLDataRecorder restores nullable bools, numpy bools, and reopened DB tables."""
+
+    class TrackedAgent(Agent):
+        def __init__(self, model, flag):
+            super().__init__(model)
+            self.flag = flag
+
+    class NullableAgent(Agent):
+        def __init__(self, model, flag):
+            super().__init__(model)
+            self.flag = flag
+
+    model = Model(rng=1)
+    db_path = tmp_path / "bools.db"
+    recorder = SQLDataRecorder(model, db_path=db_path)
+    try:
+        np_dataset = model.data_registry.track_agents_numpy(
+            TrackedAgent, "np_flags", fields=["flag"], dtype=bool
+        ).record(recorder)
+        TrackedAgent(model, False)
+        TrackedAgent(model, True)
+        n1 = NullableAgent(model, False)
+        NullableAgent(model, True)
+        model.data_registry.track_agents(
+            model.agents_by_type[NullableAgent], "nullable", "flag"
+        ).record(recorder)
+        model.run_for(1)
+
+        np_df = recorder.get_table_dataframe("np_flags")
+        assert pd.api.types.is_bool_dtype(np_df["flag"])
+        assert np_df["flag"].tolist() == [False, True, False, True]
+        assert np_dataset.name == "np_flags"
+
+        n1.flag = None
+        model.run_for(1)
+        nullable_df = recorder.get_table_dataframe("nullable")
+        assert isinstance(nullable_df["flag"].dtype, pd.BooleanDtype)
+        assert pd.isna(nullable_df["flag"].iloc[-2])
+    finally:
+        recorder.conn.close()
+
+    # Reopening an existing SQLite DB detects BOOLEAN schema via PRAGMA table_info.
+    reopened_model = Model(rng=2)
+    NullableAgent(reopened_model, True)
+    reopened = SQLDataRecorder(reopened_model, db_path=db_path)
+    try:
+        reopened_model.data_registry.track_agents(
+            reopened_model.agents, "nullable", "flag"
+        ).record(reopened)
+        reopened.metadata["nullable"]["table_created"] = True
+        reopened_df = reopened.get_table_dataframe("nullable")
+        assert isinstance(reopened_df["flag"].dtype, pd.BooleanDtype)
+    finally:
+        reopened.conn.close()
