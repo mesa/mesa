@@ -1,9 +1,10 @@
 """Tests for the value rules of snapshots, moved from the recording prototype."""
 
+import numpy as np
 import pytest
 
 from mesa import Agent, Model
-from mesa.experimental.data_collection import DataRecorder, DatasetConfig
+from mesa.experimental.data_collection import DataRecorder, DatasetConfig, Snapshot
 
 
 class Walker(Agent):
@@ -114,3 +115,66 @@ def test_values_that_cannot_be_stored_are_rejected(value):
     model.recorder = DataRecorder(model, {"stats": DatasetConfig()})
     with pytest.raises(TypeError, match="can't record"):
         model.run_for(1)
+
+
+def test_ints_that_go_into_a_float_column_are_recorded_as_floats():
+    """An int after floats fits the column and is stored as a float."""
+    model = Counter(n=0)
+    model.thing = 1.5
+    model.data_registry.track_model(model, "stats", fields=["thing"])
+    recorder = DataRecorder(model, {"stats": DatasetConfig()})
+    recorder.collect()
+    model.run_for(1)
+    model.thing = 2
+    recorder.collect()
+    _, snapshot = recorder.storage["stats"].blocks[-1]
+    assert snapshot.columns["thing"].dtype == np.float64
+    assert recorder.get_table_dataframe("stats")["thing"].tolist() == [1.5, 2.0]
+
+
+def test_lists_of_unequal_length_are_recorded():
+    """Agents can hold lists of different lengths in the same column."""
+    model = Counter(n=2)
+    first, second = model.agents
+    first.history, second.history = [1], [1, 2]
+    model.data_registry.track_agents(model.agents, "walkers", fields=["history"])
+    recorder = DataRecorder(model, {"walkers": DatasetConfig()})
+    recorder.collect()
+    history = recorder.get_table_dataframe("walkers")["history"]
+    assert history.map(list).tolist() == [[1], [1, 2]]
+
+
+def test_agent_dataset_with_dirty_flag_records_the_cached_data():
+    """With use_dirty_flag, what is recorded is what ``.data`` returns."""
+    model = Counter(n=1)
+    dataset = model.data_registry.track_agents(
+        model.agents, "walkers", fields=["wealth"], use_dirty_flag=True
+    )
+    recorder = DataRecorder(model, {"walkers": DatasetConfig()})
+    recorder.collect()
+    next(iter(model.agents)).wealth = 5
+    recorder.collect()  # not marked dirty, so the cached wealth is recorded again
+    assert recorder.get_table_dataframe("walkers")["wealth"].tolist() == [1]
+    dataset.set_dirty_flag()
+    recorder.collect()
+    assert recorder.get_table_dataframe("walkers")["wealth"].tolist() == [5]
+
+
+def test_snapshot_from_rows_without_a_schema():
+    """Without a schema the rows become columns as they are, unchecked."""
+    rows = [{"point": 1, "value": 0.5}, {"point": 2, "value": 1.5}]
+    snapshot = Snapshot.from_rows(["point", "value"], rows, key=("point",))
+    assert len(snapshot) == 2
+    assert snapshot.columns["point"].tolist() == [1, 2]
+    assert snapshot.to_records(time=3) == [
+        {"point": 1, "value": 0.5, "time": 3},
+        {"point": 2, "value": 1.5, "time": 3},
+    ]
+
+
+def test_snapshot_rejects_columns_that_do_not_belong_together():
+    """Columns must be equally long and contain the key columns."""
+    with pytest.raises(ValueError, match="unequal lengths"):
+        Snapshot({"point": np.array([1, 2]), "value": np.array([0.5])})
+    with pytest.raises(ValueError, match="not in the snapshot"):
+        Snapshot({"value": np.array([0.5])}, key=("point",))

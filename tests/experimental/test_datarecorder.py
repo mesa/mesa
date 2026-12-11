@@ -1447,6 +1447,24 @@ def test_sql_recorder_rejects_integers_sqlite_cannot_store():
         recorder.conn.close()
 
 
+def test_parquet_recorder_replaces_a_buffered_snapshot_at_the_same_time(tmp_path):
+    """Collecting twice at one time keeps only the second, before any write."""
+    model = Model(rng=42)
+    model.value = 1
+    model.data_registry.track_model(model, "state", fields=["value"])
+    recorder = ParquetDataRecorder(
+        model, {"state": DatasetConfig()}, output_dir=tmp_path
+    )
+    recorder.collect()
+    model.value = 2
+    recorder.collect()
+    assert len(recorder.buffers["state"]) == 1
+    assert not (tmp_path / "state.parquet").exists()
+    df = recorder.get_table_dataframe("state")
+    assert df["time"].tolist() == [0]
+    assert df["value"].tolist() == [2]
+
+
 def test_parquet_numpy_integer_precision_across_flushes(tmp_path):
     """Unsigned values retain precision when flushes straddle the signed limit."""
     model = Model(rng=42)
