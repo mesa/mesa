@@ -21,7 +21,7 @@ Open the displayed local URL in your browser.
 ## Files
 
 * ``model.py``: Core model code.
-* ``agent.py``: Agent classes.
+* ``agents.py``: Agent classes.
 * ``app.py``: Sets up the interactive visualization.
 * ``Epstein Civil Violence.ipynb``: Jupyter notebook conducting some preliminary analysis of the model.
 
