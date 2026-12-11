@@ -452,6 +452,27 @@ class Threshold:
                         v_cross = qb + a * t_clean
                         valid_times.append((t_clean, v_cross))
 
+        eps = np.finfo(float).eps
+        now = instance.model.time
+        last_time = state_dict["last_time"]
+        dt_base = abs(now - last_time)
+        # Value rounding from extrapolating 0.5*a*dt^2 + v*dt + x0 scales with
+        # the magnitudes of the terms and with |v| * max(|now|, |last_time|)
+        # because subtracting two large timestamps loses precision in dt.
+        val_tol = (
+            64
+            * eps
+            * max(
+                1.0,
+                abs(state_dict["base_value"]),
+                abs(limit),
+                abs(current_value),
+                abs(v) * max(dt_base, abs(now), abs(last_time)),
+                abs(a) * dt_base * dt_base,
+            )
+        )
+        time_tol = 64 * eps * max(1.0, abs(now))
+
         future_crossings = []
         for t, v_cross in valid_times:
             if self.direction == "rising" and v_cross <= 0:
@@ -462,17 +483,12 @@ class Threshold:
                 # Tangent touches bounce away rather than crossing the boundary.
                 continue
 
-            # Reject a zero-time root where the state is already sitting exactly
-            # at the limit. This occurs mid-callback when the callback changes
-            # the rate (e.g. brake() sets acceleration=-3.0 while position==limit),
-            # causing recalculate() to find t=0 as a valid root. Scheduling an
-            # event at model.time+0 would immediately re-fire the same threshold.
-            if t == 0.0 and math.isclose(
-                current_value,
-                limit,
-                rel_tol=0,
-                abs_tol=np.finfo(float).eps * abs(limit or 1.0),
-            ):
+            # Reject a zero or ULP-sized root where the state is already at the
+            # limit within floating-point rounding. This occurs mid-callback when
+            # the callback changes the rate (e.g. brake() sets acceleration=-3.0
+            # while position ~= limit), causing recalculate() to find t ~= 0 as
+            # a valid root and immediately re-fire the same threshold.
+            if t <= time_tol and abs(current_value - limit) <= val_tol:
                 continue
 
             if not math.isfinite(t):

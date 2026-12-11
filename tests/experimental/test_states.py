@@ -687,3 +687,55 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+
+def test_quadratic_threshold_does_not_refire_on_ulp_residual():
+    """Rate updates inside a quadratic threshold callback must not re-trigger on ULP noise."""
+
+    class Vehicle(Agent, HasEmitters):
+        acc = Observable(fallback_value=0.0)
+        speed = ContinuousState(fallback_value=0.0, rate=lambda a: a.acc)
+        position = ContinuousState(fallback_value=0.0, rate=lambda a: a.speed)
+        limit = Observable(fallback_value=10.0)
+
+        on_limit = Threshold(
+            state=position, limit=limit, callback="on_brake", direction="rising"
+        )
+        on_cross = Threshold(
+            state=position, limit=10.0, callback="on_bounce", direction="crossing"
+        )
+
+        def __init__(self, model: Model, limit: float, a1: float) -> None:
+            super().__init__(model)
+            self.brake_times: list[float] = []
+            self.bounce_times: list[float] = []
+            self.limit = limit
+            self._a1 = a1
+            self.acc = 2.912909180152671
+            self.speed = 0.0
+            self.position = 0.0
+
+        def on_brake(self) -> None:
+            self.brake_times.append(self.model.time)
+            self.acc = self._a1
+
+        def on_bounce(self) -> None:
+            self.bounce_times.append(self.model.time)
+            self.acc = -2.0
+
+    # Non-zero start time + irrational root previously left current_value 1-4 ULPs
+    # below limit at the scheduled crossing, causing a duplicate fire.
+    model = Model()
+    model.run_for(450.5994389758473)
+    vehicle = Vehicle(model, limit=19.124925367856086, a1=-1.6780230149032018)
+    model.run_for(50.0)
+    assert len(vehicle.brake_times) == 1
+
+    # A "crossing" threshold whose callback reverses acceleration still fires twice:
+    # once rising and once falling back through the limit.
+    model2 = Model()
+    model2.run_for(123.45)
+    bouncer = Vehicle(model2, limit=1000.0, a1=0.0)
+    bouncer.acc = 2.0
+    model2.run_for(30.0)
+    assert len(bouncer.bounce_times) == 2
