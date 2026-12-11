@@ -13,6 +13,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 from matplotlib.collections import LineCollection
+from matplotlib.ticker import MaxNLocator
 
 import mesa
 from mesa.discrete_space import (
@@ -150,6 +151,8 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
         ax.set_aspect("equal", adjustable="box")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
         # Draw grid lines
         for x in np.arange(-0.5, self.space.width, 1):
@@ -195,34 +198,50 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         }
         chart_props.update(draw_chart_kwargs)
 
+        # Draw cell-edge grid lines as rules instead of Vega's axis grid,
+        # which follows ticks rather than grid cell boundaries.
+        grid_lines = [
+            {
+                "x": float(x),
+                "x2": float(x),
+                "y": float(self.viz_ymin),
+                "y2": float(self.viz_ymax),
+            }
+            for x in np.arange(-0.5, self.space.width, 1)
+        ] + [
+            {
+                "x": float(self.viz_xmin),
+                "x2": float(self.viz_xmax),
+                "y": float(y),
+                "y2": float(y),
+            }
+            for y in np.arange(-0.5, self.space.height, 1)
+        ]
+        source = pd.DataFrame(grid_lines, columns=["x", "x2", "y", "y2"])
+
         chart = (
-            alt.Chart(pd.DataFrame([{}]))
-            .mark_point(opacity=0)
+            alt.Chart(source)
+            .mark_rule(
+                color=axis_kwargs["grid_color"],
+                strokeDash=axis_kwargs["grid_dash"],
+                strokeWidth=axis_kwargs["grid_width"],
+                opacity=axis_kwargs["grid_opacity"],
+            )
             .encode(
                 x=alt.X(
-                    "X:Q",
+                    "x:Q",
                     title=axis_kwargs["xlabel"],
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], nice=False),
-                    axis=alt.Axis(
-                        grid=True,
-                        gridColor=axis_kwargs["grid_color"],
-                        gridDash=axis_kwargs["grid_dash"],
-                        gridWidth=axis_kwargs["grid_width"],
-                        gridOpacity=axis_kwargs["grid_opacity"],
-                    ),
+                    axis=alt.Axis(grid=False, tickMinStep=1),
                 ),
+                x2="x2:Q",
                 y=alt.Y(
-                    "Y:Q",
+                    "y:Q",
                     title=axis_kwargs["ylabel"],
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], nice=False),
-                    axis=alt.Axis(
-                        grid=True,
-                        gridColor=axis_kwargs["grid_color"],
-                        gridDash=axis_kwargs["grid_dash"],
-                        gridWidth=axis_kwargs["grid_width"],
-                        gridOpacity=axis_kwargs["grid_opacity"],
-                    ),
+                    axis=alt.Axis(grid=False, tickMinStep=1),
                 ),
+                y2="y2:Q",
             )
             .properties(**chart_props)
         )
@@ -332,6 +351,8 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
         ax.set_aspect("equal", adjustable="box")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
         edges = self._get_unique_edges()
         ax.add_collection(LineCollection(list(edges), **line_kwargs))

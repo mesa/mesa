@@ -1097,3 +1097,36 @@ def test_console_history_restores_current_input_after_execution():
 
     console.next_command(recalled.append)
     assert recalled[-1] == "new draft"
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [
+            "print(model.wealth); model.population",
+        ],
+        [
+            "if True:",
+            "    print(model.wealth)",
+            "    model.population",
+            "",
+        ],
+        [
+            "(",
+            "    print(model.wealth), model.population)",
+        ],
+    ],
+    ids=["single-line", "multiline-blank", "multiline-expression"],
+)
+def test_console_preserves_stdout_and_stderr(commands):
+    """Preserve normal output when a command also produces an error."""
+    model = mesa.Model(rng=42)
+    model.wealth = 100
+    console = ConsoleManager(model=model)
+
+    for command in commands:
+        console.execute_code(command, lambda _: None)
+
+    entry = console.get_entries()[-1]
+
+    assert "100\n" in entry.output
+    assert "AttributeError" in entry.output
+    assert entry.is_error

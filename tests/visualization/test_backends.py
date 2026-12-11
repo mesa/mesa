@@ -1,5 +1,6 @@
 """Test the backends of the visualization package."""
 
+import io
 import random
 import re
 import types
@@ -1064,6 +1065,54 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
         else:
             actual = (result[1].norm.vmin, result[1].norm.vmax)
         assert tuple(actual) == expected
+    finally:
+        if backend_cls is MatplotlibBackend:
+            plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+@pytest.mark.parametrize(
+    ("values", "vmin", "vmax", "expected_mpl", "expected_altair"),
+    [
+        ([1.0] * 4, 5, None, (5, 5), [5, 6]),
+        ([1.0] * 4, None, -1, (-1, -1), [-1, 0]),
+        ([np.nan] * 4, 5, None, (5, 5), [5, 6]),
+        ([np.nan] * 4, None, -1, (-1, -1), [-1, 0]),
+    ],
+    ids=[
+        "vmin-above-data",
+        "vmax-below-data",
+        "vmin-above-nan",
+        "vmax-below-nan",
+    ],
+)
+def test_property_layer_single_bound_clamps_resolved_range(
+    backend_cls, values, vmin, vmax, expected_mpl, expected_altair
+):
+    """Single-sided bounds outside data clamp the computed bound so rendering succeeds."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = np.array(values).reshape(2, 2)
+    backend = backend_cls(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    try:
+        result = backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(
+                colormap="viridis", vmin=vmin, vmax=vmax, colorbar=True
+            ),
+        )
+        if backend_cls is AltairBackend:
+            actual = result.to_dict()["layer"][0]["encoding"]["color"]["scale"][
+                "domain"
+            ]
+            assert actual == expected_altair
+        else:
+            norm = backend.ax.images[0].norm
+            assert (norm.vmin, norm.vmax) == expected_mpl
+            assert result[1].norm.vmin <= result[1].norm.vmax
+            backend.ax.figure.savefig(io.BytesIO(), format="png")
     finally:
         if backend_cls is MatplotlibBackend:
             plt.close(backend.ax.figure)

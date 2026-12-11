@@ -411,9 +411,7 @@ def SpaceRendererComponent(
             final_chart = (
                 spatial_charts_list[0]
                 if len(spatial_charts_list) == 1
-                else alt.layer(*spatial_charts_list).resolve_axis(
-                    x="independent", y="independent"
-                )
+                else alt.layer(*spatial_charts_list)
             )
 
         if final_chart is None:
@@ -585,7 +583,7 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
-            kwargs["scenario"] = scenario_class(**scenario_kwargs)
+            kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
 
