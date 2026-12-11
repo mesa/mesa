@@ -1,6 +1,8 @@
 """Test Solara visualizations with Scenarios."""
 
+import ipyvuetify as vw
 import numpy as np
+import pytest
 import solara
 
 import mesa
@@ -9,7 +11,12 @@ from mesa.examples.basic.boltzmann_wealth_model.model import (
     BoltzmannWealth,
 )
 from mesa.experimental.scenarios import Scenario
-from mesa.visualization.solara_viz import Slider, SolaraViz, _build_model_init_kwargs
+from mesa.visualization.solara_viz import (
+    ModelController,
+    Slider,
+    SolaraViz,
+    _build_model_init_kwargs,
+)
 
 
 class MyScenario(Scenario):
@@ -168,3 +175,41 @@ def test_boltzmann_scenario_integration():
     }
 
     solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
+
+
+@pytest.mark.parametrize(
+    ("model_parameters", "expected_n"),
+    [
+        ({"n": 60}, 60),
+        ({}, 50),
+    ],
+    ids=["partial-parameters", "no-parameters"],
+)
+def test_reset_preserves_existing_scenario_parameters(model_parameters, expected_n):
+    """Reset should preserve scenario parameters not exposed as controls."""
+    model = solara.reactive(
+        BoltzmannWealth(scenario=BoltzmannScenario(n=50, width=20, height=15))
+    )
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive(model_parameters),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        old_model = model.value
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+        assert model.value is not old_model
+        assert model.value.scenario.n == expected_n
+        assert model.value.scenario.width == 20
+        assert model.value.scenario.height == 15
+    finally:
+        rc.close()
