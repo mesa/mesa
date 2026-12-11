@@ -307,6 +307,21 @@ def test_agent_position_rejects_nan_and_inf(torus, point):
     np.testing.assert_array_equal(agent.position, [3.0, 3.0])
 
 
+def test_agent_position_is_a_copy():
+    """A rejected move leaves the agent in place, and a saved position doesn't change."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[9.5, 5.0])
+
+    with pytest.raises(ValueError):
+        agent.position += np.array([1.0, 0.0])
+    assert agent.position.tolist() == [9.5, 5.0]
+
+    before = agent.position
+    agent.position = [6.0, 5.0]
+    assert before.tolist() == [9.5, 5.0]
+
+
 def test_continuous_space_torus_out_of_bounds_query():
     """Test torus distances and difference vectors for out-of-bounds query points.
 
