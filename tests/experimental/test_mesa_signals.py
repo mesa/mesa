@@ -2079,3 +2079,36 @@ def test_computed_state_pickle_without_computed_property():
 
     restored.owner.value = 4
     assert restored.evaluate() == 8
+
+
+def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
+    """A dirty computed property whose parents are unchanged is not recomputed."""
+    calls = []
+
+    class Source(HasEmitters):
+        v = Observable(fallback_value=1)
+
+    class Tracked(HasEmitters):
+        x = Observable(fallback_value=1)
+
+        def __init__(self, source):
+            """Create the tracked object reading from ``source``."""
+            super().__init__()
+            self.source = source
+
+        @computed_property
+        def total(self):
+            """Sum both parents' values, recording the call."""
+            calls.append((self.x, self.source.v))
+            return self.x + self.source.v
+
+    obj = Tracked(Source())
+    assert obj.total == 2
+
+    # Dirty without any parent changing (e.g. a batched net-zero change):
+    # the dirty check must walk every parent, find no change, and skip
+    # recomputation while clearing the dirty flag.
+    obj._computed_total.is_dirty = True
+    assert obj.total == 2
+    assert calls == [(1, 1)]
+    assert obj._computed_total.is_dirty is False
