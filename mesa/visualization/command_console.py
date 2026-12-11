@@ -165,6 +165,8 @@ class ConsoleManager:
         self, code_line: str, set_input_text: Callable[[str], None]
     ) -> None:
         """Execute the provided code line and update the console history."""
+        self.history_index = -1
+        self.current_input = ""
         # Custom Commands
         # A. History
         if code_line == "history":

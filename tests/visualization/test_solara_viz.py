@@ -1066,6 +1066,39 @@ def test_altair_plot_component_warns_that_save_format_is_unused():
         make_plot_component("Balance", backend="altair", save_format="svg")
 
 
+def test_console_history_after_reexecuting_command():
+    """Recall the latest command after executing a recalled one."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    recalled = []
+
+    console.execute_code("model.time", lambda _: None)
+    console.execute_code("model.step()", lambda _: None)
+
+    console.prev_command("", recalled.append)
+    assert recalled[-1] == "model.step()"
+
+    console.execute_code(recalled[-1], lambda _: None)
+    console.prev_command("", recalled.append)
+
+    assert recalled[-1] == "model.step()"
+
+
+def test_console_history_restores_current_input_after_execution():
+    """Restore the new draft after navigating command history."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    recalled = []
+
+    console.execute_code("model.time", lambda _: None)
+    console.prev_command("old draft", recalled.append)
+    console.execute_code(recalled[-1], lambda _: None)
+
+    console.prev_command("new draft", recalled.append)
+    assert recalled[-1] == "model.time"
+
+    console.next_command(recalled.append)
+    assert recalled[-1] == "new draft"
+
+
 @pytest.mark.parametrize(
     "commands",
     [
