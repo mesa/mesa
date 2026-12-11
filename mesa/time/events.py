@@ -185,6 +185,12 @@ class Event:
         fn = state.pop("_fn_strong")
         self.__dict__.update(state)
         self._owner = None
+
+        # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
+        next_id = next(Event._ids)
+        if next_id <= self.unique_id:
+            Event._ids = itertools.count(self.unique_id + 1)
+
         # Recreate callable reference strategy.
         if fn is not None:
             self.fn = create_callable_reference(fn)
