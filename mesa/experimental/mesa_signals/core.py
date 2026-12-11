@@ -23,6 +23,8 @@ from collections import defaultdict, namedtuple
 from collections.abc import Callable, Generator, Iterable, MutableSequence
 from typing import Any, ClassVar, Literal
 
+import numpy as np
+
 from mesa.experimental.mesa_signals.signals_util import (
     ALL,
     Message,
@@ -166,6 +168,7 @@ class ComputedState:
     __slots__ = [
         "__weakref__",
         "dependencies",
+        "explicit_dependency_changed",
         "func",
         "is_dirty",
         "name",
@@ -194,6 +197,7 @@ class ComputedState:
         self.func = func
         self.value = None
         self.is_dirty = True
+        self.explicit_dependency_changed = False
         self.parents: weakref.WeakKeyDictionary[HasEmitters, dict[str, Any]] = (
             weakref.WeakKeyDictionary()
         )
@@ -205,17 +209,27 @@ class ComputedState:
                     obs_name = dep_spec[0]
                     signal_types = dep_spec[1:]
                     for signal_type in signal_types:
-                        owner.observe(obs_name, signal_type, self._set_dirty)
+                        owner.observe(
+                            obs_name,
+                            signal_type,
+                            self._set_dirty_from_explicit_dependency,
+                        )
                         self.dependencies.append((obs_name, signal_type))
                 elif isinstance(dep_spec, tuple) and len(dep_spec) == 1:
                     obs_name = dep_spec[0]
-                    owner.observe(obs_name, ALL, self._set_dirty)
+                    owner.observe(
+                        obs_name, ALL, self._set_dirty_from_explicit_dependency
+                    )
                     self.dependencies.append((obs_name, ALL))
 
     def _set_dirty(self, signal):
         if not self.is_dirty:
             self.is_dirty = True
             self.owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
+
+    def _set_dirty_from_explicit_dependency(self, signal):
+        self.explicit_dependency_changed = True
+        self._set_dirty(signal)
 
     def _record_access(
         self, parent: HasEmitters, name: str, current_value: Any
@@ -282,6 +296,7 @@ class ComputedState:
             p.observe(attr, ALL, self._set_dirty)
 
         self.is_dirty = False
+        self.explicit_dependency_changed = False
         return self.value
 
 
@@ -323,7 +338,28 @@ def computed_property(
                 state = getattr(self, key)
 
             if state.is_dirty:
-                state.evaluate()
+                changed = state.explicit_dependency_changed or not state.parents
+
+                if not changed:
+                    # Check if parents actually changed
+                    for parent, observations in state.parents.items():
+                        if parent is None:
+                            changed = True
+                            break
+
+                        for attr, old_val in observations.items():
+                            current_val = getattr(parent, attr)
+                            if _values_differ(current_val, old_val):
+                                changed = True
+                                break
+
+                        if changed:
+                            break
+
+                if changed:
+                    state.evaluate()
+
+                state.is_dirty = False
 
             if CURRENT_COMPUTED is not None:
                 CURRENT_COMPUTED._record_access(
@@ -744,6 +780,14 @@ class HasEmitters:
             return getattr(self, name, default)
         finally:
             CURRENT_COMPUTED = prev
+
+
+def _values_differ(current_val, old_val):
+    """Check whether two observed values differ."""
+    if isinstance(current_val, np.ndarray) or isinstance(old_val, np.ndarray):
+        return not np.array_equal(current_val, old_val)
+
+    return current_val != old_val
 
 
 def descriptor_generator(

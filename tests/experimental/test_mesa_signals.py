@@ -742,7 +742,7 @@ def test_computed_property_recomputes_when_dependency_changes_back():
     model.a = 1
 
     assert model.total == 2
-    assert len(evaluations) == 2
+    assert len(evaluations) == 1
 
 
 def test_ObservableList_negative_index_normalization():
