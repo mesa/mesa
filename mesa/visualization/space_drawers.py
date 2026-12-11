@@ -13,6 +13,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 from matplotlib.collections import LineCollection
+from matplotlib.ticker import MaxNLocator
 
 import mesa
 from mesa.discrete_space import (
@@ -150,6 +151,8 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
         ax.set_aspect("equal", adjustable="box")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
         # Draw grid lines
         for x in np.arange(-0.5, self.space.width, 1):
@@ -348,6 +351,8 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
         ax.set_aspect("equal", adjustable="box")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
         edges = self._get_unique_edges()
         ax.add_collection(LineCollection(list(edges), **line_kwargs))

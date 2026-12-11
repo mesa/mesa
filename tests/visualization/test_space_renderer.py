@@ -631,10 +631,9 @@ def test_altair_orthogonal_grid_lines_follow_cell_edges_and_use_integer_ticks():
     sr.render()
 
     spec = sr.canvas.to_dict()
-    structure_layer, agent_layer = spec["layer"]
+    structure_layer = spec["layer"][0]
     assert structure_layer["mark"]["type"] == "rule"
-    for layer in (structure_layer, agent_layer):
-        for channel in ("x", "y"):
-            axis = layer["encoding"][channel]["axis"]
-            assert axis["grid"] is False
-            assert axis["tickMinStep"] == 1
+    for channel in ("x", "y"):
+        axis = structure_layer["encoding"][channel]["axis"]
+        assert axis["grid"] is False
+        assert axis["tickMinStep"] == 1

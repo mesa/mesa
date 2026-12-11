@@ -4,6 +4,7 @@ import random
 from unittest.mock import MagicMock, patch
 
 import altair as alt
+import matplotlib.pyplot as plt
 import networkx as nx
 import pytest
 from matplotlib.collections import LineCollection
@@ -108,6 +109,18 @@ class TestOrthogonalSpaceDrawer:
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
         ax = drawer.draw_matplotlib(ax=mock_ax)
         assert ax == mock_ax
+
+    def test_draw_matplotlib_uses_integer_ticks(self):
+        """Matplotlib orthogonal grids label whole cell indices on small grids."""
+        grid = OrthogonalMooreGrid((6, 3), random=random.Random(42))
+        ax = OrthogonalSpaceDrawer(grid).draw_matplotlib()
+        try:
+            xticks = [t for t in ax.get_xticks() if -0.5 <= t <= 5.5]
+            yticks = [t for t in ax.get_yticks() if -0.5 <= t <= 2.5]
+            assert xticks == [0, 1, 2, 3, 4, 5]
+            assert yticks == [0, 1, 2]
+        finally:
+            plt.close(ax.figure)
 
 
 class TestHexSpaceDrawer:
