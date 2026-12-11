@@ -623,7 +623,6 @@ class DataRegistry:
 
         Args:
             dataset: the dataset to register
-
         Raises:
             RuntimeError: if a dataset with the same name is already registered
 
@@ -631,6 +630,7 @@ class DataRegistry:
         self._check_name_is_free(dataset.name)
         if isinstance(dataset, NumpyAgentDataSet):
             self._check_no_agents_of(dataset.agent_type)
+            self._check_no_overlapping_fields(dataset.agent_type, dataset._attributes)
         self._register(dataset)
 
     def create_dataset(
@@ -640,10 +640,14 @@ class DataRegistry:
         # Checked before construction, since a NumpyAgentDataSet changes the
         # agent class when it is created.
         self._check_name_is_free(name)
+
         if isinstance(dataset_type, type) and issubclass(
             dataset_type, NumpyAgentDataSet
         ):
-            self._check_no_agents_of(args[0] if args else kwargs["agent_type"])
+            agent_type = args[0] if args else kwargs["agent_type"]
+            self._check_no_agents_of(agent_type)
+            self._check_no_overlapping_fields(agent_type, fields)
+
         dataset = dataset_type(name, *args, fields=fields, **kwargs)
         self._register(dataset)
         return dataset
@@ -651,6 +655,27 @@ class DataRegistry:
     def _check_name_is_free(self, name: str) -> None:
         if name in self.datasets:
             raise RuntimeError(f"Dataset '{name}' already registered")
+
+    def _check_no_overlapping_fields(
+        self,
+        agent_type: type[Agent],
+        fields: str | list[str] | None,
+    ) -> None:
+        """Prevent multiple NumPy datasets from owning the same agent field."""
+        if fields is None:
+            return
+
+        requested = {fields} if isinstance(fields, str) else set(fields)
+
+        for dataset in self._agent_datasets.get(agent_type, ()):
+            overlap = requested.intersection(dataset._attributes)
+
+            if overlap:
+                raise RuntimeError(
+                    f"Cannot track overlapping fields {sorted(overlap)} "
+                    f"for {agent_type.__name__}: already tracked by "
+                    f"dataset '{dataset.name}'."
+                )
 
     def _check_no_agents_of(self, agent_type: type[Agent]) -> None:
         """Refuse to track a class whose agents already exist in the model.
@@ -755,6 +780,10 @@ class DataRegistry:
 
         Returns:
             The created NumpyAgentDataSet
+
+        Raises:
+            RuntimeError: if any requested field is already tracked by
+                another NumPy dataset for the same agent class in this registry.
 
         """
         return self.create_dataset(

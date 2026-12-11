@@ -925,3 +925,102 @@ def test_agent_dataset_dirty_flag():
     dataset.close()
     with pytest.raises(RuntimeError):
         dataset.set_dirty_flag()
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["track_agents_numpy", "create_dataset"],
+)
+def test_numpy_dataset_rejects_overlapping_fields(method):
+    """Reject overlapping fields before constructing another dataset."""
+
+    class Household(Agent):
+        pass
+
+    model = Model(rng=42)
+    registry = model.data_registry
+
+    financial = registry.track_agents_numpy(
+        Household,
+        "financial",
+        fields=["wealth", "income"],
+    )
+
+    original_property = Household.wealth
+
+    try:
+        with pytest.raises(RuntimeError, match="wealth"):
+            if method == "track_agents_numpy":
+                registry.track_agents_numpy(
+                    Household,
+                    "welfare",
+                    fields=["wealth", "health"],
+                )
+            else:
+                registry.create_dataset(
+                    NumpyAgentDataSet,
+                    "welfare",
+                    Household,
+                    fields=["wealth", "health"],
+                )
+
+        assert "welfare" not in registry
+        assert registry["financial"] is financial
+        assert Household.wealth is original_property
+        assert not hasattr(Household, "health")
+
+        household = Household(model)
+        household.wealth = 100
+        household.income = 50
+
+        household.wealth += household.income
+
+        np.testing.assert_array_equal(financial.data, [[150, 50]])
+    finally:
+        registry.close()
+
+
+def test_numpy_dataset_add_rejects_overlapping_fields():
+    """Direct registration must also reject conflicting field ownership."""
+
+    class Household(Agent):
+        pass
+
+    registry = DataRegistry()
+
+    registry.track_agents_numpy(Household, "financial", fields="wealth")
+
+    conflicting = NumpyAgentDataSet("welfare", Household, fields="wealth")
+
+    try:
+        with pytest.raises(RuntimeError, match="wealth"):
+            registry.add_dataset(conflicting)
+
+        assert "welfare" not in registry
+    finally:
+        conflicting.close()
+        registry.close()
+
+
+def test_numpy_datasets_allow_distinct_fields():
+    """Separate datasets may track different fields of the same class."""
+
+    class Household(Agent):
+        pass
+
+    model = Model(rng=42)
+    registry = model.data_registry
+
+    financial = registry.track_agents_numpy(Household, "financial", fields="wealth")
+
+    welfare = registry.track_agents_numpy(Household, "welfare", fields="health")
+
+    try:
+        household = Household(model)
+        household.wealth = 150
+        household.health = 80
+
+        np.testing.assert_array_equal(financial.data, [[150]])
+        np.testing.assert_array_equal(welfare.data, [[80]])
+    finally:
+        registry.close()
