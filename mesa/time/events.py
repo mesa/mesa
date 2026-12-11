@@ -187,9 +187,7 @@ class Event:
         self._owner = None
 
         # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
-        next_id = next(Event._ids)
-        if next_id <= self.unique_id:
-            Event._ids = itertools.count(self.unique_id + 1)
+        Event._ids = itertools.count(max(next(Event._ids), self.unique_id + 1))
 
         # Recreate callable reference strategy.
         if fn is not None:
