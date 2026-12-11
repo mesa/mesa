@@ -53,7 +53,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     update_counter.get()
     df = model.datacollector.get_model_vars_dataframe()
 
-    y_title = "Value"
+    # As in Matplotlib, only a single measure gives the y-axis a title
+    y_title = None
     if isinstance(measure, str):
         measures_to_plot = [measure]
         y_title = measure
