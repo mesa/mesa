@@ -115,8 +115,10 @@ def SolaraViz(
             Currently supported arguments:
             - additional_imports: Dictionary of names to objects to import into the command console.
                 - Example:
-                    >>> console_kwargs = {"additional_imports": {"numpy": np}}  # doctest: +SKIP
-                    >>> SolaraViz(model, console_kwargs=console_kwargs)  # doctest: +SKIP
+                    >>> import numpy as np
+                    >>> from mesa.visualization import CommandConsole
+                    >>> console_kwargs = {"additional_imports": {"numpy": np}}
+                    >>> SolaraViz(model, components=[CommandConsole], **console_kwargs)  # doctest: +SKIP
 
     Returns:
         solara.component: A Solara component that renders the visualization interface for the model.
