@@ -512,6 +512,7 @@ def make_altair_plot_component(
     post_process: Callable | None = None,
     page: int = 0,
     grid=False,
+    save_format=None,
 ):
     """Create a plotting function for a specified measure.
 
@@ -520,10 +521,18 @@ def make_altair_plot_component(
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         page: Page number where the plot should be displayed.
         grid: Bool to draw grid or not.
+        save_format: Unused with the Altair backend, it only applies with Matplotlib.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
     """
+    if save_format is not None:
+        warnings.warn(
+            "save_format is unused with the Altair backend. "
+            "It only applies with the Matplotlib backend.",
+            UserWarning,
+            stacklevel=3,  # the make_plot_component call
+        )
 
     def MakePlotAltair(model):
         return PlotAltair(model, measure, post_process=post_process, grid=grid)
