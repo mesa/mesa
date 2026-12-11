@@ -1952,6 +1952,35 @@ def test_altair_backend_draws_custom_shapes_as_svg_paths():
     )
 
 
+@pytest.mark.parametrize(
+    ("markers", "legends"), [(["o", "o"], []), (["o", "s"], ["shape"])]
+)
+def test_altair_backend_shows_a_shape_legend_only_for_several_shapes(markers, legends):
+    """As in Matplotlib, agents get no legend for their shape or opacity.
+
+    Only when the agents differ in shape, a legend tells the shapes apart.
+    """
+    model = Model(rng=1)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for i, marker in enumerate(markers):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(i, 0)]
+        agent.marker = marker
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker, alpha=0.5)
+    )
+    renderer.render()
+    agents = renderer.canvas.to_dict()["layer"][-1]["encoding"]
+
+    shown = [
+        channel
+        for channel in ("shape", "opacity")
+        if agents[channel].get("legend", "default") is not None
+    ]
+    assert shown == legends
+
+
 def test_altair_backend_unsupported_marker_warns_and_falls_back_to_circle():
     """Markers Altair cannot draw (e.g. image paths) warn and become circles."""
     ab = AltairBackend(space_drawer=MagicMock())
