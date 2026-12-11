@@ -456,9 +456,17 @@ class MatplotlibBackend(AbstractRenderer):
             )
             if not isinstance(numeric_color_norm, Normalize):
                 numeric_color_norm = ScalarMappable(norm=numeric_color_norm).norm
-                numeric_color_norm.vmin = kwargs.get("vmin")
-                numeric_color_norm.vmax = kwargs.get("vmax")
-            # Share the scale across groups; image colors do not contribute.
+                finite = colors[scatter_mask]
+                finite = finite[np.isfinite(finite)]
+                # Share the scale across groups; image colors do not contribute.
+                numeric_color_norm.vmin, numeric_color_norm.vmax = (
+                    self._resolve_value_range(
+                        finite.min() if finite.size else 0.0,
+                        finite.max() if finite.size else 1.0,
+                        kwargs.get("vmin"),
+                        kwargs.get("vmax"),
+                    )
+                )
             numeric_color_norm.autoscale_None(
                 np.ma.masked_invalid(colors[scatter_mask])
             )

@@ -443,8 +443,9 @@ class AltairBackend(AbstractRenderer):
         # Handle custom colormapping
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
         if color_is_numeric:
-            color_min = vmin if vmin is not None else df["original_color"].min()
-            color_max = vmax if vmax is not None else df["original_color"].max()
+            color_min, color_max = self._resolve_value_range(
+                df["original_color"].min(), df["original_color"].max(), vmin, vmax
+            )
 
             cmap = get_colormap(cmap, "agents")
             color_scale = _make_color_scale(

@@ -97,12 +97,31 @@ class AbstractRenderer(ABC):
         finite_mask = np.isfinite(data)
         finite_data = data if finite_mask.all() else data[finite_mask]
 
-        vmin, vmax = portrayal.vmin, portrayal.vmax
+        lower = finite_data.min() if finite_data.size else 0.0
+        upper = finite_data.max() if finite_data.size else 1.0
+        return AbstractRenderer._resolve_value_range(
+            lower, upper, portrayal.vmin, portrayal.vmax
+        )
+
+    @staticmethod
+    def _resolve_value_range(lower, upper, vmin=None, vmax=None):
+        """Fill in a missing vmin or vmax from the data so that vmin <= vmax.
+
+        A bound left out takes the data's extreme, but never passes the bound
+        that was given, so one bound outside the data doesn't reverse the range.
+
+        Args:
+            lower: Smallest finite data value.
+            upper: Largest finite data value.
+            vmin: Given lower bound, or None.
+            vmax: Given upper bound, or None.
+
+        Returns:
+            The lower and upper normalization limits.
+        """
         if vmin is None:
-            lower = finite_data.min() if finite_data.size else 0.0
             vmin = min(lower, vmax) if vmax is not None else lower
         if vmax is None:
-            upper = finite_data.max() if finite_data.size else 1.0
             vmax = max(upper, vmin)
         return vmin, vmax
 

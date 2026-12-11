@@ -168,7 +168,16 @@ class SpaceRenderer:
 
         Returns:
             SpaceRenderer: The current instance for method chaining.
+
+        Raises:
+            ValueError: If both vmin and vmax are given and vmin is greater than vmax.
         """
+        vmin, vmax = kwargs.get("vmin"), kwargs.get("vmax")
+        if vmin is not None and vmax is not None and vmin > vmax:
+            raise ValueError(
+                f"vmin ({vmin}) must be less than or equal to vmax ({vmax})"
+            )
+
         self.agent_portrayal = agent_portrayal
         self.draw_agent_kwargs = kwargs
         self.agent_mesh = None
