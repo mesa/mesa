@@ -82,7 +82,7 @@ class SugarscapeG1mt(mesa.Model):
         Trader.create_agents(
             self,
             self.scenario.initial_population,
-            self.random.choices(self.grid.all_cells.cells, k=n),
+            self.random.sample(self.grid.all_cells.cells, k=n),
             sugar=self.rng.integers(
                 self.scenario.endowment_min,
                 self.scenario.endowment_max,

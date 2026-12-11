@@ -22,6 +22,7 @@ from mesa.examples import (
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
+from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -391,3 +392,12 @@ def test_tram_model():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+@pytest.mark.parametrize("population", [200, 500])
+def test_sugarscape_unique_initial_locations(population):
+    """Traders should start on distinct cells."""
+    model = SugarscapeG1mt(SugarScapeScenario(rng=42, initial_population=population))
+
+    assert len(model.agents) == population
+    assert len({agent.cell for agent in model.agents}) == population
