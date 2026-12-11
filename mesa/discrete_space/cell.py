@@ -165,11 +165,14 @@ class Cell:
             agent (CellAgent): agent to add to this Cell
 
         """
-        if self.capacity is not None and len(self._agents) >= self.capacity:
+        agents = self._agents
+        if self.capacity is not None and len(agents) >= self.capacity:
             raise CellFullException(self.coordinate)
 
-        self._agents.append(agent)
-        self.empty = False
+        was_empty = not agents
+        agents.append(agent)
+        if was_empty:
+            self.empty = False
 
     def remove_agent(self, agent: CellAgent) -> None:
         """Removes an agent from the cell.
@@ -178,17 +181,19 @@ class Cell:
             agent (CellAgent): agent to remove from this cell
 
         """
+        agents = self._agents
         try:
-            self._agents.remove(agent)
+            agents.remove(agent)
         except ValueError as e:
             raise AgentMissingException(agent, self.coordinate) from e
 
-        self.empty = self.is_empty
+        if not agents:
+            self.empty = True
 
     @property
     def is_empty(self) -> bool:
         """Returns a bool of the contents of a cell."""
-        return len(self._agents) == 0
+        return not self._agents
 
     @property
     def is_full(self) -> bool:
@@ -223,7 +228,7 @@ class Cell:
         self, radius: int, include_center: bool
     ) -> CellCollection[Cell]:
         """Create a CellCollection for the requested neighborhood."""
-        return CellCollection[Cell](
+        return CellCollection._from_dict(
             self._neighborhood(radius=radius, include_center=include_center),
             random=self.random,
         )
@@ -279,27 +284,29 @@ class Cell:
 
         # Use iterative BFS for radius > 1 to avoid RecursionError
         visited: set[Cell] = {self}
-        current_layer: list[Cell] = list(self.connections.values())
+        current_layer: list[Cell] = []
         neighborhood: dict[Cell, list[Agent]] = {}
 
-        # Add immediate neighbors (radius=1)
-        for neighbor in current_layer:
+        for neighbor in self.connections.values():
             if neighbor not in visited:
                 visited.add(neighbor)
+                current_layer.append(neighbor)
                 neighborhood[neighbor] = neighbor._agents
 
-        # Expand outward for remaining radius levels
-        for _ in range(radius - 1):
+        last_step = radius - 2
+        for step in range(radius - 1):
+            if not current_layer:
+                break  # No more cells to explore
             next_layer: list[Cell] = []
+            expand = step < last_step
             for cell in current_layer:
                 for neighbor in cell.connections.values():
                     if neighbor not in visited:
                         visited.add(neighbor)
-                        next_layer.append(neighbor)
                         neighborhood[neighbor] = neighbor._agents
+                        if expand:
+                            next_layer.append(neighbor)
             current_layer = next_layer
-            if not current_layer:
-                break  # No more cells to explore
 
         # Handle center inclusion
         if include_center:
