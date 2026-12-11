@@ -1069,6 +1069,32 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
             plt.close(backend.ax.figure)
 
 
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+@pytest.mark.parametrize(
+    ("vmin", "vmax"),
+    [(5, None), (None, -1)],
+    ids=["vmin-above-data", "vmax-below-data"],
+)
+def test_property_layer_invalid_resolved_range_raises(backend_cls, vmin, vmax):
+    """Both backends reject a resolved property-layer range with vmin > vmax."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=1.0)
+    backend = backend_cls(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    try:
+        with pytest.raises(
+            ValueError, match=r"vmin .* must be less than or equal to vmax"
+        ):
+            backend.draw_property_layer(
+                space,
+                space.property_layers,
+                lambda _: PropertyLayerStyle(colormap="viridis", vmin=vmin, vmax=vmax),
+            )
+    finally:
+        if backend_cls is MatplotlibBackend:
+            plt.close(backend.ax.figure)
+
+
 @pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
 def test_matplotlib_property_layer_nonfinite_cells_keep_finite_colors(grid_cls):
     """Nonfinite cells are transparent without changing finite cells' colors."""

@@ -102,6 +102,10 @@ class AbstractRenderer(ABC):
             vmin = finite_data.min() if finite_data.size else 0.0
         if vmax is None:
             vmax = finite_data.max() if finite_data.size else 1.0
+        if vmin > vmax:
+            raise ValueError(
+                f"vmin ({vmin}) must be less than or equal to vmax ({vmax})."
+            )
         return vmin, vmax
 
     def _get_agent_pos(self, agent, space):
