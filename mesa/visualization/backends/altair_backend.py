@@ -471,7 +471,12 @@ class AltairBackend(AbstractRenderer):
         # Determine space dimensions
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
         # The space drawer decides whether there are axes; the agents follow it.
-        axis = alt.Undefined if self.space_drawer.has_axes else None
+        if not self.space_drawer.has_axes:
+            axis = None
+        elif isinstance(getattr(self.space_drawer, "space", None), OrthogonalGrid):
+            axis = alt.Axis(grid=False, tickMinStep=1)
+        else:
+            axis = alt.Undefined
 
         chart = (
             alt.Chart(df)

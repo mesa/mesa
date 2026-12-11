@@ -76,13 +76,27 @@ class TestOrthogonalSpaceDrawer:
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
         chart = drawer.draw_altair()
         assert isinstance(chart, alt.Chart)
-        assert chart.encoding.x.shorthand == "X:Q"
-        assert chart.encoding.y.shorthand == "Y:Q"
-        assert chart.mark.type == "point"
-        axis = chart.to_dict()["encoding"]["x"]["axis"]
-        assert axis["gridColor"] == "gray"
-        assert axis["gridDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
-        assert axis["gridWidth"] == pytest.approx(100 / 72)
+        assert chart.encoding.x.shorthand == "x:Q"
+        assert chart.encoding.y.shorthand == "y:Q"
+        spec = chart.to_dict()
+        mark = spec["mark"]
+        assert mark["type"] == "rule"
+        assert mark["color"] == "gray"
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
+        for channel in ("x", "y"):
+            axis = spec["encoding"][channel]["axis"]
+            assert axis["grid"] is False
+            assert axis["tickMinStep"] == 1
+        assert len(chart.data) == orthogonal_grid.width + orthogonal_grid.height + 2
+        vertical = chart.data[chart.data["x"] == chart.data["x2"]]
+        horizontal = chart.data[chart.data["y"] == chart.data["y2"]]
+        assert vertical["x"].tolist() == pytest.approx(
+            [x - 0.5 for x in range(orthogonal_grid.width + 1)]
+        )
+        assert horizontal["y"].tolist() == pytest.approx(
+            [y - 0.5 for y in range(orthogonal_grid.height + 1)]
+        )
 
     def test_get_viz_limits(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)

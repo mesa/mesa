@@ -618,3 +618,23 @@ def test_altair_agents_keep_the_axes_of_the_space(space):
     # the axis titles come from setup_agents only
     titles = {encoding[c].get("title") for encoding in encodings for c in "xy"}
     assert titles - {None, ""} == {"col", "row"}
+
+
+def test_altair_orthogonal_grid_lines_follow_cell_edges_and_use_integer_ticks():
+    """Orthogonal Altair grids draw cell-edge rules and disable axis grid lines."""
+    model = _grid_model(OrthogonalMooreGrid, (6, 3))
+    CellAgent(model).cell = model.grid[(0, 0)]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure()
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+    sr.render()
+
+    spec = sr.canvas.to_dict()
+    structure_layer, agent_layer = spec["layer"]
+    assert structure_layer["mark"]["type"] == "rule"
+    for layer in (structure_layer, agent_layer):
+        for channel in ("x", "y"):
+            axis = layer["encoding"][channel]["axis"]
+            assert axis["grid"] is False
+            assert axis["tickMinStep"] == 1
