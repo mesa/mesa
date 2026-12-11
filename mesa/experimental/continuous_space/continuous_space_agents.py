@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from itertools import compress
 from typing import Protocol
 
 import numpy as np
@@ -30,8 +29,8 @@ class ContinuousSpaceAgent(Agent):
 
     @property
     def position(self) -> np.ndarray:
-        """Position of the agent."""
-        return self.space.agent_positions[self._mesa_index]
+        """Position of the agent (a copy, so in-place ops validate via the setter)."""
+        return self.space.agent_positions[self._mesa_index].copy()
 
     @position.setter
     def position(self, value: np.ndarray) -> None:
@@ -93,12 +92,12 @@ class ContinuousSpaceAgent(Agent):
 
         """
         # the position setter keeps the position inside the space
-        agents, dists = self.space.get_agents_in_radius(
-            self.position, radius=radius, _in_bounds=True
+        return self.space.get_agents_in_radius(
+            self.space.agent_positions[self._mesa_index],
+            radius=radius,
+            exclude=self,
+            _in_bounds=True,
         )
-        logical = np.asarray([agent is not self for agent in agents])
-        agents = list(compress(agents, logical))
-        return agents, dists[logical]
 
     def get_nearest_neighbors(
         self, k: int = 1
@@ -110,5 +109,8 @@ class ContinuousSpaceAgent(Agent):
 
         """
         return self.space.get_k_nearest_agents(
-            self.position, k=k, exclude=self, _in_bounds=True
+            self.space.agent_positions[self._mesa_index],
+            k=k,
+            exclude=self,
+            _in_bounds=True,
         )

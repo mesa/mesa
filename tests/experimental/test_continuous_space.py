@@ -915,3 +915,54 @@ def test_new_agent_does_not_inherit_a_removed_position():
     np.testing.assert_array_equal(agent.position, [7.0, 8.0])
     assert space.agent_positions.shape == (1, 2)
     assert not np.isnan(space.agent_positions).any()
+
+
+@pytest.mark.parametrize(
+    ("torus", "delta"),
+    [
+        (False, [5.0, 0.0]),
+        (False, [np.nan, 0.0]),
+        (True, [np.nan, 0.0]),
+        (True, [0.0, np.inf]),
+    ],
+)
+def test_in_place_position_update_is_atomic_on_validation_error(torus, delta):
+    """A failing `agent.position += delta` must not mutate space.agent_positions."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[8.0, 5.0])
+    saved = agent.position
+
+    with pytest.raises(ValueError):
+        agent.position += delta
+
+    np.testing.assert_array_equal(agent.position, [8.0, 5.0])
+    np.testing.assert_array_equal(space.agent_positions[0], [8.0, 5.0])
+    np.testing.assert_array_equal(saved, [8.0, 5.0])
+
+
+def test_saved_position_does_not_alias_moves_or_swap_removal():
+    """Reading position returns a copy that stays unchanged across moves and removals."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=True, random=model.random)
+    first = ContinuousSpaceAgent(space, model, position=[1.0, 2.0])
+    second = ContinuousSpaceAgent(space, model, position=[3.0, 4.0])
+
+    first_prev = first.position
+    first.position += [10.0, 0.0]
+    np.testing.assert_array_equal(first_prev, [1.0, 2.0])
+
+    first.remove()
+    np.testing.assert_array_equal(first_prev, [1.0, 2.0])
+    np.testing.assert_array_equal(second.position, [3.0, 4.0])
+
+
+def test_get_neighbors_in_radius_negative_radius():
+    """A negative radius returns an empty result instead of raising IndexError."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
+
+    neighbors, distances = agent.get_neighbors_in_radius(radius=-1)
+    assert neighbors == []
+    assert distances.shape == (0,)
