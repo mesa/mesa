@@ -294,6 +294,35 @@ def test_in_bounds_several_points():
         space.in_bounds(np.ones((4, 3)))
 
 
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ([5.0], "point has 1 coordinate, but the space has 2 dimensions"),
+        ([1.0, 2.0, 3.0], "point has 3 coordinates, but the space has 2 dimensions"),
+        (5.0, "point has 0 coordinates, but the space has 2 dimensions"),
+        ([[1.0, 2.0]], r"expected one point with 2 coordinates, got .* \(1, 2\)"),
+        ([np.nan, 5.0], "NaN or infinite"),
+        ([11.0, 5.0], "outside the bounds of the space"),
+    ],
+)
+def test_check_point_rejects_invalid_points(value, message):
+    """A point needs one coordinate per dimension, finite and inside the space."""
+    space = ContinuousSpace([[0, 10], [0, 10]], random=Model(rng=42).random)
+    with pytest.raises(ValueError, match=message):
+        space._check_point(value)
+
+
+def test_check_point_returns_floats_wrapped_on_a_torus():
+    """A valid point comes back as floats, and a torus wraps it into the space."""
+    space = ContinuousSpace([[0, 10], [0, 10]], random=Model(rng=42).random)
+    point = space._check_point((1, 10))
+    assert point.dtype == float
+    np.testing.assert_array_equal(point, [1.0, 10.0])
+
+    torus = ContinuousSpace([[0, 10], [0, 10]], torus=True, random=Model().random)
+    np.testing.assert_array_equal(torus._check_point([12.0, -1.0]), [2.0, 9.0])
+
+
 @pytest.mark.parametrize("torus", [False, True])
 @pytest.mark.parametrize("point", [[np.nan, 5.0], [5.0, np.inf], [-np.inf, 5.0]])
 def test_agent_position_rejects_nan_and_inf(torus, point):

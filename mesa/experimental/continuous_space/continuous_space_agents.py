@@ -35,27 +35,7 @@ class ContinuousSpaceAgent(Agent):
 
     @position.setter
     def position(self, value: np.ndarray) -> None:
-        self.space.agent_positions[self._mesa_index] = self._checked_position(
-            self.space, value
-        )
-
-    @staticmethod
-    def _checked_position(space: ContinuousSpace, value: np.ndarray) -> np.ndarray:
-        """Return value as a valid position in space, or raise a ValueError."""
-        position = np.asarray(value)
-
-        if position.shape != (space.ndims,):
-            raise ValueError(f"Position must have {space.ndims} dimensions.")
-
-        if not space.in_bounds(value):
-            # NaN and inf are never in bounds, and a torus would wrap them to NaN.
-            if not np.isfinite(position).all():
-                raise ValueError(f"point {value} has a NaN or infinite coordinate")
-            if space.torus:
-                return space.torus_correct(value)
-            raise ValueError(f"point {value} is outside the bounds of the space")
-
-        return position
+        self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
 
     def __init__(self, space: ContinuousSpace, model, *, position: np.ndarray):
         """Initialize a continuous space agent.
@@ -68,7 +48,7 @@ class ContinuousSpaceAgent(Agent):
                 no agent and no row in the space behind.
 
         """
-        position = self._checked_position(space, position)
+        position = space._check_point(position)
         super().__init__(model)
         self.space: ContinuousSpace = space
         self.space._add_agent(self)
