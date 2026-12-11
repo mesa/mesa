@@ -222,6 +222,9 @@ class Schedule:
         if self.end is not None:
             check_time(self.end, "end", allow_inf=True)
 
+        if self.start is not None:
+            check_time(self.start, "start")
+
         if self.start is not None and self.end is not None and self.start > self.end:
             raise ValueError(
                 f"Schedule start ({self.start}) cannot be after end ({self.end})"
