@@ -696,6 +696,19 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         """Check if an agent is in the AgentSet. Can be used like `agent in agentset`."""
         return agent in self._agents
 
+    def copy(self) -> AgentSet[A]:
+        """Return a shallow copy of this AgentSet.
+
+        The copy holds the same live agents as this set and shares its random
+        number generator, but is a separate collection: removing an agent from
+        one leaves the other unchanged.
+        """
+        return AgentSet(self._agents, self.random)
+
+    def __copy__(self) -> AgentSet[A]:
+        """Support for copy.copy(), returning the same shallow copy as .copy()."""
+        return self.copy()
+
     def shuffle(self, inplace: bool = False) -> AgentSet[A]:
         """Randomly shuffle the order of agents in the AgentSet.
 

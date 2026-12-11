@@ -1802,3 +1802,31 @@ def test_weighted_overflow_preserves_selection():
     ]
 
     assert large_draws == normalized_draws
+
+
+def test_agentset_copy():
+    """AgentSet.copy() and copy.copy() return an independent shallow copy."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(3)]
+
+    for agent_set in (model.agents, model.agents.select(lambda a: True)):
+        copied = agent_set.copy()
+
+        assert isinstance(copied, AgentSet)
+        assert copied is not agent_set
+        assert list(copied) == list(agent_set)
+        assert copied.random is agent_set.random
+
+        # a copy of a copy is also an AgentSet, not an AttributeError
+        assert list(copied.copy()) == list(agent_set)
+        assert list(copy.copy(copied)) == list(agent_set)
+
+        # the copy is independent: removing from it leaves the original alone
+        removed = next(iter(copied))
+        copied.remove(removed)
+        assert removed not in copied
+        assert removed in agent_set
+        assert len(agent_set) == 3
+
+    assert copy.copy(model.agents) is not model.agents
+    assert len(agents) == 3
