@@ -249,6 +249,51 @@ def test_agent_position_invalid_dimensions():
         agent.position = np.array([5.0])
 
 
+def test_in_bounds_edges_and_dimensions():
+    """in_bounds includes the edges, rejects NaN, and needs one value per dimension."""
+    space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
+
+    assert space.in_bounds(np.array([0.0, 20.0]))
+    assert space.in_bounds((10, 0))
+    assert not space.in_bounds([10.0000001, 5])
+    assert not space.in_bounds([np.nan, 5])
+    assert not space.in_bounds([np.inf, 5])
+
+    message = "point has 1 coordinate, but the space has 2 dimensions"
+    with pytest.raises(ValueError, match=message):
+        space.in_bounds([5.0])
+    message = "point has 3 coordinates, but the space has 2 dimensions"
+    with pytest.raises(ValueError, match=message):
+        space.in_bounds(np.array([5.0, 5.0, 5.0]))
+
+    # a single number is a point without coordinates, whatever its type
+    message = "point has 0 coordinates, but the space has 2 dimensions"
+    for number in (5.0, 5, np.float64(5.0), np.array(5.0)):
+        with pytest.raises(ValueError, match=message):
+            space.in_bounds(number)
+
+    line = ContinuousSpace([[0, 10]], random=Model(rng=42).random)
+    assert line.in_bounds([10.0])
+    message = "point has 2 coordinates, but the space has 1 dimension$"
+    with pytest.raises(ValueError, match=message):
+        line.in_bounds([1.0, 2.0])
+
+
+def test_in_bounds_several_points():
+    """in_bounds checks that every point of an array of points is inside."""
+    space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
+
+    assert space.in_bounds(np.array([[1, 2], [10, 20]]))
+    assert not space.in_bounds(np.array([[1, 2], [30, 4]]))
+    assert space.in_bounds([[1, 2], (3, 4)])
+    assert not space.in_bounds([(1, 2), (-1, 4)])
+    assert space.in_bounds(np.empty((0, 2)))
+
+    message = "points have 3 coordinates, but the space has 2 dimensions"
+    with pytest.raises(ValueError, match=message):
+        space.in_bounds(np.ones((4, 3)))
+
+
 @pytest.mark.parametrize("torus", [False, True])
 @pytest.mark.parametrize("point", [[np.nan, 5.0], [5.0, np.inf], [-np.inf, 5.0]])
 def test_agent_position_rejects_nan_and_inf(torus, point):
