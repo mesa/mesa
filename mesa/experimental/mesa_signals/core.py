@@ -17,6 +17,7 @@ clean separation of concerns.
 
 from __future__ import annotations
 
+import copy
 import functools
 import weakref
 from collections import defaultdict, namedtuple
@@ -236,7 +237,8 @@ class Observable(BaseObservable):
                 old=old_value,
                 new=value,
             )
-            PROCESSING_SIGNALS.clear()  # we have notified our children, so we can clear this out
+            if CURRENT_COMPUTED is None:
+                PROCESSING_SIGNALS.clear()  # we have notified our children, so we can clear this out
 
 
 class ComputedState:
@@ -349,6 +351,7 @@ class ComputedState:
             raise
         finally:
             CURRENT_COMPUTED = old_computed
+            PROCESSING_SIGNALS.clear()
             PROCESSING_SIGNALS.update(old_processing)
 
         # Diffing engine: subscribe/unsubscribe as dependencies come and go.
@@ -362,6 +365,54 @@ class ComputedState:
 
         self.is_dirty = False
         return self.value
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> ComputedState:
+        """Deep-copy state while remapping weak-keyed parents through ``memo``."""
+        cls = self.__class__
+        copied = cls.__new__(cls)
+        memo[id(self)] = copied
+        copied.owner = copy.deepcopy(self.owner, memo)
+        copied.name = self.name
+        copied.func = self.func
+        copied.value = copy.deepcopy(self.value, memo)
+        copied.is_dirty = self.is_dirty
+        copied.dependencies = copy.deepcopy(self.dependencies, memo)
+        copied.parents = weakref.WeakKeyDictionary(
+            {
+                copy.deepcopy(parent, memo): copy.deepcopy(attrs, memo)
+                for parent, attrs in self.parents.items()
+            }
+        )
+        return copied
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Prepare state for pickling without WeakKeyDictionary or shadowed func."""
+        descriptor = getattr(type(self.owner), self.name, None)
+        is_computed_prop = isinstance(descriptor, ComputedProperty)
+        return {
+            "owner": self.owner,
+            "name": self.name,
+            "func": None if is_computed_prop else self.func,
+            "_from_computed_property": is_computed_prop,
+            "value": self.value,
+            "is_dirty": self.is_dirty,
+            "dependencies": self.dependencies,
+            "parents": list(self.parents.items()),
+        }
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore state and weak-keyed parent tracking after unpickling."""
+        self.owner = state["owner"]
+        self.name = state["name"]
+        if state.pop("_from_computed_property", False):
+            descriptor = getattr(type(self.owner), self.name)
+            self.func = descriptor.fget.__wrapped__
+        else:
+            self.func = state["func"]
+        self.value = state["value"]
+        self.is_dirty = state["is_dirty"]
+        self.dependencies = state["dependencies"]
+        self.parents = weakref.WeakKeyDictionary(state["parents"])
 
 
 class ComputedProperty(property):
@@ -411,21 +462,28 @@ def computed_property(
             if state.is_dirty:
                 changed = False
 
-                # Check if parents actually changed
+                # Check if parents actually changed without recording inner
+                # parent reads into an outer evaluating ComputedState.
                 if not state.parents:
                     changed = True
                 else:
-                    for parent, observations in state.parents.items():
-                        if parent is None:
-                            changed = True
-                            break
-                        for attr, old_val in observations.items():
-                            current_val = getattr(parent, attr)
-                            if _has_changed(old_val, current_val):
+                    global CURRENT_COMPUTED  # noqa: PLW0603
+                    prev_computed = CURRENT_COMPUTED
+                    CURRENT_COMPUTED = None
+                    try:
+                        for parent, observations in state.parents.items():
+                            if parent is None:
                                 changed = True
                                 break
-                        if changed:
-                            break
+                            for attr, old_val in observations.items():
+                                current_val = getattr(parent, attr)
+                                if _has_changed(old_val, current_val):
+                                    changed = True
+                                    break
+                            if changed:
+                                break
+                    finally:
+                        CURRENT_COMPUTED = prev_computed
 
                 if changed:
                     state.evaluate()

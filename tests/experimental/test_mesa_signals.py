@@ -4,6 +4,7 @@ import copy
 import doctest
 import gc
 import pickle
+import weakref
 from functools import partial
 from unittest.mock import Mock, patch
 
@@ -1963,3 +1964,87 @@ def test_observe_rejects_non_callable_and_non_weakrefable(use_class):
 
     with pytest.raises(TypeError, match="weak referenceable"):
         subscribe("value", ObservableSignals.CHANGED, no_weakref)
+
+
+def test_computed_property_deepcopy_and_pickle_track_copied_owner():
+    """Deepcopy and pickle preserve reactive recomputation on the copied object."""
+    orig = FallbackModel()
+    assert orig.doubled == 10
+
+    deep_copied = copy.deepcopy(orig)
+    deep_copied.with_fallback = 12
+    assert deep_copied.doubled == 24
+    assert orig.doubled == 10
+
+    unpickled = pickle.loads(pickle.dumps(orig))  # noqa: S301
+    unpickled.with_fallback = 20
+    assert unpickled.doubled == 40
+    assert orig.doubled == 10
+
+
+def test_computed_property_does_not_leak_processing_signals_or_bypass_cycles():
+    """PROCESSING_SIGNALS clears after evaluation and ignores unrelated subscribed writes."""
+
+    class TrackedAgent(Agent, HasEmitters):
+        hp = Observable(fallback_value=10)
+        flag = Observable(fallback_value=0)
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.write_cycle = False
+
+        @computed_property
+        def alive(self):
+            val = self.hp > 0
+            if self.write_cycle:
+                # Assigning a subscribed unrelated observable must not clear
+                # cycle tracking for hp.
+                self.flag = 1
+                self.hp = 0
+            return val
+
+    core.PROCESSING_SIGNALS.clear()
+    model = Model(rng=42)
+    agent = TrackedAgent(model)
+    agent_ref = weakref.ref(agent)
+    assert agent.alive is True
+    assert not core.PROCESSING_SIGNALS
+
+    def noop(msg):
+        pass
+
+    agent.observe("flag", ObservableSignals.CHANGED, noop)
+    agent.write_cycle = True
+    agent.hp = 5
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = agent.alive
+    assert not core.PROCESSING_SIGNALS
+
+    agent.remove()
+    del agent
+    gc.collect()
+    assert agent_ref() is None
+
+
+def test_nested_computed_dirty_check_does_not_leak_inner_dependencies():
+    """Checking a dirty inner computed property must not add its parents to outer."""
+
+    class Nested(HasEmitters):
+        x = Observable(fallback_value=1)
+
+        @computed_property
+        def inner(self):
+            return self.x * 2
+
+        @computed_property
+        def outer(self):
+            return self.inner + 10
+
+    obj = Nested()
+    assert obj.outer == 12
+    # Trigger inner dirty while evaluating outer again
+    obj.x = 2
+    obj._computed_inner.is_dirty = True
+    obj._computed_outer.is_dirty = True
+    assert obj.outer == 14
+    assert "x" not in obj._computed_outer.parents.get(obj, {})
