@@ -22,11 +22,25 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
-from mesa.visualization.utils import _POINTS_TO_PIXELS
+from mesa.visualization.utils import _POINTS_TO_PIXELS, convert_to_vega_color
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
+
+
+def _with_vega_colors(mark_kwargs: dict) -> dict:
+    """Convert the Matplotlib colors among Altair mark options to colors Vega knows.
+
+    Vega doesn't know Matplotlib's names such as "tab:red" or "C3", nor tuples,
+    so they are converted as for agents.
+    """
+    return {
+        key: convert_to_vega_color(value)
+        if key in ("color", "fill", "stroke")
+        else value
+        for key, value in mark_kwargs.items()
+    }
 
 
 class BaseSpaceDrawer:
@@ -182,7 +196,9 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         axis_kwargs = {
             "xlabel": draw_chart_kwargs.pop("xlabel", ""),
             "ylabel": draw_chart_kwargs.pop("ylabel", ""),
-            "grid_color": draw_chart_kwargs.pop("grid_color", "gray"),
+            "grid_color": convert_to_vega_color(
+                draw_chart_kwargs.pop("grid_color", "gray")
+            ),
             "grid_dash": draw_chart_kwargs.pop(
                 "grid_dash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
             ),
@@ -376,7 +392,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
             Altair chart object representing the hexagonal grid.
         """
         mark_kwargs = {
-            "color": draw_chart_kwargs.pop("color", "black"),
+            "color": convert_to_vega_color(draw_chart_kwargs.pop("color", "black")),
             "strokeDash": draw_chart_kwargs.pop(
                 "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
             ),
@@ -544,6 +560,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         node_mark_kwargs.update(draw_chart_kwargs.pop("node_kwargs", {}))
         edge_mark_kwargs.update(draw_chart_kwargs.pop("edge_kwargs", {}))
+        node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
+        edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
 
         chart_props = {
             "width": chart_width,
@@ -844,7 +862,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         # Define default properties for the mark
         mark_kwargs = {
-            "color": draw_chart_kwargs.pop("color", "black"),
+            "color": convert_to_vega_color(draw_chart_kwargs.pop("color", "black")),
             "strokeDash": draw_chart_kwargs.pop(
                 "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
             ),
