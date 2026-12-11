@@ -350,11 +350,14 @@ class AltairBackend(AbstractRenderer):
         # Matplotlib line widths are in points, Altair's are in pixels.
         stroke_width = [data * _POINTS_TO_PIXELS for data in arguments["strokeWidth"]]
 
+        # Matplotlib gives a marker size as an area in points squared, Altair
+        # as an area in pixels squared, so the same factor applies to both sides.
+
         # Agent data preparation
         df_data = {
             "x": arguments["loc"][:, 0],
             "y": arguments["loc"][:, 1],
-            "size": arguments["size"],
+            "size": np.asarray(arguments["size"], dtype=float) * _POINTS_TO_PIXELS**2,
             "shape": arguments["shape"],
             "opacity": arguments["opacity"],
             "strokeWidth": stroke_width,
@@ -486,7 +489,7 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(type="linear", domain=[ymin, ymax]),
                     axis=axis,
                 ),
-                size=alt.Size("size:Q", legend=None, scale=alt.Scale(domain=[0, 50])),
+                size=alt.Size("size:Q", legend=None, scale=None),
                 shape=alt.Shape(
                     "shape:N",
                     scale=alt.Scale(

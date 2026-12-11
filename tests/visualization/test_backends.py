@@ -501,6 +501,37 @@ def test_matplotlib_backend_image_markers_apply_axis_labels(tmp_path):
         plt.close(renderer.canvas.figure)
 
 
+def test_matplotlib_backend_image_markers_ignore_scatter_arguments(tmp_path):
+    """Image markers only get the setup arguments AnnotationBbox accepts."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    for i, cell in enumerate(model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell = cell
+        agent.energy = i
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            marker=str(image_path) if agent.energy % 2 else "o", color=agent.energy
+        ),
+        cmap="coolwarm",
+        vmin=0,
+        vmax=3,
+        gid="agents",
+    )
+    try:
+        ax = renderer.draw_agents()
+
+        assert len(ax.artists) == 2
+        assert all(artist.get_gid() == "agents" for artist in ax.artists)
+        assert ax.collections[0].get_cmap().name == "coolwarm"
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
     """Image, string, and tuple markers keep their groups and positions."""
     image_path = tmp_path / "marker.png"
@@ -1443,16 +1474,6 @@ def test_backends_handle_errors():
         mb.draw_agents(arguments, edgecolors="blue")
 
 
-@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
-def test_collect_agent_data_does_not_mutate_shared_portrayal(backend_cls):
-    """Shared AgentPortrayalStyle instances should not be mutated during data collection."""
-
-
-@pytest.mark.parametrize("backend_cls", [MatplotlibBackend])
-def test_collect_agent_data_preserves_explicit_zero_size(backend_cls):
-    """Explicit size=0 should be preserved and not replaced by default_size."""
-
-
 @pytest.mark.parametrize(
     ("portrayal_size", "default_size", "expected_size"),
     [
@@ -1753,6 +1774,34 @@ def _uniform_alpha(space, mb, **style):
                 color="red", alpha=0.5, colorbar=False, **style
             ),
         )
+
+
+def test_altair_backend_marker_size_is_points_squared_in_pixels():
+    """A size is an area in points squared, like in Matplotlib at its 100 dpi."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2], [3, 4]]),
+        "size": np.array([36, 144]),
+        "shape": np.array(["circle", "circle"]),
+        "opacity": np.array([1.0, 1.0]),
+        "strokeWidth": np.array([1, 1]),
+        "color": np.array(["red", "red"]),
+        "filled": np.array([True, True]),
+        "stroke": np.array([None, None]),
+        "tooltip": np.array([None, None]),
+        "order": np.array([1, 1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    # a point is 100 / 72 pixels, so 36 and 144 points squared are 69.4 and 277.8
+    points_to_pixels = 100 / 72
+    assert chart.data["size"].tolist() == pytest.approx(
+        [36 * points_to_pixels**2, 144 * points_to_pixels**2]
+    )
+    # the size is used as it is, so Vega does not rescale it
+    assert chart.to_dict()["encoding"]["size"]["scale"] is None
 
 
 def test_matplotlib_backend_uniform_color_layer_orthogonal():
