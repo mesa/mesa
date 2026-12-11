@@ -18,6 +18,7 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.visualization.backends import altair_backend, matplotlib_backend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.space_drawers import (
@@ -548,3 +549,72 @@ def test_altair_chart_size_is_unchanged_for_other_spaces():
     network = Network(nx.path_graph(4), random=model.random)
 
     assert NetworkSpaceDrawer(network).get_chart_size() == (450, 350)
+
+
+def _layer_encodings(spec):
+    # a layer can hold layers, such as a network's edges and nodes
+    for layer in spec.get("layer", []):
+        if "encoding" in layer:
+            yield layer["encoding"]
+        yield from _layer_encodings(layer)
+
+
+def test_altair_network_with_agents_has_no_axes():
+    """Every layer of a network drawn with agents hides its axes.
+
+    Vega-Lite can't compile the layered chart when the node layer keeps its axes
+    and the edge and agent layers don't, so nothing was drawn (#4463).
+    """
+    model = mesa.Model(rng=42)
+    model.grid = Network(nx.cycle_graph(6), random=model.random)
+    for node in (0, 2, 4):
+        CellAgent(model).cell = model.grid[node]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+    sr.render()
+
+    encodings = list(_layer_encodings(sr.canvas.to_dict()))
+    assert len(encodings) == 3  # edges, nodes and agents
+    for encoding in encodings:
+        # a missing axis means the default axis is shown
+        assert encoding["x"].get("axis", "default") is None
+        assert encoding["y"].get("axis", "default") is None
+
+
+@pytest.mark.parametrize("space", ["orthogonal", "hex", "voronoi", "continuous"])
+def test_altair_agents_keep_the_axes_of_the_space(space):
+    """Agents drawn in Altair keep the axes of the space, as in Matplotlib.
+
+    The agent layer hid its axes, and as all layers share them, the chart lost its
+    tick labels, grid lines and axis titles.
+    """
+    model = mesa.Model(rng=42)
+    if space == "continuous":
+        model.space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+        ContinuousSpaceAgent(model.space, model, position=(5, 5))
+    else:
+        if space == "voronoi":
+            points = [(0, 0), (0, 4), (4, 0), (4, 4), (2, 2)]
+            model.grid = VoronoiGrid(points, random=model.random)
+        else:
+            grid_class = OrthogonalMooreGrid if space == "orthogonal" else HexGrid
+            model.grid = grid_class((5, 5), random=model.random)
+            model.grid.create_property_layer("food", default_value=1.0)
+        CellAgent(model).cell = model.grid.all_cells.cells[0]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), xlabel="col", ylabel="row")
+    if space in ("orthogonal", "hex"):
+        sr.setup_property_layer(lambda _: PropertyLayerStyle(colormap="viridis"))
+    sr.render()
+
+    encodings = list(_layer_encodings(sr.canvas.to_dict()))
+    for encoding in encodings:
+        for channel in ("x", "y"):
+            # one quantitative scale, so the layers share their axes
+            assert encoding[channel]["type"] == "quantitative"
+            assert encoding[channel].get("axis", "default") is not None
+    # the axis titles come from setup_agents only
+    titles = {encoding[c].get("title") for encoding in encodings for c in "xy"}
+    assert titles - {None, ""} == {"col", "row"}

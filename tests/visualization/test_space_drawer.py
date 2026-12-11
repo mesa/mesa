@@ -79,6 +79,10 @@ class TestOrthogonalSpaceDrawer:
         assert chart.encoding.x.shorthand == "X:Q"
         assert chart.encoding.y.shorthand == "Y:Q"
         assert chart.mark.type == "point"
+        axis = chart.to_dict()["encoding"]["x"]["axis"]
+        assert axis["gridColor"] == "gray"
+        assert axis["gridDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert axis["gridWidth"] == pytest.approx(100 / 72)
 
     def test_get_viz_limits(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
@@ -129,6 +133,9 @@ class TestHexSpaceDrawer:
         assert isinstance(chart, alt.Chart)
         assert chart.mark.type == "line"
         assert chart.encoding.detail.shorthand == "edge_id:N"
+        mark = chart.to_dict()["mark"]
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
 
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
@@ -326,6 +333,11 @@ class TestVoronoiSpaceDrawer:
         assert isinstance(chart, alt.Chart)
         assert chart.mark.type == "line"
         assert "line_id" in chart.encoding.detail.shorthand
+        mark = chart.to_dict()["mark"]
+        assert mark["color"] == "black"
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
+        assert mark["opacity"] == 1.0
 
     def test_get_viz_limits(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)

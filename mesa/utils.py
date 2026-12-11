@@ -170,13 +170,26 @@ class _SerializableMethod:
 
 def create_callable_reference(
     function: Callable[..., None],
+    error_message: str = "function must be alive at Event creation.",
 ) -> ReferenceType[Any] | WeakMethod:
-    """Validate and create a weak-reference wrapper for a callback."""
+    """Validate and create a weak-reference wrapper for a callback.
+
+    Args:
+        function: the callback to reference
+        error_message: the message of the ValueError raised for a lambda
+
+    Returns:
+        A WeakMethod for a bound method, otherwise a weak reference.
+
+    Raises:
+        TypeError: if function is not callable or cannot be weak-referenced
+        ValueError: if function is a lambda, which nothing else keeps alive
+    """
     if not callable(function):
         raise TypeError("function must be a callable")
 
     if isinstance(function, types.FunctionType) and function.__name__ == "<lambda>":
-        raise ValueError("function must be alive at Event creation.")
+        raise ValueError(error_message)
 
     if isinstance(function, (MethodType, _SerializableMethod)):
         function_ref = WeakMethod(function)
