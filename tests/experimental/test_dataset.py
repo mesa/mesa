@@ -835,6 +835,31 @@ def test_numpy_agent_dataset_unpickle_reinstalls_accessors():
     assert sorted(restored.data_registry["test"].data[:, 0].tolist()) == [4.0, 7.0]
 
 
+def test_numpy_dataset_preserves_untracked_property():
+    """Tracking must not break an existing property in another model."""
+
+    class Farmer(Agent):
+        @property
+        def energy(self):
+            return 100
+
+    original = Farmer.energy
+
+    normal = Model(rng=42)
+    farmer = Farmer(normal)
+
+    tracking = Model(rng=43)
+    tracking.data_registry.track_agents_numpy(Farmer, "farmers", fields="energy")
+
+    try:
+        assert farmer.energy == 100
+    finally:
+        tracking.data_registry.close()
+
+    assert Farmer.energy is original
+    assert farmer.energy == 100
+
+
 def test_model_dataset():
     """Test ModelDataSet."""
 
