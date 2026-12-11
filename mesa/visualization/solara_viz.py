@@ -549,7 +549,7 @@ def _get_scenario_defaults(scenario: Scenario) -> dict[str, Any]:
             "Expected model.scenario to be a subclass instance of mesa.experimental.scenarios.Scenario."
         )
 
-    defaults = getattr(scenario, "_scenario_defaults", {}).copy()
+    defaults = dict(scenario)
     defaults["rng"] = None
 
     return defaults
