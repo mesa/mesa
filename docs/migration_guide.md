@@ -8,6 +8,30 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
+### `ContinuousSpaceAgent` requires a `position`
+A new `ContinuousSpaceAgent` used to start with an uninitialized position, or with the position of an agent that was removed earlier, until you set it. It could be returned as a neighbor before it was placed. `position` is now a required keyword-only argument, so an agent has a valid position from the moment it exists. The position is checked (shape, bounds, torus wrapping) before the agent is added to the model or the space, so an invalid position raises and leaves no agent and no row behind.
+
+Subclasses must pass `position` to `super().__init__`, and code that created an agent and then set `agent.position` must pass it at creation.
+
+```python
+# Old
+agent = MyAgent(space, model)
+agent.position = (1.0, 2.0)
+
+class MyAgent(ContinuousSpaceAgent):
+    def __init__(self, space, model):
+        super().__init__(space, model)
+
+# New
+agent = MyAgent(space, model, position=(1.0, 2.0))
+
+class MyAgent(ContinuousSpaceAgent):
+    def __init__(self, space, model, position):
+        super().__init__(space, model, position=position)
+```
+
+- Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393)
+
 ### Agent tooltip columns and post-processing
 
 In the Altair backend, agent tooltip values are stored in columns named
@@ -265,8 +289,13 @@ grid = SingleGrid(width, height, torus=True)
 # New
 from mesa.discrete_space import OrthogonalMooreGrid
 
-grid = OrthogonalMooreGrid((width, height), torus=True, random=model.random)
+grid = OrthogonalMooreGrid((width, height), torus=True, capacity=1, random=model.random)
 ```
+
+Set `capacity=1` to preserve the single-agent-per-cell constraint of
+`SingleGrid`. By default, `OrthogonalMooreGrid` has unlimited cell
+capacity (`capacity=None`).
+
 Networks migrate the same way — `NetworkGrid` becomes `discrete_space.Network`, and placing an agent becomes assigning its `cell` rather than calling a `place_agent` method:
 
 ```python
@@ -304,6 +333,19 @@ grid.sugar[x, y] = 10  # equivalently: grid.property_layers["sugar"][x, y] = 10
 Reassigning `grid.sugar = new_array` instead of mutating it in place (`grid.sugar[:] = ...`) detaches it from `property_layers` and breaks cell-level access — mutate, don't reassign.
 
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
+
+### `NetworkSpaceDrawer` no longer takes `layout_alg` and `layout_kwargs`
+`NetworkSpaceDrawer` had `layout_alg` and `layout_kwargs` arguments, but it hasn't used them since node positions moved to `Network`. They are removed. Choose the layout on the network instead; it defaults to `nx.circular_layout`.
+
+```python
+# Old
+drawer = NetworkSpaceDrawer(space, layout_alg=nx.spring_layout, layout_kwargs={"seed": 0})
+
+# New
+space = Network(graph, layout=lambda g: nx.spring_layout(g, seed=0), random=model.random)
+```
+
+- Ref: [#4440](https://github.com/mesa/mesa/issues/4440)
 
 ### Legacy space drawing API removed
 The space drawing API from before Mesa 3.3 is gone; draw spaces with `SpaceRenderer` instead. This removes `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `SpaceMatplotlib`, `SpaceAltair`, the `make_space_matplotlib` and `make_space_altair` aliases, and the `mesa.visualization.mpl_space_drawing` module (`draw_space` and the per-space helpers such as `draw_orthogonal_grid`). From Mesa 3.5.3, the 3.5 series warns when you use them.
@@ -608,7 +650,10 @@ Currently, we have reserved the following variables:
   - Model: `agents`, `current_id`, `random`, `running`, `steps`, `time`.
   - Agent: `unique_id`, `model`.
 
-You can use (read) any reserved variable, but Mesa may update them automatically and rely on them, so modify/update at your own risk.
+Reserved names are managed by Mesa and should not be used for custom state; this does not make every listed attribute immutable.
+
+- `model.agents` can be read, but assigning to it raises an `AttributeError` (see [AgentSet and `Model.agents`](#agentset-and-modelagents)).
+- Don't add or remove agents through `model.agents`. It is Mesa's own record of the agents; removing an agent from it does not deregister the agent and leaves the model internally inconsistent. Create agents with `Agent(model)` (or your agent subclass) and remove them with `agent.remove()`.
 
 #### Private variables
 Any variables starting with an underscore (`_`) are considered private and for Mesa's internal use. We might use any of those. Modifying or overwriting any private variable is at your own risk.

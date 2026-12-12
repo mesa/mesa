@@ -4,6 +4,7 @@ import copy
 import pickle
 
 import numpy as np
+import pandas as pd
 import pytest
 import scipy.stats.qmc as qmc
 
@@ -352,6 +353,39 @@ def test_scenario_from():
         Scenario.from_ndarray(samples, parameter_names=[], rng=42)
 
 
+def test_scenario_from_ndarray_dimensions():
+    """1D arrays with one parameter work; other non-2D arrays raise ValueError."""
+    densities = np.linspace(0.1, 0.9, 5)
+    scenarios = Scenario.from_ndarray(densities, ["density"], rng=42)
+    assert len(scenarios) == 5
+    for i, scenario in enumerate(scenarios):
+        assert scenario.scenario_id == i
+        assert scenario.density == densities[i]
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(densities, ["density", "other"], rng=42)
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(np.zeros((2, 2, 2)), ["a", "b"], rng=42)
+
+
+def test_scenario_from_dataframe_named_series():
+    """A named Series produces scenarios using its name as the parameter."""
+    series = pd.Series([0.1, 0.5, 0.9], name="density")
+    scenarios = Scenario.from_dataframe(series, rng=42)
+    assert len(scenarios) == len(series)
+    for i, scenario in enumerate(scenarios):
+        assert scenario.scenario_id == i
+        assert scenario.density == series.iloc[i]
+
+
+def test_scenario_from_dataframe_unnamed_series():
+    """An unnamed Series raises ValueError."""
+    series = pd.Series([0.1, 0.5, 0.9])
+    with pytest.raises(ValueError):
+        Scenario.from_dataframe(series, rng=42)
+
+
 def test_rescale_basic():
     """Test basic rescaling from unit interval to parameter ranges."""
     samples = np.array([[0.0, 0.5, 1.0], [0.25, 0.75, 0.5]])
@@ -501,15 +535,18 @@ def test_spawn_replications_independent_parents():
 
 
 def test_spawn_replications_invalid_count():
-    """Rejected batch sizes do not consume replication ids or seeds."""
+    """Invalid counts are rejected by NumPy without using up ids or seeds."""
     parent = Scenario(rng=42)
-    parent.spawn_replications(2)
-    for n, error in [(-1, ValueError), (1.5, TypeError)]:
-        with pytest.raises(error):
-            parent.spawn_replications(n)
-    child = parent.spawn_replications(1)[0]
-    assert child.replication_id == 2
-    assert child.seed_sequence.spawn_key == (2,)
+    # NumPy raises ValueError for a negative count from 2.5 and OverflowError before
+    with pytest.raises((ValueError, OverflowError)):
+        parent.spawn_replications(-1)
+    with pytest.raises(TypeError):
+        parent.spawn_replications(1.5)
+    children = parent.spawn_replications(2)
+    assert [child.replication_id for child in children] == [0, 1]
+    assert [child.seed_sequence.spawn_key for child in children] == [(0,), (1,)]
+    # NumPy integers are accepted
+    assert len(parent.spawn_replications(np.int64(2))) == 2
 
 
 def test_spawn_replications_after_pickle():

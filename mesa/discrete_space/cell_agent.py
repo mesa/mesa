@@ -48,6 +48,7 @@ class HasCell:
     """Descriptor for cell movement behavior."""
 
     _mesa_cell: Cell | None = None
+    _mesa_locations: tuple = ()  # filled in by Agent for classes with locations
 
     @property
     def cell(self) -> Cell | None:  # noqa: D102
@@ -63,6 +64,13 @@ class HasCell:
 
         # Attempt to add first
         if cell is not None:
+            # on every move, since the new cell can be in another space
+            if self._mesa_locations:
+                from mesa.experimental.locations import (  # noqa: PLC0415
+                    _check_cell_agent,
+                )
+
+                _check_cell_agent(self, cell)
             cell.add_agent(self)
 
         if old_cell is not None:
@@ -117,6 +125,10 @@ class FixedCell(HasCell):
             raise ValueError("Cannot move agent in FixedCell")
         if cell is None:
             return  # still unplaced, nothing to do
+        if self._mesa_locations:
+            from mesa.experimental.locations import _check_cell_agent  # noqa: PLC0415
+
+            _check_cell_agent(self, cell)
         cell.add_agent(self)
         self._mesa_cell = cell
 
@@ -145,6 +157,8 @@ class FixedAgent(Agent, FixedCell):
                 treated as an error. The check runs before anything is removed, so
                 the agent is left untouched.
         """
+        if self._removed:
+            return
         cell = _require_cell(self, "remove")
         super().remove()
 
@@ -253,6 +267,8 @@ class HexGridMovingAgent(CellAgent):
         """
         _require_cell(self, "move")
         direction = direction.lower()
+        if direction not in self.DIRECTION_MAP_EVEN:
+            raise ValueError(f"Invalid hex direction: {direction}")
 
         for _ in range(distance):
             row_index = self.cell.coordinate[1]
@@ -261,9 +277,4 @@ class HexGridMovingAgent(CellAgent):
                 if row_index % 2 == 0
                 else self.DIRECTION_MAP_ODD
             )
-
-            if direction not in offset_map:
-                raise ValueError(f"Invalid hex direction: {direction}")
-
-            move_vector = offset_map[direction]
-            self.move_relative(move_vector)
+            self.move_relative(offset_map[direction])

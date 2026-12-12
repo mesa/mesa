@@ -87,6 +87,10 @@ class VirusOnNetwork(Model):
             return math.inf
 
     def step(self):
+        # Only agents infected at the start of the tick spread the virus, so a
+        # new infection spreads from the next tick on, as in the NetLogo model.
+        infected = self.agents.select(lambda a: a.state is State.INFECTED)
+        infected.shuffle_do("try_to_infect_neighbors")
         self.agents.shuffle_do("step")
         # collect data
         self.datacollector.collect(self)

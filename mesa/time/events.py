@@ -23,38 +23,34 @@ from __future__ import annotations
 
 import itertools
 import math
-import types
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum, auto
 from heapq import heapify, heappop, heappush, nsmallest
-from types import MethodType
 from typing import TYPE_CHECKING, Any
-from weakref import ReferenceType, WeakMethod, ref
+from weakref import ReferenceType, ref
+
+from mesa.utils import check_time, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Model
 
 
-def _create_callable_reference(
-    function: Callable[..., None],
-) -> ReferenceType[Any] | WeakMethod:
-    """Validate and create a weak-reference wrapper for an event callback."""
-    if not callable(function):
-        raise TypeError("function must be a callable")
+def _name_of(function: Callable[..., Any]) -> str:
+    """Return the name used when warning about a collected callable."""
+    return getattr(function, "__qualname__", type(function).__qualname__)
 
-    if isinstance(function, types.FunctionType) and function.__name__ == "<lambda>":
-        raise ValueError("function must be alive at Event creation.")
 
-    if isinstance(function, MethodType):
-        function_ref = WeakMethod(function)
-    else:
-        try:
-            function_ref = ref(function)
-        except TypeError as exc:
-            raise TypeError("function must be weak referenceable") from exc
-
-    return function_ref
+def _warn_callable_collected(name: str, what: str) -> None:
+    """Warn that a callable that isn't owned by an agent was garbage-collected."""
+    warnings.warn(
+        f"The callable {name!r} of this {what} was garbage-collected before it "
+        f"could run, so the {what} did nothing. Keep a reference to the "
+        "callable (or the object it belongs to) for as long as it is scheduled.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
 
 
 class Priority(IntEnum):
@@ -84,6 +80,13 @@ class Event:
         Simulation events use a weak reference to the callable.
         If the callback no longer exists at execution time (e.g., because an agent
         has been removed), execution will fail silently.
+        If a callable that no agent owns is garbage-collected before it runs, a
+        RuntimeWarning is emitted instead. A callable is owned by an agent when it
+        is a method of the agent itself, or a functools.partial of one. A method of
+        an object the agent holds (e.g. ``self.brain.decide``) is not: that object
+        is collected with the agent, so the warning appears when the agent is
+        removed. Scheduling a method of the agent that calls the component avoids
+        this.
         Lambda callbacks are rejected at Event creation.
 
     """
@@ -112,13 +115,18 @@ class Event:
             function_kwargs: keyword arguments for the callable
         """
         super().__init__()
+        check_time(time)
         self.time = time
         self.priority = priority.value
         self._canceled = False
 
-        weak_ref_fn = _create_callable_reference(function)
+        weak_ref_fn = create_callable_reference(function)
 
         self.fn = weak_ref_fn
+        unwrapped, owner = get_owner(function)
+        self._agent_owned = hasattr(owner, "_removed")
+        # Only needed for the warning, which an agent's callable never triggers.
+        self._fn_name = None if self._agent_owned else _name_of(unwrapped)
 
         self.unique_id = next(self._ids)
         self.function_args = function_args if function_args else []
@@ -130,10 +138,13 @@ class Event:
     def execute(self) -> None:
         """Execute this event."""
         if not self._canceled:
-            fn = self.fn()
-            if fn is not None and not getattr(
-                getattr(fn, "__self__", None), "_removed", False
-            ):
+            fn = self.fn() if self.fn is not None else None
+            if fn is None:
+                # An agent that was removed is collected right away, so a dead
+                # reference to its method is expected and stays silent.
+                if not self._agent_owned:
+                    _warn_callable_collected(self._fn_name, "event")
+            elif not getattr(get_owner(fn)[1], "_removed", False):
                 fn(*self.function_args, **self.function_kwargs)
 
     def cancel(self) -> None:
@@ -174,9 +185,13 @@ class Event:
         fn = state.pop("_fn_strong")
         self.__dict__.update(state)
         self._owner = None
+
+        # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
+        Event._ids = itertools.count(max(next(Event._ids), self.unique_id + 1))
+
         # Recreate callable reference strategy.
         if fn is not None:
-            self.fn = _create_callable_reference(fn)
+            self.fn = create_callable_reference(fn)
         else:
             self.fn = None
 
@@ -207,6 +222,12 @@ class Schedule:
             raise ValueError(
                 f"Schedule count must be > 0 if provided, got {self.count}"
             )
+
+        if self.end is not None:
+            check_time(self.end, "end", allow_inf=True)
+
+        if self.start is not None:
+            check_time(self.start, "start")
 
         if self.start is not None and self.end is not None and self.start > self.end:
             raise ValueError(
@@ -254,6 +275,10 @@ class EventGenerator:
         A simulation event where the callable no longer exists (e.g., because the agent has been removed from the model)
         cancels the generator silently. If you want to use functools.partial, please assign the partial function to a variable
         prior to creating the generator.
+        If a callable that no agent owns is garbage-collected, the generator is canceled with a RuntimeWarning instead.
+        A callable is owned by an agent when it is a method of the agent itself, or a functools.partial of one. A method
+        of an object the agent holds (e.g. ``self.brain.decide``) is not: that object is collected with the agent, so the
+        warning appears when the agent is removed. Scheduling a method of the agent that calls the component avoids this.
 
         An exception from the callback or from a callable interval propagates
         to the caller. After a callback raises, the generator continues as
@@ -280,7 +305,11 @@ class EventGenerator:
             priority: Priority level for generated events
         """
         self.model = model
-        self.function = _create_callable_reference(function)
+        self.function = create_callable_reference(function)
+        unwrapped, owner = get_owner(function)
+        self._agent_owned = hasattr(owner, "_removed")
+        # Only needed for the warning, which an agent's callable never triggers.
+        self._fn_name = None if self._agent_owned else _name_of(unwrapped)
         self.schedule = schedule
         self.priority = priority
 
@@ -348,11 +377,15 @@ class EventGenerator:
 
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
-        fn = self.function()
-        if fn is None or getattr(getattr(fn, "__self__", None), "_removed", False):
-            # Cancel the generator if weakref is dead or its agent was removed
+        fn = self.function() if self.function is not None else None
+        if fn is None or getattr(get_owner(fn)[1], "_removed", False):
+            # Cancel the generator if weakref is dead or its agent was removed.
+            # Only a dead callable that no agent owned is worth a warning: a
+            # removed agent is collected right away, so it also shows up as dead.
+            if fn is None and not self._agent_owned:
+                _warn_callable_collected(self._fn_name, "event generator")
             self._end(EventGeneratorState.CANCELED)
-            return  # Silent no-op (no error raised)
+            return
 
         # Use up the count before the call, so a callback that pauses and
         # resumes this generator already sees the budget spent.
@@ -530,13 +563,7 @@ class EventGenerator:
         self.__dict__.update(state)
 
         # Now recreate weak reference
-        if fn is not None:
-            if isinstance(fn, MethodType):
-                self.function = WeakMethod(fn)
-            else:
-                self.function = ref(fn)
-        else:
-            self.function = None
+        self.function = create_callable_reference(fn) if fn is not None else None
 
 
 class EventList:

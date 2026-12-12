@@ -4,8 +4,11 @@ import random
 from unittest.mock import MagicMock, patch
 
 import altair as alt
+import networkx as nx
 import numpy as np
 import pytest
+from matplotlib import colormaps
+from matplotlib import pyplot as plt
 
 import mesa
 from mesa.discrete_space import (
@@ -15,9 +18,11 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.visualization.backends import altair_backend, matplotlib_backend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.space_drawers import (
+    NetworkSpaceDrawer,
     OrthogonalSpaceDrawer,
     VoronoiSpaceDrawer,
 )
@@ -65,6 +70,72 @@ def test_space_drawer_selection(grid, expected_drawer):
     with patch.object(model, "grid", new=grid):
         sr = SpaceRenderer(model)
         assert isinstance(sr.space_drawer, expected_drawer)
+
+
+@pytest.mark.parametrize(
+    ("points", "bounds"),
+    [
+        pytest.param(
+            [(2, 2), (8, 2), (5, 8)],
+            [[0, 10], [0, 10]],
+            id="explicit-square-bounds",
+        ),
+        pytest.param(
+            [(2, 2), (8, 2), (5, 8)],
+            None,
+            id="default-bounds",
+        ),
+        pytest.param(
+            [(-4, -1), (2, -1), (-1, 5)],
+            [[-10, 8], [-5, 9]],
+            id="asymmetric-negative-nonsquare-bounds",
+        ),
+    ],
+)
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_voronoi_renderer_limits_contain_cell_polygons(points, bounds, backend):
+    """The rendered view includes the polygons clipped to the Voronoi bounds."""
+    grid_kwargs = {"random": random.Random(42)}
+    if bounds is not None:
+        grid_kwargs["bounds"] = bounds
+    grid = VoronoiGrid(points, **grid_kwargs)
+    model = mesa.Model(rng=42)
+    model.grid = grid
+    renderer = SpaceRenderer(model, backend=backend)
+
+    polygons = np.concatenate(
+        [np.asarray(cell.properties["polygon"]) for cell in grid.all_cells]
+    )
+    x_min, x_max = grid.bounds[0]
+    y_min, y_max = grid.bounds[1]
+    x_padding = (x_max - x_min) / 20
+    y_padding = (y_max - y_min) / 20
+    expected_limits = (
+        x_min - x_padding,
+        x_max + x_padding,
+        y_min - y_padding,
+        y_max + y_padding,
+    )
+
+    if backend == "matplotlib":
+        ax = renderer.canvas
+        try:
+            renderer.render()
+            actual_limits = (*ax.get_xlim(), *ax.get_ylim())
+        finally:
+            plt.close(ax.figure)
+    else:
+        renderer.render()
+        encoding = renderer.canvas.to_dict()["encoding"]
+        actual_limits = (
+            *encoding["x"]["scale"]["domain"],
+            *encoding["y"]["scale"]["domain"],
+        )
+
+    assert actual_limits == pytest.approx(expected_limits)
+    x_min, x_max, y_min, y_max = actual_limits
+    assert np.all((polygons[:, 0] >= x_min) & (polygons[:, 0] <= x_max))
+    assert np.all((polygons[:, 1] >= y_min) & (polygons[:, 1] <= y_max))
 
 
 def test_map_coordinates():
@@ -283,6 +354,61 @@ def test_altair_canvas_with_property_layer(with_agents):
         assert chart.layer[2].to_dict()["mark"]["type"] == "point"
 
 
+def _merged_color_scales(spec, channels=("color", "fill")):
+    """Group the color scales of a layered Altair spec the way Vega-Lite merges them.
+
+    Layers that encode the same channel share one scale, unless the layer chart
+    around them resolves that channel as independent.
+    """
+    groups = {}
+
+    def walk(node, owners):
+        for channel in channels:
+            scale = node.get("encoding", {}).get(channel, {}).get("scale")
+            if scale is not None:
+                groups.setdefault((owners[channel], channel), []).append(scale)
+        resolve = node.get("resolve", {}).get("scale", {})
+        for child in node.get("layer", []):
+            child_owners = {
+                channel: id(child)
+                if resolve.get(channel) == "independent"
+                else owners[channel]
+                for channel in channels
+            }
+            walk(child, child_owners)
+
+    walk(spec, dict.fromkeys(channels, id(spec)))
+    return list(groups.values())
+
+
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def test_altair_layers_and_agents_keep_their_own_color_scale(grid_class):
+    """Each property layer has its own color scale and agents keep theirs, on every grid."""
+    model = mesa.Model(rng=42)
+    model.grid = grid_class((3, 3), random=model.random)
+    model.grid.create_property_layer("sugar", default_value=0.0)
+    model.grid.create_property_layer("spice", default_value=0.0)
+    CellAgent(model).cell = model.grid[(0, 0)]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_property_layer(
+        lambda name: PropertyLayerStyle(
+            color="blue" if name == "sugar" else "red", vmin=0, vmax=10
+        )
+    )
+    sr.setup_agents(
+        lambda _: AgentPortrayalStyle(color=1), cmap="viridis", vmin=0, vmax=3
+    )
+    sr.render()
+
+    scales = _merged_color_scales(sr.canvas.to_dict())
+
+    # sugar, spice and the agents each get a scale of their own
+    assert [len(group) for group in scales] == [1, 1, 1]
+    viridis = altair_backend._sample_colors(colormaps["viridis"])
+    assert [altair_backend._make_color_scale(viridis, 0, 3).to_dict()] in scales
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_hexgrid_property_layer_alignment(backend):
     """Test that property layer values on HexGrid align with their cell coordinates."""
@@ -307,3 +433,207 @@ def test_hexgrid_property_layer_alignment(backend):
         data = next(iter(chart.to_dict()["datasets"].values()))
         max_idx = max(data, key=lambda row: row["value"])["cell"]
         assert cells[max_idx].coordinate == (3, 0)
+
+
+def _grid_model(grid_class, shape):
+    model = mesa.Model(rng=42)
+    model.grid = grid_class(shape, random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    return model
+
+
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+@pytest.mark.parametrize("shape", [(10, 10), (20, 10), (6, 12)])
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_grid_cells_keep_their_proportions(backend, shape, grid_class):
+    """A unit in x and in y take the same number of pixels in both backends."""
+    model = _grid_model(grid_class, shape)
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+    sr.render()
+    xmin, xmax, ymin, ymax = sr.space_drawer.get_viz_limits()
+
+    if backend == "matplotlib":
+        ax = sr.canvas
+        ax.figure.canvas.draw()
+        box = ax.get_position()
+        width = box.width * ax.figure.get_figwidth()
+        height = box.height * ax.figure.get_figheight()
+    else:
+        sizes = {
+            (node["width"], node["height"])
+            for node in [sr.canvas.to_dict(), *sr.canvas.to_dict().get("layer", [])]
+            if "width" in node
+        }
+        assert len(sizes) == 1
+        width, height = sizes.pop()
+
+    assert width / (xmax - xmin) == pytest.approx(height / (ymax - ymin), rel=0.01)
+
+
+def test_altair_grid_chart_fits_the_default_box():
+    """The chart is as large as possible inside 450 by 350 pixels."""
+    wide = OrthogonalSpaceDrawer(_grid_model(OrthogonalMooreGrid, (20, 10)).grid)
+    tall = OrthogonalSpaceDrawer(_grid_model(OrthogonalMooreGrid, (10, 20)).grid)
+    square = OrthogonalSpaceDrawer(_grid_model(OrthogonalMooreGrid, (10, 10)).grid)
+
+    assert wide.get_chart_size() == (450, 225)
+    assert tall.get_chart_size() == (175, 350)
+    assert square.get_chart_size() == (350, 350)
+
+
+@pytest.mark.parametrize("setup", ["setup_structure", "setup_agents"])
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ({"chart_width": 600, "chart_height": 300}, (600, 300)),
+        ({"chart_width": 600}, (600, 600)),
+        ({"chart_height": 300}, (300, 300)),
+    ],
+)
+def test_altair_chart_size_given_by_the_user_is_used_for_every_layer(
+    setup, given, expected
+):
+    """A chart_width or chart_height from the user decides the size of all layers."""
+    model = _grid_model(OrthogonalMooreGrid, (10, 10))
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure(**(given if setup == "setup_structure" else {}))
+    sr.setup_agents(
+        lambda _: AgentPortrayalStyle(),
+        **(given if setup == "setup_agents" else {}),
+    )
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {
+        (node["width"], node["height"])
+        for node in [canvas, *canvas.get("layer", [])]
+        if "width" in node
+    }
+    assert sizes == {expected}
+
+
+def test_altair_missing_chart_side_follows_the_proportions_of_the_space():
+    """chart_width=900 on a 20x10 grid gives 900x450, not 900x225."""
+    model = _grid_model(OrthogonalMooreGrid, (20, 10))
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure(chart_width=900)
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {
+        (node["width"], node["height"])
+        for node in [canvas, *canvas.get("layer", [])]
+        if "width" in node
+    }
+    assert sizes == {(900, 450)}
+
+
+def test_altair_different_chart_sizes_for_structure_and_agents_raise():
+    """setup_structure and setup_agents must agree on the chart size."""
+    model = _grid_model(OrthogonalMooreGrid, (10, 10))
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure(chart_width=300, chart_height=250)
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), chart_width=300, chart_height=200)
+
+    with pytest.raises(ValueError, match="chart_height"):
+        sr.render()
+
+
+def test_altair_chart_size_is_unchanged_for_other_spaces():
+    """Only grids keep their proportions, other spaces fill the default box."""
+    model = mesa.Model(rng=42)
+    network = Network(nx.path_graph(4), random=model.random)
+
+    assert NetworkSpaceDrawer(network).get_chart_size() == (450, 350)
+
+
+def _layer_encodings(spec):
+    # a layer can hold layers, such as a network's edges and nodes
+    for layer in spec.get("layer", []):
+        if "encoding" in layer:
+            yield layer["encoding"]
+        yield from _layer_encodings(layer)
+
+
+def test_altair_network_with_agents_has_no_axes():
+    """Every layer of a network drawn with agents hides its axes.
+
+    Vega-Lite can't compile the layered chart when the node layer keeps its axes
+    and the edge and agent layers don't, so nothing was drawn (#4463).
+    """
+    model = mesa.Model(rng=42)
+    model.grid = Network(nx.cycle_graph(6), random=model.random)
+    for node in (0, 2, 4):
+        CellAgent(model).cell = model.grid[node]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+    sr.render()
+
+    encodings = list(_layer_encodings(sr.canvas.to_dict()))
+    assert len(encodings) == 3  # edges, nodes and agents
+    for encoding in encodings:
+        # a missing axis means the default axis is shown
+        assert encoding["x"].get("axis", "default") is None
+        assert encoding["y"].get("axis", "default") is None
+
+
+@pytest.mark.parametrize("space", ["orthogonal", "hex", "voronoi", "continuous"])
+def test_altair_agents_keep_the_axes_of_the_space(space):
+    """Agents drawn in Altair keep the axes of the space, as in Matplotlib.
+
+    The agent layer hid its axes, and as all layers share them, the chart lost its
+    tick labels, grid lines and axis titles.
+    """
+    model = mesa.Model(rng=42)
+    if space == "continuous":
+        model.space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+        ContinuousSpaceAgent(model.space, model, position=(5, 5))
+    else:
+        if space == "voronoi":
+            points = [(0, 0), (0, 4), (4, 0), (4, 4), (2, 2)]
+            model.grid = VoronoiGrid(points, random=model.random)
+        else:
+            grid_class = OrthogonalMooreGrid if space == "orthogonal" else HexGrid
+            model.grid = grid_class((5, 5), random=model.random)
+            model.grid.create_property_layer("food", default_value=1.0)
+        CellAgent(model).cell = model.grid.all_cells.cells[0]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), xlabel="col", ylabel="row")
+    if space in ("orthogonal", "hex"):
+        sr.setup_property_layer(lambda _: PropertyLayerStyle(colormap="viridis"))
+    sr.render()
+
+    encodings = list(_layer_encodings(sr.canvas.to_dict()))
+    for encoding in encodings:
+        for channel in ("x", "y"):
+            # one quantitative scale, so the layers share their axes
+            assert encoding[channel]["type"] == "quantitative"
+            assert encoding[channel].get("axis", "default") is not None
+    # the axis titles come from setup_agents only
+    titles = {encoding[c].get("title") for encoding in encodings for c in "xy"}
+    assert titles - {None, ""} == {"col", "row"}
+
+
+def test_altair_orthogonal_grid_lines_follow_cell_edges_and_use_integer_ticks():
+    """Orthogonal Altair grids draw cell-edge rules and disable axis grid lines."""
+    model = _grid_model(OrthogonalMooreGrid, (6, 3))
+    CellAgent(model).cell = model.grid[(0, 0)]
+
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure()
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+    sr.render()
+
+    spec = sr.canvas.to_dict()
+    structure_layer = spec["layer"][0]
+    assert structure_layer["mark"]["type"] == "rule"
+    for channel in ("x", "y"):
+        axis = structure_layer["encoding"][channel]["axis"]
+        assert axis["grid"] is False
+        assert axis["tickMinStep"] == 1

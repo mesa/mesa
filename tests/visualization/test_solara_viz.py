@@ -4,15 +4,27 @@ import random
 import re
 import unittest
 
+import altair as alt
+import ipyvue
 import ipyvuetify as vw
+import pandas as pd
 import pytest
 import solara
+from solara.widgets import VegaLite
 
 import mesa
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
 from mesa.experimental.scenarios import Scenario
+from mesa.visualization import command_console, make_plot_component
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
+from mesa.visualization.command_console import (
+    CommandConsole,
+    ConsoleEntry,
+    ConsoleManager,
+    format_command_html,
+    format_output_html,
+)
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.solara_viz import (
     ModelController,
@@ -23,6 +35,7 @@ from mesa.visualization.solara_viz import (
     UserInputs,
     _build_model_init_kwargs,
     _check_model_params,
+    _fit_plot_size,
     _validate_model_params,
     copy_renderer,
 )
@@ -110,6 +123,143 @@ class TestMakeUserInput(unittest.TestCase):  # noqa: D101
         assert slider_int.min is None
         assert slider_int.max is None
         assert slider_int.step is None
+
+
+@pytest.mark.parametrize(
+    ("reporter", "measure"),
+    [
+        ("Volume", "Balance"),
+        ("index", "Balance"),
+        ("Value", "Balance"),
+        ("index", "index"),
+        ("Step", "Step"),
+        ("Value", "Value"),
+        ("Measure", "Measure"),
+        ("Step", {"Step": "red", "Balance": "blue"}),
+    ],
+)
+def test_altair_plot_reporter_names(reporter, measure, mocker):
+    """Reporter names must preserve the step index and the values of each series."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", reporter: "indicator"}
+    )
+    values = {"Balance": [37, 51], reporter: [108, 103]}
+    for model.balance, model.indicator in zip(values["Balance"], values[reporter]):
+        model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    names = [measure] if isinstance(measure, str) else list(measure)
+    assert list(chart.data.itertuples(index=False, name=None)) == [
+        (step, name, value) for name in names for step, value in enumerate(values[name])
+    ]
+    encoding = chart.to_dict()["encoding"]
+    assert encoding["x"]["field"] == "Step"
+    assert encoding["y"]["field"] == "Value"
+    assert [tip["field"] for tip in encoding["tooltip"]] == ["Step", "Measure", "Value"]
+    if isinstance(measure, dict):
+        assert encoding["color"]["field"] == "Measure"
+        assert encoding["color"]["scale"] == {
+            "domain": list(measure),
+            "range": ["#ff0000ff", "#0000ffff"],
+        }
+
+
+def test_altair_plot_preserves_named_index(mocker):
+    """Use the collector index as Step without altering the source frame."""
+    frame = pd.DataFrame({"Balance": [37, 51]}, index=pd.Index([26, 7], name="tick"))
+    original = frame.copy(deep=True)
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = frame
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(
+        "Balance", backend="altair", post_process=post_process
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    assert chart.data["Step"].tolist() == [26, 7]
+    assert chart.data["Value"].tolist() == [37, 51]
+    pd.testing.assert_frame_equal(frame, original)
+
+
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [("tab:orange", "#ff7f0eff"), ((1, 0, 0, 0.5), "#ff000080")],
+)
+def test_altair_plot_converts_matplotlib_colors(color, expected, mocker):
+    """Matplotlib colors reach Vega as hex, with their alpha kept."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
+    model.balance = 37
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(
+        {"Balance": color}, backend="altair", post_process=post_process
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    assert chart.to_dict()["encoding"]["color"]["scale"]["range"] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("measure", "title"),
+    [("Balance", "Balance"), (["Debt", "Balance"], None), ({"Debt": "red"}, None)],
+)
+def test_altair_plot_titles_y_axis_like_matplotlib(measure, title, mocker):
+    """As in Matplotlib, only a single measure titles the y-axis."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    axis = post_process.call_args.args[0].to_dict()["encoding"]["y"]["axis"]
+    assert axis["title"] == title
+
+
+@pytest.mark.parametrize(
+    ("measure", "colors"),
+    [
+        ("Balance", ["#1f77b4ff"]),
+        (["Debt", "Balance", "Income"], ["#1f77b4ff", "#ff7f0eff", "#2ca02cff"]),
+    ],
+)
+def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
+    """Measures get Matplotlib's colors in the order given, and one measure no legend."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt", "Income": "income"}
+    )
+    model.balance, model.debt, model.income = 37, 5, 12
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    color = post_process.call_args.args[0].to_dict()["encoding"]["color"]
+    names = [measure] if isinstance(measure, str) else measure
+    assert color["scale"] == {"domain": names, "range": colors}
+    assert ("legend" in color and color["legend"] is None) == isinstance(measure, str)
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
@@ -577,6 +727,88 @@ def test_step_button_stops_when_model_stops_running():
     assert not model.running
 
 
+def test_command_console_uses_new_model_after_reset(monkeypatch):
+    """After Reset, ``model`` in the CommandConsole is the model shown in the UI."""
+    consoles = []
+
+    class RecordingConsoleManager(ConsoleManager):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            consoles.append(self)
+
+    monkeypatch.setattr(command_console, "ConsoleManager", RecordingConsoleManager)
+
+    model = solara.reactive(mesa.Model(rng=42))
+
+    @solara.component
+    def Page():
+        # Same wiring as the SolaraViz sidebar
+        ModelController(
+            model,
+            model_parameters=solara.reactive({}),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+        CommandConsole(model.value)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    console = consoles[-1]
+    console.execute_code("x = 1", lambda _: None)
+
+    old_model = model.value
+    rc.find(vw.Btn, children=["Reset"]).widget.click()
+    assert model.value is not old_model
+
+    console.execute_code("result = model", lambda _: None)
+    assert console.console.locals["result"] is model.value
+    # the console itself is kept, with the user's variables
+    assert len(consoles) == 1
+    assert console.console.locals["x"] == 1
+
+
+def test_console_manager_set_model_without_initial_locals():
+    """set_model works when the console starts with no model or imports."""
+    console = ConsoleManager()
+    model = mesa.Model(rng=42)
+    console.set_model(model)
+    console.execute_code("result = model", lambda _: None)
+    assert console.console.locals["result"] is model
+
+
+def test_format_command_html_escapes_html_and_preserves_indentation():
+    """format_command_html must escape HTML special characters and keep indentation."""
+    entry = ConsoleEntry(
+        command='for a in agents:\n    if a.x<5 and a.y>0 & 1:\n        print("<b>ok</b>")'
+    )
+    html = format_command_html(entry)
+
+    assert "a.x&lt;5&nbsp;and&nbsp;a.y&gt;0&nbsp;&amp;&nbsp;1:" in html
+    assert "&nbsp;&nbsp;&nbsp;&nbsp;if&nbsp;" in html
+    assert (
+        '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;print("&lt;b&gt;ok&lt;/b&gt;")'
+        in html
+    )
+    assert "<b>" not in html
+
+
+def test_command_console_markdown_preserves_angle_brackets():
+    """Angle brackets in Python commands must not be stripped or parsed as HTML tags."""
+    entry = ConsoleEntry(command="x<y and y>z", output="True\n")
+    raw_html = format_command_html(entry) + format_output_html(entry)
+    box, rc = solara.render(solara.Markdown(raw_html), handle_error=False)
+    try:
+        widget = box.children[0]
+        # Support both HTML-based and template-based Markdown widgets.
+        rendered = widget.html if hasattr(widget, "html") else widget.template
+
+        assert "x&lt;y" in rendered
+        assert "y&gt;z" in rendered
+        assert "<span>xz</span>" not in rendered
+    finally:
+        rc.close()
+
+
 def test_copy_renderer_keeps_setup_kwargs():
     """Reset rebuilds the renderer with copy_renderer, which must keep the setup kwargs."""
     model = mesa.Model(rng=42)
@@ -719,3 +951,184 @@ def test_post_process_texts_not_duplicated_on_rerender():
     for _ in range(3):
         SpaceRendererComponent.f(model, renderer, [])
         assert len(renderer.canvas.texts) == 1
+
+
+def test_grid_cards_scale_images_to_fit():
+    """Images in the default grid cards must be constrained to their card."""
+
+    class EmptyModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+
+    def Text(model):
+        return solara.Text("component")
+
+    _, rc = solara.render(
+        SolaraViz(EmptyModel(), components=[Text]), handle_error=False
+    )
+
+    css = [
+        str(widget.template)
+        for widget in rc.find(ipyvue.VueTemplate).widgets
+        if ".vgl-item img" in str(widget.template)
+    ]
+    assert len(css) == 1
+    assert "max-height: 100%" in css[0]
+    assert "max-width: 100%" in css[0]
+    assert "object-fit: contain" in css[0]
+
+
+def test_fit_plot_size_keeps_the_ratio_in_the_room_left_by_axes_and_legend():
+    """The plot is the largest rectangle with the space's ratio that fits."""
+    # A 450x350 plot drawn in a 547x392 chart leaves 97 px and 42 px for the extras.
+    chart, plot = (547, 392), (450, 350)
+
+    # Height limits a square plot: 390 - 42 = 348 px.
+    assert _fit_plot_size((456, 390), chart, plot, 1.0) == (348, 348)
+    # Width limits it: 300 - 97 = 203 px.
+    assert _fit_plot_size((300, 390), chart, plot, 1.0) == (203, 203)
+    # A wide space is limited by width, a tall one by height.
+    assert _fit_plot_size((600, 600), chart, plot, 3.0) == (503, 168)
+    assert _fit_plot_size((600, 600), chart, plot, 0.5) == (279, 558)
+    # Without a ratio the plot fills the room.
+    assert _fit_plot_size((600, 500), chart, plot, None) == (503, 458)
+    # A card too small for the extras still gets a drawable plot.
+    assert _fit_plot_size((10, 10), chart, plot, 1.0) == (50, 50)
+
+
+def test_space_renderer_component_sizes_altair_chart_from_state():
+    """The Altair chart is drawn at an explicit plot size, so nothing is scaled."""
+
+    class GridModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((4, 2), torus=False, random=self.random)
+
+    model = GridModel()
+    renderer = SpaceRenderer(model, backend="altair").setup_structure().render()
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []), handle_error=False
+    )
+    (chart,) = rc.find(VegaLite).widgets
+    # The first draw uses the drawer's size, in the proportions of the space.
+    assert (chart.spec["width"], chart.spec["height"]) == (450, 225)
+    assert chart.spec.get("autosize") is None
+
+
+def test_space_renderer_component_draws_concat_charts_as_they_are():
+    """A post_process chart that is not a single or layered chart is not resized."""
+
+    class GridModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((4, 2), torus=False, random=self.random)
+
+    model = GridModel()
+    renderer = SpaceRenderer(model, backend="altair").setup_structure().render()
+    renderer.post_process = lambda chart: alt.hconcat(chart, chart)
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []), handle_error=False
+    )
+    (chart,) = rc.find(VegaLite).widgets
+    assert "hconcat" in chart.spec
+    assert "width" not in chart.spec
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_plot_component_draws_grid_in_both_backends(backend, mocker):
+    """grid=True draws grid lines with either backend."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
+    model.balance = 37
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda canvas: canvas)
+    plot, _ = make_plot_component(
+        "Balance", backend=backend, post_process=post_process, grid=True
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    canvas = post_process.call_args.args[0]
+    if backend == "matplotlib":
+        lines = canvas.xaxis.get_gridlines() + canvas.yaxis.get_gridlines()
+        assert lines
+        assert all(line.get_visible() for line in lines)
+    else:
+        encoding = canvas.to_dict()["encoding"]
+        assert encoding["x"]["axis"]["grid"] is True
+        assert encoding["y"]["axis"]["grid"] is True
+
+
+def test_altair_plot_component_warns_that_save_format_is_unused():
+    """save_format only applies with Matplotlib, so Altair warns instead of failing."""
+    with pytest.warns(UserWarning, match="save_format is unused"):
+        make_plot_component("Balance", backend="altair", save_format="svg")
+
+
+def test_console_history_after_reexecuting_command():
+    """Recall the latest command after executing a recalled one."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    recalled = []
+
+    console.execute_code("model.time", lambda _: None)
+    console.execute_code("model.step()", lambda _: None)
+
+    console.prev_command("", recalled.append)
+    assert recalled[-1] == "model.step()"
+
+    console.execute_code(recalled[-1], lambda _: None)
+    console.prev_command("", recalled.append)
+
+    assert recalled[-1] == "model.step()"
+
+
+def test_console_history_restores_current_input_after_execution():
+    """Restore the new draft after navigating command history."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    recalled = []
+
+    console.execute_code("model.time", lambda _: None)
+    console.prev_command("old draft", recalled.append)
+    console.execute_code(recalled[-1], lambda _: None)
+
+    console.prev_command("new draft", recalled.append)
+    assert recalled[-1] == "model.time"
+
+    console.next_command(recalled.append)
+    assert recalled[-1] == "new draft"
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [
+            "print(model.wealth); model.population",
+        ],
+        [
+            "if True:",
+            "    print(model.wealth)",
+            "    model.population",
+            "",
+        ],
+        [
+            "(",
+            "    print(model.wealth), model.population)",
+        ],
+    ],
+    ids=["single-line", "multiline-blank", "multiline-expression"],
+)
+def test_console_preserves_stdout_and_stderr(commands):
+    """Preserve normal output when a command also produces an error."""
+    model = mesa.Model(rng=42)
+    model.wealth = 100
+    console = ConsoleManager(model=model)
+
+    for command in commands:
+        console.execute_code(command, lambda _: None)
+
+    entry = console.get_entries()[-1]
+
+    assert "100\n" in entry.output
+    assert "AttributeError" in entry.output
+    assert entry.is_error

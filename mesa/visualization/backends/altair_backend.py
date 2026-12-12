@@ -7,18 +7,94 @@ import altair as alt
 import numpy as np
 import pandas as pd
 from altair.utils.core import infer_vegalite_type_for_pandas
-from matplotlib.colors import to_rgb
+from matplotlib.colors import Colormap, to_hex, to_rgb
 
 import mesa
 from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
-from mesa.visualization.backends.abstract_renderer import AbstractRenderer
+from mesa.visualization.backends.abstract_renderer import (
+    AbstractRenderer,
+    get_colormap,
+    get_marker,
+)
+from mesa.visualization.utils import _POINTS_TO_PIXELS, convert_to_vega_color
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
+
+# SVG paths (a box from -1 to 1 centered on the origin) for Matplotlib markers
+# that have no named Vega shape. Vega scales a custom path to the mark size.
+_STAR_PATH = "M0,-1 L0.224,-0.308 L0.952,-0.31 L0.362,0.118 L0.588,0.81 L0,0.38 L-0.588,0.81 L-0.362,0.118 L-0.952,-0.31 L-0.224,-0.308Z"
+_PENTAGON_PATH = "M0,-1 L0.952,-0.31 L0.588,0.81 L-0.588,0.81 L-0.952,-0.31Z"
+_HEXAGON1_PATH = "M0.866,0.5 L0,1 L-0.866,0.5 L-0.866,-0.5 L0,-1 L0.866,-0.5Z"
+_HEXAGON2_PATH = "M1,0 L0.5,0.866 L-0.5,0.866 L-1,0 L-0.5,-0.866 L0.5,-0.866Z"
+_THIN_DIAMOND_PATH = "M0,-1 L0.56,0 L0,1 L-0.56,0Z"
+_VLINE_PATH = "M-0.12,-1 L0.12,-1 L0.12,1 L-0.12,1Z"
+_HLINE_PATH = "M-1,-0.12 L1,-0.12 L1,0.12 L-1,0.12Z"
+_PIXEL_PATH = "M-0.2,-0.2 L0.2,-0.2 L0.2,0.2 L-0.2,0.2Z"
+# Thin markers ("+", "x", "1" to "4") are bars as thin as "|" and "_", the filled
+# ones follow Matplotlib's outlines, and "." is half as wide as "o".
+_X_PATH = "M-1,0.844 L-0.844,1 L0,0.156 L0.844,1 L1,0.844 L0.156,0 L1,-0.844 L0.844,-1 L0,-0.156 L-0.844,-1 L-1,-0.844 L-0.156,0Z"
+_PLUS_PATH = "M-0.12,1 L0.12,1 L0.12,0.12 L1,0.12 L1,-0.12 L0.12,-0.12 L0.12,-1 L-0.12,-1 L-0.12,-0.12 L-1,-0.12 L-1,0.12 L-0.12,0.12Z"
+_TRI_DOWN_PATH = "M-0.12,1 L0.12,1 L0.12,0.067 L0.864,-0.398 L0.736,-0.602 L0,-0.142 L-0.736,-0.602 L-0.864,-0.398 L-0.12,0.067Z"
+_TRI_UP_PATH = "M-0.864,0.398 L-0.736,0.602 L0,0.142 L0.736,0.602 L0.864,0.398 L0.12,-0.067 L0.12,-1 L-0.12,-1 L-0.12,-0.067Z"
+_TRI_LEFT_PATH = "M0.398,0.864 L0.602,0.736 L0.142,0 L0.602,-0.736 L0.398,-0.864 L-0.067,-0.12 L-1,-0.12 L-1,0.12 L-0.067,0.12Z"
+_TRI_RIGHT_PATH = "M-0.602,0.736 L-0.398,0.864 L0.067,0.12 L1,0.12 L1,-0.12 L0.067,-0.12 L-0.398,-0.864 L-0.602,-0.736 L-0.142,0Z"
+_PLUS_FILLED_PATH = "M-0.333,1 L0.333,1 L0.333,0.333 L1,0.333 L1,-0.333 L0.333,-0.333 L0.333,-1 L-0.333,-1 L-0.333,-0.333 L-1,-0.333 L-1,0.333 L-0.333,0.333Z"
+_X_FILLED_PATH = "M-0.5,1 L0,0.5 L0.5,1 L1,0.5 L0.5,0 L1,-0.5 L0.5,-1 L0,-0.5 L-0.5,-1 L-1,-0.5 L-0.5,0 L-1,0.5Z"
+_OCTAGON_PATH = "M-0.383,-0.924 L-0.924,-0.383 L-0.924,0.383 L-0.383,0.924 L0.383,0.924 L0.924,0.383 L0.924,-0.383 L0.383,-0.924Z"
+_POINT_PATH = "M0.5,0 A0.5,0.5 0 1,1 -0.5,0 A0.5,0.5 0 1,1 0.5,0Z"
+
+# Readable shape names (shown in the legend) mapped to their SVG paths.
+_SHAPE_PATHS = {
+    "x": _X_PATH,
+    "plus": _PLUS_PATH,
+    "tri down": _TRI_DOWN_PATH,
+    "tri up": _TRI_UP_PATH,
+    "tri left": _TRI_LEFT_PATH,
+    "tri right": _TRI_RIGHT_PATH,
+    "plus (filled)": _PLUS_FILLED_PATH,
+    "x (filled)": _X_FILLED_PATH,
+    "octagon": _OCTAGON_PATH,
+    "star": _STAR_PATH,
+    "pentagon": _PENTAGON_PATH,
+    "thin diamond": _THIN_DIAMOND_PATH,
+    "vertical line": _VLINE_PATH,
+    "horizontal line": _HLINE_PATH,
+    "pixel": _PIXEL_PATH,
+    "point": _POINT_PATH,
+    "hexagon": _HEXAGON1_PATH,
+    "hexagon (rotated)": _HEXAGON2_PATH,
+}
+
+
+# A colormap with at most this many colors, such as tab10, keeps its own colors.
+# Larger ones, such as viridis, are sampled and blended by Vega.
+_SAMPLES = 64
+
+
+def _sample_colors(cmap: Colormap) -> list[str]:
+    """Return the colors of a Matplotlib colormap for a Vega color range."""
+    values = np.arange(cmap.N) if cmap.N <= _SAMPLES else np.linspace(0, 1, _SAMPLES)
+    return [to_hex(c, keep_alpha=True) for c in cmap(values)]
+
+
+def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Scale:
+    """Return a Vega scale that colors vmin to vmax the way Matplotlib's Normalize does.
+
+    Values outside vmin and vmax get the end colors. When vmin equals vmax,
+    Normalize gives every value the lowest color, where Vega would give it the
+    middle one, so the domain becomes [vmin, vmin + 1]. With ``binned``, the
+    domain is split into one equal bin per color, as Matplotlib does for a
+    colormap with few colors. Otherwise Vega blends neighbouring colors.
+    """
+    domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
+    if binned:
+        return alt.Scale(type="quantize", domain=domain, range=colors)
+    return alt.Scale(domain=domain, range=colors, interpolate="rgb", clamp=True)
 
 
 class AltairBackend(AbstractRenderer):
@@ -93,20 +169,35 @@ class AltairBackend(AbstractRenderer):
             "v": "triangle-down",
             "<": "triangle-left",
             ">": "triangle-right",
-            "+": "cross",
-            "x": "cross",  # Both '+' and 'x' map to cross in Altair
-            ".": "circle",  # Small point becomes circle
-            "1": "triangle-down",
-            "2": "triangle-up",
-            "3": "triangle-left",
-            "4": "triangle-right",
+            # No named Vega shape exists for these; draw them as SVG paths.
+            "+": "plus",
+            ".": "point",
+            "1": "tri down",
+            "2": "tri up",
+            "3": "tri left",
+            "4": "tri right",
+            "P": "plus (filled)",
+            "X": "x (filled)",
+            "8": "octagon",
+            "x": "x",
+            "*": "star",
+            "p": "pentagon",
+            "d": "thin diamond",
+            "|": "vertical line",
+            "_": "horizontal line",
+            ",": "pixel",
+            "h": "hexagon",
+            "H": "hexagon (rotated)",
         }
 
         # Warn only once per call instead of once per agent
         dict_portrayal_warned = False
+        unsupported_markers_warned = set()
 
         for agent in space.agents:
             portray_input = agent_portrayal(agent)
+            if portray_input is None:
+                continue  # a portrayal of None hides the agent
             aps: AgentPortrayalStyle
 
             if isinstance(portray_input, dict):
@@ -162,24 +253,29 @@ class AltairBackend(AbstractRenderer):
                 size_to_collect = class_default_size
             arguments["size"].append(size_to_collect)
 
-            arguments["color"].append(
-                aps.color if aps.color is not None else style_fields.get("color")
-            )
+            color = aps.color if aps.color is not None else style_fields.get("color")
+            if color is not None:
+                color = convert_to_vega_color(color, keep_alpha=False)
+            arguments["color"].append(color)
 
             arguments["tooltip"].append(aps.tooltip)
 
-            # Map marker to Altair shape if defined, else use raw marker
-            raw_marker = (
+            # Map marker to Altair shape; warn and fall back to circle for
+            # markers Vega cannot draw (including image paths).
+            raw_marker = get_marker(
                 aps.marker if aps.marker is not None else style_fields.get("marker")
             )
-            shape_value = marker_to_shape_map.get(raw_marker, raw_marker)
-            if shape_value is None:
-                warnings.warn(
-                    f"Marker '{raw_marker}' is not supported in Altair. "
-                    "Using 'circle' as default.",
-                    UserWarning,
-                    stacklevel=2,
-                )
+            if raw_marker in marker_to_shape_map:
+                shape_value = marker_to_shape_map[raw_marker]
+            else:
+                if raw_marker not in unsupported_markers_warned:
+                    warnings.warn(
+                        f"Marker '{raw_marker}' is not supported in Altair. "
+                        "Using 'circle' as default.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                    unsupported_markers_warned.add(raw_marker)
                 shape_value = "circle"
             arguments["shape"].append(shape_value)
 
@@ -189,7 +285,10 @@ class AltairBackend(AbstractRenderer):
             arguments["opacity"].append(
                 aps.alpha if aps.alpha is not None else style_fields.get("alpha")
             )
-            arguments["stroke"].append(aps.edgecolors)
+            edgecolor = aps.edgecolors
+            if edgecolor is not None:
+                edgecolor = convert_to_vega_color(edgecolor, keep_alpha=False)
+            arguments["stroke"].append(edgecolor)
             arguments["strokeWidth"].append(
                 aps.linewidths
                 if aps.linewidths is not None
@@ -229,24 +328,43 @@ class AltairBackend(AbstractRenderer):
         Returns:
             alt.Chart: The Altair chart representing the agents, or None if no agents.
         """
+        title = kwargs.pop("title", "")
+        xlabel = kwargs.pop("xlabel", "")
+        ylabel = kwargs.pop("ylabel", "")
+        cmap = kwargs.pop("cmap", "viridis")
+        vmin = kwargs.pop("vmin", None)
+        vmax = kwargs.pop("vmax", None)
+
+        if kwargs:
+            unused = ", ".join(sorted(kwargs))
+            warnings.warn(
+                f"The following arguments are unused with the Altair backend: {unused}. "
+                "They only apply with the Matplotlib backend.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         if arguments["loc"].size == 0:
             return None
 
-        # To get a continuous scale for color the domain should be between [0, 1]
-        # that's why changing the the domain of strokeWidth beforehand.
-        stroke_width = [data / 10 for data in arguments["strokeWidth"]]
+        # Matplotlib line widths are in points, Altair's are in pixels.
+        stroke_width = [data * _POINTS_TO_PIXELS for data in arguments["strokeWidth"]]
+
+        # Matplotlib gives a marker size as an area in points squared, Altair
+        # as an area in pixels squared, so the same factor applies to both sides.
 
         # Agent data preparation
         df_data = {
             "x": arguments["loc"][:, 0],
             "y": arguments["loc"][:, 1],
-            "size": arguments["size"],
+            "size": np.asarray(arguments["size"], dtype=float) * _POINTS_TO_PIXELS**2,
             "shape": arguments["shape"],
             "opacity": arguments["opacity"],
             "strokeWidth": stroke_width,
             "original_color": arguments["color"],
             "is_filled": arguments["filled"],
             "original_stroke": arguments["stroke"],
+            "order": arguments["order"],
         }
         df = pd.DataFrame(df_data)
 
@@ -255,28 +373,24 @@ class AltairBackend(AbstractRenderer):
 
         fill_colors = []
         stroke_colors = []
-        for i in range(len(df)):
-            filled = df["is_filled"][i]
-            main_color = df["original_color"][i]
-            stroke_spec = (
-                df["original_stroke"][i]
-                if isinstance(df["original_stroke"][i], str)
-                else None
-            )
+        # Iterate over the columns, as indexing df by row costs microseconds per value
+        for filled, main_color, stroke in zip(
+            df["is_filled"], df["original_color"], df["original_stroke"]
+        ):
+            stroke_spec = stroke if isinstance(stroke, str) else None
             if filled:
                 fill_colors.append(main_color)
-                stroke_colors.append(stroke_spec)
+                # Matplotlib outlines a marker in its own colour by default.
+                # A number colour gets its outline from the colour scale below.
+                default_stroke = main_color if isinstance(main_color, str) else None
+                stroke_colors.append(
+                    stroke_spec if stroke_spec is not None else default_stroke
+                )
             else:
                 fill_colors.append(None)
                 stroke_colors.append(main_color)
         df["viz_fill_color"] = fill_colors
         df["viz_stroke_color"] = stroke_colors
-
-        # Extract additional parameters from kwargs
-        # FIXME: Add more parameters to kwargs
-        title = kwargs.pop("title", "")
-        xlabel = kwargs.pop("xlabel", "")
-        ylabel = kwargs.pop("ylabel", "")
 
         # Tooltip list for interactivity
         tooltip_list = []
@@ -327,19 +441,16 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Handle custom colormapping
-        cmap = kwargs.pop("cmap", "viridis")
-        vmin = kwargs.pop("vmin", None)
-        vmax = kwargs.pop("vmax", None)
-
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
         if color_is_numeric:
             color_min = vmin if vmin is not None else df["original_color"].min()
             color_max = vmax if vmax is not None else df["original_color"].max()
 
-            fill_encoding = alt.Fill(
-                "original_color:Q",
-                scale=alt.Scale(scheme=cmap, domain=[color_min, color_max]),
+            cmap = get_colormap(cmap, "agents")
+            color_scale = _make_color_scale(
+                _sample_colors(cmap), color_min, color_max, binned=cmap.N <= _SAMPLES
             )
+            fill_encoding = alt.Fill("original_color:Q", scale=color_scale)
         else:
             fill_encoding = alt.Fill(
                 "viz_fill_color:N",
@@ -347,8 +458,20 @@ class AltairBackend(AbstractRenderer):
                 title="Color",
             )
 
+        # Matplotlib outlines a marker in its own colour, so a number colour uses the
+        # fill's scale. One encoding can't mix that scale with colours set through
+        # edgecolors, so it's only used when no agent sets them.
+        if color_is_numeric and df["original_stroke"].isna().all():
+            stroke_encoding = alt.Stroke(
+                "original_color:Q", scale=color_scale, legend=None
+            )
+        else:
+            stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
+
         # Determine space dimensions
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
+        # The space drawer decides whether there are axes; the agents follow it.
+        axis = alt.Undefined if self.space_drawer.has_axes else None
 
         chart = (
             alt.Chart(df)
@@ -358,34 +481,41 @@ class AltairBackend(AbstractRenderer):
                     "x:Q",
                     title=xlabel,
                     scale=alt.Scale(type="linear", domain=[xmin, xmax]),
-                    axis=None,
+                    axis=axis,
                 ),
                 y=alt.Y(
                     "y:Q",
                     title=ylabel,
                     scale=alt.Scale(type="linear", domain=[ymin, ymax]),
-                    axis=None,
+                    axis=axis,
                 ),
-                size=alt.Size("size:Q", legend=None, scale=alt.Scale(domain=[0, 50])),
+                size=alt.Size("size:Q", legend=None, scale=None),
                 shape=alt.Shape(
                     "shape:N",
                     scale=alt.Scale(
                         domain=unique_shape_names_in_data,
-                        range=unique_shape_names_in_data,
+                        range=[
+                            _SHAPE_PATHS.get(name, name)
+                            for name in unique_shape_names_in_data
+                        ],
                     ),
                     title="Shape",
+                    # As in Matplotlib, no legend unless the agents differ in shape
+                    legend=(
+                        alt.Undefined if len(unique_shape_names_in_data) > 1 else None
+                    ),
                 ),
                 opacity=alt.Opacity(
                     "opacity:Q",
-                    title="Opacity",
                     scale=alt.Scale(domain=[0, 1], range=[0, 1]),
+                    legend=None,
                 ),
                 fill=fill_encoding,
-                stroke=alt.Stroke("viz_stroke_color:N", scale=None),
-                strokeWidth=alt.StrokeWidth(
-                    "strokeWidth:Q", scale=alt.Scale(domain=[0, 1])
-                ),
+                stroke=stroke_encoding,
+                strokeWidth=alt.StrokeWidth("strokeWidth:Q", scale=None),
                 tooltip=tooltip_list,
+                # A higher zorder is painted on top, as in Matplotlib
+                order=alt.Order("order:Q"),
             )
             .properties(title=title, width=chart_width, height=chart_height)
         )
@@ -441,25 +571,7 @@ class AltairBackend(AbstractRenderer):
             color = portrayal.color
             colormap = portrayal.colormap
             alpha = portrayal.alpha
-            has_valid_data = bool(np.isfinite(data).any())
-            vmin = (
-                portrayal.vmin
-                if portrayal.vmin is not None
-                else (np.nanmin(data) if has_valid_data else 0.0)
-            )
-            vmax = (
-                portrayal.vmax
-                if portrayal.vmax is not None
-                else (np.nanmax(data) if has_valid_data else 1.0)
-            )
-
-            df = pd.DataFrame(
-                {
-                    "x": np.repeat(np.arange(data.shape[0]), data.shape[1]),
-                    "y": np.tile(np.arange(data.shape[1] - 1, -1, -1), data.shape[0]),
-                    "value": data.flatten(),
-                }
-            )
+            vmin, vmax = self._get_value_range(data, portrayal)
 
             if color:
                 # For a single color gradient, we define the range from transparent to solid.
@@ -469,13 +581,13 @@ class AltairBackend(AbstractRenderer):
                 min_color = f"rgba({r},{g},{b},0)"
                 max_color = f"rgba({r},{g},{b},{alpha})"
                 opacity = 1
-                color_scale = alt.Scale(
-                    range=[min_color, max_color], domain=[vmin, vmax]
-                )
+                color_scale = _make_color_scale([min_color, max_color], vmin, vmax)
 
             elif colormap:
-                cmap = colormap
-                color_scale = alt.Scale(scheme=cmap, domain=[vmin, vmax])
+                cmap = get_colormap(colormap, layer_name)
+                color_scale = _make_color_scale(
+                    _sample_colors(cmap), vmin, vmax, binned=cmap.N <= _SAMPLES
+                )
                 opacity = alpha
 
             else:
@@ -488,48 +600,87 @@ class AltairBackend(AbstractRenderer):
                 if portrayal.colorbar
                 else None
             )
+            # Square and hex cells share this encoding, so the resolve_scale below
+            # keeps each layer's scale separate on every grid type.
+            color_encoding = alt.Color(
+                "value:Q", scale=color_scale, title=layer_name, legend=legend
+            )
 
-            if isinstance(space, HexGrid):
-                current_chart = self._draw_hex_property_layer(
+            draw_layer = (
+                self._draw_hex_property_layer
+                if isinstance(space, HexGrid)
+                else self._draw_square_property_layer
+            )
+            main_charts.append(
+                draw_layer(
                     data=data,
-                    color_scale=color_scale,
+                    color=color_encoding,
                     opacity=opacity,
-                    layer_name=layer_name,
-                    legend=legend,
                     chart_width=chart_width,
                     chart_height=chart_height,
                 )
-            else:
-                current_chart = (
-                    alt.Chart(df)
-                    .mark_rect(opacity=opacity)
-                    .encode(
-                        x=alt.X("x:O", axis=None),
-                        y=alt.Y("y:O", axis=None),
-                        color=alt.Color(
-                            "value:Q",
-                            scale=color_scale,
-                            title=layer_name,
-                            legend=legend,
-                        ),
-                    )
-                    .properties(width=chart_width, height=chart_height)
-                )
-
-            if current_chart is not None:
-                main_charts.append(current_chart)
+            )
 
         base = alt.layer(*main_charts).resolve_scale(color="independent")
         return base
+
+    def _draw_square_property_layer(
+        self,
+        *,
+        data: np.ndarray,
+        color: alt.Color,
+        opacity: float,
+        chart_width: int,
+        chart_height: int,
+    ) -> alt.Chart:
+        """Render a property layer as one square per cell.
+
+        Args:
+            data: The property layer values with shape ``(space.width, space.height)``.
+            color: The Altair color encoding of the cell values.
+            opacity: The cell opacity.
+            chart_width: The width of the chart.
+            chart_height: The height of the chart.
+
+        Returns:
+            An Altair chart of the squares for the property layer.
+        """
+        width, height = data.shape
+        x = np.repeat(np.arange(width), height)
+        y = np.tile(np.arange(height), width)
+        df = pd.DataFrame(
+            {
+                "x": x - 0.5,
+                "x2": x + 0.5,
+                "y": y - 0.5,
+                "y2": y + 0.5,
+                "value": data.flatten(),
+            }
+        )
+
+        # Each cell spans one unit around its centre, on the same scale as the grid
+        # and the agents, so all layers share their axes.
+        return (
+            alt.Chart(df)
+            .mark_rect(opacity=opacity)
+            .encode(
+                x=alt.X("x:Q", scale=alt.Scale(domain=[-0.5, width - 0.5], nice=False)),
+                x2="x2",
+                y=alt.Y(
+                    "y:Q", scale=alt.Scale(domain=[-0.5, height - 0.5], nice=False)
+                ),
+                y2="y2",
+                color=color,
+            )
+            .properties(width=chart_width, height=chart_height)
+        )
 
     def _draw_hex_property_layer(
         self,
         *,
         data: np.ndarray,
-        color_scale: alt.Scale,
+        color: alt.Color,
         opacity: float,
-        layer_name: str,
-        legend,
         chart_width: int,
         chart_height: int,
     ) -> alt.Chart:
@@ -546,10 +697,8 @@ class AltairBackend(AbstractRenderer):
 
         Args:
             data: The property layer values with shape ``(space.width, space.height)``.
-            color_scale: The Altair color scale for the fill.
+            color: The Altair color encoding of the cell values.
             opacity: The fill opacity.
-            layer_name: The property layer name, used as the legend title.
-            legend: The Altair legend definition, or None to hide it.
             chart_width: The width of the chart.
             chart_height: The height of the chart.
 
@@ -578,21 +727,13 @@ class AltairBackend(AbstractRenderer):
 
         return (
             alt.Chart(df)
-            .mark_line(stroke=None, fillOpacity=opacity)
+            # filled=True makes the color encoding fill each closed hexagon
+            .mark_line(filled=True, stroke=None, fillOpacity=opacity)
             .encode(
-                x=alt.X(
-                    "x:Q",
-                    scale=alt.Scale(domain=[xmin, xmax], zero=False),
-                    axis=None,
-                ),
-                y=alt.Y(
-                    "y:Q",
-                    scale=alt.Scale(domain=[ymin, ymax], zero=False),
-                    axis=None,
-                ),
-                fill=alt.Fill(
-                    "value:Q", scale=color_scale, title=layer_name, legend=legend
-                ),
+                # follow the axes of the hex grid drawn underneath
+                x=alt.X("x:Q", scale=alt.Scale(domain=[xmin, xmax], zero=False)),
+                y=alt.Y("y:Q", scale=alt.Scale(domain=[ymin, ymax], zero=False)),
+                color=color,
                 detail="cell:N",
                 order="order:Q",
             )

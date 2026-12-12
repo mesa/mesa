@@ -1,5 +1,6 @@
 """Test the DataCollector."""
 
+import pickle
 import unittest
 import warnings
 from copy import deepcopy
@@ -68,6 +69,101 @@ def test_model_reporter_copy_failure_preserves_collected_rows():
         "first": [1, 1],
         "second": [{"count": 1}, {"count": 2}],
     }
+
+
+class _CountingModel(Model):
+    """Model whose reporters count how often they are evaluated."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def count(self, *args):
+        self.calls += 1
+        return self.calls
+
+    @property
+    def counted(self):
+        return self.count()
+
+
+@pytest.mark.parametrize(
+    "make_reporter",
+    [
+        lambda m: lambda model: model.count(),
+        lambda m: partial(_CountingModel.count, m),
+        lambda m: m.count,
+        lambda m: [m.count, []],
+        lambda m: "counted",
+    ],
+    ids=["lambda", "partial", "method", "list", "attribute"],
+)
+def test_model_reporter_evaluated_once_per_collect(make_reporter):
+    """Each model reporter runs once per collect(), including the first (#4357)."""
+    model = _CountingModel()
+    collector = DataCollector(model_reporters={"calls": make_reporter(model)})
+
+    collector.collect(model)
+    collector.collect(model)
+
+    assert model.calls == 2
+    assert collector.model_vars["calls"] == [1, 2]
+
+
+def test_resetting_model_reporter_records_first_value():
+    """A reporter that resets state records its real value on the first collect()."""
+
+    class Pasture(Model):
+        def __init__(self):
+            super().__init__()
+            self.births = 5
+
+        def report_births(self):
+            births, self.births = self.births, 0
+            return births
+
+    model = Pasture()
+    collector = DataCollector(model_reporters={"Births": model.report_births})
+    collector.collect(model)
+    model.births = 3
+    collector.collect(model)
+
+    assert collector.model_vars["Births"] == [5, 3]
+
+
+def test_attribute_reporter_error_keeps_original_message():
+    """A property that raises AttributeError is reported with its own message."""
+
+    class BrokenModel(Model):
+        @property
+        def broken(self):
+            return self.missing_value
+
+    model = BrokenModel()
+    collector = DataCollector(model_reporters={"Broken": "broken"})
+
+    with pytest.raises(AttributeError, match="Model reporter 'Broken' failed") as e:
+        collector.collect(model)
+    assert "missing_value" in str(e.value)
+
+
+def test_failed_first_collect_validates_again():
+    """A reporter failing on the first collect() is validated on the next call too."""
+    model = Model()
+    model.fail = True
+    collector = DataCollector(
+        model_reporters={"value": lambda m: 1 / 0 if m.fail else 1}
+    )
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="'value' failed validation"):
+            collector.collect(model)
+    assert not collector._validated
+
+    model.fail = False
+    collector.collect(model)
+    assert collector._validated
+    assert collector.model_vars["value"] == [1]
 
 
 class MockAgent(Agent):
@@ -1053,6 +1149,99 @@ def test_get_table_dataframe_nonexistent():
 
     with pytest.raises(TableMissingException, match="does not exist"):
         dc.get_table_dataframe("nonexistent")
+
+
+def test_agent_and_agenttype_reporters_mixed_types():
+    """Agent and agent-type collection handles None, mutables, and reporter updates."""
+
+    class Worker(Agent):
+        def __init__(self, model, wealth, items):
+            super().__init__(model)
+            self.wealth = wealth
+            self.note = None
+            self.items = items
+
+    model = Model()
+    w = Worker(model, 10, [1, 2])
+
+    dc = DataCollector(
+        agent_reporters={"wealth": "wealth", "note": "note", "items": "items"},
+        agenttype_reporters={
+            Worker: {"wealth": "wealth", "double": lambda a: a.wealth * 2}
+        },
+    )
+    dc.collect(model)
+
+    # Mutable attributes must remain isolated from later mutations.
+    w.items.append(3)
+    w.wealth = 25
+    model.time = 1.0
+    dc._new_agent_reporter("wealth", lambda a: a.wealth + 1)
+    dc._new_agenttype_reporter(Worker, "wealth", lambda a: a.wealth * 3)
+    dc.collect(model)
+
+    df = dc.get_agent_vars_dataframe()
+    assert df.loc[(0.0, w.unique_id), "wealth"] == 10
+    assert pd.isna(df.loc[(0.0, w.unique_id), "note"])
+    assert df.loc[(0.0, w.unique_id), "items"] == [1, 2]
+    assert df.loc[(1.0, w.unique_id), "wealth"] == 26
+    assert df.loc[(1.0, w.unique_id), "items"] == [1, 2, 3]
+
+    df_type = dc.get_agenttype_vars_dataframe(Worker)
+    assert df_type.loc[(0.0, w.unique_id), "wealth"] == 10
+    assert df_type.loc[(1.0, w.unique_id), "wealth"] == 75
+    assert df_type.loc[(0.0, w.unique_id), "double"] == 20
+    assert df_type.loc[(1.0, w.unique_id), "double"] == 50
+
+
+def test_agenttype_missing_attribute_and_lambda_attribute_errors():
+    """Missing string attributes report context; lambda AttributeErrors pass through."""
+
+    class TypedAgent(Agent):
+        pass
+
+    model = Model()
+    a = TypedAgent(model)
+    a.wealth = 5
+
+    dc_type = DataCollector(
+        agenttype_reporters={TypedAgent: {"wealth": "wealth", "missing": "missing"}}
+    )
+    with pytest.raises(AttributeError, match="has no attribute 'missing'"):
+        dc_type.collect(model)
+
+    dc_lambda = DataCollector(
+        agent_reporters={"calc": lambda ag: ag.no_such_attr, "wealth": "wealth"}
+    )
+    with pytest.raises(AttributeError, match="no_such_attr") as exc_info:
+        dc_lambda.collect(model)
+    assert "reporter:" not in str(exc_info.value)
+
+    dc_lambda_only = DataCollector(agent_reporters={"calc": lambda ag: ag.no_such_attr})
+    with pytest.raises(AttributeError, match="no_such_attr") as exc_info_only:
+        dc_lambda_only.collect(model)
+    assert "reporter:" not in str(exc_info_only.value)
+
+
+def test_datacollector_pickle_with_string_agent_reporters():
+    """DataCollector with string agent and agenttype reporters is picklable."""
+    model = Model()
+    agent = Agent(model)
+    agent.wealth = 42
+
+    dc = DataCollector(
+        agent_reporters={"wealth": "wealth"},
+        agenttype_reporters={Agent: {"wealth": "wealth"}},
+    )
+    dc.collect(model)
+
+    restored = pickle.loads(pickle.dumps(dc))  # noqa: S301
+    agent.wealth = 99
+    model.time = 1.0
+    restored.collect(model)
+
+    assert restored.get_agent_vars_dataframe()["wealth"].tolist() == [42, 99]
+    assert restored.get_agenttype_vars_dataframe(Agent)["wealth"].tolist() == [42, 99]
 
 
 if __name__ == "__main__":

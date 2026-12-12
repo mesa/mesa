@@ -1,6 +1,7 @@
 # noqa: D100
 import copy
 import gc
+import math
 import random
 import weakref
 
@@ -60,6 +61,16 @@ def test_boltzmann_model_init_variants():  # noqa: D103
     assert model.num_agents == 7
     assert model.grid.width == 8
     assert model.grid.height == 9
+
+
+def test_boltzmann_wealth_legend_matches_agent_colors():
+    """The Wealth legend reads the values the agents are colored by."""
+    from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
+
+    spec = app.post_process(app.renderer.canvas).to_dict()
+    agents = spec["layer"][-1]["encoding"]
+    assert spec["encoding"]["color"]["field"] == agents["fill"]["field"]
+    assert spec["encoding"]["color"]["type"] == "quantitative"
 
 
 def test_conways_game_model():  # noqa: D103
@@ -131,6 +142,26 @@ def test_virus_on_network_reproducibility():
     )
 
 
+def test_virus_on_network_spreads_from_start_of_tick():
+    """A new infection only spreads from the next tick on.
+
+    Every agent infected during a tick has a neighbour that was infected at the
+    start of it. See https://github.com/mesa/mesa/issues/4387.
+    """
+    from mesa.examples.basic.virus_on_network.agents import State  # noqa: PLC0415
+
+    model = VirusOnNetwork(
+        num_nodes=100, avg_node_degree=4, virus_spread_chance=0.8, rng=1
+    )
+    for _ in range(10):
+        infected = {a for a in model.agents if a.state is State.INFECTED}
+        susceptible = {a for a in model.agents if a.state is State.SUSCEPTIBLE}
+        model.step()
+        for agent in susceptible:
+            if agent.state is not State.SUSCEPTIBLE:
+                assert any(n in infected for n in agent.cell.neighborhood.agents)
+
+
 def test_boid_flockers():  # noqa: D103
     from mesa.examples.basic.boid_flockers import app  # noqa: PLC0415
 
@@ -147,6 +178,14 @@ def test_boid_flockers():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_boid_initial_headings():
+    """Each boid faces its travel direction before the first simulation step."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=4))
+    for boid in model.agents:
+        dx, dy = boid.direction
+        assert boid.angle == pytest.approx(math.degrees(math.atan2(dy, dx)))
 
 
 def test_epstein():  # noqa: D103
