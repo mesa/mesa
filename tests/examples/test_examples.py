@@ -23,6 +23,7 @@ from mesa.examples import (
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
+from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -408,6 +409,15 @@ def test_epstein_max_iterations(max_iters):
     assert model.time == max_iters
     assert not model.running
     assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
+
+
+@pytest.mark.parametrize("population", [200, 500])
+def test_sugarscape_unique_initial_locations(population):
+    """Traders should start on distinct cells."""
+    model = SugarscapeG1mt(SugarScapeScenario(rng=42, initial_population=population))
+
+    assert len(model.agents) == population
+    assert len({agent.cell for agent in model.agents}) == population
 
 
 @pytest.mark.parametrize(
