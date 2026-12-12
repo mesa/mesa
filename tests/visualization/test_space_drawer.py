@@ -8,6 +8,8 @@ import matplotlib.pyplot as plt
 import networkx as nx
 import pytest
 from matplotlib.collections import LineCollection
+from matplotlib.colors import to_hex
+from matplotlib.figure import Figure
 
 from mesa.discrete_space import HexGrid, Network, OrthogonalMooreGrid, VoronoiGrid
 from mesa.experimental.continuous_space import ContinuousSpace
@@ -67,11 +69,28 @@ class TestOrthogonalSpaceDrawer:
         ax = drawer.draw_matplotlib()
 
         assert ax == mock_ax
-        # Should draw grid lines for each row/col + 1
-        assert mock_ax.axvline.call_count == orthogonal_grid.width + 1
-        assert mock_ax.axhline.call_count == orthogonal_grid.height + 1
         mock_ax.set_xlim.assert_called_with(drawer.viz_xmin, drawer.viz_xmax)
         mock_ax.set_ylim.assert_called_with(drawer.viz_ymin, drawer.viz_ymax)
+
+    def test_draw_matplotlib_grid_lines(self):
+        """Grid lines run along every cell edge, as one collection per direction."""
+        grid = OrthogonalMooreGrid([4, 3], random=random.Random(42))
+        ax = Figure().add_subplot()
+
+        OrthogonalSpaceDrawer(grid).draw_matplotlib(ax, color="red", linewidth=2)
+
+        vertical, horizontal = ax.collections
+        assert isinstance(vertical, LineCollection)
+        assert isinstance(horizontal, LineCollection)
+        assert [seg.tolist() for seg in vertical.get_segments()] == [
+            [[x, -0.5], [x, 2.5]] for x in (-0.5, 0.5, 1.5, 2.5, 3.5)
+        ]
+        assert [seg.tolist() for seg in horizontal.get_segments()] == [
+            [[-0.5, y], [3.5, y]] for y in (-0.5, 0.5, 1.5, 2.5)
+        ]
+        for lines in (vertical, horizontal):
+            assert to_hex(lines.get_color()[0]) == "#ff0000"
+            assert lines.get_linewidth()[0] == 2
 
     def test_draw_altair(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
