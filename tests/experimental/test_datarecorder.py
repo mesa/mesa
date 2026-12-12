@@ -118,15 +118,17 @@ def test_dataset_config_should_collect_after_end_time():
     assert not config.should_collect(11)  # After end_time
 
 
-def test_dataset_config_update_next_collection_auto_disable():
-    """Test that updating next_collection auto-disables at end_time."""
+def test_dataset_config_update_next_collection_exhausts_schedule():
+    """Past end_time the schedule stops without disabling the dataset."""
     config = DatasetConfig(interval=5, start_time=0, end_time=20)
     assert config.enabled
 
     # Update to time that would schedule next collection beyond end_time
     config.update_next_collection(18)
     assert config._next_collection == 23
-    assert not config.enabled  # Should auto-disable
+    assert config._schedule_exhausted  # No further scheduled collections
+    assert config.enabled  # Not the same as the user disabling it
+    assert not config.should_collect(23)
 
 
 def test_base_recorder_no_registry():
@@ -1965,6 +1967,50 @@ def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file)
         assert destination.read_bytes() == original
     else:
         assert not destination.exists()
+
+
+@pytest.mark.parametrize(
+    "recorder_class",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+def test_run_ended_records_final_row_after_auto_disable(tmp_path, recorder_class):
+    """A run's final row is recorded even after the schedule stops at end_time.
+
+    With interval=5 and end_time=13 the dataset stops collecting on schedule at
+    10, because its next collection (15) falls past end_time. The run ends at
+    12, which is still inside the window, so the run-end handler records it.
+    """
+    model = MockModel()
+
+    kwargs = {}
+    if recorder_class in [JSONDataRecorder, ParquetDataRecorder]:
+        kwargs["output_dir"] = tmp_path
+    elif recorder_class == SQLDataRecorder:
+        kwargs["db_path"] = ":memory:"
+
+    recorder = recorder_class(
+        model,
+        config={"model_data": DatasetConfig(interval=5, end_time=13)},
+        **kwargs,
+    )
+
+    model.run_for(12)
+
+    times = recorder.get_table_dataframe("model_data")["time"].tolist()
+    assert times == [0.0, 5.0, 10.0, 12.0]
+
+
+def test_run_ended_records_nothing_when_user_disables_dataset():
+    """An explicit enabled=False still records nothing, run end included."""
+    model = MockModel()
+    recorder = DataRecorder(
+        model,
+        config={"model_data": DatasetConfig(interval=5, end_time=13, enabled=False)},
+    )
+
+    model.run_for(12)
+
+    assert recorder.get_table_dataframe("model_data").empty
 
 
 class ValueAgent(Agent):
