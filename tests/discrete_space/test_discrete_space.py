@@ -2946,3 +2946,27 @@ def test_grid_add_and_remove_cell_raise(factory) -> None:
     assert grid._cells[(1, 1)] is cell
     assert list(cell.neighborhood) == neighbors
     assert len(grid.all_cells) == 16
+
+
+def test_cell_collection_select_falsey_callable():
+    """A falsey callable must not be treated as an absent filter."""
+
+    class CellFilter:
+        def __init__(self, coordinates):
+            self.coordinates = set(coordinates)
+
+        def __len__(self):
+            return len(self.coordinates)
+
+        def __call__(self, cell):
+            return cell.coordinate in self.coordinates
+
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    collection = grid.all_cells
+
+    cell_filter = CellFilter([])
+
+    assert not cell_filter
+    assert len(collection.select(cell_filter)) == 0
+    assert len(collection.select()) == 9
