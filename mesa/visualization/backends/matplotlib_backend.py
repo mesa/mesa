@@ -381,6 +381,14 @@ class MatplotlibBackend(AbstractRenderer):
 
         self.ax.get_figure().canvas.draw()
 
+        # AnnotationBbox only accepts properties it has a setter for, while
+        # arguments such as cmap are meant for scatter
+        image_kwargs = {
+            key: value
+            for key, value in kwargs.items()
+            if callable(getattr(AnnotationBbox, f"set_{key}", None))
+        }
+
         scatter_mask = np.ones(len(marker), dtype=bool)
         for mark in image_markers:
             if mark not in image_cache:
@@ -431,7 +439,7 @@ class MatplotlibBackend(AbstractRenderer):
                                 frameon=False,
                                 pad=0.0,
                                 zorder=z_order,
-                                **kwargs,
+                                **image_kwargs,
                             )
                             self.ax.add_artist(ab)
 

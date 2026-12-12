@@ -141,3 +141,17 @@ def test_property_layer_style_post_init_neither_color_nor_colormap_error():
         ValueError, match=re.escape("Specify one of 'color' or 'colormap'")
     ):
         PropertyLayerStyle()
+
+
+@pytest.mark.parametrize("colors", [{"colormap": "viridis"}, {"color": "blue"}])
+def test_property_layer_style_vmin_greater_than_vmax_error(colors):
+    """Test error when vmin is greater than vmax, and that equal or open bounds work."""
+    with pytest.raises(
+        ValueError,
+        match=re.escape("vmin (1.0) must be less than or equal to vmax (0.0)"),
+    ):
+        PropertyLayerStyle(**colors, vmin=1.0, vmax=0.0)
+
+    PropertyLayerStyle(**colors, vmin=0.5, vmax=0.5)
+    PropertyLayerStyle(**colors, vmin=1.0)
+    PropertyLayerStyle(**colors, vmax=0.0)
