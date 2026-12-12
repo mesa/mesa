@@ -3000,6 +3000,8 @@ def test_cell_size_rejects_non_numbers(cell_size):
     """cell_size must be numbers, not booleans or strings."""
     with pytest.raises(TypeError, match="cell_size must be an integer or float"):
         OrthogonalMooreGrid((3, 3), cell_size=cell_size, random=random.Random(42))
+
+
 def test_cell_collection_select_falsey_callable():
     """A falsey callable must not be treated as an absent filter."""
 
