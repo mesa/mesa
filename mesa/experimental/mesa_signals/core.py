@@ -17,6 +17,7 @@ clean separation of concerns.
 
 from __future__ import annotations
 
+import copy
 import functools
 import weakref
 from collections import defaultdict, namedtuple
@@ -363,6 +364,54 @@ class ComputedState:
         self.is_dirty = False
         return self.value
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> ComputedState:
+        """Deep-copy state while remapping weak-keyed parents through ``memo``."""
+        cls = self.__class__
+        copied = cls.__new__(cls)
+        memo[id(self)] = copied
+        copied.owner = copy.deepcopy(self.owner, memo)
+        copied.name = self.name
+        copied.func = self.func
+        copied.value = copy.deepcopy(self.value, memo)
+        copied.is_dirty = self.is_dirty
+        copied.dependencies = copy.deepcopy(self.dependencies, memo)
+        copied.parents = weakref.WeakKeyDictionary(
+            {
+                copy.deepcopy(parent, memo): copy.deepcopy(attrs, memo)
+                for parent, attrs in self.parents.items()
+            }
+        )
+        return copied
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Prepare state for pickling without WeakKeyDictionary or shadowed func."""
+        descriptor = getattr(type(self.owner), self.name, None)
+        is_computed_prop = isinstance(descriptor, ComputedProperty)
+        return {
+            "owner": self.owner,
+            "name": self.name,
+            "func": None if is_computed_prop else self.func,
+            "_from_computed_property": is_computed_prop,
+            "value": self.value,
+            "is_dirty": self.is_dirty,
+            "dependencies": self.dependencies,
+            "parents": list(self.parents.items()),
+        }
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore state and weak-keyed parent tracking after unpickling."""
+        self.owner = state["owner"]
+        self.name = state["name"]
+        if state.pop("_from_computed_property", False):
+            descriptor = getattr(type(self.owner), self.name)
+            self.func = descriptor.fget.__wrapped__
+        else:
+            self.func = state["func"]
+        self.value = state["value"]
+        self.is_dirty = state["is_dirty"]
+        self.dependencies = state["dependencies"]
+        self.parents = weakref.WeakKeyDictionary(state["parents"])
+
 
 class ComputedProperty(property):
     """A custom property class to identify computed properties."""
@@ -416,9 +465,6 @@ def computed_property(
                     changed = True
                 else:
                     for parent, observations in state.parents.items():
-                        if parent is None:
-                            changed = True
-                            break
                         for attr, old_val in observations.items():
                             current_val = getattr(parent, attr)
                             if _has_changed(old_val, current_val):
