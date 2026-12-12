@@ -29,6 +29,22 @@ class CustomAgent(Agent):
         return "custom_method_value"
 
 
+class Listener(Agent):
+    """Base agent whose method name collides with an injected callable."""
+
+    def receive(self):
+        """Identify the inherited implementation."""
+        return "listener"
+
+
+class Other:
+    """Provide a distinct callable with the same method name."""
+
+    def receive(self):
+        """Identify the injected implementation."""
+        return "other"
+
+
 @pytest.fixture
 def setup_agents():
     """Set up the model, membership manager, and agents for testing."""
@@ -305,7 +321,7 @@ def _record_power(self):
 
 
 def test_serializable_method_equality_and_hash():
-    """Equal, unhashable owners still have distinct, hashable bound methods."""
+    """Bindings retain native equality and stable hashes for unhashable owners."""
     first_owner, second_owner = [], []
     first = _SerializableMethod(_record_power, first_owner)
     second = _SerializableMethod(_record_power, second_owner)
@@ -318,6 +334,33 @@ def test_serializable_method_equality_and_hash():
     assert first == native
     assert native == first
     assert hash(first) == hash(native)
+
+    priorities = {first: 1}
+    for name, replacement in (("__func__", len), ("__self__", second_owner)):
+        with pytest.raises(AttributeError, match="immutable"):
+            setattr(first, name, replacement)
+        with pytest.raises(AttributeError, match="immutable"):
+            delattr(first, name)
+        assert priorities[first] == 1
+        assert priorities[native] == 1
+
+    with pytest.raises(AttributeError, match="immutable"):
+        first.__init__(_record_power, second_owner)
+    assert priorities[first] == 1
+
+
+def test_pickle_preserves_alias_of_inherited_method(setup_agents):
+    """Pickle preserves the injected function despite an inherited name clash."""
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "AliasedListener", agents, Listener, meta_methods={"alias": Other.receive}
+    )
+    restored = pickle.loads(pickle.dumps(team))  # noqa: S301
+
+    assert restored.alias() == "other"
+    assert restored.receive() == "listener"
+    assert team.alias() == "other"
+    assert team.receive() == "listener"
 
 
 def test_injected_alias_can_unsubscribe_native_method(setup_agents):

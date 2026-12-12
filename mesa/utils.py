@@ -133,7 +133,7 @@ def convert_numpy_scalar(value: Any) -> int | float | bool:
 
 
 class _SerializableMethod:
-    """Bind a callable while pickling its function and owner directly."""
+    """Bind a callable immutably while pickling its function and owner directly."""
 
     __slots__ = ("__func__", "__self__", "__weakref__")
 
@@ -143,6 +143,15 @@ class _SerializableMethod:
             raise TypeError("first argument must be callable")
         self.__func__ = function
         self.__self__ = owner
+
+    def __setattr__(self, name, value):
+        """Allow slots to be initialized once, preserving the binding's hash."""
+        if hasattr(self, name):
+            raise AttributeError("_SerializableMethod is immutable")
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        raise AttributeError("_SerializableMethod is immutable")
 
     def __call__(self, /, *args, **kwargs):
         """Call the function with its bound owner."""
@@ -179,7 +188,8 @@ def create_callable_reference(
         error_message: the message of the ValueError raised for a lambda
 
     Returns:
-        A WeakMethod for a bound method, otherwise a weak reference.
+        A WeakMethod for a native bound method or _SerializableMethod binding,
+        otherwise a weak reference.
 
     Raises:
         TypeError: if function is not callable or cannot be weak-referenced
