@@ -75,3 +75,42 @@ model1 = AwesomeModel(rng=0)
 print(model0.random.random() == model1.random.random())
 # True
 ```
+
+When you pass the same NumPy `Generator` to two models, both models draw from
+that one generator through `model.rng`. Each model also has its own
+`model.random`, seeded from the generator's initial seed sequence. Those two
+`model.random` instances therefore start with the same draws, even if you
+advance the NumPy generator between model creations.
+
+```python
+import numpy as np
+from mesa import Model
+
+generator = np.random.default_rng(42)
+first = Model(rng=generator)
+generator.random()
+second = Model(rng=generator)
+
+print(first.random.random() == second.random.random())
+# True
+```
+
+For distinct, reproducible streams, give each model its own integer seed or
+its own generator from `generator.spawn()`:
+
+```python
+import numpy as np
+from mesa import Model
+
+model0 = Model(rng=0)
+model1 = Model(rng=1)
+
+generator = np.random.default_rng(42)
+first_generator, second_generator = generator.spawn(2)
+model2 = Model(rng=first_generator)
+model3 = Model(rng=second_generator)
+```
+
+`scenario.spawn_replications(n)` (experimental) does the same for you: create
+a scenario with an integer seed and pass each child from
+`scenario.spawn_replications(n)` to a separate model.

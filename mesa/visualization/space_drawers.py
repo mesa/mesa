@@ -13,6 +13,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 from matplotlib.collections import LineCollection
+from matplotlib.ticker import MaxNLocator
 
 import mesa
 from mesa.discrete_space import (
@@ -21,6 +22,7 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.visualization.utils import _POINTS_TO_PIXELS
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -53,6 +55,11 @@ class BaseSpaceDrawer:
 
     # Grid cells and hexagons keep their shape when this is True.
     keeps_aspect = False
+
+    # Whether the space is drawn with axes. Every Altair layer drawn on the space
+    # follows this, because Vega-Lite can't combine a layer that hides its axes
+    # with one that doesn't.
+    has_axes = True
 
     def get_chart_size(self, max_width=450, max_height=350):
         """Get the size of an Altair chart that fits the space.
@@ -144,12 +151,22 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
         ax.set_aspect("equal", adjustable="box")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
-        # Draw grid lines
-        for x in np.arange(-0.5, self.space.width, 1):
-            ax.axvline(x, **line_kwargs)
-        for y in np.arange(-0.5, self.space.height, 1):
-            ax.axhline(y, **line_kwargs)
+        # Draw the grid lines along the cell edges, one collection per direction
+        ax.vlines(
+            np.arange(-0.5, self.space.width, 1),
+            self.viz_ymin,
+            self.viz_ymax,
+            **line_kwargs,
+        )
+        ax.hlines(
+            np.arange(-0.5, self.space.height, 1),
+            self.viz_xmin,
+            self.viz_xmax,
+            **line_kwargs,
+        )
 
         return ax
 
@@ -171,11 +188,13 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         """
         # for axis and grid styling
         axis_kwargs = {
-            "xlabel": draw_chart_kwargs.pop("xlabel", "X"),
-            "ylabel": draw_chart_kwargs.pop("ylabel", "Y"),
-            "grid_color": draw_chart_kwargs.pop("grid_color", "lightgray"),
-            "grid_dash": draw_chart_kwargs.pop("grid_dash", [2, 2]),
-            "grid_width": draw_chart_kwargs.pop("grid_width", 1),
+            "xlabel": draw_chart_kwargs.pop("xlabel", ""),
+            "ylabel": draw_chart_kwargs.pop("ylabel", ""),
+            "grid_color": draw_chart_kwargs.pop("grid_color", "gray"),
+            "grid_dash": draw_chart_kwargs.pop(
+                "grid_dash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
+            ),
+            "grid_width": draw_chart_kwargs.pop("grid_width", _POINTS_TO_PIXELS),
             "grid_opacity": draw_chart_kwargs.pop("grid_opacity", 1),
         }
 
@@ -187,34 +206,50 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         }
         chart_props.update(draw_chart_kwargs)
 
+        # Draw cell-edge grid lines as rules instead of Vega's axis grid,
+        # which follows ticks rather than grid cell boundaries.
+        grid_lines = [
+            {
+                "x": float(x),
+                "x2": float(x),
+                "y": float(self.viz_ymin),
+                "y2": float(self.viz_ymax),
+            }
+            for x in np.arange(-0.5, self.space.width, 1)
+        ] + [
+            {
+                "x": float(self.viz_xmin),
+                "x2": float(self.viz_xmax),
+                "y": float(y),
+                "y2": float(y),
+            }
+            for y in np.arange(-0.5, self.space.height, 1)
+        ]
+        source = pd.DataFrame(grid_lines, columns=["x", "x2", "y", "y2"])
+
         chart = (
-            alt.Chart(pd.DataFrame([{}]))
-            .mark_point(opacity=0)
+            alt.Chart(source)
+            .mark_rule(
+                color=axis_kwargs["grid_color"],
+                strokeDash=axis_kwargs["grid_dash"],
+                strokeWidth=axis_kwargs["grid_width"],
+                opacity=axis_kwargs["grid_opacity"],
+            )
             .encode(
                 x=alt.X(
-                    "X:Q",
+                    "x:Q",
                     title=axis_kwargs["xlabel"],
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], nice=False),
-                    axis=alt.Axis(
-                        grid=True,
-                        gridColor=axis_kwargs["grid_color"],
-                        gridDash=axis_kwargs["grid_dash"],
-                        gridWidth=axis_kwargs["grid_width"],
-                        gridOpacity=axis_kwargs["grid_opacity"],
-                    ),
+                    axis=alt.Axis(grid=False, tickMinStep=1),
                 ),
+                x2="x2:Q",
                 y=alt.Y(
-                    "Y:Q",
+                    "y:Q",
                     title=axis_kwargs["ylabel"],
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], nice=False),
-                    axis=alt.Axis(
-                        grid=True,
-                        gridColor=axis_kwargs["grid_color"],
-                        gridDash=axis_kwargs["grid_dash"],
-                        gridWidth=axis_kwargs["grid_width"],
-                        gridOpacity=axis_kwargs["grid_opacity"],
-                    ),
+                    axis=alt.Axis(grid=False, tickMinStep=1),
                 ),
+                y2="y2:Q",
             )
             .properties(**chart_props)
         )
@@ -324,6 +359,8 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
         ax.set_aspect("equal", adjustable="box")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
         edges = self._get_unique_edges()
         ax.add_collection(LineCollection(list(edges), **line_kwargs))
@@ -348,8 +385,10 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         """
         mark_kwargs = {
             "color": draw_chart_kwargs.pop("color", "black"),
-            "strokeDash": draw_chart_kwargs.pop("strokeDash", [2, 2]),
-            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", 1),
+            "strokeDash": draw_chart_kwargs.pop(
+                "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
+            ),
+            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", _POINTS_TO_PIXELS),
             "opacity": draw_chart_kwargs.pop("opacity", 0.8),
         }
 
@@ -377,12 +416,14 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], zero=False),
-                    axis=None,
+                    axis=alt.Axis(grid=False),
+                    title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], zero=False),
-                    axis=None,
+                    axis=alt.Axis(grid=False),
+                    title="",
                 ),
                 detail="edge_id:N",
                 order="point_order:Q",
@@ -394,6 +435,8 @@ class HexSpaceDrawer(BaseSpaceDrawer):
 
 class NetworkSpaceDrawer(BaseSpaceDrawer):
     """Drawer for network-based spaces."""
+
+    has_axes = False
 
     def __init__(self, space: Network):
         """Initialize the network space drawer.
@@ -538,7 +581,11 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_plot = (
             alt.Chart(nodes_df)
             .mark_point(**node_mark_kwargs)
-            .encode(x="x", y="y", tooltip=["node"])
+            .encode(
+                x=alt.X("x", axis=None),
+                y=alt.Y("y", axis=None),
+                tooltip=["node"],
+            )
         )
 
         chart = edge_plot + node_plot
@@ -692,8 +739,18 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             alt.Chart(pd.DataFrame([{}]))
             .mark_rect(color="transparent")
             .encode(
-                x=alt.X(scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax])),
-                y=alt.Y(scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax])),
+                x=alt.X(
+                    "x:Q",
+                    scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax]),
+                    axis=alt.Axis(grid=False),
+                    title="",
+                ),
+                y=alt.Y(
+                    "y:Q",
+                    scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax]),
+                    axis=alt.Axis(grid=False),
+                    title="",
+                ),
             )
             .properties(**chart_props)
         )
@@ -796,9 +853,11 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         # Define default properties for the mark
         mark_kwargs = {
             "color": draw_chart_kwargs.pop("color", "black"),
-            "strokeDash": draw_chart_kwargs.pop("strokeDash", [2, 2]),
-            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", 1),
-            "opacity": draw_chart_kwargs.pop("opacity", 0.8),
+            "strokeDash": draw_chart_kwargs.pop(
+                "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
+            ),
+            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", _POINTS_TO_PIXELS),
+            "opacity": draw_chart_kwargs.pop("opacity", 1.0),
         }
 
         chart_props = {"width": chart_width, "height": chart_height}
@@ -811,12 +870,14 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax]),
-                    axis=None,
+                    axis=alt.Axis(grid=False),
+                    title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax]),
-                    axis=None,
+                    axis=alt.Axis(grid=False),
+                    title="",
                 ),
                 detail="line_id:N",
             )

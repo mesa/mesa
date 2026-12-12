@@ -25,6 +25,30 @@ OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
 
+# Vega's names for the shapes Matplotlib also has, so a portrayal can use either.
+_VEGA_MARKERS = {
+    "circle": "o",
+    "square": "s",
+    "diamond": "D",
+    "cross": "P",
+    "triangle": "^",
+    "triangle-up": "^",
+    "triangle-down": "v",
+    "triangle-left": "<",
+    "triangle-right": ">",
+}
+
+
+def get_marker(marker):
+    """Return the Matplotlib marker for a Vega shape name, and any other marker unchanged.
+
+    Both backends read markers through it, so either name draws the same shape.
+
+    Args:
+        marker: A Matplotlib marker or one of Vega's shape names, such as "triangle-up".
+    """
+    return _VEGA_MARKERS.get(marker, marker) if isinstance(marker, str) else marker
+
 
 def get_colormap(colormap: str | list | Colormap, name: str) -> Colormap:
     """Return the Matplotlib colormap for a colormap name, a Colormap or a list of colors.
@@ -75,9 +99,11 @@ class AbstractRenderer(ABC):
 
         vmin, vmax = portrayal.vmin, portrayal.vmax
         if vmin is None:
-            vmin = finite_data.min() if finite_data.size else 0.0
+            lower = finite_data.min() if finite_data.size else 0.0
+            vmin = min(lower, vmax) if vmax is not None else lower
         if vmax is None:
-            vmax = finite_data.max() if finite_data.size else 1.0
+            upper = finite_data.max() if finite_data.size else 1.0
+            vmax = max(upper, vmin)
         return vmin, vmax
 
     def _get_agent_pos(self, agent, space):
