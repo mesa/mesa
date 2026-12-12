@@ -417,6 +417,94 @@ def test_computed_property():
         _ = agent.c1
 
 
+def test_unrelated_notification_keeps_cycle_tracking():
+    """Notifying about one observable doesn't hide a later cycle on another (#4234)."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            value = self.a
+            if self.trigger_cycle:
+                self.b = 10  # has a subscriber, so this sends CHANGED
+                self.a = value + 1
+            return value
+
+    pair = Pair()
+    pair.a, pair.b, pair.trigger_cycle = 1, 2, True
+    handler = Mock()  # kept alive here, as subscriptions are weak references
+    pair.observe("b", ObservableSignals.CHANGED, handler)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = pair.result
+    assert core._EVALUATIONS == []
+
+    pair = Pair()
+    pair.a, pair.b, pair.trigger_cycle = 1, 2, False
+    assert pair.result == 1
+    assert core._EVALUATIONS == []
+
+
+def test_peek_inside_a_computed_property_keeps_cycle_tracking():
+    """Evaluating another property through peek() doesn't hide a later cycle (#4234)."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def helper(self):
+            return self.b
+
+        @computed_property
+        def result(self):
+            value = self.a
+            self.peek("helper")
+            if self.trigger_cycle:
+                self.a = value + 1
+            return value
+
+    pair = Pair()
+    pair.a, pair.b, pair.trigger_cycle = 1, 2, True
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = pair.result
+    assert core._EVALUATIONS == []
+
+    pair = Pair()
+    pair.a, pair.b, pair.trigger_cycle = 1, 2, False
+    assert pair.result == 1
+    assert core._EVALUATIONS == []
+
+
+def test_computed_property_writes_an_observable_twice():
+    """Writing an observable twice is not a cycle, even if an observer reads it."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a
+            self.b = self.a + 1
+            return self.a
+
+    pair = Pair()
+    pair.a, pair.b = 1, 0
+    seen = []
+
+    def record_b(signal):
+        seen.append(pair.b)
+
+    pair.observe("b", ObservableSignals.CHANGED, record_b)
+
+    assert pair.result == 1
+    assert seen == [1, 2]
+    assert core._EVALUATIONS == []
+
+
 def test_computed_dynamic_dependencies():
     """Test that dependencies are correctly pruned (cleared) when code paths change.
 

@@ -8,6 +8,10 @@ The package provides the core Observable classes and utilities needed to impleme
 reactive patterns in agent-based models. This includes capabilities for watching changes
 to attributes, computing derived values, and managing collections that emit signals
 when modified.
+
+Signals are not thread-safe: computed properties must not be evaluated in several
+threads of one process at the same time. Models in separate processes, or several
+models used in turn in one thread, are fine.
 """
 
 from .batching import aggregate
