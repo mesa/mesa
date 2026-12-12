@@ -563,3 +563,49 @@ def test_spawn_replications_after_pickle():
         assert child.seed_sequence.spawn_key == control.seed_sequence.spawn_key
         assert child.rng.random() == control.rng.random()
         assert dict(child) == {"density": 0.8}
+
+
+@pytest.mark.parametrize(
+    "algorithm",
+    [
+        np.random.PCG64,
+        np.random.Philox,
+        np.random.MT19937,
+        np.random.SFC64,
+        np.random.PCG64DXSM,
+    ],
+)
+def test_spawn_replications_preserves_rng_algorithm(algorithm):
+    """Replications preserve the selected algorithm and derived streams."""
+    parent = Scenario(
+        rng=np.random.Generator(algorithm(42)),
+        scenario_id=10,
+        density=0.8,
+    )
+
+    children = parent.spawn_replications(2)
+    children += parent.spawn_replications(2)
+
+    expected_seeds = np.random.SeedSequence(42).spawn(4)
+
+    assert [child.replication_id for child in children] == list(range(4))
+    assert parent.seed_sequence.n_children_spawned == 4
+
+    for child, seed in zip(children, expected_seeds):
+        assert type(child.rng.bit_generator) is algorithm
+        assert child.seed_sequence.spawn_key == seed.spawn_key
+        assert child.scenario_id == parent.scenario_id
+        assert dict(child) == dict(parent)
+
+        expected_rng = np.random.Generator(algorithm(seed))
+        model = Model(scenario=child)
+
+        np.testing.assert_array_equal(
+            model.rng.random(10),
+            expected_rng.random(10),
+        )
+
+    np.testing.assert_array_equal(
+        parent.rng.random(10),
+        np.random.Generator(algorithm(42)).random(10),
+    )
