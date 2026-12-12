@@ -150,6 +150,7 @@ class BaseDataRecorder(ABC):
 
         # Parse configuration
         self.configs: dict[str, DatasetConfig] = {}
+        parsed: dict[str, DatasetConfig] = {}
 
         # # Load defaults from registry
         # for name in self.registry.datasets:
@@ -160,29 +161,32 @@ class BaseDataRecorder(ABC):
             for name, user_cfg in config.items():
                 if isinstance(user_cfg, DatasetConfig):
                     # Copy to ensure unique state
-                    self.configs[name] = copy.copy(user_cfg)
+                    parsed[name] = copy.copy(user_cfg)
                     # Note: __post_init__ was already called when user created the object
                 else:
                     # Update default dataclass fields from dict
-                    configuration = DatasetConfig(**user_cfg)
-                    self.configs[name] = configuration
+                    parsed[name] = DatasetConfig(**user_cfg)
                     # for key, value in user_cfg.items():
                     #     if hasattr(current, key):
                     #         setattr(current, key, value)
                     # Re-validate
                     # current.__post_init__()
 
-        # Initialize storage for each dataset, claiming each one so that this
-        # recorder cannot record the same dataset twice.
-        for name in config:
+        # Check every dataset before any storage is created for it.
+        for name in parsed:
             dataset = self.registry.datasets.get(name)
             if dataset is None:
                 raise ValueError(
                     f"Dataset '{name}' is not in this model's data registry; "
                     "register it before recording it"
                 )
-            self.registry.claim_for_recording(dataset, self)
-            self._initialize_dataset_storage(name, dataset)
+            self._check_dataset(dataset)
+
+        self.configs = parsed
+
+        # Initialize storage for each dataset
+        for name in self.configs:
+            self._initialize_dataset_storage(name, self.registry.datasets[name])
 
         # Append-only datasets (TableDataSet): rows recorded so far per dataset
         self._rows_recorded: dict[str, int] = {}
@@ -366,13 +370,39 @@ class BaseDataRecorder(ABC):
 
         """
         name = dataset.name
-        self.registry.claim_for_recording(dataset, self)
+        self._check_dataset(dataset)
 
         if configuration is None:
             configuration = DatasetConfig()
 
         self.configs[name] = copy.copy(configuration)
         self._initialize_dataset_storage(name, dataset)
+
+    def _check_dataset(self, dataset: DataSet) -> None:
+        """Refuse a dataset this recorder does not record, or already records.
+
+        Every entry point goes through here (the config passed to the
+        constructor, ``add_dataset`` and ``DataSet.record``), so all recorders
+        agree on what is already being recorded.
+
+        Args:
+            dataset: the dataset this recorder wants to record.
+
+        Raises:
+            ValueError: if the dataset is not in this model's data registry, or
+                this recorder already records it.
+            RuntimeError: if the dataset has been closed.
+        """
+        if self.registry.datasets.get(dataset.name) is not dataset:
+            raise ValueError(
+                f"Dataset '{dataset.name}' is not in this model's data registry; "
+                "register it before recording it"
+            )
+        check_closed = getattr(dataset, "_check_closed", None)
+        if check_closed is not None:
+            check_closed()
+        if dataset.name in self.configs:
+            raise ValueError(f"Dataset '{dataset.name}' is already being recorded")
 
     @abstractmethod
     def get_table_dataframe(self, name: str) -> pd.DataFrame:
