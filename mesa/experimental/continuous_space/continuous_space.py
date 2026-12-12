@@ -243,9 +243,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         agents: Iterable[Agent] | None = None,
         *,
         _in_bounds: bool = False,
+        _snapshot_agents: bool = True,
         **kwargs,
     ) -> tuple[np.ndarray, list]:
         """Calculate the distance between the point and all agents.
+
+        By default, the returned agent list is a snapshot aligned with
+        the calculated distances, even if space membership later changes.
 
         Args:
             point: the point to calculate the difference vector for
@@ -253,6 +257,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                     all agents are considered.
             _in_bounds: internal, True if the point is known to be inside the space, which
                     skips the bounds check on a torus. Agents use it with their own position.
+            _snapshot_agents: internal, whether to copy the agent list.
+                Internal queries that build their own result lists can skip this copy.
             kwargs: any additional keyword arguments are passed to scipy's cdist, which is used
                     only if torus is False. This allows for non-Euclidian distance measures.
 
@@ -266,7 +272,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         if agents is None:
             positions = self.agent_positions
-            agents = self.active_agents
+            agents = (
+                self.active_agents.copy() if _snapshot_agents else self.active_agents
+            )
         else:
             agents = list(agents)
             positions = self._agent_positions[self._indices(agents)]
@@ -322,7 +330,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             exclude: an agent to leave out of the result, typically the one asking
             _in_bounds: internal, True if the point is known to be inside the space
         """
-        distances, agents = self.calculate_distances(point, _in_bounds=_in_bounds)
+        distances, agents = self.calculate_distances(
+            point, _in_bounds=_in_bounds, _snapshot_agents=False
+        )
         logical = distances <= radius
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             logical[index] = False
@@ -357,7 +367,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             without a warning.
 
         """
-        dists, agents = self.calculate_distances(point, _in_bounds=_in_bounds)
+        dists, agents = self.calculate_distances(
+            point, _in_bounds=_in_bounds, _snapshot_agents=False
+        )
         n = len(dists)
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             dists[index] = np.inf
