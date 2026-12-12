@@ -2080,3 +2080,49 @@ def test_closed_dataset_is_refused():
 
     with pytest.raises(RuntimeError, match="has been closed"):
         recorder.add_dataset(dataset)
+
+
+@pytest.mark.parametrize("existing_file", [False, True])
+def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
+    """Summary includes buffered rows before the first flush."""
+    pytest.importorskip("pyarrow")
+
+    filepath = tmp_path / "agent_data.parquet"
+
+    if existing_file:
+        pd.DataFrame({"time": [0.0], "agent_id": [1], "value": [999]}).to_parquet(
+            filepath
+        )
+
+    model = MockModel(n=100)
+    recorder = ParquetDataRecorder(
+        model,
+        {"agent_data": DatasetConfig()},
+        output_dir=tmp_path,
+    )
+
+    assert recorder.summary()["agent_data"]["rows"] == 0
+
+    model.run_for(2)
+
+    summary = recorder.summary()["agent_data"]
+
+    assert summary["rows"] == 300
+    assert summary["size_mb"] == 0
+    assert filepath.exists() == existing_file
+
+    if existing_file:
+        assert pd.read_parquet(filepath)["value"].tolist() == [999]
+
+    df = recorder.get_table_dataframe("agent_data")
+
+    assert len(df) == 300
+    assert recorder.summary()["agent_data"]["rows"] == 300
+
+    model.run_for(1)
+
+    assert recorder.summary()["agent_data"]["rows"] == 400
+
+    recorder.clear("agent_data")
+
+    assert recorder.summary()["agent_data"]["rows"] == 0
