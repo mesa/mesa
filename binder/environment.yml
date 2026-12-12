@@ -3,14 +3,14 @@ channels:
   - conda-forge
 dependencies:
   - python=3.13
-  - numpy
   - pip
   - pip:
-    - nbgitpuller
-    - pandas
-    - matplotlib
+    # Install Mesa from the checked-out main branch instead of PyPI: the
+    # tutorial notebooks on main require the 4.0 development version (e.g.
+    # mesa.experimental.actions, which 3.x does not have). repo2docker does
+    # not support extras in conda dependencies (jupyterhub/repo2docker#1427,
+    # closed by #1444), so the [rec] extra is selected on the pip line.
+    # numpy and pandas ship with Mesa core; matplotlib, solara, networkx,
+    # websockets, altair and starlette come through mesa[rec].
+    - ..[rec]
     - seaborn
-    - solara
-    - mesa[rec]>=3.5
-
-# TODO: Move to pyproject.toml when upstream implemented in https://github.com/jupyterhub/repo2docker/issues/1427
