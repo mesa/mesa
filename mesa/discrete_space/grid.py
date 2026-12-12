@@ -443,6 +443,16 @@ class Grid(DiscreteSpace[T]):
         return self._cells[np.unravel_index(random_index, empty_layer.shape)]
 
     @property
+    def empties(self) -> CellCollection[T]:
+        """Return all empty cells in the grid."""
+        celllist = self._celllist
+        empty_indices = np.flatnonzero(self.property_layers["empty"])
+        return CellCollection(
+            {celllist[i]: celllist[i]._agents for i in empty_indices},
+            random=self.random,
+        )
+
+    @property
     def cells_with_capacity(self) -> CellCollection[T]:
         """Return all cells that have available capacity (i.e. are not full).
 

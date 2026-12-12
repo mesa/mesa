@@ -2946,3 +2946,49 @@ def test_grid_add_and_remove_cell_raise(factory) -> None:
     assert grid._cells[(1, 1)] is cell
     assert list(cell.neighborhood) == neighbors
     assert len(grid.all_cells) == 16
+
+
+@pytest.mark.parametrize("factory", GRID_FACTORIES)
+def test_grid_empties_matches_cell_selection(factory) -> None:
+    """Grid.empties matches all_cells.select(is_empty) across occupancy states."""
+    grid = factory(None)
+    model = Model()
+    all_cells = list(grid.all_cells)
+    assert list(grid.empties) == all_cells
+
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+    a3 = CellAgent(model)
+    a1.cell = all_cells[0]
+    a2.cell = all_cells[0]
+    a3.cell = all_cells[5]
+
+    expected = list(grid.all_cells.select(lambda c: c.is_empty))
+    assert list(grid.empties) == expected
+    assert grid.empties.random is grid.random
+
+    a1.cell = None
+    assert list(grid.empties) == list(grid.all_cells.select(lambda c: c.is_empty))
+
+    a2.cell = None
+    a3.cell = None
+    assert list(grid.empties) == all_cells
+
+    agents = [CellAgent(model) for _ in all_cells]
+    for agent, cell in zip(agents, all_cells):
+        agent.cell = cell
+    assert list(grid.empties) == []
+
+
+def test_grid_empties_3d_and_pickle_roundtrip() -> None:
+    """Grid.empties preserves cell order in 3D grids and after unpickling."""
+    model = Model()
+    grid = OrthogonalMooreGrid((2, 3, 4), torus=False, random=model.random)
+    CellAgent(model).cell = grid[(0, 1, 2)]
+    CellAgent(model).cell = grid[(1, 2, 0)]
+
+    expected_coords = [c.coordinate for c in grid.all_cells if c.is_empty]
+    assert [c.coordinate for c in grid.empties] == expected_coords
+
+    restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
+    assert [c.coordinate for c in restored.empties] == expected_coords
