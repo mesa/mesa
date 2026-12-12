@@ -24,10 +24,11 @@ from mesa.utils import normalize_count
 if TYPE_CHECKING:
     from concurrent.futures import Executor
 
+    import numpy as np
+
     from mesa.experimental.scenarios import Scenario
     from mesa.experimental.scenarios.store import Reference, Store, Writer
     from mesa.model import Model
-
 
 class RunConfiguration:
     """Defines how a single Scenario is executed and what is extracted from it.
@@ -49,7 +50,7 @@ class RunConfiguration:
     def __init__(
         self,
         model_class: type[Model],
-        until: float | int,
+        until: float | int | np.integer | np.floating,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
         outcomes: str | list[str] | None = None,
@@ -60,7 +61,8 @@ class RunConfiguration:
         Args:
             model_class: the model class to instantiate
             until: until which time to run the model, a positive and finite
-                number (Python or numpy)
+                number (Python or NumPy). For models with endogenous stopping conditions, use something like
+                sys.maxsize or a very large float.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
             outcomes: the outcomes to extract. If None, extract all outcomes.
