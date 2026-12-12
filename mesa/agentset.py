@@ -253,7 +253,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             for agent in self:
                 if count >= at_most:
                     break
-                if (not filter_func or filter_func(agent)) and (
+                if (filter_func is None or filter_func(agent)) and (
                     not agent_type or isinstance(agent, agent_type)
                 ):
                     yield agent

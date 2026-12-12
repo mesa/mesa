@@ -1802,3 +1802,28 @@ def test_weighted_overflow_preserves_selection():
     ]
 
     assert large_draws == normalized_draws
+
+
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_select_falsey_callable(agentset_class):
+    """A callable filter must be evaluated even when it is falsey."""
+
+    class EligibilityFilter:
+        def __init__(self, eligible_ids):
+            self.eligible_ids = set(eligible_ids)
+
+        def __len__(self):
+            return len(self.eligible_ids)
+
+        def __call__(self, agent):
+            return agent.unique_id in self.eligible_ids
+
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(10)]
+    agentset = agentset_class(agents, random=model.random)
+
+    eligible = EligibilityFilter([])
+
+    assert not eligible
+    assert len(agentset.select(eligible)) == 0
+    assert len(agentset.select()) == 10
