@@ -151,6 +151,29 @@ def test_add_and_remove_member_by_group_name():
         meta_agents.add_member("Team", carol)
 
 
+def test_resolve_group_ignores_regular_agents_sharing_name_or_class():
+    """String group lookup matches MetaAgent groups, not regular Agent instances."""
+
+    class Team(Agent):
+        def __init__(self, model, name=None):
+            super().__init__(model)
+            if name is not None:
+                self.name = name
+
+    model = Model()
+    meta_agents = MetaAgents(model)
+    a = Team(model, name="Team")
+    b = Team(model)
+
+    with pytest.raises(ValueError, match="No group named 'Team'"):
+        meta_agents.members_of("Team")
+
+    group = meta_agents.create("Team", [a])
+    meta_agents.add_member("Team", b)
+    assert set(meta_agents.members_of("Team")) == {a, b}
+    assert meta_agents._resolve_group("Team") is group
+
+
 def test_remove_member_preserves_overlapping_memberships():
     """Removing one relation should keep unrelated memberships intact."""
     model = Model()

@@ -105,14 +105,18 @@ class MetaAgents:
         """Resolve a group from a live object or group name."""
         if group in self.model.agents:
             return group
-        # Try string name resolution.
+        # Try string name resolution among MetaAgent groups only, so regular
+        # agents whose class or ``.name`` shares the string do not collide.
         if isinstance(group, str):
             matches = list(
                 dict.fromkeys(
                     entity
                     for entity in self.model.agents
-                    if getattr(entity, "name", None) == group
-                    or entity.__class__.__name__ == group
+                    if isinstance(entity, MetaAgent)
+                    and (
+                        getattr(entity, "name", None) == group
+                        or entity.__class__.__name__ == group
+                    )
                 )
             )
             if len(matches) == 1:
