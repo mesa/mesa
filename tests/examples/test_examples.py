@@ -418,3 +418,29 @@ def test_sugarscape_unique_initial_locations(population):
 
     assert len(model.agents) == population
     assert len({agent.cell for agent in model.agents}) == population
+@pytest.mark.parametrize(
+    ("num_nodes", "avg_degree"),
+    [(10, 8), (10, 3), (30, 4)],
+)
+def test_virus_on_network_expected_degree(mocker, num_nodes, avg_degree):
+    """Network generation should target the requested expected degree."""
+    import networkx as nx  # noqa: PLC0415
+
+    graph_generator = mocker.spy(nx, "erdos_renyi_graph")
+
+    VirusOnNetwork(
+        num_nodes=num_nodes,
+        avg_node_degree=avg_degree,
+        rng=42,
+    )
+
+    probability = graph_generator.call_args.kwargs["p"]
+    assert (num_nodes - 1) * probability == pytest.approx(avg_degree)
+
+
+def test_virus_on_network_single_node():
+    """A single-node network has no possible edges."""
+    model = VirusOnNetwork(num_nodes=1, rng=42)
+
+    assert model.grid.G.number_of_nodes() == 1
+    assert model.grid.G.number_of_edges() == 0
