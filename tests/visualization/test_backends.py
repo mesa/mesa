@@ -1,5 +1,6 @@
 """Test the backends of the visualization package."""
 
+import io
 import random
 import re
 import types
@@ -10,8 +11,11 @@ from unittest.mock import MagicMock
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib import colormaps
 from matplotlib import pyplot as plt
-from matplotlib.colors import to_rgba
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.collections import PathCollection
+from matplotlib.colors import to_hex, to_rgba
 from PIL import Image
 
 from mesa import Model
@@ -24,6 +28,7 @@ from mesa.visualization.backends import (
     MatplotlibBackend,
     matplotlib_backend,
 )
+from mesa.visualization.backends.abstract_renderer import get_colormap
 from mesa.visualization.backends.altair_backend import _SHAPE_PATHS
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
@@ -131,10 +136,79 @@ def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
     mb.draw_agents(data)
 
 
+def test_matplotlib_backend_converts_none_color_to_transparent():
+    """color='none' stays transparent when an alpha override is provided."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent()]
+
+    data = mb.collect_agent_data(
+        DummySpace(), lambda _: AgentPortrayalStyle(color="none", alpha=1.0)
+    )
+
+    ax = mb.draw_agents(data)
+    assert ax.collections[0].get_facecolors()[0, 3] == 0.0
+
+
+def test_matplotlib_backend_keeps_hollow_marker_outline_visible():
+    """An explicit edge remains visible around a transparent face."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent()]
+
+    data = mb.collect_agent_data(
+        DummySpace(),
+        lambda _: AgentPortrayalStyle(color="none", edgecolors="black", linewidths=2),
+    )
+
+    collection = mb.draw_agents(data).collections[0]
+    assert collection.get_facecolors()[0, 3] == 0.0
+    assert collection.get_edgecolors()[0, 3] == 1.0
+    assert collection.get_linewidths()[0] == 2
+
+
+def test_matplotlib_backend_numeric_colors_keep_scatter_alpha():
+    """Numeric colors retain the per-agent alpha passed to scatter."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+        def __init__(self, color, alpha):
+            self.color = color
+            self.alpha = alpha
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent(0.2, 0.25), DummyAgent(0.8, 0.75)]
+
+    data = mb.collect_agent_data(
+        DummySpace(),
+        lambda agent: AgentPortrayalStyle(color=agent.color, alpha=agent.alpha),
+    )
+
+    collection = mb.draw_agents(data, cmap="viridis").collections[0]
+    np.testing.assert_allclose(collection.get_facecolors()[:, 3], [0.25, 0.75])
+
+
 @pytest.mark.parametrize("edgecolor", ["black", (1.0, 0.0, 0.0, 1.0)])
 def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
-    """Collecting agent data preserves edgecolor alignment across agents."""
+    """Unset edges remain transparent when another agent sets an edgecolor."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
 
     class DummyAgent:
         position = (0, 0)
@@ -147,7 +221,7 @@ def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
         agents: ClassVar[list] = [DummyAgent(0), DummyAgent(1)]
 
     def agent_portrayal(agent):
-        portrayal = {"size": 5, "color": "red", "marker": "o"}
+        portrayal = {"size": 5, "color": "red", "marker": "o", "alpha": 1.0}
         if agent.kind == 0:
             portrayal["edgecolors"] = edgecolor
         return portrayal
@@ -155,8 +229,81 @@ def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
     with pytest.warns(FutureWarning):
         data = mb.collect_agent_data(DummySpace(), agent_portrayal)
 
-    assert data["edgecolors"].tolist() == [edgecolor, "none"]
+    expected_edgecolor = to_rgba(edgecolor)
+    assert data["edgecolors"].tolist() == [expected_edgecolor, "none"]
     assert len(data["edgecolors"]) == data["loc"].shape[0]
+
+    collection = mb.draw_agents(data).collections[0]
+    assert collection.get_edgecolors()[0, 3] == 1.0
+    assert collection.get_edgecolors()[1, 3] == 0.0
+
+
+def test_matplotlib_backend_default_color_with_partial_edgecolors():
+    """Default color (None) with partial edgecolors works without KeyError."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+        def __init__(self, kind):
+            self.kind = kind
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent(0), DummyAgent(1)]
+
+    def agent_portrayal(agent):
+        portrayal = {"size": 5, "color": None, "marker": "o", "alpha": 1.0}
+        if agent.kind == 0:
+            portrayal["edgecolors"] = "black"
+        return portrayal
+
+    with pytest.warns(FutureWarning):
+        data = mb.collect_agent_data(DummySpace(), agent_portrayal)
+
+    # Should not raise KeyError on 'c' when all agents have color=None
+    collection = mb.draw_agents(data).collections[0]
+    assert collection.get_facecolors()[:, 3].tolist() == [0.0, 0.0]
+    assert collection.get_edgecolors()[0, 3] == 1.0
+    assert collection.get_edgecolors()[1, 3] == 0.0
+
+
+def test_matplotlib_numeric_colors_alpha_and_partial_edgecolors():
+    """Numeric fills and partial edges preserve per-agent alpha in one scatter."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+        def __init__(self, color, alpha, edgecolors):
+            self.color = color
+            self.alpha = alpha
+            self.edgecolors = edgecolors
+
+    class DummySpace:
+        agents: ClassVar[list] = [
+            DummyAgent(0.2, 0.25, "black"),
+            DummyAgent(0.8, 0.75, None),
+        ]
+
+    data = mb.collect_agent_data(
+        DummySpace(),
+        lambda agent: AgentPortrayalStyle(
+            color=agent.color, alpha=agent.alpha, edgecolors=agent.edgecolors
+        ),
+    )
+    scatter = MagicMock(wraps=mb.ax.scatter)
+    mb.ax.scatter = scatter
+
+    collection = mb.draw_agents(data, cmap="viridis").collections[0]
+
+    scatter.assert_called_once()
+    assert "alpha" not in scatter.call_args.kwargs
+    np.testing.assert_allclose(collection.get_facecolors()[:, 3], [0.25, 0.75])
+    np.testing.assert_allclose(collection.get_edgecolors()[:, 3], [0.25, 0.0])
 
 
 def test_matplotlib_backend_collects_tuple_markers_without_flattening():
@@ -224,7 +371,10 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
         renderer.render()
 
         actual = []
-        for collection in renderer.canvas.collections:
+        agent_collections = [
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        ]
+        for collection in agent_collections:
             collection_marker = next(
                 marker
                 for marker, color in marker_colors.items()
@@ -238,6 +388,55 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
         assert sorted(actual, key=repr) == sorted(expected, key=repr)
     finally:
         plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize(
+    ("markers", "zorders", "values", "scatter_kwargs", "limits", "colors"),
+    [
+        (("o", "s"), (1, 1), (0, 1), {}, (0, 1), (0, 1)),
+        (("o", "o"), (1, 2), (0, 1), {}, (0, 1), None),
+        (("o", "s"), (1, 2), (0, 1), {"vmin": 0, "vmax": 2}, (0, 2), None),
+        (("o", "s"), (1, 2), (0, 1), {"vmin": -1}, (-1, 1), None),
+        (("o", "s", "o"), (1, 1, 2), (np.nan, 0, 1), {}, (0, 1), None),
+    ],
+)
+def test_matplotlib_numeric_agent_colors_share_normalization(
+    markers, zorders, values, scatter_kwargs, limits, colors
+):
+    """Numeric agent colors share limits across scatter groups."""
+    backend = MatplotlibBackend(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    data = {
+        "loc": np.array([(i, 0) for i in range(len(values))]),
+        "marker": np.array(markers),
+        "zorder": np.array(zorders),
+        "s": np.ones(len(values)),
+        "c": np.array(values),
+        "alpha": np.ones(len(values)),
+        "edgecolors": np.array(["none"] * len(values)),
+        "linewidths": np.zeros(len(values)),
+    }
+    try:
+        backend.draw_agents(data, **scatter_kwargs)
+        assert all(
+            (collection.norm.vmin, collection.norm.vmax) == limits
+            for collection in backend.ax.collections
+        )
+        if colors is not None:
+            FigureCanvasAgg(backend.ax.figure).draw()
+            actual = {
+                int(position[0]): color
+                for collection in backend.ax.collections
+                for position, color in zip(
+                    collection.get_offsets(), collection.get_facecolors()
+                )
+            }
+            np.testing.assert_allclose(
+                [actual[0], actual[1]],
+                colormaps["viridis"](np.asarray(colors, dtype=float)),
+            )
+    finally:
+        plt.close(backend.ax.figure)
 
 
 def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
@@ -281,6 +480,63 @@ def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
     assert actual_alphas_by_position == pytest.approx(expected_alphas)
 
 
+def test_matplotlib_backend_image_markers_apply_axis_labels(tmp_path):
+    """Image markers apply setup labels without passing them to AnnotationBbox."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[(0, 0)]
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(marker=str(image_path)),
+        title="Population",
+        xlabel="Column",
+        ylabel="Row",
+    )
+    try:
+        result = renderer.draw_agents()
+
+        assert result.get_title() == "Population"
+        assert result.get_xlabel() == "Column"
+        assert result.get_ylabel() == "Row"
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
+def test_matplotlib_backend_image_markers_ignore_scatter_arguments(tmp_path):
+    """Image markers only get the setup arguments AnnotationBbox accepts."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    for i, cell in enumerate(model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell = cell
+        agent.energy = i
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            marker=str(image_path) if agent.energy % 2 else "o", color=agent.energy
+        ),
+        cmap="coolwarm",
+        vmin=0,
+        vmax=3,
+        gid="agents",
+    )
+    try:
+        ax = renderer.draw_agents()
+
+        assert len(ax.artists) == 2
+        assert all(artist.get_gid() == "agents" for artist in ax.artists)
+        assert ax.collections[0].get_cmap().name == "coolwarm"
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
     """Image, string, and tuple markers keep their groups and positions."""
     image_path = tmp_path / "marker.png"
@@ -311,7 +567,10 @@ def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
         renderer.render()
 
         actual = []
-        for collection in renderer.canvas.collections:
+        agent_collections = [
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        ]
+        for collection in agent_collections:
             collection_marker = next(
                 marker
                 for marker, color in marker_colors.items()
@@ -355,6 +614,136 @@ def test_matplotlib_backend_draw_agents():
     }
     result = mb.draw_agents(arguments)
     assert result == mb.ax
+
+
+def test_matplotlib_backend_forwards_scatter_kwargs_without_warning():
+    """Extra setup options reach scatter without warning or being consumed."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    scatter = MagicMock(wraps=mb.ax.scatter)
+    mb.ax.scatter = scatter
+    arguments = {
+        "loc": np.array([[0, 0]]),
+        "marker": np.array(["o"]),
+        "zorder": np.array([1]),
+        "s": np.array([5]),
+        "c": np.array([1.0]),
+        "alpha": np.array([1.0]),
+        "edgecolors": np.array([]),
+        "linewidths": np.array([1]),
+    }
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        mb.draw_agents(arguments, edgecolors="red")
+
+    assert not recorded
+    scatter.assert_called_once()
+    assert scatter.call_args.kwargs["edgecolors"] == "red"
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_setup_agents_shared_options_work_in_both_backends(backend):
+    """Shared setup options configure titles, labels, and numeric colors."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for kind, cell in enumerate(model.grid.all_cells, start=1):
+        agent = CellAgent(model)
+        agent.cell = cell
+        agent.kind = kind
+
+    options = {
+        "title": "Population",
+        "xlabel": "Column",
+        "ylabel": "Row",
+        "cmap": "plasma",
+        "vmin": 0,
+        "vmax": 3,
+    }
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.kind), **options
+    )
+
+    try:
+        with warnings.catch_warnings(record=True) as recorded:
+            warnings.simplefilter("always")
+            result = renderer.draw_agents()
+
+        assert not recorded
+        assert renderer.draw_agent_kwargs == options
+        if backend == "matplotlib":
+            assert result.get_title() == "Population"
+            assert result.get_xlabel() == "Column"
+            assert result.get_ylabel() == "Row"
+            collection = result.collections[0]
+            assert collection.get_cmap().name == "plasma"
+            assert (collection.norm.vmin, collection.norm.vmax) == (0, 3)
+        else:
+            chart = result.to_dict()
+            assert chart["title"] == "Population"
+            assert chart["encoding"]["x"]["title"] == "Column"
+            assert chart["encoding"]["y"]["title"] == "Row"
+            scale = chart["encoding"]["fill"]["scale"]
+            assert scale["domain"] == [0, 3]
+            plasma = colormaps["plasma"]
+            assert scale["range"][0] == to_hex(plasma(0.0), keep_alpha=True)
+            assert scale["range"][-1] == to_hex(plasma(1.0), keep_alpha=True)
+    finally:
+        if backend == "matplotlib":
+            plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("tab:blue", "#1f77b4"),
+        ("C0", "#1f77b4"),
+        ("red", "#ff0000"),
+        ("#ff000080", "#ff0000"),
+        ("none", "none"),
+    ],
+)
+def test_altair_backend_converts_agent_colors(color, expected):
+    """Convert Matplotlib colors for agent fills and strokes."""
+    ab = AltairBackend(space_drawer=MagicMock())
+
+    class DummyAgent:
+        position = (0, 0)
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent()]
+
+    def portrayal(agent):
+        return AgentPortrayalStyle(
+            x=0,
+            y=0,
+            color=color,
+            edgecolors=color,
+        )
+
+    data = ab.collect_agent_data(DummySpace(), portrayal)
+
+    assert data["color"][0] == expected
+    assert data["stroke"][0] == expected
+
+
+def test_altair_backend_warns_for_unused_setup_agents_kwargs():
+    """Unused setup options identify their names and Matplotlib applicability."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(), edgecolors="red", plotnonfinite=True
+    )
+
+    with pytest.warns(UserWarning) as record:
+        renderer.draw_agents()
+
+    message = str(record[0].message)
+    assert "edgecolors" in message
+    assert "plotnonfinite" in message
+    assert "Matplotlib backend" in message
 
 
 def test_matplotlib_backend_draw_agents_bad_marker(monkeypatch):
@@ -464,6 +853,124 @@ def test_altair_backend_draw_property_layer_with_nan():
     assert domain == [0.0, 35.0]
 
 
+@pytest.mark.parametrize(
+    "colormap",
+    ["coolwarm", colormaps["Blues"], ["white", "green"]],
+    ids=["name", "Colormap", "list"],
+)
+def test_altair_backend_property_layer_takes_matplotlib_colormaps(colormap):
+    """Altair takes a layer's colors from the Matplotlib colormap, like Matplotlib."""
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("food", default_value=0.0)
+    space.property_layers["food"][:] = [[0.0, 1.0], [2.0, 3.0]]
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space,
+        space.property_layers,
+        lambda _: PropertyLayerStyle(colormap=colormap),
+    )
+
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    assert scale["domain"] == [0.0, 3.0]
+    cmap = get_colormap(colormap, "food")
+    assert scale["range"][0] == to_hex(cmap(0.0), keep_alpha=True)
+    assert scale["range"][-1] == to_hex(cmap(1.0), keep_alpha=True)
+
+
+@pytest.mark.parametrize(
+    "style", [PropertyLayerStyle(color="red"), PropertyLayerStyle(colormap="viridis")]
+)
+def test_altair_backend_uniform_property_layer_gets_the_lowest_color(style):
+    """With vmin equal to vmax every cell gets the lowest color, as in Matplotlib."""
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("pollution", default_value=5.0)
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space, space.property_layers, lambda _: style
+    )
+
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    # a domain starting at the value gives it the lowest color, as Normalize does
+    assert scale["domain"] == [5.0, 6.0]
+
+
+def test_altair_backend_numeric_agent_colors_follow_matplotlib():
+    """Agents colored by a number get the colormap's colors, as with Matplotlib's scatter."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    for cell in list(model.grid.all_cells)[:2]:
+        CellAgent(model).cell = cell
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(color=1), cmap=plt.cm.coolwarm
+    )
+    chart = renderer.draw_agents()
+
+    scale = chart.to_dict()["encoding"]["fill"]["scale"]
+    # equal values get the lowest color, as with Matplotlib's Normalize
+    assert scale["domain"] == [1, 2]
+    assert scale["range"][0] == to_hex(plt.cm.coolwarm(0.0), keep_alpha=True)
+
+
+def test_altair_backend_colormap_with_few_colors_splits_values_into_bins():
+    """A colormap with few colors, such as tab10, gives every value one of them.
+
+    Matplotlib splits vmin to vmax into one equal bin per color, so with the
+    values 0, 1 and 2 the middle one gets tab10's sixth color, not a blend.
+    """
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    model.grid.create_property_layer("kind", default_value=0.0)
+    model.grid.property_layers["kind"][:] = [[0.0], [1.0], [2.0]]
+    for kind, cell in enumerate(model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell, agent.kind = cell, kind
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_agents(lambda a: AgentPortrayalStyle(color=a.kind), cmap="tab10")
+    renderer.setup_property_layer(lambda _: PropertyLayerStyle(colormap="tab10"))
+    agent_scale = renderer.draw_agents().to_dict()["encoding"]["fill"]["scale"]
+    layer_chart = renderer.draw_property_layer().to_dict()
+    layer_scale = layer_chart["layer"][0]["encoding"]["color"]["scale"]
+
+    tab10 = [to_hex(c, keep_alpha=True) for c in colormaps["tab10"].colors]
+    for scale in (agent_scale, layer_scale):
+        assert scale["type"] == "quantize"
+        assert scale["domain"] == [0, 2]
+        assert scale["range"] == tab10
+
+
+def _agents_colored_by_kind(portrayal):
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    for kind in range(3):
+        agent = CellAgent(model)
+        agent.cell, agent.kind = model.grid[(kind, 0)], kind
+    renderer = SpaceRenderer(model, backend="altair")
+    return renderer.setup_agents(portrayal, cmap="tab10").draw_agents()
+
+
+def test_altair_backend_outlines_numeric_colors_in_their_own_color():
+    """Agents colored by a number are outlined in their own color, as in Matplotlib."""
+    chart = _agents_colored_by_kind(lambda a: AgentPortrayalStyle(color=a.kind))
+
+    encoding = chart.to_dict()["encoding"]
+    assert encoding["stroke"]["field"] == "original_color"
+    assert encoding["stroke"]["scale"] == encoding["fill"]["scale"]
+
+
+def test_altair_backend_numeric_colors_keep_their_edgecolors():
+    """An agent's own edgecolors still win over the color scale."""
+    chart = _agents_colored_by_kind(
+        lambda a: AgentPortrayalStyle(
+            color=a.kind, edgecolors="#000000" if a.kind == 0 else None
+        )
+    )
+
+    assert chart.to_dict()["encoding"]["stroke"]["field"] == "viz_stroke_color"
+    assert chart.data["viz_stroke_color"][0] == "#000000"
+
+
 def test_matplotlib_backend_draw_property_layer_all_nan():
     """An all-NaN layer renders fully transparent instead of crashing."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
@@ -529,6 +1036,131 @@ def test_altair_backend_draw_property_layer_all_nan():
     )
     domain = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]["domain"]
     assert domain == [0.0, 1.0]
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+@pytest.mark.parametrize(
+    ("values", "limits", "expected"),
+    [
+        ([0, 1, np.inf, -np.inf], (None, None), (0, 1)),
+        ([0, 1, np.inf, -np.inf], (-1, 2), (-1, 2)),
+        ([0, 1, np.inf, -np.inf], (-1, None), (-1, 1)),
+        ([0, 1, np.inf, -np.inf], (None, 2), (0, 2)),
+        ([np.inf, -np.inf, np.nan, np.inf], (None, None), (0, 1)),
+    ],
+    ids=["automatic", "explicit", "explicit-minimum", "explicit-maximum", "no-finite"],
+)
+def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
+    """Automatic scale limits ignore infinities and preserve explicit bounds."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = np.array(values).reshape(2, 2)
+    backend = backend_cls(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    try:
+        result = backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(
+                colormap="viridis", vmin=limits[0], vmax=limits[1], colorbar=True
+            ),
+        )
+        if backend_cls is AltairBackend:
+            actual = result.to_dict()["layer"][0]["encoding"]["color"]["scale"][
+                "domain"
+            ]
+        else:
+            actual = (result[1].norm.vmin, result[1].norm.vmax)
+        assert tuple(actual) == expected
+    finally:
+        if backend_cls is MatplotlibBackend:
+            plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+@pytest.mark.parametrize(
+    ("values", "vmin", "vmax", "expected_mpl", "expected_altair"),
+    [
+        ([1.0] * 4, 5, None, (5, 5), [5, 6]),
+        ([1.0] * 4, None, -1, (-1, -1), [-1, 0]),
+        ([np.nan] * 4, 5, None, (5, 5), [5, 6]),
+        ([np.nan] * 4, None, -1, (-1, -1), [-1, 0]),
+    ],
+    ids=[
+        "vmin-above-data",
+        "vmax-below-data",
+        "vmin-above-nan",
+        "vmax-below-nan",
+    ],
+)
+def test_property_layer_single_bound_clamps_resolved_range(
+    backend_cls, values, vmin, vmax, expected_mpl, expected_altair
+):
+    """Single-sided bounds outside data clamp the computed bound so rendering succeeds."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = np.array(values).reshape(2, 2)
+    backend = backend_cls(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    try:
+        result = backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(
+                colormap="viridis", vmin=vmin, vmax=vmax, colorbar=True
+            ),
+        )
+        if backend_cls is AltairBackend:
+            actual = result.to_dict()["layer"][0]["encoding"]["color"]["scale"][
+                "domain"
+            ]
+            assert actual == expected_altair
+        else:
+            norm = backend.ax.images[0].norm
+            assert (norm.vmin, norm.vmax) == expected_mpl
+            assert result[1].norm.vmin <= result[1].norm.vmax
+            backend.ax.figure.savefig(io.BytesIO(), format="png")
+    finally:
+        if backend_cls is MatplotlibBackend:
+            plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
+def test_matplotlib_property_layer_nonfinite_cells_keep_finite_colors(grid_cls):
+    """Nonfinite cells are transparent without changing finite cells' colors."""
+    space = grid_cls((2, 3), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = [[0, 1, 0.5], [np.inf, -np.inf, np.nan]]
+    drawer = HexSpaceDrawer(space) if grid_cls is HexGrid else MagicMock()
+    backend = MatplotlibBackend(space_drawer=drawer)
+    backend.initialize_canvas()
+    try:
+        backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(color="red", alpha=0.8, colorbar=False),
+        )
+        if grid_cls is HexGrid:
+            alpha = backend.ax.collections[-1].get_facecolors()[:, 3].reshape(2, 3)
+        else:
+            alpha = np.asarray(backend.ax.images[-1].get_array())[..., 3].T
+        np.testing.assert_allclose(alpha, [[0.0, 0.8, 0.4], [0.0, 0.0, 0.0]])
+
+        backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(
+                colormap=["black", "white"], alpha=0.8, colorbar=False
+            ),
+        )
+        if grid_cls is HexGrid:
+            colors = backend.ax.collections[-1].get_facecolors()[:2]
+        else:
+            image = backend.ax.images[-1]
+            colors = image.to_rgba(image.get_array(), alpha=0.8)[:2, 0]
+        np.testing.assert_allclose(colors, [[0, 0, 0, 0.8], [1, 1, 1, 0.8]])
+    finally:
+        plt.close(backend.ax.figure)
 
 
 def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
@@ -632,7 +1264,7 @@ def test_altair_backend_collects_agent_data():
             x=0,
             y=0,
             size=5,
-            color="red",
+            color="tab:orange",
             marker="o",
             zorder=1,
             alpha=1.0,
@@ -641,6 +1273,7 @@ def test_altair_backend_collects_agent_data():
         )
 
     data = ab.collect_agent_data(DummySpace(), agent_portrayal_style)
+    assert data["color"][0] == "#ff7f0e"
     assert "loc" in data and data["loc"].shape[0] == 1
 
     # Test with dict-based portrayal (deprecated, emits FutureWarning)
@@ -671,6 +1304,31 @@ def test_altair_backend_collects_agent_data_marker_mapping():
 
     data = ab.collect_agent_data(DummySpace(), agent_portrayal)
     assert data["shape"][0] == "square"
+
+
+def test_altair_backend_draws_tuple_colors():
+    """RGB and RGBA tuples work as color and edgecolors, as in Matplotlib."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits = MagicMock(return_value=(0, 10, 0, 10))
+
+    class DummyAgent:
+        cell = types.SimpleNamespace(coordinate=(0, 0))
+
+    class DummySpace:
+        agents: ClassVar[list] = [DummyAgent(), DummyAgent()]
+
+    colors = iter([(1.0, 0.0, 0.0, 0.5), "blue"])
+
+    def agent_portrayal(agent):
+        return AgentPortrayalStyle(x=0, y=0, color=next(colors), edgecolors=(0, 0, 1))
+
+    data = ab.collect_agent_data(DummySpace(), agent_portrayal)
+    assert list(data["color"]) == ["#ff0000", "#0000ff"]
+    assert list(data["stroke"]) == ["#0000ff", "#0000ff"]
+
+    chart = ab.draw_agents(data)
+    rows = next(iter(chart.to_dict()["datasets"].values()))
+    assert [row["viz_stroke_color"] for row in rows] == ["#0000ff", "#0000ff"]
 
 
 def test_altair_backend_draw_agents():
@@ -809,10 +1467,8 @@ def test_backend_collect_agent_data_projects_3d_continuous_positions(backend_cls
         random=model.random,
     )
 
-    agent_1 = ContinuousSpaceAgent(space, model)
-    agent_1.position = [0.1, 0.2, 0.3]
-    agent_2 = ContinuousSpaceAgent(space, model)
-    agent_2.position = [0.4, 0.5, 0.6]
+    ContinuousSpaceAgent(space, model, position=[0.1, 0.2, 0.3])
+    ContinuousSpaceAgent(space, model, position=[0.4, 0.5, 0.6])
 
     def agent_portrayal(agent):
         return AgentPortrayalStyle(
@@ -872,16 +1528,6 @@ def test_backends_handle_errors():
     }
     with pytest.raises(ValueError):
         mb.draw_agents(arguments, edgecolors="blue")
-
-
-@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
-def test_collect_agent_data_does_not_mutate_shared_portrayal(backend_cls):
-    """Shared AgentPortrayalStyle instances should not be mutated during data collection."""
-
-
-@pytest.mark.parametrize("backend_cls", [MatplotlibBackend])
-def test_collect_agent_data_preserves_explicit_zero_size(backend_cls):
-    """Explicit size=0 should be preserved and not replaced by default_size."""
 
 
 @pytest.mark.parametrize(
@@ -1186,6 +1832,34 @@ def _uniform_alpha(space, mb, **style):
         )
 
 
+def test_altair_backend_marker_size_is_points_squared_in_pixels():
+    """A size is an area in points squared, like in Matplotlib at its 100 dpi."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2], [3, 4]]),
+        "size": np.array([36, 144]),
+        "shape": np.array(["circle", "circle"]),
+        "opacity": np.array([1.0, 1.0]),
+        "strokeWidth": np.array([1, 1]),
+        "color": np.array(["red", "red"]),
+        "filled": np.array([True, True]),
+        "stroke": np.array([None, None]),
+        "tooltip": np.array([None, None]),
+        "order": np.array([1, 1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    # a point is 100 / 72 pixels, so 36 and 144 points squared are 69.4 and 277.8
+    points_to_pixels = 100 / 72
+    assert chart.data["size"].tolist() == pytest.approx(
+        [36 * points_to_pixels**2, 144 * points_to_pixels**2]
+    )
+    # the size is used as it is, so Vega does not rescale it
+    assert chart.to_dict()["encoding"]["size"]["scale"] is None
+
+
 def test_matplotlib_backend_uniform_color_layer_orthogonal():
     """A uniform layer with a single color maps to 0, like matplotlib's Normalize."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
@@ -1297,6 +1971,65 @@ def test_altair_backend_maps_matplotlib_markers_to_drawable_shapes(marker):
     assert shape != marker or shape in _NAMED_VEGA_SHAPES or shape == "x"
 
 
+@pytest.mark.parametrize(
+    ("marker", "shape"),
+    [
+        ("1", "tri down"),
+        ("2", "tri up"),
+        ("3", "tri left"),
+        ("4", "tri right"),
+        ("+", "plus"),
+        ("x", "x"),
+        ("P", "plus (filled)"),
+        ("X", "x (filled)"),
+        ("8", "octagon"),
+        (".", "point"),
+        (",", "pixel"),
+    ],
+)
+def test_altair_backend_draws_each_marker_in_its_own_shape(marker, shape):
+    """Thin Matplotlib markers stay thin, and filled ones keep their outline."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    data = ab.collect_agent_data(
+        _MarkerDummySpace(),
+        lambda agent: AgentPortrayalStyle(size=5, color="red", marker=marker),
+    )
+
+    assert data["shape"][0] == shape
+
+
+@pytest.mark.parametrize(
+    ("name", "marker"),
+    [
+        ("circle", "o"),
+        ("square", "s"),
+        ("diamond", "D"),
+        ("cross", "P"),
+        ("triangle", "^"),
+        ("triangle-up", "^"),
+        ("triangle-down", "v"),
+        ("triangle-left", "<"),
+        ("triangle-right", ">"),
+    ],
+)
+@pytest.mark.parametrize("backend", [AltairBackend, MatplotlibBackend])
+def test_backends_draw_vega_shape_names_as_matplotlib_markers(backend, name, marker):
+    """A Vega shape name draws the same shape as its Matplotlib marker in both backends."""
+    renderer = backend(space_drawer=MagicMock())
+    key = "shape" if backend is AltairBackend else "marker"
+
+    def drawn_shape(marker):
+        data = renderer.collect_agent_data(
+            _MarkerDummySpace(),
+            lambda agent: AgentPortrayalStyle(size=5, color="red", marker=marker),
+        )
+        return data[key][0]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the names must not fall back to a circle
+        assert drawn_shape(name) == drawn_shape(marker)
+
+
 def test_altair_backend_draws_custom_shapes_as_svg_paths():
     """Custom shapes keep a readable legend name and are drawn from an SVG path."""
     model = Model(rng=1)
@@ -1322,6 +2055,35 @@ def test_altair_backend_draws_custom_shapes_as_svg_paths():
         dict(zip(scales[0]["domain"], scales[0]["range"]))["star"]
         == (_SHAPE_PATHS["star"])
     )
+
+
+@pytest.mark.parametrize(
+    ("markers", "legends"), [(["o", "o"], []), (["o", "s"], ["shape"])]
+)
+def test_altair_backend_shows_a_shape_legend_only_for_several_shapes(markers, legends):
+    """As in Matplotlib, agents get no legend for their shape or opacity.
+
+    Only when the agents differ in shape, a legend tells the shapes apart.
+    """
+    model = Model(rng=1)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for i, marker in enumerate(markers):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(i, 0)]
+        agent.marker = marker
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker, alpha=0.5)
+    )
+    renderer.render()
+    agents = renderer.canvas.to_dict()["layer"][-1]["encoding"]
+
+    shown = [
+        channel
+        for channel in ("shape", "opacity")
+        if agents[channel].get("legend", "default") is not None
+    ]
+    assert shown == legends
 
 
 def test_altair_backend_unsupported_marker_warns_and_falls_back_to_circle():
@@ -1371,7 +2133,7 @@ def test_altair_svg_paths_fill_the_vega_box():
     for name, path in _SHAPE_PATHS.items():
         numbers = [float(n) for n in re.findall(r"-?\d+\.?\d*", path)]
         assert max(abs(n) for n in numbers) <= 1, name
-        if name != "point":  # the pixel marker is meant to be tiny
+        if name not in ("pixel", "point"):  # "," and "." are meant to be small
             assert max(abs(n) for n in numbers) >= 0.8, name
 
 
@@ -1408,6 +2170,87 @@ def test_matplotlib_backend_unhashable_marker_is_passed_through():
     assert data[1] == "o"
 
 
+@pytest.mark.parametrize(
+    ("filled", "stroke", "expected"),
+    [
+        (True, None, "red"),
+        (True, "black", "black"),
+        (False, None, "red"),
+    ],
+)
+def test_altair_backend_outline_colour_defaults_to_marker_colour(
+    filled, stroke, expected
+):
+    """Like Matplotlib, a marker without an edge colour is outlined in its own colour."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2]]),
+        "size": np.array([5]),
+        "shape": np.array(["circle"]),
+        "opacity": np.array([1.0]),
+        "strokeWidth": np.array([1]),
+        "color": np.array(["red"]),
+        "filled": np.array([filled]),
+        "stroke": np.array([stroke]),
+        "tooltip": np.array([None]),
+        "order": np.array([1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    assert chart.data["viz_stroke_color"].iloc[0] == expected
+
+
+def test_altair_backend_number_colour_gets_no_default_outline():
+    """A number colour is mapped by the colormap, so it is not used as an outline colour."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2], [3, 4]]),
+        "size": np.array([5, 5]),
+        "shape": np.array(["circle", "circle"]),
+        "opacity": np.array([1.0, 1.0]),
+        "strokeWidth": np.array([1, 1]),
+        "color": np.array([0, 1]),
+        "filled": np.array([True, True]),
+        "stroke": np.array([None, None]),
+        "tooltip": np.array([None, None]),
+        "order": np.array([1, 1]),
+    }
+
+    chart = ab.draw_agents(arguments, cmap="viridis")
+
+    assert chart.data["viz_stroke_color"].tolist() == [None, None]
+
+
+def test_altair_backend_fill_and_outline_colours_per_agent():
+    """Each agent gets its own fill and outline colour, in the order of the agents."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2], [3, 4], [5, 6]]),
+        "size": np.array([5, 5, 5]),
+        "shape": np.array(["circle", "circle", "circle"]),
+        "opacity": np.array([1.0, 1.0, 1.0]),
+        "strokeWidth": np.array([1, 1, 1]),
+        "color": np.array(["red", "blue", "green"]),
+        "filled": np.array([True, True, False]),
+        "stroke": np.array([None, "black", None]),
+        "tooltip": np.array([None, None, None]),
+        "order": np.array([1, 1, 1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    # an outline defaults to the marker colour, and an unfilled marker is drawn
+    # as its outline only
+    fill = chart.data["viz_fill_color"]
+    assert fill[:2].tolist() == ["red", "blue"]
+    assert pd.isna(fill[2])
+    assert chart.data["viz_stroke_color"].tolist() == ["red", "black", "green"]
+
+
 def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
     """Existing image files are valid Matplotlib markers and must not warn."""
     image_path = tmp_path / "icon.png"
@@ -1418,3 +2261,57 @@ def test_matplotlib_backend_image_path_marker_does_not_warn(tmp_path):
         data = _to_numpy_argument_array("marker", [str(image_path)])
 
     assert list(data) == [str(image_path)]
+
+
+@pytest.mark.parametrize(
+    ("linewidth", "pixels"), [(0, 0), (1, 100 / 72), (3, 300 / 72)]
+)
+def test_altair_backend_linewidths_are_converted_from_points_to_pixels(
+    linewidth, pixels
+):
+    """Altair draws the outline as wide as Matplotlib does at 100 dpi."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 10, 0, 10)
+    arguments = {
+        "loc": np.array([[1, 2]]),
+        "size": np.array([5]),
+        "shape": np.array(["circle"]),
+        "opacity": np.array([1.0]),
+        "strokeWidth": np.array([linewidth]),
+        "color": np.array(["red"]),
+        "filled": np.array([True]),
+        "stroke": np.array(["black"]),
+        "tooltip": np.array([None]),
+        "order": np.array([1]),
+    }
+
+    chart = ab.draw_agents(arguments)
+
+    assert chart.data["strokeWidth"].iloc[0] == pytest.approx(pixels)
+    # the value is used as pixels, not squeezed into a range
+    assert chart.to_dict()["encoding"]["strokeWidth"]["scale"] is None
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_agent_portrayal_none_hides_agent(backend):
+    """An agent whose portrayal is None is left out of the drawing."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=model.random)
+    for cell in list(model.grid.all_cells)[:4]:
+        CellAgent(model).cell = cell
+    hidden = {agent for agent in model.agents if agent.unique_id % 2 == 0}
+
+    renderer = SpaceRenderer(model, backend=backend)
+    renderer.setup_agents(
+        lambda agent: None if agent in hidden else AgentPortrayalStyle(color="red")
+    )
+    data = renderer.backend_renderer.collect_agent_data(
+        model.grid, renderer.agent_portrayal
+    )
+    visible = sorted(agent.cell.coordinate for agent in model.agents - hidden)
+    assert sorted(map(tuple, data["loc"].tolist())) == visible
+    renderer.render()
+
+    # Hiding every agent draws the space without agents
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(lambda agent: None)
+    renderer.render()
