@@ -1,10 +1,14 @@
 """Tests for model.py."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
+from mesa.experimental.mesa_signals import ObservableSignals
 from mesa.model import Model
+from mesa.time import EventGenerator, EventGeneratorState, Schedule
 
 
 def test_model_set_up():
@@ -62,6 +66,132 @@ def test_step_continues_after_exception():
 
     assert model.steps_run == 5
     assert model.time == 5.0
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
+def test_events_survive_time_observer_exception(error_type):
+    """Recovery keeps pending events in order without repeating notifications."""
+    model = Model(rng=42)
+    calls, notifications = [], []
+    callbacks = [partial(calls.append, label) for label in "ABC"]
+    events = [model.schedule_event(callback, at=0.5) for callback in callbacks]
+    error = error_type("observer failed")
+
+    def observer(message):
+        notifications.append(model.time)
+        if model.time == 0.5:
+            raise error
+
+    model.observe("time", ObservableSignals.CHANGED, observer)
+    with pytest.raises(error_type, match="observer failed") as exc:
+        model.run_until(1)
+    assert exc.value is error
+    assert model.time == 0.5
+    assert not calls
+    assert events[0] in model._event_list
+
+    model.run_until(1)
+    assert calls == ["A", "B", "C"]
+    assert notifications == [0.5, 1.0]
+
+
+def test_recurring_event_survives_time_observer_exception():
+    """A pending generator keeps its execution budget and finishes on recovery."""
+    model = Model(rng=42)
+    calls = []
+
+    def callback():
+        calls.append(model.time)
+
+    def observer(message):
+        if model.time == 0.5:
+            raise RuntimeError("observer failed")
+
+    generator = model.schedule_recurring(callback, Schedule(interval=0.5, count=2))
+    model.observe("time", ObservableSignals.CHANGED, observer)
+    with pytest.raises(RuntimeError, match="observer failed"):
+        model.run_until(1)
+    assert generator.state is EventGeneratorState.ACTIVE
+    assert generator.execution_count == 0
+    assert generator.next_scheduled_time == 0.5
+
+    model.run_until(1)
+    assert calls == [0.5, 1.0]
+    assert generator.state is EventGeneratorState.FINISHED
+    assert generator.execution_count == 2
+    assert generator.next_scheduled_time is None
+
+
+def test_one_off_callback_exception_does_not_reschedule():
+    """A failing callback is consumed, unlike a failing time notification."""
+    model = Model(rng=42)
+    calls = []
+
+    def callback():
+        calls.append(model.time)
+        raise RuntimeError("callback failed")
+
+    event = model.schedule_event(callback, at=0.5)
+    with pytest.raises(RuntimeError, match="callback failed"):
+        model.run_until(1)
+    assert event not in model._event_list
+    model.run_until(1)
+    assert calls == [0.5]
+
+
+def test_step_survives_time_observer_exception():
+    """A time observer failure does not silently end the default step schedule."""
+
+    class Counter(Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.calls = []
+
+        def step(self):
+            self.calls.append(self.time)
+
+    model = Counter()
+
+    def observer(message):
+        if model.time == 1:
+            raise RuntimeError("observer failed")
+
+    model.observe("time", ObservableSignals.CHANGED, observer)
+    with pytest.raises(RuntimeError, match="observer failed"):
+        model.run_until(2)
+    model.run_until(2)
+    assert model.calls == [1.0, 2.0]
+
+
+@pytest.mark.parametrize(
+    ("stop", "state"),
+    [
+        (EventGenerator.cancel, EventGeneratorState.CANCELED),
+        (EventGenerator.pause, EventGeneratorState.PAUSED),
+    ],
+)
+def test_stopped_generator_preserves_time_observer_exception(stop, state):
+    """Canceled work stays canceled and does not mask the observer's exception."""
+    model = Model(rng=42)
+    calls = []
+    callback = partial(calls.append, "called")
+    generator = model.schedule_recurring(callback, Schedule(interval=0.5))
+    error = RuntimeError("observer failed")
+
+    def observer(message):
+        if model.time == 0.5:
+            stop(generator)
+            raise error
+
+    model.observe("time", ObservableSignals.CHANGED, observer)
+    with pytest.raises(RuntimeError, match="observer failed") as exc:
+        model.run_until(1)
+    assert exc.value is error
+    model.run_until(1)
+    assert not calls
+    assert generator.state is state
+    assert generator.execution_count == 0
+    assert generator.next_scheduled_time is None
 
 
 def test_rng(rng=23):
