@@ -454,12 +454,11 @@ class Grid(DiscreteSpace[T]):
         **is** still available. ``cells_with_capacity`` is therefore the correct
         API for models where agents share cells up to a finite limit.
 
-        For cells with ``capacity=None`` (unlimited), every cell is always
-        available regardless of how many agents it holds.
+        Cells with ``capacity=None`` (unlimited) are always available,
+        regardless of how many agents they hold.
 
         Returns:
-            CellCollection[T]: All cells where ``len(agents) < capacity``
-            (or all cells when capacity is None).
+            CellCollection[T]: All cells where ``not cell.is_full``.
 
         Example::
 
@@ -469,8 +468,6 @@ class Grid(DiscreteSpace[T]):
             # Count how many cells still have room
             len(list(grid.cells_with_capacity))
         """
-        if self.capacity is None:
-            return self.all_cells
         return self.all_cells.select(lambda cell: not cell.is_full)
 
     def select_random_cell_with_capacity(self) -> Cell:
