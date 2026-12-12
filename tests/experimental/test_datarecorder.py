@@ -1727,3 +1727,118 @@ def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file)
         assert destination.read_bytes() == original
     else:
         assert not destination.exists()
+
+
+class ValueAgent(Agent):
+    """An agent with a value, not shared with datasets of other tests."""
+
+    def __init__(self, model):
+        """Initialize the agent."""
+        super().__init__(model)
+        self.value = 1
+
+
+RECORDER_KINDS = ["memory", "json", "parquet", "sql"]
+ENTRY_POINTS = ["add_dataset", "record", "config"]
+
+
+def _recorder_for(kind, model, tmp_path, config=None):
+    """Create a recorder of the given kind for the model."""
+    match kind:
+        case "memory":
+            return DataRecorder(model, config)
+        case "json":
+            return JSONDataRecorder(model, config, output_dir=tmp_path)
+        case "parquet":
+            return ParquetDataRecorder(model, config, output_dir=tmp_path)
+        case "sql":
+            return SQLDataRecorder(model, config)
+
+
+def _model_with_dataset():
+    """Return a model with one tracked dataset called agents."""
+    model = Model()
+    ValueAgent(model)
+    dataset = model.data_registry.track_agents(model.agents, "agents", ["value"])
+    return model, dataset
+
+
+def _dataset_of_another_model():
+    """Return a dataset that belongs to a different model."""
+    other = Model()
+    ValueAgent(other)
+    return other.data_registry.track_agents(other.agents, "foreign", ["value"])
+
+
+def _record_through(recorder, dataset, entry):
+    """Record a dataset through one of the entry points."""
+    if entry == "record":
+        dataset.record(recorder)
+    else:
+        recorder.add_dataset(dataset)
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize("entry", ENTRY_POINTS)
+def test_dataset_already_recorded_is_refused(kind, entry, tmp_path):
+    """Every entry point refuses the same dataset twice, and keeps the data."""
+    model, dataset = _model_with_dataset()
+    if entry == "config":
+        recorder = _recorder_for(
+            kind, model, tmp_path, config={"agents": DatasetConfig()}
+        )
+    else:
+        recorder = _recorder_for(kind, model, tmp_path)
+        _record_through(recorder, dataset, entry)
+    model.step()
+    before = recorder.get_table_dataframe("agents")["time"].tolist()
+
+    with pytest.raises(ValueError, match="already being recorded"):
+        _record_through(recorder, dataset, entry)
+
+    assert recorder.get_table_dataframe("agents")["time"].tolist() == before
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize("entry", ENTRY_POINTS)
+def test_dataset_of_another_model_is_refused(kind, entry, tmp_path):
+    """Every entry point refuses a dataset that is not this model's."""
+    model, _ = _model_with_dataset()
+    foreign = _dataset_of_another_model()
+
+    if entry == "config":
+        with pytest.raises(ValueError, match="not in this model's data registry"):
+            _recorder_for(kind, model, tmp_path, config={"foreign": DatasetConfig()})
+        return
+
+    recorder = _recorder_for(kind, model, tmp_path)
+    with pytest.raises(ValueError, match="not in this model's data registry"):
+        _record_through(recorder, foreign, entry)
+
+    assert "foreign" not in recorder.configs
+    model.step()
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+def test_two_recorders_record_the_same_dataset(kind, tmp_path):
+    """The claim is per recorder, so a second backend can record the same dataset."""
+    model, dataset = _model_with_dataset()
+    first = _recorder_for(kind, model, tmp_path)
+    second = _recorder_for(kind, model, tmp_path / "second")
+
+    dataset.record(first)
+    dataset.record(second)
+    model.step()
+
+    assert first.get_table_dataframe("agents")["time"].tolist() == [0.0]
+    assert second.get_table_dataframe("agents")["time"].tolist() == [0.0]
+
+
+def test_closed_dataset_is_refused():
+    """A dataset that has been closed cannot be recorded."""
+    model, dataset = _model_with_dataset()
+    recorder = DataRecorder(model)
+    dataset.close()
+
+    with pytest.raises(RuntimeError, match="has been closed"):
+        recorder.add_dataset(dataset)
