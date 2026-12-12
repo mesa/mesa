@@ -282,23 +282,6 @@ def _bounds(space) -> list[tuple[float, float]] | None:
     return None
 
 
-def _to_point(space: ContinuousSpace, value) -> np.ndarray:
-    """Return a value as a point in a space, wrapped by a torus; raise outside it."""
-    point = np.array(value, dtype=float)
-    if point.shape != (space.ndims,):
-        raise ValueError(
-            f"Expected a point with {space.ndims} coordinates, got {value!r}."
-        )
-    if not space.in_bounds(point):
-        # NaN and inf are never in bounds, and a torus would wrap them to NaN.
-        if not np.isfinite(point).all():
-            raise ValueError(f"point {value} has a NaN or infinite coordinate")
-        if not space.torus:
-            raise ValueError(f"point {value} is outside the bounds of the space")
-        point = space.torus_correct(point)
-    return point
-
-
 def _leave(agent: Agent, followers) -> None:
     state = agent.__dict__
     for follower in followers:
@@ -417,7 +400,7 @@ class CellLocation(_Location):
             target = primary._resolve(agent, cell.position)
             point = target.position
         else:
-            target = point = _to_point(primary._space(agent), cell.position)
+            target = point = primary._space(agent)._check_point(cell.position)
         if self._resolve(agent, point) is not cell:
             raise ValueError(
                 f"{type(agent).__name__}.{self.name} follows {primary.name} in "
@@ -645,7 +628,7 @@ class ContinuousLocation(_Location):
                 )
         else:
             space = handle.space
-        point = _to_point(space, value)
+        point = space._check_point(value)
 
         # Followers resolve and enter their cells before anything changes
         targets = _resolve(agent, followers, point) if followers else ()
