@@ -165,11 +165,14 @@ class Cell:
             agent (CellAgent): agent to add to this Cell
 
         """
-        if self.capacity is not None and len(self._agents) >= self.capacity:
+        agents = self._agents
+        if self.capacity is not None and len(agents) >= self.capacity:
             raise CellFullException(self.coordinate)
 
-        self._agents.append(agent)
-        self.empty = False
+        was_empty = not agents
+        agents.append(agent)
+        if was_empty:
+            self.empty = False
 
     def remove_agent(self, agent: CellAgent) -> None:
         """Removes an agent from the cell.
@@ -178,17 +181,19 @@ class Cell:
             agent (CellAgent): agent to remove from this cell
 
         """
+        agents = self._agents
         try:
-            self._agents.remove(agent)
+            agents.remove(agent)
         except ValueError as e:
             raise AgentMissingException(agent, self.coordinate) from e
 
-        self.empty = self.is_empty
+        if not agents:
+            self.empty = True
 
     @property
     def is_empty(self) -> bool:
         """Returns a bool of the contents of a cell."""
-        return len(self._agents) == 0
+        return not self._agents
 
     @property
     def is_full(self) -> bool:

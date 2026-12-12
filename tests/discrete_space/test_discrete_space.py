@@ -2946,3 +2946,63 @@ def test_grid_add_and_remove_cell_raise(factory) -> None:
     assert grid._cells[(1, 1)] is cell
     assert list(cell.neighborhood) == neighbors
     assert len(grid.all_cells) == 16
+
+
+def test_grid_empty_layer_tracks_multi_agent_transitions() -> None:
+    """Empty layer and cell flags stay consistent across 0 <-> 1 <-> 2 agent counts."""
+    model = Model()
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+
+    assert cell.is_empty
+    assert cell.empty
+    assert bool(grid.empty[1, 1]) is True
+
+    a1.cell = cell
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a2.cell = cell
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a1.cell = None
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a2.cell = None
+    assert cell.is_empty
+    assert cell.empty
+    assert bool(grid.empty[1, 1]) is True
+
+
+def test_standalone_cell_empty_tracks_multi_agent_transitions() -> None:
+    """Standalone Cell.empty and is_empty stay consistent across 0 <-> 1 <-> 2 agents."""
+    model = Model()
+    cell = Cell((0, 0), random=model.random)
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+
+    assert cell.is_empty
+    assert cell.empty
+
+    cell.add_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.add_agent(a2)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.remove_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.remove_agent(a2)
+    assert cell.is_empty
+    assert cell.empty
