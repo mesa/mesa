@@ -418,6 +418,8 @@ def test_sugarscape_unique_initial_locations(population):
 
     assert len(model.agents) == population
     assert len({agent.cell for agent in model.agents}) == population
+
+
 @pytest.mark.parametrize(
     ("num_nodes", "avg_degree"),
     [(10, 8), (10, 3), (30, 4)],
