@@ -2977,7 +2977,7 @@ def test_cell_collection_select_falsey_callable():
 def test_neighborhood_bfs_preserves_order(radius, include_center):
     """BFS preserves discovery order and live agent-list references."""
     model = Model(rng=42)
-    a, b, c, d, e, f = [Cell((i,), random=model.random) for i in range(6)]
+    a, b, c, d, e, f = (Cell((i,), random=model.random) for i in range(6))
 
     a.connect(a, key=(0,))
     a.connect(b, key=(1,))
