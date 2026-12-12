@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from mesa.experimental.scenarios.store import Reference, Store, Writer
     from mesa.model import Model
 
+
 class RunConfiguration:
     """Defines how a single Scenario is executed and what is extracted from it.
 
