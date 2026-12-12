@@ -4,6 +4,7 @@ import math
 import random
 import weakref
 
+import numpy as np
 import pytest
 
 from mesa.examples import (
@@ -172,6 +173,21 @@ def test_boid_initial_headings():
     for boid in model.agents:
         dx, dy = boid.direction
         assert boid.angle == pytest.approx(math.degrees(math.atan2(dy, dx)))
+
+
+def test_boid_isolated_boids_move_at_configured_speed():
+    """Boids without neighbors travel exactly `speed` units per step."""
+    model = BoidFlockers(
+        scenario=BoidsScenario(rng=42, population_size=100, vision=10, speed=5)
+    )
+    start = {boid.unique_id: boid.position.copy() for boid in model.agents}
+    model.run_for(1)
+
+    size = model.space.size
+    for boid in model.agents:
+        delta = boid.position - start[boid.unique_id]
+        delta = (delta + size / 2) % size - size / 2  # undo torus wrapping
+        assert np.linalg.norm(delta) == pytest.approx(boid.speed)
 
 
 def test_epstein():  # noqa: D103
