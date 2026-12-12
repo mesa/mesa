@@ -205,6 +205,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             agents: the agents to calculate the difference vector of point with. By default,
                     all agents are considered.
 
+        Raises:
+            ValueError: If any supplied agent is not in this space.
+
         Notes:
             On a torus, the point is wrapped into the space bounds before the
             difference is taken, so a point outside the bounds is equivalent to
@@ -256,6 +259,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             kwargs: any additional keyword arguments are passed to scipy's cdist, which is used
                     only if torus is False. This allows for non-Euclidian distance measures.
 
+        Raises:
+            ValueError: If any supplied agent is not in this space.
+
         Notes:
             On a torus, the point is wrapped into the space bounds before distances
             are taken, so a point outside the bounds is equivalent to its wrapped
@@ -291,8 +297,22 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return dists, agents
 
     def _indices(self, agents: Iterable[Agent]) -> list[int]:
-        holders = self._holders
-        return [holders.get(a, a)._mesa_index for a in agents]
+        get_holder = self._holders.get
+        get_agent = self._index_to_agent.get
+        indices = []
+
+        for agent in agents:
+            try:
+                index = get_holder(agent, agent)._mesa_index
+            except AttributeError:
+                raise ValueError("Agent is not in this space.") from None
+
+            if index is None or get_agent(index) is not agent:
+                raise ValueError("Agent is not in this space.")
+
+            indices.append(index)
+
+        return indices
 
     def _index_of(self, agent: Agent) -> int | None:
         """Return the agent's row in the position array, or None if it is not here."""
