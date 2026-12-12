@@ -809,6 +809,21 @@ def test_command_console_markdown_preserves_angle_brackets():
         rc.close()
 
 
+def test_console_entries_readable_in_dark_theme():
+    """Console entries must not draw theme-colored text on a solid light background.
+
+    The text color comes from the theme (white in dark mode), so any background
+    behind it has to be translucent to stay readable in both themes.
+    """
+    entry = ConsoleEntry(command="model.time", output="3.0")
+    raw_html = format_command_html(entry) + format_output_html(entry)
+
+    backgrounds = re.findall(r"background-color:\s*([^;]+);", raw_html)
+    assert backgrounds  # commands are still highlighted
+    for background in backgrounds:
+        assert background.startswith("rgba(") or background == "transparent"
+
+
 def test_copy_renderer_keeps_setup_kwargs():
     """Reset rebuilds the renderer with copy_renderer, which must keep the setup kwargs."""
     model = mesa.Model(rng=42)
