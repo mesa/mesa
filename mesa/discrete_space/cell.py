@@ -223,7 +223,8 @@ class Cell:
         this cell change.
 
         Raises:
-            TypeError: if the cell is not part of a grid.
+            AttributeError: if the cell is not part of a grid, so that
+                ``hasattr(cell, "directions")`` is False for such a cell.
         """
         if self._directions is None:
             self._directions = self._build_directions()
@@ -232,7 +233,7 @@ class Cell:
     def _build_directions(self) -> dict[Coordinate, Cell]:
         offsets = self._mesa_offsets
         if offsets is None:
-            raise TypeError(
+            raise AttributeError(
                 f"{type(self).__name__} has no directions: directions are only "
                 "defined for cells in a grid."
             )

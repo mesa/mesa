@@ -94,9 +94,15 @@ class BasicMovement:
 
         Raises:
             SpaceException: If the agent is not in a cell.
+            TypeError: If the agent's cell is not part of a grid.
             ValueError: If there is no cell in the given direction.
         """
         cell = _require_cell(self, "move")
+        if cell._mesa_offsets is None:
+            raise TypeError(
+                f"move_relative needs a cell in a grid, but {type(cell).__name__} "
+                "has no directions."
+            )
         new_cell = cell.directions.get(direction)
         if new_cell is not None:
             self.cell = new_cell
