@@ -541,18 +541,22 @@ def ComponentsView(
 JupyterViz = SolaraViz
 
 
-def _get_scenario_defaults(scenario: Scenario) -> dict[str, Any]:
-    """Return defaults for a scenario instance, validating scenario type."""
+def _get_scenario_parameters(scenario: Scenario) -> dict[str, Any]:
+    """Return the parameters of a scenario instance, validating scenario type.
+
+    These are the class defaults and the parameters given when the scenario
+    was created, plus ``rng``.
+    """
     scenario_class = type(scenario)
     if not issubclass(scenario_class, Scenario):
         raise ValueError(
             "Expected model.scenario to be a subclass instance of mesa.experimental.scenarios.Scenario."
         )
 
-    defaults = dict(scenario)
-    defaults["rng"] = None
+    parameters = dict(scenario)
+    parameters["rng"] = None
 
-    return defaults
+    return parameters
 
 
 def _build_model_init_kwargs(
@@ -569,11 +573,11 @@ def _build_model_init_kwargs(
     if getattr(model, "scenario", None):
         scenario = model.scenario
         scenario_class = type(scenario)
-        scenario_defaults = _get_scenario_defaults(scenario)
+        scenario_parameters = _get_scenario_parameters(scenario)
         model_init_params = inspect.signature(type(model).__init__).parameters
 
         for key, value in model_parameters.items():
-            if key in scenario_defaults and key not in model_init_params:
+            if key in scenario_parameters and key not in model_init_params:
                 scenario_kwargs[key] = value
             else:
                 kwargs[key] = value
@@ -856,9 +860,9 @@ def _check_model_params(model_or_func, model_params):
         for param in model_parameters.values()
     )
 
-    scenario_defaults = {}
+    scenario_parameters = {}
     if model is not None and getattr(model, "scenario", None):
-        scenario_defaults = _get_scenario_defaults(model.scenario)
+        scenario_parameters = _get_scenario_parameters(model.scenario)
 
     for name in model_parameters:
         if (
@@ -872,7 +876,7 @@ def _check_model_params(model_or_func, model_params):
     for name in model_params:
         if (
             name not in model_parameters
-            and name not in scenario_defaults
+            and name not in scenario_parameters
             and name not in ["rng", "seed"]
             and not has_var_keyword
         ):
