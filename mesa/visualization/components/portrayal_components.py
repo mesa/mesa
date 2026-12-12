@@ -121,8 +121,12 @@ class PropertyLayerStyle:
     vmax: float | None = None
 
     def __post_init__(self):
-        """Validate that color and colormap are not simultaneously specified."""
+        """Validate the color choice and the value range."""
         if self.color is not None and self.colormap is not None:
             raise ValueError("Specify either 'color' or 'colormap', not both.")
         if self.color is None and self.colormap is None:
             raise ValueError("Specify one of 'color' or 'colormap'")
+        if self.vmin is not None and self.vmax is not None and self.vmin > self.vmax:
+            raise ValueError(
+                f"vmin ({self.vmin}) must be less than or equal to vmax ({self.vmax})"
+            )

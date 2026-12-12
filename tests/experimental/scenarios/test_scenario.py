@@ -4,6 +4,7 @@ import copy
 import pickle
 
 import numpy as np
+import pandas as pd
 import pytest
 import scipy.stats.qmc as qmc
 
@@ -350,6 +351,39 @@ def test_scenario_from():
     # check if parameter names matches number of columns in numpy array
     with pytest.raises(ValueError):
         Scenario.from_ndarray(samples, parameter_names=[], rng=42)
+
+
+def test_scenario_from_ndarray_dimensions():
+    """1D arrays with one parameter work; other non-2D arrays raise ValueError."""
+    densities = np.linspace(0.1, 0.9, 5)
+    scenarios = Scenario.from_ndarray(densities, ["density"], rng=42)
+    assert len(scenarios) == 5
+    for i, scenario in enumerate(scenarios):
+        assert scenario.scenario_id == i
+        assert scenario.density == densities[i]
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(densities, ["density", "other"], rng=42)
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(np.zeros((2, 2, 2)), ["a", "b"], rng=42)
+
+
+def test_scenario_from_dataframe_named_series():
+    """A named Series produces scenarios using its name as the parameter."""
+    series = pd.Series([0.1, 0.5, 0.9], name="density")
+    scenarios = Scenario.from_dataframe(series, rng=42)
+    assert len(scenarios) == len(series)
+    for i, scenario in enumerate(scenarios):
+        assert scenario.scenario_id == i
+        assert scenario.density == series.iloc[i]
+
+
+def test_scenario_from_dataframe_unnamed_series():
+    """An unnamed Series raises ValueError."""
+    series = pd.Series([0.1, 0.5, 0.9])
+    with pytest.raises(ValueError):
+        Scenario.from_dataframe(series, rng=42)
 
 
 def test_rescale_basic():

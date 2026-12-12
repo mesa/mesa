@@ -19,7 +19,7 @@ from mesa.visualization.backends.abstract_renderer import (
     get_colormap,
     get_marker,
 )
-from mesa.visualization.utils import _POINTS_TO_PIXELS
+from mesa.visualization.utils import _POINTS_TO_PIXELS, convert_to_vega_color
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -69,15 +69,6 @@ _SHAPE_PATHS = {
     "hexagon": _HEXAGON1_PATH,
     "hexagon (rotated)": _HEXAGON2_PATH,
 }
-
-
-def _tuple_to_hex(color):
-    """Return an RGB or RGBA tuple as a hex string, and any other color unchanged.
-
-    A column of tuples can't be put in a DataFrame. The alpha is dropped because
-    the portrayal's ``alpha`` sets the opacity, as in the Matplotlib backend.
-    """
-    return to_hex(color) if isinstance(color, tuple) else color
 
 
 # A colormap with at most this many colors, such as tab10, keeps its own colors.
@@ -262,11 +253,10 @@ class AltairBackend(AbstractRenderer):
                 size_to_collect = class_default_size
             arguments["size"].append(size_to_collect)
 
-            arguments["color"].append(
-                _tuple_to_hex(
-                    aps.color if aps.color is not None else style_fields.get("color")
-                )
-            )
+            color = aps.color if aps.color is not None else style_fields.get("color")
+            if color is not None:
+                color = convert_to_vega_color(color, keep_alpha=False)
+            arguments["color"].append(color)
 
             arguments["tooltip"].append(aps.tooltip)
 
@@ -295,7 +285,10 @@ class AltairBackend(AbstractRenderer):
             arguments["opacity"].append(
                 aps.alpha if aps.alpha is not None else style_fields.get("alpha")
             )
-            arguments["stroke"].append(_tuple_to_hex(aps.edgecolors))
+            edgecolor = aps.edgecolors
+            if edgecolor is not None:
+                edgecolor = convert_to_vega_color(edgecolor, keep_alpha=False)
+            arguments["stroke"].append(edgecolor)
             arguments["strokeWidth"].append(
                 aps.linewidths
                 if aps.linewidths is not None
@@ -357,11 +350,14 @@ class AltairBackend(AbstractRenderer):
         # Matplotlib line widths are in points, Altair's are in pixels.
         stroke_width = [data * _POINTS_TO_PIXELS for data in arguments["strokeWidth"]]
 
+        # Matplotlib gives a marker size as an area in points squared, Altair
+        # as an area in pixels squared, so the same factor applies to both sides.
+
         # Agent data preparation
         df_data = {
             "x": arguments["loc"][:, 0],
             "y": arguments["loc"][:, 1],
-            "size": arguments["size"],
+            "size": np.asarray(arguments["size"], dtype=float) * _POINTS_TO_PIXELS**2,
             "shape": arguments["shape"],
             "opacity": arguments["opacity"],
             "strokeWidth": stroke_width,
@@ -493,7 +489,7 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(type="linear", domain=[ymin, ymax]),
                     axis=axis,
                 ),
-                size=alt.Size("size:Q", legend=None, scale=alt.Scale(domain=[0, 50])),
+                size=alt.Size("size:Q", legend=None, scale=None),
                 shape=alt.Shape(
                     "shape:N",
                     scale=alt.Scale(

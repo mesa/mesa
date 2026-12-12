@@ -536,6 +536,58 @@ def test_json_recorder_numpy_types():
             assert isinstance(data, list)
 
 
+def test_json_recorder_replaces_existing_file_on_first_save(tmp_path):
+    """Creating a JSON recorder preserves files until save, which replaces them."""
+    filepath = tmp_path / "model_data.json"
+    filepath.write_text('[{"time": 0, "data": {"model_val": 10}}]')
+
+    recorder = JSONDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, output_dir=tmp_path
+    )
+    assert json.loads(filepath.read_text())[0]["data"]["model_val"] == 10
+
+    recorder._store_dataset_snapshot("model_data", 1, {"model_val": 20})
+    recorder.save_to_json()
+
+    saved = json.loads(filepath.read_text())
+    assert saved == [{"time": 1, "data": {"model_val": 20}}]
+
+
+@pytest.mark.parametrize("recorder_class", [JSONDataRecorder, ParquetDataRecorder])
+def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
+    """File recorders can reject an existing dataset at construction time."""
+    pytest.importorskip("pyarrow") if recorder_class is ParquetDataRecorder else None
+    suffix = "json" if recorder_class is JSONDataRecorder else "parquet"
+    (tmp_path / f"model_data.{suffix}").touch()
+
+    with pytest.raises(ValueError, match="already exists"):
+        recorder_class(
+            MockModel(n=1),
+            {"model_data": DatasetConfig()},
+            output_dir=tmp_path,
+            if_exists="fail",
+        )
+
+
+@pytest.mark.parametrize(
+    "recorder_class", [JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder]
+)
+def test_recorders_reject_invalid_if_exists(tmp_path, recorder_class):
+    """All persistent recorders validate the output policy."""
+    kwargs = (
+        {"db_path": str(tmp_path / "data.sqlite")}
+        if recorder_class is SQLDataRecorder
+        else {"output_dir": tmp_path}
+    )
+    with pytest.raises(ValueError, match="if_exists"):
+        recorder_class(
+            MockModel(n=1),
+            {"model_data": DatasetConfig()},
+            if_exists="append",
+            **kwargs,
+        )
+
+
 def test_json_recorder_numpy_dataset_keeps_agent_ids_and_field_names(tmp_path):
     """A numpy dataset is stored as named values per agent, as in the other recorders."""
     model = MockModel(n=3)
@@ -818,6 +870,39 @@ def test_parquet_recorder_append_to_existing():
 
         df = recorder.get_table_dataframe("model_data")
         assert len(df) >= 2
+
+
+def test_parquet_recorder_replaces_existing_file_on_first_write(tmp_path):
+    """The first write replaces an old file, then later writes append."""
+    pytest.importorskip("pyarrow")
+    filepath = tmp_path / "model_data.parquet"
+    pd.DataFrame([{"time": 0, "model_val": 10}]).to_parquet(filepath)
+
+    recorder = ParquetDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, output_dir=tmp_path
+    )
+    recorder._flush_buffer("model_data")
+    assert pd.read_parquet(filepath)["model_val"].tolist() == [10]
+
+    recorder._store_dataset_snapshot("model_data", 1, {"model_val": 20})
+    recorder._flush_buffer("model_data")
+    recorder._store_dataset_snapshot("model_data", 2, {"model_val": 21})
+    recorder._flush_buffer("model_data")
+
+    assert pd.read_parquet(filepath)["model_val"].tolist() == [20, 21]
+
+
+def test_parquet_recorder_hides_existing_output_until_first_write(tmp_path):
+    """A new Parquet recorder reports no rows before its first write."""
+    pytest.importorskip("pyarrow")
+    pd.DataFrame([{"time": 0, "model_val": 10}]).to_parquet(
+        tmp_path / "model_data.parquet"
+    )
+    recorder = ParquetDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, output_dir=tmp_path
+    )
+    assert recorder.get_table_dataframe("model_data").empty
+    assert recorder.summary()["model_data"]["rows"] == 0
 
 
 def test_parquet_recorder_get_nonexistent_dataset():
@@ -1274,6 +1359,157 @@ def test_sql_recorder_with_file_database():
             os.unlink(db_path)
 
 
+def test_sql_recorder_replaces_existing_table_on_first_write(tmp_path):
+    """The first non-empty write replaces an old table; later writes append."""
+    db_path = tmp_path / "runs.sqlite"
+    first = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    first._store_dataset_snapshot("model_data", 0, {"model_val": 10})
+    first.conn.close()
+
+    recorder = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    recorder._store_dataset_snapshot("model_data", 1, [])
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute('SELECT model_val FROM "model_data"').fetchall() == [(10,)]
+
+    recorder._store_dataset_snapshot("model_data", 1, {"model_val": 20})
+    recorder._store_dataset_snapshot("model_data", 2, {"model_val": 21})
+    assert recorder.query('SELECT model_val FROM "model_data"').iloc[:, 0].tolist() == [
+        20,
+        21,
+    ]
+    recorder.conn.close()
+
+
+def test_sql_recorder_hides_existing_output_until_first_write(tmp_path):
+    """A new SQL recorder reports no rows before its first write."""
+    db_path = tmp_path / "runs.sqlite"
+    first = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    first._store_dataset_snapshot("model_data", 0, {"model_val": 10})
+    first.conn.close()
+
+    recorder = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    assert recorder.get_table_dataframe("model_data").empty
+    assert recorder.summary()["model_data"]["rows"] == 0
+    recorder.conn.close()
+
+
+def test_sql_recorder_rejects_existing_table(tmp_path):
+    """SQL if_exists='fail' rejects a table during recorder construction."""
+    db_path = tmp_path / "runs.sqlite"
+    first = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    first._store_dataset_snapshot("model_data", 0, {"model_val": 10})
+    first.conn.close()
+
+    with pytest.raises(ValueError, match="already exists"):
+        SQLDataRecorder(
+            MockModel(n=1),
+            {"model_data": DatasetConfig()},
+            db_path=str(db_path),
+            if_exists="fail",
+        )
+
+
+def test_sql_recorder_allows_if_exists_fail_for_new_table(tmp_path):
+    """SQL if_exists='fail' allows recorder creation when no table exists."""
+    recorder = SQLDataRecorder(
+        MockModel(n=1),
+        {"model_data": DatasetConfig()},
+        db_path=str(tmp_path / "runs.sqlite"),
+        if_exists="fail",
+    )
+
+    assert recorder.metadata["model_data"]["has_written"] is False
+    recorder.conn.close()
+
+
+def test_sql_recorder_ignores_unsupported_empty_snapshot(tmp_path):
+    """Unsupported empty snapshots preserve existing SQL output until a write."""
+    db_path = tmp_path / "runs.sqlite"
+    first = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    first._store_dataset_snapshot("model_data", 0, {"model_val": 10})
+    first.conn.close()
+
+    recorder = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    recorder._store_dataset_snapshot("model_data", 1, None)
+
+    assert recorder.metadata["model_data"]["has_written"] is False
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute('SELECT model_val FROM "model_data"').fetchall() == [(10,)]
+    recorder.conn.close()
+
+
+def test_sql_recorder_rolls_back_failed_first_write(tmp_path, monkeypatch):
+    """A failed first write preserves the previous table and metadata."""
+    db_path = tmp_path / "runs.sqlite"
+    first = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    first._store_dataset_snapshot("model_data", 0, {"model_val": 10})
+    first.conn.close()
+
+    recorder = SQLDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    original_dataframe = pd.DataFrame
+
+    def fail_dataframe(*args, **kwargs):
+        raise RuntimeError("simulated write failure")
+
+    monkeypatch.setattr(pd, "DataFrame", fail_dataframe)
+    with pytest.raises(RuntimeError, match="simulated write failure"):
+        recorder._store_dataset_snapshot("model_data", 1, {"model_val": 20})
+    monkeypatch.setattr(pd, "DataFrame", original_dataframe)
+
+    assert recorder.metadata["model_data"]["has_written"] is False
+    assert (
+        recorder.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'model_data'"
+        ).shape[0]
+        == 1
+    )
+    assert recorder.query('SELECT model_val FROM "model_data"').iloc[:, 0].tolist() == [
+        10
+    ]
+    recorder.conn.close()
+
+
+def test_sql_recorder_reuses_path_through_public_collection(tmp_path):
+    """Two model runs on one path replace output at the first write."""
+    db_path = tmp_path / "runs.sqlite"
+
+    first_model = MockModel(n=1)
+    first = SQLDataRecorder(
+        first_model, {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    first_model.step()
+    first.conn.close()
+
+    second_model = MockModel(n=1)
+    second = SQLDataRecorder(
+        second_model, {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
+    assert second.get_table_dataframe("model_data").empty
+    second_model.step()
+    result = second.get_table_dataframe("model_data")
+    assert len(result) > 0
+    assert result["time"].min() == 0
+    second.conn.close()
+
+
 def test_recorder_with_disabled_dataset():
     """Test that disabled datasets are not collected."""
     model = MockModel(n=5)
@@ -1393,6 +1629,8 @@ def test_empty_recording_has_time_column(tmp_path, recorder_class):
     df = recorder.get_table_dataframe("model_data")
     assert df.empty
     assert df.columns.tolist() == ["time"]
+    if recorder_class is SQLDataRecorder:
+        recorder.conn.close()
 
 
 @pytest.mark.parametrize(
@@ -1727,3 +1965,118 @@ def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file)
         assert destination.read_bytes() == original
     else:
         assert not destination.exists()
+
+
+class ValueAgent(Agent):
+    """An agent with a value, not shared with datasets of other tests."""
+
+    def __init__(self, model):
+        """Initialize the agent."""
+        super().__init__(model)
+        self.value = 1
+
+
+RECORDER_KINDS = ["memory", "json", "parquet", "sql"]
+ENTRY_POINTS = ["add_dataset", "record", "config"]
+
+
+def _recorder_for(kind, model, tmp_path, config=None):
+    """Create a recorder of the given kind for the model."""
+    match kind:
+        case "memory":
+            return DataRecorder(model, config)
+        case "json":
+            return JSONDataRecorder(model, config, output_dir=tmp_path)
+        case "parquet":
+            return ParquetDataRecorder(model, config, output_dir=tmp_path)
+        case "sql":
+            return SQLDataRecorder(model, config)
+
+
+def _model_with_dataset():
+    """Return a model with one tracked dataset called agents."""
+    model = Model()
+    ValueAgent(model)
+    dataset = model.data_registry.track_agents(model.agents, "agents", ["value"])
+    return model, dataset
+
+
+def _dataset_of_another_model():
+    """Return a dataset that belongs to a different model."""
+    other = Model()
+    ValueAgent(other)
+    return other.data_registry.track_agents(other.agents, "foreign", ["value"])
+
+
+def _record_through(recorder, dataset, entry):
+    """Record a dataset through one of the entry points."""
+    if entry == "record":
+        dataset.record(recorder)
+    else:
+        recorder.add_dataset(dataset)
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize("entry", ENTRY_POINTS)
+def test_dataset_already_recorded_is_refused(kind, entry, tmp_path):
+    """Every entry point refuses the same dataset twice, and keeps the data."""
+    model, dataset = _model_with_dataset()
+    if entry == "config":
+        recorder = _recorder_for(
+            kind, model, tmp_path, config={"agents": DatasetConfig()}
+        )
+    else:
+        recorder = _recorder_for(kind, model, tmp_path)
+        _record_through(recorder, dataset, entry)
+    model.step()
+    before = recorder.get_table_dataframe("agents")["time"].tolist()
+
+    with pytest.raises(ValueError, match="already being recorded"):
+        _record_through(recorder, dataset, entry)
+
+    assert recorder.get_table_dataframe("agents")["time"].tolist() == before
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize("entry", ENTRY_POINTS)
+def test_dataset_of_another_model_is_refused(kind, entry, tmp_path):
+    """Every entry point refuses a dataset that is not this model's."""
+    model, _ = _model_with_dataset()
+    foreign = _dataset_of_another_model()
+
+    if entry == "config":
+        with pytest.raises(ValueError, match="not in this model's data registry"):
+            _recorder_for(kind, model, tmp_path, config={"foreign": DatasetConfig()})
+        return
+
+    recorder = _recorder_for(kind, model, tmp_path)
+    with pytest.raises(ValueError, match="not in this model's data registry"):
+        _record_through(recorder, foreign, entry)
+
+    assert "foreign" not in recorder.configs
+    model.step()
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+def test_two_recorders_record_the_same_dataset(kind, tmp_path):
+    """The claim is per recorder, so a second backend can record the same dataset."""
+    model, dataset = _model_with_dataset()
+    first = _recorder_for(kind, model, tmp_path)
+    second = _recorder_for(kind, model, tmp_path / "second")
+
+    dataset.record(first)
+    dataset.record(second)
+    model.step()
+
+    assert first.get_table_dataframe("agents")["time"].tolist() == [0.0]
+    assert second.get_table_dataframe("agents")["time"].tolist() == [0.0]
+
+
+def test_closed_dataset_is_refused():
+    """A dataset that has been closed cannot be recorded."""
+    model, dataset = _model_with_dataset()
+    recorder = DataRecorder(model)
+    dataset.close()
+
+    with pytest.raises(RuntimeError, match="has been closed"):
+        recorder.add_dataset(dataset)
