@@ -245,6 +245,7 @@ class ComputedState:
     __slots__ = [
         "__weakref__",
         "dependencies",
+        "explicit_dependency_changed",
         "func",
         "is_dirty",
         "name",
@@ -273,6 +274,7 @@ class ComputedState:
         self.func = func
         self.value = None
         self.is_dirty = True
+        self.explicit_dependency_changed = False
         self.parents: weakref.WeakKeyDictionary[HasEmitters, dict[str, Any]] = (
             weakref.WeakKeyDictionary()
         )
@@ -284,17 +286,27 @@ class ComputedState:
                     obs_name = dep_spec[0]
                     signal_types = dep_spec[1:]
                     for signal_type in signal_types:
-                        owner.observe(obs_name, signal_type, self._set_dirty)
+                        owner.observe(
+                            obs_name,
+                            signal_type,
+                            self._set_dirty_from_explicit_dependency,
+                        )
                         self.dependencies.append((obs_name, signal_type))
                 elif isinstance(dep_spec, tuple) and len(dep_spec) == 1:
                     obs_name = dep_spec[0]
-                    owner.observe(obs_name, ALL, self._set_dirty)
+                    owner.observe(
+                        obs_name, ALL, self._set_dirty_from_explicit_dependency
+                    )
                     self.dependencies.append((obs_name, ALL))
 
     def _set_dirty(self, signal):
         if not self.is_dirty:
             self.is_dirty = True
             self.owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
+
+    def _set_dirty_from_explicit_dependency(self, signal):
+        self.explicit_dependency_changed = True
+        self._set_dirty(signal)
 
     def _record_access(
         self, parent: HasEmitters, name: str, current_value: Any
@@ -361,6 +373,7 @@ class ComputedState:
             p.observe(attr, ALL, self._set_dirty)
 
         self.is_dirty = False
+        self.explicit_dependency_changed = False
         return self.value
 
 
@@ -409,21 +422,21 @@ def computed_property(
                 state = getattr(self, key)
 
             if state.is_dirty:
-                changed = False
+                changed = state.explicit_dependency_changed or not state.parents
 
-                # Check if parents actually changed
-                if not state.parents:
-                    changed = True
-                else:
+                if not changed:
+                    # Check if parents actually changed
                     for parent, observations in state.parents.items():
                         if parent is None:
                             changed = True
                             break
+
                         for attr, old_val in observations.items():
                             current_val = getattr(parent, attr)
-                            if _has_changed(old_val, current_val):
+                            if _has_changed(current_val, old_val):
                                 changed = True
                                 break
+
                         if changed:
                             break
 
