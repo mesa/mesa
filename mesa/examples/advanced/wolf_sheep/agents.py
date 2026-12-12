@@ -70,6 +70,16 @@ class Animal(Agent):
 class Sheep(Animal):
     """A sheep that walks around, reproduces (asexually) and gets eaten."""
 
+    def step(self):
+        """Move and reproduce without starvation when grass is disabled."""
+        if self.model.grass:
+            super().step()
+            return
+
+        self.move()
+        if self.random.random() < self.p_reproduce:
+            self.spawn_offspring()
+
     def feed(self):
         """If possible, eat grass at current location."""
         grass_patch = next(
