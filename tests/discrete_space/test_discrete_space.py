@@ -3,6 +3,7 @@
 import copy
 import gc
 import itertools
+import math
 import pickle
 import random
 import random as stdlib_random
@@ -914,7 +915,7 @@ def test_grid_validate_parameters():
     with pytest.raises(TypeError, match="Torus must be a boolean"):
         OrthogonalMooreGrid((5, 5), torus="true", random=random.Random(42))
 
-    with pytest.raises(TypeError, match="capacity must be an integer or float"):
+    with pytest.raises(TypeError, match="capacity must be an integer"):
         OrthogonalMooreGrid((5, 5), capacity="invalid", random=random.Random(42))
 
 
@@ -2967,10 +2968,10 @@ _SPACE_FACTORIES = {
 @pytest.mark.parametrize("space", _SPACE_FACTORIES)
 @pytest.mark.parametrize(
     ("capacity", "expected"),
-    [(3, 3), (np.int64(3), 3), (np.uint8(3), 3), (np.float32(2.0), 2.0)],
+    [(3, 3), (np.int64(3), 3), (np.uint8(3), 3), (0, 0)],
 )
-def test_capacity_accepts_python_and_numpy_numbers(space, capacity, expected):
-    """Capacity may be a Python or numpy number, and cells get a plain Python number."""
+def test_capacity_accepts_python_and_numpy_integers(space, capacity, expected):
+    """Capacity may be a Python or NumPy integer, and cells get a plain Python int."""
     grid = _SPACE_FACTORIES[space](capacity)
     assert grid.capacity == expected
     assert type(grid.capacity) is type(expected)
@@ -2979,11 +2980,20 @@ def test_capacity_accepts_python_and_numpy_numbers(space, capacity, expected):
 
 
 @pytest.mark.parametrize("space", _SPACE_FACTORIES)
-@pytest.mark.parametrize("capacity", [True, np.True_, "3"])
-def test_capacity_rejects_non_numbers(space, capacity):
-    """Capacity must be a number or None, not a boolean."""
-    with pytest.raises(TypeError, match="capacity must be an integer or float"):
+@pytest.mark.parametrize(
+    "capacity", [True, np.True_, "3", 2.0, 2.5, np.float32(2.0), math.inf]
+)
+def test_capacity_rejects_non_integers(space, capacity):
+    """Capacity must be an integer or None, not a boolean or a float."""
+    with pytest.raises(TypeError, match="capacity must be an integer, or None"):
         _SPACE_FACTORIES[space](capacity)
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+def test_capacity_rejects_negative_values(space):
+    """A negative capacity is meaningless."""
+    with pytest.raises(ValueError, match="capacity must not be negative"):
+        _SPACE_FACTORIES[space](-1)
 
 
 @pytest.mark.parametrize(

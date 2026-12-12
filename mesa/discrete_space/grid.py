@@ -94,7 +94,7 @@ class Grid(DiscreteSpace[T]):
         self,
         dimensions: Sequence[int],
         torus: bool = False,
-        capacity: float | None = None,
+        capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[T] = Cell,
         cell_size: float | Sequence[float] = 1.0,
@@ -667,7 +667,7 @@ class HexGrid(Grid[T]):
         self,
         dimensions: Sequence[int],
         torus: bool = False,
-        capacity: float | None = None,
+        capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[T] = Cell,
     ) -> None:
