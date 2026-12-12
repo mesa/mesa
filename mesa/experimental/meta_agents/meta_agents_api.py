@@ -193,7 +193,11 @@ class MetaAgents:
             meta_attributes: Attributes to set on the group. When a group is
                 reused, these are set on the existing group.
             meta_methods: Methods to bind to the group. When a group is
-                reused, these are bound to the existing group.
+                reused, these are bound to the existing group. Injected methods
+                are callable bindings exposing ``__func__`` and ``__self__``,
+                not native ``types.MethodType`` instances. This experimental
+                representation may be revisited when meta-agents are promoted
+                to the stable API.
             relation: Membership relation label for ``agents`` (default
                 ``"member"``). Ignored when ``memberships`` is given.
             memberships: Alternative to ``agents``; a list of

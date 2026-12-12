@@ -10,10 +10,11 @@ from __future__ import annotations
 import copyreg
 import functools
 from collections.abc import Callable, Iterable
-from types import MethodType, prepare_class
+from types import prepare_class
 from typing import Any, cast
 
 from mesa.agent import Agent
+from mesa.utils import _SerializableMethod
 
 
 def _unique_id_sort_key(agent: Agent) -> tuple[bool, str]:
@@ -74,7 +75,7 @@ def _apply_meta_methods(
 ) -> None:
     """Bind resolved meta-agent methods to an instance."""
     for name, method in (meta_methods or {}).items():
-        setattr(meta_agent, name, MethodType(method, meta_agent))
+        setattr(meta_agent, name, _SerializableMethod(method, meta_agent))
 
 
 def _find_existing_meta_agent(

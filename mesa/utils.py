@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import types
 from collections.abc import Callable, Sequence
+from copy import deepcopy
 from functools import partial
 from types import MethodType
 from typing import Any
@@ -131,6 +132,51 @@ def convert_numpy_scalar(value: Any) -> int | float | bool:
     raise TypeError(f"{type(value).__name__} is not a numpy scalar")
 
 
+class _SerializableMethod:
+    """Bind a callable immutably while pickling its function and owner directly."""
+
+    __slots__ = ("__func__", "__self__", "__weakref__")
+
+    def __init__(self, function: Callable, owner: Any):
+        """Store the callable and its bound owner."""
+        if not callable(function):
+            raise TypeError("first argument must be callable")
+        self.__func__ = function
+        self.__self__ = owner
+
+    def __setattr__(self, name, value):
+        """Allow slots to be initialized once, preserving the binding's hash."""
+        if hasattr(self, name):
+            raise AttributeError("_SerializableMethod is immutable")
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        raise AttributeError("_SerializableMethod is immutable")
+
+    def __call__(self, /, *args, **kwargs):
+        """Call the function with its bound owner."""
+        return self.__func__(self.__self__, *args, **kwargs)
+
+    def __eq__(self, other):
+        if not isinstance(other, (MethodType, _SerializableMethod)):
+            return NotImplemented
+        return self.__self__ is other.__self__ and self.__func__ == other.__func__
+
+    def __hash__(self):
+        # Native methods remain hashable even when their owner is unhashable.
+        return hash(MethodType(self.__func__, self.__self__))
+
+    def __reduce__(self):
+        return type(self), (self.__func__, self.__self__)
+
+    def __deepcopy__(self, memo):
+        """Copy the owner while preserving the underlying callable."""
+        owner = deepcopy(self.__self__, memo)
+        if id(self) not in memo:
+            memo[id(self)] = type(self)(self.__func__, owner)
+        return memo[id(self)]
+
+
 def create_callable_reference(
     function: Callable[..., None],
     error_message: str = "function must be alive at Event creation.",
@@ -142,7 +188,8 @@ def create_callable_reference(
         error_message: the message of the ValueError raised for a lambda
 
     Returns:
-        A WeakMethod for a bound method, otherwise a weak reference.
+        A WeakMethod for a native bound method or _SerializableMethod binding,
+        otherwise a weak reference.
 
     Raises:
         TypeError: if function is not callable or cannot be weak-referenced
@@ -154,7 +201,7 @@ def create_callable_reference(
     if isinstance(function, types.FunctionType) and function.__name__ == "<lambda>":
         raise ValueError(error_message)
 
-    if isinstance(function, MethodType):
+    if isinstance(function, (MethodType, _SerializableMethod)):
         function_ref = WeakMethod(function)
     else:
         try:
