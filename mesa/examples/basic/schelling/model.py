@@ -13,7 +13,7 @@ class SchellingScenario(Scenario):
         height: Height of the grid
         density: Initial chance for a cell to be populated (0-1)
         minority_pc: Chance for an agent to be in minority class (0-1)
-        homophily: Minimum number of similar neighbors needed for happiness
+        homophily: Minimum fraction of similar neighbors needed for happiness (0-1)
         radius: Search radius for checking neighbor similarity
         rng: Seed for reproducibility
     """

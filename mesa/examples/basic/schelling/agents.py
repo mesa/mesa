@@ -12,7 +12,7 @@ class SchellingAgent(CellAgent):
         Args:
             model: The model instance the agent belongs to
             agent_type: Indicator for the agent's type (minority=1, majority=0)
-            homophily: Minimum number of similar neighbors needed for happiness
+            homophily: Minimum fraction of similar neighbors needed for happiness (0-1)
             radius: Search radius for checking neighbor similarity
         """
         super().__init__(model)
