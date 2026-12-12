@@ -478,6 +478,33 @@ def test_peek_inside_a_computed_property_keeps_cycle_tracking():
     assert core._EVALUATIONS == []
 
 
+def test_computed_property_writes_an_observable_twice():
+    """Writing an observable twice is not a cycle, even if an observer reads it."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a
+            self.b = self.a + 1
+            return self.a
+
+    pair = Pair()
+    pair.a, pair.b = 1, 0
+    seen = []
+
+    def record_b(signal):
+        seen.append(pair.b)
+
+    pair.observe("b", ObservableSignals.CHANGED, record_b)
+
+    assert pair.result == 1
+    assert seen == [1, 2]
+    assert core._EVALUATIONS == []
+
+
 def test_computed_dynamic_dependencies():
     """Test that dependencies are correctly pruned (cleared) when code paths change.
 

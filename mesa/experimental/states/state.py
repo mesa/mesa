@@ -243,16 +243,19 @@ class ContinuousState(BaseObservable):
         self._refresh_rate_if_dirty(state, instance)
         return state["current_rate"]
 
+    def _calculate_value(self, instance: HasEmitters) -> float:
+        """Extrapolate the state to the current time without recording a read."""
+        state = self._get_state(instance)
+        self._refresh_rate_if_dirty(state, instance)
+        current_time = instance.model.peek("time", 0.0)
+        return self._extrapolate(state, current_time - state["last_time"])
+
     def __get__(self, instance: HasEmitters, owner: type | None = None) -> Any:
         """Extrapolate and return the continuous state."""
         if instance is None:
             return self
 
-        state = self._get_state(instance)
-        self._refresh_rate_if_dirty(state, instance)
-        current_time = instance.model.peek("time", 0.0)
-        dt = current_time - state["last_time"]
-        current_value = self._extrapolate(state, dt)
+        current_value = self._calculate_value(instance)
 
         if core._EVALUATIONS:
             core._record_read(instance, self.public_name, current_value)
@@ -272,7 +275,9 @@ class ContinuousState(BaseObservable):
         has_subscribers = instance._has_subscribers(
             self.public_name, ObservableSignals.CHANGED
         )
-        old_value = self.__get__(instance) if has_subscribers else None
+        # Reading through __get__ would record a read by the computation that is
+        # writing this state, and make that computation depend on it.
+        old_value = self._calculate_value(instance) if has_subscribers else None
 
         state["base_value"] = float(value)
         state["last_time"] = current_time
@@ -290,6 +295,7 @@ class ContinuousState(BaseObservable):
                 old=old_value,
                 new=float(value),
             )
+            core._forget_read(instance, self.public_name)
 
 
 def _snapshot_continuous_state(instance: Agent, name: str, message: Any = None) -> None:

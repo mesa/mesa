@@ -88,6 +88,18 @@ def _find_dependent_computation(
     return None
 
 
+def _forget_read(instance: HasEmitters, name: str) -> None:
+    """Forget a read of ``instance.name`` by the computation being evaluated.
+
+    Called after a write has notified its observers. A computation that had
+    read the observable itself could not have written it, so any read of it
+    now on record was made by an observer, and must not turn a second write
+    into a cycle.
+    """
+    if _EVALUATIONS:
+        _EVALUATIONS[-1][1].discard(_hashable_signal(instance, name))
+
+
 class BaseObservable:
     """Base class for all Observables.
 
@@ -258,6 +270,7 @@ class Observable(BaseObservable):
                 old=old_value,
                 new=value,
             )
+            _forget_read(instance, self.public_name)
 
 
 class ComputedState:

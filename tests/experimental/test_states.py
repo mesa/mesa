@@ -518,6 +518,31 @@ class TestCyclicalDependency:
         assert tram.distance_left == pytest.approx(88.0)
         assert signals_core._EVALUATIONS == []
 
+    def test_computed_property_writes_a_state_twice(self, model: TramModel) -> None:
+        """A computation may write a state twice while the state has a subscriber."""
+
+        class Battery(Agent, HasEmitters):
+            charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.changes = []
+                self.observe("charge", ObservableSignals.CHANGED, self.record_change)
+
+            def record_change(self, signal) -> None:
+                self.changes.append(signal.additional_kwargs["new"])
+
+            @computed_property
+            def recharged(self) -> float:
+                self.charge = 5.0
+                self.charge = 8.0
+                return self.charge
+
+        battery = Battery(model)
+        assert battery.recharged == 8.0
+        assert battery.changes == [5.0, 8.0]
+        assert signals_core._EVALUATIONS == []
+
 
 class TestThresholdRemoval:
     """Tests for removing an agent with a pending Threshold."""
