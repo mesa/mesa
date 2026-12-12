@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import abc
 import operator
-import weakref
 from collections import Counter
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
@@ -614,9 +613,6 @@ class DataRegistry:
         """
         self.model = model
         self.datasets = {}
-        # dataset -> the recorders recording it. Weak, so a dropped recorder does
-        # not keep its claim.
-        self._recordings: dict[Any, weakref.WeakSet] = {}
         # agent class -> the NumpyAgentDataSets that new agents of it join
         self._agent_datasets: dict[type[Agent], list[NumpyAgentDataSet]] = {}
         # untracked agent classes already checked not to subclass a tracked one
@@ -672,37 +668,6 @@ class DataRegistry:
                     f"{agent_class.__name__} agents, which the dataset would not "
                     "include. Create the dataset before creating the agents."
                 )
-
-    def claim_for_recording(self, dataset: DataSet, recorder: BaseDataRecorder) -> None:
-        """Record that a recorder records a dataset, or refuse the claim.
-
-        The claim is kept here rather than in a recorder, so every recorder
-        backend and every entry point (``BaseDataRecorder.add_dataset``, the
-        config passed to a recorder, and ``DataSet.record``) agrees on what is
-        already being recorded, and a dataset of another model cannot be
-        recorded at all.
-
-        Args:
-            dataset: the dataset the recorder wants to record.
-            recorder: the recorder that wants to record it.
-
-        Raises:
-            ValueError: if the dataset is not in this registry, or this recorder
-                already records it.
-            RuntimeError: if the dataset has been closed.
-        """
-        if self.datasets.get(dataset.name) is not dataset:
-            raise ValueError(
-                f"Dataset '{dataset.name}' is not in this model's data registry; "
-                "register it before recording it"
-            )
-        check_closed = getattr(dataset, "_check_closed", None)
-        if check_closed is not None:
-            check_closed()
-        recorders = self._recordings.setdefault(dataset, weakref.WeakSet())
-        if recorder in recorders:
-            raise ValueError(f"Dataset '{dataset.name}' is already being recorded")
-        recorders.add(recorder)
 
     def _register(self, dataset: DataSet) -> None:
         self.datasets[dataset.name] = dataset
