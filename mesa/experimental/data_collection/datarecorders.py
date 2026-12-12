@@ -590,7 +590,7 @@ class ParquetDataRecorder(BaseDataRecorder):
                 summary_data[name] = {
                     "enabled": self.configs[name].enabled,
                     "interval": self.configs[name].interval,
-                    "rows": 0,
+                    "rows": len(self.buffers[name]),
                     "size_mb": 0,
                     "next_collection": self.configs[name]._next_collection,
                 }
