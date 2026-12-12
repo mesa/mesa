@@ -16,6 +16,7 @@ from mesa.visualization.solara_viz import (
     Slider,
     SolaraViz,
     _build_model_init_kwargs,
+    _check_model_params,
 )
 
 
@@ -211,5 +212,53 @@ def test_reset_preserves_existing_scenario_parameters(model_parameters, expected
         assert model.value.scenario.n == expected_n
         assert model.value.scenario.width == 20
         assert model.value.scenario.height == 15
+    finally:
+        rc.close()
+
+
+class PopulationModel(mesa.Model):
+    """A population model configured through a scenario."""
+
+    def __init__(self, scenario):
+        """Initialize agents using the scenario population."""
+        super().__init__(scenario=scenario)
+        mesa.Agent.create_agents(self, scenario.population)
+
+
+@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+def test_dynamic_scenario_parameter_validation(scenario_class):
+    """Accept parameters supplied directly to a scenario instance."""
+    model = PopulationModel(scenario=scenario_class(rng=42, population=50))
+
+    _check_model_params(
+        model,
+        {"population": Slider("Population", 50, 10, 100, 10)},
+    )
+
+
+@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+def test_reset_with_dynamic_scenario_parameters(scenario_class):
+    """Route instance-defined scenario parameters correctly on reset."""
+    model = solara.reactive(
+        PopulationModel(scenario=scenario_class(rng=42, population=50))
+    )
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive({"population": 60}),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+        assert model.value.scenario.population == 60
+        assert len(model.value.agents) == 60
     finally:
         rc.close()
