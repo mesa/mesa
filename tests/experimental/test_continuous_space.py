@@ -933,22 +933,25 @@ def test_new_agent_does_not_inherit_a_removed_position():
 
 
 @pytest.mark.parametrize("torus", [False, True])
-def test_distance_query_allows_removal_during_iteration(torus):
-    """All queried agents must be visited when removed during iteration."""
+@pytest.mark.parametrize("radius", [3, 4])
+def test_distance_query_allows_removal_during_iteration(torus, radius):
+    """All qualifying agents must be removed without skipping any."""
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
 
-    for x in (1, 2, 3):
-        ContinuousSpaceAgent(space, model, position=[x, 0])
+    original = [
+        ContinuousSpaceAgent(space, model, position=[x, 0]) for x in (1, 2, 3, 4)
+    ]
 
     distances, agents = space.calculate_distances([0, 0])
 
     for agent, distance in zip(agents, distances):
-        if distance <= 3:
+        if distance <= radius:
             agent.remove()
 
-    assert len(space.agents) == 0
-    assert len(model.agents) == 0
+    expected = original[radius:]
+    assert list(space.agents) == expected
+    assert list(model.agents) == expected
 
 
 @pytest.mark.parametrize("torus", [False, True])
