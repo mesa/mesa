@@ -14,6 +14,7 @@ import pytest
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.collections import PathCollection
 from matplotlib.colors import to_hex, to_rgba
 from PIL import Image
 
@@ -370,7 +371,10 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
         renderer.render()
 
         actual = []
-        for collection in renderer.canvas.collections:
+        agent_collections = [
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        ]
+        for collection in agent_collections:
             collection_marker = next(
                 marker
                 for marker, color in marker_colors.items()
@@ -563,7 +567,10 @@ def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
         renderer.render()
 
         actual = []
-        for collection in renderer.canvas.collections:
+        agent_collections = [
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        ]
+        for collection in agent_collections:
             collection_marker = next(
                 marker
                 for marker, color in marker_colors.items()
