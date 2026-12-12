@@ -426,20 +426,10 @@ class Grid(DiscreteSpace[T]):
 
         if self._try_random:
             # Limit attempts to avoid infinite loops on full grids
-            randbelow = (
-                random._randbelow if type(random).choice is Random.choice else None
-            )
-            if randbelow is not None:
-                n = len(cells)
-                for _ in range(self._MAX_RANDOM_PROBES):
-                    cell = cells[randbelow(n)]
-                    if not cell._agents:
-                        return cell
-            else:
-                for _ in range(self._MAX_RANDOM_PROBES):
-                    cell = random.choice(cells)
-                    if not cell._agents:
-                        return cell
+            for _ in range(self._MAX_RANDOM_PROBES):
+                cell = random.choice(cells)
+                if cell.is_empty:
+                    return cell
 
         empty_layer = self.property_layers["empty"]
         empty_indices = np.flatnonzero(empty_layer)
@@ -524,26 +514,6 @@ class Grid(DiscreteSpace[T]):
                 n_coord = tuple(nc % d for nc, d in zip(n_coord, self.dimensions))
             if all(0 <= nc < d for nc, d in zip(n_coord, self.dimensions)):
                 cell.connect(self._cells[n_coord], d_coord)
-
-    def _connect_cells_2d_with_offsets(self, offsets: list[tuple[int, int]]) -> None:
-        """Connect all 2D grid cells using the given relative coordinate offsets."""
-        cells = self._cells
-        height, width = self.dimensions
-        grid = [[cells[i, j] for j in range(width)] for i in range(height)]
-        torus = self.torus
-
-        for i, row in enumerate(grid):
-            for j, cell in enumerate(row):
-                conns = cell.connections
-                for di, dj in offsets:
-                    ni, nj = i + di, j + dj
-                    if torus:
-                        ni %= height
-                        nj %= width
-                    if 0 <= ni < height and 0 <= nj < width:
-                        conns[(di, dj)] = grid[ni][nj]
-
-        self._celllist[0]._clear_cache()
 
     def _connect_single_cell_2d(self, cell: T, offsets: list[tuple[int, int]]) -> None:
         i, j = cell.coordinate
@@ -633,7 +603,8 @@ class OrthogonalMooreGrid(Grid[T]):
         ]
         # fmt: on
 
-        self._connect_cells_2d_with_offsets(offsets)
+        for cell in self.all_cells:
+            self._connect_single_cell_2d(cell, offsets)
 
     def _connect_cells_nd(self) -> None:
         offsets = list(product([-1, 0, 1], repeat=len(self.dimensions)))
@@ -663,7 +634,8 @@ class OrthogonalVonNeumannGrid(Grid[T]):
         ]
         # fmt: on
 
-        self._connect_cells_2d_with_offsets(offsets)
+        for cell in self.all_cells:
+            self._connect_single_cell_2d(cell, offsets)
 
     def _connect_cells_nd(self) -> None:
         offsets: list[tuple[int, ...]] = []

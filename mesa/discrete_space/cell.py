@@ -228,7 +228,7 @@ class Cell:
         self, radius: int, include_center: bool
     ) -> CellCollection[Cell]:
         """Create a CellCollection for the requested neighborhood."""
-        return CellCollection._from_dict(
+        return CellCollection[Cell](
             self._neighborhood(radius=radius, include_center=include_center),
             random=self.random,
         )
@@ -284,29 +284,27 @@ class Cell:
 
         # Use iterative BFS for radius > 1 to avoid RecursionError
         visited: set[Cell] = {self}
-        current_layer: list[Cell] = []
+        current_layer: list[Cell] = list(self.connections.values())
         neighborhood: dict[Cell, list[Agent]] = {}
 
-        for neighbor in self.connections.values():
+        # Add immediate neighbors (radius=1)
+        for neighbor in current_layer:
             if neighbor not in visited:
                 visited.add(neighbor)
-                current_layer.append(neighbor)
                 neighborhood[neighbor] = neighbor._agents
 
-        last_step = radius - 2
-        for step in range(radius - 1):
-            if not current_layer:
-                break  # No more cells to explore
+        # Expand outward for remaining radius levels
+        for _ in range(radius - 1):
             next_layer: list[Cell] = []
-            expand = step < last_step
             for cell in current_layer:
                 for neighbor in cell.connections.values():
                     if neighbor not in visited:
                         visited.add(neighbor)
+                        next_layer.append(neighbor)
                         neighborhood[neighbor] = neighbor._agents
-                        if expand:
-                            next_layer.append(neighbor)
             current_layer = next_layer
+            if not current_layer:
+                break  # No more cells to explore
 
         # Handle center inclusion
         if include_center:

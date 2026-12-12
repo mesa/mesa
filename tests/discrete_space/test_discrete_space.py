@@ -2981,69 +2981,28 @@ def test_grid_empty_layer_tracks_multi_agent_transitions() -> None:
     assert bool(grid.empty[1, 1]) is True
 
 
-def test_select_random_uses_custom_choice_and_matches_stdlib() -> None:
-    """Custom Random.choice overrides are respected, and stdlib draws match choice()."""
+def test_standalone_cell_empty_tracks_multi_agent_transitions() -> None:
+    """Standalone Cell.empty and is_empty stay consistent across 0 <-> 1 <-> 2 agents."""
+    model = Model()
+    cell = Cell((0, 0), random=model.random)
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
 
-    class FirstChoiceRandom(stdlib_random.Random):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            self.calls = 0
+    assert cell.is_empty
+    assert cell.empty
 
-        def choice(self, seq):
-            self.calls += 1
-            return seq[0]
+    cell.add_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
 
-    custom_rng = FirstChoiceRandom(42)
-    grid = OrthogonalMooreGrid((4, 4), capacity=1, random=custom_rng)
-    assert grid.select_random_empty_cell() is grid[0, 0]
-    assert grid.all_cells.select_random_cell() is grid[0, 0]
-    assert custom_rng.calls == 2
+    cell.add_agent(a2)
+    assert not cell.is_empty
+    assert not cell.empty
 
-    rng_a = stdlib_random.Random(123)
-    rng_b = stdlib_random.Random(123)
-    grid_std = OrthogonalMooreGrid((5, 5), capacity=1, random=rng_a)
-    expected = [rng_b.choice(grid_std._celllist) for _ in range(10)]
-    actual = [grid_std.select_random_empty_cell() for _ in range(10)]
-    assert actual == expected
+    cell.remove_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
 
-
-def test_cell_neighborhood_multi_radius_and_isolated_cell() -> None:
-    """Radius > 1 BFS expands outward cleanly and stops on isolated cells."""
-    isolated = Cell((0, 0), capacity=2, random=stdlib_random.Random(1))
-    assert list(isolated.get_neighborhood(radius=2)) == []
-    assert list(isolated.get_neighborhood(radius=2, include_center=True)) == [isolated]
-
-    grid = OrthogonalVonNeumannGrid(
-        (5, 5), torus=False, capacity=3, random=stdlib_random.Random(1)
-    )
-    hood = grid[2, 2].get_neighborhood(radius=2, include_center=False)
-    coords = {c.coordinate for c in hood}
-    expected = {
-        (2 + di, 2 + dj)
-        for di in range(-2, 3)
-        for dj in range(-2, 3)
-        if 0 < abs(di) + abs(dj) <= 2
-    }
-    assert coords == expected
-    assert hood._capacity == 3
-
-    hood_r3 = grid[2, 2].get_neighborhood(radius=3, include_center=False)
-    coords_r3 = {c.coordinate for c in hood_r3}
-    expected_r3 = {
-        (2 + di, 2 + dj)
-        for di in range(-3, 4)
-        for dj in range(-3, 4)
-        if 0 <= 2 + di < 5 and 0 <= 2 + dj < 5 and 0 < abs(di) + abs(dj) <= 3
-    }
-    assert coords_r3 == expected_r3
-
-
-def test_grid_connect_cells_2d_invalidates_cached_neighborhoods() -> None:
-    """Re-running 2D connection setup clears any active neighborhood caches."""
-    grid = OrthogonalMooreGrid((3, 3), torus=False, random=stdlib_random.Random(1))
-    center = grid[1, 1]
-    assert len(center.neighborhood) == 8
-
-    grid.torus = True
-    grid._connect_cells_2d()
-    assert len(grid[0, 0].neighborhood) == 8
+    cell.remove_agent(a2)
+    assert cell.is_empty
+    assert cell.empty

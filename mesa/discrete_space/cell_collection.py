@@ -81,19 +81,6 @@ class CellCollection[T: Cell]:
             random = Random()
         self.random = random
 
-    @classmethod
-    def _from_dict(
-        cls,
-        cells: dict[T, list[CellAgent]],
-        random: Random,
-    ) -> CellCollection[T]:
-        """Create a CellCollection from an existing cells mapping without copying."""
-        collection = cls.__new__(cls)
-        collection._cells = cells
-        collection._capacity = next(iter(cells)).capacity if cells else None
-        collection.random = random
-        return collection
-
     def __iter__(self):
         """Iterate over the cells in this collection."""
         return iter(self._cells)
@@ -144,11 +131,7 @@ class CellCollection[T: Cell]:
                 raise LookupError("Cannot select random cell from empty collection")
             return default
 
-        cells = self.cells
-        random = self.random
-        if type(random).choice is Random.choice:
-            return cells[random._randbelow(len(cells))]
-        return random.choice(cells)
+        return self.random.choice(self.cells)
 
     def select_random_agent(self, default=RAISES) -> CellAgent | None:
         """Select a random agent from the collection.
