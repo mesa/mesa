@@ -21,6 +21,7 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
+from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
@@ -391,3 +392,19 @@ def test_tram_model():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+@pytest.mark.parametrize("max_iters", [10, 100])
+def test_epstein_max_iterations(max_iters):
+    """The model should stop at the configured maximum iteration."""
+    model = EpsteinCivilViolence(
+        width=10,
+        height=10,
+        scenario=EpsteinScenario(rng=42, max_iters=max_iters),
+    )
+
+    model.run_model()
+
+    assert model.time == max_iters
+    assert not model.running
+    assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
