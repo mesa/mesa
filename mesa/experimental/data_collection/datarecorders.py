@@ -23,7 +23,7 @@ import warnings
 import weakref
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -34,6 +34,24 @@ from .basedatarecorder import BaseDataRecorder, DatasetConfig
 
 if TYPE_CHECKING:
     from mesa.model import Model
+
+IfExists = Literal["replace", "fail"]
+
+
+def _check_if_exists(if_exists: str) -> IfExists:
+    """Return ``if_exists`` if it is a valid value, and raise otherwise.
+
+    Args:
+        if_exists: what to do with existing output, ``"replace"`` or ``"fail"``
+
+    Raises:
+        ValueError: if ``if_exists`` is not ``"replace"`` or ``"fail"``
+    """
+    if if_exists not in ("replace", "fail"):
+        raise ValueError(
+            f"if_exists must be either 'replace' or 'fail', got {if_exists!r}"
+        )
+    return if_exists
 
 
 @dataclass
@@ -301,12 +319,10 @@ class JSONDataRecorder(BaseDataRecorder):
         model,
         config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
         output_dir=".",
-        if_exists: str = "replace",
+        if_exists: IfExists = "replace",
     ):
         """Initialize JSON Recorder."""
-        if if_exists not in {"replace", "fail"}:
-            raise ValueError("if_exists must be either 'replace' or 'fail'")
-        self.if_exists = if_exists
+        self.if_exists = _check_if_exists(if_exists)
         self.output_dir = pathlib.Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.data: dict[str, deque] = {}
@@ -424,12 +440,10 @@ class ParquetDataRecorder(BaseDataRecorder):
         model,
         config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
         output_dir: str = ".",
-        if_exists: str = "replace",
+        if_exists: IfExists = "replace",
     ):
         """Initialize Parquet storage backend."""
-        if if_exists not in {"replace", "fail"}:
-            raise ValueError("if_exists must be either 'replace' or 'fail'")
-        self.if_exists = if_exists
+        self.if_exists = _check_if_exists(if_exists)
         self.output_dir = pathlib.Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -656,13 +670,11 @@ class SQLDataRecorder(BaseDataRecorder):
         model,
         config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
         db_path: str = ":memory:",
-        if_exists: str = "replace",
+        if_exists: IfExists = "replace",
     ):
         """Initialize SQL storage backend."""
-        if if_exists not in {"replace", "fail"}:
-            raise ValueError("if_exists must be either 'replace' or 'fail'")
         self.db_path = db_path
-        self.if_exists = if_exists
+        self.if_exists = _check_if_exists(if_exists)
         # __del__ can run in any thread that triggers garbage collection
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         # Finalize the connection independently of object-cycle collection;
