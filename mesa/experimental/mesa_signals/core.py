@@ -23,8 +23,6 @@ from collections import defaultdict, namedtuple
 from collections.abc import Callable, Generator, Iterable, MutableSequence
 from typing import Any, ClassVar, Literal
 
-import numpy as np
-
 from mesa.experimental.mesa_signals.signals_util import (
     ALL,
     Message,
@@ -349,7 +347,7 @@ def computed_property(
 
                         for attr, old_val in observations.items():
                             current_val = getattr(parent, attr)
-                            if _values_differ(current_val, old_val):
+                            if _has_changed(current_val, old_val):
                                 changed = True
                                 break
 
@@ -780,14 +778,6 @@ class HasEmitters:
             return getattr(self, name, default)
         finally:
             CURRENT_COMPUTED = prev
-
-
-def _values_differ(current_val, old_val):
-    """Check whether two observed values differ."""
-    if isinstance(current_val, np.ndarray) or isinstance(old_val, np.ndarray):
-        return not np.array_equal(current_val, old_val)
-
-    return current_val != old_val
 
 
 def descriptor_generator(

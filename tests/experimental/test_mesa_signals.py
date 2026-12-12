@@ -720,7 +720,7 @@ def test_dynamic_dependency_recomputes():
     assert model.total == 6
 
 
-def test_computed_property_recomputes_when_dependency_changes_back():
+def test_computed_property_skips_recompute_when_dependency_changes_back():
     """Test recomputation when a dependency changes and returns to its original value."""
     evaluations = []
 
@@ -743,6 +743,56 @@ def test_computed_property_recomputes_when_dependency_changes_back():
 
     assert model.total == 2
     assert len(evaluations) == 1
+
+
+def test_computed_property_chain_skips_recomputation_when_values_unchanged():
+    """Test that unchanged values prevent cascading recomputation."""
+    evaluations = {
+        "first": 0,
+        "second": 0,
+        "third": 0,
+    }
+
+    class Model(HasEmitters):
+        a = Observable()
+
+        @computed_property
+        def first(self):
+            evaluations["first"] += 1
+            return self.a * 2
+
+        @computed_property
+        def second(self):
+            evaluations["second"] += 1
+            return self.first * 2
+
+        @computed_property
+        def third(self):
+            evaluations["third"] += 1
+            return self.second * 0
+
+    model = Model()
+    model.a = 1
+
+    assert model.third == 0
+    assert evaluations == {
+        "first": 1,
+        "second": 1,
+        "third": 1,
+    }
+
+    # Change the dependency and then restore its original value.
+    model.a = 2
+    model.a = 1
+
+    assert model.third == 0
+
+    # No computed property in the chain should need recomputation.
+    assert evaluations == {
+        "first": 1,
+        "second": 1,
+        "third": 1,
+    }
 
 
 def test_ObservableList_negative_index_normalization():
