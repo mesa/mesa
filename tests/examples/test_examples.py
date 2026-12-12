@@ -23,8 +23,8 @@ from mesa.examples import (
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
-from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep
 from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
+from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -448,6 +448,8 @@ def test_wolf_sheep_reproduction_without_grass():
 
     assert sheep in model.agents
     assert len(model.agents_by_type[Sheep]) == population + 1
+
+
 @pytest.mark.parametrize("population", [200, 500])
 def test_sugarscape_unique_initial_locations(population):
     """Traders should start on distinct cells."""
