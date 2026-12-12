@@ -22,6 +22,7 @@ from mesa.examples import (
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
+from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -391,3 +392,41 @@ def test_tram_model():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+@pytest.mark.parametrize("grass", [True, False])
+def test_wolf_sheep_starvation_depends_on_grass(grass):
+    """Sheep should only lose energy and starve when grass is enabled."""
+    model = WolfSheep(
+        scenario=WolfSheepScenario(rng=42, grass=grass, sheep_reproduce=0)
+    )
+
+    for patch in model.agents_by_type.get(GrassPatch, ()):
+        patch.fully_grown = False
+
+    sheep = next(iter(model.agents_by_type[Sheep]))
+    sheep.energy = 0.5
+
+    sheep.step()
+
+    if grass:
+        assert sheep not in model.agents
+    else:
+        assert sheep in model.agents
+        assert sheep.energy == 0.5
+
+
+def test_wolf_sheep_reproduction_without_grass():
+    """Sheep can reproduce without grass regardless of their energy."""
+    model = WolfSheep(
+        scenario=WolfSheepScenario(rng=42, grass=False, sheep_reproduce=1)
+    )
+
+    sheep = next(iter(model.agents_by_type[Sheep]))
+    sheep.energy = 0.5
+    population = len(model.agents_by_type[Sheep])
+
+    sheep.step()
+
+    assert sheep in model.agents
+    assert len(model.agents_by_type[Sheep]) == population + 1
