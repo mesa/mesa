@@ -13,6 +13,7 @@ import numpy as np
 from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
 from mesa.experimental.data_collection import BaseDataRecorder, DatasetConfig
+from mesa.experimental.data_collection.snapshot import Schema, Snapshot
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -39,6 +40,10 @@ class DataSet(Protocol):
     @property
     def data(self) -> Any:
         """Return collected data."""
+        ...
+
+    def snapshot(self) -> Snapshot:
+        """Return the current data as a snapshot that a recorder can keep."""
         ...
 
     def close(self):
@@ -77,6 +82,7 @@ class BaseDataSet(abc.ABC):
             raise ValueError("please pass one or more fields to collect")
 
         self._attributes = fields
+        self._schema = Schema(fields)
         self._collector = operator.attrgetter(*self._attributes)
         self._closed = False
 
@@ -158,6 +164,15 @@ class AgentDataSet[A: Agent](BaseDataSet):
 
         return self._cache
 
+    def snapshot(self) -> Snapshot:
+        """Return the current agent data as a snapshot, one row per agent."""
+        self._check_closed()
+        key = ("unique_id",)
+        if self._use_dirty_flag:  # record the cached data, as .data returns it
+            return Snapshot.from_rows(self._attributes, self.data, key, self._schema)
+        rows = (self._collector(agent) for agent in self.agents)
+        return Snapshot.from_values(self._attributes, rows, key, self._schema)
+
     def set_dirty_flag(self) -> None:
         """Mark the dataset as dirty.
 
@@ -201,6 +216,10 @@ class ModelDataSet[M: Model](BaseDataSet):
         else:
             return dict(zip(self._attributes, values))
 
+    def snapshot(self) -> Snapshot:
+        """Return the current model data as a snapshot with one row."""
+        return Snapshot.from_rows(self._attributes, [self.data], schema=self._schema)
+
     def close(self):
         """Close the data set."""
         super().close()
@@ -228,6 +247,7 @@ class TableDataSet:
             raise ValueError("please pass one or more fields to collect")
 
         self.fields = fields if isinstance(fields, list) else [fields]
+        self._schema = Schema(self.fields)
         self.rows = []
 
     def add_row(self, row: dict[str, Any]):
@@ -295,6 +315,20 @@ class TableDataSet:
         if self.rows is None:
             raise RuntimeError(f"DataSet '{self.name}' has been closed")
         return self.rows[index:]
+
+    def snapshot(self, start: int = 0) -> Snapshot:
+        """Return the rows from row index ``start`` onward as a snapshot.
+
+        Args:
+            start: the number of rows already seen
+
+        Raises:
+            RuntimeError: if the dataset has been closed
+
+        """
+        return Snapshot.from_rows(
+            self.fields, self.get_rows_since(start), schema=self._schema
+        )
 
     def close(self):
         """Close the data set."""
@@ -540,6 +574,15 @@ class NumpyAgentDataSet[A: Agent]:
         """Return a copy of active agent data."""
         self._check_closed()
         return self._agent_data[: self._n_active].copy()
+
+    def snapshot(self) -> Snapshot:
+        """Return a copy of the active agent data as a snapshot, one row per agent."""
+        self._check_closed()
+        n = self._n_active
+        columns = {"agent_id": self._agent_ids[:n].copy()}
+        for attr, j in self._attribute_to_index.items():
+            columns[attr] = self._agent_data[:n, j].copy()
+        return Snapshot(columns, key=("agent_id",))
 
     @property
     def agent_ids(self) -> np.ndarray:
