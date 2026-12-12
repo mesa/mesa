@@ -121,6 +121,27 @@ Grids also take two new arguments, `cell_size` and `origin`, that place them in 
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
 
+### Cell connections are keyed by coordinate
+`Cell.connections` is now keyed by the coordinate of the neighboring cell in every space. Grids used to key it by the offset to the neighbor, so the same lookup now returns a different cell, without an error. On a 3 by 3 grid, `grid[1, 1].connections[(0, 1)]` used to be the cell at `(1, 2)`, one step away in the direction `(0, 1)`, and is now the cell at `(0, 1)`. Because the keys are coordinates, `add_connection` can no longer overwrite an existing neighbor that happened to share a key.
+
+On a grid, use the new `Cell.directions` for the old lookup by offset. It maps each offset to the neighbor in that direction, including across the edge of a torus. Cells outside a grid have no directions, so `directions` raises an `AttributeError` for them.
+
+```python
+# Old
+neighbor = cell.connections[(0, 1)]  # the neighbor in direction (0, 1)
+
+# New
+neighbor = cell.directions[(0, 1)]  # the neighbor in direction (0, 1)
+neighbor = cell.connections[(1, 2)]  # the neighbor at coordinate (1, 2)
+```
+
+Two related changes:
+
+- `Cell.connect` no longer takes a `key` argument. A connection is always keyed by the coordinate of the other cell.
+- `CellAgent.move_relative` uses `directions`, so it only works for agents in a grid. In a `Network` or `VoronoiGrid` it now raises a `TypeError`. Move the agent with `agent.cell = ...` instead.
+
+- Ref: [PR #4361](https://github.com/mesa/mesa/pull/4361)
+
 ### `VoronoiGrid` uses scipy and clips cells to bounds
 `VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.properties["polygon"]` instead.
 

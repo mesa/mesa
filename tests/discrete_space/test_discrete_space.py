@@ -389,11 +389,11 @@ def test_neighborhood_cache_invalidated_for_larger_radius():
     `cells[0]` itself was not touched. See #3379.
     """
     cells = [Cell((i,), capacity=None, random=random.Random()) for i in range(3)]
-    cells[0].connect(cells[1], key=(1,))
+    cells[0].connect(cells[1])
 
     assert set(cells[0].get_neighborhood(radius=2).cells) == {cells[1]}  # warms
 
-    cells[1].connect(cells[2], key=(1,))
+    cells[1].connect(cells[2])
 
     assert set(cells[0].get_neighborhood(radius=2).cells) == {cells[1], cells[2]}
 
@@ -1027,14 +1027,13 @@ def test_cell_deepcopy():
     grid_copy = copy.deepcopy(grid)
 
     cell = grid_copy[(0, 0)]
-    # In a grid, the key to a neighbor is the offset.
-    # From (0,0), the cell at (0,1) is at offset (0, 1)
+    # Connections are keyed by the coordinate of the neighbor
     neighbor = cell.connections[(0, 1)]
     assert isinstance(neighbor, Cell)
     assert neighbor.coordinate == (0, 1)
 
-    # From (0,1), the cell at (0,0) is at offset (0, -1)
-    assert neighbor.connections[(0, -1)] is cell
+    # From (0,1), the cell at (0,0) is in direction (0, -1)
+    assert neighbor.directions[(0, -1)] is cell
 
 
 def test_cell_is_full_with_none_capacity():
@@ -2516,8 +2515,8 @@ def test_large_radius_neighborhood():
 
     # Connect them in a chain
     for i in range(len(cells) - 1):
-        cells[i].connect(cells[i + 1], key=(1,))
-        cells[i + 1].connect(cells[i], key=(-1,))
+        cells[i].connect(cells[i + 1])
+        cells[i + 1].connect(cells[i])
 
     # This should NOT raise RecursionError (previously crashed at radius > 1000)
     neighbors = cells[0].get_neighborhood(radius=1500)
@@ -2531,8 +2530,8 @@ def test_large_radius_with_include_center():
     cells = [Cell((i,), random=random.Random(42)) for i in range(1500)]
 
     for i in range(len(cells) - 1):
-        cells[i].connect(cells[i + 1], key=(1,))
-        cells[i + 1].connect(cells[i], key=(-1,))
+        cells[i].connect(cells[i + 1])
+        cells[i + 1].connect(cells[i])
 
     # With include_center=True
     neighbors_with_center = cells[0].get_neighborhood(radius=1200, include_center=True)
@@ -2554,8 +2553,8 @@ def test_radius_exceeds_reachable_cells():
     cells = [Cell((i,), random=random.Random(42)) for i in range(100)]
 
     for i in range(len(cells) - 1):
-        cells[i].connect(cells[i + 1], key=(1,))
-        cells[i + 1].connect(cells[i], key=(-1,))
+        cells[i].connect(cells[i + 1])
+        cells[i + 1].connect(cells[i])
 
     # Request radius much larger than chain length - should not crash
     neighbors = cells[0].get_neighborhood(radius=5000)
@@ -2946,3 +2945,80 @@ def test_grid_add_and_remove_cell_raise(factory) -> None:
     assert grid._cells[(1, 1)] is cell
     assert list(cell.neighborhood) == neighbors
     assert len(grid.all_cells) == 16
+
+
+def test_add_connection_keeps_existing_neighbors():
+    """A connection added at runtime must not replace a neighbor. See #4354."""
+    grid = OrthogonalMooreGrid((5, 5), random=random.Random(42))
+    cell, east, far = grid[2, 2], grid[2, 3], grid[0, 1]
+
+    # (0, 1) is both the coordinate of far and the direction of east
+    grid.add_connection(cell, far)
+
+    assert cell.connections[(0, 1)] is far
+    assert cell.connections[(2, 3)] is east
+    assert len(cell.connections) == 9
+    assert cell.directions[(0, 1)] is east
+    assert far not in cell.directions.values()
+
+
+def test_directions_follow_removed_and_added_connections():
+    """Directions are rebuilt after connections change."""
+    grid = OrthogonalVonNeumannGrid((5, 5), random=random.Random(42))
+    cell, east = grid[2, 2], grid[2, 3]
+    agent = CellAgent(Model(rng=42))
+    agent.cell = cell
+    assert cell.directions[(0, 1)] is east
+
+    grid.remove_connection(cell, east)
+    assert (0, 1) not in cell.directions
+    with pytest.raises(ValueError):
+        agent.move_relative((0, 1))
+
+    grid.add_connection(cell, east)
+    agent.move_relative((0, 1))
+    assert agent.cell is east
+
+
+def test_directions_on_small_torus():
+    """On a torus of width 2, east and west lead to the same cell."""
+    grid = OrthogonalVonNeumannGrid((2, 2), torus=True, random=random.Random(42))
+    cell = grid[0, 0]
+
+    assert len(cell.connections) == 2
+    assert cell.directions[(0, 1)] is grid[0, 1]
+    assert cell.directions[(0, -1)] is grid[0, 1]
+    assert cell.directions[(1, 0)] is grid[1, 0]
+    assert cell.directions[(-1, 0)] is grid[1, 0]
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_hex_grid_directions_match_connections(torus):
+    """Every connection of a hex grid has a direction."""
+    grid = HexGrid((6, 6), torus=torus, random=random.Random(42))
+    for cell in grid.all_cells:
+        assert set(cell.directions.values()) == set(cell.connections.values())
+
+
+def test_directions_are_rebuilt_after_pickle():
+    """Directions refer to the restored cells, not to the original ones."""
+    grid = OrthogonalMooreGrid((5, 5), torus=True, random=random.Random(42))
+    assert grid[0, 0].directions[(0, -1)] is grid[0, 4]  # build before pickling
+
+    for restored in (pickle.loads(pickle.dumps(grid)), copy.deepcopy(grid)):  # noqa: S301
+        assert restored[0, 0].directions[(0, -1)] is restored[0, 4]
+
+
+def test_cells_outside_a_grid_have_no_directions():
+    """Asking a cell outside a grid for its directions raises."""
+    cells = [Cell((i,), random=random.Random(42)) for i in range(2)]
+    cells[0].connect(cells[1])
+    with pytest.raises(AttributeError, match="no directions"):
+        cells[0].directions  # noqa: B018
+    assert not hasattr(cells[0], "directions")
+
+    network = Network(nx.path_graph(3), random=random.Random(42))
+    agent = CellAgent(Model(rng=42))
+    agent.cell = network[0]
+    with pytest.raises(TypeError, match="needs a cell in a grid"):
+        agent.move_relative(1)
