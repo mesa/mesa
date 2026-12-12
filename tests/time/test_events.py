@@ -75,6 +75,20 @@ class TestSchedule:
         with pytest.raises(ValueError):
             Schedule(interval=1.0, count=-5)
 
+    @pytest.mark.parametrize("count", [1.5, math.nan, math.inf, -math.inf])
+    def test_rejects_non_whole_count(self, count):
+        with pytest.raises(ValueError, match="whole number"):
+            Schedule(count=count)
+
+    @pytest.mark.parametrize("count", [True, False])
+    def test_rejects_boolean_count(self, count):
+        with pytest.raises(TypeError, match="count must be an integer or float"):
+            Schedule(count=count)
+
+    def test_accepts_whole_number_float_count(self):
+        schedule = Schedule(count=3.0)
+        assert schedule.count == 3.0
+
     def test_start_after_end_raises(self):
         with pytest.raises(ValueError):
             Schedule(interval=1.0, start=10, end=5)

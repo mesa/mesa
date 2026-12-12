@@ -31,7 +31,12 @@ from heapq import heapify, heappop, heappush, nsmallest
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
-from mesa.utils import check_time, create_callable_reference, get_owner
+from mesa.utils import (
+    check_time,
+    create_callable_reference,
+    get_owner,
+    normalize_count,
+)
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -205,7 +210,7 @@ class Schedule:
             Must be finite and > 0.
         start: Absolute time to begin (None = use current model time + interval)
         end: Absolute time to stop (None = no end)
-        count: Maximum executions (None = unlimited)
+        count: Maximum executions (None = unlimited; otherwise a positive whole number)
     """
 
     interval: float | int | Callable[[Model], float | int] = 1.0
@@ -218,10 +223,18 @@ class Schedule:
         if not callable(self.interval):
             _check_interval(self.interval)
 
-        if self.count is not None and self.count <= 0:
-            raise ValueError(
-                f"Schedule count must be > 0 if provided, got {self.count}"
-            )
+        if self.count is not None:
+            count = normalize_count(self.count, "count")
+            if isinstance(count, float) and (
+                not math.isfinite(count) or not count.is_integer()
+            ):
+                raise ValueError(
+                    f"Schedule count must be a whole number, got {self.count}"
+                )
+            if count <= 0:
+                raise ValueError(
+                    f"Schedule count must be > 0 if provided, got {self.count}"
+                )
 
         if self.end is not None:
             check_time(self.end, "end", allow_inf=True)
