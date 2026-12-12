@@ -392,6 +392,182 @@ class TestThresholdCrossing:
         # 1.0 + 2.0 t + 0.5 * 2.0 t^2 = 10.0  ->  t = -1 + sqrt(10), from t = 1.0
         assert tram.brake_events == [pytest.approx(math.sqrt(10.0))]
 
+    def test_quadratic_callback_rate_change_does_not_refire_on_float_undershoot(
+        self, model: TramModel
+    ) -> None:
+        """A callback changing acceleration must not re-fire when position undershoots limit by 1 ULP."""
+        tram = Tram(model)
+        # math.sqrt(3.0) ** 2 == 2.9999999999999996 < 3.0 in float64.
+        tram.brake_point = 3.0
+        tram.depart()  # acceleration = 2.0
+        model.run_until(5.0)
+
+        assert tram.brake_events == [pytest.approx(math.sqrt(3.0))]
+
+    def test_linear_callback_rate_change_at_large_time_does_not_infinite_loop(
+        self,
+    ) -> None:
+        """Timestamp precision loss at large model.time must not cause a frozen-time refire loop."""
+
+        class LinearAgent(Agent, HasEmitters):
+            rate_val = Observable(fallback_value=49.0)
+            x = ContinuousState(fallback_value=0.0, rate=lambda a: a.rate_val)
+            crossed = Threshold(
+                state=x, limit=1.0, callback="on_cross", direction="rising"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.rate_val = 49.0
+                self.x = 0.0
+                self.events: list[float] = []
+
+            def on_cross(self) -> None:
+                self.events.append(self.model.time)
+                if len(self.events) > 5:
+                    raise RuntimeError("Infinite threshold refire loop detected")
+                self.rate_val = 48.0
+
+        model = Model()
+        model.time = 100.0
+        agent = LinearAgent(model)
+        model.run_until(101.0)
+
+        assert agent.events == [pytest.approx(100.0 + 1.0 / 49.0)]
+
+    @pytest.mark.parametrize(
+        ("limit", "expected"),
+        [
+            (9.0, [1.0, 9.0]),
+            (10.0, [5.0 - math.sqrt(15.0), 5.0 + math.sqrt(15.0)]),
+        ],
+    )
+    def test_crossing_threshold_reschedules_second_quadratic_crossing(
+        self, limit: float, expected: list[float]
+    ) -> None:
+        """A non-mutating callback on a parabolic trajectory must still catch the return crossing."""
+
+        class Ball(Agent, HasEmitters):
+            velocity = ContinuousState(fallback_value=10.0, rate=-2.0)
+            height = ContinuousState(fallback_value=0.0, rate=lambda a: a.velocity)
+            pass_limit = Threshold(
+                state=height, limit=limit, callback="record", direction="crossing"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.velocity = 10.0
+                self.height = 0.0
+                self.events: list[float] = []
+
+            def record(self) -> None:
+                self.events.append(self.model.time)
+
+        model = Model()
+        ball = Ball(model)
+        model.run_until(12.0)
+
+        assert ball.events == [pytest.approx(t) for t in expected]
+        # Verify re-anchoring preserved the exact parabolic trajectory after both crossings.
+        assert ball.height == pytest.approx(10.0 * 12.0 - 12.0**2)
+
+    def test_crossing_callback_mutating_rate_fires_once_and_catches_return_crossing(
+        self,
+    ) -> None:
+        """Changing acceleration mid-callback on a crossing threshold skips t=0 and catches the return."""
+
+        class CrossingTram(Agent, HasEmitters):
+            acceleration = Observable(fallback_value=0.0)
+            speed = ContinuousState(fallback_value=0.0, rate=lambda a: a.acceleration)
+            position = ContinuousState(fallback_value=0.0, rate=lambda a: a.speed)
+            marker = Threshold(
+                state=position, limit=3.0, callback="on_marker", direction="crossing"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.acceleration = 2.0
+                self.speed = 0.0
+                self.position = 0.0
+                self.events: list[float] = []
+
+            def on_marker(self) -> None:
+                self.events.append(self.model.time)
+                if len(self.events) == 1:
+                    self.acceleration = -3.0
+
+        model = Model()
+        tram = CrossingTram(model)
+        model.run_until(10.0)
+
+        t1 = math.sqrt(3.0)
+        # At t1, speed is 2*t1 and acceleration becomes -3.0 -> return crossing after dt = 2*(2*t1)/3.
+        t2 = t1 + (4.0 * t1) / 3.0
+        assert tram.events == [pytest.approx(t1), pytest.approx(t2)]
+
+    def test_crossing_callback_reversing_velocity_on_overshoot_does_not_refire(
+        self,
+    ) -> None:
+        """Reversing velocity at a float-overshoot crossing must not immediately re-fire."""
+
+        class BounceAgent(Agent, HasEmitters):
+            acceleration = Observable(fallback_value=0.0)
+            speed = ContinuousState(fallback_value=0.0, rate=lambda a: a.acceleration)
+            position = ContinuousState(fallback_value=0.0, rate=lambda a: a.speed)
+            wall = Threshold(
+                state=position, limit=10.0, callback="bounce", direction="crossing"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.acceleration = 2.0
+                self.speed = 0.0
+                self.position = 0.0
+                self.events: list[float] = []
+
+            def bounce(self) -> None:
+                self.events.append(self.model.time)
+                if len(self.events) > 5:
+                    raise RuntimeError("Unexpected bounce refire loop")
+                self.acceleration = 0.0
+                self.speed = -self.speed
+
+        model = Model()
+        agent = BounceAgent(model)
+        # math.sqrt(10.0) ** 2 == 10.000000000000002 > 10.0 in float64.
+        model.run_until(10.0)
+
+        assert agent.events == [pytest.approx(math.sqrt(10.0))]
+
+    def test_crossing_removed_in_callback_does_not_reschedule_second_crossing(
+        self,
+    ) -> None:
+        """Removing the agent during the first crossing must not schedule the return crossing."""
+
+        class OneShotBall(Agent, HasEmitters):
+            velocity = ContinuousState(fallback_value=10.0, rate=-2.0)
+            height = ContinuousState(fallback_value=0.0, rate=lambda a: a.velocity)
+            pass_nine = Threshold(
+                state=height, limit=9.0, callback="on_pass", direction="crossing"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.velocity = 10.0
+                self.height = 0.0
+                self.events: list[float] = []
+
+            def on_pass(self) -> None:
+                self.events.append(self.model.time)
+                self.remove()
+
+        model = Model()
+        ball = OneShotBall(model)
+        model.run_until(12.0)
+
+        assert ball.events == [pytest.approx(1.0)]
+        assert vars(ball)["_pass_nine_event"] is None
+
 
 class TestDemoIntegration:
     """Validates the full piecewise hybrid kinematics system end-to-end."""
@@ -687,3 +863,36 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+    def test_copy_reschedules_second_quadratic_crossing(self) -> None:
+        """A deep-copied agent between two parabolic crossings catches the return crossing."""
+
+        class Ball(Agent, HasEmitters):
+            velocity = ContinuousState(fallback_value=10.0, rate=-2.0)
+            height = ContinuousState(fallback_value=0.0, rate=lambda a: a.velocity)
+            pass_nine = Threshold(
+                state=height, limit=9.0, callback="record", direction="crossing"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.velocity = 10.0
+                self.height = 0.0
+                self.events: list[float] = []
+
+            def record(self) -> None:
+                self.events.append(self.model.time)
+
+        model = Model(rng=1)
+        ball = Ball(model)
+        model.run_until(5.0)
+        assert ball.events == [pytest.approx(1.0)]
+
+        copied = copy.deepcopy(model)
+        ball_copy = next(iter(copied.agents))
+
+        model.run_until(12.0)
+        copied.run_until(12.0)
+
+        assert ball.events == [pytest.approx(1.0), pytest.approx(9.0)]
+        assert ball_copy.events == [pytest.approx(1.0), pytest.approx(9.0)]
