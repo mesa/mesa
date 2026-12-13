@@ -68,14 +68,13 @@ def test_step_continues_after_exception():
     assert model.time == 5.0
 
 
-@pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
-def test_events_survive_time_observer_exception(error_type):
+def test_events_survive_time_observer_exception():
     """Recovery keeps pending events in order without repeating notifications."""
     model = Model(rng=42)
     calls, notifications = [], []
     callbacks = [partial(calls.append, label) for label in "ABC"]
     events = [model.schedule_event(callback, at=0.5) for callback in callbacks]
-    error = error_type("observer failed")
+    error = RuntimeError("observer failed")
 
     def observer(message):
         notifications.append(model.time)
@@ -83,7 +82,7 @@ def test_events_survive_time_observer_exception(error_type):
             raise error
 
     model.observe("time", ObservableSignals.CHANGED, observer)
-    with pytest.raises(error_type, match="observer failed") as exc:
+    with pytest.raises(RuntimeError, match="observer failed") as exc:
         model.run_until(1)
     assert exc.value is error
     assert model.time == 0.5

@@ -178,7 +178,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             if event.time <= until:
                 try:
                     self.time = float(event.time)
-                except BaseException:
+                except Exception:
                     # The event has not executed; an observer may have canceled it.
                     if not event.CANCELED:
                         self._event_list.add_event(event)
