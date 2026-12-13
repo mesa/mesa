@@ -444,7 +444,7 @@ class AltairBackend(AbstractRenderer):
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
         if color_is_numeric:
             color_min, color_max = self._resolve_value_range(
-                df["original_color"].min(), df["original_color"].max(), vmin, vmax
+                df["original_color"].to_numpy(), vmin, vmax
             )
 
             cmap = get_colormap(cmap, "agents")

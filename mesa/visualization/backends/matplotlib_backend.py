@@ -454,22 +454,26 @@ class MatplotlibBackend(AbstractRenderer):
                 if numeric_colorizer is not None
                 else kwargs.get("norm")
             )
-            if not isinstance(numeric_color_norm, Normalize):
+            own_norm = not isinstance(numeric_color_norm, Normalize)
+            if own_norm:
                 numeric_color_norm = ScalarMappable(norm=numeric_color_norm).norm
-                finite = colors[scatter_mask]
-                finite = finite[np.isfinite(finite)]
-                # Share the scale across groups; image colors do not contribute.
+            # Share the scale across groups; image colors do not contribute.
+            numeric_color_norm.autoscale_None(
+                np.ma.masked_invalid(colors[scatter_mask])
+            )
+            if own_norm:
+                # Start from the norm's own limits, because a named norm such as
+                # "log" skips colors it can't show. They are None without colors.
                 numeric_color_norm.vmin, numeric_color_norm.vmax = (
                     self._resolve_value_range(
-                        finite.min() if finite.size else 0.0,
-                        finite.max() if finite.size else 1.0,
+                        np.array(
+                            [numeric_color_norm.vmin, numeric_color_norm.vmax],
+                            dtype=float,
+                        ),
                         kwargs.get("vmin"),
                         kwargs.get("vmax"),
                     )
                 )
-            numeric_color_norm.autoscale_None(
-                np.ma.masked_invalid(colors[scatter_mask])
-            )
             numeric_color_map = (
                 numeric_colorizer.cmap
                 if numeric_colorizer is not None

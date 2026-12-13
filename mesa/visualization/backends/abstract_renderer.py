@@ -94,31 +94,33 @@ class AbstractRenderer(ABC):
         Returns:
             The lower and upper normalization limits.
         """
-        finite_mask = np.isfinite(data)
-        finite_data = data if finite_mask.all() else data[finite_mask]
-
-        lower = finite_data.min() if finite_data.size else 0.0
-        upper = finite_data.max() if finite_data.size else 1.0
         return AbstractRenderer._resolve_value_range(
-            lower, upper, portrayal.vmin, portrayal.vmax
+            data, portrayal.vmin, portrayal.vmax
         )
 
     @staticmethod
-    def _resolve_value_range(lower, upper, vmin=None, vmax=None):
+    def _resolve_value_range(
+        data: np.ndarray, vmin: float | None = None, vmax: float | None = None
+    ) -> tuple[float, float]:
         """Fill in a missing vmin or vmax from the data so that vmin <= vmax.
 
-        A bound left out takes the data's extreme, but never passes the bound
-        that was given, so one bound outside the data doesn't reverse the range.
+        A bound left out takes the extreme of the finite data, or 0 and 1 without
+        any. It never passes the bound that was given, so one bound outside the
+        data doesn't reverse the range.
 
         Args:
-            lower: Smallest finite data value.
-            upper: Largest finite data value.
+            data: Values to be colored. NaN and infinity are ignored.
             vmin: Given lower bound, or None.
             vmax: Given upper bound, or None.
 
         Returns:
             The lower and upper normalization limits.
         """
+        finite_mask = np.isfinite(data)
+        finite_data = data if finite_mask.all() else data[finite_mask]
+
+        lower = finite_data.min() if finite_data.size else 0.0
+        upper = finite_data.max() if finite_data.size else 1.0
         if vmin is None:
             vmin = min(lower, vmax) if vmax is not None else lower
         if vmax is None:
