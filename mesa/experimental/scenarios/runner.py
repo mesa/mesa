@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import traceback
 from collections.abc import Iterable
 from concurrent.futures import BrokenExecutor, as_completed
@@ -18,9 +19,12 @@ from mesa.experimental.scenarios.exceptions import (
     RunStageException,
 )
 from mesa.experimental.scenarios.store import InMemoryStore, RunId
+from mesa.utils import normalize_count
 
 if TYPE_CHECKING:
     from concurrent.futures import Executor
+
+    import numpy as np
 
     from mesa.experimental.scenarios import Scenario
     from mesa.experimental.scenarios.store import Reference, Store, Writer
@@ -47,7 +51,7 @@ class RunConfiguration:
     def __init__(
         self,
         model_class: type[Model],
-        until: float | int,
+        until: float | int | np.integer | np.floating,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
         outcomes: str | list[str] | None = None,
@@ -57,7 +61,9 @@ class RunConfiguration:
 
         Args:
             model_class: the model class to instantiate
-            until: until which time to run the model
+            until: until which time to run the model, a positive and finite
+                number (Python or NumPy). For models with endogenous stopping conditions, use something like
+                sys.maxsize or a very large float.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
             outcomes: the outcomes to extract. If None, extract all outcomes.
@@ -68,10 +74,9 @@ class RunConfiguration:
 
         if not (isinstance(model_class, type) and issubclass(model_class, Model)):
             raise TypeError("model_class must be a subclass of Model")
-        if not isinstance(until, (int, float)):
-            raise TypeError("until must be an int or float")
-        if until <= 0:
-            raise ValueError("until must be positive")
+        until = normalize_count(until, "until")
+        if not 0 < until < math.inf:  # also rejects NaN
+            raise ValueError(f"until must be positive and finite, got {until}")
 
         self.model_class = model_class
         self.model_args = [] if model_args is None else model_args

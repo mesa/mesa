@@ -273,6 +273,7 @@ class Scenario:
         """Spawn n replications of this scenario with deterministically derived seeds.
 
         Each replication has identical user provided parameters but a unique random number generator and replication_id.
+        The parent's bit generator type is preserved in each replication.
         The rng is spawned from the original rng of the base scenario instance. Indexing for replication_id starts
         from 0 and continues across calls on the same instance. This assumes that the instance on which this
         is called has replication_id == PARENT_REPLICATION_ID. If this assumption does not hold, a user warning is issued.
@@ -286,6 +287,7 @@ class Scenario:
             A list of n Scenario instances with consecutive replication ids.
         """
         child_seeds = self.seed_sequence.spawn(n)
+        bit_generator = type(self.rng.bit_generator)
         if self.replication_id != PARENT_REPLICATION_ID:
             warnings.warn(
                 UserWarning(
@@ -297,7 +299,7 @@ class Scenario:
         start = self._replications_spawned
         replications = [
             self.__class__(
-                rng=seed,
+                rng=np.random.Generator(bit_generator(seed)),
                 scenario_id=self.scenario_id,
                 replication_id=i,
                 **self.__dict__,

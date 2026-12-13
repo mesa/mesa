@@ -164,14 +164,12 @@ class TestRunUntil:
             model.schedule_event(model.step, after=neg_inf)
         assert len(model._event_list) == initial_events
 
-        with pytest.raises(
-            ValueError, match="Cannot start recurring schedule in the past"
-        ):
+        with pytest.raises(ValueError, match="finite"):
             model.schedule_recurring(model.step, Schedule(start=neg_inf))
         assert len(model._event_list) == initial_events
 
     def test_schedule_nan_start_and_end(self):
-        """Schedule(end=nan) raises immediately, end=inf is allowed, and start=nan fails when scheduled."""
+        """Non-finite starts are rejected before a generator is registered."""
         with pytest.raises(ValueError, match="finite"):
             Schedule(end=float("nan"))
 
@@ -179,9 +177,11 @@ class TestRunUntil:
         assert sched_inf_end.end == float("inf")
 
         model = SimpleModel()
+        initial_generators = model._event_generators.copy()
 
         with pytest.raises(ValueError, match="finite"):
             model.schedule_recurring(model.step, Schedule(start=float("nan")))
+        assert model._event_generators == initial_generators
 
 
 # --- schedule_event ---
