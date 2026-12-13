@@ -9,16 +9,19 @@ from .datarecorders import (
 )
 from .dataset import (
     AgentDataSet,
+    ComputedDataSet,
     DataRegistry,
     DataSet,
     ModelDataSet,
     NumpyAgentDataSet,
+    ObservableAgentDataSet,
     TableDataSet,
 )
 
 __all__ = [
     "AgentDataSet",
     "BaseDataRecorder",
+    "ComputedDataSet",
     "DataRecorder",
     "DataRegistry",
     "DataSet",
@@ -26,6 +29,7 @@ __all__ = [
     "JSONDataRecorder",
     "ModelDataSet",
     "NumpyAgentDataSet",
+    "ObservableAgentDataSet",
     "ParquetDataRecorder",
     "SQLDataRecorder",
     "TableDataSet",
