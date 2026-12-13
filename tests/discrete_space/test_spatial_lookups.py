@@ -133,6 +133,38 @@ def test_grid_cell_position_is_read_only():
         grid.origin = np.array([1.0, 1.0])
 
 
+@pytest.mark.parametrize(
+    "make_space",
+    [
+        lambda: OrthogonalMooreGrid((5, 5), random=random.Random(1)),
+        lambda: HexGrid((5, 5), random=random.Random(1)),
+        lambda: Network(nx.grid_2d_graph(5, 5), random=random.Random(1)),
+        lambda: VoronoiGrid([(0, 0), (4, 1), (1, 4), (4, 4)], random=random.Random(1)),
+    ],
+    ids=["orthogonal", "hex", "network", "voronoi"],
+)
+def test_cell_position_cannot_be_changed(make_space):
+    """No space lets a cell move away from where its KD-tree has it (#4588)."""
+    space = make_space()
+    for cell in space.all_cells:
+        before = cell.position.copy()
+        with pytest.raises(ValueError):
+            cell.position += 1.0
+        with pytest.raises(AttributeError):
+            cell.position = before + 1.0
+        np.testing.assert_array_equal(cell.position, before)
+        assert space.find_nearest_cell(cell.position) is cell
+
+
+def test_cell_given_position_is_stored_as_read_only_floats():
+    """A position passed to a cell is a float array that can't be changed in place."""
+    cell = Cell((0, 0), position=[1, 2])
+    assert cell.position.dtype == np.float64
+    np.testing.assert_array_equal(cell.position, [1.0, 2.0])
+    with pytest.raises(ValueError):
+        cell.position[0] = 5.0
+
+
 def test_hex_grid_lookups():
     """Test HexGrid Pointy-Topped positioning, KD-Tree, and Torus math."""
     grid = HexGrid((4, 4), torus=False, random=random.Random(42))
