@@ -186,7 +186,7 @@ class CellCollection[T: Cell]:
             for cell, agents in self._cells.items():
                 if count >= at_most:
                     break
-                if not filter_func or filter_func(cell):
+                if filter_func is None or filter_func(cell):
                     yield cell, agents
                     count += 1
 
