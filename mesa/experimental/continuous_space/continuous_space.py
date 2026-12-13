@@ -290,7 +290,7 @@ class ContinuousSpace:
 
         Notes:
             This method returns exactly k agents, ignoring ties. In case of ties, the
-            earlier an agent is inserted the higher it will rank.
+            earlier an agent is created the higher it will rank (lower unique_id).
 
             If fewer than k agents are present in the space, all agents are returned
             and a UserWarning is emitted to indicate that the requested k could not be
@@ -319,7 +319,7 @@ class ContinuousSpace:
         indices = np.argpartition(dists, k - 1)[:k]
 
         # argpartition may choose any agents tied at the cutoff. Keep all closer
-        # agents, then fill the remaining places with the earliest inserted ties.
+        # agents, then fill the remaining places with the earliest created ties.
         cutoff = dists[indices].max()
         closer = np.flatnonzero(dists < cutoff)
         cutoff_ties = np.flatnonzero(dists == cutoff)
@@ -329,7 +329,7 @@ class ContinuousSpace:
             indices[cutoff_indices] = cutoff_ties[: k - len(closer)]
 
         # Preserve the partial-selection ordering between distinct distances,
-        # while making the ranking within each selected tie follow insertion order.
+        # while making the ranking within each selected tie follow creation order.
         tied_positions: dict[float, list[int]] = {}
         for position, index in enumerate(indices):
             tied_positions.setdefault(float(dists[index]), []).append(position)
