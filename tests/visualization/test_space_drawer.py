@@ -451,7 +451,16 @@ def _mark_colors(spec):
     return colors
 
 
-@pytest.mark.parametrize("color", ["tab:red", "C3", (0.839, 0.153, 0.157)])
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("tab:red", "#d62728ff"),
+        ("C3", "#d62728ff"),
+        ((0.839, 0.153, 0.157), "#d62728ff"),
+        ("none", "#00000000"),
+        ("transparent", "transparent"),
+    ],
+)
 @pytest.mark.parametrize(
     ("drawer_cls", "make_space", "make_kwargs"),
     [
@@ -484,11 +493,9 @@ def _mark_colors(spec):
     ],
 )
 def test_draw_altair_converts_matplotlib_colors(
-    drawer_cls, make_space, make_kwargs, color
+    drawer_cls, make_space, make_kwargs, color, expected
 ):
-    """Matplotlib color names and tuples reach Vega as hex colors."""
+    """Matplotlib colors reach Vega as hex, and other colors unchanged."""
     chart = drawer_cls(make_space()).draw_altair(**make_kwargs(color))
 
-    expected = to_hex(color, keep_alpha=True)
-    assert expected == "#d62728ff"
     assert expected in _mark_colors(chart.to_dict())
