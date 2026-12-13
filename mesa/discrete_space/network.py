@@ -82,7 +82,7 @@ class Network(DiscreteSpace[Cell]):
 
             cell = self.cell_klass(
                 coordinate=node_id,
-                capacity=capacity,
+                capacity=self.capacity,
                 random=self.random,
                 position=pos,
             )

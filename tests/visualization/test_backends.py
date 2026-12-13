@@ -2315,3 +2315,98 @@ def test_agent_portrayal_none_hides_agent(backend):
     # Hiding every agent draws the space without agents
     renderer = SpaceRenderer(model, backend=backend).setup_agents(lambda agent: None)
     renderer.render()
+
+
+def _numeric_agent_renderer(backend, colors=(0, 1, 2), **kwargs):
+    """Return a rendered SpaceRenderer with one agent per number in colors."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    for color, cell in zip(colors, model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell = cell
+        agent.value = float(color)
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.value), cmap="viridis", **kwargs
+    )
+    renderer.render()
+    return renderer
+
+
+def _altair_fill_domain(spec):
+    """Return the domain of the first fill scale in a Vega-Lite spec."""
+    if isinstance(spec, dict):
+        fill = spec.get("fill")
+        if isinstance(fill, dict) and isinstance(fill.get("scale"), dict):
+            return fill["scale"]["domain"]
+        children = spec.values()
+    elif isinstance(spec, list):
+        children = spec
+    else:
+        return None
+    for child in children:
+        domain = _altair_fill_domain(child)
+        if domain is not None:
+            return domain
+    return None
+
+
+@pytest.mark.parametrize(
+    ("colors", "bounds", "expected"),
+    [
+        pytest.param((0, 1, 2), {"vmin": 5}, (5, 5), id="vmin-above-data"),
+        pytest.param((0, 1, 2), {"vmax": -1}, (-1, -1), id="vmax-below-data"),
+        pytest.param((0, 1, 2), {"vmin": 1}, (1, 2), id="vmin-inside-data"),
+        pytest.param((0, 1, 2), {"vmax": 1}, (0, 1), id="vmax-inside-data"),
+        pytest.param((0, 1, np.inf), {"vmin": 0.5}, (0.5, 1), id="infinite-vmin"),
+        pytest.param((0, 1, np.inf), {}, (0, 1), id="infinite-no-bounds"),
+        pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 5), id="nan-vmin-above-data"),
+    ],
+)
+def test_agent_color_range_matches_across_backends(colors, bounds, expected):
+    """Both backends use the finite colors and never reverse the range (#4532)."""
+    renderer = _numeric_agent_renderer("matplotlib", colors, **bounds)
+    try:
+        (collection,) = (
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        )
+        assert (collection.norm.vmin, collection.norm.vmax) == expected
+        renderer.canvas.get_figure().savefig(io.BytesIO(), format="png")
+    finally:
+        plt.close(renderer.canvas.get_figure())
+
+    domain = _altair_fill_domain(
+        _numeric_agent_renderer("altair", colors, **bounds).canvas.to_dict()
+    )
+    # Altair widens an empty range by one, as Matplotlib gives it the lowest color
+    lower, upper = expected
+    assert domain == [lower, upper if lower != upper else lower + 1]
+
+
+@pytest.mark.parametrize(
+    ("bounds", "expected"),
+    [({}, (1, 10)), ({"vmax": 5}, (1, 5)), ({"vmin": 50}, (50, 50))],
+)
+def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(bounds, expected):
+    """A color of 0 doesn't become the lower limit of a log norm."""
+    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), norm="log", **bounds)
+    try:
+        (collection,) = (
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        )
+        assert (collection.norm.vmin, collection.norm.vmax) == expected
+    finally:
+        plt.close(renderer.canvas.get_figure())
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_setup_agents_rejects_vmin_greater_than_vmax(backend):
+    """Both bounds in the wrong order raise when setup_agents is called (#4532)."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    with pytest.raises(
+        ValueError,
+        match=re.escape("vmin (1) must be less than or equal to vmax (0)"),
+    ):
+        SpaceRenderer(model, backend=backend).setup_agents(
+            lambda agent: AgentPortrayalStyle(color=1.0), vmin=1, vmax=0
+        )
