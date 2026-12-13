@@ -133,6 +133,28 @@ def test_grid_cell_position_is_read_only():
         grid.origin = np.array([1.0, 1.0])
 
 
+def test_cell_position_cannot_be_assigned():
+    """A cell position cannot be replaced, or changed in place, on any space."""
+    given = np.array([1.0, 2.0])
+    cell = Cell((0,), position=given, random=random.Random(1))
+    assert cell.position is given
+    with pytest.raises(AttributeError):
+        cell.position = np.array([3.0, 4.0])
+
+    hex_grid = HexGrid((5, 5), random=random.Random(1))
+    network = Network(nx.grid_2d_graph(5, 5), random=random.Random(1))
+    voronoi = VoronoiGrid([[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]], random=random.Random(1))
+    for cell in (hex_grid[(2, 2)], network[(2, 2)], voronoi._cells[0]):
+        with pytest.raises(AttributeError):
+            cell.position = np.array([9.0, 9.0])
+        with pytest.raises(ValueError):
+            cell.position[0] = 9.0
+
+    assert hex_grid._kdtree.data.base is hex_grid[(0, 0)].position.base
+    assert not hex_grid._kdtree.data.flags.writeable
+    assert hex_grid.find_nearest_cell(hex_grid[(2, 2)].position) is hex_grid[(2, 2)]
+
+
 def test_hex_grid_lookups():
     """Test HexGrid Pointy-Topped positioning, KD-Tree, and Torus math."""
     grid = HexGrid((4, 4), torus=False, random=random.Random(42))

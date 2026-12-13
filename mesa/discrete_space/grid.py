@@ -694,26 +694,24 @@ class HexGrid(Grid[T]):
 
         Refer https://www.redblobgames.com/grids/hexagons/#hex-to-pixel for more detail
         """
-        positions = []
+        positions = np.empty((len(self._cells), 2))
         self._kdtree_coords = []
 
         size = 1.0
-        for coord, cell in self._cells.items():
+        for i, coord in enumerate(self._cells):
             col, row = coord
             # even-r: even rows are shifted right, matching _connect_cells_2d
-            x = size * math.sqrt(3) * (col + 0.5 * ((row + 1) % 2))
-            y = size * 1.5 * row
-            position = np.array([x, y])
-
-            cell.position = position
-            positions.append(position)
+            positions[i, 0] = size * math.sqrt(3) * (col + 0.5 * ((row + 1) % 2))
+            positions[i, 1] = size * 1.5 * row
             self._kdtree_coords.append(coord)
+
+        positions.flags.writeable = False
+        for cell, position in zip(self._cells.values(), positions, strict=True):
+            cell._position = position
 
         # On a torus, the nearest cell may lie across an edge, so the tree must be periodic.
         boxsize = (self.dimensions[0] * math.sqrt(3), self.dimensions[1] * 1.5)
-        self._kdtree = KDTree(
-            np.array(positions), boxsize=boxsize if self.torus else None
-        )
+        self._kdtree = KDTree(positions, boxsize=boxsize if self.torus else None)
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
         """Find the hex cell at the given position.
