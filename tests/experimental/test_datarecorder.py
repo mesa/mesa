@@ -2166,3 +2166,25 @@ def test_closed_dataset_is_refused():
 
     with pytest.raises(RuntimeError, match="has been closed"):
         recorder.add_dataset(dataset)
+
+
+def test_sql_recorder_returns_bool_fields_as_bool():
+    """SQL recorder returns bool agent fields as bool, as the other recorders do."""
+
+    class FlagAgent(Agent):
+        def __init__(self, model, flag):
+            super().__init__(model)
+            self.flag = flag
+
+    model = Model(rng=1)
+    FlagAgent(model, True)
+    FlagAgent(model, False)
+    recorder = SQLDataRecorder(model, db_path=":memory:")
+    model.data_registry.track_agents(
+        model.agents, "people", fields=["flag"]
+    ).record(recorder)
+    model.run_for(1)
+
+    df = recorder.get_table_dataframe("people")
+    assert df["flag"].dtype == bool
+    assert df["flag"].tolist() == [True, False, True, False]
