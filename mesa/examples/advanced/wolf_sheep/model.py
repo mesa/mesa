@@ -13,8 +13,6 @@ over the same area. Each animal's grid cell follows its position in the meadow,
 using ``mesa.experimental.locations``.
 """
 
-import math
-
 from mesa import Model
 from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalVonNeumannGrid
@@ -80,7 +78,6 @@ class WolfSheep(Model):
         self.grid = OrthogonalVonNeumannGrid(
             [self.height, self.width],
             torus=True,
-            capacity=math.inf,
             random=self.random,
         )
         # The meadow the animals move through, covering the same area as the grid
