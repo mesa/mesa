@@ -2992,6 +2992,8 @@ def test_grid_empties_3d_and_pickle_roundtrip() -> None:
 
     restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
     assert [c.coordinate for c in restored.empties] == expected_coords
+
+
 def test_cell_collection_select_falsey_callable():
     """A falsey callable must not be treated as an absent filter."""
 
