@@ -53,6 +53,8 @@ class Agent[M: Model]:
     _repr_excluded_fields: ClassVar[set[str]] = {"model", "current_action", "unique_id"}
     # Locations declared on the class, see mesa.experimental.locations
     _mesa_locations: ClassVar[tuple] = ()
+    # set to True by AgentColumn on a class that declares NumPy columns
+    _mesa_has_columns: ClassVar[bool] = False
 
     def __init_subclass__(cls, **kwargs):
         """Called when Agent is subclassed, collecting its declared locations."""
@@ -79,11 +81,10 @@ class Agent[M: Model]:
         self.unique_id = None
         self.model.register_agent(self)
 
-        # Only models with agent datasets pay for the registry call
-        registry = self.model.data_registry
-        if registry._agent_datasets:
+        # Only agents whose class declares AgentColumn attributes get a row
+        if self._mesa_has_columns:
             try:
-                registry.add_agent(self)
+                self.model.data_registry.add_agent(self)
             except Exception:
                 # leave no half-registered agent behind
                 self.model.deregister_agent(self)
@@ -94,10 +95,9 @@ class Agent[M: Model]:
         with contextlib.suppress(KeyError):
             self.model.deregister_agent(self)
 
-        # ensures the agent is also removed from datasets
-        registry = self.model.data_registry
-        if registry._agent_datasets:
-            registry.remove_agent(self)
+        # the agent leaves its class's columns and keeps its values
+        if "_mesa_column_row" in self.__dict__:
+            self.model.data_registry.remove_agent(self)
 
         # ensures the agent also leaves the spaces of its declared locations
         for location in self._mesa_locations:

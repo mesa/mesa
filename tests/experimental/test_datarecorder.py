@@ -18,6 +18,7 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.experimental.data_collection import (
+    AgentColumn,
     DataRecorder,
     DataRegistry,
     DataSet,
@@ -33,6 +34,9 @@ from mesa.model import Model
 
 class MockAgent(Agent):
     """A simple agent for testing."""
+
+    value = AgentColumn(float)
+    other_value = AgentColumn(float)
 
     def __init__(self, model, value):
         """Initialize the agent."""
@@ -53,7 +57,7 @@ class MockModel(Model):
         self.data_registry.track_model(self, "model_data", fields=["model_val"])
 
         self.data_registry.track_agents_numpy(
-            MockAgent, "numpy_data", fields=["value", "other_value"], n=n, dtype=float
+            MockAgent, "numpy_data", fields=["value", "other_value"]
         )
         agents = MockAgent.create_agents(self, n, list(range(n)))
 
@@ -1941,6 +1945,8 @@ def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
     class TrackedAgent(Agent):
         """Keep NumPy field descriptors local to this test."""
 
+        value = AgentColumn(float)
+
         def __init__(self, model):
             super().__init__(model)
             self.value = 1
@@ -1976,7 +1982,7 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
     model = Model()
 
     class TrackedAgent(Agent):
-        pass
+        value = AgentColumn(float)
 
     if storage == "numpy":
         model.data_registry.track_agents_numpy(TrackedAgent, "state", fields="value")
