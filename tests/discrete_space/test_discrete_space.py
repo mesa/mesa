@@ -3023,6 +3023,8 @@ def test_cells_outside_a_grid_have_no_directions():
     agent.cell = network[0]
     with pytest.raises(TypeError, match="needs a cell in a grid"):
         agent.move_relative(1)
+
+
 _SPACE_FACTORIES = {
     "moore": lambda capacity: OrthogonalMooreGrid(
         (3, 3), capacity=capacity, random=random.Random(42)
