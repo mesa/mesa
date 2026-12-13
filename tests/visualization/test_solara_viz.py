@@ -214,6 +214,28 @@ def test_altair_plot_converts_matplotlib_colors(color, expected, mocker):
 
 
 @pytest.mark.parametrize(
+    ("measure", "title"),
+    [("Balance", "Balance"), (["Debt", "Balance"], None), ({"Debt": "red"}, None)],
+)
+def test_altair_plot_titles_y_axis_like_matplotlib(measure, title, mocker):
+    """As in Matplotlib, only a single measure titles the y-axis."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    axis = post_process.call_args.args[0].to_dict()["encoding"]["y"]["axis"]
+    assert axis["title"] == title
+
+
+@pytest.mark.parametrize(
     ("measure", "colors"),
     [
         ("Balance", ["#1f77b4ff"]),
@@ -776,7 +798,10 @@ def test_command_console_markdown_preserves_angle_brackets():
     raw_html = format_command_html(entry) + format_output_html(entry)
     box, rc = solara.render(solara.Markdown(raw_html), handle_error=False)
     try:
-        rendered = box.children[0].html
+        widget = box.children[0]
+        # Support both HTML-based and template-based Markdown widgets.
+        rendered = widget.html if hasattr(widget, "html") else widget.template
+
         assert "x&lt;y" in rendered
         assert "y&gt;z" in rendered
         assert "<span>xz</span>" not in rendered
@@ -1007,3 +1032,103 @@ def test_space_renderer_component_draws_concat_charts_as_they_are():
     (chart,) = rc.find(VegaLite).widgets
     assert "hconcat" in chart.spec
     assert "width" not in chart.spec
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_plot_component_draws_grid_in_both_backends(backend, mocker):
+    """grid=True draws grid lines with either backend."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
+    model.balance = 37
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda canvas: canvas)
+    plot, _ = make_plot_component(
+        "Balance", backend=backend, post_process=post_process, grid=True
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    canvas = post_process.call_args.args[0]
+    if backend == "matplotlib":
+        lines = canvas.xaxis.get_gridlines() + canvas.yaxis.get_gridlines()
+        assert lines
+        assert all(line.get_visible() for line in lines)
+    else:
+        encoding = canvas.to_dict()["encoding"]
+        assert encoding["x"]["axis"]["grid"] is True
+        assert encoding["y"]["axis"]["grid"] is True
+
+
+def test_altair_plot_component_warns_that_save_format_is_unused():
+    """save_format only applies with Matplotlib, so Altair warns instead of failing."""
+    with pytest.warns(UserWarning, match="save_format is unused"):
+        make_plot_component("Balance", backend="altair", save_format="svg")
+
+
+def test_console_history_after_reexecuting_command():
+    """Recall the latest command after executing a recalled one."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    recalled = []
+
+    console.execute_code("model.time", lambda _: None)
+    console.execute_code("model.step()", lambda _: None)
+
+    console.prev_command("", recalled.append)
+    assert recalled[-1] == "model.step()"
+
+    console.execute_code(recalled[-1], lambda _: None)
+    console.prev_command("", recalled.append)
+
+    assert recalled[-1] == "model.step()"
+
+
+def test_console_history_restores_current_input_after_execution():
+    """Restore the new draft after navigating command history."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    recalled = []
+
+    console.execute_code("model.time", lambda _: None)
+    console.prev_command("old draft", recalled.append)
+    console.execute_code(recalled[-1], lambda _: None)
+
+    console.prev_command("new draft", recalled.append)
+    assert recalled[-1] == "model.time"
+
+    console.next_command(recalled.append)
+    assert recalled[-1] == "new draft"
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [
+            "print(model.wealth); model.population",
+        ],
+        [
+            "if True:",
+            "    print(model.wealth)",
+            "    model.population",
+            "",
+        ],
+        [
+            "(",
+            "    print(model.wealth), model.population)",
+        ],
+    ],
+    ids=["single-line", "multiline-blank", "multiline-expression"],
+)
+def test_console_preserves_stdout_and_stderr(commands):
+    """Preserve normal output when a command also produces an error."""
+    model = mesa.Model(rng=42)
+    model.wealth = 100
+    console = ConsoleManager(model=model)
+
+    for command in commands:
+        console.execute_code(command, lambda _: None)
+
+    entry = console.get_entries()[-1]
+
+    assert "100\n" in entry.output
+    assert "AttributeError" in entry.output
+    assert entry.is_error

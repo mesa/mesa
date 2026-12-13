@@ -185,6 +185,10 @@ class Event:
         fn = state.pop("_fn_strong")
         self.__dict__.update(state)
         self._owner = None
+
+        # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
+        Event._ids = itertools.count(max(next(Event._ids), self.unique_id + 1))
+
         # Recreate callable reference strategy.
         if fn is not None:
             self.fn = create_callable_reference(fn)
@@ -221,6 +225,9 @@ class Schedule:
 
         if self.end is not None:
             check_time(self.end, "end", allow_inf=True)
+
+        if self.start is not None:
+            check_time(self.start, "start")
 
         if self.start is not None and self.end is not None and self.start > self.end:
             raise ValueError(

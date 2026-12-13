@@ -310,7 +310,7 @@ class Scenario:
     @classmethod
     def from_dataframe(
         cls,
-        experiments: pd.DataFrame,
+        experiments: pd.DataFrame | pd.Series,
         *,
         rng: SeedLike | None = None,
         replications: int | None = None,
@@ -318,7 +318,7 @@ class Scenario:
         """Turn a dataframe into a list of scenarios.
 
         Args:
-           experiments: Dataframe containing the parameters for the scenarios.
+           experiments: Dataframe or named Series containing the parameters for the scenarios.
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
                so with a fixed seed (e.g. an int) every design point starts from the
@@ -331,6 +331,13 @@ class Scenario:
            a list of scenario instances
 
         """
+        if isinstance(experiments, pd.Series):
+            if experiments.name is None:
+                raise ValueError(
+                    "A Series passed to from_dataframe must have a name to use as the parameter name."
+                )
+            experiments = experiments.to_frame()
+
         scenarios = []
 
         for i, entry in enumerate(experiments.to_dict(orient="records")):
@@ -355,7 +362,7 @@ class Scenario:
         """Turn a numpy array into a list of scenarios.
 
         Args:
-           experiments: Array containing the parameters for the scenarios.
+           experiments: 2D array containing the parameters for the scenarios, or a 1D array when there is exactly one parameter name.
            parameter_names: the names of the parameters
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
@@ -369,6 +376,13 @@ class Scenario:
            a list of scenario instances
 
         """
+        if experiments.ndim == 1 and len(parameter_names) == 1:
+            experiments = experiments.reshape(-1, 1)
+        elif experiments.ndim != 2:
+            raise ValueError(
+                "experiments must be a 2D array (or a 1D array with a single parameter name)."
+            )
+
         if len(parameter_names) != experiments.shape[1]:
             raise ValueError(
                 "The number of parameter names does not match the number of columns in the numpy array."
