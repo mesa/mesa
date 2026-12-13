@@ -14,6 +14,13 @@ Variants, all on a Boltzmann wealth model:
   property onto the agent class (``patched``), or the class declares the
   attribute with ``AgentColumn`` (``declared``).
 
+On a checkout that has ``ObservableAgentDataSet`` two more variants run:
+
+* ``signal only``: the attribute is an ``Observable`` and nothing listens.
+  This is what making the attribute observable costs by itself.
+* ``observable``: the attribute is an ``Observable`` and an
+  ``ObservableAgentDataSet`` copies every change into a NumPy array.
+
 Scenarios:
 
 * ``boltzmann``: every agent moves and may give a coin each step, so the
@@ -23,7 +30,10 @@ Scenarios:
   every step, so bulk reads dominate.
 
 Reported is the median time per step over the repetitions, with model
-construction left out, and separately the cost of single operations.
+construction left out, and separately the cost of single operations, with
+the cost of the timing loop subtracted. An ``Observable`` sends no signal
+when it is assigned the value it already has, so for the observable variants
+``agent.wealth += 1`` is the row that shows the cost of a change.
 """
 
 from __future__ import annotations
@@ -41,6 +51,8 @@ import numpy as np
 import mesa
 from mesa import Agent, Model
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
+from mesa.experimental.data_collection import DataRegistry
+from mesa.experimental.mesa_signals import HasEmitters, Observable
 
 try:
     from mesa.experimental.data_collection import AgentColumn
@@ -49,6 +61,8 @@ except ImportError:  # a checkout where the dataset patches the agent class
 
 NUMPY = "declared" if AgentColumn is not None else "patched"
 VARIANTS = ["plain", "pull", "numpy"]
+if hasattr(DataRegistry, "track_agents_observable"):
+    VARIANTS += ["signal only", "observable"]
 
 
 def gini(wealth: np.ndarray) -> float:
@@ -94,6 +108,12 @@ else:
         """A MoneyAgent whose wealth the dataset moves into a NumPy array."""
 
 
+class ObservableMoneyAgent(MoneyAgent, HasEmitters):
+    """A MoneyAgent whose wealth sends a signal when it changes."""
+
+    wealth = Observable()
+
+
 class Boltzmann(Model):
     """A Boltzmann wealth model that stores wealth in one of the variants."""
 
@@ -122,6 +142,12 @@ class Boltzmann(Model):
                 self.state = registry.track_agents_numpy(
                     agent_class, "wealth", "wealth", n=n, dtype=int
                 )
+        elif variant in ("signal only", "observable"):
+            agent_class = ObservableMoneyAgent
+            if variant == "observable":
+                self.state = registry.track_agents_observable(
+                    agent_class, "wealth", "wealth", n=n, dtype=int
+                )
         agent_class.create_agents(
             self, n, self.random.choices(self.grid.all_cells.cells, k=n)
         )
@@ -147,7 +173,7 @@ class Boltzmann(Model):
 
     def read(self):
         """Keep a copy of every agent's wealth and compute the Gini coefficient."""
-        if self.variant == "plain":
+        if self.state is None:
             wealth = np.fromiter((a.wealth for a in self.agent_list), float)
             self.snapshots.append(wealth)
         elif self.variant == "pull":
@@ -203,9 +229,15 @@ def bench_model(scenario, read_every, n, steps, reps):
 
 
 def _per_call(stmt, namespace, number, repeat=7):
-    """Return the best time per call in nanoseconds."""
+    """Return the best time per call in nanoseconds, without the timing loop's own cost.
+
+    An empty statement is timed the same way and subtracted. Otherwise the
+    loop's cost, which is as large as a plain attribute read, is counted as
+    part of every operation.
+    """
     best = min(timeit.repeat(stmt, globals=namespace, number=number, repeat=repeat))
-    return best / number * 1e9
+    loop = min(timeit.repeat("pass", globals=namespace, number=number, repeat=repeat))
+    return (best - loop) / number * 1e9
 
 
 def bench_single_operations(n=1000):
@@ -254,15 +286,17 @@ def bench_single_operations(n=1000):
         # bulk work over all agents
         ns["np"] = np
         ns["agents"] = model.agent_list
-        if variant == "plain":
+        ns["state"] = model.state
+        # only a NumPy column can be written as a whole; an observable's array
+        # follows the agents, so its values are still changed one agent at a time
+        add = "for a in agents: a.wealth += 1"
+        if model.state is None:
             copy = "np.fromiter((a.wealth for a in agents), float)"
-            add = "for a in agents: a.wealth += 1"
         elif variant == "pull":
-            ns["state"] = model.state
             copy = "state.set_dirty_flag(); state.data"
-            add = "for a in agents: a.wealth += 1"
+        elif variant == "observable":
+            copy = "state.data_copy"
         else:
-            ns["state"] = model.state
             copy = "state.data_copy"
             add = (
                 "wealth = state.column('wealth'); wealth += 1"
