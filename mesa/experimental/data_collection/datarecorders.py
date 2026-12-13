@@ -19,6 +19,7 @@ import json
 import os
 import pathlib
 import sqlite3
+import uuid
 import warnings
 import weakref
 from collections import deque
@@ -500,6 +501,8 @@ class ParquetDataRecorder(BaseDataRecorder):
                 df = df[df["time"] != time]  # Drop the overwritten rows
                 df.to_parquet(filepath, index=False, compression="snappy")
 
+        previous_buffer_length = len(buffer)
+
         match data:
             case np.ndarray() if data.size > 0:
                 dataset = self.registry.datasets[dataset_name]
@@ -524,7 +527,12 @@ class ParquetDataRecorder(BaseDataRecorder):
 
         # Flush to disk if buffer is full
         if len(buffer) >= self.buffer_size:
-            self._flush_buffer(dataset_name)
+            try:
+                self._flush_buffer(dataset_name)
+            except Exception:
+                if not is_overwrite:
+                    del buffer[previous_buffer_length:]
+                raise
 
     def _flush_buffer(self, dataset_name: str):
         """Write buffer to Parquet file."""
@@ -635,7 +643,17 @@ def _write_buffer(buffer: list, filepath: pathlib.Path, append: bool = True) -> 
         df = pd.concat([pd.read_parquet(filepath), df], ignore_index=True)
     # On one thread: at exit, Python has already stopped its thread pools
     table = pa.Table.from_pandas(df, preserve_index=False, nthreads=1)
-    pq.write_table(table, filepath, compression="snappy")
+    temp_path = filepath.with_name(f".mesa-{uuid.uuid4().hex}.tmp")
+    temp_file = temp_path.open("xb")
+    try:
+        with temp_file:
+            pq.write_table(table, temp_file, compression="snappy")
+        temp_path.replace(filepath)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp_path.unlink()
+        raise
+
     buffer.clear()
 
 

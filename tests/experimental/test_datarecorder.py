@@ -2166,3 +2166,151 @@ def test_closed_dataset_is_refused():
 
     with pytest.raises(RuntimeError, match="has been closed"):
         recorder.add_dataset(dataset)
+
+
+def test_table_dataset_retry_after_failed_sql_write(tmp_path):
+    """A failed write must not mark unrecorded table rows as recorded."""
+    db_path = str(tmp_path / "trades.db")
+    model = Model(rng=42)
+
+    dataset = TableDataSet("trades", fields=["trade_id", "amount"])
+    model.data_registry.add_dataset(dataset)
+
+    recorder = SQLDataRecorder(model, db_path=db_path)
+    dataset.record(recorder)
+    recorder.conn.execute("PRAGMA busy_timeout = 0")
+
+    dataset.add_row({"trade_id": 1, "amount": 100})
+    recorder.collect()
+
+    with closing(sqlite3.connect(db_path)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        dataset.add_row({"trade_id": 2, "amount": 200})
+
+        try:
+            with pytest.raises(pd.errors.DatabaseError) as exc_info:
+                recorder.collect()
+
+            assert isinstance(exc_info.value.__cause__, sqlite3.OperationalError)
+            assert "locked" in str(exc_info.value.__cause__).lower()
+        finally:
+            lock.rollback()
+
+    recorder.collect()
+
+    result = recorder.get_table_dataframe("trades")
+    assert result["trade_id"].tolist() == [1, 2]
+    assert result["amount"].tolist() == [100, 200]
+
+    # Further collection must not duplicate the recovered rows.
+    recorder.collect()
+    assert len(recorder.get_table_dataframe("trades")) == 2
+
+
+def test_table_dataset_retry_after_partial_sql_write():
+    """Retry a failed batch without losing or duplicating rows."""
+    model = Model(rng=42)
+
+    dataset = TableDataSet("trades", fields=["trade_id"])
+    model.data_registry.add_dataset(dataset)
+
+    recorder = SQLDataRecorder(model)
+    dataset.record(recorder)
+
+    dataset.add_row({"trade_id": 1})
+    recorder.collect()
+
+    recorder.conn.execute("""
+        CREATE TRIGGER fail_insert
+        BEFORE INSERT ON trades
+        WHEN NEW.trade_id = 3
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated insert failure');
+        END;
+    """)
+    recorder.conn.commit()
+
+    dataset.add_row({"trade_id": 2})
+    dataset.add_row({"trade_id": 3})
+
+    with pytest.raises(pd.errors.DatabaseError):
+        recorder.collect()
+
+    # The failed transaction must not persist any new rows.
+    result = recorder.get_table_dataframe("trades")
+    assert result["trade_id"].tolist() == [1]
+
+    recorder.conn.execute("DROP TRIGGER fail_insert")
+    recorder.conn.commit()
+
+    recorder.collect()
+
+    result = recorder.get_table_dataframe("trades")
+    assert result["trade_id"].tolist() == [1, 2, 3]
+
+    recorder.collect()
+
+    result = recorder.get_table_dataframe("trades")
+    assert result["trade_id"].tolist() == [1, 2, 3]
+
+
+@pytest.mark.parametrize("existing_file", [False, True])
+def test_table_dataset_retry_after_failed_parquet_write(
+    tmp_path, monkeypatch, existing_file
+):
+    """Failed Parquet writes preserve existing data and allow retries."""
+    pq = pytest.importorskip("pyarrow.parquet")
+
+    model = Model(rng=42)
+    dataset = TableDataSet("trades", fields=["trade_id"])
+    model.data_registry.add_dataset(dataset)
+
+    recorder = ParquetDataRecorder(model, output_dir=tmp_path)
+    dataset.record(recorder)
+    recorder.buffer_size = 2
+
+    filepath = tmp_path / "trades.parquet"
+    expected = []
+
+    if existing_file:
+        dataset.add_row({"trade_id": 0})
+        recorder.collect()
+        recorder.get_table_dataframe("trades")
+        expected.append(0)
+
+    original = filepath.read_bytes() if existing_file else None
+
+    dataset.add_row({"trade_id": 1})
+    recorder.collect()
+
+    dataset.add_row({"trade_id": 2})
+
+    def fail_write(_table, where, **_kwargs):
+        """Simulate a partial disk write followed by failure."""
+        if hasattr(where, "write"):
+            where.write(b"incomplete parquet data")
+        else:
+            Path(where).write_bytes(b"incomplete parquet data")
+        raise OSError("simulated write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pq, "write_table", fail_write)
+
+        with pytest.raises(OSError, match="simulated write failure"):
+            recorder.collect()
+
+    if existing_file:
+        assert filepath.read_bytes() == original
+    else:
+        assert not filepath.exists()
+
+    recorder.collect()
+    expected.extend([1, 2])
+
+    result = recorder.get_table_dataframe("trades")
+    assert result["trade_id"].tolist() == expected
+
+    recorder.collect()
+
+    result = recorder.get_table_dataframe("trades")
+    assert result["trade_id"].tolist() == expected

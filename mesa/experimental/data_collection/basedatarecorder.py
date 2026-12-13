@@ -257,10 +257,16 @@ class BaseDataRecorder(ABC):
                 overwrite would delete rows the snapshot does not include again.
         """
         dataset = self.registry.datasets[name]
-        if self._is_append_only(dataset):
+        append_only = self._is_append_only(dataset)
+        if append_only:
             is_overwrite = False
         data_snapshot = self._take_snapshot(name, dataset)
         self._store_dataset_snapshot(name, time, data_snapshot, is_overwrite)
+
+        if append_only:
+            self._rows_recorded[name] = self._rows_recorded.get(name, 0) + len(
+                data_snapshot
+            )
 
     @staticmethod
     def _is_append_only(dataset: Any) -> bool:
@@ -282,9 +288,7 @@ class BaseDataRecorder(ABC):
         if not self._is_append_only(dataset):
             return dataset.data
 
-        rows = dataset.get_rows_since(self._rows_recorded.get(name, 0))
-        self._rows_recorded[name] = self._rows_recorded.get(name, 0) + len(rows)
-        return rows
+        return dataset.get_rows_since(self._rows_recorded.get(name, 0))
 
     @abstractmethod
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
