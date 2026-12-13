@@ -3,6 +3,7 @@
 import array
 import collections
 import collections.abc
+import contextlib
 from typing import ClassVar
 
 import numpy as np
@@ -11,6 +12,8 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.agentset import AgentSet
+from mesa.discrete_space import CellAgent, FixedAgent, OrthogonalMooreGrid
+from mesa.exceptions import CellFullException
 from mesa.model import Model
 
 
@@ -478,3 +481,165 @@ def test_agent_advance_is_noop():
     model = Model()
     agent = AgentTest(model)
     assert agent.advance() is None
+
+
+def test_failed_agent_init_rolls_back_registration():
+    """A failed subclass __init__ leaves no ghost agent in model or datasets."""
+
+    class FailingAgent(Agent):
+        def __init__(self, model, fail=False):
+            super().__init__(model)
+            if fail:
+                raise ValueError("boom")
+
+    model = Model()
+    dataset = model.data_registry.track_agents_numpy(
+        FailingAgent, "failing_ds", fields="x"
+    )
+
+    with pytest.raises(ValueError, match="boom"):
+        FailingAgent(model, fail=True)
+
+    assert len(model.agents) == 0
+    assert len(model.agents_by_type[FailingAgent]) == 0
+    assert len(dataset) == 0
+
+    good = FailingAgent(model, fail=False)
+    assert good.unique_id == 2
+    assert list(model.agents) == [good]
+    assert len(dataset) == 1
+
+
+def test_failed_cell_agent_init_on_full_cell():
+    """Reproducer for #4546: CellFullException leaves no ghost agent."""
+
+    class Sheep(CellAgent):
+        def __init__(self, model, cell=None):
+            super().__init__(model)
+            self.cell = cell
+
+        def reproduce(self):
+            with contextlib.suppress(CellFullException):
+                Sheep(self.model, cell=self.cell)
+
+    model = Model(rng=1)
+    grid = OrthogonalMooreGrid((3, 3), capacity=1, random=model.random)
+    cell = next(iter(grid.all_cells))
+    mom = Sheep(model, cell=cell)
+    mom.reproduce()
+
+    assert list(model.agents) == [mom]
+    assert list(model.agents_by_type[Sheep]) == [mom]
+    assert list(cell.agents) == [mom]
+
+
+def test_failed_subclass_init_rolls_back_parent_placement():
+    """If a child __init__ raises after parent placed self in a cell, both are rolled back."""
+
+    class Animal(CellAgent):
+        def __init__(self, model, cell):
+            super().__init__(model)
+            self.cell = cell
+
+    class Sheep(Animal):
+        def __init__(self, model, cell, energy):
+            super().__init__(model, cell)
+            if energy < 0:
+                raise ValueError("negative energy")
+
+    model = Model(rng=1)
+    grid = OrthogonalMooreGrid((3, 3), capacity=2, random=model.random)
+    cell = next(iter(grid.all_cells))
+
+    with pytest.raises(ValueError, match="negative energy"):
+        Sheep(model, cell, energy=-1)
+
+    assert len(model.agents) == 0
+    assert len(cell.agents) == 0
+
+
+def test_subclass_catching_super_init_error_stays_registered():
+    """Only the outermost __init__ rolls back, so catching super().__init__ works."""
+
+    class Parent(Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            raise ValueError("parent error")
+
+    class Child(Parent):
+        def __init__(self, model):
+            with contextlib.suppress(ValueError):
+                super().__init__(model)
+
+    model = Model()
+    child = Child(model)
+    assert list(model.agents) == [child]
+
+
+def test_failed_init_before_super_is_noop():
+    """Raising before super().__init__(model) does not interfere with rollback."""
+
+    class EarlyFailAgent(Agent):
+        def __init__(self, model):
+            raise RuntimeError("before super")
+            super().__init__(model)
+
+    model = Model()
+    with pytest.raises(RuntimeError, match="before super"):
+        EarlyFailAgent(model)
+    assert len(model.agents) == 0
+
+
+def test_failed_fixed_agent_init_rolls_back_unplaced():
+    """Unplaced FixedAgent falls back to Agent.remove() and re-raises original error."""
+
+    class Patch(FixedAgent):
+        def __init__(self, model, cell):
+            super().__init__(model)
+            self.cell = cell
+
+    model = Model(rng=1)
+    grid = OrthogonalMooreGrid((2, 2), capacity=1, random=model.random)
+    cell = next(iter(grid.all_cells))
+    first = Patch(model, cell)
+
+    with pytest.raises(CellFullException):
+        Patch(model, cell)
+
+    assert list(model.agents) == [first]
+    assert list(cell.agents) == [first]
+
+
+def test_failed_create_agents_keeps_earlier_agents():
+    """create_agents rolls back only the failing instance."""
+
+    class CheckedAgent(Agent):
+        def __init__(self, model, value):
+            super().__init__(model)
+            if value < 0:
+                raise ValueError("bad value")
+            self.value = value
+
+    model = Model()
+    with pytest.raises(ValueError, match="bad value"):
+        CheckedAgent.create_agents(model, 3, [1, 2, -1])
+
+    assert [a.value for a in model.agents] == [1, 2]
+
+
+def test_failed_slotted_agent_init_rolls_back():
+    """Rollback tracking does not require __dict__ on agent subclasses."""
+
+    class SlottedAgent(Agent):
+        __slots__ = ("value",)
+
+        def __init__(self, model, value):
+            super().__init__(model)
+            if value < 0:
+                raise ValueError("negative")
+            self.value = value
+
+    model = Model()
+    with pytest.raises(ValueError, match="negative"):
+        SlottedAgent(model, -1)
+    assert len(model.agents) == 0
