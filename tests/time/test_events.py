@@ -30,6 +30,10 @@ def _noop():
     """Module-level callback, so Event's weak reference stays alive."""
 
 
+def _record(agent, calls):
+    calls.append(agent)
+
+
 # ---------------------------------------------------------------------------
 # Schedule
 # ---------------------------------------------------------------------------
@@ -243,6 +247,38 @@ class TestEventExecution:
         model = Model()
         agent = Agent(model)
         event = Event(10, partial(agent.remove))  # nothing keeps the partial
+        gc.collect()
+        with pytest.warns(RuntimeWarning, match="Agent.remove"):
+            event.execute()
+        assert agent in model.agents
+
+    def test_silent_when_dead_partial_had_the_agent_as_first_argument(self):
+        model = Model()
+        agent = Agent(model)
+        agent.callback = partial(Agent.remove, agent)  # kept on the agent
+        event = Event(10, agent.callback)
+        agent.remove()
+        del agent
+        gc.collect()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            event.execute()
+
+    def test_partial_with_a_removed_agent_as_first_argument_does_not_run(self):
+        model = Model()
+        agent = Agent(model)
+        calls = []
+        callback = partial(_record, agent, calls)  # kept alive
+        event = Event(10, callback)
+        event.execute()
+        agent.remove()
+        event.execute()
+        assert calls == [agent]
+
+    def test_warns_when_partial_with_the_agent_as_first_argument_dies_early(self):
+        model = Model()
+        agent = Agent(model)
+        event = Event(10, partial(Agent.remove, agent))  # nothing keeps the partial
         gc.collect()
         with pytest.warns(RuntimeWarning, match="Agent.remove"):
             event.execute()

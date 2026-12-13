@@ -7,7 +7,9 @@ analytical threshold crossing detection, and initialization race condition safet
 from __future__ import annotations
 
 import copy
+import gc
 import math
+import warnings
 
 import pytest
 
@@ -687,3 +689,30 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+
+def test_threshold_of_a_removed_agent_stops_silently():
+    """A removed agent's pending threshold is dropped without a warning."""
+
+    class ThirstySheep(Agent, HasEmitters):
+        thirst = ContinuousState(fallback_value=0.0, rate=1.0)
+        _thirsty = Threshold(
+            state=thirst, limit=8.0, callback="got_thirsty", direction="rising"
+        )
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.thirst = 0.0
+
+        def got_thirsty(self):
+            pass
+
+    model = Model(rng=42)
+    sheep = ThirstySheep(model)
+    model.run_for(3)
+    sheep.remove()
+    del sheep
+    gc.collect()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model.run_for(10)

@@ -112,14 +112,14 @@ class Event:
         has been removed), execution will fail silently.
         If a callable that no agent owns is garbage-collected before it runs, a
         RuntimeWarning is emitted instead. A callable is owned by an agent when it
-        is a method of the agent itself, or a functools.partial of one. Such a
-        partial can be collected while its agent is still in the model, which also
-        emits the warning. Keep it on the agent to prevent this, for example
-        ``self._graze = partial(self.graze, 2)``. A method of
-        an object the agent holds (e.g. ``self.brain.decide``) is not: that object
-        is collected with the agent, so the warning appears when the agent is
-        removed. Scheduling a method of the agent that calls the component avoids
-        this.
+        is a method of the agent itself, or a functools.partial of one or with the
+        agent as its first argument. Such a partial can be collected while its
+        agent is still in the model, which also emits the warning. Keep it on the
+        agent to prevent this, for example ``self._graze = partial(self.graze, 2)``.
+        A method of an object the agent holds (e.g. ``self.brain.decide``) is not:
+        that object is collected with the agent, so the warning appears when the
+        agent is removed. Scheduling a method of the agent that calls the component
+        avoids this.
         Lambda callbacks are rejected at Event creation.
 
     """
@@ -311,9 +311,10 @@ class EventGenerator:
         runs, for example on the agent: ``self._graze = partial(self.graze, 2)``. A local variable is not enough.
         If a callable that no agent owns is garbage-collected, the generator is canceled with a RuntimeWarning instead.
         The same happens if a partial of an agent's method is collected while the agent is still in the model.
-        A callable is owned by an agent when it is a method of the agent itself, or a functools.partial of one. A method
-        of an object the agent holds (e.g. ``self.brain.decide``) is not: that object is collected with the agent, so the
-        warning appears when the agent is removed. Scheduling a method of the agent that calls the component avoids this.
+        A callable is owned by an agent when it is a method of the agent itself, or a functools.partial of one or with
+        the agent as its first argument. A method of an object the agent holds (e.g. ``self.brain.decide``) is not: that
+        object is collected with the agent, so the warning appears when the agent is removed. Scheduling a method of the
+        agent that calls the component avoids this.
 
         An exception from the callback or from a callable interval propagates
         to the caller. After a callback raises, the generator continues as
