@@ -2993,6 +2993,8 @@ def test_grid_empties_3d_and_pickle_roundtrip() -> None:
 
     restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
     assert [c.coordinate for c in restored.empties] == expected_coords
+
+
 _SPACE_FACTORIES = {
     "moore": lambda capacity: OrthogonalMooreGrid(
         (3, 3), capacity=capacity, random=random.Random(42)
