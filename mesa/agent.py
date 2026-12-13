@@ -49,20 +49,14 @@ class Agent[M: Model]:
 
     """
 
-    _datasets: ClassVar = set()
     _removed: bool = False
     _repr_excluded_fields: ClassVar[set[str]] = {"model", "current_action", "unique_id"}
     # Locations declared on the class, see mesa.experimental.locations
     _mesa_locations: ClassVar[tuple] = ()
 
     def __init_subclass__(cls, **kwargs):
-        """Called when Agent is subclassed, giving each subclass its own dataset set."""
+        """Called when Agent is subclassed, collecting its declared locations."""
         super().__init_subclass__(**kwargs)
-        # Each subclass gets its own dataset set
-        # we use strings on this to avoid memory leaks
-        # and ensure the retrieved dataset belongs to the same
-        # model instance as the agent
-        cls._datasets = set()
         cls._mesa_locations = _collect_locations(cls)
         for location in cls._mesa_locations:
             location._check_declaration(cls)
@@ -85,17 +79,25 @@ class Agent[M: Model]:
         self.unique_id = None
         self.model.register_agent(self)
 
-        for dataset in self._datasets:
-            self.model.data_registry[dataset].add_agent(self)
+        # Only models with agent datasets pay for the registry call
+        registry = self.model.data_registry
+        if registry._agent_datasets:
+            try:
+                registry.add_agent(self)
+            except Exception:
+                # leave no half-registered agent behind
+                self.model.deregister_agent(self)
+                raise
 
     def remove(self) -> None:
         """Remove and delete the agent from the model."""
         with contextlib.suppress(KeyError):
             self.model.deregister_agent(self)
 
-        # ensures models are also removed from datasets
-        for dataset in self._datasets:
-            self.model.data_registry[dataset].remove_agent(self)
+        # ensures the agent is also removed from datasets
+        registry = self.model.data_registry
+        if registry._agent_datasets:
+            registry.remove_agent(self)
 
         # ensures the agent also leaves the spaces of its declared locations
         for location in self._mesa_locations:

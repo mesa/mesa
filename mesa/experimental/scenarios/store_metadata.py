@@ -32,6 +32,7 @@ import numpy as np
 
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.store import RunId, Status
+from mesa.utils import convert_numpy_scalar
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -48,16 +49,13 @@ STATUS_LOG = "status.log"
 
 def _json_default(obj: object) -> Any:
     """Convert numpy scalars to JSON-native types; reject everything else."""
-    if isinstance(obj, np.integer):
-        return int(obj)
-    if isinstance(obj, np.floating):
-        return float(obj)
-    if isinstance(obj, np.bool_):
-        return bool(obj)
-    raise TypeError(
-        f"{type(obj).__name__} is not JSON-serializable; scenario parameters "
-        "must be JSON-native or numpy scalars"
-    )
+    try:
+        return convert_numpy_scalar(obj)
+    except TypeError:
+        raise TypeError(
+            f"{type(obj).__name__} is not JSON-serializable; scenario parameters "
+            "must be JSON-native or numpy scalars"
+        ) from None
 
 
 # ---------------------------------------------------------------------------

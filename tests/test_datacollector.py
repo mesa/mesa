@@ -1,5 +1,6 @@
 """Test the DataCollector."""
 
+import pickle
 import unittest
 import warnings
 from copy import deepcopy
@@ -1148,6 +1149,99 @@ def test_get_table_dataframe_nonexistent():
 
     with pytest.raises(TableMissingException, match="does not exist"):
         dc.get_table_dataframe("nonexistent")
+
+
+def test_agent_and_agenttype_reporters_mixed_types():
+    """Agent and agent-type collection handles None, mutables, and reporter updates."""
+
+    class Worker(Agent):
+        def __init__(self, model, wealth, items):
+            super().__init__(model)
+            self.wealth = wealth
+            self.note = None
+            self.items = items
+
+    model = Model()
+    w = Worker(model, 10, [1, 2])
+
+    dc = DataCollector(
+        agent_reporters={"wealth": "wealth", "note": "note", "items": "items"},
+        agenttype_reporters={
+            Worker: {"wealth": "wealth", "double": lambda a: a.wealth * 2}
+        },
+    )
+    dc.collect(model)
+
+    # Mutable attributes must remain isolated from later mutations.
+    w.items.append(3)
+    w.wealth = 25
+    model.time = 1.0
+    dc._new_agent_reporter("wealth", lambda a: a.wealth + 1)
+    dc._new_agenttype_reporter(Worker, "wealth", lambda a: a.wealth * 3)
+    dc.collect(model)
+
+    df = dc.get_agent_vars_dataframe()
+    assert df.loc[(0.0, w.unique_id), "wealth"] == 10
+    assert pd.isna(df.loc[(0.0, w.unique_id), "note"])
+    assert df.loc[(0.0, w.unique_id), "items"] == [1, 2]
+    assert df.loc[(1.0, w.unique_id), "wealth"] == 26
+    assert df.loc[(1.0, w.unique_id), "items"] == [1, 2, 3]
+
+    df_type = dc.get_agenttype_vars_dataframe(Worker)
+    assert df_type.loc[(0.0, w.unique_id), "wealth"] == 10
+    assert df_type.loc[(1.0, w.unique_id), "wealth"] == 75
+    assert df_type.loc[(0.0, w.unique_id), "double"] == 20
+    assert df_type.loc[(1.0, w.unique_id), "double"] == 50
+
+
+def test_agenttype_missing_attribute_and_lambda_attribute_errors():
+    """Missing string attributes report context; lambda AttributeErrors pass through."""
+
+    class TypedAgent(Agent):
+        pass
+
+    model = Model()
+    a = TypedAgent(model)
+    a.wealth = 5
+
+    dc_type = DataCollector(
+        agenttype_reporters={TypedAgent: {"wealth": "wealth", "missing": "missing"}}
+    )
+    with pytest.raises(AttributeError, match="has no attribute 'missing'"):
+        dc_type.collect(model)
+
+    dc_lambda = DataCollector(
+        agent_reporters={"calc": lambda ag: ag.no_such_attr, "wealth": "wealth"}
+    )
+    with pytest.raises(AttributeError, match="no_such_attr") as exc_info:
+        dc_lambda.collect(model)
+    assert "reporter:" not in str(exc_info.value)
+
+    dc_lambda_only = DataCollector(agent_reporters={"calc": lambda ag: ag.no_such_attr})
+    with pytest.raises(AttributeError, match="no_such_attr") as exc_info_only:
+        dc_lambda_only.collect(model)
+    assert "reporter:" not in str(exc_info_only.value)
+
+
+def test_datacollector_pickle_with_string_agent_reporters():
+    """DataCollector with string agent and agenttype reporters is picklable."""
+    model = Model()
+    agent = Agent(model)
+    agent.wealth = 42
+
+    dc = DataCollector(
+        agent_reporters={"wealth": "wealth"},
+        agenttype_reporters={Agent: {"wealth": "wealth"}},
+    )
+    dc.collect(model)
+
+    restored = pickle.loads(pickle.dumps(dc))  # noqa: S301
+    agent.wealth = 99
+    model.time = 1.0
+    restored.collect(model)
+
+    assert restored.get_agent_vars_dataframe()["wealth"].tolist() == [42, 99]
+    assert restored.get_agenttype_vars_dataframe(Agent)["wealth"].tolist() == [42, 99]
 
 
 if __name__ == "__main__":

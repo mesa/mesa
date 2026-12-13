@@ -133,14 +133,13 @@ class MultiLevelAllianceModel(mesa.Model):
                     best[agent_ids[0]] = [group, value, agent_ids]
                     best[agent_ids[1]] = [group, value, agent_ids]
             elif (
-                agent_ids[1] in best
-            ):  # if only agent_ids[1] in, see if it would be trading up
-                if value[0] > best[agent_ids[1]][1][0]:
-                    # Remove the old alliance for agent_ids[1]
-                    del best[best[agent_ids[1]][2][0]]
-                    # Add the new alliance
-                    best[agent_ids[0]] = [group, value, agent_ids]
-                    best[agent_ids[1]] = [group, value, agent_ids]
+                agent_ids[1] in best and value[0] > best[agent_ids[1]][1][0]
+            ):  # if only agent_ids[1] in and it would be trading up
+                # Remove the old alliance for agent_ids[1]
+                del best[best[agent_ids[1]][2][0]]
+                # Add the new alliance
+                best[agent_ids[0]] = [group, value, agent_ids]
+                best[agent_ids[1]] = [group, value, agent_ids]
 
         # Create a unique dictionary of the best combinations
         unique_combinations = {}

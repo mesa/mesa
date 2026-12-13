@@ -43,6 +43,7 @@ from mesa.experimental.scenarios import Scenario
 from mesa.mesa_logging import create_module_logger, function_logger
 from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle
+from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider, UserParam
 from mesa.visualization.utils import force_update, update_counter
@@ -114,8 +115,10 @@ def SolaraViz(
             Currently supported arguments:
             - additional_imports: Dictionary of names to objects to import into the command console.
                 - Example:
-                    >>> console_kwargs = {"additional_imports": {"numpy": np}}  # doctest: +SKIP
-                    >>> SolaraViz(model, console_kwargs=console_kwargs)  # doctest: +SKIP
+                    >>> import numpy as np
+                    >>> from mesa.visualization import CommandConsole
+                    >>> console_kwargs = {"additional_imports": {"numpy": np}}
+                    >>> SolaraViz(model, components=[CommandConsole], **console_kwargs)  # doctest: +SKIP
 
     Returns:
         solara.component: A Solara component that renders the visualization interface for the model.
@@ -256,6 +259,81 @@ def create_space_component(renderer: SpaceRenderer):
     return SpaceVisualizationComponent
 
 
+# Smallest plot an Altair chart is fitted to, and the change in pixels that makes
+# it worth drawing the chart again.
+_MIN_PLOT_SIZE = 50
+_PLOT_SIZE_STEP = 2
+
+
+@solara.component_vue("chart_fit.vue")
+def _ChartFit(event_measured: Callable[[dict], None]):
+    """Report the size of the card and of the chart in it, as drawn in the browser."""
+
+
+def _fit_plot_size(
+    card: tuple[float, float],
+    chart: tuple[float, float],
+    plot: tuple[int, int],
+    ratio: float | None,
+) -> tuple[int, int]:
+    """Return the plot size that fills a card without scaling the chart.
+
+    The axes and legend take the room between the plot and the chart. The plot
+    gets the rest of the card, as the largest rectangle with the given ratio of
+    width to height, or all of it without a ratio.
+
+    Args:
+        card: Width and height of the card in pixels.
+        chart: Width and height of the chart as drawn, around a plot of size plot.
+        plot: Width and height of the plot as drawn.
+        ratio: Width over height the plot must keep, or None to fill the card.
+
+    Returns:
+        The (width, height) of the plot in pixels.
+    """
+    width = max(card[0] - (chart[0] - plot[0]), _MIN_PLOT_SIZE)
+    height = max(card[1] - (chart[1] - plot[1]), _MIN_PLOT_SIZE)
+    if ratio is not None:
+        width, height = min(width, height * ratio), min(height, width / ratio)
+    return round(width), round(height)
+
+
+@solara.component
+def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
+    """Draw a space chart so that it fills its card, with cells in proportion.
+
+    The plot is given an explicit size, as the largest rectangle that fits what the
+    card leaves after the axes and legend. Nothing is scaled with CSS, which would
+    put the tooltips off their marks.
+    """
+    plot_size, set_plot_size = solara.use_state(drawer.get_chart_size())
+
+    if not isinstance(chart, alt.Chart | alt.LayerChart):
+        # A chart from post_process that is placed side by side or stacked
+        # (hconcat, vconcat) has no single plot to size, so draw it as it is.
+        solara.FigureAltair(chart, on_click=None, on_hover=None)
+        return
+
+    ratio = None
+    if drawer.keeps_aspect:
+        x_range = drawer.viz_xmax - drawer.viz_xmin
+        y_range = drawer.viz_ymax - drawer.viz_ymin
+        if x_range > 0 and y_range > 0:
+            ratio = x_range / y_range
+
+    def on_measured(sizes):
+        new_size = _fit_plot_size(sizes["card"], sizes["chart"], plot_size, ratio)
+        if max(abs(a - b) for a, b in zip(new_size, plot_size)) >= _PLOT_SIZE_STEP:
+            set_plot_size(new_size)
+
+    _ChartFit(event_measured=on_measured)
+    solara.FigureAltair(
+        chart.properties(width=plot_size[0], height=plot_size[1]),
+        on_click=None,
+        on_hover=None,
+    )
+
+
 @solara.component
 def SpaceRendererComponent(
     model: Model,
@@ -335,9 +413,7 @@ def SpaceRendererComponent(
             final_chart = (
                 spatial_charts_list[0]
                 if len(spatial_charts_list) == 1
-                else alt.layer(*spatial_charts_list).resolve_axis(
-                    x="independent", y="independent"
-                )
+                else alt.layer(*spatial_charts_list)
             )
 
         if final_chart is None:
@@ -350,8 +426,7 @@ def SpaceRendererComponent(
             final_chart = renderer.post_process(final_chart)
 
         final_chart = final_chart.configure_view(stroke="black", strokeWidth=1.5)
-
-        solara.FigureAltair(final_chart, on_click=None, on_hover=None)
+        _FittedAltairChart(final_chart, renderer.space_drawer)
         return None
 
 
@@ -453,6 +528,7 @@ def ComponentsView(
                                 lambda old: {**old, current_page_id: new_layout}
                             )
 
+                        solara.Style(_GRID_ITEM_IMAGE_CSS)
                         solara.GridDraggable(
                             items=[c(model) for c in page_components],
                             grid_layout=page_layout,
@@ -465,18 +541,22 @@ def ComponentsView(
 JupyterViz = SolaraViz
 
 
-def _get_scenario_defaults(scenario: Scenario) -> dict[str, Any]:
-    """Return defaults for a scenario instance, validating scenario type."""
+def _get_scenario_parameters(scenario: Scenario) -> dict[str, Any]:
+    """Return the parameters of a scenario instance, validating scenario type.
+
+    These are the class defaults and the parameters given when the scenario
+    was created, plus ``rng``.
+    """
     scenario_class = type(scenario)
     if not issubclass(scenario_class, Scenario):
         raise ValueError(
             "Expected model.scenario to be a subclass instance of mesa.experimental.scenarios.Scenario."
         )
 
-    defaults = getattr(scenario, "_scenario_defaults", {}).copy()
-    defaults["rng"] = None
+    parameters = dict(scenario)
+    parameters["rng"] = None
 
-    return defaults
+    return parameters
 
 
 def _build_model_init_kwargs(
@@ -493,11 +573,11 @@ def _build_model_init_kwargs(
     if getattr(model, "scenario", None):
         scenario = model.scenario
         scenario_class = type(scenario)
-        scenario_defaults = _get_scenario_defaults(scenario)
+        scenario_parameters = _get_scenario_parameters(scenario)
         model_init_params = inspect.signature(type(model).__init__).parameters
 
         for key, value in model_parameters.items():
-            if key in scenario_defaults and key not in model_init_params:
+            if key in scenario_parameters and key not in model_init_params:
                 scenario_kwargs[key] = value
             else:
                 kwargs[key] = value
@@ -509,7 +589,7 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
-            kwargs["scenario"] = scenario_class(**scenario_kwargs)
+            kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
 
@@ -780,9 +860,9 @@ def _check_model_params(model_or_func, model_params):
         for param in model_parameters.values()
     )
 
-    scenario_defaults = {}
+    scenario_parameters = {}
     if model is not None and getattr(model, "scenario", None):
-        scenario_defaults = _get_scenario_defaults(model.scenario)
+        scenario_parameters = _get_scenario_parameters(model.scenario)
 
     for name in model_parameters:
         if (
@@ -796,7 +876,7 @@ def _check_model_params(model_or_func, model_params):
     for name in model_params:
         if (
             name not in model_parameters
-            and name not in scenario_defaults
+            and name not in scenario_parameters
             and name not in ["rng", "seed"]
             and not has_var_keyword
         ):
@@ -887,6 +967,17 @@ def UserInputs(user_params, on_change=None):
             )
         else:
             raise ValueError(f"{input_type} is not a supported input type")
+
+
+# Space views are drawn as images at their natural size. Scale them down to fit
+# their grid card instead of letting the tab window cut off the bottom.
+_GRID_ITEM_IMAGE_CSS = """
+.vgl-item img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+"""
 
 
 def make_initial_grid_layout(num_components):

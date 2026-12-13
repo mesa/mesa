@@ -2,6 +2,8 @@
 
 import copy
 import gc
+import itertools
+import math
 import pickle
 import random
 import random as stdlib_random
@@ -363,8 +365,8 @@ def test_dynamic_modifications_to_space():
 def test_neighborhood_cache_invalidated_on_topology_change():
     """connect() and disconnect() must invalidate the cached neighborhood.
 
-    get_neighborhood() is cached, so a topology change has to clear that cache
-    or callers keep seeing the old neighbourhood. See #3379.
+    A topology change must clear cached neighborhood results or callers keep
+    seeing the old neighbourhood. See #3379.
     """
     c1 = Cell((1,), capacity=None, random=random.Random())
     c2 = Cell((2,), capacity=None, random=random.Random())
@@ -680,7 +682,7 @@ def test_voronoigrid():
     for connection in grid._cells[0].connections.values():
         assert connection.coordinate in [1, 3]
 
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         VoronoiGrid(points, capacity="str", random=random.Random(42))
 
     with pytest.raises(ValueError):
@@ -913,7 +915,7 @@ def test_grid_validate_parameters():
     with pytest.raises(TypeError, match="Torus must be a boolean"):
         OrthogonalMooreGrid((5, 5), torus="true", random=random.Random(42))
 
-    with pytest.raises(TypeError, match="Capacity must be a number or None"):
+    with pytest.raises(TypeError, match="capacity must be an integer"):
         OrthogonalMooreGrid((5, 5), capacity="invalid", random=random.Random(42))
 
 
@@ -2384,6 +2386,124 @@ def test_pickling_cell():
     assert cell.capacity == unpickled_cell.capacity
 
 
+def test_neighborhood_cache_does_not_keep_discarded_models_alive():
+    """Cached neighborhoods must not retain cells, agents, or their model."""
+
+    def make_model_reference():
+        model = Model()
+        cells = [Cell((i,), random=random.Random(42)) for i in range(3)]
+        agents = [CellAgent(model) for _ in cells]
+
+        for cell, agent in zip(cells, agents, strict=True):
+            cell.add_agent(agent)
+
+        for left, right in itertools.pairwise(cells):
+            left.connect(right)
+            right.connect(left)
+
+        for cell in cells:
+            cell.get_neighborhood(radius=2)
+
+        return weakref.ref(model)
+
+    model_ref = make_model_reference()
+    gc.collect()
+
+    assert model_ref() is None
+
+
+def test_neighborhood_cache_is_invalidated_by_topology_changes():
+    """A topology change must invalidate cached neighborhoods on other cells."""
+    cells = [Cell((i,), random=random.Random(42)) for i in range(3)]
+    first, second, third = cells
+
+    first.connect(second)
+    initial_neighborhood = first.get_neighborhood(radius=2)
+    assert set(initial_neighborhood) == {second}
+    assert first.get_neighborhood(radius=2) is initial_neighborhood
+
+    # The first cell is not directly modified, but its radius-2 neighborhood
+    # changes when a connection is added one hop away.
+    second.connect(third)
+    updated_neighborhood = first.get_neighborhood(radius=2)
+    assert set(updated_neighborhood) == {second, third}
+    assert updated_neighborhood is not initial_neighborhood
+
+    second.disconnect(third)
+    assert set(first.get_neighborhood(radius=2)) == {second}
+
+
+def test_pickling_cell_after_warming_neighborhood_cache():
+    """Derived neighborhood caches are not serialized and are rebuilt on use."""
+    cell = Cell((1,), random=random.Random(42))
+    cell.get_neighborhood()
+
+    unpickled_cell = pickle.loads(pickle.dumps(cell))  # noqa: S301
+
+    assert unpickled_cell.coordinate == cell.coordinate
+    assert len(unpickled_cell.get_neighborhood()) == 0
+
+
+def test_pickling_discrete_space_resets_neighborhood_caches():
+    """Unpickling a space restores empty derived caches for every cell."""
+    grid = OrthogonalMooreGrid((3, 3), torus=False, random=random.Random(42))
+
+    # Warm both cache paths on every cell before serializing the space.
+    for cell in grid._cells.values():
+        _ = cell.neighborhood
+        _ = cell.get_neighborhood(radius=2, include_center=True)
+
+    restored_grid = pickle.loads(pickle.dumps(grid, protocol=pickle.HIGHEST_PROTOCOL))  # noqa: S301
+
+    # DiscreteSpace.__setstate__ reconnects cells and initializes their caches.
+    for cell in restored_grid._cells.values():
+        assert cell._neighborhood_cache == {}
+        assert cell._neighborhood_radius1 is None
+
+    center = restored_grid[(1, 1)]
+    assert len(center.neighborhood) == 8
+    assert center.neighborhood is center.neighborhood
+
+    radius2 = center.get_neighborhood(radius=2, include_center=True)
+    assert len(radius2) == 9
+    assert center.get_neighborhood(radius=2, include_center=True) is radius2
+
+
+@pytest.mark.parametrize(
+    ("radius", "include_center"),
+    [
+        (1, False),
+        (1, True),
+        (2, False),
+        (2, True),
+        (3, False),
+        (3, True),
+    ],
+)
+def test_neighborhood_cache_is_reused_and_invalidated_for_each_query_key(
+    radius: int, include_center: bool
+):
+    """The direct-neighborhood slot and dictionary keys are reused and invalidated."""
+    cells = [Cell((i,), random=random.Random(42)) for i in range(4)]
+    for left, right in itertools.pairwise(cells):
+        left.connect(right)
+        right.connect(left)
+
+    cell = cells[0]
+    cached = cell.get_neighborhood(radius=radius, include_center=include_center)
+    assert cell.get_neighborhood(radius=radius, include_center=include_center) is cached
+    assert (cell in cached) is include_center
+
+    if radius == 1 and not include_center:
+        assert cell.neighborhood is cached
+
+    cell.disconnect(cells[1])
+    updated = cell.get_neighborhood(radius=radius, include_center=include_center)
+    assert updated is not cached
+    assert (cell in updated) is include_center
+    assert cells[1] not in updated
+
+
 def test_large_radius_neighborhood():
     """Test that get_neighborhood works with large radius values without RecursionError.
 
@@ -2827,3 +2947,90 @@ def test_grid_add_and_remove_cell_raise(factory) -> None:
     assert grid._cells[(1, 1)] is cell
     assert list(cell.neighborhood) == neighbors
     assert len(grid.all_cells) == 16
+
+
+_SPACE_FACTORIES = {
+    "moore": lambda capacity: OrthogonalMooreGrid(
+        (3, 3), capacity=capacity, random=random.Random(42)
+    ),
+    "hex": lambda capacity: HexGrid(
+        (4, 4), capacity=capacity, random=random.Random(42)
+    ),
+    "network": lambda capacity: Network(
+        nx.path_graph(3), capacity=capacity, random=random.Random(42)
+    ),
+    "voronoi": lambda capacity: VoronoiGrid(
+        [[0, 0], [0, 1], [1, 0], [1, 1]], capacity=capacity, random=random.Random(42)
+    ),
+}
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+@pytest.mark.parametrize(
+    ("capacity", "expected"),
+    [(3, 3), (np.int64(3), 3), (np.uint8(3), 3), (0, 0)],
+)
+def test_capacity_accepts_python_and_numpy_integers(space, capacity, expected):
+    """Capacity may be a Python or NumPy integer, and cells get a plain Python int."""
+    grid = _SPACE_FACTORIES[space](capacity)
+    assert grid.capacity == expected
+    assert type(grid.capacity) is type(expected)
+    for cell in grid.all_cells:
+        assert type(cell.capacity) is type(expected)
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+@pytest.mark.parametrize(
+    "capacity", [True, np.True_, "3", 2.0, 2.5, np.float32(2.0), math.inf]
+)
+def test_capacity_rejects_non_integers(space, capacity):
+    """Capacity must be an integer or None, not a boolean or a float."""
+    with pytest.raises(TypeError, match="capacity must be an integer, or None"):
+        _SPACE_FACTORIES[space](capacity)
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+def test_capacity_rejects_negative_values(space):
+    """A negative capacity is meaningless."""
+    with pytest.raises(ValueError, match="capacity must not be negative"):
+        _SPACE_FACTORIES[space](-1)
+
+
+@pytest.mark.parametrize(
+    "cell_size", [np.float32(2.0), np.int64(2), [2.0, np.int64(2)], (2, np.float32(2))]
+)
+def test_cell_size_accepts_python_and_numpy_numbers(cell_size):
+    """cell_size may be one number or one per dimension, Python or numpy."""
+    grid = OrthogonalMooreGrid((3, 3), cell_size=cell_size, random=random.Random(42))
+    assert grid.cell_size.tolist() == [2.0, 2.0]
+
+
+@pytest.mark.parametrize("cell_size", [True, [2.0, True], ["2", 2.0]])
+def test_cell_size_rejects_non_numbers(cell_size):
+    """cell_size must be numbers, not booleans or strings."""
+    with pytest.raises(TypeError, match="cell_size must be an integer or float"):
+        OrthogonalMooreGrid((3, 3), cell_size=cell_size, random=random.Random(42))
+
+
+def test_cell_collection_select_falsey_callable():
+    """A falsey callable must not be treated as an absent filter."""
+
+    class CellFilter:
+        def __init__(self, coordinates):
+            self.coordinates = set(coordinates)
+
+        def __len__(self):
+            return len(self.coordinates)
+
+        def __call__(self, cell):
+            return cell.coordinate in self.coordinates
+
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    collection = grid.all_cells
+
+    cell_filter = CellFilter([])
+
+    assert not cell_filter
+    assert len(collection.select(cell_filter)) == 0
+    assert len(collection.select()) == 9

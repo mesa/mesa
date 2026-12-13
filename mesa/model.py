@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import random
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -31,11 +31,7 @@ from mesa.time import (
     Priority,
     Schedule,
 )
-from mesa.time.events import _create_callable_reference, check_time
-
-SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
-RNGLike = np.random.Generator | np.random.BitGenerator
-
+from mesa.utils import RNGLike, SeedLike, check_time, create_callable_reference
 
 _mesa_logger = create_module_logger()
 
@@ -97,7 +93,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Args:
             args: arguments to pass onto super
             rng: Seed for the random number generator. Accepts any value accepted by
-                numpy.random.default_rng(). Ignored if a Scenario instance is passed;
+                numpy.random.default_rng(). ``model.random`` is seeded from the same
+                seed sequence, so models given the same generator get identical
+                ``model.random`` streams. Ignored if a Scenario instance is passed;
                 used to instantiate the scenario when a Scenario class is passed.
             scenario: A Scenario instance or subclass to use for this model. If a class
                 is passed it is instantiated with rng. If an instance is passed, rng
@@ -147,7 +145,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             [], random=self.random
         )  # an agenset with all agents
 
-        self.data_registry = DataRegistry()
+        self.data_registry = DataRegistry(model=self)
 
     def _wrapped_step(self) -> None:
         """Advance time by one unit, processing any scheduled events."""
@@ -359,7 +357,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 f"Scheduled time is {time}, but current time is {self.time}"
             )
 
-        callback_ref = _create_callable_reference(function)
+        callback_ref = create_callable_reference(function)
         function = None
         function = callback_ref()
         if function is None:
@@ -389,7 +387,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             ValueError: If the schedule start time is in the past, or if nothing
                 else keeps the function alive (e.g., an inline functools.partial).
         """
-        callback_ref = _create_callable_reference(function)
+        callback_ref = create_callable_reference(function)
         function = None
         function = callback_ref()
         if function is None:

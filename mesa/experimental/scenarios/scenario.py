@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import warnings
 from collections import defaultdict
-from collections.abc import Sequence
 from functools import partial
 from itertools import count
 from typing import Any, ClassVar
@@ -12,8 +11,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pandas as pd
 
-SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
-RNGLike = np.random.Generator | np.random.BitGenerator
+from mesa.utils import RNGLike, SeedLike
 
 # Reserved replication_id for a source/parent scenario: one that has not been
 # derived from spawn_replications (its rng is the original seed, not a
@@ -275,17 +273,21 @@ class Scenario:
         """Spawn n replications of this scenario with deterministically derived seeds.
 
         Each replication has identical user provided parameters but a unique random number generator and replication_id.
+        The parent's bit generator type is preserved in each replication.
         The rng is spawned from the original rng of the base scenario instance. Indexing for replication_id starts
         from 0 and continues across calls on the same instance. This assumes that the instance on which this
         is called has replication_id == PARENT_REPLICATION_ID. If this assumption does not hold, a user warning is issued.
 
         Args:
-            n: Number of replications to create.
+            n: Number of replications to create. It is passed to
+                :meth:`numpy.random.SeedSequence.spawn`, so it follows the same rules,
+                including which values are rejected and with which error.
 
         Returns:
             A list of n Scenario instances with consecutive replication ids.
         """
         child_seeds = self.seed_sequence.spawn(n)
+        bit_generator = type(self.rng.bit_generator)
         if self.replication_id != PARENT_REPLICATION_ID:
             warnings.warn(
                 UserWarning(
@@ -297,7 +299,7 @@ class Scenario:
         start = self._replications_spawned
         replications = [
             self.__class__(
-                rng=seed,
+                rng=np.random.Generator(bit_generator(seed)),
                 scenario_id=self.scenario_id,
                 replication_id=i,
                 **self.__dict__,
@@ -310,7 +312,7 @@ class Scenario:
     @classmethod
     def from_dataframe(
         cls,
-        experiments: pd.DataFrame,
+        experiments: pd.DataFrame | pd.Series,
         *,
         rng: SeedLike | None = None,
         replications: int | None = None,
@@ -318,7 +320,7 @@ class Scenario:
         """Turn a dataframe into a list of scenarios.
 
         Args:
-           experiments: Dataframe containing the parameters for the scenarios.
+           experiments: Dataframe or named Series containing the parameters for the scenarios.
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
                so with a fixed seed (e.g. an int) every design point starts from the
@@ -331,6 +333,13 @@ class Scenario:
            a list of scenario instances
 
         """
+        if isinstance(experiments, pd.Series):
+            if experiments.name is None:
+                raise ValueError(
+                    "A Series passed to from_dataframe must have a name to use as the parameter name."
+                )
+            experiments = experiments.to_frame()
+
         scenarios = []
 
         for i, entry in enumerate(experiments.to_dict(orient="records")):
@@ -355,7 +364,7 @@ class Scenario:
         """Turn a numpy array into a list of scenarios.
 
         Args:
-           experiments: Array containing the parameters for the scenarios.
+           experiments: 2D array containing the parameters for the scenarios, or a 1D array when there is exactly one parameter name.
            parameter_names: the names of the parameters
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
@@ -369,6 +378,13 @@ class Scenario:
            a list of scenario instances
 
         """
+        if experiments.ndim == 1 and len(parameter_names) == 1:
+            experiments = experiments.reshape(-1, 1)
+        elif experiments.ndim != 2:
+            raise ValueError(
+                "experiments must be a 2D array (or a 1D array with a single parameter name)."
+            )
+
         if len(parameter_names) != experiments.shape[1]:
             raise ValueError(
                 "The number of parameter names does not match the number of columns in the numpy array."

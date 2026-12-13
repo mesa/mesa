@@ -7,6 +7,7 @@ import pickle
 import warnings
 from collections.abc import Callable
 from functools import partial
+from itertools import count
 from unittest.mock import MagicMock
 
 import pytest
@@ -333,6 +334,70 @@ class TestEventPickle:
         new_event = Event.__new__(Event)
         new_event.__setstate__(state)
         assert new_event.fn is None
+
+
+class WarehouseModel(Model):
+    """Warehouse model with order-dependent scheduled events."""
+
+    def __init__(self):
+        """Initialize the warehouse inventory and order history."""
+        super().__init__(rng=42)
+        self.stock = 0
+        self.orders_completed = 0
+        self.history = []
+
+    def restock(self):
+        self.stock += 100
+        self.history.append("restock")
+
+    def purchase(self):
+        self.history.append("purchase")
+
+        if self.stock >= 50:
+            self.stock -= 50
+            self.orders_completed += 1
+
+
+def test_event_order_preserved_after_unpickling(monkeypatch):
+    """Restored events must precede newly scheduled events at equal priority."""
+    monkeypatch.setattr(Event, "_ids", count())
+
+    model = WarehouseModel()
+    restock = model.schedule_event(model.restock, at=5)
+
+    serialized = pickle.dumps(model)
+
+    # Simulate loading the model in a fresh Python process.
+    monkeypatch.setattr(Event, "_ids", count())
+
+    restored = pickle.loads(serialized)  # noqa: S301
+    purchase = restored.schedule_event(restored.purchase, at=5)
+
+    restored.run_until(5)
+
+    assert purchase.unique_id > restock.unique_id
+    assert restored.history == ["restock", "purchase"]
+    assert restored.stock == 50
+    assert restored.orders_completed == 1
+
+
+def test_unpickling_does_not_reset_advanced_event_counter(monkeypatch):
+    """Restoring an older event must not move the event counter backwards."""
+    monkeypatch.setattr(Event, "_ids", count())
+
+    model = WarehouseModel()
+    model.schedule_event(model.restock, at=5)
+
+    serialized = pickle.dumps(model)
+
+    monkeypatch.setattr(Event, "_ids", count(100))
+
+    existing = model.schedule_event(model.purchase, at=5)
+
+    restored = pickle.loads(serialized)  # noqa: S301
+    new_event = restored.schedule_event(restored.purchase, at=5)
+
+    assert new_event.unique_id > existing.unique_id
 
 
 # ---------------------------------------------------------------------------
