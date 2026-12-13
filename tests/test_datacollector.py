@@ -1244,5 +1244,27 @@ def test_datacollector_pickle_with_string_agent_reporters():
     assert restored.get_agenttype_vars_dataframe(Agent)["wealth"].tolist() == [42, 99]
 
 
+def test_dataframes_with_reporter_named_like_index_levels():
+    """Reporters named 'Step' keep the (Step, AgentID) MultiIndex and shape."""
+    model = Model()
+    agent = Agent(model)
+    agent.wealth = 100
+
+    dc = DataCollector(
+        agent_reporters={"Step": "wealth"},
+        agenttype_reporters={Agent: {"Step": "wealth"}},
+    )
+    dc.collect(model)
+
+    agent_df = dc.get_agent_vars_dataframe()
+    agenttype_df = dc.get_agenttype_vars_dataframe(Agent)
+    for df in (agent_df, agenttype_df):
+        assert df.shape == (1, 1), f"expected (1, 1) but got {df.shape}"
+        assert list(df.columns) == ["Step"]
+        assert isinstance(df.index, pd.MultiIndex)
+        assert list(df.index.names) == ["Step", "AgentID"]
+        assert df["Step"].tolist() == [100]
+
+
 if __name__ == "__main__":
     unittest.main()
