@@ -660,6 +660,49 @@ def test_query_memberships_filters_by_relation():
     assert len(view_all) == 2
 
 
+def test_query_memberships_unions_agent_and_group_sides():
+    """An entity that is both a member and a group returns edges from both indexes."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = Agent(model)
+    inner = meta_agents.create("Inner", [agent])
+    outer = meta_agents.create("Outer", [inner], relation="leader")
+
+    view = meta_agents.query_memberships(inner)
+    assert view.as_triplets() == {
+        (agent, inner, "member"),
+        (inner, outer, "leader"),
+    }
+
+    leaders = meta_agents.query_memberships(inner, relation="leader")
+    assert leaders.as_triplets() == {(inner, outer, "leader")}
+
+    # Unknown entities have no memberships.
+    assert meta_agents.query_memberships(Agent(model)).as_triplets() == set()
+
+    # Queries reflect memberships removed after earlier queries.
+    meta_agents.remove_member(outer, inner, relation="leader")
+    assert meta_agents.query_memberships(inner).as_triplets() == {
+        (agent, inner, "member")
+    }
+
+
+def test_query_memberships_does_not_scan_all_triplets(monkeypatch):
+    """query_memberships uses the backend indexes, not a full triplet scan."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = Agent(model)
+    group = meta_agents.create("G", [agent])
+
+    def fail_full_scan(self):
+        raise AssertionError("query_memberships scanned all triplets")
+
+    monkeypatch.setattr(type(meta_agents.backend), "as_triplets", fail_full_scan)
+    assert meta_agents.query_memberships(agent).as_triplets() == {
+        (agent, group, "member")
+    }
+
+
 # ── coverage for mesa_agent_type normalization via public create ──
 
 

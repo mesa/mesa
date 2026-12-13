@@ -113,6 +113,25 @@ class MembershipBackend:
             if linked_group == group
         }
 
+    def triplets_of(
+        self, entity: Hashable, relation: RelationKey | None = None
+    ) -> set[Triplet]:
+        """Return triplets incident to an entity, using the existing indexes.
+
+        An entity can appear as both agent and group (a meta-agent that is
+        itself a member of another group), so both indexes are consulted.
+        Cost is proportional to the entity's degree, not the total number
+        of memberships.
+        """
+        triplets: set[Triplet] = set()
+        for group, rel in self._by_agent.get(entity, set()):
+            if relation is None or rel == relation:
+                triplets.add((entity, group, rel))
+        for agent, rel in self._by_group.get(entity, set()):
+            if relation is None or rel == relation:
+                triplets.add((agent, entity, rel))
+        return triplets
+
     def as_triplets(self) -> set[Triplet]:
         """Return all memberships as canonical triplets."""
         return set(self._triplets)
