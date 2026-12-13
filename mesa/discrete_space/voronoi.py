@@ -93,7 +93,7 @@ class VoronoiGrid(DiscreteSpace):
         self._cells = {
             i: cell_klass(
                 coordinate=i,  # Integer index
-                capacity=capacity,
+                capacity=self.capacity,
                 random=self.random,
                 position=self.centroids_coordinates[i],  # Physical centroid position
             )
@@ -196,9 +196,6 @@ class VoronoiGrid(DiscreteSpace):
                 cell.connect(self._cells[int(j)], int(j))
 
     def _validate_parameters(self) -> None:
-        if self.capacity is not None and not isinstance(self.capacity, float | int):
-            raise ValueError("Capacity must be a number or None.")
-
         if (
             not isinstance(self.centroids_coordinates, Sequence)
             or not self.centroids_coordinates
