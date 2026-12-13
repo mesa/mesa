@@ -166,12 +166,17 @@ def create_callable_reference(
 
 
 def get_owner(function: Callable[..., Any]) -> tuple[Callable[..., Any], Any]:
-    """Unwrap partials and return the underlying callable and its ``__self__``.
+    """Unwrap partials and return the underlying callable and its owner.
 
-    A callable counts as owned by an agent when that ``__self__`` has ``_removed``,
-    so a method of the agent itself or a partial of one. A method of an object the
-    agent holds (e.g. ``self.brain.decide``) is owned by that object, not the agent.
+    Methods are owned by their ``__self__``. For a partial of a module-level
+    function, the first bound argument can be the agent (as with threshold
+    callbacks). Other partial arguments do not imply ownership.
     """
+    owner = None
     while type(function) is partial:
+        if owner is None and not hasattr(function.func, "__self__"):
+            candidate = function.args[0] if function.args else None
+            if hasattr(candidate, "_removed"):
+                owner = candidate
         function = function.func
-    return function, getattr(function, "__self__", None)
+    return function, getattr(function, "__self__", None) or owner

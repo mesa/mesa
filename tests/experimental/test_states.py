@@ -7,7 +7,9 @@ analytical threshold crossing detection, and initialization race condition safet
 from __future__ import annotations
 
 import copy
+import gc
 import math
+import warnings
 
 import pytest
 
@@ -505,6 +507,21 @@ class TestThresholdRemoval:
         wolf.remove()
         model.run_until(20)
         assert wolf.died_at is None
+
+    def test_removed_and_collected_agent_does_not_warn(self):
+        """A pending threshold event for a collected agent is expected to go quiet."""
+        model = Model()
+        wolf = Wolf(model, initial_energy=10.0)
+        model.run_until(3)
+        wolf.remove()
+        del wolf
+        gc.collect()
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            model.run_until(20)
+
+        assert not caught
 
 
 class TestThresholdBinding:
