@@ -2314,3 +2314,41 @@ def test_table_dataset_retry_after_failed_parquet_write(
 
     result = recorder.get_table_dataframe("trades")
     assert result["trade_id"].tolist() == expected
+
+
+def test_parquet_overwrite_retry_after_failed_flush(tmp_path, monkeypatch):
+    """A failed buffered overwrite can be retried without duplicating rows."""
+    pq = pytest.importorskip("pyarrow.parquet")
+
+    model = Model(rng=42)
+    model.value = 1
+
+    dataset = model.data_registry.track_model(model, "state", fields=["value"])
+
+    recorder = ParquetDataRecorder(model, output_dir=tmp_path)
+    dataset.record(recorder)
+    recorder.buffer_size = 2
+
+    recorder.collect()
+
+    model.value = 2
+
+    # Force the next buffered overwrite to flush.
+    recorder.buffer_size = 1
+
+    def fail_write(*args, **kwargs):
+        """Simulate a failed Parquet write."""
+        raise OSError("simulated write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pq, "write_table", fail_write)
+
+        with pytest.raises(OSError, match="simulated write failure"):
+            recorder.collect()
+
+    assert not list(tmp_path.glob(".mesa-*.tmp"))
+
+    recorder.collect()
+
+    result = recorder.get_table_dataframe("state")
+    assert result["value"].tolist() == [2]
