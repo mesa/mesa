@@ -1856,8 +1856,16 @@ def test_altair_backend_marker_size_is_points_squared_in_pixels():
     assert chart.data["size"].tolist() == pytest.approx(
         [36 * points_to_pixels**2, 144 * points_to_pixels**2]
     )
-    # the size is used as it is, so Vega does not rescale it
-    assert chart.to_dict()["encoding"]["size"]["scale"] is None
+    # Vega only multiplies the size, by the square of the plot's zoom
+    spec = chart.to_dict()
+    assert spec["encoding"]["size"]["scale"] == {
+        "type": "linear",
+        "domain": [0, 1],
+        "range": [0, {"expr": "pow(marker_zoom, 2)"}],
+    }
+    # 450x350 is this much of the 610x448 plot in Matplotlib's figure
+    (zoom,) = spec["params"]
+    assert zoom == {"name": "marker_zoom", "value": pytest.approx(350 / 448)}
 
 
 def test_matplotlib_backend_uniform_color_layer_orthogonal():
@@ -2288,8 +2296,12 @@ def test_altair_backend_linewidths_are_converted_from_points_to_pixels(
     chart = ab.draw_agents(arguments)
 
     assert chart.data["strokeWidth"].iloc[0] == pytest.approx(pixels)
-    # the value is used as pixels, not squeezed into a range
-    assert chart.to_dict()["encoding"]["strokeWidth"]["scale"] is None
+    # Vega only multiplies the width, by the plot's zoom
+    assert chart.to_dict()["encoding"]["strokeWidth"]["scale"] == {
+        "type": "linear",
+        "domain": [0, 1],
+        "range": [0, {"expr": "marker_zoom"}],
+    }
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
