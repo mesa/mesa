@@ -3007,6 +3007,8 @@ def test_standalone_cell_empty_tracks_multi_agent_transitions() -> None:
     cell.remove_agent(a2)
     assert cell.is_empty
     assert cell.empty
+
+
 _SPACE_FACTORIES = {
     "moore": lambda capacity: OrthogonalMooreGrid(
         (3, 3), capacity=capacity, random=random.Random(42)
