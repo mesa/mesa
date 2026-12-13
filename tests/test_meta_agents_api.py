@@ -692,14 +692,19 @@ def test_query_memberships_unions_agent_and_group_sides():
         meta_agents.query_memberships(outer, relation="member").as_triplets() == set()
     )
 
-    # Unknown entities have no memberships.
-    assert meta_agents.query_memberships(Agent(model)).as_triplets() == set()
+    # Reading a missing key must not create empty entries in either index.
+    unknown = Agent(model)
+    assert meta_agents.query_memberships(unknown).as_triplets() == set()
+    assert unknown not in meta_agents.backend._by_agent
+    assert unknown not in meta_agents.backend._by_group
+    meta_agents.backend.assert_invariants()
 
     # Queries reflect memberships removed after earlier queries.
     meta_agents.remove_member(outer, inner, relation="leader")
     assert meta_agents.query_memberships(inner).as_triplets() == {
         (agent, inner, "member")
     }
+    meta_agents.backend.assert_invariants()
 
 
 def test_query_memberships_does_not_scan_all_triplets(monkeypatch):
