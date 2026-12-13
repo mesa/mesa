@@ -2180,9 +2180,9 @@ def test_sql_recorder_returns_bool_fields_as_bool():
     FlagAgent(model, True)
     FlagAgent(model, False)
     recorder = SQLDataRecorder(model, db_path=":memory:")
-    model.data_registry.track_agents(
-        model.agents, "people", fields=["flag"]
-    ).record(recorder)
+    model.data_registry.track_agents(model.agents, "people", fields=["flag"]).record(
+        recorder
+    )
     model.run_for(1)
 
     df = recorder.get_table_dataframe("people")
