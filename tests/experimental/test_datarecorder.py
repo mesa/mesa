@@ -242,7 +242,7 @@ def test_manual_collect_before_start_time_keeps_the_schedule():
     recorder.collect()
     model.run_for(12)
 
-    assert recorder.get_table_dataframe("state")["time"].tolist() == [0.0, 10.0, 12.0]
+    assert recorder.get_table_dataframe("state")["time"].tolist() == [0.0, 10.0]
 
 
 def test_base_recorder_get_all_dataframes():
@@ -1638,7 +1638,7 @@ def test_empty_recording_has_time_column(tmp_path, recorder_class):
     [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
 )
 def test_run_ended(tmp_path, recorder_class):
-    """Test that the RUN_ENDED signal forces a final snapshot even if the end time doesn't align with the collection interval."""
+    """A run ending between scheduled collections records nothing at the end time."""
     model = MockModel()
 
     # Setup kwargs based on recorder type (file paths vs memory)
@@ -1657,18 +1657,16 @@ def test_run_ended(tmp_path, recorder_class):
     df = recorder.get_table_dataframe("model_data")
     times = df["time"].tolist()
 
-    assert 3.0 in times
-    assert df.loc[df["time"] == 3.0, "model_val"].iloc[0] == 0
-    assert len(df) == 3
+    assert times == [0.0, 2.0]
+    assert 3.0 not in times
 
     model.run_for(1.0)
 
     df = recorder.get_table_dataframe("model_data")
     times = df["time"].tolist()
 
-    assert 4.0 in times
+    assert times == [0.0, 2.0, 4.0]
     assert df.loc[df["time"] == 4.0, "model_val"].iloc[0] == 0
-    assert len(df) == 4
 
     # Check for disabled dataset
     model = MockModel()
@@ -1678,6 +1676,58 @@ def test_run_ended(tmp_path, recorder_class):
     model.run_for(3.0)
     df = recorder.get_table_dataframe("model_data")
     assert df.empty
+
+
+@pytest.mark.parametrize(
+    "recorder_class",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+@pytest.mark.parametrize(
+    ("stop_time", "expected"),
+    [(12, [0.0, 5.0, 10.0]), (15, [0.0, 5.0, 10.0, 15.0])],
+)
+def test_run_ended_respects_interval(tmp_path, recorder_class, stop_time, expected):
+    """The interval holds at the end of a run; only a scheduled end time adds a row."""
+    model = MockModel()
+
+    kwargs = {}
+    if recorder_class in [JSONDataRecorder, ParquetDataRecorder]:
+        kwargs["output_dir"] = tmp_path
+    elif recorder_class == SQLDataRecorder:
+        kwargs["db_path"] = ":memory:"
+
+    recorder = recorder_class(
+        model, config={"model_data": DatasetConfig(interval=5)}, **kwargs
+    )
+
+    model.run_for(stop_time)
+
+    assert recorder.get_table_dataframe("model_data")["time"].tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "recorder_class",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+def test_run_ended_records_nothing_when_user_disables_dataset(tmp_path, recorder_class):
+    """An explicit enabled=False records nothing, run end included."""
+    model = MockModel()
+
+    kwargs = {}
+    if recorder_class in [JSONDataRecorder, ParquetDataRecorder]:
+        kwargs["output_dir"] = tmp_path
+    elif recorder_class == SQLDataRecorder:
+        kwargs["db_path"] = ":memory:"
+
+    recorder = recorder_class(
+        model,
+        config={"model_data": DatasetConfig(interval=5, end_time=13, enabled=False)},
+        **kwargs,
+    )
+
+    model.run_for(12)
+
+    assert recorder.get_table_dataframe("model_data").empty
 
 
 def test_numpy_agent_dataset_agent_id_dtype():
@@ -1708,7 +1758,7 @@ def test_numpy_agent_dataset_agent_id_dtype():
 @pytest.mark.parametrize("run_method", ["run_for", "run_until"])
 @pytest.mark.parametrize("stop_time", [2, 10, 12])
 def test_run_ended_respects_start_time(tmp_path, recorder_class, run_method, stop_time):
-    """Skip final snapshots before warmup, but keep them at and after its end."""
+    """Skip collection before warmup, and add no row when a run ends off schedule."""
     model = Model(rng=3)
     model.value = 4
     model.data_registry.track_model(model, "state", fields=["value"])
@@ -1726,9 +1776,8 @@ def test_run_ended_respects_start_time(tmp_path, recorder_class, run_method, sto
         assert data.empty
         assert recorder.configs["state"]._last_collection == -1
     else:
-        expected_times = [10] if stop_time == 10 else [10, 12]
-        assert data["time"].tolist() == expected_times
-        assert data["value"].tolist() == [4] * len(expected_times)
+        assert data["time"].tolist() == [10]
+        assert data["value"].tolist() == [4]
 
 
 @pytest.mark.parametrize("run_method", ["run_for", "run_until"])
@@ -1743,7 +1792,7 @@ def test_run_ended_before_start_can_resume(run_method):
     assert recorder.get_table_dataframe("state").empty
     getattr(model, run_method)(10 if run_method == "run_for" else 12)
 
-    assert recorder.get_table_dataframe("state")["time"].tolist() == [10, 12]
+    assert recorder.get_table_dataframe("state")["time"].tolist() == [10]
 
 
 @pytest.mark.parametrize(
