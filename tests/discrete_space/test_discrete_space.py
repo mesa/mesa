@@ -2953,12 +2953,12 @@ def test_voronoi_callable_capacity_numpy_integer_or_none(
 
 
 def test_voronoi_callable_capacity_never_reaches_cell_init() -> None:
-    """A cell class that checks its capacity works with a capacity function (#4101)."""
+    """A cell class only ever receives an int or None as capacity (#4101)."""
+    passed_capacities = []
 
-    class StrictCell(Cell):
+    class RecordingCell(Cell):
         def __init__(self, coordinate, position=None, capacity=None, random=None):
-            if capacity is not None and not isinstance(capacity, int):
-                raise TypeError(f"capacity must be int or None, got {capacity!r}")
+            passed_capacities.append(capacity)
             super().__init__(
                 coordinate, position=position, capacity=capacity, random=random
             )
@@ -2966,9 +2966,11 @@ def test_voronoi_callable_capacity_never_reaches_cell_init() -> None:
     grid = VoronoiGrid(
         _VORONOI_CENTROIDS,
         capacity=round_float,
-        cell_klass=StrictCell,
+        cell_klass=RecordingCell,
         random=random.Random(42),
     )
+    assert len(passed_capacities) == len(_VORONOI_CENTROIDS)
+    assert all(c is None or isinstance(c, int) for c in passed_capacities)
     for cell in grid._cells.values():
         assert cell.capacity == round_float(cell.properties["area"])
 
