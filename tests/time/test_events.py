@@ -69,11 +69,17 @@ class TestSchedule:
         with pytest.raises(ValueError, match="finite"):
             Schedule(interval=interval)
 
-    def test_rejects_nonpositive_count(self):
-        with pytest.raises(ValueError):
-            Schedule(interval=1.0, count=0)
-        with pytest.raises(ValueError):
-            Schedule(interval=1.0, count=-5)
+    @pytest.mark.parametrize(
+        "count", [0, -5, 1.5, math.inf, -math.inf, math.nan, True, False]
+    )
+    def test_rejects_invalid_count(self, count):
+        with pytest.raises(
+            ValueError, match="Schedule count must be a positive whole number"
+        ):
+            Schedule(count=count)
+
+    def test_accepts_whole_float_count(self):
+        assert Schedule(count=3.0).count == 3
 
     def test_start_after_end_raises(self):
         with pytest.raises(ValueError):

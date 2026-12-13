@@ -28,6 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum, auto
 from heapq import heapify, heappop, heappush, nsmallest
+from numbers import Real
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
@@ -205,7 +206,7 @@ class Schedule:
             Must be finite and > 0.
         start: Absolute time to begin (None = use current model time + interval)
         end: Absolute time to stop (None = no end)
-        count: Maximum executions (None = unlimited)
+        count: Maximum executions as a positive whole number (None = unlimited)
     """
 
     interval: float | int | Callable[[Model], float | int] = 1.0
@@ -218,9 +219,14 @@ class Schedule:
         if not callable(self.interval):
             _check_interval(self.interval)
 
-        if self.count is not None and self.count <= 0:
+        if self.count is not None and (
+            isinstance(self.count, bool)
+            or not isinstance(self.count, Real)
+            or not 0 < self.count < math.inf
+            or self.count % 1 != 0
+        ):
             raise ValueError(
-                f"Schedule count must be > 0 if provided, got {self.count}"
+                f"Schedule count must be a positive whole number, got {self.count}"
             )
 
         if self.end is not None:
