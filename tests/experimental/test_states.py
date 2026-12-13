@@ -580,6 +580,21 @@ class TestThresholdBinding:
         assert agent.triggered
 
 
+class TestThresholdDirection:
+    """Validates that a Threshold only accepts the documented directions."""
+
+    @pytest.mark.parametrize("direction", ["up", "Rising", "rise", ""])
+    def test_unknown_direction_raises(self, direction: str) -> None:
+        """Ensure a misspelt direction is rejected where the Threshold is declared."""
+        level = ContinuousState(fallback_value=0.0, rate=1.0)
+
+        with pytest.raises(
+            ValueError,
+            match=f"direction must be 'rising', 'falling' or 'crossing', got {direction!r}",
+        ):
+            Threshold(state=level, limit=3.0, callback="on_full", direction=direction)
+
+
 class TestApexRejection:
     """Validates that a tangent apex is rejected under the 'crossing' direction."""
 
