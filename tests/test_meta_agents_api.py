@@ -299,9 +299,8 @@ def test_at_level_order_is_deterministic():
     meta_agents.add_member(root, agent_11)
     meta_agents.add_member(root, agent_2)
 
-    assert str(agent_11.unique_id) < str(agent_2.unique_id)
-    assert agent_2.unique_id < agent_11.unique_id
-    assert list(meta_agents.at_level(1, root=root)) == [agent_11, agent_2]
+    # Numeric unique_id order, not lexicographic ("11" < "2" as strings).
+    assert list(meta_agents.at_level(1, root=root)) == [agent_2, agent_11]
     assert list(meta_agents.at_level(1, root=root)) == list(
         meta_agents.at_level(1, root=root)
     )
@@ -353,26 +352,16 @@ def test_queries_ignore_custom_str_and_set_hash_order():
     assert run_order([1, 2, 3, 4]) == run_order([4, 3, 2, 1])
 
 
-def test_unique_id_sort_key_handles_missing_and_mixed_ids():
-    """Sorting remains deterministic for entities without unique_id or mixed ID types."""
+def test_unique_id_sort_key_orders_numerically():
+    """unique_id sorting is numeric, not lexicographic (2 before 10)."""
     model = Model()
     meta_agents = MetaAgents(model)
-    agent_int = Agent(model)
-    agent_str = Agent(model)
-    agent_str.unique_id = str(agent_int.unique_id)
+    agents = [Agent(model) for _ in range(12)]
+    group = meta_agents.create("G", agents)
 
-    # Bypass public Agent validation to verify backend hashables without unique_id
-    meta_agents.backend.bulk_add(
-        [
-            ("b", agent_int, "member"),
-            ("a", agent_int, "member"),
-            (agent_str, agent_int, "member"),
-            (agent_int, agent_int, "member"),
-        ]
-    )
-    view = meta_agents.query_memberships(agent_int)
-    assert [edge.agent for edge in view] == ["a", "b", agent_int, agent_str]
-    assert _unique_id_sort_key("z") > _unique_id_sort_key("a")
+    expected = sorted(a.unique_id for a in agents)
+    assert [a.unique_id for a in meta_agents.members_of(group)] == expected
+    assert [_unique_id_sort_key(a) for a in agents] == [a.unique_id for a in agents]
 
 
 def test_at_level_default_relation_and_explicit_relation():

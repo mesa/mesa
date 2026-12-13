@@ -16,16 +16,14 @@ from typing import Any, cast
 from mesa.agent import Agent
 
 
-def _unique_id_sort_key(entity: Any) -> tuple[bool, str, str]:
-    """Order entities by ``unique_id``, with a best-effort ``str`` fallback for hashables without one."""
-    unique_id = getattr(entity, "unique_id", None)
-    if unique_id is None:
-        return (False, "", str(entity))
-    return (
-        True,
-        str(unique_id),
-        f"{type(unique_id).__module__}.{type(unique_id).__qualname__}",
-    )
+def _unique_id_sort_key(entity: Agent) -> int:
+    """Order agents by ``unique_id``.
+
+    Mesa guarantees every registered agent has an ``int`` ``unique_id``, so
+    sorting numerically avoids both lexicographic ordering (``10`` before
+    ``2``) and dependence on ``__str__`` or set iteration order.
+    """
+    return entity.unique_id
 
 
 def _deduplicate_preserving_order(agents: Iterable[Any]) -> list[Any]:
