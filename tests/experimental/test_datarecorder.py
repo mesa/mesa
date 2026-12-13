@@ -1401,16 +1401,17 @@ def test_sql_recorder_hides_existing_output_until_first_write(tmp_path):
     recorder.conn.close()
 
 
-def test_sql_recorder_rejects_existing_table(tmp_path):
+@pytest.mark.parametrize("table_name", ["model_data", "Model_Data"])
+def test_sql_recorder_rejects_existing_table(tmp_path, table_name):
     """SQL if_exists='fail' rejects a table during recorder construction."""
     db_path = tmp_path / "runs.sqlite"
-    first = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
-    )
-    first._store_dataset_snapshot("model_data", 0, {"model_val": 10})
+    model = Model()
+    model.data_registry.track_model(model, table_name, fields=["running"])
+    first = SQLDataRecorder(model, {table_name: DatasetConfig()}, db_path=str(db_path))
+    first.collect()
     first.conn.close()
 
-    with pytest.raises(ValueError, match="already exists"):
+    with pytest.raises(ValueError, match="Dataset table already exists: model_data"):
         SQLDataRecorder(
             MockModel(n=1),
             {"model_data": DatasetConfig()},

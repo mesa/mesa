@@ -692,7 +692,7 @@ class SQLDataRecorder(BaseDataRecorder):
         }
         if self.if_exists == "fail":
             exists = self.conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE",
                 (dataset_name,),
             ).fetchone()
             if exists:
