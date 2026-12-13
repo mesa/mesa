@@ -665,3 +665,19 @@ def test_failed_dataclass_agent_init_rolls_back():
 
     assert len(model.agents) == 0
     assert len(model.agents_by_type[DataAgent]) == 0
+
+
+def test_agent_meta_skips_init_for_non_instance_new():
+    """Match type.__call__: skip __init__ and rollback when __new__ returns another type."""
+    sentinel = object()
+
+    class RedirectingAgent(Agent):
+        def __new__(cls, model):
+            return sentinel
+
+        def __init__(self, model):
+            raise AssertionError("__init__ must not run for non-instance")
+
+    model = Model()
+    assert RedirectingAgent(model) is sentinel
+    assert len(model.agents) == 0
