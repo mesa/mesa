@@ -1945,3 +1945,15 @@ def test_cell_neighborhood_self_loop_bug_3885():
     assert net_cell.coordinate not in net_neighborhood, (
         f"Node {net_cell.coordinate} found in its own neighborhood!"
     )
+
+
+def test_cell_collection_warns_without_random():
+    """CellCollection warns when no random generator is given."""
+    with pytest.warns(UserWarning):
+        CellCollection([])
+
+
+def test_cell_collection_repr():
+    """The repr shows the class name and its cells."""
+    collection = CellCollection([], random=random.Random(1))
+    assert repr(collection) == "CellCollection({})"
