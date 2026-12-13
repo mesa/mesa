@@ -9,6 +9,7 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.data_collection import (
+    AgentColumn,
     AgentDataSet,
     DataRegistry,
     ModelDataSet,
@@ -63,8 +64,9 @@ def test_data_registry_rejects_duplicate_names(method):
     model.value = 3
 
     class TrackedAgent(Agent):
-        pass
+        value = AgentColumn(float)
 
+    declared = TrackedAgent.__dict__["value"]
     calls = {
         "create_dataset": lambda: registry.create_dataset(
             TableDataSet, "state", fields="value"
@@ -82,8 +84,7 @@ def test_data_registry_rejects_duplicate_names(method):
 
     assert registry["state"] is original
     assert original.data == [{"value": 7}]
-    assert "value" not in TrackedAgent.__dict__
-    assert TrackedAgent not in registry._agent_datasets
+    assert TrackedAgent.__dict__["value"] is declared
 
 
 def test_data_registry_duplicate_does_not_construct_dataset():
@@ -100,38 +101,31 @@ def test_data_registry_duplicate_does_not_construct_dataset():
 
 
 def test_data_registry_duplicate_preserves_numpy_storage():
-    """Rejected NumPy tracking must not replace properties on the agent class."""
+    """A rejected duplicate leaves the existing NumPy dataset and columns alone."""
 
     class TrackedAgent(Agent):
-        pass
+        value = AgentColumn(int, default=0)
+        other = AgentColumn(float)
 
     model = Model()
     registry = model.data_registry
-    original = registry.track_agents_numpy(
-        TrackedAgent, "state", fields="value", n=2, dtype=np.int64
-    )
-    assert original._agent_data.shape == (2, 1)
+    original = registry.track_agents_numpy(TrackedAgent, "state", fields="value")
     assert original.dtype == np.int64
     agent = TrackedAgent(model)
     agent.value = 7
-    original_property = TrackedAgent.value
+    table = registry._tables[TrackedAgent]
     original_data = original.data_copy
     original_ids = original.agent_ids.copy()
-    try:
-        with pytest.raises(RuntimeError, match="Dataset 'state' already registered"):
-            registry.track_agents_numpy(
-                TrackedAgent, "state", fields="value", n=5, dtype=np.float32
-            )
-        assert registry["state"] is original
-        assert TrackedAgent.value is original_property
-        assert agent.value == 7
-        np.testing.assert_array_equal(original.data, original_data)
-        np.testing.assert_array_equal(original.agent_ids, original_ids)
-        assert original.active_agents == [agent]
-        agent.value = 9
-        assert original.data[0, 0] == 9
-    finally:
-        original.close()
+    with pytest.raises(RuntimeError, match="Dataset 'state' already registered"):
+        registry.track_agents_numpy(TrackedAgent, "state", fields="other")
+    assert registry["state"] is original
+    assert registry._tables[TrackedAgent] is table
+    assert agent.value == 7
+    np.testing.assert_array_equal(original.data, original_data)
+    np.testing.assert_array_equal(original.agent_ids, original_ids)
+    assert original.active_agents == [agent]
+    agent.value = 9
+    assert original.data[0, 0] == 9
 
 
 def test_data_registry_iteration():
@@ -268,9 +262,13 @@ def test_agent_dataset():
 
 
 def test_numpy_agent_dataset():
-    """Test NumpyAgentDataSet."""
+    """Test NumpyAgentDataSet over declared columns."""
 
     class MyAgent(Agent):
+        test = AgentColumn(int, default=0)
+        first_attribute = AgentColumn(float)
+        second_attribute = AgentColumn(float)
+
         def __init__(self, model, value):
             super().__init__(model)
             self.test = value
@@ -283,17 +281,11 @@ def test_numpy_agent_dataset():
             self.data_registry.track_agents_numpy(
                 MyAgent, "my_data", fields=["first_attribute", "second_attribute"]
             )
-            self.dataset = NumpyAgentDataSet("test", MyAgent, fields="test", dtype=int)
-            self.data_registry.add_dataset(self.dataset)
-            MyAgent.create_agents(
-                self,
-                n,
-                self.rng.integers(
-                    0,
-                    10,
-                    size=n,
-                ),
+            self.dataset = NumpyAgentDataSet(
+                "test", MyAgent, fields="test", registry=self.data_registry
             )
+            self.data_registry.add_dataset(self.dataset)
+            MyAgent.create_agents(self, n, self.rng.integers(0, 10, size=n))
 
     n = 150
     model = MyModel(n=n)
@@ -301,189 +293,123 @@ def test_numpy_agent_dataset():
     dataset = model.dataset
 
     assert isinstance(dataset, DataSet)
+    assert dataset.dtype == np.int64
 
     values = dataset.data
     assert values.shape == (n, 1)
-
-    for agent in agents:
-        index = agent.__dict__[dataset._index_in_table]
-        assert dataset._agent_ids[index] == agent.unique_id
-        assert dataset.data[index, 0] == agent.test
+    assert dataset.active_agents == agents
+    assert dataset.agent_ids.tolist() == [agent.unique_id for agent in agents]
+    assert values[:, 0].tolist() == [agent.test for agent in agents]
 
     my_data = model.data_registry.get("my_data")
-    values = my_data.data
-    assert values.shape == (n, 2)
+    assert my_data.data.shape == (n, 2)
 
-    active = dataset.active_agents
-    assert len(active) == len(agents)
-    assert set(active) == set(agents)
-
-    # let's get a copy of the data and mutate it to ensure it's truly a copy
+    # data and data_copy are new arrays
     a = my_data.data_copy
     a[:, 0] = -1.0
     assert np.all(my_data.data[:, 0] != -1)
 
+    # all declared columns when no fields are given, in declaration order
+    everything = model.data_registry.track_agents_numpy(MyAgent, "everything")
+    assert everything._attributes == ["test", "first_attribute", "second_attribute"]
+    assert everything.dtype == np.float64
+
     dataset.close()
     assert dataset._closed
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="DataSet 'test' has been closed"):
         _ = dataset.data
-
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="DataSet 'test' has been closed"):
         _ = dataset.active_agents
-
-    with pytest.raises(RuntimeError):
-        _ = dataset.add_agent(MyAgent(model, 2))
-
-    with pytest.raises(RuntimeError):
-        dataset.remove_agent(MyAgent(model, 2))
-
+    with pytest.raises(RuntimeError, match="DataSet 'test' has been closed"):
+        dataset.column("test")
     dataset.close()
 
-    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
-        NumpyAgentDataSet("test", MyAgent)
+    # closing a dataset leaves the agents' columns in place
+    assert agents[0].test == values[0, 0]
+    assert len(my_data) == n
+
+    with pytest.raises(ValueError, match="'other' not declared as AgentColumn"):
+        NumpyAgentDataSet("test", MyAgent, fields="other", registry=model.data_registry)
 
 
 def test_numpy_agent_dataset_remove_agent():
-    """Test NumpyAgentDataSet.remove_agent with swap-with-last semantics."""
+    """Removing an agent fills its row with the last row (swap-with-last)."""
 
     class MyAgent(Agent):
+        value = AgentColumn(float)
+
         def __init__(self, model, value):
             super().__init__(model)
             self.value = value
 
-    class MyModel(Model):
-        def __init__(self):
-            super().__init__()
-            self.dataset = NumpyAgentDataSet(
-                "test", MyAgent, fields="value", dtype=float
-            )
-            self.data_registry.add_dataset(self.dataset)
+    def make_model():
+        model = Model()
+        model.data_registry.track_agents_numpy(MyAgent, "test", "value")
+        MyAgent.create_agents(model, 5, [0.0, 1.0, 2.0, 3.0, 4.0])
+        return model, model.data_registry["test"], model.agents.to_list()
 
-            MyAgent.create_agents(self, 5, [0.0, 1.0, 2.0, 3.0, 4.0])
-
-    model = MyModel()
-    dataset = model.dataset
-    agents = model.agents.to_list()
-
+    model, dataset, agents = make_model()
     assert len(dataset) == 5
 
-    # Remove agent at index 1 (value=1.0)
-    # The last agent (value=4.0) should be swapped into its position
     agent_to_remove = agents[1]
     last_agent = agents[4]
-
-    dataset.remove_agent(agent_to_remove)
-
-    for agent in agents:
-        if agent is agent_to_remove:
-            continue
-        index = agent.__dict__[dataset._index_in_table]
-        assert dataset._agent_ids[index] == agent.unique_id
-        assert dataset.data[index, 0] == agent.value
+    agent_to_remove.remove()
 
     assert len(dataset) == 4
-    # The last agent should now be at index 1
-    assert dataset.data[1, 0] == 4.0
-    # Verify the agent's internal index was updated
-    assert last_agent.__dict__[dataset._index_in_table] == 1
-
-    with pytest.raises(ValueError):
-        dataset.remove_agent(agent_to_remove)
-
-    model = MyModel()
-    dataset = model.dataset
-    agents = model.agents.to_list()
-
-    # Remove the last agent
-    dataset.remove_agent(agents[4])
-
-    assert len(dataset) == 4
-    assert dataset.data[0, 0] == 0.0
-    assert dataset.data[1, 0] == 1.0
-
-
-def test_numpy_agent_dataset_expand_storage():
-    """Test NumpyAgentDataSet auto-expansion when exceeding initial capacity."""
-
-    class MyAgent(Agent):
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.value = value
-
-    class MyModel(Model):
-        def __init__(self):
-            super().__init__()
-            # Start with small capacity
-            self.dataset = NumpyAgentDataSet(
-                "test", MyAgent, fields="value", n=5, dtype=float
-            )
-            self.data_registry.add_dataset(self.dataset)
-            # Add more agents than initial capacity
-            for i in range(20):
-                MyAgent(self, value=float(i))
-
-    model = MyModel()
-    dataset = model.dataset
-
-    assert len(dataset) == 20
-    assert dataset._agent_data.shape[0] >= 20
-    # Verify all data is correct after expansion
-    for i in range(20):
-        assert dataset.data[i, 0] == float(i)
-
-    # Agent ids must stay integer-typed after expansion, independent of the data
-    # dtype. Regression: expansion previously recreated _agent_ids with the data
-    # dtype (here float), silently turning agent ids into floats.
-    assert np.issubdtype(dataset._agent_ids.dtype, np.integer)
-    assert list(dataset.agent_ids) == [
+    assert dataset.data[:, 0].tolist() == [0.0, 4.0, 2.0, 3.0]
+    assert dataset.active_agents == [agents[0], last_agent, agents[2], agents[3]]
+    assert dataset.agent_ids.tolist() == [
         agent.unique_id for agent in dataset.active_agents
     ]
+    assert last_agent.value == 4.0
+
+    with pytest.raises(ValueError, match="is not in this table"):
+        model.data_registry._tables[MyAgent].remove(agent_to_remove)
+
+    # removing the last agent leaves the other rows in place
+    model, dataset, agents = make_model()
+    agents[4].remove()
+    assert dataset.data[:, 0].tolist() == [0.0, 1.0, 2.0, 3.0]
 
 
-def test_numpy_agent_dataset_property_cleanup_on_close():
-    """Test that properties are removed from agent class on close."""
+def test_numpy_agent_dataset_closing_leaves_the_class_unchanged():
+    """Closing a dataset or a registry never changes the agent class."""
 
     class MyAgent(Agent):
-        pass
+        value = AgentColumn(float)
 
-    class MyModel(Model):
-        def __init__(self):
-            super().__init__()
-            self.dataset = NumpyAgentDataSet(
-                "test", MyAgent, fields="value", dtype=float
-            )
-            self.data_registry.add_dataset(self.dataset)
+    declared = MyAgent.__dict__["value"]
+    model = Model()
+    dataset = model.data_registry.track_agents_numpy(MyAgent, "test", "value")
+    agent = MyAgent(model)
+    agent.value = 2.0
 
-    model = MyModel()
+    dataset.close()
+    assert MyAgent.__dict__["value"] is declared
+    assert agent.value == 2.0
 
-    # Property should exist
-    assert hasattr(MyAgent, "value")
-    assert isinstance(getattr(MyAgent.__class__, "value", None), property) or hasattr(
-        MyAgent, "value"
-    )
-
-    model.dataset.close()
-
-    # Property should be removed
-    assert not hasattr(MyAgent, "value")
+    model.data_registry.close()
+    assert MyAgent.__dict__["value"] is declared
+    assert agent.value == 2.0
 
 
 def test_numpy_agent_dataset_is_isolated_per_model():
-    """Agents of different models never share NumpyAgentDataSet storage."""
+    """Agents of different models never share column storage."""
 
     class MyAgent(Agent):
+        value = AgentColumn(float)
+
         def __init__(self, model, value):
             super().__init__(model)
             self.value = value
 
     def make_model(seed, value):
         model = Model(rng=seed)
-        model.data_registry.track_agents_numpy(MyAgent, "test", "value", n=2)
+        model.data_registry.track_agents_numpy(MyAgent, "test", "value")
         for _ in range(3):
             MyAgent(model, value)
         return model
 
-    # a second model must not redirect the first model's agents
     model_1 = make_model(1, 10.0)
     model_2 = make_model(2, 99.0)
     assert [agent.value for agent in model_1.agents] == [10.0, 10.0, 10.0]
@@ -492,14 +418,7 @@ def test_numpy_agent_dataset_is_isolated_per_model():
         agent.value = 0.0
     assert [agent.value for agent in model_2.agents] == [99.0, 99.0, 99.0]
 
-    # a copy must not write into the original
-    clone = copy.deepcopy(model_2)
-    for agent in clone.agents:
-        agent.value = -1.0
-    assert [agent.value for agent in clone.agents] == [-1.0, -1.0, -1.0]
-    assert [agent.value for agent in model_2.agents] == [99.0, 99.0, 99.0]
-
-    # closing one model's datasets must not detach the accessors of another
+    # closing one model's registry does not affect another model
     model_1.data_registry.close()
     next(iter(model_2.agents)).value = 3.0
     assert sorted(model_2.data_registry["test"].data[:, 0].tolist()) == [
@@ -509,47 +428,12 @@ def test_numpy_agent_dataset_is_isolated_per_model():
     ]
 
 
-def test_numpy_agent_dataset_field_order_per_model():
-    """Models that track the same fields in a different order keep their own columns.
-
-    Regression test for #4415: a second model tracking the fields in reverse
-    order made the first model's agents read and write the wrong columns.
-    """
-
-    class Forager(Agent):
-        def __init__(self, model, energy, wealth):
-            super().__init__(model)
-            self.energy = energy
-            self.wealth = wealth
-
-    def make_model(fields, energy, wealth):
-        model = Model(rng=7)
-        model.data_registry.track_agents_numpy(Forager, "state", fields=fields)
-        Forager(model, energy, wealth)
-        return model
-
-    first = make_model(["energy", "wealth"], 10.0, 20.0)
-    second = make_model(["wealth", "energy"], 30.0, 40.0)
-    forager_1 = next(iter(first.agents))
-    forager_2 = next(iter(second.agents))
-
-    # reading goes to each model's own columns
-    assert (forager_1.energy, forager_1.wealth) == (10.0, 20.0)
-    assert (forager_2.energy, forager_2.wealth) == (30.0, 40.0)
-
-    # and so does writing
-    forager_1.energy = 11.0
-    forager_2.wealth = 41.0
-    assert first.data_registry["state"].data.tolist() == [[11.0, 20.0]]
-    assert second.data_registry["state"].data.tolist() == [[41.0, 30.0]]
-    assert (forager_1.energy, forager_1.wealth) == (11.0, 20.0)
-    assert (forager_2.energy, forager_2.wealth) == (30.0, 41.0)
-
-
-def test_numpy_agent_dataset_in_a_model_that_does_not_track_the_class():
-    """A model that does not track an agent class is unaffected by one that does."""
+def test_numpy_agent_dataset_in_a_model_without_a_dataset():
+    """Agents with declared columns work in a model that tracks nothing."""
 
     class Cow(Agent):
+        energy = AgentColumn(float)
+
         def __init__(self, model, energy):
             super().__init__(model)
             self.energy = energy
@@ -558,13 +442,13 @@ def test_numpy_agent_dataset_in_a_model_that_does_not_track_the_class():
     dataset = tracking.data_registry.track_agents_numpy(Cow, "cows", "energy")
     Cow(tracking, 4.0)
 
-    # the class has the accessor, but these agents are in no dataset
     other = Model(rng=2)
     cow = Cow(other, 7.0)
     assert cow.energy == 7.0
     cow.energy = 8.0
     assert cow.energy == 8.0
     cow.remove()
+    assert cow.energy == 8.0
 
     # a model tracking the class under another name has its own dataset
     renamed = Model(rng=3)
@@ -577,106 +461,13 @@ def test_numpy_agent_dataset_in_a_model_that_does_not_track_the_class():
     assert dataset.data[:, 0].tolist() == [4.0, 6.0]
 
 
-def test_numpy_agent_dataset_refuses_agents_that_already_exist():
-    """A dataset is refused if the model already has agents of its class."""
-
-    class Sheep(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
-
-    class Lamb(Sheep):
-        pass
-
-    for existing in (Sheep, Lamb):
-        model = Model(rng=1)
-        flock = [existing(model, 4.0) for _ in range(3)]
-        with pytest.raises(RuntimeError, match="already has"):
-            model.data_registry.track_agents_numpy(Sheep, "sheep", "energy")
-
-        # nothing changed: no dataset, no accessor, and the agents still work
-        assert "sheep" not in model.data_registry
-        assert "energy" not in Sheep.__dict__
-        assert flock[0].energy == 4.0
-        flock[0].remove()
-        assert len(model.agents) == 2
-
-
-def test_numpy_agent_dataset_refuses_a_subclass_of_the_tracked_class():
-    """An instance of a subclass is refused, since it would be missing from the dataset."""
-
-    class Cow(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
-
-    class Calf(Cow):
-        pass
-
-    model = Model(rng=1)
-    dataset = model.data_registry.track_agents_numpy(Cow, "cows", "energy")
-    Cow(model, 4.0)
-    with pytest.raises(RuntimeError, match="subclass of Cow"):
-        Calf(model, 1.0)
-
-    # the refused agent is not left behind in the model
-    assert len(model.agents) == 1
-    assert dataset.data[:, 0].tolist() == [4.0]
-
-    # refused again on a second attempt
-    with pytest.raises(RuntimeError, match="subclass of Cow"):
-        Calf(model, 1.0)
-
-    # tracking the subclass as well makes it work
-    calves = model.data_registry.track_agents_numpy(Calf, "calves", "energy")
-    Calf(model, 1.0)
-    assert calves.data[:, 0].tolist() == [1.0]
-
-
-def test_numpy_agent_dataset_checks_classes_again_after_a_new_dataset():
-    """A class checked before is checked again when a base class becomes tracked."""
-
-    class Animal(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
-
-    class Dog(Animal):
-        pass
-
-    class Plant(Agent):
-        pass
-
-    model = Model(rng=1)
-    model.data_registry.track_agents_numpy(Plant, "plants", "size")
-    Dog(model, 1.0).remove()  # checked: Dog is not a subclass of Plant
-
-    model.data_registry.track_agents_numpy(Animal, "animals", "energy")
-    with pytest.raises(RuntimeError, match="subclass of Animal"):
-        Dog(model, 1.0)
-
-
-def test_numpy_agent_dataset_value_set_before_the_agent_joins():
-    """A tracked value set before super().__init__() ends up in the dataset."""
-
-    class Cow(Agent):
-        def __init__(self, model, energy):
-            self.energy = energy
-            super().__init__(model)
-
-    model = Model(rng=1)
-    dataset = model.data_registry.track_agents_numpy(Cow, "cows", "energy")
-    cow = Cow(model, 4.0)
-    assert dataset.data[:, 0].tolist() == [4.0]
-    assert "energy" not in cow.__dict__
-    cow.energy = 5.0
-    assert dataset.data[:, 0].tolist() == [5.0]
-
-
 def test_numpy_agent_dataset_other_attributes_of_a_tracked_class():
-    """A model tracking one attribute leaves another model's tracked attribute alone."""
+    """Models selecting different columns of a class each see their own selection."""
 
     class Cow(Agent):
+        energy = AgentColumn(float)
+        weight = AgentColumn(float)
+
         def __init__(self, model, energy, weight):
             super().__init__(model)
             self.energy = energy
@@ -695,34 +486,17 @@ def test_numpy_agent_dataset_other_attributes_of_a_tracked_class():
     assert weight.data[:, 0].tolist() == [500.0]
 
 
-def test_agent_with_a_numpy_dataset_can_be_removed_twice():
-    """Removing a tracked agent twice works, as it does for any agent."""
-
-    class Sheep(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
-
-    model = Model(rng=1)
-    dataset = model.data_registry.track_agents_numpy(Sheep, "sheep", "energy")
-    sheep = Sheep(model, 4.0)
-    sheep.remove()
-    sheep.remove()
-    assert len(dataset) == 0
-
-
-def test_data_registry_remove_agent_skips_datasets_without_the_agent():
-    """Removing an agent that is not in a dataset of its class works."""
+def test_data_registry_remove_agent_of_an_agent_without_a_row():
+    """The registry ignores an agent that no longer has a row."""
 
     class Cow(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
+        energy = AgentColumn(float)
 
     model = Model(rng=1)
-    dataset = model.data_registry.track_agents_numpy(Cow, "cows", "energy")
-    cow = Cow(model, 4.0)
-    dataset.remove_agent(cow)
+    cow = Cow(model)
+    model.data_registry.remove_agent(cow)
+    assert len(model.data_registry._tables[Cow]) == 0
+    model.data_registry.remove_agent(cow)  # no row any more: nothing to do
     cow.remove()
     assert len(model.agents) == 0
 
@@ -739,39 +513,17 @@ def test_data_registry_keeps_its_model_after_copying():
 
     restored = pickle.loads(pickle.dumps(model))  # noqa: S301
     assert restored.data_registry.model is restored
-
-    # leave no accessor behind on the shared agent class
-    for registry in (model.data_registry, clone.data_registry, restored.data_registry):
-        registry.close()
-    assert not hasattr(_RestoredAgent, "value")
+    assert [agent.value for agent in restored.agents] == [4.0]
 
 
 class _RestoredAgent(Agent):
     """Module-level agent so models using it can be pickled."""
 
+    value = AgentColumn(float)
+
     def __init__(self, model, value):
         super().__init__(model)
         self.value = value
-
-
-def test_numpy_agent_dataset_unpickle_reinstalls_accessors():
-    """Unpickling a model restores the accessors, as needed in a fresh process."""
-    model = Model(rng=42)
-    model.data_registry.track_agents_numpy(_RestoredAgent, "test", "value")
-    _RestoredAgent(model, 4.0)
-    state = pickle.dumps(model)
-
-    # closing the only dataset removes the accessor, like a fresh interpreter
-    model.data_registry.close()
-    assert not hasattr(_RestoredAgent, "value")
-
-    restored = pickle.loads(state)  # noqa: S301
-    assert [agent.value for agent in restored.agents] == [4.0]
-
-    # agents created after loading are added to the restored dataset
-    _RestoredAgent(restored, 7.0)
-    assert sorted(agent.value for agent in restored.agents) == [4.0, 7.0]
-    assert sorted(restored.data_registry["test"].data[:, 0].tolist()) == [4.0, 7.0]
 
 
 def test_model_dataset():

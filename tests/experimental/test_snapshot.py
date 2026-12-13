@@ -11,6 +11,7 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.data_collection import (
+    AgentColumn,
     AgentDataSet,
     BaseDataSet,
     DataRecorder,
@@ -74,7 +75,7 @@ def test_snapshot_does_not_change_with_the_model(model):
     """A snapshot is a copy, also for the NumPy agent dataset."""
 
     class Particle(Agent):
-        pass
+        energy = AgentColumn(float)
 
     dataset = model.data_registry.track_agents_numpy(Particle, "particles", "energy")
     particle = Particle(model)
@@ -383,11 +384,9 @@ def test_numpy_dataset_types_follow_its_dtype(model):
     """The columns of a NumPy agent dataset have the type of its dtype."""
 
     class Particle(Agent):
-        pass
+        charge = AgentColumn(np.int32, default=0)
 
-    dataset = model.data_registry.track_agents_numpy(
-        Particle, "particles", ["charge"], dtype=np.int32
-    )
+    dataset = model.data_registry.track_agents_numpy(Particle, "particles", ["charge"])
     Particle(model).charge = 3
     snapshot = dataset.take_snapshot(0)
     assert snapshot.schema.types == [pa.float64(), pa.int64(), pa.int64()]
@@ -398,12 +397,10 @@ def test_numpy_dataset_with_dtype_that_cannot_be_stored_raises(model):
     """A dtype that snapshots can't store is refused when the dataset is created."""
 
     class Particle(Agent):
-        pass
+        when = AgentColumn("datetime64[s]", default=np.datetime64(0, "s"))
 
     with pytest.raises(TypeError, match="can't be stored"):
-        model.data_registry.track_agents_numpy(
-            Particle, "particles", ["when"], dtype="datetime64[s]"
-        )
+        model.data_registry.track_agents_numpy(Particle, "particles", ["when"])
 
 
 def test_table_row_that_does_not_fit_raises_when_added():

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
+from mesa.experimental.data_collection import AgentColumn
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
@@ -245,6 +246,8 @@ def test_remove_all_agents_keeps_datasets_open():
             self.fitness = 1.0
 
     class Cell(Agent):
+        energy = AgentColumn(float)
+
         def __init__(self, model):
             super().__init__(model)
             self.energy = 1.0
