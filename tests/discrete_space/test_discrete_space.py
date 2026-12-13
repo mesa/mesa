@@ -3094,3 +3094,15 @@ def test_cell_collection_select_falsey_callable():
     assert not cell_filter
     assert len(collection.select(cell_filter)) == 0
     assert len(collection.select()) == 9
+
+
+def test_cell_collection_warns_without_random():
+    """CellCollection warns when no random generator is given."""
+    with pytest.warns(UserWarning):
+        CellCollection([])
+
+
+def test_cell_collection_repr():
+    """The repr shows the class name and its cells."""
+    collection = CellCollection([], random=random.Random(1))
+    assert repr(collection) == "CellCollection({})"
