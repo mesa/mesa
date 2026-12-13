@@ -366,6 +366,15 @@ class Threshold:
             return self.limit.__get__(instance, type(instance))
         return self.limit
 
+    def _resolve_state(self, instance: Agent) -> ContinuousState:
+        """Return the watched ContinuousState as the instance's class declares it.
+
+        A subclass may override the state this Threshold was declared with, so
+        look it up by name instead of using the declared descriptor.
+        """
+        state = getattr(type(instance), self.state.public_name, None)
+        return state if isinstance(state, ContinuousState) else self.state
+
     def bind(self, instance: Agent) -> None:
         """Wire up this threshold for the instance via the signal bus.
 
@@ -393,7 +402,8 @@ class Threshold:
         setattr(instance, f"_{self.public_name}_recalc", _recalc)
         setattr(instance, f"_{self.public_name}_trigger", _trigger)
 
-        instance.observe(self.state.public_name, ObservableSignals.CHANGED, _recalc)
+        state = self._resolve_state(instance)
+        instance.observe(state.public_name, ObservableSignals.CHANGED, _recalc)
 
         if isinstance(self.limit, BaseObservable):
             instance.observe(self.limit.public_name, ObservableSignals.CHANGED, _recalc)
@@ -411,12 +421,13 @@ class Threshold:
 
         Solves the intersection root using 0.5*a*t^2 + v*t + (x0 - limit) = 0.
         """
-        state_dict = self.state._get_state(instance)
-        self.state._refresh_rate_if_dirty(state_dict, instance)
+        state = self._resolve_state(instance)
+        state_dict = state._get_state(instance)
+        state._refresh_rate_if_dirty(state_dict, instance)
         v = state_dict["current_rate"]
         a = state_dict["second_order_rate"]
 
-        current_value = self.state.__get__(instance)
+        current_value = state.__get__(instance)
         # current_rate is the rate at the trajectory's base time (last_time); the
         # crossing is solved from the current value, so bring the rate to now too.
         v += a * (instance.model.time - state_dict["last_time"])
