@@ -718,6 +718,39 @@ def test_query_memberships_does_not_scan_all_triplets(monkeypatch):
     }
 
 
+def test_query_memberships_self_membership_returned_once():
+    """An entity that is its own member appears once, though hit by both indexes."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    group = meta_agents.create("G", [])
+    meta_agents.add_member(group, group)
+
+    view = meta_agents.query_memberships(group)
+    assert view.as_triplets() == {(group, group, "member")}
+    assert len(view) == 1
+
+
+def test_query_memberships_snapshot_survives_mutation():
+    """A held MembershipView is a snapshot: later mutations don't change it."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = Agent(model)
+    group = meta_agents.create("G", [agent])
+
+    held = meta_agents.query_memberships(agent)
+    assert held.as_triplets() == {(agent, group, "member")}
+
+    meta_agents.add_member(group, agent, relation="leader")
+    meta_agents.remove_member(group, agent)
+
+    assert held.as_triplets() == {(agent, group, "member")}
+    assert len(held) == 1
+    # Fresh queries reflect the mutations.
+    assert meta_agents.query_memberships(agent).as_triplets() == {
+        (agent, group, "leader")
+    }
+
+
 # ── coverage for mesa_agent_type normalization via public create ──
 
 
