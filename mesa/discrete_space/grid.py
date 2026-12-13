@@ -436,15 +436,33 @@ class HexGrid(Grid[T]):
         )
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
-        """Find the hex cell at the given position."""
+        """Find the hex cell at the given position.
+
+        Raises:
+            ValueError: If position is outside grid bounds and not a torus
+        """
         position = np.asarray(position)
 
+        # Physical extents of the hex layout: cell centers are spaced
+        # sqrt(3) apart horizontally and 1.5 apart vertically (see
+        # _init_hex_geometry), matching the torus wrapping below.
+        cell_sizes = (math.sqrt(3), 1.5)
+        extents = (
+            self.dimensions[0] * cell_sizes[0],
+            self.dimensions[1] * cell_sizes[1],
+        )
+
         if self.torus:
-            width_pixels = self.dimensions[0] * math.sqrt(3)
-            height_pixels = self.dimensions[1] * 1.5
-            position = np.array(
-                [position[0] % width_pixels, position[1] % height_pixels]
-            )
+            position = np.array([position[0] % extents[0], position[1] % extents[1]])
+        else:
+            for i, value in enumerate(position):
+                # Like Grid.find_nearest_cell, a position within a
+                # billionth of a cell past the upper edge counts as on it.
+                if value < 0 or value > extents[i] + 1e-9 * cell_sizes[i]:
+                    raise ValueError(
+                        f"Position {position.tolist()} is outside grid bounds. "
+                        f"Dimensions: {self.dimensions}"
+                    )
 
         _, index = self._kdtree.query(position)
         coord = self._kdtree_coords[index]
