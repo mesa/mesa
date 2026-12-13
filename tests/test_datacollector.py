@@ -14,6 +14,29 @@ from mesa.datacollection import DataCollector
 from mesa.exceptions import TableMissingException
 
 
+def test_reporter_names_can_match_agent_index_levels():
+    """Reporter labels must not change the step or agent ID in either index."""
+    model = Model()
+    agent = Agent(model)
+    agent.wealth = 42
+    reporters = {"Step": "wealth", "AgentID": "wealth"}
+    collector = DataCollector(
+        agent_reporters=reporters, agenttype_reporters={Agent: reporters}
+    )
+    collector.collect(model)
+
+    expected = pd.DataFrame(
+        {"Step": [42], "AgentID": [42]},
+        index=pd.MultiIndex.from_tuples(
+            [(model.time, agent.unique_id)], names=["Step", "AgentID"]
+        ),
+    )
+    pd.testing.assert_frame_equal(collector.get_agent_vars_dataframe(), expected)
+    pd.testing.assert_frame_equal(
+        collector.get_agenttype_vars_dataframe(Agent), expected
+    )
+
+
 @pytest.mark.parametrize("collect_first", [False, True])
 def test_failed_model_reporter_preserves_collected_rows(collect_first):
     """A failed reporter must not append a partial model row."""
