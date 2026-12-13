@@ -49,7 +49,7 @@ class Animal(Agent):
         self.position += [math.cos(self.heading), math.sin(self.heading)]
 
     def feed(self):
-        """Abstract method to be implemented by subclasses."""
+        """Do nothing by default. Subclasses override this method to feed."""
 
     def step(self):
         """Execute one step of the animal's behavior."""
