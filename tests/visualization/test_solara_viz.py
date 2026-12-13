@@ -2,6 +2,7 @@
 
 import random
 import re
+import time
 import unittest
 
 import altair as alt
@@ -725,6 +726,72 @@ def test_step_button_stops_when_model_stops_running():
 
     assert model.step_calls == 3
     assert not model.running
+
+
+class FailingModel(mesa.Model):
+    """Model whose second step raises an error."""
+
+    def __init__(self):  # noqa: D107
+        super().__init__(rng=42)
+        self.step_calls = 0
+
+    def step(self):  # noqa: D102
+        self.step_calls += 1
+        if self.step_calls == 2:
+            raise ValueError("boom")
+
+
+def _render_controller(model):
+    _, rc = solara.render(
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        ),
+        handle_error=False,
+    )
+    return rc
+
+
+def test_model_controller_shows_error_from_step_button():
+    """An error after clicking Step is shown in the page, which stays usable."""
+    model = FailingModel()
+    rc = _render_controller(model)
+
+    def click(label):
+        rc.find(vw.Btn, children=[label]).widget.click()
+
+    click("Step")
+    assert len(rc.find(vw.Alert)) == 0
+    click("Step")
+    assert rc.find(vw.Alert).widget.children == ["error in step: boom"]
+    assert not rc.find(vw.Btn, children=["Step"]).widget.disabled
+
+    # the error is gone once a step works again
+    click("Step")
+    assert model.step_calls == 3
+    assert len(rc.find(vw.Alert)) == 0
+
+
+def test_model_controller_pauses_after_error_while_playing():
+    """An error while playing is shown, and the controls are back to paused."""
+    rc = _render_controller(FailingModel())
+    rc.find(vw.Btn, children=["▶"]).widget.click()
+
+    # the model is played in a thread, which also draws the result
+    def wait_until(condition):
+        deadline = time.monotonic() + 10
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return condition()
+
+    assert wait_until(lambda: len(rc.find(vw.Btn, children=["Step"], disabled=False)))
+    assert wait_until(lambda: len(rc.find(vw.Btn, children=["▶"])))
+    assert rc.find(vw.Alert).widget.children == ["error in step: boom"]
+
+    rc.find(vw.Btn, children=["Reset"]).widget.click()
+    assert wait_until(lambda: len(rc.find(vw.Alert)) == 0)
 
 
 def test_command_console_uses_new_model_after_reset(monkeypatch):

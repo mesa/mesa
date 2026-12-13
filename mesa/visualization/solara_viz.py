@@ -626,6 +626,13 @@ def ModelController(
 
     error_message = solara.use_reactive(None)
 
+    def show_step_error(error: Exception):
+        """Show an error from the model's step and stop playing."""
+        traceback.print_exception(error)
+        error_message.value = f"error in step: {error}"
+        # Last, because the task that plays the model is restarted by it
+        playing.value = False
+
     def step():
         try:
             while running.value and playing.value:
@@ -634,9 +641,7 @@ def ModelController(
                 if use_threads.value:
                     visualization_pause_event.set()
         except Exception as e:
-            error_message.value = f"error in step: {e}"
-            traceback.print_exc()
-            return
+            show_step_error(e)
 
     def visualization_task():
         if use_threads.value:
@@ -679,6 +684,14 @@ def ModelController(
                     break
             force_update()
 
+    def on_step_click():
+        """Advance the model, and keep the page if the model raises an error."""
+        error_message.value = None
+        try:
+            do_step()
+        except Exception as e:
+            show_step_error(e)
+
     @function_logger(__name__)
     def do_reset():
         """Reset the model to its initial state."""
@@ -705,6 +718,8 @@ def ModelController(
     @function_logger(__name__)
     def do_play_pause():
         """Toggle play/pause."""
+        if not playing.value:
+            error_message.value = None
         playing.value = not playing.value
 
     with solara.Row(justify="space-between"):
@@ -718,7 +733,7 @@ def ModelController(
         solara.Button(
             label="Step",
             color="primary",
-            on_click=do_step,
+            on_click=on_step_click,
             disabled=playing.value or not running.value,
         )
 
