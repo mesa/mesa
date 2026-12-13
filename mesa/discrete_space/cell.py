@@ -169,7 +169,9 @@ class Cell:
             raise CellFullException(self.coordinate)
 
         self._agents.append(agent)
-        self.empty = False
+        # Only a change between empty and occupied updates the empty layer
+        if len(self._agents) == 1:
+            self.empty = False
 
     def remove_agent(self, agent: CellAgent) -> None:
         """Removes an agent from the cell.
@@ -183,12 +185,13 @@ class Cell:
         except ValueError as e:
             raise AgentMissingException(agent, self.coordinate) from e
 
-        self.empty = self.is_empty
+        if not self._agents:
+            self.empty = True
 
     @property
     def is_empty(self) -> bool:
         """Returns a bool of the contents of a cell."""
-        return len(self._agents) == 0
+        return not self._agents
 
     @property
     def is_full(self) -> bool:
