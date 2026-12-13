@@ -95,6 +95,11 @@ class Cell:
 
     @position.setter
     def position(self, value: np.ndarray | None) -> None:
+        if value is not None:
+            # The array may be the caller's. Copy, then freeze it the way a
+            # grid cell's computed position is frozen.
+            value = np.array(value, dtype=float, copy=True)
+            value.flags.writeable = False
         self._position = value
 
     def __init__(
@@ -115,7 +120,7 @@ class Cell:
         """
         super().__init__()
         self.coordinate = coordinate  # Logical index
-        self._position = position  # Physical position
+        self.position = position  # Physical position
         self.connections: dict[Coordinate, Cell] = {}
         self._agents: list[
             CellAgent

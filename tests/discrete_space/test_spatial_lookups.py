@@ -133,6 +133,29 @@ def test_grid_cell_position_is_read_only():
         grid.origin = np.array([1.0, 1.0])
 
 
+def test_hex_and_network_cell_positions_are_read_only():
+    """A position passed in for a hex or network cell cannot be changed in place."""
+    hex_grid = HexGrid((5, 5), random=random.Random(1))
+    network = Network(nx.grid_2d_graph(5, 5), random=random.Random(1))
+    for space in (hex_grid, network):
+        cell = space[(2, 2)]
+        with pytest.raises(ValueError):
+            cell.position[0] = 9.0
+        assert space.find_nearest_cell(cell.position) is cell
+
+    given = np.array([1.0, 2.0])
+    cell = Cell(coordinate=(0,), position=given, random=random.Random(1))
+    with pytest.raises(ValueError):
+        cell.position[0] = 9.0
+    given[0] = 3.0
+    np.testing.assert_array_equal(cell.position, [1.0, 2.0])
+
+    block = np.array([[0.0, 0.0], [1.0, 0.0]])
+    cell = Cell(coordinate=(0,), position=block[0], random=random.Random(1))
+    block[0, 0] = 4.0
+    np.testing.assert_array_equal(cell.position, [0.0, 0.0])
+
+
 def test_hex_grid_lookups():
     """Test HexGrid Pointy-Topped positioning, KD-Tree, and Torus math."""
     grid = HexGrid((4, 4), torus=False, random=random.Random(42))
