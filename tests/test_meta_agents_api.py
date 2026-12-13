@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+from unittest.mock import Mock
 
 import pytest
 
@@ -708,9 +709,9 @@ def test_query_memberships_does_not_scan_all_triplets(monkeypatch):
     agent = Agent(model)
     group = meta_agents.create("G", [agent])
 
-    def fail_full_scan(self):
-        raise AssertionError("query_memberships scanned all triplets")
-
+    fail_full_scan = Mock(
+        side_effect=AssertionError("query_memberships scanned all triplets")
+    )
     monkeypatch.setattr(type(meta_agents.backend), "as_triplets", fail_full_scan)
     assert meta_agents.query_memberships(agent).as_triplets() == {
         (agent, group, "member")
