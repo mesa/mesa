@@ -677,6 +677,20 @@ def test_query_memberships_unions_agent_and_group_sides():
     leaders = meta_agents.query_memberships(inner, relation="leader")
     assert leaders.as_triplets() == {(inner, outer, "leader")}
 
+    members = meta_agents.query_memberships(inner, relation="member")
+    assert members.as_triplets() == {(agent, inner, "member")}
+
+    # A pure group (never a member itself) queries through the group index.
+    assert meta_agents.query_memberships(outer).as_triplets() == {
+        (inner, outer, "leader")
+    }
+    assert meta_agents.query_memberships(outer, relation="leader").as_triplets() == {
+        (inner, outer, "leader")
+    }
+    assert (
+        meta_agents.query_memberships(outer, relation="member").as_triplets() == set()
+    )
+
     # Unknown entities have no memberships.
     assert meta_agents.query_memberships(Agent(model)).as_triplets() == set()
 
