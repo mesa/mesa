@@ -1401,13 +1401,14 @@ def test_sql_recorder_hides_existing_output_until_first_write(tmp_path):
     recorder.conn.close()
 
 
-@pytest.mark.parametrize("table_name", ["model_data", "Model_Data"])
-def test_sql_recorder_rejects_existing_table(tmp_path, table_name):
-    """SQL if_exists='fail' rejects a table during recorder construction."""
+def test_sql_recorder_rejects_existing_table(tmp_path):
+    """SQL if_exists='fail' rejects an exactly-named existing table at construction."""
     db_path = tmp_path / "runs.sqlite"
     model = Model()
-    model.data_registry.track_model(model, table_name, fields=["running"])
-    first = SQLDataRecorder(model, {table_name: DatasetConfig()}, db_path=str(db_path))
+    model.data_registry.track_model(model, "model_data", fields=["running"])
+    first = SQLDataRecorder(
+        model, {"model_data": DatasetConfig()}, db_path=str(db_path)
+    )
     first.collect()
     first.conn.close()
 
@@ -1418,6 +1419,41 @@ def test_sql_recorder_rejects_existing_table(tmp_path, table_name):
             db_path=str(db_path),
             if_exists="fail",
         )
+
+
+def test_sql_recorder_fail_mode_casing_variant_fails_on_first_write(tmp_path):
+    """In 'fail' mode a casing-variant table is not dropped on first write.
+
+    Like pandas' to_sql(if_exists='fail'), the exact-name check misses a
+    table created under different casing, but the first write must then
+    fail with OperationalError instead of silently dropping the old table.
+    """
+    db_path = tmp_path / "runs.sqlite"
+    model = Model(rng=42)
+    model.value = 10
+    model.data_registry.track_model(model, "Model_Data", fields=["value"])
+    first = SQLDataRecorder(
+        model, {"Model_Data": DatasetConfig()}, db_path=str(db_path), if_exists="fail"
+    )
+    first.collect()
+    first.conn.close()
+
+    model2 = Model(rng=42)
+    model2.value = 20
+    model2.data_registry.track_model(model2, "model_data", fields=["value"])
+    second = SQLDataRecorder(
+        model2, {"model_data": DatasetConfig()}, db_path=str(db_path), if_exists="fail"
+    )
+    with pytest.raises(sqlite3.OperationalError, match="already exists"):
+        second.collect()
+    second.conn.close()
+
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute('SELECT * FROM "Model_Data"').fetchall()
+    finally:
+        conn.close()
+    assert rows == [(0.0, 10)]
 
 
 def test_sql_recorder_allows_if_exists_fail_for_new_table(tmp_path):
