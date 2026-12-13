@@ -2188,3 +2188,26 @@ def test_sql_recorder_returns_bool_fields_as_bool():
     df = recorder.get_table_dataframe("people")
     assert df["flag"].dtype == bool
     assert df["flag"].tolist() == [True, False, True, False]
+
+
+def test_sql_recorder_keeps_bool_field_with_missing_values_uncast():
+    """A bool field with NULLs is not cast to bool, so NULL does not become False."""
+
+    class FlagAgent(Agent):
+        def __init__(self, model, flag):
+            super().__init__(model)
+            self.flag = flag
+
+    model = Model(rng=1)
+    FlagAgent(model, True)
+    FlagAgent(model, False)
+    recorder = SQLDataRecorder(model, db_path=":memory:")
+    model.data_registry.track_agents(model.agents, "people", fields=["flag"]).record(
+        recorder
+    )
+    model.run_for(1)
+    recorder.conn.execute('INSERT INTO "people" (time, flag) VALUES (2, NULL)')
+
+    df = recorder.get_table_dataframe("people")
+    assert df["flag"].isna().tolist() == [False, False, False, False, True]
+    assert df["flag"].dtype != bool
