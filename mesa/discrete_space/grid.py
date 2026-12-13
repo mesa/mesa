@@ -14,7 +14,6 @@ or Hex for more uniform distances.
 from __future__ import annotations
 
 import math
-import numbers
 from collections.abc import Sequence
 from itertools import chain, product
 from random import Random
@@ -26,6 +25,7 @@ from scipy.spatial import KDTree
 from mesa.discrete_space import Cell, DiscreteSpace
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.exceptions import SpaceException
+from mesa.utils import FLOAT_TYPES, INT_TYPES, normalize_count
 
 T = TypeVar("T", bound=Cell)
 
@@ -94,7 +94,7 @@ class Grid(DiscreteSpace[T]):
         self,
         dimensions: Sequence[int],
         torus: bool = False,
-        capacity: float | None = None,
+        capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[T] = Cell,
         cell_size: float | Sequence[float] = 1.0,
@@ -141,7 +141,7 @@ class Grid(DiscreteSpace[T]):
         coordinates = product(*(range(dim) for dim in self.dimensions))
 
         self._cells = {
-            coord: self.cell_klass(coord, capacity=capacity, random=self.random)
+            coord: self.cell_klass(coord, capacity=self.capacity, random=self.random)
             for coord in coordinates
         }
         self._celllist = list(self._cells.values())
@@ -157,10 +157,9 @@ class Grid(DiscreteSpace[T]):
         and ``find_nearest_cell`` use it, so it can grow into an affine transform.
         """
         n = self._ndims
-        if isinstance(cell_size, numbers.Real):
-            sizes = [float(cell_size)] * n
-        else:
-            sizes = [float(size) for size in cell_size]
+        if isinstance(cell_size, INT_TYPES + FLOAT_TYPES):
+            cell_size = [cell_size] * n
+        sizes = [float(normalize_count(size, "cell_size")) for size in cell_size]
         origins = [0.0] * n if origin is None else [float(o) for o in origin]
         if len(sizes) != n or len(origins) != n:
             raise ValueError(
@@ -375,8 +374,6 @@ class Grid(DiscreteSpace[T]):
             raise ValueError("Dimensions must be a list of positive integers.")
         if not isinstance(self.torus, bool):
             raise TypeError("Torus must be a boolean.")
-        if self.capacity is not None and not isinstance(self.capacity, float | int):
-            raise TypeError("Capacity must be a number or None.")
 
     def add_cell(self, cell: T):
         """Not supported: a grid has a fixed set of cells.
@@ -670,7 +667,7 @@ class HexGrid(Grid[T]):
         self,
         dimensions: Sequence[int],
         torus: bool = False,
-        capacity: float | None = None,
+        capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[T] = Cell,
     ) -> None:
@@ -719,15 +716,33 @@ class HexGrid(Grid[T]):
         )
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
-        """Find the hex cell at the given position."""
+        """Find the hex cell at the given position.
+
+        Raises:
+            ValueError: If position is outside grid bounds and not a torus
+        """
         position = np.asarray(position)
 
+        # Physical extents of the hex layout: cell centers are spaced
+        # sqrt(3) apart horizontally and 1.5 apart vertically (see
+        # _init_hex_geometry), matching the torus wrapping below.
+        cell_sizes = (math.sqrt(3), 1.5)
+        extents = (
+            self.dimensions[0] * cell_sizes[0],
+            self.dimensions[1] * cell_sizes[1],
+        )
+
         if self.torus:
-            width_pixels = self.dimensions[0] * math.sqrt(3)
-            height_pixels = self.dimensions[1] * 1.5
-            position = np.array(
-                [position[0] % width_pixels, position[1] % height_pixels]
-            )
+            position = np.array([position[0] % extents[0], position[1] % extents[1]])
+        else:
+            for i, value in enumerate(position):
+                # Like Grid.find_nearest_cell, a position within a
+                # billionth of a cell past the upper edge counts as on it.
+                if value < 0 or value > extents[i] + 1e-9 * cell_sizes[i]:
+                    raise ValueError(
+                        f"Position {position.tolist()} is outside grid bounds. "
+                        f"Dimensions: {self.dimensions}"
+                    )
 
         _, index = self._kdtree.query(position)
         coord = self._kdtree_coords[index]

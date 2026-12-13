@@ -159,6 +159,25 @@ def test_hex_grid_lookups():
     expected_wrapped_cell = torus_hex.find_nearest_cell([width_px - 0.1, 0])
     assert wrapped_cell == expected_wrapped_cell
 
+    # The exact upper edge still belongs to the last cell, including on
+    # shifted odd rows.
+    assert grid.find_nearest_cell([width_px, 1.5]).coordinate == (3, 1)
+    assert grid.find_nearest_cell([width_px, 6.0]).coordinate == (3, 3)
+
+    # A bounded HexGrid raises outside its physical extents, like the
+    # orthogonal grids, instead of returning the closest edge cell.
+    height_px = 4 * 1.5
+    for outside in (
+        [-100.0, -100.0],
+        [1000.0, 2.0],
+        [-0.1, 2.0],
+        [2.0, -0.1],
+        [width_px + 0.1, 2.0],
+        [2.0, height_px + 0.1],
+    ):
+        with pytest.raises(ValueError, match="outside grid bounds"):
+            grid.find_nearest_cell(outside)
+
 
 @pytest.mark.parametrize("torus", [False, True])
 def test_hex_grid_positions_match_connections(torus):

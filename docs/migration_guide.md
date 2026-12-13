@@ -105,6 +105,19 @@ except SpaceException:
 
 - Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107)
 
+### Cell capacity must be an integer
+The `capacity` of `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, `HexGrid`, `Network` and `VoronoiGrid` must now be a Python or NumPy integer, or `None` for no limit. A float raises a `TypeError`, and a negative capacity raises a `ValueError`. A capacity counts agents, so a fraction has no meaning, and `None` is the one way to say there is no limit.
+
+```python
+# Old
+grid = OrthogonalMooreGrid((10, 10), capacity=math.inf, random=model.random)
+
+# New
+grid = OrthogonalMooreGrid((10, 10), capacity=None, random=model.random)
+```
+
+- Ref: [PR #4405](https://github.com/mesa/mesa/pull/4405)
+
 ### Grid cell positions are cell centers
 `Cell.position` of a cell in an `OrthogonalMooreGrid` or `OrthogonalVonNeumannGrid` is now the center of the cell instead of its corner. Cell `(5, 5)` used to report `[5., 5.]` and now reports `[5.5, 5.5]`. This matches `HexGrid` and `VoronoiGrid`, which always reported centers, and it puts the position strictly inside the cell, so that `grid.find_nearest_cell(cell.position)` returns the same cell at any cell size. `cell.coordinate` is unchanged, and the position array of a grid cell can no longer be modified in place.
 
