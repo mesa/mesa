@@ -93,10 +93,6 @@ class Cell:
             self._position = position
         return position
 
-    @position.setter
-    def position(self, value: np.ndarray | None) -> None:
-        self._position = value
-
     def __init__(
         self,
         coordinate: Coordinate,
@@ -115,6 +111,9 @@ class Cell:
         """
         super().__init__()
         self.coordinate = coordinate  # Logical index
+        if position is not None:
+            position = np.asarray(position, dtype=float)
+            position.flags.writeable = False
         self._position = position  # Physical position
         self.connections: dict[Coordinate, Cell] = {}
         self._agents: list[
