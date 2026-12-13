@@ -7,9 +7,7 @@ Core Objects: Agent.
 from __future__ import annotations
 
 import contextlib
-import functools
 import itertools
-import threading
 from random import Random
 from typing import TYPE_CHECKING, ClassVar
 
@@ -36,9 +34,6 @@ def _collect_locations(cls: type) -> tuple:
     return tuple(locations.values())
 
 
-_active_inits = threading.local()
-
-
 def _rollback_failed_init(agent: Agent) -> None:
     """Best-effort cleanup for an agent whose ``__init__`` raised."""
     if getattr(agent, "model", None) is None or getattr(agent, "_removed", False):
@@ -52,34 +47,21 @@ def _rollback_failed_init(agent: Agent) -> None:
             Agent.remove(agent)
 
 
-def _wrap_agent_init(orig_init):
-    """Wrap a subclass ``__init__`` so failures roll back registration."""
+class _AgentMeta(type):
+    """Metaclass that rolls back registration when ``__init__`` fails."""
 
-    @functools.wraps(orig_init)
-    def _wrapped_init(self, *args, **kwargs):
-        active = getattr(_active_inits, "ids", None)
-        if active is None:
-            active = set()
-            _active_inits.ids = active
-
-        obj_id = id(self)
-        if obj_id in active:
-            return orig_init(self, *args, **kwargs)
-
-        active.add(obj_id)
-        try:
-            return orig_init(self, *args, **kwargs)
-        except BaseException:
-            _rollback_failed_init(self)
-            raise
-        finally:
-            active.discard(obj_id)
-
-    _wrapped_init._mesa_init_wrapped = True
-    return _wrapped_init
+    def __call__(cls, *args, **kwargs):
+        obj = cls.__new__(cls, *args, **kwargs)
+        if isinstance(obj, cls):
+            try:
+                cls.__init__(obj, *args, **kwargs)
+            except BaseException:
+                _rollback_failed_init(obj)
+                raise
+        return obj
 
 
-class Agent[M: Model]:
+class Agent[M: Model](metaclass=_AgentMeta):
     """Base class for a model agent in Mesa.
 
     Attributes:
@@ -105,11 +87,6 @@ class Agent[M: Model]:
         cls._mesa_locations = _collect_locations(cls)
         for location in cls._mesa_locations:
             location._check_declaration(cls)
-        orig_init = cls.__dict__.get("__init__")
-        if orig_init is not None and not getattr(
-            orig_init, "_mesa_init_wrapped", False
-        ):
-            cls.__init__ = _wrap_agent_init(orig_init)
 
     def __init__(self, model: M, *args, **kwargs) -> None:
         """Create a new agent.

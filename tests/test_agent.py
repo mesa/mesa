@@ -4,6 +4,7 @@ import array
 import collections
 import collections.abc
 import contextlib
+import dataclasses
 from typing import ClassVar
 
 import numpy as np
@@ -643,3 +644,24 @@ def test_failed_slotted_agent_init_rolls_back():
     with pytest.raises(ValueError, match="negative"):
         SlottedAgent(model, -1)
     assert len(model.agents) == 0
+
+
+def test_failed_dataclass_agent_init_rolls_back():
+    """@dataclass(eq=False) subclasses also roll back when __post_init__ fails."""
+
+    @dataclasses.dataclass(eq=False)
+    class DataAgent(Agent):
+        model: Model
+        value: int
+
+        def __post_init__(self):
+            super().__init__(self.model)
+            if self.value < 0:
+                raise ValueError("bad dataclass value")
+
+    model = Model()
+    with pytest.raises(ValueError, match="bad dataclass value"):
+        DataAgent(model, value=-1)
+
+    assert len(model.agents) == 0
+    assert len(model.agents_by_type[DataAgent]) == 0
