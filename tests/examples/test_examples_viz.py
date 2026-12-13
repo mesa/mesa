@@ -33,6 +33,23 @@ def space_component(model, agent_portrayal):
     return SpaceRendererComponent(model, renderer)
 
 
+def screenshot_newest_image(page: playwright.sync_api.Page, attempts: int = 3) -> bytes:
+    """Take a screenshot of the newest image on the page.
+
+    A re-render can replace the image while Playwright waits for it to be
+    stable, which fails with "Element is not attached to the DOM". The newest
+    image is then looked up again and the screenshot retaken.
+    """
+    page.wait_for_selector("img")  # buffer for rendering
+    for _ in range(attempts - 1):
+        try:
+            return page.locator("img").last.screenshot()
+        except playwright.sync_api.Error as e:
+            if "not attached to the DOM" not in str(e):
+                raise
+    return page.locator("img").last.screenshot()
+
+
 def run_model_test(
     model,
     agent_portrayal,
@@ -56,13 +73,11 @@ def run_model_test(
 
         # Display and capture the initial visualizations
         display(space_viz)
-        page_session.wait_for_selector("img")  # buffer for rendering
-        initial_space = page_session.locator("img").last.screenshot()
+        initial_space = screenshot_newest_image(page_session)
 
         if measure_config:
             display(graph_viz)
-            page_session.wait_for_selector("img")
-            initial_graph = page_session.locator("img").last.screenshot()
+            initial_graph = screenshot_newest_image(page_session)
 
         # Run the model for specified number of steps
         model.run_for(steps)
@@ -76,13 +91,11 @@ def run_model_test(
 
         # Display and capture the updated visualizations
         display(space_viz)
-        page_session.wait_for_selector("img")
-        changed_space = page_session.locator("img").last.screenshot()
+        changed_space = screenshot_newest_image(page_session)
 
         if measure_config:
             display(graph_viz)
-            page_session.wait_for_selector("img")
-            changed_graph = page_session.locator("img").last.screenshot()
+            changed_graph = screenshot_newest_image(page_session)
 
         # Convert screenshots to base64 for comparison
         initial_space_encoding = base64.b64encode(initial_space).decode()
