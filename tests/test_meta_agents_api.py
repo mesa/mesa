@@ -342,6 +342,10 @@ def test_queries_ignore_custom_str_and_set_hash_order():
             [a.unique_id for a in meta_agents.at_level(1, root=groups[0])],
             [
                 (e.agent.unique_id, e.group.unique_id, e.relation)
+                for e in meta_agents.query_memberships(groups[0])
+            ],
+            [
+                (e.agent.unique_id, e.group.unique_id, e.relation)
                 for e in meta_agents.query_memberships(members[0])
             ],
         )

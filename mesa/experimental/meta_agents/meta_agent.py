@@ -17,11 +17,15 @@ from mesa.agent import Agent
 
 
 def _unique_id_sort_key(entity: Any) -> tuple[bool, str, str]:
-    """Return a deterministic, type-stable key for ordering agents by ID."""
+    """Order entities by ``unique_id``, with a best-effort ``str`` fallback for hashables without one."""
     unique_id = getattr(entity, "unique_id", None)
     if unique_id is None:
         return (False, "", str(entity))
-    return (True, str(unique_id), type(unique_id).__qualname__)
+    return (
+        True,
+        str(unique_id),
+        f"{type(unique_id).__module__}.{type(unique_id).__qualname__}",
+    )
 
 
 def _deduplicate_preserving_order(agents: Iterable[Any]) -> list[Any]:
