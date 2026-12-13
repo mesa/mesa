@@ -107,6 +107,14 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.active_agents = []
         self._n_agents = 0  # the number of active agents in the space
 
+        # Insertion rank per active agent, parallel to active_agents. Ranks
+        # are assigned from a monotonic counter at insertion time so that
+        # tie-breaking can follow entry order into this space, which may
+        # differ from creation (unique_id) order. Removal swaps the last
+        # agent into the freed slot, so ranks are swapped along with it.
+        self._insertion_ranks: list[int] = []
+        self._insertion_counter = 0
+
         #  a mapping from agents to index and vice versa
         self._index_to_agent: dict[int, Agent] = {}
         # Agents placed through a ContinuousLocation keep their index on a handle,
@@ -121,6 +129,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         """
         self.__dict__.update(state)
         self.agent_positions = self._agent_positions[0 : self._n_agents]
+        # Pickles created before insertion ranks existed fall back to the
+        # active-agent order at save time.
+        if not hasattr(self, "_insertion_ranks"):
+            self._insertion_ranks = list(range(len(self.active_agents)))
+            self._insertion_counter = len(self.active_agents)
 
     @property
     def agents(self) -> AgentSet[A]:
@@ -164,6 +177,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # we want to maintain a view rather than a copy on the active agents and positions
         # this is essential for the performance of the rest of this code
         self.active_agents.append(agent)
+        self._insertion_ranks.append(self._insertion_counter)
+        self._insertion_counter += 1
         self.agent_positions = self._agent_positions[0 : self._n_agents]
 
         return index
@@ -184,6 +199,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
             # Swap in active_agents list
             self.active_agents[index] = last_agent
+            self._insertion_ranks[index] = self._insertion_ranks[last_index]
 
             # Swap in numpy array
             self._agent_positions[index] = self._agent_positions[last_index]
@@ -193,6 +209,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         # Pop the last elements
         self.active_agents.pop()
+        self._insertion_ranks.pop()
         self._index_to_agent.pop(last_index, None)
         self._n_agents -= 1
         self.agent_positions = self._agent_positions[0 : self._n_agents]
@@ -387,7 +404,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         cutoff_ties = np.flatnonzero(dists == cutoff)
         if len(cutoff_ties) > k - len(closer):
             cutoff_indices = np.flatnonzero(dists[indices] == cutoff)
-            cutoff_ties = sorted(cutoff_ties, key=lambda i: agents[i].unique_id)
+            cutoff_ties = sorted(cutoff_ties, key=lambda i: self._insertion_ranks[i])
             indices[cutoff_indices] = cutoff_ties[: k - len(closer)]
 
         # Preserve the partial-selection ordering between distinct distances,
@@ -398,7 +415,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         for positions in tied_positions.values():
             if len(positions) > 1:
                 indices[positions] = sorted(
-                    indices[positions], key=lambda i: agents[i].unique_id
+                    indices[positions], key=lambda i: self._insertion_ranks[i]
                 )
 
         agents = [agents[i] for i in indices]

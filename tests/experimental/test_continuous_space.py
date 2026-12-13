@@ -6,9 +6,10 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from mesa import Model
+from mesa import Agent, Model
 from mesa.agent import AgentSet
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.locations import ContinuousLocation
 
 
 def test_continuous_space():
@@ -545,6 +546,81 @@ def test_continuous_space_get_k_nearest_agents():  # noqa: D103
     agents, distances = space.get_k_nearest_agents([0.0, 0.1], k=2)
     assert len(agents) == 2
     assert np.allclose(distances, [0.1, 0.1])
+
+
+def test_get_k_nearest_agents_ties_follow_insertion_order():
+    """Ties rank by entry into the space, not by creation (unique_id) order."""
+
+    class Patient(Agent):
+        position = ContinuousLocation("waiting_room")
+
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    model.waiting_room = space
+    patient1 = Patient(model)
+    patient2 = Patient(model)
+
+    # Patient 2 is created second but enters the space first; both are
+    # equidistant from the query point.
+    patient2.position = [4, 5]
+    patient1.position = [6, 5]
+
+    agents, distances = space.get_k_nearest_agents([5, 5], k=2)
+    assert agents == [patient2, patient1]
+    np.testing.assert_allclose(distances, [1.0, 1.0])
+
+    selected, _ = space.get_k_nearest_agents([5, 5], k=1)
+    assert selected == [patient2]
+
+
+def test_get_k_nearest_agents_ties_survive_removal_and_reentry():
+    """Insertion ranks follow agents through swap-removal and re-entry."""
+
+    class Patient(Agent):
+        position = ContinuousLocation("waiting_room")
+
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    model.waiting_room = space
+    patient1 = Patient(model)
+    patient2 = Patient(model)
+    patient3 = Patient(model)
+
+    # Entry order: 3, 1, 2. Removing 3 swaps 2 into the first slot, but
+    # its insertion rank must stay behind 1's.
+    patient3.position = [4, 5]
+    patient1.position = [6, 5]
+    patient2.position = [4, 5]
+    patient3.position = None
+    patient3.position = [6, 5]
+
+    agents, _ = space.get_k_nearest_agents([5, 5], k=3)
+    assert agents == [patient1, patient2, patient3]
+
+    # Excluding the earliest-inserted tied agent falls through to the next.
+    selected, _ = space.get_k_nearest_agents([5, 5], k=1, exclude=patient1)
+    assert selected == [patient2]
+
+
+def test_insertion_ranks_fall_back_for_legacy_pickle_state():
+    """States saved before insertion ranks existed derive them from agent order."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    ContinuousSpaceAgent(space, model, position=[4, 5])
+    ContinuousSpaceAgent(space, model, position=[6, 5])
+
+    state = dict(space.__dict__)
+    del state["_insertion_ranks"], state["_insertion_counter"]
+    restored = ContinuousSpace.__new__(ContinuousSpace)
+    restored.__setstate__(state)
+
+    assert restored._insertion_ranks == [0, 1]
+    agents, _ = restored.get_k_nearest_agents([5, 5], k=2)
+    assert [a.unique_id for a in agents] == [1, 2]
+
+    # Ranks also survive a regular pickle round-trip.
+    restored = pickle.loads(pickle.dumps(space))  # noqa: S301
+    assert restored._insertion_ranks == [0, 1]
 
 
 def test_continuous_space_get_agents_in_radius():  # noqa: D103
