@@ -347,6 +347,17 @@ space = Network(graph, layout=lambda g: nx.spring_layout(g, seed=0), random=mode
 
 - Ref: [#4440](https://github.com/mesa/mesa/issues/4440)
 
+### Grid lines use the same arguments in both backends
+`setup_structure` now takes `color`, `linestyle`, `linewidth` and `alpha` for orthogonal, hexagonal and Voronoi grids with both the `matplotlib` and the `altair` backend. They have Matplotlib's meaning, so `linewidth` is in points. The Altair-only names `grid_color`, `grid_dash`, `grid_width` and `grid_opacity` still work, but give a `FutureWarning`.
+
+```python
+# Old
+renderer.setup_structure(grid_color="black", grid_dash=[6, 2], grid_opacity=0.3)
+
+# New
+renderer.setup_structure(color="black", linestyle="--", alpha=0.3)
+```
+
 ### Legacy space drawing API removed
 The space drawing API from before Mesa 3.3 is gone; draw spaces with `SpaceRenderer` instead. This removes `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `SpaceMatplotlib`, `SpaceAltair`, the `make_space_matplotlib` and `make_space_altair` aliases, and the `mesa.visualization.mpl_space_drawing` module (`draw_space` and the per-space helpers such as `draw_orthogonal_grid`). From Mesa 3.5.3, the 3.5 series warns when you use them.
 

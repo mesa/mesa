@@ -76,7 +76,7 @@ model = BoltzmannWealth(
 renderer = (
     SpaceRenderer(model, backend="altair")
     .setup_structure(  # To customize the grid appearance.
-        grid_color="black", grid_dash=[6, 2], grid_opacity=0.3
+        color="black", linestyle="--", alpha=0.3
     )
     .setup_agents(agent_portrayal, cmap="viridis", vmin=0, vmax=10)
 )

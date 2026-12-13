@@ -816,12 +816,12 @@ def test_copy_renderer_keeps_setup_kwargs():
 
     renderer = (
         SpaceRenderer(model, backend="matplotlib")
-        .setup_structure(grid_color="red")
+        .setup_structure(color="red")
         .setup_agents(lambda _: AgentPortrayalStyle(), cmap="viridis")
     )
     new_renderer = copy_renderer(renderer, model)
 
-    assert new_renderer.draw_space_kwargs == {"grid_color": "red"}
+    assert new_renderer.draw_space_kwargs == {"color": "red"}
     assert new_renderer.draw_agent_kwargs == {"cmap": "viridis"}
 
     # the copies should not share the same dict with the original renderer
