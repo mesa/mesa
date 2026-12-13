@@ -385,6 +385,7 @@ class Threshold:
         """Bind the descriptor and register it to the class blueprint."""
         self.public_name = name
         self.time_attr = f"_{name}_projected_time"
+        self.rising_attr = f"_{name}_projected_rising"
         self.event_attr = f"_{name}_event"
 
         if "_continuous_thresholds" not in owner.__dict__:
@@ -554,22 +555,35 @@ class Threshold:
                 rel_tol=0,
                 abs_tol=np.finfo(float).eps * abs(limit or 1.0),
             ):
+                # Unless the crossing was scheduled earlier, is due now and has not
+                # fired yet (execute() resets the projected time before the callback):
+                # something else changed the rate first at this time. Keep the pending
+                # event if the state still goes through the limit the same way.
+                due_now = getattr(instance, self.time_attr) == instance.model.time
+                if due_now and (v_cross > 0) == getattr(instance, self.rising_attr):
+                    return
                 continue
 
             if not math.isfinite(t):
                 continue
 
-            future_crossings.append(t)
+            future_crossings.append((t, v_cross))
 
         if not future_crossings:
             self._never_crosses(instance)
         else:
-            time_to_cross = min(future_crossings)
+            time_to_cross, v_cross = min(future_crossings)
             projected_time = instance.model.time + time_to_cross
             if not math.isfinite(projected_time):
                 self._never_crosses(instance)
                 return
             setattr(instance, self.time_attr, projected_time)
+            # Which way the pending crossing goes, for the due-now check above. None
+            # when it is due at the very time it is computed: that is rounding (a
+            # callback's rate change finding its own crossing again a hair ahead),
+            # not a crossing that was already pending, so it is never kept.
+            ahead = projected_time > instance.model.time
+            setattr(instance, self.rising_attr, v_cross > 0 if ahead else None)
 
             # Cancel any previously tracked native event for this threshold
             old_event = getattr(instance, self.event_attr, None)
