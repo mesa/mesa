@@ -731,7 +731,8 @@ class SQLDataRecorder(BaseDataRecorder):
                     # write, so opening a recorder never changes old output.
                     if not self.conn.in_transaction:
                         self.conn.execute("BEGIN")
-                    self.conn.execute(f'DROP TABLE IF EXISTS "{dataset_name}"')
+                    if self.if_exists == "replace":
+                        self.conn.execute(f'DROP TABLE IF EXISTS "{dataset_name}"')
                     metadata["table_created"] = False
                     metadata["columns"] = []
                 elif is_overwrite and metadata["table_created"]:
