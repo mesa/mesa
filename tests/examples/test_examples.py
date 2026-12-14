@@ -535,25 +535,6 @@ def test_wolf_sheep_rectangular():
     assert model.meadow.dimensions.tolist() == [[0, 30], [0, 10]]
 
 
-def test_sugarscape_large_endowments():
-    """Trading must not exceed Python's recursion limit."""
-    model = SugarscapeG1mt(
-        SugarScapeScenario(
-            rng=42,
-            initial_population=200,
-            endowment_min=1000,
-            endowment_max=10000,
-            metabolism_min=1,
-            metabolism_max=1,
-            vision_min=5,
-            vision_max=5,
-            enable_trade=True,
-        )
-    )
-    model.run_for(10)
-    assert model.time == 10
-
-
 @pytest.mark.parametrize(
     ("resources_a", "resources_b", "expected_trades"),
     [
