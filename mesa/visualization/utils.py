@@ -62,3 +62,19 @@ def convert_to_vega_color(color, keep_alpha=True):
         return to_hex(color, keep_alpha=keep_alpha)
     except ValueError:
         return color
+
+def missing_measure_message(measure, columns) -> str:
+    """Describe a measure that the collector never created.
+
+    Args:
+        measure: The measure the plot was asked for.
+        columns: The columns of the collected dataframe.
+
+    Returns:
+        str: A message naming the measure and the measures that do exist.
+    """
+    available = ", ".join(sorted(str(column) for column in columns)) or "none"
+    return (
+        f"Measure {measure!r} is not in the collected data and is not plotted. "
+        f"Collected measures: {available}."
+    )
