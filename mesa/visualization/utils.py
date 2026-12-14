@@ -3,10 +3,6 @@
 import solara
 from matplotlib.colors import to_hex
 
-from mesa.mesa_logging import create_module_logger
-
-logger = create_module_logger(__name__)
-
 # Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
 _POINTS_TO_PIXELS = 100 / 72
 
@@ -83,24 +79,3 @@ def missing_measure_message(measure, columns) -> str:
         f"Measure {measure!r} is not in the collected data and is not plotted. "
         f"Collected measures: {available}."
     )
-
-
-def report_missing_measure(measure, columns, reported=None) -> None:
-    """Log that a measure the plot was asked for was never collected.
-
-    A plot component re-renders on every step, so the same line would otherwise
-    be logged again and again. ``reported`` is the set of measures one plot
-    component has already reported: pass the same set on every render and each
-    missing measure is logged once for that plot.
-
-    Args:
-        measure: The measure the plot was asked for.
-        columns: The columns of the collected dataframe.
-        reported: The set of measures this plot component has already logged.
-            When None, the message is logged every time.
-    """
-    if reported is not None:
-        if measure in reported:
-            return
-        reported.add(measure)
-    logger.warning(missing_measure_message(measure, columns))
