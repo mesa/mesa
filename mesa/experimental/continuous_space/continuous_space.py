@@ -297,6 +297,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return dists, agents
 
     def _indices(self, agents: Iterable[Agent]) -> list[int]:
+        # Inline the membership check from _index_of for performance.
+        # Keep the membership checks in both methods consistent.
         get_holder = self._holders.get
         get_agent = self._index_to_agent.get
         indices = []
