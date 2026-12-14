@@ -533,3 +533,57 @@ def test_wolf_sheep_rectangular():
 
     assert tuple(model.grid.dimensions) == (30, 10)
     assert model.meadow.dimensions.tolist() == [[0, 30], [0, 10]]
+
+
+def test_sugarscape_large_endowments():
+    """Trading must not exceed Python's recursion limit."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=200,
+            endowment_min=1000,
+            endowment_max=10000,
+            metabolism_min=1,
+            metabolism_max=1,
+            vision_min=5,
+            vision_max=5,
+            enable_trade=True,
+        )
+    )
+    model.run_for(10)
+    assert model.time == 10
+
+
+@pytest.mark.parametrize(
+    ("resources_a", "resources_b", "expected_trades"),
+    [
+        ((1000, 4000), (4000, 1000), 1499),
+        ((4000, 1000), (1000, 4000), 1499),
+        ((10, 10), (20, 20), 0),
+        ((10, 11), (11, 10), 0),
+        ((11, 10), (10, 11), 0),
+    ],
+)
+def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_trades):
+    """Preserve trade direction, stopping rules and resource conservation."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=2,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    a, b = list(model.agents)
+    a.sugar, a.spice = resources_a
+    b.sugar, b.spice = resources_b
+
+    total_sugar = a.sugar + b.sugar
+    total_spice = a.spice + b.spice
+
+    a.trade(b)
+
+    assert len(a.prices) == expected_trades
+    assert a.trade_partners == [b.unique_id] * expected_trades
+    assert a.sugar + b.sugar == total_sugar
+    assert a.spice + b.spice == total_spice
