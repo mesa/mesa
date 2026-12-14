@@ -113,7 +113,7 @@ class Network(DiscreteSpace[Cell]):
 
     def _connect_single_cell(self, cell: Cell):
         for node_id in self.G.neighbors(cell.coordinate):
-            cell.connect(self._cells[node_id], node_id)
+            cell.connect(self._cells[node_id])
 
     def find_nearest_cell(self, position: np.ndarray) -> Cell:
         """Find the network node nearest to the given position.

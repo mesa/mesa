@@ -525,3 +525,11 @@ def test_virus_on_network_single_node():
 
     assert model.grid.G.number_of_nodes() == 1
     assert model.grid.G.number_of_edges() == 0
+
+
+def test_wolf_sheep_rectangular():
+    """Width and height should map to the x and y axes of the grid and meadow."""
+    model = WolfSheep(scenario=WolfSheepScenario(width=30, height=10, rng=1))
+
+    assert tuple(model.grid.dimensions) == (30, 10)
+    assert model.meadow.dimensions.tolist() == [[0, 30], [0, 10]]

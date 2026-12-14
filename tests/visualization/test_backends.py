@@ -16,6 +16,7 @@ from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import PathCollection
 from matplotlib.colors import to_hex, to_rgba
+from matplotlib.markers import MarkerStyle
 from PIL import Image
 
 from mesa import Model
@@ -375,15 +376,19 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
             c for c in renderer.canvas.collections if isinstance(c, PathCollection)
         ]
         for collection in agent_collections:
-            collection_marker = next(
-                marker
-                for marker, color in marker_colors.items()
-                if np.allclose(collection.get_facecolors()[0], to_rgba(color))
-            )
-            actual.extend(
-                (collection_marker, collection.get_zorder(), x, y)
-                for x, y in collection.get_offsets()
-            )
+            paths = collection.get_paths()
+            for i, (x, y) in enumerate(collection.get_offsets()):
+                marker = next(
+                    marker
+                    for marker, color in marker_colors.items()
+                    if np.allclose(collection.get_facecolors()[i], to_rgba(color))
+                )
+                style = MarkerStyle(marker)
+                expected_path = style.get_path().transformed(style.get_transform())
+                np.testing.assert_allclose(
+                    paths[i % len(paths)].vertices, expected_path.vertices
+                )
+                actual.append((marker, collection.get_zorder(), x, y))
 
         assert sorted(actual, key=repr) == sorted(expected, key=repr)
     finally:
@@ -437,6 +442,40 @@ def test_matplotlib_numeric_agent_colors_share_normalization(
             )
     finally:
         plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("markers", "zorders", "calls"),
+    [
+        pytest.param(["o", "s", "^", "o"], [1, 1, 1, 1], 1, id="one-zorder"),
+        pytest.param(["o", "s", "^", "o"], [1, 2, 1, 2], 2, id="two-zorders"),
+        # "x" and "+" can't be filled, so scatter colors them differently
+        pytest.param(["o", "x", "s", "+"], [1, 1, 1, 1], 2, id="unfilled"),
+        pytest.param(["o", MarkerStyle("s", fillstyle="none")], [1, 1], 2, id="hollow"),
+    ],
+)
+def test_matplotlib_backend_draws_different_markers_together(markers, zorders, calls):
+    """Agents need one scatter call per zorder, not one per marker."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 1), random=model.random)
+    portrayals = {}
+    for i, (marker, zorder) in enumerate(zip(markers, zorders)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        portrayals[agent] = AgentPortrayalStyle(
+            marker=marker, zorder=zorder, color="red"
+        )
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(portrayals.get)
+    renderer.render()
+
+    collections = [
+        c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+    ]
+    assert len(collections) == calls
+    assert sum(len(c.get_offsets()) for c in collections) == len(markers)
+    # filled or not, every marker is drawn in its own color
+    for collection in collections:
+        np.testing.assert_allclose(collection.get_edgecolors()[0], to_rgba("red"))
 
 
 def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
