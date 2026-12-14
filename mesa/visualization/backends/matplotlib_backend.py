@@ -354,14 +354,22 @@ class MatplotlibBackend(AbstractRenderer):
         msize = arguments["s"]
 
         # Validate edge arguments
+        from mesa.visualization.components import AgentPortrayalStyle  # noqa: PLC0415
+
+        default_linewidth = AgentPortrayalStyle.linewidths
         for entry in ["edgecolors", "linewidths"]:
             if len(arguments[entry]) == 0:
                 arguments.pop(entry)
             elif entry in kwargs:
-                raise ValueError(
-                    f"{entry} is specified in agent portrayal and via plotting kwargs, "
-                    "you can only use one or the other"
-                )
+                if entry == "linewidths" and np.all(
+                    arguments[entry] == default_linewidth
+                ):
+                    arguments.pop(entry)
+                else:
+                    raise ValueError(
+                        f"{entry} is specified in agent portrayal and via plotting kwargs, "
+                        "you can only use one or the other"
+                    )
 
         # Cache for loaded images and their zoom factors
         image_cache = {}
