@@ -313,10 +313,32 @@ def _attribute_key(attribute_name: str) -> str:
     return f"_mesa_numpy_{attribute_name}"
 
 
+def _fill_value(dtype: np.dtype | type) -> Any:
+    """Return the value a row holds before its agent sets the field.
+
+    A field an agent never sets has to read as missing, not as another agent's
+    value, so rows are allocated and reused with this value rather than with
+    whatever was in memory.
+    """
+    kind = np.dtype(dtype).kind
+    if kind in "fc":
+        return np.nan
+    if kind in "iu":
+        return 0
+    if kind == "b":
+        return False
+    return None
+
+
 class NumpyAgentDataSet[A: Agent]:
     """A NumPy array data set for storing agent data.
 
     Uses swap-with-last removal to keep data contiguous, allowing views.
+
+    A field an agent does not set reads as the dataset's fill value: ``nan`` for
+    floating dtypes, ``0`` for integers, ``False`` for booleans and ``None``
+    otherwise. A removed agent's row is cleared, so the next agent to take that
+    index does not inherit its values.
 
     Note:
         This class does not inherit from BaseDataSet because it doesn't
@@ -365,7 +387,10 @@ class NumpyAgentDataSet[A: Agent]:
         self._index_in_table = f"_index_datatable_{name}"
 
         # Core data storage - always contiguous from 0 to _n_active-1
-        self._agent_data: np.ndarray = np.empty((n, len(self._attributes)), dtype=dtype)
+        self._fill_value = _fill_value(dtype)
+        self._agent_data: np.ndarray = np.full(
+            (n, len(self._attributes)), self._fill_value, dtype=dtype
+        )
         self._agent_ids: np.ndarray = np.zeros(n, dtype=int)
         self._n_active = 0
 
@@ -432,7 +457,9 @@ class NumpyAgentDataSet[A: Agent]:
         growth = max(int(current_size * (self._GROWTH_FACTOR - 1)), self._MIN_GROWTH)
         new_size = current_size + growth
 
-        new_data = np.empty((new_size, len(self._attributes)), dtype=self.dtype)
+        new_data = np.full(
+            (new_size, len(self._attributes)), self._fill_value, dtype=self.dtype
+        )
         new_data[:current_size] = self._agent_data
         self._agent_data = new_data
 
@@ -470,6 +497,10 @@ class NumpyAgentDataSet[A: Agent]:
         state[self._index_in_table] = index
         for key, entry in self._agent_entries:
             state[key] = entry
+
+        # The row may be one a removed agent left behind, so start from the fill
+        # value before taking the values this agent already has.
+        self._agent_data[index] = self._fill_value
 
         # A value set before the agent joined (for example before
         # super().__init__()) is kept as a plain attribute; move it into the array.
@@ -514,6 +545,11 @@ class NumpyAgentDataSet[A: Agent]:
 
             self._agent_to_index[swapped_agent] = index
             self._index_to_agent[index] = swapped_agent
+
+        # Clear the vacated row, so the next agent to take this index does not
+        # inherit the values of the agent that left.
+        self._agent_data[last_index] = self._fill_value
+        self._agent_ids[last_index] = 0
 
         # Remove the agent
         del self._agent_to_index[agent]
