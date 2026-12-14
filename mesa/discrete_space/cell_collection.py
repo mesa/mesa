@@ -141,7 +141,7 @@ class CellCollection[T: Cell]:
         Raises:
             LookupError: If collection is empty and no default is provided.
         """
-        agents = list(self.agents)
+        agents = self.agents
 
         if not agents:
             if default is RAISES:
