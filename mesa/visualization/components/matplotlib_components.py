@@ -9,10 +9,7 @@ import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
-from mesa.mesa_logging import create_module_logger
 from mesa.visualization.utils import missing_measure_message, update_counter
-
-logger = create_module_logger(__name__)
 
 
 def make_plot_measure(*args, **kwargs):  # noqa: D103
@@ -82,32 +79,29 @@ def PlotMatplotlib(
     fig = Figure()
     ax = fig.subplots()
     df = model.datacollector.get_model_vars_dataframe()
+    # A measure that the collector never created is an error, not something to
+    # plot around: a typo in a measure name has to fail loudly.
     if isinstance(measure, str):
-        if measure in df.columns:
-            ax.plot(df.loc[:, measure])
-            ax.set_ylabel(measure)
-        else:
-            raise KeyError(missing_measure_message(measure, df.columns))
+        measures = [measure]
+    elif isinstance(measure, dict | list | tuple):
+        measures = list(measure)
+    else:
+        measures = []
+    for m in measures:
+        if m not in df.columns:
+            raise KeyError(missing_measure_message(m, df.columns))
+
+    if isinstance(measure, str):
+        ax.plot(df.loc[:, measure])
+        ax.set_ylabel(measure)
     elif isinstance(measure, dict):
-        plotted = False
         for m, color in measure.items():
-            if m in df.columns:
-                ax.plot(df.loc[:, m], label=m, color=color)
-                plotted = True
-            else:
-                raise KeyError(missing_measure_message(m, df.columns))
-        if plotted:
-            ax.legend(loc="best")
+            ax.plot(df.loc[:, m], label=m, color=color)
+        ax.legend(loc="best")
     elif isinstance(measure, list | tuple):
-        plotted = False
         for m in measure:
-            if m in df.columns:
-                ax.plot(df.loc[:, m], label=m)
-                plotted = True
-            else:
-                raise KeyError(missing_measure_message(m, df.columns))
-        if plotted:
-            ax.legend(loc="best")
+            ax.plot(df.loc[:, m], label=m)
+        ax.legend(loc="best")
 
     ax.set_xlabel("Step")
     # Set integer x axis
