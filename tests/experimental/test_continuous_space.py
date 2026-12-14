@@ -4,6 +4,7 @@ import pickle
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from mesa import Agent, Model
@@ -288,6 +289,14 @@ def test_in_bounds_several_points():
     assert space.in_bounds([[1, 2], (3, 4)])
     assert not space.in_bounds([(1, 2), (-1, 4)])
     assert space.in_bounds(np.empty((0, 2)))
+
+    # Labelled array-like coordinates use their values, not index labels.
+    assert space.in_bounds(pd.Series([1, 2], index=[10, 20]))
+    assert not space.in_bounds(pd.Series([1, 30], index=[10, 20]))
+    assert space.in_bounds(pd.Series([1, 2], index=["x", "y"]))
+
+    assert space.in_bounds(pd.DataFrame([[1, 2], [3, 4]], columns=[10, 20]))
+    assert not space.in_bounds(pd.DataFrame([[1, 2], [3, 30]], columns=[10, 20]))
 
     message = "points have 3 coordinates, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
