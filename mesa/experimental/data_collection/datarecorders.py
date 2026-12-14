@@ -778,6 +778,7 @@ class SQLDataRecorder(BaseDataRecorder):
         df["agent_id"] = df["agent_id"].astype(int)
         df["time"] = time
         df.to_sql(dataset_name, self.conn, if_exists="append", index=False)
+        self._remember_dtypes(dataset_name, df)
 
     def _store_list_data(self, dataset_name: str, time: int | float, data: list[dict]):
         """Store list of dicts as SQL records."""
@@ -793,6 +794,7 @@ class SQLDataRecorder(BaseDataRecorder):
         rows = [{**row, "time": time} for row in data]
         df = pd.DataFrame(rows)
         df.to_sql(dataset_name, self.conn, if_exists="append", index=False)
+        self._remember_dtypes(dataset_name, df)
 
     def _store_dict_data(self, dataset_name: str, time: int | float, data: dict):
         """Store single dict as SQL record."""
@@ -808,6 +810,32 @@ class SQLDataRecorder(BaseDataRecorder):
         row = {**data, "time": time}
         df = pd.DataFrame([row])
         df.to_sql(dataset_name, self.conn, if_exists="append", index=False)
+        self._remember_dtypes(dataset_name, df)
+
+    def _remember_dtypes(self, dataset_name: str, df: pd.DataFrame) -> None:
+        """Remember column types that SQLite cannot store.
+
+        SQLite has no boolean type, so a bool column is written as INTEGER and
+        comes back from pandas.read_sql as int64. Recording the types here lets
+        get_table_dataframe return what the other recorders return.
+        """
+        dtypes = self.metadata[dataset_name].setdefault("dtypes", {})
+        for column, dtype in df.dtypes.items():
+            if pd.api.types.is_bool_dtype(dtype):
+                dtypes[column] = "bool"
+
+    def _restore_dtypes(self, dataset_name: str, df: pd.DataFrame) -> pd.DataFrame:
+        """Cast columns back to the types recorded when they were written."""
+        dtypes = self.metadata[dataset_name].get("dtypes", {})
+        for column, dtype in dtypes.items():
+            if dtype != "bool" or column not in df.columns:
+                continue
+            if df[column].isna().any():
+                # Keep missing values missing rather than folding them to True.
+                df[column] = df[column].map({1: True, 0: False})
+            else:
+                df[column] = df[column].astype(bool)
+        return df
 
     def get_table_dataframe(self, name: str) -> pd.DataFrame:
         """Convert stored data to pandas DataFrame."""
@@ -817,7 +845,8 @@ class SQLDataRecorder(BaseDataRecorder):
         if not self.metadata[name]["table_created"]:
             return pd.DataFrame(columns=["time"])
 
-        return pd.read_sql(f'SELECT * FROM "{name}"', self.conn)  # noqa: S608
+        df = pd.read_sql(f'SELECT * FROM "{name}"', self.conn)  # noqa: S608
+        return self._restore_dtypes(name, df)
 
     def query(self, sql: str) -> pd.DataFrame:
         """Execute custom SQL query."""
