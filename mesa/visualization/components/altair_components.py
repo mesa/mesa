@@ -12,7 +12,7 @@ from matplotlib import rcParams
 from mesa.mesa_logging import create_module_logger
 from mesa.visualization.utils import (
     convert_to_vega_color,
-    report_missing_measure,
+    missing_measure_message,
     update_counter,
 )
 
@@ -46,22 +46,14 @@ def make_altair_plot_component(
             stacklevel=3,  # the make_plot_component call
         )
 
-    # One set per plot component, so a measure that was never collected is
-    # logged once for this plot instead of once per render.
-    reported = set()
-
     def MakePlotAltair(model):
-        return PlotAltair(
-            model, measure, post_process=post_process, grid=grid, reported=reported
-        )
+        return PlotAltair(model, measure, post_process=post_process, grid=grid)
 
     return (MakePlotAltair, page)
 
 
 @solara.component
-def PlotAltair(
-    model, measure, post_process: Callable | None = None, grid=False, reported=None
-):
+def PlotAltair(model, measure, post_process: Callable | None = None, grid=False):
     """Create an Altair-based plot for a measure or measures.
 
     Args:
@@ -71,8 +63,6 @@ def PlotAltair(
         post_process: A user-specified callable for post-processing, called
             with the Altair Chart instance.
         grid: Bool to draw grid or not.
-        reported: measures this plot has already reported, so a missing one is
-            logged once per plot instead of once per render.
 
     Returns:
         solara.FigureAltair: A component for rendering the plot.
@@ -88,12 +78,11 @@ def PlotAltair(
     else:
         measures_to_plot = list(dict.fromkeys(measure))
 
-    # A reporter can be missing: the model may only collect it in some
-    # configurations. Plot the measures that were collected and warn about the
-    # rest instead of failing on a column that does not exist.
+    # A measure that the collector never created is an error, not something to
+    # plot around: a typo in a measure name has to fail loudly.
     for m in measures_to_plot:
         if m not in df.columns:
-            report_missing_measure(m, df.columns, reported)
+            raise KeyError(missing_measure_message(m, df.columns))
     measures_to_plot = [m for m in measures_to_plot if m in df.columns]
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
