@@ -67,6 +67,7 @@ def convert_to_vega_color(color, keep_alpha=True):
     except ValueError:
         return color
 
+
 def missing_measure_message(measure, columns) -> str:
     """Describe a measure that the collector never created.
 
