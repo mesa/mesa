@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from mesa import Model
+from mesa import Agent, Model
 from mesa.agent import AgentSet
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 
@@ -998,3 +998,55 @@ def test_distance_query_returns_independent_agent_list(torus):
     assert list(space.agents) == [agent]
     assert len(space.agent_positions) == 1
     assert agent in model.agents
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["calculate_distances", "calculate_difference_vector"],
+)
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("mixed_agents", [False, True])
+def test_spatial_query_rejects_foreign_agent(method, torus, mixed_agents):
+    """Spatial queries must reject agents belonging to another space."""
+    model = Model(rng=42)
+
+    space_a = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    space_b = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent_a = ContinuousSpaceAgent(space_a, model, position=[1.0, 0.0])
+    agent_b = ContinuousSpaceAgent(space_b, model, position=[8.0, 0.0])
+
+    agents = [agent_a, agent_b] if mixed_agents else [agent_b]
+
+    with pytest.raises(ValueError):
+        getattr(space_a, method)([0.0, 0.0], agents=agents)
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["calculate_distances", "calculate_difference_vector"],
+)
+def test_spatial_query_rejects_removed_agent(method):
+    """Removed agents must not participate in spatial queries."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=[1.0, 0.0])
+    agent.remove()
+
+    with pytest.raises(ValueError):
+        getattr(space, method)([0.0, 0.0], agents=[agent])
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["calculate_distances", "calculate_difference_vector"],
+)
+def test_spatial_query_rejects_unplaced_agent(method):
+    """Agents without a spatial location must be rejected."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = Agent(model)
+
+    with pytest.raises(ValueError, match="Agent is not in this space"):
+        getattr(space, method)([0.0, 0.0], agents=[agent])
