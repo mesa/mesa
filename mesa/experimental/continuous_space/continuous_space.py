@@ -246,9 +246,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         agents: Iterable[Agent] | None = None,
         *,
         _in_bounds: bool = False,
+        _snapshot_agents: bool = True,
         **kwargs,
     ) -> tuple[np.ndarray, list]:
         """Calculate the distance between the point and all agents.
+
+        By default, the returned agent list is a snapshot aligned with
+        the calculated distances, even if space membership later changes.
 
         Args:
             point: the point to calculate the difference vector for
@@ -256,6 +260,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                     all agents are considered.
             _in_bounds: internal, True if the point is known to be inside the space, which
                     skips the bounds check on a torus. Agents use it with their own position.
+            _snapshot_agents: internal, whether to copy the agent list.
+                Internal queries that build their own result lists can skip this copy.
             kwargs: any additional keyword arguments are passed to scipy's cdist, which is used
                     only if torus is False. This allows for non-Euclidian distance measures.
 
@@ -272,7 +278,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         if agents is None:
             positions = self.agent_positions
-            agents = self.active_agents
+            agents = (
+                self.active_agents.copy() if _snapshot_agents else self.active_agents
+            )
         else:
             agents = list(agents)
             positions = self._agent_positions[self._indices(agents)]
@@ -344,7 +352,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             exclude: an agent to leave out of the result, typically the one asking
             _in_bounds: internal, True if the point is known to be inside the space
         """
-        distances, agents = self.calculate_distances(point, _in_bounds=_in_bounds)
+        distances, agents = self.calculate_distances(
+            point, _in_bounds=_in_bounds, _snapshot_agents=False
+        )
         logical = distances <= radius
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             logical[index] = False
@@ -371,7 +381,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         Notes:
             This method returns exactly k agents, ignoring ties. In case of ties, the
-            earlier an agent is inserted the higher it will rank.
+            earlier an agent is created the higher it will rank (lower unique_id).
 
             If fewer than k agents are present in the space, all agents are returned
             and a UserWarning is emitted to indicate that the requested k could not be
@@ -379,7 +389,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             without a warning.
 
         """
-        dists, agents = self.calculate_distances(point, _in_bounds=_in_bounds)
+        dists, agents = self.calculate_distances(
+            point, _in_bounds=_in_bounds, _snapshot_agents=False
+        )
         n = len(dists)
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             dists[index] = np.inf
@@ -403,7 +415,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         indices = np.argpartition(dists, k - 1)[:k]
 
         # argpartition may choose any agents tied at the cutoff. Keep all closer
-        # agents, then fill the remaining places with the earliest inserted ties.
+        # agents, then fill the remaining places with the earliest created ties.
         cutoff = dists[indices].max()
         closer = np.flatnonzero(dists < cutoff)
         cutoff_ties = np.flatnonzero(dists == cutoff)
@@ -413,7 +425,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             indices[cutoff_indices] = cutoff_ties[: k - len(closer)]
 
         # Preserve the partial-selection ordering between distinct distances,
-        # while making the ranking within each selected tie follow insertion order.
+        # while making the ranking within each selected tie follow creation order.
         tied_positions: dict[float, list[int]] = {}
         for position, index in enumerate(indices):
             tied_positions.setdefault(float(dists[index]), []).append(position)

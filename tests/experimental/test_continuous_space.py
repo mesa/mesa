@@ -932,6 +932,74 @@ def test_new_agent_does_not_inherit_a_removed_position():
     assert not np.isnan(space.agent_positions).any()
 
 
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("radius", [3, 4])
+def test_distance_query_allows_removal_during_iteration(torus, radius):
+    """All qualifying agents must be removed without skipping any."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    original = [
+        ContinuousSpaceAgent(space, model, position=[x, 0]) for x in (1, 2, 3, 4)
+    ]
+
+    distances, agents = space.calculate_distances([0, 0])
+
+    for agent, distance in zip(agents, distances):
+        if distance <= radius:
+            agent.remove()
+
+    expected = original[radius:]
+    assert list(space.agents) == expected
+    assert list(model.agents) == expected
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_distance_query_preserves_alignment_after_removal(torus):
+    """Previously returned distances must stay aligned with their agents."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    original = [ContinuousSpaceAgent(space, model, position=[x, 0]) for x in (1, 2, 3)]
+
+    distances, agents = space.calculate_distances([0, 0])
+    original[0].remove()
+
+    assert agents == original
+    np.testing.assert_allclose(distances, [1, 2, 3])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_distance_query_preserves_results_after_addition(torus):
+    """Adding agents must not change previously returned query results."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=[1, 0])
+    distances, agents = space.calculate_distances([0, 0])
+
+    ContinuousSpaceAgent(space, model, position=[2, 0])
+
+    assert agents == [agent]
+    assert len(agents) == len(distances)
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_distance_query_returns_independent_agent_list(torus):
+    """Changing the returned list must not alter space membership."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=[1, 0])
+    _, agents = space.calculate_distances([0, 0])
+
+    agents.clear()
+
+    assert list(space.agents) == [agent]
+    assert len(space.agent_positions) == 1
+    assert agent in model.agents
+
+
 @pytest.mark.parametrize(
     "method",
     ["calculate_distances", "calculate_difference_vector"],

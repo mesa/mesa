@@ -133,6 +133,38 @@ def test_grid_cell_position_is_read_only():
         grid.origin = np.array([1.0, 1.0])
 
 
+@pytest.mark.parametrize(
+    "make_space",
+    [
+        lambda: OrthogonalMooreGrid((5, 5), random=random.Random(1)),
+        lambda: HexGrid((5, 5), random=random.Random(1)),
+        lambda: Network(nx.grid_2d_graph(5, 5), random=random.Random(1)),
+        lambda: VoronoiGrid([(0, 0), (4, 1), (1, 4), (4, 4)], random=random.Random(1)),
+    ],
+    ids=["orthogonal", "hex", "network", "voronoi"],
+)
+def test_cell_position_cannot_be_changed(make_space):
+    """No space lets a cell move away from where its KD-tree has it (#4588)."""
+    space = make_space()
+    for cell in space.all_cells:
+        before = cell.position.copy()
+        with pytest.raises(ValueError):
+            cell.position += 1.0
+        with pytest.raises(AttributeError):
+            cell.position = before + 1.0
+        np.testing.assert_array_equal(cell.position, before)
+        assert space.find_nearest_cell(cell.position) is cell
+
+
+def test_cell_given_position_is_stored_as_read_only_floats():
+    """A position passed to a cell is a float array that can't be changed in place."""
+    cell = Cell((0, 0), position=[1, 2])
+    assert cell.position.dtype == np.float64
+    np.testing.assert_array_equal(cell.position, [1.0, 2.0])
+    with pytest.raises(ValueError):
+        cell.position[0] = 5.0
+
+
 def test_hex_grid_lookups():
     """Test HexGrid Pointy-Topped positioning, KD-Tree, and Torus math."""
     grid = HexGrid((4, 4), torus=False, random=random.Random(42))
@@ -158,6 +190,25 @@ def test_hex_grid_lookups():
     wrapped_cell = torus_hex.find_nearest_cell([-0.1, 0])
     expected_wrapped_cell = torus_hex.find_nearest_cell([width_px - 0.1, 0])
     assert wrapped_cell == expected_wrapped_cell
+
+    # The exact upper edge still belongs to the last cell, including on
+    # shifted odd rows.
+    assert grid.find_nearest_cell([width_px, 1.5]).coordinate == (3, 1)
+    assert grid.find_nearest_cell([width_px, 6.0]).coordinate == (3, 3)
+
+    # A bounded HexGrid raises outside its physical extents, like the
+    # orthogonal grids, instead of returning the closest edge cell.
+    height_px = 4 * 1.5
+    for outside in (
+        [-100.0, -100.0],
+        [1000.0, 2.0],
+        [-0.1, 2.0],
+        [2.0, -0.1],
+        [width_px + 0.1, 2.0],
+        [2.0, height_px + 0.1],
+    ):
+        with pytest.raises(ValueError, match="outside grid bounds"):
+            grid.find_nearest_cell(outside)
 
 
 @pytest.mark.parametrize("torus", [False, True])
