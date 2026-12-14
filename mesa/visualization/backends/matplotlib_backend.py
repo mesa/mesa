@@ -595,7 +595,7 @@ class MatplotlibBackend(AbstractRenderer):
             if isinstance(space, OrthogonalGrid):
                 if color:
                     data = data.T
-                    norm = Normalize(vmin=vmin, vmax=vmax)
+                    norm = Normalize(vmin=vmin, vmax=vmax, clip=True)
                     normalized_data = np.where(np.isfinite(data), norm(data), 0.0)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
