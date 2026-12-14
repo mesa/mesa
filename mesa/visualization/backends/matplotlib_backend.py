@@ -45,6 +45,8 @@ def _is_marker_style(marker: str) -> bool:
 
 def _is_usable_marker(marker) -> bool:
     """Return whether Matplotlib can draw this marker."""
+    if marker is None:
+        return False
     if not isinstance(marker, str) or _is_marker_style(marker):
         return True
     return os.path.isfile(marker)  # an image file

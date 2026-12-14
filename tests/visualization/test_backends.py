@@ -2175,6 +2175,26 @@ def test_matplotlib_backend_unsupported_marker_warns_and_falls_back_to_circle():
     assert list(data) == ["o", "o"]
 
 
+def test_matplotlib_backend_none_marker_warns_and_draws_circle():
+    """A None marker warns and renders as a circle."""
+    backend = MatplotlibBackend(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    try:
+        with pytest.warns(UserWarning, match="not supported in Matplotlib"):
+            data = backend.collect_agent_data(
+                _MarkerDummySpace(), lambda agent: AgentPortrayalStyle(marker=None)
+            )
+            collection = backend.draw_agents(data).collections[0]
+
+        circle = MarkerStyle("o")
+        expected = circle.get_path().transformed(circle.get_transform())
+        np.testing.assert_allclose(
+            collection.get_paths()[0].vertices, expected.vertices
+        )
+    finally:
+        plt.close(backend.ax.figure)
+
+
 def test_matplotlib_backend_unsupported_marker_warns_once_per_marker():
     """The same unsupported marker warns only once per collection call."""
     with warnings.catch_warnings(record=True) as caught:
