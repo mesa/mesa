@@ -2212,3 +2212,76 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     recorder.clear("agent_data")
 
     assert recorder.summary()["agent_data"]["rows"] == 0
+
+
+class BooleanAgent(Agent):
+    """Agent carrying a boolean attribute, as in #4527."""
+
+    def __init__(self, model, vaccinated):
+        """Initialize the agent."""
+        super().__init__(model)
+        self.vaccinated = vaccinated
+
+
+class BooleanModel(Model):
+    """Model with a boolean agent attribute."""
+
+    def __init__(self, n=4):
+        """Initialize the model."""
+        super().__init__()
+        agents = BooleanAgent.create_agents(
+            self, n, [True, False, True, False][:n]
+        )
+        self.data_registry.track_agents(agents, "bool_data", fields=["vaccinated"])
+
+
+def test_sql_recorder_restores_boolean_columns():
+    """SQLDataRecorder returns booleans as bool, matching the other recorders."""
+    model = BooleanModel()
+    recorder = SQLDataRecorder(model, {"bool_data": DatasetConfig()}, db_path=":memory:")
+
+    model.step()
+    df = recorder.get_table_dataframe("bool_data")
+
+    assert not df.empty
+    assert df["vaccinated"].dtype == bool
+    assert set(df["vaccinated"]) == {True, False}
+
+
+@pytest.mark.parametrize("backend", ["memory", "json", "parquet", "sql"])
+def test_boolean_columns_are_bool_in_every_backend(backend, tmp_path):
+    """All four recorders return a boolean column as bool (#4527)."""
+    model = BooleanModel()
+    if backend == "memory":
+        recorder = DataRecorder(model, {"bool_data": DatasetConfig()})
+    elif backend == "json":
+        recorder = JSONDataRecorder(
+            model, {"bool_data": DatasetConfig()}, output_dir=str(tmp_path)
+        )
+    elif backend == "parquet":
+        recorder = ParquetDataRecorder(
+            model, {"bool_data": DatasetConfig()}, output_dir=str(tmp_path)
+        )
+    else:
+        recorder = SQLDataRecorder(
+            model, {"bool_data": DatasetConfig()}, db_path=":memory:"
+        )
+
+    model.step()
+    df = recorder.get_table_dataframe("bool_data")
+
+    assert not df.empty
+    assert df["vaccinated"].dtype == bool, f"{backend} returned {df['vaccinated'].dtype}"
+
+
+def test_sql_recorder_boolean_matches_in_memory_recorder():
+    """The SQL backend and the in-memory backend agree on the column type."""
+    model = BooleanModel()
+    memory = DataRecorder(model, {"bool_data": DatasetConfig()})
+    sql = SQLDataRecorder(model, {"bool_data": DatasetConfig()}, db_path=":memory:")
+
+    model.step()
+
+    memory_dtype = memory.get_table_dataframe("bool_data")["vaccinated"].dtype
+    sql_dtype = sql.get_table_dataframe("bool_data")["vaccinated"].dtype
+    assert sql_dtype == memory_dtype == bool
