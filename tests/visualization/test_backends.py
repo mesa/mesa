@@ -1922,6 +1922,25 @@ def test_matplotlib_backend_uniform_color_layer_orthogonal():
     assert np.all(alpha_channel == 0)
 
 
+def test_matplotlib_backend_color_layer_alpha_above_vmax():
+    """Values at or above vmax use the configured alpha on both grids."""
+    for grid in (OrthogonalMooreGrid, HexGrid):
+        space = grid([2, 2], random=random.Random(42))
+        space.create_property_layer("test", default_value=0.0)
+        space.property_layers["test"][:] = [[0, 10], [15, 20]]
+        drawer = HexSpaceDrawer(space) if grid is HexGrid else MagicMock()
+        mb = MatplotlibBackend(space_drawer=drawer)
+        mb.initialize_canvas()
+
+        _uniform_alpha(space, mb, vmax=10)
+
+        if grid is HexGrid:
+            alpha = mb.ax.collections[-1].get_facecolors()[:, 3]
+        else:
+            alpha = mb.ax.images[-1].get_array()[..., 3].T.ravel()
+        np.testing.assert_array_equal(alpha, [0, 0.5, 0.5, 0.5])
+
+
 def test_matplotlib_backend_uniform_color_layer_hexgrid():
     """Same result on a HexGrid: no warning, every cell maps to 0."""
     space = HexGrid([3, 3], random=random.Random(42))
