@@ -2175,16 +2175,20 @@ def test_matplotlib_backend_unsupported_marker_warns_and_falls_back_to_circle():
     assert list(data) == ["o", "o"]
 
 
-def test_matplotlib_backend_none_marker_warns_and_draws_circle():
-    """A None marker warns and renders as a circle."""
+def test_matplotlib_backend_none_marker_draws_circle():
+    """A None marker uses the default marker, like Altair, without warning."""
     backend = MatplotlibBackend(space_drawer=MagicMock())
     backend.initialize_canvas()
     try:
-        with pytest.warns(UserWarning, match="not supported in Matplotlib"):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
             data = backend.collect_agent_data(
                 _MarkerDummySpace(), lambda agent: AgentPortrayalStyle(marker=None)
             )
             collection = backend.draw_agents(data).collections[0]
+        assert not [
+            w for w in caught if "not supported in Matplotlib" in str(w.message)
+        ]
 
         circle = MarkerStyle("o")
         expected = circle.get_path().transformed(circle.get_transform())
