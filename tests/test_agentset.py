@@ -971,15 +971,23 @@ def test_hardkeyagentset_downgrade():
         assert isinstance(group, list)
 
 
-def test_hardkeyagentset_select_random_garbage_collection():
-    """Test that select_random on _HardKeyAgentSet allows removed agents to be garbage collected (#3992)."""
+def test_hardkeyagentset_views_garbage_collection():
+    """Derived AgentSets must not prevent removed agents from being collected."""
     model = Model()
     agent = AgentTest(model)
     agent_ref = weakref.ref(agent)
 
-    sample = model.agents.select_random(1)
-    assert isinstance(sample, AgentSet)
-    assert not isinstance(sample, _HardKeyAgentSet)
+    views = [
+        model.agents.select(),
+        model.agents.select(at_most=1),
+        model.agents.groupby("unique_id").groups[agent.unique_id],
+        model.agents.select_random(1),
+    ]
+
+    for view in views:
+        assert type(view) is AgentSet
+        assert view.random is model.random
+        assert len(view) == 1
 
     agent.remove()
     del agent
@@ -1696,18 +1704,32 @@ def test_agentset_set_operations_with_python_set():
 
 
 def test_agentset_subclass_set_operations():
-    """Binary set operations on an AgentSet subclass must preserve the subclass type."""
+    """Derived AgentSets preserve subclasses with keyword-only random constructors."""
 
     class CustomAgentSet(AgentSet):
-        pass
+        def __init__(self, agents, *, random):
+            super().__init__(agents, random=random)
 
     model = Model(rng=42)
     a1 = AgentTest(model)
     a2 = AgentTest(model)
 
     cset = CustomAgentSet([a1, a2], random=model.random)
+
+    selected = cset.select(at_most=1)
+    assert type(selected) is CustomAgentSet
+    assert selected.random is model.random
+    assert list(selected) == [a1]
+
+    groups = cset.groupby(lambda a: a.unique_id)
+
+    for agent in (a1, a2):
+        group = groups.groups[agent.unique_id]
+        assert type(group) is CustomAgentSet
+        assert group.random is model.random
+        assert list(group) == [agent]
+
     diff = cset - {a1}
-    assert isinstance(diff, CustomAgentSet)
     assert type(diff) is CustomAgentSet
     assert diff.random is model.random
     assert list(diff) == [a2]
