@@ -460,6 +460,16 @@ class Grid(DiscreteSpace[T]):
         return self._cells[np.unravel_index(random_index, empty_layer.shape)]
 
     @property
+    def empties(self) -> CellCollection[T]:
+        """Return all empty cells in the grid."""
+        celllist = self._celllist
+        empty_indices = np.flatnonzero(self.property_layers["empty"])
+        return CellCollection(
+            {celllist[i]: celllist[i]._agents for i in empty_indices},
+            random=self.random,
+        )
+
+    @property
     def cells_with_capacity(self) -> CellCollection[T]:
         """Return all cells that have available capacity (i.e. are not full).
 
@@ -692,37 +702,51 @@ class HexGrid(Grid[T]):
 
         Refer https://www.redblobgames.com/grids/hexagons/#hex-to-pixel for more detail
         """
-        positions = []
-        self._kdtree_coords = []
-
         size = 1.0
-        for coord, cell in self._cells.items():
-            col, row = coord
-            # even-r: even rows are shifted right, matching _connect_cells_2d
-            x = size * math.sqrt(3) * (col + 0.5 * ((row + 1) % 2))
-            y = size * 1.5 * row
-            position = np.array([x, y])
-
-            cell.position = position
-            positions.append(position)
-            self._kdtree_coords.append(coord)
+        # even-r: even rows are shifted right, matching _connect_cells_2d
+        positions = np.array(
+            [
+                (size * math.sqrt(3) * (col + 0.5 * ((row + 1) % 2)), size * 1.5 * row)
+                for col, row in self._cells
+            ]
+        )
+        positions.flags.writeable = False
+        for cell, position in zip(self._cells.values(), positions):
+            cell._position = position
+        self._kdtree_coords = list(self._cells)
 
         # On a torus, the nearest cell may lie across an edge, so the tree must be periodic.
         boxsize = (self.dimensions[0] * math.sqrt(3), self.dimensions[1] * 1.5)
-        self._kdtree = KDTree(
-            np.array(positions), boxsize=boxsize if self.torus else None
-        )
+        self._kdtree = KDTree(positions, boxsize=boxsize if self.torus else None)
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
-        """Find the hex cell at the given position."""
+        """Find the hex cell at the given position.
+
+        Raises:
+            ValueError: If position is outside grid bounds and not a torus
+        """
         position = np.asarray(position)
 
+        # Physical extents of the hex layout: cell centers are spaced
+        # sqrt(3) apart horizontally and 1.5 apart vertically (see
+        # _init_hex_geometry), matching the torus wrapping below.
+        cell_sizes = (math.sqrt(3), 1.5)
+        extents = (
+            self.dimensions[0] * cell_sizes[0],
+            self.dimensions[1] * cell_sizes[1],
+        )
+
         if self.torus:
-            width_pixels = self.dimensions[0] * math.sqrt(3)
-            height_pixels = self.dimensions[1] * 1.5
-            position = np.array(
-                [position[0] % width_pixels, position[1] % height_pixels]
-            )
+            position = np.array([position[0] % extents[0], position[1] % extents[1]])
+        else:
+            for i, value in enumerate(position):
+                # Like Grid.find_nearest_cell, a position within a
+                # billionth of a cell past the upper edge counts as on it.
+                if value < 0 or value > extents[i] + 1e-9 * cell_sizes[i]:
+                    raise ValueError(
+                        f"Position {position.tolist()} is outside grid bounds. "
+                        f"Dimensions: {self.dimensions}"
+                    )
 
         _, index = self._kdtree.query(position)
         coord = self._kdtree_coords[index]

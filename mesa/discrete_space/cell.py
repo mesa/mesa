@@ -102,10 +102,6 @@ class Cell:
             self._position = position
         return position
 
-    @position.setter
-    def position(self, value: np.ndarray | None) -> None:
-        self._position = value
-
     def __init__(
         self,
         coordinate: Coordinate,
@@ -124,6 +120,9 @@ class Cell:
         """
         super().__init__()
         self.coordinate = coordinate  # Logical index
+        if position is not None:
+            position = np.asarray(position, dtype=float)
+            position.flags.writeable = False
         self._position = position  # Physical position
         self.connections: dict[Coordinate, Cell] = {}
         self._directions: dict[Coordinate, Cell] | None = None
@@ -175,7 +174,9 @@ class Cell:
             raise CellFullException(self.coordinate)
 
         self._agents.append(agent)
-        self.empty = False
+        # Only a change between empty and occupied updates the empty layer
+        if len(self._agents) == 1:
+            self.empty = False
 
     def remove_agent(self, agent: CellAgent) -> None:
         """Removes an agent from the cell.
@@ -189,12 +190,13 @@ class Cell:
         except ValueError as e:
             raise AgentMissingException(agent, self.coordinate) from e
 
-        self.empty = self.is_empty
+        if not self._agents:
+            self.empty = True
 
     @property
     def is_empty(self) -> bool:
         """Returns a bool of the contents of a cell."""
-        return len(self._agents) == 0
+        return not self._agents
 
     @property
     def is_full(self) -> bool:
@@ -328,35 +330,30 @@ class Cell:
                 neighborhood.pop(self, None)
             return neighborhood
 
-        # Use iterative BFS for radius > 1 to avoid RecursionError
-        visited: set[Cell] = {self}
-        current_layer: list[Cell] = list(self.connections.values())
-        neighborhood: dict[Cell, list[Agent]] = {}
+        # Track discovered neighbors in the neighborhood dictionary.
+        # Keep only the center in a separate set to preserve equality semantics.
+        center = {self}
+        neighborhood = {}
+        current_layer = list(self.connections.values())
 
-        # Add immediate neighbors (radius=1)
         for neighbor in current_layer:
-            if neighbor not in visited:
-                visited.add(neighbor)
+            if neighbor not in neighborhood and neighbor not in center:
                 neighborhood[neighbor] = neighbor._agents
 
-        # Expand outward for remaining radius levels
         for _ in range(radius - 1):
-            next_layer: list[Cell] = []
+            next_layer = []
             for cell in current_layer:
                 for neighbor in cell.connections.values():
-                    if neighbor not in visited:
-                        visited.add(neighbor)
-                        next_layer.append(neighbor)
+                    if neighbor not in neighborhood and neighbor not in center:
                         neighborhood[neighbor] = neighbor._agents
+                        next_layer.append(neighbor)
+
             current_layer = next_layer
             if not current_layer:
-                break  # No more cells to explore
+                break
 
-        # Handle center inclusion
         if include_center:
             neighborhood[self] = self._agents
-        else:
-            neighborhood.pop(self, None)
 
         return neighborhood
 

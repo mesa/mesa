@@ -1015,6 +1015,55 @@ def test_space_renderer_component_sizes_altair_chart_from_state():
     assert chart.spec.get("autosize") is None
 
 
+@pytest.mark.parametrize("with_structure", [True, False])
+def test_space_renderer_component_scales_markers_with_the_plot(mocker, with_structure):
+    """Markers keep their size compared to a cell when the plot is resized."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    renderer = SpaceRenderer(model, backend="altair")
+    if with_structure:
+        renderer.setup_structure()
+    renderer.setup_agents(lambda _: AgentPortrayalStyle(size=50)).render()
+
+    zooms = {}
+    for width in (224, 448, 896):
+        mocker.patch.object(
+            renderer.space_drawer, "get_chart_size", return_value=(width, width)
+        )
+        _, rc = solara.render(
+            SpaceRendererComponent(model, renderer, []), handle_error=False
+        )
+        (chart,) = rc.find(VegaLite).widgets
+        assert chart.spec["width"] == width
+        (param,) = chart.spec["params"]
+        zooms[width] = param["value"]
+        rc.close()
+
+    assert zooms == pytest.approx({224: 0.5, 448: 1, 896: 2})
+
+
+def test_space_renderer_component_keeps_params_from_post_process():
+    """Only the marker zoom is replaced when the chart is resized."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(size=50)
+    )
+    renderer.post_process = lambda chart: chart.add_params(
+        alt.param(name="mine", value=3)
+    )
+    renderer.render()
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []), handle_error=False
+    )
+    (chart,) = rc.find(VegaLite).widgets
+    params = {param["name"]: param["value"] for param in chart.spec["params"]}
+    assert params["mine"] == 3
+    assert set(params) == {"mine", "marker_zoom"}
+
+
 def test_space_renderer_component_draws_concat_charts_as_they_are():
     """A post_process chart that is not a single or layered chart is not resized."""
 

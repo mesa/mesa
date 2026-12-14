@@ -3023,6 +3023,110 @@ def test_cells_outside_a_grid_have_no_directions():
     agent.cell = network[0]
     with pytest.raises(TypeError, match="needs a cell in a grid"):
         agent.move_relative(1)
+@pytest.mark.parametrize("factory", GRID_FACTORIES)
+def test_grid_empties_matches_cell_selection(factory) -> None:
+    """Grid.empties matches all_cells.select(is_empty) across occupancy states."""
+    grid = factory(None)
+    model = Model()
+    all_cells = list(grid.all_cells)
+    assert list(grid.empties) == all_cells
+
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+    a3 = CellAgent(model)
+    a1.cell = all_cells[0]
+    a2.cell = all_cells[0]
+    a3.cell = all_cells[5]
+
+    expected = list(grid.all_cells.select(lambda c: c.is_empty))
+    assert list(grid.empties) == expected
+    assert grid.empties.random is grid.random
+
+    a1.cell = None
+    assert list(grid.empties) == list(grid.all_cells.select(lambda c: c.is_empty))
+
+    a2.cell = None
+    a3.cell = None
+    assert list(grid.empties) == all_cells
+
+    agents = [CellAgent(model) for _ in all_cells]
+    for agent, cell in zip(agents, all_cells):
+        agent.cell = cell
+    assert list(grid.empties) == []
+
+
+def test_grid_empties_3d_and_pickle_roundtrip() -> None:
+    """Grid.empties preserves cell order in 3D grids and after unpickling."""
+    model = Model()
+    grid = OrthogonalMooreGrid((2, 3, 4), torus=False, random=model.random)
+    CellAgent(model).cell = grid[(0, 1, 2)]
+    CellAgent(model).cell = grid[(1, 2, 0)]
+
+    expected_coords = [c.coordinate for c in grid.all_cells if c.is_empty]
+    assert [c.coordinate for c in grid.empties] == expected_coords
+
+    restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
+    assert [c.coordinate for c in restored.empties] == expected_coords
+
+
+def test_grid_empty_layer_tracks_multi_agent_transitions() -> None:
+    """Empty layer and cell flags stay consistent across 0 <-> 1 <-> 2 agent counts."""
+    model = Model()
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+
+    assert cell.is_empty
+    assert cell.empty
+    assert bool(grid.empty[1, 1]) is True
+
+    a1.cell = cell
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a2.cell = cell
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a1.cell = None
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a2.cell = None
+    assert cell.is_empty
+    assert cell.empty
+    assert bool(grid.empty[1, 1]) is True
+
+
+def test_standalone_cell_empty_tracks_multi_agent_transitions() -> None:
+    """Standalone Cell.empty and is_empty stay consistent across 0 <-> 1 <-> 2 agents."""
+    model = Model()
+    cell = Cell((0, 0), random=model.random)
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+
+    assert cell.is_empty
+    assert cell.empty
+
+    cell.add_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.add_agent(a2)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.remove_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.remove_agent(a2)
+    assert cell.is_empty
+    assert cell.empty
 
 
 _SPACE_FACTORIES = {
@@ -3110,3 +3214,120 @@ def test_cell_collection_select_falsey_callable():
     assert not cell_filter
     assert len(collection.select(cell_filter)) == 0
     assert len(collection.select()) == 9
+
+
+@pytest.mark.parametrize("include_center", [False, True])
+@pytest.mark.parametrize("radius", [2, 3, 10])
+def test_neighborhood_bfs_preserves_order(radius, include_center):
+    """BFS preserves discovery order and live agent-list references."""
+    model = Model(rng=42)
+    a, b, c, d, e, f = (Cell((i,), random=model.random) for i in range(6))
+
+    a.connect(a, key=(0,))
+    a.connect(b, key=(1,))
+    a.connect(c, key=(2,))
+    a.connect(b, key=(3,))
+
+    b.connect(d)
+    c.connect(d)
+    c.connect(e)
+    d.connect(a)
+    e.connect(f)
+    f.connect(b)
+
+    expected = [b, c, d, e]
+    if radius >= 3:
+        expected.append(f)
+    if include_center:
+        expected.append(a)
+
+    neighborhood = a._neighborhood(radius, include_center)
+
+    assert list(neighborhood) == expected
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+    agent = CellAgent(model)
+    agent.cell = d
+
+    assert neighborhood[d] == [agent]
+
+
+@pytest.mark.parametrize(
+    "grid_class",
+    [OrthogonalMooreGrid, OrthogonalVonNeumannGrid, HexGrid],
+)
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("include_center", [False, True])
+def test_neighborhood_bfs_reaches_all_cells(grid_class, torus, include_center):
+    """Large-radius BFS visits every reachable cell exactly once."""
+    grid = grid_class((6, 6), torus=torus, random=random.Random(42))
+    center = grid[(0, 0)]
+
+    neighborhood = center._neighborhood(radius=20, include_center=include_center)
+
+    expected = set(grid.all_cells)
+    if not include_center:
+        expected.remove(center)
+
+    assert set(neighborhood) == expected
+    assert len(neighborhood) == len(expected)
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+
+@pytest.mark.parametrize("include_center", [False, True])
+def test_neighborhood_bfs_custom_cell_equality(include_center):
+    """Preserve traversal behavior for cells with custom equality."""
+
+    class CoordinateCell(Cell):
+        """Cell whose equality depends on its coordinate."""
+
+        def __eq__(self, other):
+            """Compare cells by coordinate."""
+            if not isinstance(other, CoordinateCell):
+                return NotImplemented
+            return self.coordinate == other.coordinate
+
+        def __hash__(self):
+            """Hash cells by coordinate."""
+            return hash(self.coordinate)
+
+    center = CoordinateCell((0,))
+    assert center != Cell((0,))
+    equivalent_center = CoordinateCell((0,))
+    b = CoordinateCell((1,))
+    equivalent_b = CoordinateCell((1,))
+    c = CoordinateCell((2,))
+    d = CoordinateCell((3,))
+    e = CoordinateCell((4,))
+
+    center.connect(equivalent_center, key=(0,))
+    center.connect(b, key=(1,))
+    center.connect(equivalent_b, key=(2,))
+
+    equivalent_center.connect(c)
+    b.connect(d)
+    equivalent_b.connect(e)
+
+    expected = [b, c, d, e]
+    if include_center:
+        expected.append(center)
+
+    neighborhood = center._neighborhood(2, include_center)
+
+    assert len(neighborhood) == len(expected)
+    assert all(
+        actual is wanted for actual, wanted in zip(neighborhood, expected, strict=True)
+    )
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+
+def test_cell_collection_warns_without_random():
+    """CellCollection warns when no random generator is given."""
+    with pytest.warns(UserWarning):
+        CellCollection([])
+
+
+def test_cell_collection_repr():
+    """The repr shows the class name and its cells."""
+    collection = CellCollection([], random=random.Random(1))
+    assert repr(collection) == "CellCollection({})"
