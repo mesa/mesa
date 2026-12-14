@@ -493,7 +493,7 @@ class TestCyclicalDependency:
         monkeypatch.setattr(
             signals_core,
             "_EVALUATIONS",
-            [(computed, {_hashable_signal(tram, "position")})],
+            [(computed, {_hashable_signal(tram, "position")}, True)],
         )
         with pytest.raises(ValueError, match="Cyclical dependency"):
             tram.position = 1.0

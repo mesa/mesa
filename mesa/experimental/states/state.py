@@ -295,7 +295,6 @@ class ContinuousState(BaseObservable):
                 old=old_value,
                 new=float(value),
             )
-            core._forget_read(instance, self.public_name)
 
 
 def _snapshot_continuous_state(instance: Agent, name: str, message: Any = None) -> None:

@@ -57,18 +57,21 @@ _hashable_signal = namedtuple("_HashableSignal", "instance name")
 _NO_FALLBACK = object()  # sentinel: no fallback value was given
 
 # The computations being evaluated, innermost last. Each entry is the computed
-# state and the observables it has read so far. peek() adds an entry without a
-# computed state, so reads made through it are not recorded. There is one stack
-# per process, so computed properties must not be evaluated in several threads
-# at the same time.
-_EVALUATIONS: list[tuple[ComputedState | None, set[_hashable_signal]]] = []
+# state, the observables it has read so far, and whether reads are recorded.
+# peek() adds an entry without a computed state, so reads made through it are not
+# recorded. Sending a signal adds an entry with the computed state and its reads
+# but without recording, so what observers read doesn't count as read by the
+# computation, while what they write is still checked against it. There is one
+# stack per process, so computed properties must not be evaluated in several
+# threads at the same time.
+_EVALUATIONS: list[tuple[ComputedState | None, set[_hashable_signal], bool]] = []
 
 
 def _record_read(instance: HasEmitters, name: str, value: Any) -> None:
     """Record a read of ``instance.name`` by the computation being evaluated."""
     if _EVALUATIONS:
-        computed, reads = _EVALUATIONS[-1]
-        if computed is not None:
+        computed, reads, recording = _EVALUATIONS[-1]
+        if recording:
             computed._record_access(instance, name, value)
             reads.add(_hashable_signal(instance, name))
 
@@ -82,22 +85,10 @@ def _find_dependent_computation(
     it depends on while it is being calculated.
     """
     if _EVALUATIONS:
-        computed, reads = _EVALUATIONS[-1]
+        computed, reads, _ = _EVALUATIONS[-1]
         if computed is not None and _hashable_signal(instance, name) in reads:
             return computed
     return None
-
-
-def _forget_read(instance: HasEmitters, name: str) -> None:
-    """Forget a read of ``instance.name`` by the computation being evaluated.
-
-    Called after a write has notified its observers. A computation that had
-    read the observable itself could not have written it, so any read of it
-    now on record was made by an observer, and must not turn a second write
-    into a cycle.
-    """
-    if _EVALUATIONS:
-        _EVALUATIONS[-1][1].discard(_hashable_signal(instance, name))
 
 
 class BaseObservable:
@@ -135,7 +126,7 @@ class BaseObservable:
 
         value = self._get_value(instance)
 
-        if _EVALUATIONS:
+        if _EVALUATIONS and _EVALUATIONS[-1][2]:
             # Record None for mutable sequences to prevent memory leaks and
             # ensure in-place mutations bypass the `old != new` check.
             _record_read(
@@ -270,7 +261,6 @@ class Observable(BaseObservable):
                 old=old_value,
                 new=value,
             )
-            _forget_read(instance, self.public_name)
 
 
 class ComputedState:
@@ -368,16 +358,16 @@ class ComputedState:
         # This evaluation only checks writes against its own reads, so a rate
         # function reading the ContinuousState it drives, while an outer
         # computation is being evaluated, is not mistaken for a cycle.
-        _EVALUATIONS.append((self, set()))
+        _EVALUATIONS.append((self, set(), True))
         try:
             self.value = self.func(self.owner)
         except Exception:
             self.parents = old_parents
             raise
         finally:
-            _, reads = _EVALUATIONS.pop()
+            _, reads, _ = _EVALUATIONS.pop()
             # The outer computation depends on what this one read.
-            if _EVALUATIONS:
+            if _EVALUATIONS and _EVALUATIONS[-1][2]:
                 _EVALUATIONS[-1][1].update(reads)
 
         # Diffing engine: subscribe/unsubscribe as dependencies come and go.
@@ -786,6 +776,20 @@ class HasEmitters:
         """
         # we put this into a helper method, so we can emit signals with other fields
         # than the default ones in notify.
+        if _EVALUATIONS:
+            # Observers run while a computation is being evaluated. Their reads
+            # are not the computation's, but their writes are still checked.
+            computed, reads, _ = _EVALUATIONS[-1]
+            _EVALUATIONS.append((computed, reads, False))
+            try:
+                self._call_observers(signal)
+            finally:
+                _EVALUATIONS.pop()
+        else:
+            self._call_observers(signal)
+
+    def _call_observers(self, signal: Message):
+        """Call the observers of a signal."""
         observable = signal.name
         signal_type = signal.signal_type
         key = (observable, signal_type)
@@ -929,7 +933,7 @@ class HasEmitters:
 
     def peek(self, name: str, default: Any = None) -> Any:
         """Retrieve an attribute without registering it in the dependency graph."""
-        _EVALUATIONS.append((None, set()))
+        _EVALUATIONS.append((None, set(), False))
         try:
             return getattr(self, name, default)
         finally:

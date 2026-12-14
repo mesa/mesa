@@ -505,6 +505,61 @@ def test_computed_property_writes_an_observable_twice():
     assert core._EVALUATIONS == []
 
 
+def test_reads_by_observers_are_not_the_computations():
+    """What an observer reads during an evaluation is not a dependency of it."""
+
+    class Agent(HasEmitters):
+        a = Observable()
+        b = Observable()
+        c = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a
+            self.c = self.a + 1
+            return self.a
+
+    agent = Agent()
+    agent.a, agent.b, agent.c = 1, 0, 0
+    seen = []
+
+    def read_b_and_c(signal):
+        seen.append((agent.b, agent.c))
+
+    agent.observe("b", ObservableSignals.CHANGED, read_b_and_c)
+
+    # The observer read c before the computation wrote it, which is not a cycle
+    assert agent.result == 1
+    assert seen == [(1, 0)]
+    assert dict(agent._computed_result.parents[agent]) == {"a": 1}
+    assert core._EVALUATIONS == []
+
+
+def test_observer_writing_what_the_computation_read_raises():
+    """A write by an observer is still checked against the computation's reads."""
+
+    class Loop(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a + 1
+            return self.a
+
+    loop = Loop()
+    loop.a, loop.b = 1, 0
+
+    def write_a(signal):
+        loop.a = 5
+
+    loop.observe("b", ObservableSignals.CHANGED, write_a)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = loop.result
+    assert core._EVALUATIONS == []
+
+
 def test_computed_dynamic_dependencies():
     """Test that dependencies are correctly pruned (cleared) when code paths change.
 

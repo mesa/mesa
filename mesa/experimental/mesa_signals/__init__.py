@@ -9,8 +9,8 @@ reactive patterns in agent-based models. This includes capabilities for watching
 to attributes, computing derived values, and managing collections that emit signals
 when modified.
 
-Signals are not thread-safe: computed properties must not be evaluated in several
-threads of one process at the same time. Models in separate processes, or several
+Signals are not thread-safe: computed properties and the rates of a ContinuousState
+must not be evaluated in several threads of one process at the same time. Models in separate processes, or several
 models used in turn in one thread, are fine.
 """
 
