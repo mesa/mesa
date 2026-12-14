@@ -3142,6 +3142,111 @@ def test_cell_collection_select_falsey_callable():
     assert len(collection.select()) == 9
 
 
+@pytest.mark.parametrize("include_center", [False, True])
+@pytest.mark.parametrize("radius", [2, 3, 10])
+def test_neighborhood_bfs_preserves_order(radius, include_center):
+    """BFS preserves discovery order and live agent-list references."""
+    model = Model(rng=42)
+    a, b, c, d, e, f = (Cell((i,), random=model.random) for i in range(6))
+
+    a.connect(a, key=(0,))
+    a.connect(b, key=(1,))
+    a.connect(c, key=(2,))
+    a.connect(b, key=(3,))
+
+    b.connect(d)
+    c.connect(d)
+    c.connect(e)
+    d.connect(a)
+    e.connect(f)
+    f.connect(b)
+
+    expected = [b, c, d, e]
+    if radius >= 3:
+        expected.append(f)
+    if include_center:
+        expected.append(a)
+
+    neighborhood = a._neighborhood(radius, include_center)
+
+    assert list(neighborhood) == expected
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+    agent = CellAgent(model)
+    agent.cell = d
+
+    assert neighborhood[d] == [agent]
+
+
+@pytest.mark.parametrize(
+    "grid_class",
+    [OrthogonalMooreGrid, OrthogonalVonNeumannGrid, HexGrid],
+)
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("include_center", [False, True])
+def test_neighborhood_bfs_reaches_all_cells(grid_class, torus, include_center):
+    """Large-radius BFS visits every reachable cell exactly once."""
+    grid = grid_class((6, 6), torus=torus, random=random.Random(42))
+    center = grid[(0, 0)]
+
+    neighborhood = center._neighborhood(radius=20, include_center=include_center)
+
+    expected = set(grid.all_cells)
+    if not include_center:
+        expected.remove(center)
+
+    assert set(neighborhood) == expected
+    assert len(neighborhood) == len(expected)
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+
+@pytest.mark.parametrize("include_center", [False, True])
+def test_neighborhood_bfs_custom_cell_equality(include_center):
+    """Preserve traversal behavior for cells with custom equality."""
+
+    class CoordinateCell(Cell):
+        """Cell whose equality depends on its coordinate."""
+
+        def __eq__(self, other):
+            """Compare cells by coordinate."""
+            if not isinstance(other, CoordinateCell):
+                return NotImplemented
+            return self.coordinate == other.coordinate
+
+        def __hash__(self):
+            """Hash cells by coordinate."""
+            return hash(self.coordinate)
+
+    center = CoordinateCell((0,))
+    assert center != Cell((0,))
+    equivalent_center = CoordinateCell((0,))
+    b = CoordinateCell((1,))
+    equivalent_b = CoordinateCell((1,))
+    c = CoordinateCell((2,))
+    d = CoordinateCell((3,))
+    e = CoordinateCell((4,))
+
+    center.connect(equivalent_center, key=(0,))
+    center.connect(b, key=(1,))
+    center.connect(equivalent_b, key=(2,))
+
+    equivalent_center.connect(c)
+    b.connect(d)
+    equivalent_b.connect(e)
+
+    expected = [b, c, d, e]
+    if include_center:
+        expected.append(center)
+
+    neighborhood = center._neighborhood(2, include_center)
+
+    assert len(neighborhood) == len(expected)
+    assert all(
+        actual is wanted for actual, wanted in zip(neighborhood, expected, strict=True)
+    )
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+
 def test_cell_collection_warns_without_random():
     """CellCollection warns when no random generator is given."""
     with pytest.warns(UserWarning):
