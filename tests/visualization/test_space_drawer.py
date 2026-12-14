@@ -101,7 +101,7 @@ class TestOrthogonalSpaceDrawer:
         spec = chart.to_dict()
         mark = spec["mark"]
         assert mark["type"] == "rule"
-        assert mark["color"] == "gray"
+        assert mark["color"] == to_hex("gray", keep_alpha=True)
         assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
         for channel in ("x", "y"):
@@ -380,7 +380,7 @@ class TestVoronoiSpaceDrawer:
         assert chart.mark.type == "line"
         assert "line_id" in chart.encoding.detail.shorthand
         mark = chart.to_dict()["mark"]
-        assert mark["color"] == "black"
+        assert mark["color"] == to_hex("black", keep_alpha=True)
         assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
         assert mark["opacity"] == 1.0
@@ -434,3 +434,68 @@ class TestEdgeCases:  # noqa: D101
         drawer = HexSpaceDrawer(grid)
         assert len(drawer.hexagons) == 1
         assert drawer.s_default == (180 / 1) ** 2
+
+
+def _mark_colors(spec):
+    """Return every color, fill and stroke of the marks in a Vega-Lite spec."""
+    colors = []
+    if isinstance(spec, dict):
+        mark = spec.get("mark")
+        if isinstance(mark, dict):
+            colors += [mark[k] for k in ("color", "fill", "stroke") if k in mark]
+        for value in spec.values():
+            colors += _mark_colors(value)
+    elif isinstance(spec, list):
+        for value in spec:
+            colors += _mark_colors(value)
+    return colors
+
+
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("tab:red", "#d62728ff"),
+        ("C3", "#d62728ff"),
+        ((0.839, 0.153, 0.157), "#d62728ff"),
+        ("none", "#00000000"),
+        ("transparent", "transparent"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("drawer_cls", "make_space", "make_kwargs"),
+    [
+        pytest.param(
+            OrthogonalSpaceDrawer,
+            lambda: OrthogonalMooreGrid([3, 3], random=random.Random(42)),
+            lambda c: {"grid_color": c},
+            id="orthogonal",
+        ),
+        pytest.param(
+            HexSpaceDrawer,
+            lambda: HexGrid([3, 3], random=random.Random(42)),
+            lambda c: {"color": c},
+            id="hex",
+        ),
+        pytest.param(
+            VoronoiSpaceDrawer,
+            lambda: VoronoiGrid(
+                [(0, 0), (1, 0), (0, 1), (1, 1), (0.5, 0.5)], random=random.Random(42)
+            ),
+            lambda c: {"color": c},
+            id="voronoi",
+        ),
+        pytest.param(
+            NetworkSpaceDrawer,
+            lambda: Network(nx.path_graph(3), random=random.Random(42)),
+            lambda c: {"node_kwargs": {"color": c}, "edge_kwargs": {"stroke": c}},
+            id="network",
+        ),
+    ],
+)
+def test_draw_altair_converts_matplotlib_colors(
+    drawer_cls, make_space, make_kwargs, color, expected
+):
+    """Matplotlib colors reach Vega as hex, and other colors unchanged."""
+    chart = drawer_cls(make_space()).draw_altair(**make_kwargs(color))
+
+    assert expected in _mark_colors(chart.to_dict())

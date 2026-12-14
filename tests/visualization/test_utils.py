@@ -14,6 +14,7 @@ from mesa.visualization.utils import convert_to_vega_color, get_marker_zoom
         ((1, 0, 0, 0.5), True, "#ff000080"),
         ("none", True, "#00000000"),
         ("rgb(255, 0, 0)", True, "rgb(255, 0, 0)"),
+        (None, True, None),
         ("tab:orange", False, "#ff7f0e"),
         ((1, 0, 0, 0.5), False, "#ff0000"),
         ("none", False, "none"),
