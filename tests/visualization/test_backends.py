@@ -1120,10 +1120,10 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
 @pytest.mark.parametrize(
     ("values", "vmin", "vmax", "expected_mpl", "expected_altair"),
     [
-        ([1.0] * 4, 5, None, (5, 5), [5, 6]),
-        ([1.0] * 4, None, -1, (-1, -1), [-1, 0]),
-        ([np.nan] * 4, 5, None, (5, 5), [5, 6]),
-        ([np.nan] * 4, None, -1, (-1, -1), [-1, 0]),
+        ([1.0] * 4, 5, None, (5, 6), [5, 6]),
+        ([1.0] * 4, None, -1, (-2, -1), [-2, -1]),
+        ([np.nan] * 4, 5, None, (5, 6), [5, 6]),
+        ([np.nan] * 4, None, -1, (-2, -1), [-2, -1]),
     ],
     ids=[
         "vmin-above-data",
@@ -1135,7 +1135,7 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
 def test_property_layer_single_bound_clamps_resolved_range(
     backend_cls, values, vmin, vmax, expected_mpl, expected_altair
 ):
-    """Single-sided bounds outside data clamp the computed bound so rendering succeeds."""
+    """A single bound outside the data leaves a one-unit range."""
     space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
     space.create_property_layer("test", default_value=0.0)
     space.property_layers["test"][:] = np.array(values).reshape(2, 2)
@@ -1162,6 +1162,36 @@ def test_property_layer_single_bound_clamps_resolved_range(
     finally:
         if backend_cls is MatplotlibBackend:
             plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("bounds", "endpoint"), [({"vmax": 1}, 1.0), ({"vmin": 6}, 0.0)]
+)
+def test_property_layer_single_bound_uses_end_color(bounds, endpoint):
+    """Values beyond a single bound get the corresponding end color."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = [[2, 3], [4, 5]]
+    style = PropertyLayerStyle(colormap="viridis", colorbar=False, **bounds)
+    expected = plt.cm.viridis(endpoint)
+
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    try:
+        mb.draw_property_layer(space, space.property_layers, lambda _: style)
+        image = mb.ax.images[0]
+        assert np.all(image.to_rgba(image.get_array()) == expected)
+    finally:
+        plt.close(mb.ax.figure)
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space, space.property_layers, lambda _: style
+    )
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    assert scale["clamp"]
+    index = -1 if endpoint else 0
+    assert scale["domain"][index] == bounds["vmax" if endpoint else "vmin"]
+    assert scale["range"][index] == to_hex(expected, keep_alpha=True)
 
 
 @pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
@@ -2423,13 +2453,13 @@ def _altair_fill_domain(spec):
 @pytest.mark.parametrize(
     ("colors", "bounds", "expected"),
     [
-        pytest.param((0, 1, 2), {"vmin": 5}, (5, 5), id="vmin-above-data"),
-        pytest.param((0, 1, 2), {"vmax": -1}, (-1, -1), id="vmax-below-data"),
+        pytest.param((0, 1, 2), {"vmin": 5}, (5, 6), id="vmin-above-data"),
+        pytest.param((0, 1, 2), {"vmax": -1}, (-2, -1), id="vmax-below-data"),
         pytest.param((0, 1, 2), {"vmin": 1}, (1, 2), id="vmin-inside-data"),
         pytest.param((0, 1, 2), {"vmax": 1}, (0, 1), id="vmax-inside-data"),
         pytest.param((0, 1, np.inf), {"vmin": 0.5}, (0.5, 1), id="infinite-vmin"),
         pytest.param((0, 1, np.inf), {}, (0, 1), id="infinite-no-bounds"),
-        pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 5), id="nan-vmin-above-data"),
+        pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 6), id="nan-vmin-above-data"),
     ],
 )
 def test_agent_color_range_matches_across_backends(colors, bounds, expected):
@@ -2447,14 +2477,17 @@ def test_agent_color_range_matches_across_backends(colors, bounds, expected):
     domain = _altair_fill_domain(
         _numeric_agent_renderer("altair", colors, **bounds).canvas.to_dict()
     )
-    # Altair widens an empty range by one, as Matplotlib gives it the lowest color
-    lower, upper = expected
-    assert domain == [lower, upper if lower != upper else lower + 1]
+    assert domain == list(expected)
 
 
 @pytest.mark.parametrize(
     ("bounds", "expected"),
-    [({}, (1, 10)), ({"vmax": 5}, (1, 5)), ({"vmin": 50}, (50, 50))],
+    [
+        ({}, (1, 10)),
+        ({"vmax": 5}, (1, 5)),
+        ({"vmin": 50}, (50, 51)),
+        ({"vmax": 1}, (0.5, 1)),
+    ],
 )
 def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(bounds, expected):
     """A color of 0 doesn't become the lower limit of a log norm."""
