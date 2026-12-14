@@ -514,11 +514,11 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         # from the set before we reach it (mirrors _HardKeyAgentSet behaviour).
         if isinstance(method, str):
             for agentref in self._agents.keyrefs():
-                if (agent := agentref()) is not None and agent in self._agents:
+                if agentref in self._agents.data and (agent := agentref()) is not None:
                     getattr(agent, method)(*args, **kwargs)
         else:
             for agentref in self._agents.keyrefs():
-                if (agent := agentref()) is not None and agent in self._agents:
+                if agentref in self._agents.data and (agent := agentref()) is not None:
                     method(agent, *args, **kwargs)
 
         return self
@@ -533,11 +533,11 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
 
         if isinstance(method, str):
             for ref in weakrefs:
-                if (agent := ref()) is not None and agent in self._agents:
+                if ref in self._agents.data and (agent := ref()) is not None:
                     getattr(agent, method)(*args, **kwargs)
         else:
             for ref in weakrefs:
-                if (agent := ref()) is not None and agent in self._agents:
+                if ref in self._agents.data and (agent := ref()) is not None:
                     method(agent, *args, **kwargs)
 
         return self
@@ -563,13 +563,13 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
             res = [
                 getattr(agent, method)(*args, **kwargs)
                 for agentref in self._agents.keyrefs()
-                if (agent := agentref()) is not None and agent in self._agents
+                if agentref in self._agents.data and (agent := agentref()) is not None
             ]
         else:
             res = [
                 method(agent, *args, **kwargs)
                 for agentref in self._agents.keyrefs()
-                if (agent := agentref()) is not None and agent in self._agents
+                if agentref in self._agents.data and (agent := agentref()) is not None
             ]
 
         return res
