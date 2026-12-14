@@ -422,7 +422,9 @@ class Scenario:
            a list of scenario instances
         """
         if not isinstance(parameters, Mapping):
-            raise TypeError("parameters must be a mapping of parameter names to iterables")
+            raise TypeError(
+                "parameters must be a mapping of parameter names to iterables"
+            )
         if not parameters:
             return []
 
@@ -437,7 +439,9 @@ class Scenario:
 
         scenarios = []
         for i, combo in enumerate(product(*value_lists)):
-            scenario = cls(rng=rng, scenario_id=i, **dict(zip(names, combo, strict=True)))
+            scenario = cls(
+                rng=rng, scenario_id=i, **dict(zip(names, combo, strict=True))
+            )
             if replications is None:
                 scenarios.append(scenario)
             else:
