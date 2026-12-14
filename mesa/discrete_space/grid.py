@@ -725,9 +725,12 @@ class HexGrid(Grid[T]):
         """Find the hex cell at the given position.
 
         Raises:
-            ValueError: If position is outside grid bounds and not a torus
+        ValueError: If position does not have shape (2,) or is
+            outside grid bounds and the grid is not a torus.
         """
         position = np.asarray(position)
+        if position.shape != (2,):
+            raise ValueError(f"Position must have shape (2,), got {position.shape}.")
 
         # Physical extents of the hex layout: cell centers are spaced
         # sqrt(3) apart horizontally and 1.5 apart vertically (see

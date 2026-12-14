@@ -253,6 +253,24 @@ def test_hex_grid_torus_nearest_cell():
         )
 
 
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize(
+    "position",
+    [
+        [0.5],
+        [0.5, 0.5, 1.0],
+        [[0.5, 0.5]],
+        [[0.5], [0.5]],
+    ],
+)
+def test_hex_grid_rejects_invalid_position_shape(torus, position):
+    """HexGrid lookups require a one-dimensional position with two coordinates."""
+    grid = HexGrid((4, 4), torus=torus, random=random.Random(42))
+
+    with pytest.raises(ValueError, match="Position must have shape"):
+        grid.find_nearest_cell(position)
+
+
 def test_voronoi_lookups():
     """Test VoronoiGrid positioning and KD-Tree lookups."""
     centroids = [(10, 10), (20, 10), (50, 50)]
