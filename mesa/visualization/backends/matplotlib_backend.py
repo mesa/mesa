@@ -489,15 +489,32 @@ class MatplotlibBackend(AbstractRenderer):
             for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
                 kwargs.pop(key, None)
 
+        # scatter takes a single marker, so agents are drawn together and then each
+        # gets the path of its own marker. It colors filled and unfilled markers
+        # differently, so those stay apart.
+        paths = {}
+        marker_kinds = np.zeros(len(codes), dtype=int)
+        kinds = {}
         for mark in regular_markers:
-            mask_marker = marker_ids == codes[mark]
+            style = mark if isinstance(mark, MarkerStyle) else MarkerStyle(mark)
+            code = codes[mark]
+            paths[code] = style.get_path().transformed(style.get_transform())
+            kind = (style.is_filled(), style.get_fillstyle() == "none")
+            marker_kinds[code] = kinds.setdefault(kind, len(kinds))
+        distinct_markers = list(codes)
 
-            unique_zorders = np.unique(zorder[mask_marker])
+        for z_order in np.unique(zorder[scatter_mask]):
+            for kind in kinds.values():
+                mask = (
+                    scatter_mask
+                    & (zorder == z_order)
+                    & (marker_kinds[marker_ids] == kind)
+                )
+                if not mask.any():
+                    continue
+                group_ids = marker_ids[mask]
 
-            for z_order in unique_zorders:
-                zorder_mask = (zorder == z_order) & mask_marker
-
-                scatter_args = {k: v[zorder_mask] for k, v in arguments.items()}
+                scatter_args = {k: v[mask] for k, v in arguments.items()}
                 scatter_kwargs = kwargs.copy()
                 if precomputed_facecolors:
                     scatter_args.pop("alpha")
@@ -505,13 +522,15 @@ class MatplotlibBackend(AbstractRenderer):
                         scatter_kwargs.pop(key, None)
 
                 collection = self.ax.scatter(
-                    loc_x[zorder_mask],
-                    loc_y[zorder_mask],
-                    marker=mark,
+                    loc_x[mask],
+                    loc_y[mask],
+                    marker=distinct_markers[group_ids[0]],
                     zorder=z_order,
                     **scatter_args,
                     **scatter_kwargs,
                 )
+                if (group_ids != group_ids[0]).any():
+                    collection.set_paths([paths[code] for code in group_ids])
                 if numeric_color_norm is not None:
                     collection.set_cmap(numeric_color_map)
                     collection.set_norm(numeric_color_norm)
