@@ -194,6 +194,9 @@ class MatplotlibBackend(AbstractRenderer):
         # Get default values from AgentPortrayalStyle
         style_fields = {f.name: f.default for f in fields(AgentPortrayalStyle)}
         class_default_size = style_fields.get("size")
+        default_zorder = style_fields.get("zorder")
+        if default_zorder is None:
+            default_zorder = AgentPortrayalStyle.zorder
 
         # Warn only once per call instead of once per agent
         dict_portrayal_warned = False
@@ -277,7 +280,9 @@ class MatplotlibBackend(AbstractRenderer):
                 else to_rgba("none" if color is None else color, alpha=alpha)
             )
             arguments["marker"].append(get_marker(aps.marker))
-            arguments["zorder"].append(aps.zorder)
+            arguments["zorder"].append(
+                aps.zorder if aps.zorder is not None else default_zorder
+            )
             arguments["alpha"].append(alpha)
             arguments["edgecolors"].append(
                 to_rgba(aps.edgecolors, alpha=alpha)

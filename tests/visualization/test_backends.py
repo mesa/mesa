@@ -137,6 +137,23 @@ def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
     mb.draw_agents(data)
 
 
+def test_matplotlib_backend_draws_none_zorder_at_default():
+    """Agents with zorder=None render at the default layer below zorder 2."""
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    space = types.SimpleNamespace(agents=[0, 1])
+    data = mb.collect_agent_data(
+        space, lambda x: AgentPortrayalStyle(x=x, y=0, zorder=None if x == 0 else 2)
+    )
+
+    ax = mb.draw_agents(data)
+    assert [
+        (x, collection.get_zorder())
+        for collection in ax.collections
+        for x, _ in collection.get_offsets()
+    ] == [(0, 1), (1, 2)]
+
+
 def test_matplotlib_backend_converts_none_color_to_transparent():
     """color='none' stays transparent when an alpha override is provided."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
