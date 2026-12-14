@@ -719,6 +719,12 @@ class EventList:
         if self.is_empty():
             raise IndexError("event list is empty")
 
+        if n == 1:
+            while self._events[0].CANCELED:
+                heappop(self._events)
+                self._n_canceled -= 1
+            return [self._events[0]]
+
         # Filter out canceled events and get n smallest in correct chronological order
         return nsmallest(n, (e for e in self._events if not e.CANCELED))
 

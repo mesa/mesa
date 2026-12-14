@@ -548,6 +548,19 @@ class TestEventListPeekAhead:
         event_times = [e.time for e in events]
         assert event_times == sorted(times)[:5]
 
+    def test_peek_one_skips_canceled_head(self):
+        el = EventList()
+        fn = MagicMock()
+        events = [Event(float(i), fn, priority=Priority.DEFAULT) for i in range(10)]
+        for ev in events:
+            el.add_event(ev)
+
+        events[0].cancel()
+        events[1].cancel()
+        assert el.peek_ahead() == [events[2]]
+        assert len(el) == 8
+        assert el.pop_event() is events[2]
+
 
 class TestEventListPop:
     def test_pop_returns_earliest(self):
