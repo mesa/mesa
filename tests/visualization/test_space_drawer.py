@@ -183,6 +183,12 @@ class TestHexSpaceDrawer:
         assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
 
+    def test_draw_altair_uses_integer_ticks(self, hex_grid):
+        """Altair hex grids use whole-number ticks on both axes."""
+        encoding = HexSpaceDrawer(hex_grid).draw_altair().to_dict()["encoding"]
+        for channel in ("x", "y"):
+            assert encoding[channel]["axis"]["tickMinStep"] == 1
+
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
         limits = drawer.get_viz_limits()

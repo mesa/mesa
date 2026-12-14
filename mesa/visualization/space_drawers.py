@@ -432,13 +432,13 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], zero=False),
-                    axis=alt.Axis(grid=False),
+                    axis=alt.Axis(grid=False, tickMinStep=1),
                     title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], zero=False),
-                    axis=alt.Axis(grid=False),
+                    axis=alt.Axis(grid=False, tickMinStep=1),
                     title="",
                 ),
                 detail="edge_id:N",
