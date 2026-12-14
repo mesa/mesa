@@ -30,7 +30,10 @@ from mesa.visualization.backends import (
     matplotlib_backend,
 )
 from mesa.visualization.backends.abstract_renderer import get_colormap
-from mesa.visualization.backends.altair_backend import _SHAPE_PATHS
+from mesa.visualization.backends.altair_backend import (
+    _NUMBERED_MARKER_PATHS,
+    _SHAPE_PATHS,
+)
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.space_drawers import HexSpaceDrawer
@@ -2183,6 +2186,87 @@ def test_altair_backend_shows_a_shape_legend_only_for_several_shapes(markers, le
         if agents[channel].get("legend", "default") is not None
     ]
     assert shown == legends
+
+
+def _drawn_marker(marker):
+    """Return the Altair shape and rotation for one agent drawn with a marker."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # drawable markers must not fall back
+        data = AltairBackend(space_drawer=MagicMock()).collect_agent_data(
+            _MarkerDummySpace(),
+            lambda agent: AgentPortrayalStyle(size=5, color="red", marker=marker),
+        )
+    return data["shape"][0], data["angle"][0]
+
+
+def _outline(marker):
+    """Return a Matplotlib marker's outline at its Matplotlib size."""
+    style = marker if isinstance(marker, MarkerStyle) else MarkerStyle(marker)
+    path = style.get_path().transformed(style.get_transform())
+    if path.codes is None:
+        return path.vertices
+    return path.vertices[path.codes != path.CLOSEPOLY]
+
+
+@pytest.mark.parametrize("marker", range(12))
+def test_altair_backend_draws_numbered_markers_in_their_own_shape(marker):
+    """Ticks and carets keep Matplotlib's outline, size and placement in Altair."""
+    shape, angle = _drawn_marker(marker)
+
+    numbers = [
+        float(n) for n in re.findall(r"-?\d+\.?\d*", _NUMBERED_MARKER_PATHS[shape])
+    ]
+    drawn = np.array(numbers).reshape(-1, 2) * [0.5, -0.5]  # Vega's box, y down
+    np.testing.assert_allclose(drawn, _outline(marker), atol=1e-3)
+    assert angle == 0
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        MarkerStyle(10).rotated(deg=40),
+        MarkerStyle("^").rotated(deg=90),
+        MarkerStyle("o").rotated(deg=-30),
+        MarkerStyle("<").rotated(deg=200),
+    ],
+)
+def test_altair_backend_turns_rotated_markers_as_matplotlib_does(marker):
+    """A rotated MarkerStyle is its plain marker, turned the way Matplotlib turns it."""
+    shape, angle = _drawn_marker(marker)
+
+    plain = marker.get_marker()
+    assert shape == _drawn_marker(plain)[0]
+    # Vega turns clockwise on screen, so counterclockwise with y pointing up
+    turn = np.radians(-angle)
+    rotation = np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
+    np.testing.assert_allclose(
+        _outline(plain) @ rotation.T, _outline(marker), atol=1e-9
+    )
+
+
+def test_altair_backend_encodes_the_rotation_of_each_agent():
+    """Each agent's marker rotation reaches the chart, so Vega draws it turned."""
+    model = Model(rng=1)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for i, degrees in enumerate((0, 90)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(i, 0)]
+        agent.marker = MarkerStyle("^").rotated(deg=degrees)
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker)
+    )
+    renderer.render()
+    spec = renderer.canvas.to_dict()
+    agents = spec["layer"][-1]
+    rows = spec["datasets"][agents["data"]["name"]]
+
+    assert agents["encoding"]["angle"] == {
+        "field": "angle",
+        "type": "quantitative",
+        "scale": None,
+    }
+    assert sorted(row["angle"] for row in rows) == [0, 270]
 
 
 def test_altair_backend_unsupported_marker_warns_and_falls_back_to_circle():

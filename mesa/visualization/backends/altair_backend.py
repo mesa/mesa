@@ -1,4 +1,5 @@
 # noqa: D100
+import math
 import warnings
 from collections.abc import Callable
 from dataclasses import fields
@@ -8,6 +9,9 @@ import numpy as np
 import pandas as pd
 from altair.utils.core import infer_vegalite_type_for_pandas
 from matplotlib.colors import Colormap, to_hex, to_rgb
+from matplotlib.markers import MarkerStyle
+from matplotlib.path import Path
+from matplotlib.transforms import Affine2D
 
 import mesa
 from mesa.discrete_space import (
@@ -74,6 +78,47 @@ _SHAPE_PATHS = {
     "hexagon": _HEXAGON1_PATH,
     "hexagon (rotated)": _HEXAGON2_PATH,
 }
+
+_SVG_COMMANDS = {
+    Path.MOVETO: "M",
+    Path.LINETO: "L",
+    Path.CURVE3: "Q",
+    Path.CURVE4: "C",
+}
+
+
+def _svg_path(marker) -> str:
+    """Return a Matplotlib marker as an SVG path at its Matplotlib size.
+
+    Vega draws one unit of a path as half the marker's width, with y pointing down.
+    """
+    style = MarkerStyle(marker)
+    path = style.get_path().transformed(style.get_transform() + Affine2D().scale(2, -2))
+    return " ".join(
+        "Z"
+        if code == Path.CLOSEPOLY
+        else _SVG_COMMANDS[code]
+        + " ".join(f"{x:.3f},{y:.3f}" for x, y in vertices.reshape(-1, 2))
+        for vertices, code in path.iter_segments()
+    )
+
+
+# Matplotlib's numbered markers, the ticks and carets, by their Matplotlib name.
+# Carets reach past Vega's box from -1 to 1, as they are larger than "o" in Matplotlib.
+_NUMBERED_MARKERS = {marker: MarkerStyle.markers[marker] for marker in range(12)}
+_NUMBERED_MARKER_PATHS = {
+    name: _svg_path(marker) for marker, name in _NUMBERED_MARKERS.items()
+}
+
+
+def _angle(style: MarkerStyle) -> float:
+    transform = style.get_transform().get_matrix()
+    return math.degrees(math.atan2(transform[1, 0], transform[0, 0]))
+
+
+def _rotation(style: MarkerStyle) -> float:
+    """Return how far a MarkerStyle is turned from its plain marker, clockwise as in Vega."""
+    return (_angle(MarkerStyle(style.get_marker())) - _angle(style)) % 360
 
 
 # A colormap with at most this many colors, such as tab10, keeps its own colors.
@@ -151,6 +196,7 @@ class AltairBackend(AbstractRenderer):
             "size": [],
             "color": [],
             "shape": [],
+            "angle": [],
             "order": [],  # z-order
             "opacity": [],
             "stroke": [],  # Stroke color
@@ -193,6 +239,7 @@ class AltairBackend(AbstractRenderer):
             ",": "pixel",
             "h": "hexagon",
             "H": "hexagon (rotated)",
+            **_NUMBERED_MARKERS,
         }
 
         # Warn only once per call instead of once per agent
@@ -270,6 +317,10 @@ class AltairBackend(AbstractRenderer):
             raw_marker = get_marker(
                 aps.marker if aps.marker is not None else style_fields.get("marker")
             )
+            angle = 0.0
+            if isinstance(raw_marker, MarkerStyle):
+                raw_marker, angle = raw_marker.get_marker(), _rotation(raw_marker)
+            arguments["angle"].append(angle)
             if raw_marker in marker_to_shape_map:
                 shape_value = marker_to_shape_map[raw_marker]
             else:
@@ -311,7 +362,7 @@ class AltairBackend(AbstractRenderer):
                 arr = np.empty(len(v), dtype=object)
                 arr[:] = v
                 final_data[k] = arr
-            elif k in ["x", "y", "size", "order", "opacity", "strokeWidth"]:
+            elif k in ["x", "y", "size", "angle", "order", "opacity", "strokeWidth"]:
                 final_data[k] = np.asarray(v, dtype=float)
             else:
                 final_data[k] = np.asarray(v)
@@ -364,6 +415,7 @@ class AltairBackend(AbstractRenderer):
             "y": arguments["loc"][:, 1],
             "size": np.asarray(arguments["size"], dtype=float) * _POINTS_TO_PIXELS**2,
             "shape": arguments["shape"],
+            "angle": arguments.get("angle", 0.0),
             "opacity": arguments["opacity"],
             "strokeWidth": stroke_width,
             "original_color": arguments["color"],
@@ -519,7 +571,9 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(
                         domain=unique_shape_names_in_data,
                         range=[
-                            _SHAPE_PATHS.get(name, name)
+                            _SHAPE_PATHS.get(
+                                name, _NUMBERED_MARKER_PATHS.get(name, name)
+                            )
                             for name in unique_shape_names_in_data
                         ],
                     ),
@@ -529,6 +583,7 @@ class AltairBackend(AbstractRenderer):
                         alt.Undefined if len(unique_shape_names_in_data) > 1 else None
                     ),
                 ),
+                angle=alt.Angle("angle:Q", scale=None),
                 opacity=alt.Opacity(
                     "opacity:Q",
                     scale=alt.Scale(domain=[0, 1], range=[0, 1]),
