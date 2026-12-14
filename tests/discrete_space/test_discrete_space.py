@@ -3245,6 +3245,8 @@ def test_neighborhood_bfs_custom_cell_equality(include_center):
         actual is wanted for actual, wanted in zip(neighborhood, expected, strict=True)
     )
     assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+
 def test_cell_collection_warns_without_random():
     """CellCollection warns when no random generator is given."""
     with pytest.warns(UserWarning):
