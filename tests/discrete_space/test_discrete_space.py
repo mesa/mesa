@@ -2061,7 +2061,7 @@ def test_grid2DMovingAgent():  # noqa: D103
 
     agent.cell = grid[4, 4]
     agent.move("up")
-    assert agent.cell == grid[3, 4]
+    assert agent.cell == grid[4, 3]
 
     grid = OrthogonalVonNeumannGrid((10, 10), torus=False, random=random.Random(42))
 
@@ -2074,6 +2074,48 @@ def test_grid2DMovingAgent():  # noqa: D103
 
     with pytest.raises(ValueError):  # test for unknown direction
         agent.move("back")
+
+
+@pytest.mark.parametrize(
+    ("direction", "expected_coordinate"),
+    [
+        ("n", (3, 1)),
+        ("north", (3, 1)),
+        ("up", (3, 1)),
+        ("s", (3, 3)),
+        ("south", (3, 3)),
+        ("down", (3, 3)),
+        ("e", (4, 2)),
+        ("east", (4, 2)),
+        ("right", (4, 2)),
+        ("w", (2, 2)),
+        ("west", (2, 2)),
+        ("left", (2, 2)),
+        ("ne", (4, 1)),
+        ("northeast", (4, 1)),
+        ("upright", (4, 1)),
+        ("nw", (2, 1)),
+        ("northwest", (2, 1)),
+        ("upleft", (2, 1)),
+        ("se", (4, 3)),
+        ("southeast", (4, 3)),
+        ("downright", (4, 3)),
+        ("sw", (2, 3)),
+        ("southwest", (2, 3)),
+        ("downleft", (2, 3)),
+    ],
+)
+def test_grid2d_moving_agent_uses_xy_direction_coordinates(
+    direction, expected_coordinate
+):
+    """Movement names follow the grid's public (x, y) coordinate order."""
+    grid = OrthogonalMooreGrid((8, 6), torus=False, random=random.Random(42))
+    agent = Grid2DMovingAgent(Model())
+    agent.cell = grid[3, 2]
+
+    agent.move(direction)
+
+    assert agent.cell.coordinate == expected_coordinate
 
 
 def test_hexGridMovingAgent():
@@ -2138,7 +2180,7 @@ def test_move_unplaced_agent_raises():
     assert grid_agent.cell is None
     grid_agent.cell = grid[2, 2]
     grid_agent.move("up")
-    assert grid_agent.cell == grid[1, 2]
+    assert grid_agent.cell == grid[2, 1]
 
     hex_agent = HexGridMovingAgent(model)
     for distance in (1, 0):
