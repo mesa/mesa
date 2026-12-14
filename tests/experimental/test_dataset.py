@@ -386,6 +386,74 @@ def test_numpy_agent_dataset_remove_agent():
     assert dataset.data[1, 0] == 1.0
 
 
+def test_numpy_agent_dataset_fills_fields_an_agent_never_sets():
+    """A field an agent never sets reads as missing, not as another value."""
+
+    class Tree(Agent):
+        def __init__(self, model, wealth=None):
+            super().__init__(model)
+            self.age = 1
+            if wealth is not None:
+                self.wealth = wealth
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(
+        Tree, "trees", fields=["age", "wealth"], n=4
+    )
+
+    plain = Tree(model)
+    rich = Tree(model, wealth=10.0)
+
+    assert np.isnan(plain.wealth)
+    assert rich.wealth == 10.0
+    assert np.isnan(dataset.data[0, 1])
+    assert dataset.data[1, 1] == 10.0
+
+
+def test_numpy_agent_dataset_clears_a_removed_agents_row():
+    """A new agent does not take over the values of a removed one."""
+
+    class Tree(Agent):
+        def __init__(self, model, wealth=None):
+            super().__init__(model)
+            if wealth is not None:
+                self.wealth = wealth
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(
+        Tree, "trees", fields=["wealth"], n=4
+    )
+
+    first = Tree(model, wealth=10.0)
+    assert dataset.data[0, 0] == 10.0
+
+    first.remove()
+    second = Tree(model)
+    third = Tree(model)
+
+    assert np.isnan(second.wealth)
+    assert np.isnan(third.wealth)
+    assert np.isnan(dataset.data[0, 0])
+    assert np.isnan(dataset.data[1, 0])
+
+
+def test_numpy_agent_dataset_integer_rows_start_at_zero():
+    """An integer field an agent never sets starts at zero, not at memory."""
+
+    class Counter(Agent):
+        pass
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(
+        Counter, "counters", fields=["count"], dtype=int
+    )
+
+    counter = Counter(model)
+
+    assert counter.count == 0
+    assert dataset.data[0, 0] == 0
+
+
 def test_numpy_agent_dataset_expand_storage():
     """Test NumpyAgentDataSet auto-expansion when exceeding initial capacity."""
 
