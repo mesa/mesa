@@ -9,11 +9,14 @@ import pandas as pd
 import solara
 from matplotlib import rcParams
 
+from mesa.mesa_logging import create_module_logger
 from mesa.visualization.utils import (
     convert_to_vega_color,
     missing_measure_message,
     update_counter,
 )
+
+logger = create_module_logger(__name__)
 
 
 def make_altair_plot_component(
@@ -80,7 +83,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     # rest instead of failing on a column that does not exist.
     for m in measures_to_plot:
         if m not in df.columns:
-            warnings.warn(missing_measure_message(m, df.columns), stacklevel=2)
+            logger.warning(missing_measure_message(m, df.columns))
     measures_to_plot = [m for m in measures_to_plot if m in df.columns]
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
