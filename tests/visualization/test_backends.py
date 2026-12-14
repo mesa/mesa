@@ -16,6 +16,7 @@ from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import PathCollection
 from matplotlib.colors import to_hex, to_rgba
+from matplotlib.markers import MarkerStyle
 from PIL import Image
 
 from mesa import Model
@@ -115,9 +116,12 @@ def test_matplotlib_backend_collects_agent_data():
     assert "loc" in data and data["loc"].shape[0] == 1
 
 
-@pytest.mark.parametrize(("field", "expected"), [("alpha", 1.0), ("linewidths", 1.0)])
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [("alpha", 1.0), ("linewidths", 1.0), ("marker", "o"), ("zorder", 1)],
+)
 def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
-    """None alpha and linewidths use the AgentPortrayalStyle defaults."""
+    """None style fields use the AgentPortrayalStyle defaults."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
     mb.initialize_canvas()
 
@@ -375,15 +379,19 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
             c for c in renderer.canvas.collections if isinstance(c, PathCollection)
         ]
         for collection in agent_collections:
-            collection_marker = next(
-                marker
-                for marker, color in marker_colors.items()
-                if np.allclose(collection.get_facecolors()[0], to_rgba(color))
-            )
-            actual.extend(
-                (collection_marker, collection.get_zorder(), x, y)
-                for x, y in collection.get_offsets()
-            )
+            paths = collection.get_paths()
+            for i, (x, y) in enumerate(collection.get_offsets()):
+                marker = next(
+                    marker
+                    for marker, color in marker_colors.items()
+                    if np.allclose(collection.get_facecolors()[i], to_rgba(color))
+                )
+                style = MarkerStyle(marker)
+                expected_path = style.get_path().transformed(style.get_transform())
+                np.testing.assert_allclose(
+                    paths[i % len(paths)].vertices, expected_path.vertices
+                )
+                actual.append((marker, collection.get_zorder(), x, y))
 
         assert sorted(actual, key=repr) == sorted(expected, key=repr)
     finally:
@@ -437,6 +445,40 @@ def test_matplotlib_numeric_agent_colors_share_normalization(
             )
     finally:
         plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("markers", "zorders", "calls"),
+    [
+        pytest.param(["o", "s", "^", "o"], [1, 1, 1, 1], 1, id="one-zorder"),
+        pytest.param(["o", "s", "^", "o"], [1, 2, 1, 2], 2, id="two-zorders"),
+        # "x" and "+" can't be filled, so scatter colors them differently
+        pytest.param(["o", "x", "s", "+"], [1, 1, 1, 1], 2, id="unfilled"),
+        pytest.param(["o", MarkerStyle("s", fillstyle="none")], [1, 1], 2, id="hollow"),
+    ],
+)
+def test_matplotlib_backend_draws_different_markers_together(markers, zorders, calls):
+    """Agents need one scatter call per zorder, not one per marker."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 1), random=model.random)
+    portrayals = {}
+    for i, (marker, zorder) in enumerate(zip(markers, zorders)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        portrayals[agent] = AgentPortrayalStyle(
+            marker=marker, zorder=zorder, color="red"
+        )
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(portrayals.get)
+    renderer.render()
+
+    collections = [
+        c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+    ]
+    assert len(collections) == calls
+    assert sum(len(c.get_offsets()) for c in collections) == len(markers)
+    # filled or not, every marker is drawn in its own color
+    for collection in collections:
+        np.testing.assert_allclose(collection.get_edgecolors()[0], to_rgba("red"))
 
 
 def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
@@ -1081,10 +1123,10 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
 @pytest.mark.parametrize(
     ("values", "vmin", "vmax", "expected_mpl", "expected_altair"),
     [
-        ([1.0] * 4, 5, None, (5, 5), [5, 6]),
-        ([1.0] * 4, None, -1, (-1, -1), [-1, 0]),
-        ([np.nan] * 4, 5, None, (5, 5), [5, 6]),
-        ([np.nan] * 4, None, -1, (-1, -1), [-1, 0]),
+        ([1.0] * 4, 5, None, (5, 6), [5, 6]),
+        ([1.0] * 4, None, -1, (-2, -1), [-2, -1]),
+        ([np.nan] * 4, 5, None, (5, 6), [5, 6]),
+        ([np.nan] * 4, None, -1, (-2, -1), [-2, -1]),
     ],
     ids=[
         "vmin-above-data",
@@ -1096,7 +1138,7 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
 def test_property_layer_single_bound_clamps_resolved_range(
     backend_cls, values, vmin, vmax, expected_mpl, expected_altair
 ):
-    """Single-sided bounds outside data clamp the computed bound so rendering succeeds."""
+    """A single bound outside the data leaves a one-unit range."""
     space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
     space.create_property_layer("test", default_value=0.0)
     space.property_layers["test"][:] = np.array(values).reshape(2, 2)
@@ -1123,6 +1165,36 @@ def test_property_layer_single_bound_clamps_resolved_range(
     finally:
         if backend_cls is MatplotlibBackend:
             plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("bounds", "endpoint"), [({"vmax": 1}, 1.0), ({"vmin": 6}, 0.0)]
+)
+def test_property_layer_single_bound_uses_end_color(bounds, endpoint):
+    """Values beyond a single bound get the corresponding end color."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = [[2, 3], [4, 5]]
+    style = PropertyLayerStyle(colormap="viridis", colorbar=False, **bounds)
+    expected = plt.cm.viridis(endpoint)
+
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    try:
+        mb.draw_property_layer(space, space.property_layers, lambda _: style)
+        image = mb.ax.images[0]
+        assert np.all(image.to_rgba(image.get_array()) == expected)
+    finally:
+        plt.close(mb.ax.figure)
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space, space.property_layers, lambda _: style
+    )
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    assert scale["clamp"]
+    index = -1 if endpoint else 0
+    assert scale["domain"][index] == bounds["vmax" if endpoint else "vmin"]
+    assert scale["range"][index] == to_hex(expected, keep_alpha=True)
 
 
 @pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
@@ -1856,8 +1928,16 @@ def test_altair_backend_marker_size_is_points_squared_in_pixels():
     assert chart.data["size"].tolist() == pytest.approx(
         [36 * points_to_pixels**2, 144 * points_to_pixels**2]
     )
-    # the size is used as it is, so Vega does not rescale it
-    assert chart.to_dict()["encoding"]["size"]["scale"] is None
+    # Vega only multiplies the size, by the square of the plot's zoom
+    spec = chart.to_dict()
+    assert spec["encoding"]["size"]["scale"] == {
+        "type": "linear",
+        "domain": [0, 1],
+        "range": [0, {"expr": "pow(marker_zoom, 2)"}],
+    }
+    # 450x350 is this much of the 610x448 plot in Matplotlib's figure
+    (zoom,) = spec["params"]
+    assert zoom == {"name": "marker_zoom", "value": pytest.approx(350 / 448)}
 
 
 def test_matplotlib_backend_uniform_color_layer_orthogonal():
@@ -1873,6 +1953,25 @@ def test_matplotlib_backend_uniform_color_layer_orthogonal():
 
     alpha_channel = np.asarray(mb.ax.images[-1].get_array()[..., 3], dtype=float)
     assert np.all(alpha_channel == 0)
+
+
+def test_matplotlib_backend_color_layer_alpha_above_vmax():
+    """Values at or above vmax use the configured alpha on both grids."""
+    for grid in (OrthogonalMooreGrid, HexGrid):
+        space = grid([2, 2], random=random.Random(42))
+        space.create_property_layer("test", default_value=0.0)
+        space.property_layers["test"][:] = [[0, 10], [15, 20]]
+        drawer = HexSpaceDrawer(space) if grid is HexGrid else MagicMock()
+        mb = MatplotlibBackend(space_drawer=drawer)
+        mb.initialize_canvas()
+
+        _uniform_alpha(space, mb, vmax=10)
+
+        if grid is HexGrid:
+            alpha = mb.ax.collections[-1].get_facecolors()[:, 3]
+        else:
+            alpha = mb.ax.images[-1].get_array()[..., 3].T.ravel()
+        np.testing.assert_array_equal(alpha, [0, 0.5, 0.5, 0.5])
 
 
 def test_matplotlib_backend_uniform_color_layer_hexgrid():
@@ -2288,8 +2387,12 @@ def test_altair_backend_linewidths_are_converted_from_points_to_pixels(
     chart = ab.draw_agents(arguments)
 
     assert chart.data["strokeWidth"].iloc[0] == pytest.approx(pixels)
-    # the value is used as pixels, not squeezed into a range
-    assert chart.to_dict()["encoding"]["strokeWidth"]["scale"] is None
+    # Vega only multiplies the width, by the plot's zoom
+    assert chart.to_dict()["encoding"]["strokeWidth"]["scale"] == {
+        "type": "linear",
+        "domain": [0, 1],
+        "range": [0, {"expr": "marker_zoom"}],
+    }
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
@@ -2353,13 +2456,13 @@ def _altair_fill_domain(spec):
 @pytest.mark.parametrize(
     ("colors", "bounds", "expected"),
     [
-        pytest.param((0, 1, 2), {"vmin": 5}, (5, 5), id="vmin-above-data"),
-        pytest.param((0, 1, 2), {"vmax": -1}, (-1, -1), id="vmax-below-data"),
+        pytest.param((0, 1, 2), {"vmin": 5}, (5, 6), id="vmin-above-data"),
+        pytest.param((0, 1, 2), {"vmax": -1}, (-2, -1), id="vmax-below-data"),
         pytest.param((0, 1, 2), {"vmin": 1}, (1, 2), id="vmin-inside-data"),
         pytest.param((0, 1, 2), {"vmax": 1}, (0, 1), id="vmax-inside-data"),
         pytest.param((0, 1, np.inf), {"vmin": 0.5}, (0.5, 1), id="infinite-vmin"),
         pytest.param((0, 1, np.inf), {}, (0, 1), id="infinite-no-bounds"),
-        pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 5), id="nan-vmin-above-data"),
+        pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 6), id="nan-vmin-above-data"),
     ],
 )
 def test_agent_color_range_matches_across_backends(colors, bounds, expected):
@@ -2377,14 +2480,17 @@ def test_agent_color_range_matches_across_backends(colors, bounds, expected):
     domain = _altair_fill_domain(
         _numeric_agent_renderer("altair", colors, **bounds).canvas.to_dict()
     )
-    # Altair widens an empty range by one, as Matplotlib gives it the lowest color
-    lower, upper = expected
-    assert domain == [lower, upper if lower != upper else lower + 1]
+    assert domain == list(expected)
 
 
 @pytest.mark.parametrize(
     ("bounds", "expected"),
-    [({}, (1, 10)), ({"vmax": 5}, (1, 5)), ({"vmin": 50}, (50, 50))],
+    [
+        ({}, (1, 10)),
+        ({"vmax": 5}, (1, 5)),
+        ({"vmin": 50}, (50, 51)),
+        ({"vmax": 1}, (0.5, 1)),
+    ],
 )
 def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(bounds, expected):
     """A color of 0 doesn't become the lower limit of a log norm."""

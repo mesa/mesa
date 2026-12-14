@@ -118,6 +118,20 @@ grid = OrthogonalMooreGrid((10, 10), capacity=None, random=model.random)
 
 - Ref: [PR #4405](https://github.com/mesa/mesa/pull/4405)
 
+### `Cell.position` is read-only
+`cell.position` can no longer be assigned, and the array it returns can't be changed in place, on every space. A space also stores its cells' positions in its KD-tree, so moving a cell left `find_nearest_cell` working from the old position. To get a position based on a cell's position, make a new array.
+
+```python
+# Old
+target = cell.position
+target += step
+
+# New
+target = cell.position + step
+```
+
+- Ref: [PR #4604](https://github.com/mesa/mesa/pull/4604)
+
 ### Grid cell positions are cell centers
 `Cell.position` of a cell in an `OrthogonalMooreGrid` or `OrthogonalVonNeumannGrid` is now the center of the cell instead of its corner. Cell `(5, 5)` used to report `[5., 5.]` and now reports `[5.5, 5.5]`. This matches `HexGrid` and `VoronoiGrid`, which always reported centers, and it puts the position strictly inside the cell, so that `grid.find_nearest_cell(cell.position)` returns the same cell at any cell size. `cell.coordinate` is unchanged, and the position array of a grid cell can no longer be modified in place.
 
@@ -133,6 +147,27 @@ x, y = cell.position  # 5.5, 5.5: the center of the cell
 Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100.
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
+
+### Cell connections are keyed by coordinate
+`Cell.connections` is now keyed by the coordinate of the neighboring cell in every space. Grids used to key it by the offset to the neighbor, so the same lookup now returns a different cell, without an error. On a 3 by 3 grid, `grid[1, 1].connections[(0, 1)]` used to be the cell at `(1, 2)`, one step away in the direction `(0, 1)`, and is now the cell at `(0, 1)`. Because the keys are coordinates, `add_connection` can no longer overwrite an existing neighbor that happened to share a key.
+
+On a grid, use the new `Cell.directions` for the old lookup by offset. It maps each offset to the neighbor in that direction, including across the edge of a torus. Cells outside a grid have no directions, so `directions` raises an `AttributeError` for them.
+
+```python
+# Old
+neighbor = cell.connections[(0, 1)]  # the neighbor in direction (0, 1)
+
+# New
+neighbor = cell.directions[(0, 1)]  # the neighbor in direction (0, 1)
+neighbor = cell.connections[(1, 2)]  # the neighbor at coordinate (1, 2)
+```
+
+Two related changes:
+
+- `Cell.connect` no longer takes a `key` argument. A connection is always keyed by the coordinate of the other cell.
+- `CellAgent.move_relative` uses `directions`, so it only works for agents in a grid. In a `Network` or `VoronoiGrid` it now raises a `TypeError`. Move the agent with `agent.cell = ...` instead.
+
+- Ref: [PR #4361](https://github.com/mesa/mesa/pull/4361)
 
 ### `VoronoiGrid` uses scipy and clips cells to bounds
 `VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.properties["polygon"]` instead.
@@ -183,8 +218,6 @@ combinations = model.meta_agents.find_combinations(
     agents, size=2, evaluation_func=score
 )
 ```
-
-The warehouse example in [mesa-examples](https://github.com/mesa/mesa-examples) still uses the old factory and needs a matching update.
 
 ### Simulator classes removed
 The experimental `Simulator`, `ABMSimulator`, and `DEVSimulator` classes, and the `mesa.experimental.devs` package that contained them, have been removed outright. They were deprecated in Mesa 3.5.0 (see "Event scheduling and time advancement" under the Mesa 3.5.0 section below) in favor of scheduling methods defined directly on `Model`. The lower-level primitives they were built on — `Event`, `EventGenerator`, `EventList`, `Priority`, `Schedule` — are unaffected and still live in the stable `mesa.time` module.

@@ -19,7 +19,12 @@ from mesa.visualization.backends.abstract_renderer import (
     get_colormap,
     get_marker,
 )
-from mesa.visualization.utils import _POINTS_TO_PIXELS, convert_to_vega_color
+from mesa.visualization.utils import (
+    _MARKER_ZOOM,
+    _POINTS_TO_PIXELS,
+    convert_to_vega_color,
+    get_marker_zoom,
+)
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -474,6 +479,15 @@ class AltairBackend(AbstractRenderer):
         # The space drawer decides whether there are axes; the agents follow it.
         axis = alt.Undefined if self.space_drawer.has_axes else None
 
+        # Markers scale with the plot, as in Matplotlib's image. SolaraViz updates
+        # the parameter when it fits the chart to its card.
+        zoom = alt.param(
+            name=_MARKER_ZOOM,
+            value=get_marker_zoom(
+                chart_width, chart_height, self.space_drawer.keeps_aspect
+            ),
+        )
+
         chart = (
             alt.Chart(df)
             .mark_point()
@@ -490,7 +504,16 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(type="linear", domain=[ymin, ymax]),
                     axis=axis,
                 ),
-                size=alt.Size("size:Q", legend=None, scale=None),
+                size=alt.Size(
+                    "size:Q",
+                    legend=None,
+                    # A size is an area, so it grows with the square of the zoom
+                    scale=alt.Scale(
+                        type="linear",
+                        domain=[0, 1],
+                        range=[0, alt.ExprRef(f"pow({_MARKER_ZOOM}, 2)")],
+                    ),
+                ),
                 shape=alt.Shape(
                     "shape:N",
                     scale=alt.Scale(
@@ -513,12 +536,21 @@ class AltairBackend(AbstractRenderer):
                 ),
                 fill=fill_encoding,
                 stroke=stroke_encoding,
-                strokeWidth=alt.StrokeWidth("strokeWidth:Q", scale=None),
+                strokeWidth=alt.StrokeWidth(
+                    "strokeWidth:Q",
+                    legend=None,
+                    scale=alt.Scale(
+                        type="linear",
+                        domain=[0, 1],
+                        range=[0, alt.ExprRef(_MARKER_ZOOM)],
+                    ),
+                ),
                 tooltip=tooltip_list,
                 # A higher zorder is painted on top, as in Matplotlib
                 order=alt.Order("order:Q"),
             )
             .properties(title=title, width=chart_width, height=chart_height)
+            .add_params(zoom)
         )
 
         return chart
