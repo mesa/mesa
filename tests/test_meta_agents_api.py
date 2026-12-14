@@ -364,6 +364,38 @@ def test_unique_id_sort_key_orders_numerically():
     assert [_unique_id_sort_key(a) for a in agents] == [a.unique_id for a in agents]
 
 
+def test_groups_of_and_query_memberships_sort_numerically_past_nine():
+    """groups_of/query_memberships order numerically across the 9→10 boundary.
+
+    With IDs crossing into double digits numeric and lexicographic ordering
+    differ ("10" < "2"), so a future ``key=lambda x: str(x.unique_id)``
+    regression in either call site fails here, unlike the 1-6 ID range where
+    both orderings coincide.
+    """
+
+    class ConstantStrAgent(Agent):
+        def __str__(self):
+            return "constant"
+
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = ConstantStrAgent(model)
+    groups = [
+        meta_agents.create(f"Group{i}", [agent], mesa_agent_type=ConstantStrAgent)
+        for i in range(12)
+    ]
+
+    expected = sorted(g.unique_id for g in groups)
+    # Guard the guard: lexicographic order must actually differ, or this
+    # test cannot discriminate numeric from string sorting.
+    assert expected != sorted(expected, key=str)
+    assert [g.unique_id for g in meta_agents.groups_of(agent)] == expected
+
+    view = meta_agents.query_memberships(agent)
+    assert [e.agent.unique_id for e in view.memberships] == [agent.unique_id] * 12
+    assert [e.group.unique_id for e in view.memberships] == expected
+
+
 def test_at_level_default_relation_and_explicit_relation():
     """Default ignores non-member edges; explicit relation includes them."""
     model = Model()
