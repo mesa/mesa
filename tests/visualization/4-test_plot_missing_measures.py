@@ -115,6 +115,7 @@ def test_no_warning_when_every_measure_is_collected(model, backend, caplog):
 
     assert _warnings(caplog) == []
 
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_warning_logged_once_per_plot(model, backend, caplog):
     """A plot that re-renders every step logs each missing measure once."""
