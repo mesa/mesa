@@ -210,7 +210,7 @@ def test_matplotlib_backend_numeric_colors_keep_scatter_alpha():
 
 @pytest.mark.parametrize("edgecolor", ["black", (1.0, 0.0, 0.0, 1.0)])
 def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
-    """Unset edges remain transparent when another agent sets an edgecolor."""
+    """Unset edges retain their default color when another agent sets an edgecolor."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
     mb.initialize_canvas()
 
@@ -234,12 +234,12 @@ def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
         data = mb.collect_agent_data(DummySpace(), agent_portrayal)
 
     expected_edgecolor = to_rgba(edgecolor)
-    assert data["edgecolors"].tolist() == [expected_edgecolor, "none"]
+    assert data["edgecolors"].tolist() == [expected_edgecolor, None]
     assert len(data["edgecolors"]) == data["loc"].shape[0]
 
     collection = mb.draw_agents(data).collections[0]
     assert collection.get_edgecolors()[0, 3] == 1.0
-    assert collection.get_edgecolors()[1, 3] == 0.0
+    np.testing.assert_allclose(collection.get_edgecolors()[1], to_rgba("red"))
 
 
 def test_matplotlib_backend_default_color_with_partial_edgecolors():
@@ -307,7 +307,7 @@ def test_matplotlib_numeric_colors_alpha_and_partial_edgecolors():
     scatter.assert_called_once()
     assert "alpha" not in scatter.call_args.kwargs
     np.testing.assert_allclose(collection.get_facecolors()[:, 3], [0.25, 0.75])
-    np.testing.assert_allclose(collection.get_edgecolors()[:, 3], [0.25, 0.0])
+    np.testing.assert_allclose(collection.get_edgecolors()[:, 3], [0.25, 0.75])
 
 
 def test_matplotlib_backend_collects_tuple_markers_without_flattening():
@@ -1684,12 +1684,12 @@ def test_collect_agent_data_preserves_explicit_coordinates(backend_cls):
     ("edgecolors", "expected"),
     [
         ([None, None], []),
-        (["black", None], ["black", "none"]),
-        ([(1.0, 0.0, 0.0, 1.0), None], [(1.0, 0.0, 0.0, 1.0), "none"]),
+        (["black", None], ["black", None]),
+        ([(1.0, 0.0, 0.0, 1.0), None], [(1.0, 0.0, 0.0, 1.0), None]),
     ],
 )
 def test_to_numpy_argument_array_edgecolors(edgecolors, expected):
-    """Edgecolors normalize None to "none", or drop entirely if unused by anyone."""
+    """Edgecolors preserve None, or drop entirely if unused by anyone."""
     result = _to_numpy_argument_array("edgecolors", edgecolors)
     assert result.tolist() == expected
 
@@ -2516,3 +2516,62 @@ def test_setup_agents_rejects_vmin_greater_than_vmax(backend):
         SpaceRenderer(model, backend=backend).setup_agents(
             lambda agent: AgentPortrayalStyle(color=1.0), vmin=1, vmax=0
         )
+
+
+@pytest.mark.parametrize("numeric", [False, True])
+@pytest.mark.parametrize("alpha", [0.5, 1.0])
+def test_partial_edgecolors_preserve_default_outline(numeric, alpha):
+    """Highlighting one agent must not change another agent's default outline."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+
+    for i in range(3):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = [0.2, 0.5, 0.8][i] if numeric else "green"
+
+    def draw(highlight):
+        renderer = SpaceRenderer(model, backend="matplotlib")
+
+        def portrayal(agent):
+            i = agent.cell.coordinate[0]
+            edge = None
+            if highlight and i == 1:
+                edge = "black"
+            elif highlight and i == 2:
+                edge = "none"
+
+            return AgentPortrayalStyle(
+                color=agent.color,
+                edgecolors=edge,
+                alpha=alpha,
+                linewidths=3,
+            )
+
+        renderer.setup_agents(portrayal)
+        renderer.render()
+
+        try:
+            return {
+                int(pos[0]): (face.copy(), edge.copy())
+                for collection in renderer.canvas.collections
+                if isinstance(collection, PathCollection)
+                for pos, face, edge in zip(
+                    collection.get_offsets(),
+                    collection.get_facecolors(),
+                    collection.get_edgecolors(),
+                    strict=True,
+                )
+            }
+        finally:
+            plt.close(renderer.canvas.figure)
+
+    baseline = draw(False)
+    highlighted = draw(True)
+
+    np.testing.assert_allclose(highlighted[0][1], baseline[0][1])
+    np.testing.assert_allclose(highlighted[1][1], to_rgba("black", alpha))
+    assert highlighted[2][1][3] == 0.0
+
+    for i in range(3):
+        np.testing.assert_allclose(highlighted[i][0], baseline[i][0])
