@@ -76,14 +76,14 @@ class WolfSheep(Model):
 
         # Create grid using experimental cell space
         self.grid = OrthogonalVonNeumannGrid(
-            [self.height, self.width],
+            [self.width, self.height],
             torus=True,
             random=self.random,
         )
         # The meadow the animals move through, covering the same area as the grid
-        size = [self.height, self.width]
+        size = [self.width, self.height]
         self.meadow = ContinuousSpace(
-            [[0, self.height], [0, self.width]], torus=True, random=self.random
+            [[0, self.width], [0, self.height]], torus=True, random=self.random
         )
 
         # Set up data collection
