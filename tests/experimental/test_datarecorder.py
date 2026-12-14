@@ -2229,16 +2229,16 @@ class BooleanModel(Model):
     def __init__(self, n=4):
         """Initialize the model."""
         super().__init__()
-        agents = BooleanAgent.create_agents(
-            self, n, [True, False, True, False][:n]
-        )
+        agents = BooleanAgent.create_agents(self, n, [True, False, True, False][:n])
         self.data_registry.track_agents(agents, "bool_data", fields=["vaccinated"])
 
 
 def test_sql_recorder_restores_boolean_columns():
     """SQLDataRecorder returns booleans as bool, matching the other recorders."""
     model = BooleanModel()
-    recorder = SQLDataRecorder(model, {"bool_data": DatasetConfig()}, db_path=":memory:")
+    recorder = SQLDataRecorder(
+        model, {"bool_data": DatasetConfig()}, db_path=":memory:"
+    )
 
     model.step()
     df = recorder.get_table_dataframe("bool_data")
@@ -2271,7 +2271,9 @@ def test_boolean_columns_are_bool_in_every_backend(backend, tmp_path):
     df = recorder.get_table_dataframe("bool_data")
 
     assert not df.empty
-    assert df["vaccinated"].dtype == bool, f"{backend} returned {df['vaccinated'].dtype}"
+    assert df["vaccinated"].dtype == bool, (
+        f"{backend} returned {df['vaccinated'].dtype}"
+    )
 
 
 def test_sql_recorder_boolean_matches_in_memory_recorder():
