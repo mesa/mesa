@@ -61,6 +61,29 @@ def test_continuous_space():
     assert not space.in_bounds([1, 0.5, 3])
 
 
+@pytest.mark.parametrize(
+    ("dimensions", "torus"),
+    [
+        ([[10, 0], [0, 10]], False),
+        ([[10, 0], [0, 10]], True),
+        ([[0, 10], [10, 0]], False),
+        ([[0, 10], [5, 5]], True),
+    ],
+)
+def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
+    """Reversed bounds are rejected, and so is zero width on a torus (#4661)."""
+    with pytest.raises(ValueError, match="lower bound"):
+        ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
+
+
+def test_continuous_space_allows_zero_width_without_torus():
+    """Without a torus nothing is divided by the width, so it may be zero."""
+    space = ContinuousSpace([[5, 5], [0, 10]], random=Model(rng=42).random)
+    assert space.size.tolist() == [0, 10]
+    assert space.in_bounds([5, 3])
+    assert not space.in_bounds([6, 3])
+
+
 def test_continuous_agent():
     """Test ContinuousSpaceAgent class."""
     model = Model(rng=42)
