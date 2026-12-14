@@ -76,6 +76,6 @@ def missing_measure_message(measure, columns) -> str:
     """
     available = ", ".join(sorted(str(column) for column in columns)) or "none"
     return (
-        f"Measure {measure!r} is not in the collected data and is not plotted. "
+        f"Measure {measure!r} is not in the collected data. "
         f"Collected measures: {available}."
     )
