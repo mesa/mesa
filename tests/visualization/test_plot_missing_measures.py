@@ -113,3 +113,18 @@ for grass in (False, True):
         [sys.executable, "-c", script], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_wolf_sheep_app_picks_the_plot_for_its_measures():
+    """The example builds its plot from the measures the model collects."""
+    from mesa.examples.advanced.wolf_sheep.app import (  # noqa: PLC0415
+        lineplot_component,
+    )
+    from mesa.examples.advanced.wolf_sheep.model import (  # noqa: PLC0415
+        WolfSheep,
+        WolfSheepScenario,
+    )
+
+    for grass in (False, True):
+        model = WolfSheep(scenario=WolfSheepScenario(grass=grass, rng=42))
+        assert lineplot_component.f(model) is not None
