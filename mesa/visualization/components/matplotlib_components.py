@@ -10,7 +10,7 @@ import solara
 from matplotlib.figure import Figure
 
 from mesa.mesa_logging import create_module_logger
-from mesa.visualization.utils import report_missing_measure, update_counter
+from mesa.visualization.utils import missing_measure_message, update_counter
 
 logger = create_module_logger(__name__)
 
@@ -43,9 +43,6 @@ def make_mpl_plot_component(
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
     """
-    # One set per plot component, so a measure that was never collected is
-    # logged once for this plot instead of once per render.
-    reported = set()
 
     def MakePlotMatplotlib(model):
         return PlotMatplotlib(
@@ -54,7 +51,6 @@ def make_mpl_plot_component(
             post_process=post_process,
             save_format=save_format,
             grid=grid,
-            reported=reported,
         )
 
     return (MakePlotMatplotlib, page)
@@ -68,7 +64,6 @@ def PlotMatplotlib(
     post_process: Callable | None = None,
     save_format="png",
     grid=False,
-    reported: set | None = None,
 ):
     """Create a Matplotlib-based plot for a measure or measures.
 
@@ -79,8 +74,6 @@ def PlotMatplotlib(
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         save_format: format used for saving the figure.
         grid: Bool to draw grid or not.
-        reported: measures this plot has already reported, so a missing one is
-            logged once per plot instead of once per render.
 
     Returns:
         solara.FigureMatplotlib: A component for rendering the plot.
@@ -94,7 +87,7 @@ def PlotMatplotlib(
             ax.plot(df.loc[:, measure])
             ax.set_ylabel(measure)
         else:
-            report_missing_measure(measure, df.columns, reported)
+            raise KeyError(missing_measure_message(measure, df.columns))
     elif isinstance(measure, dict):
         plotted = False
         for m, color in measure.items():
@@ -102,7 +95,7 @@ def PlotMatplotlib(
                 ax.plot(df.loc[:, m], label=m, color=color)
                 plotted = True
             else:
-                report_missing_measure(m, df.columns, reported)
+                raise KeyError(missing_measure_message(m, df.columns))
         if plotted:
             ax.legend(loc="best")
     elif isinstance(measure, list | tuple):
@@ -112,7 +105,7 @@ def PlotMatplotlib(
                 ax.plot(df.loc[:, m], label=m)
                 plotted = True
             else:
-                report_missing_measure(m, df.columns, reported)
+                raise KeyError(missing_measure_message(m, df.columns))
         if plotted:
             ax.legend(loc="best")
 
