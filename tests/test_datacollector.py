@@ -1080,6 +1080,36 @@ def test_get_agent_vars_dataframe_no_reporters():
     assert df.empty
 
 
+@pytest.mark.parametrize("reporter_name", ["Step", "AgentID"])
+@pytest.mark.parametrize("reporter_kind", ["agent", "agenttype"])
+def test_agent_dataframe_reporter_name_can_match_index_name(
+    reporter_name, reporter_kind
+):
+    """Reporter names that match index names remain ordinary data columns."""
+    model = Model()
+    agent = Agent(model)
+    agent.wealth = 100
+
+    if reporter_kind == "agent":
+        collector = DataCollector(agent_reporters={reporter_name: "wealth"})
+    else:
+        collector = DataCollector(
+            agenttype_reporters={Agent: {reporter_name: "wealth"}}
+        )
+
+    collector.collect(model)
+
+    if reporter_kind == "agent":
+        frame = collector.get_agent_vars_dataframe()
+    else:
+        frame = collector.get_agenttype_vars_dataframe(Agent)
+
+    assert frame.shape == (1, 1)
+    assert list(frame.columns) == [reporter_name]
+    assert frame.index.names == ["Step", "AgentID"]
+    assert frame.loc[(0, agent.unique_id), reporter_name] == 100
+
+
 def test_get_agent_vars_dataframe_empty_records():
     """Test that get_agent_vars_dataframe returns an empty DataFrame when no agent data has been recorded."""
     dc = DataCollector(agent_reporters={"energy": lambda a: a.energy})
