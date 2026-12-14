@@ -609,3 +609,60 @@ def test_spawn_replications_preserves_rng_algorithm(algorithm):
         parent.rng.random(10),
         np.random.Generator(algorithm(42)).random(10),
     )
+
+
+def test_from_product():
+    """from_product builds the Cartesian product and preserves exact parameter types."""
+    scenarios = Scenario.from_product(
+        {"n": [10, 20], "density": [0.5, 0.8], "active": [True]},
+        rng=42,
+    )
+    assert len(scenarios) == 4
+    assert [s.scenario_id for s in scenarios] == [0, 1, 2, 3]
+    assert [(s.n, s.density, s.active) for s in scenarios] == [
+        (10, 0.5, True),
+        (10, 0.8, True),
+        (20, 0.5, True),
+        (20, 0.8, True),
+    ]
+    assert all(type(s.n) is int for s in scenarios)
+    assert all(type(s.active) is bool for s in scenarios)
+
+
+def test_from_product_replications_and_subclass():
+    """from_product supports replications, generators, and Scenario subclasses."""
+
+    class GridScenario(Scenario):
+        width: int = 10
+        density: float = 0.5
+
+    scenarios = GridScenario.from_product(
+        {"width": (v for v in [10, 20]), "density": [0.4, 0.8]},
+        rng=42,
+        replications=3,
+    )
+    assert len(scenarios) == 12
+    assert all(isinstance(s, GridScenario) for s in scenarios)
+    assert [(s.scenario_id, s.replication_id) for s in scenarios[:6]] == [
+        (0, 0),
+        (0, 1),
+        (0, 2),
+        (1, 0),
+        (1, 1),
+        (1, 2),
+    ]
+
+
+def test_from_product_empty_and_validation():
+    """from_product handles empty inputs and rejects invalid parameter values."""
+    assert Scenario.from_product({}) == []
+    assert Scenario.from_product({"a": [1, 2], "b": []}) == []
+
+    with pytest.raises(TypeError, match="mapping"):
+        Scenario.from_product([("a", [1, 2])])  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError, match="iterable"):
+        Scenario.from_product({"a": 5})  # type: ignore[dict-item]
+
+    with pytest.raises(TypeError, match="iterable"):
+        Scenario.from_product({"mode": "fast"})
