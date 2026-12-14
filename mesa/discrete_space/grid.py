@@ -312,9 +312,8 @@ class Grid(DiscreteSpace[T]):
             include_center=include_center, radius=radius
         )
         mask = np.zeros(self.dimensions, dtype=bool)
-        coords = np.array([c.coordinate for c in neighborhood])
-        if coords.size:
-            mask[tuple(coords[:, i] for i in range(coords.shape[1]))] = True
+        for c in neighborhood:
+            mask[c.coordinate] = True
         return mask
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
