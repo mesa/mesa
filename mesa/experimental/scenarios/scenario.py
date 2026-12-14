@@ -57,6 +57,21 @@ def rescale_samples(
     mins = ranges[:, 0]
     scale = ranges[:, 1] - mins
 
+    # Avoid overflowing signed integer range widths.
+    if np.issubdtype(ranges.dtype, np.signedinteger):
+        overflow = (scale < 0) != (ranges[:, 1] < mins)
+        if np.any(overflow):
+            x = samples.astype(np.result_type(samples, ranges), copy=False)
+            scaled = (1 - x) * mins + x * ranges[:, 1]
+
+            result = samples if inplace else scaled
+            np.multiply(samples, scale, out=result, where=~overflow)
+            np.add(result, mins, out=result, where=~overflow)
+
+            if inplace:
+                np.copyto(result, scaled, where=overflow)
+            return result
+
     if inplace:
         samples *= scale
         samples += mins

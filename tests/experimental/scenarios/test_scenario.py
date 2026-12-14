@@ -409,6 +409,74 @@ def test_rescale_shape_preserved():
     assert scaled.shape == samples.shape
 
 
+@pytest.mark.parametrize("inplace", [False, True])
+@pytest.mark.parametrize(
+    "dtype, lower, upper",
+    [
+        (np.int8, -100, 100),
+        (np.int16, -30000, 30000),
+        (np.int32, -2000000000, 2000000000),
+        (np.int64, -(2**62), 2**62),
+    ],
+)
+def test_rescale_integer_overflow(inplace, dtype, lower, upper):
+    """Integer ranges should not overflow during rescaling."""
+    samples = np.array([[0.0], [0.5], [1.0]])
+    ranges = np.array([[lower, upper]], dtype=dtype)
+
+    scaled = rescale_samples(samples, ranges, inplace=inplace)
+
+    expected = np.array([[lower], [0.0], [upper]])
+    np.testing.assert_allclose(scaled, expected)
+
+
+@pytest.mark.parametrize("inplace", [False, True])
+def test_rescale_integer_overflow_mixed_ranges(inplace):
+    """Handle overflowing and normal ranges together."""
+    samples = np.array([[0.0, 0.5], [1.0, 1.0]])
+    ranges = np.array([[-100, 100], [10, 20]], dtype=np.int8)
+
+    scaled = rescale_samples(samples, ranges, inplace=inplace)
+
+    np.testing.assert_array_equal(scaled, [[-100.0, 15.0], [100.0, 20.0]])
+
+
+def test_rescale_integer_overflow_inplace_samples():
+    """Preserve in-place rescaling for integer samples."""
+    samples = np.array([[0], [1]], dtype=np.int64)
+    ranges = np.array([[-100, 100]], dtype=np.int8)
+
+    scaled = rescale_samples(samples, ranges, inplace=True)
+
+    assert scaled is samples
+    np.testing.assert_array_equal(samples, [[-100], [100]])
+
+
+@pytest.mark.parametrize("inplace", [False, True])
+def test_rescale_integer_overflow_endpoint(inplace):
+    """Preserve endpoints for extreme int64 ranges."""
+    samples = np.array([[0.0], [1.0]])
+    ranges = np.array([[-(2**63), 1]], dtype=np.int64)
+
+    scaled = rescale_samples(samples, ranges, inplace=inplace)
+
+    np.testing.assert_array_equal(scaled, [[-float(2**63)], [1.0]])
+
+
+@pytest.mark.parametrize("inplace", [False, True])
+def test_rescale_integer_overflow_preserves_other_ranges(inplace):
+    """Overflowing ranges should not affect other parameter columns."""
+    samples = np.array([[0.1, 0.1], [0.5, 0.1]], dtype=np.float32)
+    ranges = np.array([[-(2**62), 2**62], [1, 1]], dtype=np.int64)
+
+    scaled = rescale_samples(samples, ranges, inplace=inplace)
+
+    np.testing.assert_array_equal(scaled[:, 1], [1.0, 1.0])
+
+    if inplace:
+        assert scaled is samples
+
+
 def test_rescale_negative_ranges():
     """Rescale should correctly handle negative parameter ranges."""
     samples = np.array([[0.0, 1.0], [0.5, 0.25]])
