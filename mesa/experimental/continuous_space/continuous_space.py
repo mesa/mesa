@@ -215,6 +215,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         point = np.asanyarray(point)
+        self._validate_point(point)
         if self.torus:
             point = self._wrap_point(point)
 
@@ -275,6 +276,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         point = np.asanyarray(point)
+        self._validate_point(point)
 
         if agents is None:
             positions = self.agent_positions
@@ -477,6 +479,18 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             if not lower <= value <= upper:
                 return False
         return True
+
+    def _validate_point(self, point: np.ndarray) -> None:
+        """Validate that a query point is 1D with one coordinate per space dimension."""
+        if point.shape != (self.ndims,):
+            n_coordinates = point.shape[-1] if point.ndim else 0
+            if point.ndim == 1:
+                raise ValueError(
+                    self._describe_dimension_error(n_coordinates, "point has")
+                )
+            raise ValueError(
+                f"point must have shape ({self.ndims},), got {point.shape}"
+            )
 
     def _describe_dimension_error(self, n_coordinates: int, subject: str) -> str:
         """Return the message for a point with the wrong number of coordinates."""

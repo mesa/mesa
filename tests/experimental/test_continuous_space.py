@@ -250,6 +250,33 @@ def test_agent_position_invalid_dimensions():
         agent.position = np.array([5.0])
 
 
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize(
+    "bad_point",
+    [
+        [2.0],
+        [2.0, 4.0, 6.0],
+        2.0,
+        np.array([[2.0], [4.0]]),
+        np.array([[2.0, 4.0]]),
+    ],
+)
+def test_continuous_space_queries_reject_wrong_point_shape(torus, bad_point):
+    """Distance, difference vector, and neighborhood queries reject wrong-shaped points."""
+    model = Model(rng=1)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    ContinuousSpaceAgent(space, model, position=[2.0, 4.0])
+
+    with pytest.raises(ValueError):
+        space.calculate_distances(bad_point)
+    with pytest.raises(ValueError):
+        space.calculate_difference_vector(bad_point)
+    with pytest.raises(ValueError):
+        space.get_agents_in_radius(bad_point, radius=2.0)
+    with pytest.raises(ValueError):
+        space.get_k_nearest_agents(bad_point, k=1)
+
+
 def test_in_bounds_edges_and_dimensions():
     """in_bounds includes the edges, rejects NaN, and needs one value per dimension."""
     space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
