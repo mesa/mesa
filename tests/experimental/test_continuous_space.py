@@ -4,9 +4,10 @@ import pickle
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from mesa import Model
+from mesa import Agent, Model
 from mesa.agent import AgentSet
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 
@@ -288,6 +289,14 @@ def test_in_bounds_several_points():
     assert space.in_bounds([[1, 2], (3, 4)])
     assert not space.in_bounds([(1, 2), (-1, 4)])
     assert space.in_bounds(np.empty((0, 2)))
+
+    # Labelled array-like coordinates use their values, not index labels.
+    assert space.in_bounds(pd.Series([1, 2], index=[10, 20]))
+    assert not space.in_bounds(pd.Series([1, 30], index=[10, 20]))
+    assert space.in_bounds(pd.Series([1, 2], index=["x", "y"]))
+
+    assert space.in_bounds(pd.DataFrame([[1, 2], [3, 4]], columns=[10, 20]))
+    assert not space.in_bounds(pd.DataFrame([[1, 2], [3, 30]], columns=[10, 20]))
 
     message = "points have 3 coordinates, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
@@ -930,3 +939,123 @@ def test_new_agent_does_not_inherit_a_removed_position():
     np.testing.assert_array_equal(agent.position, [7.0, 8.0])
     assert space.agent_positions.shape == (1, 2)
     assert not np.isnan(space.agent_positions).any()
+
+
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("radius", [3, 4])
+def test_distance_query_allows_removal_during_iteration(torus, radius):
+    """All qualifying agents must be removed without skipping any."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    original = [
+        ContinuousSpaceAgent(space, model, position=[x, 0]) for x in (1, 2, 3, 4)
+    ]
+
+    distances, agents = space.calculate_distances([0, 0])
+
+    for agent, distance in zip(agents, distances):
+        if distance <= radius:
+            agent.remove()
+
+    expected = original[radius:]
+    assert list(space.agents) == expected
+    assert list(model.agents) == expected
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_distance_query_preserves_alignment_after_removal(torus):
+    """Previously returned distances must stay aligned with their agents."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    original = [ContinuousSpaceAgent(space, model, position=[x, 0]) for x in (1, 2, 3)]
+
+    distances, agents = space.calculate_distances([0, 0])
+    original[0].remove()
+
+    assert agents == original
+    np.testing.assert_allclose(distances, [1, 2, 3])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_distance_query_preserves_results_after_addition(torus):
+    """Adding agents must not change previously returned query results."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=[1, 0])
+    distances, agents = space.calculate_distances([0, 0])
+
+    ContinuousSpaceAgent(space, model, position=[2, 0])
+
+    assert agents == [agent]
+    assert len(agents) == len(distances)
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_distance_query_returns_independent_agent_list(torus):
+    """Changing the returned list must not alter space membership."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=[1, 0])
+    _, agents = space.calculate_distances([0, 0])
+
+    agents.clear()
+
+    assert list(space.agents) == [agent]
+    assert len(space.agent_positions) == 1
+    assert agent in model.agents
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["calculate_distances", "calculate_difference_vector"],
+)
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("mixed_agents", [False, True])
+def test_spatial_query_rejects_foreign_agent(method, torus, mixed_agents):
+    """Spatial queries must reject agents belonging to another space."""
+    model = Model(rng=42)
+
+    space_a = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    space_b = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent_a = ContinuousSpaceAgent(space_a, model, position=[1.0, 0.0])
+    agent_b = ContinuousSpaceAgent(space_b, model, position=[8.0, 0.0])
+
+    agents = [agent_a, agent_b] if mixed_agents else [agent_b]
+
+    with pytest.raises(ValueError):
+        getattr(space_a, method)([0.0, 0.0], agents=agents)
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["calculate_distances", "calculate_difference_vector"],
+)
+def test_spatial_query_rejects_removed_agent(method):
+    """Removed agents must not participate in spatial queries."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=[1.0, 0.0])
+    agent.remove()
+
+    with pytest.raises(ValueError):
+        getattr(space, method)([0.0, 0.0], agents=[agent])
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["calculate_distances", "calculate_difference_vector"],
+)
+def test_spatial_query_rejects_unplaced_agent(method):
+    """Agents without a spatial location must be rejected."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = Agent(model)
+
+    with pytest.raises(ValueError, match="Agent is not in this space"):
+        getattr(space, method)([0.0, 0.0], agents=[agent])

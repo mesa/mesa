@@ -9,7 +9,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
-from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgba
+from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize, to_rgba
 from matplotlib.figure import Figure
 from matplotlib.markers import MarkerStyle
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
@@ -276,8 +276,14 @@ class MatplotlibBackend(AbstractRenderer):
                 if isinstance(color, int | float | np.number)
                 else to_rgba("none" if color is None else color, alpha=alpha)
             )
-            arguments["marker"].append(get_marker(aps.marker))
-            arguments["zorder"].append(aps.zorder)
+            arguments["marker"].append(
+                get_marker(
+                    aps.marker if aps.marker is not None else style_fields.get("marker")
+                )
+            )
+            arguments["zorder"].append(
+                aps.zorder if aps.zorder is not None else style_fields.get("zorder")
+            )
             arguments["alpha"].append(alpha)
             arguments["edgecolors"].append(
                 to_rgba(aps.edgecolors, alpha=alpha)
@@ -474,6 +480,14 @@ class MatplotlibBackend(AbstractRenderer):
                         kwargs.get("vmax"),
                     )
                 )
+                # Widening below vmax by one can cross zero on a log scale.
+                if (
+                    isinstance(numeric_color_norm, LogNorm)
+                    and kwargs.get("vmin") is None
+                    and kwargs.get("vmax") is not None
+                    and numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax
+                ):
+                    numeric_color_norm.vmin = numeric_color_norm.vmax / 2
             numeric_color_map = (
                 numeric_colorizer.cmap
                 if numeric_colorizer is not None
@@ -489,15 +503,32 @@ class MatplotlibBackend(AbstractRenderer):
             for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
                 kwargs.pop(key, None)
 
+        # scatter takes a single marker, so agents are drawn together and then each
+        # gets the path of its own marker. It colors filled and unfilled markers
+        # differently, so those stay apart.
+        paths = {}
+        marker_kinds = np.zeros(len(codes), dtype=int)
+        kinds = {}
         for mark in regular_markers:
-            mask_marker = marker_ids == codes[mark]
+            style = mark if isinstance(mark, MarkerStyle) else MarkerStyle(mark)
+            code = codes[mark]
+            paths[code] = style.get_path().transformed(style.get_transform())
+            kind = (style.is_filled(), style.get_fillstyle() == "none")
+            marker_kinds[code] = kinds.setdefault(kind, len(kinds))
+        distinct_markers = list(codes)
 
-            unique_zorders = np.unique(zorder[mask_marker])
+        for z_order in np.unique(zorder[scatter_mask]):
+            for kind in kinds.values():
+                mask = (
+                    scatter_mask
+                    & (zorder == z_order)
+                    & (marker_kinds[marker_ids] == kind)
+                )
+                if not mask.any():
+                    continue
+                group_ids = marker_ids[mask]
 
-            for z_order in unique_zorders:
-                zorder_mask = (zorder == z_order) & mask_marker
-
-                scatter_args = {k: v[zorder_mask] for k, v in arguments.items()}
+                scatter_args = {k: v[mask] for k, v in arguments.items()}
                 scatter_kwargs = kwargs.copy()
                 if precomputed_facecolors:
                     scatter_args.pop("alpha")
@@ -505,13 +536,15 @@ class MatplotlibBackend(AbstractRenderer):
                         scatter_kwargs.pop(key, None)
 
                 collection = self.ax.scatter(
-                    loc_x[zorder_mask],
-                    loc_y[zorder_mask],
-                    marker=mark,
+                    loc_x[mask],
+                    loc_y[mask],
+                    marker=distinct_markers[group_ids[0]],
                     zorder=z_order,
                     **scatter_args,
                     **scatter_kwargs,
                 )
+                if (group_ids != group_ids[0]).any():
+                    collection.set_paths([paths[code] for code in group_ids])
                 if numeric_color_norm is not None:
                     collection.set_cmap(numeric_color_map)
                     collection.set_norm(numeric_color_norm)
@@ -576,7 +609,7 @@ class MatplotlibBackend(AbstractRenderer):
             if isinstance(space, OrthogonalGrid):
                 if color:
                     data = data.T
-                    norm = Normalize(vmin=vmin, vmax=vmax)
+                    norm = Normalize(vmin=vmin, vmax=vmax, clip=True)
                     normalized_data = np.where(np.isfinite(data), norm(data), 0.0)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
