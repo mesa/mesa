@@ -402,54 +402,6 @@ class Scenario:
         return scenarios
 
     @classmethod
-    def from_product(
-        cls,
-        parameters: Mapping[str, Iterable[Any]],
-        *,
-        rng: SeedLike | None = None,
-        replications: int | None = None,
-    ) -> list[Scenario]:
-        """Turn a mapping of parameter iterables into a list of scenarios.
-
-        Args:
-           parameters: Mapping of parameter names to iterables of values.
-           rng: Seed for the random number generator. Accepts any value accepted by
-               numpy.random.default_rng(). Passed to every scenario in the same way
-               as ``from_dataframe``.
-           replications: the number of replications to create for each scenario
-
-        Returns:
-           a list of scenario instances
-        """
-        if not isinstance(parameters, Mapping):
-            raise TypeError(
-                "parameters must be a mapping of parameter names to iterables"
-            )
-        if not parameters:
-            return []
-
-        names = list(parameters.keys())
-        value_lists: list[list[Any]] = []
-        for name, values in parameters.items():
-            if isinstance(values, (str, bytes)) or not isinstance(values, Iterable):
-                raise TypeError(
-                    f"Parameter '{name}' must be an iterable of values, not {type(values).__name__}."
-                )
-            value_lists.append(list(values))
-
-        scenarios = []
-        for i, combo in enumerate(product(*value_lists)):
-            scenario = cls(
-                rng=rng, scenario_id=i, **dict(zip(names, combo, strict=True))
-            )
-            if replications is None:
-                scenarios.append(scenario)
-            else:
-                scenarios.extend(scenario.spawn_replications(replications))
-
-        return scenarios
-
-    @classmethod
     def from_ndarray(
         cls,
         experiments: np.ndarray,
