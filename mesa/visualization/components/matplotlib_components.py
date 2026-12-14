@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
-from mesa.visualization.utils import update_counter
+from mesa.visualization.utils import missing_measure_message, update_counter
 
 
 def make_plot_measure(*args, **kwargs):  # noqa: D103
@@ -79,6 +79,18 @@ def PlotMatplotlib(
     fig = Figure()
     ax = fig.subplots()
     df = model.datacollector.get_model_vars_dataframe()
+    # A measure that the collector never created is an error, not something to
+    # plot around: a typo in a measure name has to fail loudly.
+    if isinstance(measure, str):
+        measures = [measure]
+    elif isinstance(measure, dict | list | tuple):
+        measures = list(measure)
+    else:
+        measures = []
+    for m in measures:
+        if m not in df.columns:
+            raise KeyError(missing_measure_message(m, df.columns))
+
     if isinstance(measure, str):
         ax.plot(df.loc[:, measure])
         ax.set_ylabel(measure)

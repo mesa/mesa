@@ -1,3 +1,5 @@
+import solara
+
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheep, WolfSheepScenario
 from mesa.visualization import (
@@ -72,10 +74,26 @@ def post_process_lines(ax):
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.9))
 
 
-lineplot_component = make_plot_component(
+lineplot_with_grass, _ = make_plot_component(
     {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"},
     post_process=post_process_lines,
 )
+lineplot_without_grass, _ = make_plot_component(
+    {"Wolves": "tab:orange", "Sheep": "tab:cyan"},
+    post_process=post_process_lines,
+)
+
+
+@solara.component
+def lineplot_component(model):
+    """Plot the measures this model collects.
+
+    The collector only has a Grass column when grass is enabled, so asking the
+    plot for it with grass off would fail.
+    """
+    plot = lineplot_with_grass if model.grass else lineplot_without_grass
+    return plot(model)
+
 
 model = WolfSheep(scenario=WolfSheepScenario(grass=True))
 renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(wolf_sheep_portrayal)
