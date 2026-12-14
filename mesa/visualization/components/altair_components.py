@@ -12,7 +12,7 @@ from matplotlib import rcParams
 from mesa.mesa_logging import create_module_logger
 from mesa.visualization.utils import (
     convert_to_vega_color,
-    missing_measure_message,
+    report_missing_measure,
     update_counter,
 )
 
@@ -46,14 +46,22 @@ def make_altair_plot_component(
             stacklevel=3,  # the make_plot_component call
         )
 
+    # One set per plot component, so a measure that was never collected is
+    # logged once for this plot instead of once per render.
+    reported = set()
+
     def MakePlotAltair(model):
-        return PlotAltair(model, measure, post_process=post_process, grid=grid)
+        return PlotAltair(
+            model, measure, post_process=post_process, grid=grid, reported=reported
+        )
 
     return (MakePlotAltair, page)
 
 
 @solara.component
-def PlotAltair(model, measure, post_process: Callable | None = None, grid=False):
+def PlotAltair(
+    model, measure, post_process: Callable | None = None, grid=False, reported=None
+):
     """Create an Altair-based plot for a measure or measures.
 
     Args:
@@ -63,6 +71,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         post_process: A user-specified callable for post-processing, called
             with the Altair Chart instance.
         grid: Bool to draw grid or not.
+        reported: measures this plot has already reported, so a missing one is
+            logged once per plot instead of once per render.
 
     Returns:
         solara.FigureAltair: A component for rendering the plot.
@@ -83,7 +93,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     # rest instead of failing on a column that does not exist.
     for m in measures_to_plot:
         if m not in df.columns:
-            logger.warning(missing_measure_message(m, df.columns))
+            report_missing_measure(m, df.columns, reported)
     measures_to_plot = [m for m in measures_to_plot if m in df.columns]
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
