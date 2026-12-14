@@ -356,14 +356,12 @@ class ContinuousSpace:
         Raises:
             ValueError: If a point doesn't have one coordinate per dimension.
         """
-        if not isinstance(point, np.ndarray):
-            # Several points (a nested sequence) and a single number go through numpy
-            try:
-                use_numpy = len(point) and isinstance(point[0], Sequence | np.ndarray)
-            except TypeError:  # a number such as 5.0 or np.float64(5.0) has no len
-                use_numpy = True
-            if use_numpy:
-                point = np.asarray(point)
+        # Only lists and tuples use positional indexing directly.
+        if not isinstance(point, np.ndarray) and (
+            type(point) not in (list, tuple)
+            or (point and isinstance(point[0], Sequence | np.ndarray))
+        ):
+            point = np.asarray(point)
 
         if isinstance(point, np.ndarray) and point.ndim != 1:
             n_coordinates = point.shape[-1] if point.ndim else 0
