@@ -9,14 +9,11 @@ import pandas as pd
 import solara
 from matplotlib import rcParams
 
-from mesa.mesa_logging import create_module_logger
 from mesa.visualization.utils import (
     convert_to_vega_color,
     missing_measure_message,
     update_counter,
 )
-
-logger = create_module_logger(__name__)
 
 
 def make_altair_plot_component(
@@ -83,7 +80,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     for m in measures_to_plot:
         if m not in df.columns:
             raise KeyError(missing_measure_message(m, df.columns))
-    measures_to_plot = [m for m in measures_to_plot if m in df.columns]
+
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
         {
@@ -107,7 +104,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     if len(measures_to_plot) > 0:
         if isinstance(measure, dict):
-            colors = [color for m, color in measure.items() if m in df.columns]
+            colors = list(measure.values())
         else:
             # Matplotlib's colour cycle, in the order the measures are given
             cycle = rcParams["axes.prop_cycle"].by_key()["color"]
