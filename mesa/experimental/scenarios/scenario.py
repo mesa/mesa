@@ -116,8 +116,8 @@ class Scenario:
                 continue
             annotations = getattr(base, "__annotations__", {})
             for key in annotations:
-                if hasattr(base, key) and not key.startswith("_"):
-                    defaults[key] = getattr(base, key)
+                if hasattr(cls, key) and not key.startswith("_"):
+                    defaults[key] = getattr(cls, key)
 
         cls._scenario_defaults = defaults
 
