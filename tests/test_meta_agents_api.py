@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+from copy import deepcopy
 
 import pytest
 
@@ -435,6 +436,27 @@ def test_query_memberships_with_agent_object():
     assert (agent, group_a, "member") in triplets
     assert (agent, group_b, "member") in triplets
     assert len(triplets) == 2
+
+
+def test_dissolve_rejects_group_from_original_model():
+    """A copied manager must leave both models intact for a foreign group."""
+    base = Model()
+    original = MetaAgents(base)
+    member = Agent(base)
+    home = original.create("Household", [member])
+    district = original.create("District", [home])
+    trial = deepcopy(base).meta_agents
+    trial_memberships = trial.backend.as_triplets()
+
+    with pytest.raises(ValueError, match=r"^entity belongs to a different model$"):
+        trial.dissolve(home)
+
+    original.backend.assert_invariants()
+    trial.backend.assert_invariants()
+    assert home in base.agents
+    assert home in original.members_of(district)
+    assert member in original.members_of(home)
+    assert trial.backend.as_triplets() == trial_memberships
 
 
 def test_dissolve_with_agent_object():
