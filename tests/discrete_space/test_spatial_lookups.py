@@ -73,7 +73,7 @@ def test_hex_grid_lookups():
     # The exact upper edge still belongs to the last cell, including on
     # shifted odd rows.
     assert grid.find_nearest_cell([width_px, 1.5]).coordinate == (3, 1)
-    assert grid.find_nearest_cell([width_px, 6.0]).coordinate == (3, 3)
+    assert grid.find_nearest_cell([width_px, 5.5]).coordinate == (3, 3)
 
     # A bounded HexGrid raises outside its physical extents, like the
     # orthogonal grids, instead of returning the closest edge cell.
@@ -81,13 +81,42 @@ def test_hex_grid_lookups():
     for outside in (
         [-100.0, -100.0],
         [1000.0, 2.0],
-        [-0.1, 2.0],
-        [2.0, -0.1],
+        [-1.0, 2.0],
+        [2.0, -1.1],
         [width_px + 0.1, 2.0],
-        [2.0, height_px + 0.1],
+        [2.0, height_px],
     ):
         with pytest.raises(ValueError, match="outside grid bounds"):
             grid.find_nearest_cell(outside)
+
+    # The left edge of the shifted odd rows counts as inside, within the
+    # same tolerance as the upper edge.
+    assert grid.find_nearest_cell([-math.sqrt(3) / 2 - 1e-12, 1.5]).coordinate == (
+        0,
+        1,
+    )
+
+    # A single row has no shifted odd row, so its left edge is x = 0.
+    single_row = HexGrid((4, 1), torus=False, random=random.Random(42))
+    with pytest.raises(ValueError, match="outside grid bounds"):
+        single_row.find_nearest_cell([-0.5, 0.0])
+
+    # Positions that are not 2D are refused.
+    for wrong_shape in ([1.0], [1.0, 1.0, 1.0]):
+        with pytest.raises(ValueError):
+            grid.find_nearest_cell(wrong_shape)
+
+
+@pytest.mark.parametrize("dimensions", [(5, 5), (4, 7)])
+def test_hex_grid_finds_cell_at_points_inside_edge_cells(dimensions):
+    """Every point inside a hexagon, including the edge ones, finds that cell."""
+    grid = HexGrid(dimensions, torus=False, random=random.Random(42))
+
+    for cell in grid.all_cells:
+        for k in range(6):
+            angle = math.radians(30 + 60 * k)
+            point = cell.position + 0.95 * np.array([math.cos(angle), math.sin(angle)])
+            assert grid.find_nearest_cell(point) is cell
 
 
 @pytest.mark.parametrize("torus", [False, True])
