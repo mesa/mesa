@@ -2993,6 +2993,64 @@ def test_grid_empties_3d_and_pickle_roundtrip() -> None:
 
     restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
     assert [c.coordinate for c in restored.empties] == expected_coords
+def test_grid_empty_layer_tracks_multi_agent_transitions() -> None:
+    """Empty layer and cell flags stay consistent across 0 <-> 1 <-> 2 agent counts."""
+    model = Model()
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+
+    assert cell.is_empty
+    assert cell.empty
+    assert bool(grid.empty[1, 1]) is True
+
+    a1.cell = cell
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a2.cell = cell
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a1.cell = None
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a2.cell = None
+    assert cell.is_empty
+    assert cell.empty
+    assert bool(grid.empty[1, 1]) is True
+
+
+def test_standalone_cell_empty_tracks_multi_agent_transitions() -> None:
+    """Standalone Cell.empty and is_empty stay consistent across 0 <-> 1 <-> 2 agents."""
+    model = Model()
+    cell = Cell((0, 0), random=model.random)
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+
+    assert cell.is_empty
+    assert cell.empty
+
+    cell.add_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.add_agent(a2)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.remove_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.remove_agent(a2)
+    assert cell.is_empty
+    assert cell.empty
 
 
 _SPACE_FACTORIES = {
@@ -3080,3 +3138,15 @@ def test_cell_collection_select_falsey_callable():
     assert not cell_filter
     assert len(collection.select(cell_filter)) == 0
     assert len(collection.select()) == 9
+
+
+def test_cell_collection_warns_without_random():
+    """CellCollection warns when no random generator is given."""
+    with pytest.warns(UserWarning):
+        CellCollection([])
+
+
+def test_cell_collection_repr():
+    """The repr shows the class name and its cells."""
+    collection = CellCollection([], random=random.Random(1))
+    assert repr(collection) == "CellCollection({})"

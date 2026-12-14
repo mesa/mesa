@@ -223,6 +223,30 @@ def test_epstein():  # noqa: D103
     assert ref() is None
 
 
+def test_pd_grid_first_step_copies_best_neighbor():
+    """The first strategy update should follow the starting moves' payoffs."""
+    model = PdGrid(
+        scenario=PrisonersDilemmaScenario(
+            rng=7, width=10, height=10, activation_order="Simultaneous"
+        )
+    )
+    start = {agent: agent.move for agent in model.agents}
+
+    def payoff(agent):
+        return sum(
+            model.payoff[(start[agent], start[other])]
+            for other in agent.cell.neighborhood.agents
+        )
+
+    model.step()
+
+    for agent in model.agents:
+        players = [*agent.cell.neighborhood.agents, agent]
+        best = max(payoff(player) for player in players)
+        best_moves = {start[p] for p in players if payoff(p) == best}
+        assert agent.move in best_moves
+
+
 def test_pd_grid():  # noqa: D103
     from mesa.examples.advanced.pd_grid import app  # noqa: PLC0415
 
