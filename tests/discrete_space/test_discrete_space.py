@@ -3225,10 +3225,10 @@ def test_neighborhood_bfs_preserves_order(radius, include_center):
     model = Model(rng=42)
     a, b, c, d, e, f = (Cell((i,), random=model.random) for i in range(6))
 
-    a.connect(a, key=(0,))
-    a.connect(b, key=(1,))
-    a.connect(c, key=(2,))
-    a.connect(b, key=(3,))
+    a.connect(a)
+    a.connect(b)
+    a.connect(c)
+    a.connect(b)  # connecting again keeps a single connection
 
     b.connect(d)
     c.connect(d)
@@ -3297,20 +3297,18 @@ def test_neighborhood_bfs_custom_cell_equality(include_center):
     assert center != Cell((0,))
     equivalent_center = CoordinateCell((0,))
     b = CoordinateCell((1,))
-    equivalent_b = CoordinateCell((1,))
     c = CoordinateCell((2,))
     d = CoordinateCell((3,))
-    e = CoordinateCell((4,))
 
-    center.connect(equivalent_center, key=(0,))
-    center.connect(b, key=(1,))
-    center.connect(equivalent_b, key=(2,))
+    # Connections are keyed by coordinate, so a cell can have at most one
+    # neighbor per coordinate. A neighbor equal to the center is still left out.
+    center.connect(equivalent_center)
+    center.connect(b)
 
     equivalent_center.connect(c)
     b.connect(d)
-    equivalent_b.connect(e)
 
-    expected = [b, c, d, e]
+    expected = [b, c, d]
     if include_center:
         expected.append(center)
 
