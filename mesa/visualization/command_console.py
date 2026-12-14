@@ -407,7 +407,7 @@ def ConsoleInput(on_submit, on_up, on_down):
         dense=True,
         height="auto",
         background_color="transparent",
-        style_="font-family: monospace; border: none; box-shadow: none; padding: 0; margin: 0; background-color: transparent; color: #000; flex-grow: 1;",
+        style_="font-family: monospace; border: none; box-shadow: none; padding: 0; margin: 0; background-color: transparent; flex-grow: 1;",
         placeholder="",
         solo=False,
         filled=False,
