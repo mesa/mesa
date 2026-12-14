@@ -1,8 +1,9 @@
 """BaseDataRecorder for the Custom Data Recorders.
 
 Subclasses must implement:
+    - _initialize_dataset_storage: Prepare storage for a dataset
     - _store_dataset_snapshot: Store a single dataset snapshot
-    - _get_dataset_dataframe: Retrieve stored data as DataFrame
+    - get_table_dataframe: Retrieve stored data as DataFrame
     - clear: Clear stored data
     - summary: Return collection status summary
 
@@ -11,12 +12,16 @@ The base class handles:
     - Collection interval management
     - Dataset configuration
     - Enable/disable logic
+    - Asking datasets for snapshots
 
 
 Key Design Principles:
     1. ABC-based design for custom storage backends
     2. Separation of concerns: BaseDataRecorder(owns config) vs CustomRecorder(owns storage)
     3. Observable-based collection
+
+A snapshot is a ``pyarrow.RecordBatch`` whose first column is ``time``. All
+recorders store the same snapshots, so their DataFrames agree.
 """
 
 from __future__ import annotations
@@ -27,7 +32,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+import pyarrow as pa
 
+from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 
 if TYPE_CHECKING:
@@ -243,7 +250,7 @@ class BaseDataRecorder(ABC):
     def _record_dataset(
         self, name: str, time: int | float, is_overwrite: bool = False
     ) -> None:
-        """Record the current data of a dataset at the given time.
+        """Record a snapshot of a dataset at the given time.
 
         This is the single place where all collection paths (time changes,
         the end of a run, and manual ``collect()``) record a dataset.
@@ -257,34 +264,29 @@ class BaseDataRecorder(ABC):
                 overwrite would delete rows the snapshot does not include again.
         """
         dataset = self.registry.datasets[name]
-        if self._is_append_only(dataset):
+        append_only = self._is_append_only(dataset)
+        if append_only:
             is_overwrite = False
-        data_snapshot = self._take_snapshot(name, dataset)
-        self._store_dataset_snapshot(name, time, data_snapshot, is_overwrite)
+            recorded = self._rows_recorded.get(name, 0)
+            snapshot = dataset.take_snapshot(time, since=recorded)
+        else:
+            snapshot = dataset.take_snapshot(time)
+        self._store_dataset_snapshot(name, time, snapshot, is_overwrite)
+        if append_only:
+            # Only counted once stored, so rows a failed store didn't keep are
+            # included again in the next snapshot.
+            self._rows_recorded[name] = recorded + snapshot.num_rows
 
     @staticmethod
     def _is_append_only(dataset: Any) -> bool:
         """Return whether rows are only ever added to the dataset.
 
-        Such a dataset (e.g., a TableDataSet) defines ``get_rows_since``. The
+        Such a dataset (e.g., a TableDataSet) defines ``get_rows_since``, and
+        its ``take_snapshot`` takes the number of rows already recorded. The
         method is looked up on the type, so only dataset classes that define
         it qualify (not, e.g., objects with dynamic attributes such as mocks).
         """
         return getattr(type(dataset), "get_rows_since", None) is not None
-
-    def _take_snapshot(self, name: str, dataset: Any) -> Any:
-        """Return the data to store for a dataset at this collection.
-
-        For an append-only dataset only the rows added since the previous
-        collection are returned, because the dataset itself is cumulative.
-        For all other datasets this is simply ``dataset.data``.
-        """
-        if not self._is_append_only(dataset):
-            return dataset.data
-
-        rows = dataset.get_rows_since(self._rows_recorded.get(name, 0))
-        self._rows_recorded[name] = self._rows_recorded.get(name, 0) + len(rows)
-        return rows
 
     @abstractmethod
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
@@ -295,15 +297,15 @@ class BaseDataRecorder(ABC):
         self,
         dataset_name: str,
         time: int | float,
-        data: Any,
+        snapshot: Snapshot,
         is_overwrite: bool = False,
     ) -> None:
-        """Store a single snapshot of data.
+        """Store a single snapshot.
 
         Args:
             dataset_name: Name of the dataset being stored.
             time: Simulation time of this snapshot.
-            data: The data to store.
+            snapshot: The snapshot to store, with ``time`` as its first column.
             is_overwrite: If True, replace the most recently stored
                 snapshot for this dataset instead of appending a new one.
                 Every concrete recorder gets this from both collection
@@ -399,6 +401,11 @@ class BaseDataRecorder(ABC):
                 f"Dataset '{dataset.name}' is not in this model's data registry; "
                 "register it before recording it"
             )
+        if not callable(getattr(dataset, "take_snapshot", None)):
+            raise TypeError(
+                f"Dataset '{dataset.name}' has no take_snapshot method, so it "
+                "can't be recorded"
+            )
         check_closed = getattr(dataset, "_check_closed", None)
         if check_closed is not None:
             check_closed()
@@ -413,6 +420,19 @@ class BaseDataRecorder(ABC):
         """Get DataFrames for all datasets."""
         return {name: self.get_table_dataframe(name) for name in self.configs}
 
+    def _to_dataframe(self, name: str, snapshots: list[Snapshot]) -> pd.DataFrame:
+        """Return the stored snapshots of a dataset as one DataFrame.
+
+        A column that was missing in early snapshots has the null type there,
+        and gets the type of the later snapshots. Without snapshots, the
+        DataFrame still has the dataset's columns.
+        """
+        if not snapshots:
+            dataset = self.registry.datasets[name]
+            schema = dataset.schema.insert(0, TIME_FIELD)
+            return pa.Table.from_batches([], schema=schema).to_pandas()
+        return _concat_snapshots(snapshots).to_pandas()
+
     @abstractmethod
     def summary(self) -> dict[str, Any]:
         """Get collection status summary."""
@@ -421,3 +441,21 @@ class BaseDataRecorder(ABC):
     #     """Cleanup when recorder is destroyed."""
     #     with contextlib.suppress(ValueError, KeyError):
     #         self.model.unobserve("time", ObservableSignals.CHANGE, self._on_time_change)
+
+
+def _concat_snapshots(snapshots: list[Snapshot]) -> pa.Table:
+    """Join snapshots into one table.
+
+    Snapshots of one dataset only differ in type where a column changed from
+    the null type to its real type, which ``promote_options="default"`` allows.
+    """
+    groups: list[list[Snapshot]] = []
+    for snapshot in snapshots:
+        if groups and groups[-1][-1].schema == snapshot.schema:
+            groups[-1].append(snapshot)
+        else:
+            groups.append([snapshot])
+    tables = [pa.Table.from_batches(group) for group in groups]
+    if len(tables) == 1:
+        return tables[0]
+    return pa.concat_tables(tables, promote_options="default")
