@@ -121,7 +121,8 @@ class Cell:
         super().__init__()
         self.coordinate = coordinate  # Logical index
         if position is not None:
-            position = np.asarray(position, dtype=float)
+            # Copied, so the caller's array stays writeable and can't move the cell
+            position = np.array(position, dtype=float)
             position.flags.writeable = False
         self._position = position  # Physical position
         self.connections: dict[Coordinate, Cell] = {}

@@ -165,6 +165,21 @@ def test_cell_given_position_is_stored_as_read_only_floats():
         cell.position[0] = 5.0
 
 
+def test_cell_position_is_a_copy_of_the_given_array():
+    """A cell neither freezes the caller's array nor moves when the caller changes it."""
+    position = np.array([1.0, 2.0])
+    points = np.array([[0.0, 0.0], [5.0, 5.0]])
+    cell = Cell((0, 0), position=position)
+    row_cells = [Cell(i, position=point) for i, point in enumerate(points)]
+
+    position[0] = 3.0
+    points += 10.0
+
+    np.testing.assert_array_equal(cell.position, [1.0, 2.0])
+    np.testing.assert_array_equal(row_cells[0].position, [0.0, 0.0])
+    np.testing.assert_array_equal(row_cells[1].position, [5.0, 5.0])
+
+
 def test_hex_grid_lookups():
     """Test HexGrid Pointy-Topped positioning, KD-Tree, and Torus math."""
     grid = HexGrid((4, 4), torus=False, random=random.Random(42))
