@@ -1417,6 +1417,28 @@ def test_select_random_weighted_without_replacement_excludes_zero_weights():
     assert agents[3] not in sampled
 
 
+@pytest.mark.parametrize("sample_size", [1, 2, 3, 200])
+@pytest.mark.parametrize("draw", [0.0, 0.5])
+def test_select_random_weighted_without_replacement_stable_ties(
+    monkeypatch, sample_size, draw
+):
+    """Partial selection and sorting preserve insertion order for tied keys."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(240)]
+    agentset = AgentSet(agents, random=model.random)
+
+    weights = [0.0 if i % 6 == 0 else 1.0 for i in range(240)]
+    expected = [a for a, w in zip(agents, weights) if w > 0]
+
+    draws = iter([draw] * 200)
+    monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
+
+    sampled = agentset.select_random(sample_size, weights=weights, replace=False)
+
+    assert list(sampled) == expected[:sample_size]
+    assert next(draws, None) is None
+
+
 def test_select_random_weighted_without_replacement_handles_tiny_weights():
     """Tiny positive weights retain their relative ordering."""
     model = Model()

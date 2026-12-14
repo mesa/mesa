@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import heapq
 import itertools
 import math
 import operator
@@ -37,6 +38,9 @@ if TYPE_CHECKING:
 
 
 _MISSING = object()
+
+# Partial selection is faster for small samples; use a conservative 1% cutoff.
+_WEIGHTED_SAMPLE_SORT_RATIO = 100
 
 
 def _resolve_weights(
@@ -364,8 +368,17 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                         "replace=False."
                     )
 
-                keys.sort(key=lambda x: x[0])
-                chosen = [agent for _, agent in keys[:sample_size]]
+                if (
+                    sample_size == 1
+                    or sample_size * _WEIGHTED_SAMPLE_SORT_RATIO
+                    <= positive_weight_count
+                ):
+                    selected = heapq.nsmallest(sample_size, keys, key=lambda x: x[0])
+                else:
+                    keys.sort(key=lambda x: x[0])
+                    selected = keys[:sample_size]
+
+                chosen = [agent for _, agent in selected]
 
         return self._update(chosen) if inplace else type(self)(chosen, self.random)
 
