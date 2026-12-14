@@ -443,8 +443,8 @@ class EventGenerator:
         """Schedule the next execution at now + interval, not before schedule.start.
 
         Returns:
-            True if it was scheduled. False if it would pass schedule.end;
-            the generator is then FINISHED.
+            True if scheduled. False if the interval callable paused, canceled
+            or rescheduled the generator, or if passing schedule.end finished it.
 
         Raises:
             Exception: Whatever computing the interval raised; the generator
@@ -455,6 +455,11 @@ class EventGenerator:
         except Exception:
             self._end(EventGeneratorState.FAILED)
             raise
+        if (
+            self._state is not EventGeneratorState.ACTIVE
+            or self._current_event is not None
+        ):
+            return False
         if self.schedule.start is not None:
             # Only matters for a resume before the first execution.
             next_time = max(next_time, self.schedule.start)

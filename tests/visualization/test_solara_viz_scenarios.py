@@ -262,3 +262,65 @@ def test_reset_with_dynamic_scenario_parameters(scenario_class):
         assert len(model.value.agents) == 60
     finally:
         rc.close()
+
+
+class RandomWalker(mesa.Agent):
+    """An agent performing a one-dimensional random walk."""
+
+    def __init__(self, model):
+        """Initialize the walker."""
+        super().__init__(model)
+        self.position = 0
+
+    def step(self):
+        """Move one unit in a randomly chosen direction."""
+        self.position += self.random.choice([-1, 1])
+
+
+class RandomWalkModel(mesa.Model):
+    """A random-walk simulation with a fixed population."""
+
+    def __init__(self, scenario):
+        """Initialize the simulation."""
+        super().__init__(scenario=scenario)
+        RandomWalker.create_agents(self, 100)
+
+    def step(self):
+        """Advance all walkers."""
+        self.agents.do("step")
+
+
+@pytest.mark.parametrize("model_parameters", [{}, {"rng": 123}])
+def test_reset_with_empty_scenario(model_parameters):
+    """Reset must recognize scenarios without user-defined parameters."""
+    model = solara.reactive(RandomWalkModel(Scenario(rng=42)))
+
+    assert not model.value.scenario
+    model.value.run_for(2)
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive(model_parameters),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        old_model = model.value
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+        assert model.value is not old_model
+        assert isinstance(model.value.scenario, Scenario)
+        assert model.value.time == 0
+        assert len(model.value.agents) == 100
+        assert all(a.position == 0 for a in model.value.agents)
+
+        if "rng" in model_parameters:
+            assert model.value.scenario.seed_sequence.entropy == 123
+    finally:
+        rc.close()
