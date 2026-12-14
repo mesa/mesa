@@ -2545,6 +2545,8 @@ def test_matplotlib_log_norm_preserves_masked_color_transparency():
     finally:
         plt.close(fig)
         plt.close(renderer.canvas.get_figure())
+
+
 @pytest.mark.parametrize("numeric", [False, True])
 @pytest.mark.parametrize("alpha", [0.5, 1.0])
 def test_partial_edgecolors_preserve_default_outline(numeric, alpha):
