@@ -481,6 +481,46 @@ def test_matplotlib_backend_draws_different_markers_together(markers, zorders, c
         np.testing.assert_allclose(collection.get_edgecolors()[0], to_rgba("red"))
 
 
+@pytest.mark.parametrize("cross_edge", [None, "black", "none"])
+def test_matplotlib_unfilled_marker_only_warns_for_explicit_edgecolor(cross_edge):
+    """An outline on a circle should not cause a warning for a separate cross."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    circle = CellAgent(model)
+    circle.cell = model.grid[0, 0]
+    cross = CellAgent(model)
+    cross.cell = model.grid[1, 0]
+    styles = {
+        circle: AgentPortrayalStyle(marker="o", color="blue", edgecolors="black"),
+        cross: AgentPortrayalStyle(marker="x", color="red", edgecolors=cross_edge),
+    }
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(styles.get)
+
+    # Treat the spurious warning as an error, while preserving the warning
+    # when the user supplies an edgecolor for the cross explicitly.
+    try:
+        if cross_edge is None:
+            renderer.render()
+        else:
+            with pytest.warns(
+                UserWarning, match="edgecolor/edgecolors.*unfilled marker"
+            ):
+                renderer.render()
+        renderer.canvas.figure.canvas.draw()
+        colors = {
+            int(position[0]): color
+            for collection in renderer.canvas.collections
+            if isinstance(collection, PathCollection)
+            for position, color in zip(
+                collection.get_offsets(), collection.get_edgecolors()
+            )
+        }
+        np.testing.assert_allclose(colors[0], to_rgba("black"))
+        np.testing.assert_allclose(colors[1], to_rgba("red"))
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
     """Image markers should respect portrayal alpha independently."""
     image_path = tmp_path / "marker.png"

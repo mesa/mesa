@@ -518,7 +518,7 @@ class MatplotlibBackend(AbstractRenderer):
         distinct_markers = list(codes)
 
         for z_order in np.unique(zorder[scatter_mask]):
-            for kind in kinds.values():
+            for (filled, hollow), kind in kinds.items():
                 mask = (
                     scatter_mask
                     & (zorder == z_order)
@@ -529,6 +529,18 @@ class MatplotlibBackend(AbstractRenderer):
                 group_ids = marker_ids[mask]
 
                 scatter_args = {k: v[mask] for k, v in arguments.items()}
+                # Missing edges are padded with the string "none". An
+                # explicit portrayal edgecolor is already an RGBA tuple.
+                if (
+                    not filled
+                    and not hollow
+                    and "edgecolors" in scatter_args
+                    and all(
+                        isinstance(edge, str) and edge == "none"
+                        for edge in scatter_args["edgecolors"]
+                    )
+                ):
+                    scatter_args.pop("edgecolors")
                 scatter_kwargs = kwargs.copy()
                 if precomputed_facecolors:
                     scatter_args.pop("alpha")
