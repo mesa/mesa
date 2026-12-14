@@ -684,6 +684,46 @@ def test_matplotlib_backend_forwards_scatter_kwargs_without_warning():
     assert scatter.call_args.kwargs["edgecolors"] == "red"
 
 
+def test_setup_agents_linewidths_kwarg_works_with_default_portrayal():
+    """setup_agents linewidths applies in Matplotlib when portrayal uses default."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[(0, 0)]
+
+    mpl_renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(edgecolors="black"),
+        linewidths=2.5,
+    )
+    ax = mpl_renderer.draw_agents()
+    assert ax.collections[0].get_linewidths()[0] == 2.5
+
+    alt_renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(edgecolors="black"),
+        linewidths=2.5,
+    )
+    with pytest.warns(UserWarning, match="linewidths"):
+        alt_renderer.draw_agents()
+
+
+def test_setup_agents_linewidths_kwarg_conflicts_with_explicit_portrayal():
+    """Explicit portrayal linewidths conflicts with setup_agents linewidths kwarg."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[(0, 0)]
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(edgecolors="black", linewidths=1.5),
+        linewidths=2.5,
+    )
+    with pytest.raises(
+        ValueError,
+        match="linewidths is specified in agent portrayal and via plotting kwargs",
+    ):
+        renderer.draw_agents()
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_setup_agents_shared_options_work_in_both_backends(backend):
     """Shared setup options configure titles, labels, and numeric colors."""
