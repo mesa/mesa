@@ -71,6 +71,10 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     else:
         measures_to_plot = list(dict.fromkeys(measure))
 
+    # A reporter can be missing: the model may only collect it in some
+    # configurations, so skip measures that were never collected instead of
+    # failing on a column that does not exist.
+    measures_to_plot = [m for m in measures_to_plot if m in df.columns]
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
         {
@@ -94,7 +98,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     if len(measures_to_plot) > 0:
         if isinstance(measure, dict):
-            colors = list(measure.values())
+            colors = [color for m, color in measure.items() if m in df.columns]
         else:
             # Matplotlib's colour cycle, in the order the measures are given
             cycle = rcParams["axes.prop_cycle"].by_key()["color"]
