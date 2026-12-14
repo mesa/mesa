@@ -276,8 +276,14 @@ class MatplotlibBackend(AbstractRenderer):
                 if isinstance(color, int | float | np.number)
                 else to_rgba("none" if color is None else color, alpha=alpha)
             )
-            arguments["marker"].append(get_marker(aps.marker))
-            arguments["zorder"].append(aps.zorder)
+            arguments["marker"].append(
+                get_marker(
+                    aps.marker if aps.marker is not None else style_fields.get("marker")
+                )
+            )
+            arguments["zorder"].append(
+                aps.zorder if aps.zorder is not None else style_fields.get("zorder")
+            )
             arguments["alpha"].append(alpha)
             arguments["edgecolors"].append(
                 to_rgba(aps.edgecolors, alpha=alpha)
