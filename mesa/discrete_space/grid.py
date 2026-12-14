@@ -732,14 +732,20 @@ class HexGrid(Grid[T]):
             position = np.array([position[0] % extents[0], position[1] % extents[1]])
         else:
             # Cell centers start at y = 0 and, on odd rows, x = 0, so the
-            # hexagons reach half a cell width left and one radius below
-            # and above the layout.
-            lower = (-cell_sizes[0] / 2, -1.0)
+            # hexagons reach half a cell width left (only if there is an odd
+            # row) and one radius below and above the layout.
+            lower = (
+                0.0 if self.dimensions[1] == 1 else -cell_sizes[0] / 2,
+                -1.0,
+            )
             upper = (extents[0], extents[1] - cell_sizes[1] + 1.0)
-            for i, value in enumerate(position):
+            for value, low, high, size in zip(
+                position, lower, upper, cell_sizes, strict=True
+            ):
                 # Like Grid.find_nearest_cell, a position within a
-                # billionth of a cell past the upper edge counts as on it.
-                if value < lower[i] or value > upper[i] + 1e-9 * cell_sizes[i]:
+                # billionth of a cell past an edge counts as on it.
+                tolerance = 1e-9 * size
+                if value < low - tolerance or value > high + tolerance:
                     raise ValueError(
                         f"Position {position.tolist()} is outside grid bounds. "
                         f"Dimensions: {self.dimensions}"
