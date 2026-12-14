@@ -1729,6 +1729,13 @@ def test_agentset_subclass_set_operations():
         assert group.random is model.random
         assert list(group) == [agent]
 
+    for n, sample_size in ((0.1, 0), (1, 1)):
+        sampled = cset.select_random(n)
+        assert type(sampled) is CustomAgentSet
+        assert sampled.random is model.random
+        assert len(sampled) == sample_size
+        assert set(sampled).issubset(cset)
+
     diff = cset - {a1}
     assert type(diff) is CustomAgentSet
     assert diff.random is model.random

@@ -315,7 +315,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             )
 
         if sample_size == 0:
-            return self._update([]) if inplace else type(self)([], self.random)
+            return self._update([]) if inplace else self._from_iterable([])
 
         items = self.to_list()
 
@@ -367,7 +367,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 keys.sort(key=lambda x: x[0])
                 chosen = [agent for _, agent in keys[:sample_size]]
 
-        return self._update(chosen) if inplace else type(self)(chosen, self.random)
+        return self._update(chosen) if inplace else self._from_iterable(chosen)
 
     def agg(
         self, attribute: str, func: Callable | Iterable[Callable]
@@ -996,24 +996,6 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
         del self._agents[agent]
 
     # These methods ensure that views returned to the user do not hold strong refs.
-
-    def select_random(
-        self,
-        n: int | float | np.integer | np.floating = 1,
-        *,
-        weights: str | Callable[[A], float] | Sequence[float] | None = None,
-        replace: bool = False,
-        inplace: bool = False,
-    ) -> AbstractAgentSet[A]:
-        """Select a random sample of agents. Returns a standard AgentSet (Weak Refs) if inplace=False."""
-        result = super().select_random(
-            n=n, weights=weights, replace=replace, inplace=inplace
-        )
-
-        if inplace:
-            return result
-
-        return AgentSet(result, self.random)
 
     def _from_iterable(self, it: Iterable[A]) -> AgentSet[A]:
         """Build a new result as a standard AgentSet (Weak Refs)."""
