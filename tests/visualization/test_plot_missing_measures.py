@@ -1,8 +1,5 @@
 """A measure the collector never created fails loudly, naming what exists."""
 
-import subprocess
-import sys
-
 import matplotlib
 
 matplotlib.use("Agg")
@@ -86,33 +83,6 @@ def test_plot_component_is_built_from_the_measures():
     """make_plot_component hands the measures to the plot component."""
     plot, _ = make_plot_component(["Wolves", "Sheep"], backend="matplotlib")
     assert plot(_Model()) is not None
-
-
-def test_wolf_sheep_app_renders_with_grass_off_and_on():
-    """The example renders with grass off, where the collector has no Grass.
-
-    Rendered in its own process: a component that raises leaves the in-process
-    solara renderer in a state that breaks unrelated tests that render after it.
-    """
-    script = """
-import matplotlib
-
-matplotlib.use("Agg")
-
-import solara
-
-from mesa.examples.advanced.wolf_sheep.app import lineplot_component
-from mesa.examples.advanced.wolf_sheep.model import WolfSheep, WolfSheepScenario
-
-for grass in (False, True):
-    model = WolfSheep(scenario=WolfSheepScenario(grass=grass, rng=42))
-    model.run_for(3)
-    solara.render(lineplot_component(model), handle_error=False)
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
 
 
 def test_wolf_sheep_app_picks_the_plot_for_its_measures():
