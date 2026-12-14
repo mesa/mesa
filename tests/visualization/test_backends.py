@@ -2518,6 +2518,35 @@ def test_setup_agents_rejects_vmin_greater_than_vmax(backend):
         )
 
 
+def test_matplotlib_log_norm_preserves_masked_color_transparency():
+    """Masked numeric agent colors remain transparent with log normalization."""
+    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), norm="log")
+    fig, ax = plt.subplots()
+
+    try:
+        reference = ax.scatter(
+            [0, 0, 0],
+            [0, 1, 2],
+            c=[0, 1, 10],
+            cmap="viridis",
+            norm="log",
+            alpha=1.0,
+        )
+        fig.canvas.draw()
+
+        (collection,) = (
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        )
+
+        np.testing.assert_allclose(
+            collection.get_facecolors(),
+            reference.get_facecolors(),
+        )
+    finally:
+        plt.close(fig)
+        plt.close(renderer.canvas.get_figure())
+
+
 @pytest.mark.parametrize("numeric", [False, True])
 @pytest.mark.parametrize("alpha", [0.5, 1.0])
 def test_partial_edgecolors_preserve_default_outline(numeric, alpha):

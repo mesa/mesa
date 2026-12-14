@@ -490,8 +490,9 @@ class MatplotlibBackend(AbstractRenderer):
                 if numeric_colorizer is not None
                 else get_colormap(kwargs.get("cmap", "viridis"), "agents")
             )
-            rgba = np.asarray(numeric_color_map(numeric_color_norm(colors)))
-            rgba[:, 3] = arguments["alpha"]
+            rgba = np.asarray(
+                numeric_color_map(numeric_color_norm(colors), alpha=arguments["alpha"])
+            )
             rgba[~np.isfinite(colors), 3] = 0
             arguments["c"] = rgba
             precomputed_facecolors = True
