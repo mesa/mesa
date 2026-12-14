@@ -3023,6 +3023,8 @@ def test_cells_outside_a_grid_have_no_directions():
     agent.cell = network[0]
     with pytest.raises(TypeError, match="needs a cell in a grid"):
         agent.move_relative(1)
+
+
 @pytest.mark.parametrize("factory", GRID_FACTORIES)
 def test_grid_empties_matches_cell_selection(factory) -> None:
     """Grid.empties matches all_cells.select(is_empty) across occupancy states."""
