@@ -9,7 +9,10 @@ import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
+from mesa.mesa_logging import create_module_logger
 from mesa.visualization.utils import missing_measure_message, update_counter
+
+logger = create_module_logger(__name__)
 
 
 def make_plot_measure(*args, **kwargs):  # noqa: D103
@@ -84,7 +87,7 @@ def PlotMatplotlib(
             ax.plot(df.loc[:, measure])
             ax.set_ylabel(measure)
         else:
-            warnings.warn(missing_measure_message(measure, df.columns), stacklevel=2)
+            logger.warning(missing_measure_message(measure, df.columns))
     elif isinstance(measure, dict):
         plotted = False
         for m, color in measure.items():
@@ -92,7 +95,7 @@ def PlotMatplotlib(
                 ax.plot(df.loc[:, m], label=m, color=color)
                 plotted = True
             else:
-                warnings.warn(missing_measure_message(m, df.columns), stacklevel=2)
+                logger.warning(missing_measure_message(m, df.columns))
         if plotted:
             ax.legend(loc="best")
     elif isinstance(measure, list | tuple):
@@ -102,7 +105,7 @@ def PlotMatplotlib(
                 ax.plot(df.loc[:, m], label=m)
                 plotted = True
             else:
-                warnings.warn(missing_measure_message(m, df.columns), stacklevel=2)
+                logger.warning(missing_measure_message(m, df.columns))
         if plotted:
             ax.legend(loc="best")
 
