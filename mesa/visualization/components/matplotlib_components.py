@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
-from mesa.visualization.utils import update_counter
+from mesa.visualization.utils import missing_measure_message, update_counter
 
 
 def make_plot_measure(*args, **kwargs):  # noqa: D103
@@ -80,16 +80,31 @@ def PlotMatplotlib(
     ax = fig.subplots()
     df = model.datacollector.get_model_vars_dataframe()
     if isinstance(measure, str):
-        ax.plot(df.loc[:, measure])
-        ax.set_ylabel(measure)
+        if measure in df.columns:
+            ax.plot(df.loc[:, measure])
+            ax.set_ylabel(measure)
+        else:
+            warnings.warn(missing_measure_message(measure, df.columns), stacklevel=2)
     elif isinstance(measure, dict):
+        plotted = False
         for m, color in measure.items():
-            ax.plot(df.loc[:, m], label=m, color=color)
-        ax.legend(loc="best")
+            if m in df.columns:
+                ax.plot(df.loc[:, m], label=m, color=color)
+                plotted = True
+            else:
+                warnings.warn(missing_measure_message(m, df.columns), stacklevel=2)
+        if plotted:
+            ax.legend(loc="best")
     elif isinstance(measure, list | tuple):
+        plotted = False
         for m in measure:
-            ax.plot(df.loc[:, m], label=m)
-        ax.legend(loc="best")
+            if m in df.columns:
+                ax.plot(df.loc[:, m], label=m)
+                plotted = True
+            else:
+                warnings.warn(missing_measure_message(m, df.columns), stacklevel=2)
+        if plotted:
+            ax.legend(loc="best")
 
     ax.set_xlabel("Step")
     # Set integer x axis
