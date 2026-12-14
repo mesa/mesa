@@ -648,3 +648,21 @@ def test_scenario_defaults_follow_mro():
         pass
 
     assert CombinedScenario(rng=42).speed == 2.0
+
+
+def test_scenario_defaults_exclude_private_and_undefined_attributes():
+    """Only collect public parameters with defined defaults."""
+
+    class BaseScenario(Scenario):
+        speed: float = 1.0
+        _internal: int = 10
+        undefined: float
+
+    class FastScenario(BaseScenario):
+        speed = 5.0
+
+    scenario = FastScenario(rng=42)
+
+    assert dict(scenario) == {"speed": 5.0}
+    assert "_internal" not in dict(scenario)
+    assert "undefined" not in dict(scenario)
