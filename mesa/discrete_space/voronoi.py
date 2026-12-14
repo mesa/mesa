@@ -163,37 +163,66 @@ class VoronoiGrid(DiscreteSpace):
         return self._kdtree_cells[index]
 
     def add_cell(self, cell: Cell):
-        """Add a cell to the space."""
+        """Add a cell to the space.
+
+        Adding or replacing a positioned cell rebuilds derived connections and
+        polygons within the original bounds. Manual connections are lost.
+        """
+        previous = self._cells.get(cell.coordinate)
         super().add_cell(cell)
-        if cell._position is not None:
-            self._kdtree_cells.append(cell)
-            self._kdtree_dirty = True
+        if cell._position is not None or (
+            previous is not None and previous._position is not None
+        ):
+            self._rebuild_geometry()
 
     def remove_cell(self, cell: Cell):
-        """Remove a cell from the space."""
+        """Remove a cell from the space.
+
+        Removing a positioned cell rebuilds derived connections and polygons
+        within the original bounds. Manual connections are lost.
+        """
         super().remove_cell(cell)
-        if cell._position is not None and cell in self._kdtree_cells:
-            self._kdtree_cells.remove(cell)
-            self._kdtree_dirty = True
+        if cell._position is not None:
+            self._rebuild_geometry()
+
+    def _rebuild_geometry(self) -> None:
+        """Keep dense point indices aligned with the next lazy KD-tree rebuild."""
+        self._kdtree_dirty = True
+        self._kdtree_cells = [
+            cell for cell in self._cells.values() if cell._position is not None
+        ]
+        self.centroids_coordinates = [c.position.tolist() for c in self._kdtree_cells]
+        self._points = [
+            (c.position - self._offset).tolist() for c in self._kdtree_cells
+        ]
+        if not self._kdtree_cells:
+            return
+
+        for cell in self._kdtree_cells:
+            cell.connections.clear()
+            cell._clear_cache()
+        self._connect_cells()
+        self._build_cell_polygons()
 
     def _connect_cells(self) -> None:
         """Connect cells whose Voronoi regions share an edge, using a Delaunay triangulation."""
+        cells = self._kdtree_cells
         try:
             indptr, indices = Delaunay(self._points).vertex_neighbor_vertices
-            neighbors = [indices[indptr[i] : indptr[i + 1]] for i in self._cells]
+            neighbors = [indices[indptr[i] : indptr[i + 1]] for i in range(len(cells))]
         except QhullError:
             # Fewer than three centroids, or all on one line: each region is a
             # strip that borders the next centroid along the line.
             points = np.asarray(self._points)
             order = np.argsort(points @ (points[-1] - points[0]))
-            neighbors = [[] for _ in self._cells]
+            neighbors = [[] for _ in cells]
             for i, j in pairwise(order):
                 neighbors[i].append(j)
                 neighbors[j].append(i)
 
-        for i, cell in self._cells.items():
+        for i, cell in enumerate(cells):
             for j in neighbors[i]:
-                cell.connect(self._cells[int(j)])
+                cell.connect(cells[j])
 
     def _validate_parameters(self) -> None:
         if (
@@ -215,7 +244,7 @@ class VoronoiGrid(DiscreteSpace):
                 )
             seen.add(tuple(coordinate))
 
-    def _disconnect_regions_apart(self, polygons: dict[int, list]) -> None:
+    def _disconnect_regions_apart(self, polygons: list[list], indices: dict) -> None:
         """Disconnect Delaunay neighbours whose regions don't touch inside the bounds.
 
         Two regions touch where a point is as close to both centroids as to any
@@ -236,15 +265,19 @@ class VoronoiGrid(DiscreteSpace):
                 for x, y in polygons[i]
             )
 
-        for i, cell in self._cells.items():
-            for j in [j for j in cell.connections if i < j]:
-                if not (touches(i, j) or touches(j, i)):
-                    other = self._cells[j]
+        for i, cell in enumerate(self._kdtree_cells):
+            for other in list(cell.connections.values()):
+                j = indices[other.coordinate]
+                if i < j and not (
+                    polygons[i] and polygons[j] and (touches(i, j) or touches(j, i))
+                ):
                     cell.disconnect(other)
                     other.disconnect(cell)
 
     @staticmethod
     def _compute_polygon_area(polygon: list) -> float:
+        if not polygon:
+            return 0.0
         polygon = np.array(polygon)
         # The shoelace formula is translation-invariant, so recentre on the
         # first vertex before summing. At large absolute coordinates (e.g.
@@ -258,20 +291,24 @@ class VoronoiGrid(DiscreteSpace):
     def _build_cell_polygons(self):
         (x_min, x_max), (y_min, y_max) = self.bounds - self._offset[:, None]
         box = [(x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max)]
-        polygons = {}
-        for i, cell in self._cells.items():
+        cells = self._kdtree_cells
+        indices = {cell.coordinate: i for i, cell in enumerate(cells)}
+        polygons = []
+        for i, cell in enumerate(cells):
             # A Voronoi region is the part of the plane closer to its centroid
             # than to any other, and its Delaunay neighbours alone fix its edges.
             polygon = box
-            for j in cell.connections:
+            for coordinate in cell.connections:
+                j = indices[coordinate]
                 polygon = _clip(polygon, self._points[i], self._points[j])
-            polygons[i] = polygon
-        self._disconnect_regions_apart(polygons)
+            polygons.append(polygon)
+        self._disconnect_regions_apart(polygons, indices)
 
-        for i, cell in self._cells.items():
-            polygon = polygons[i]
+        for cell, polygon in zip(cells, polygons):
             polygon_area = self._compute_polygon_area(polygon)
-            cell.properties["polygon"] = list(np.array(polygon) + self._offset)
+            cell.properties["polygon"] = (
+                list(np.array(polygon) + self._offset) if polygon else []
+            )
             cell.properties["area"] = polygon_area
             if self.capacity is not None:
                 # User provided a fixed capacity — use it directly.

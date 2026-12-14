@@ -300,6 +300,79 @@ def test_voronoi_remove_cell_updates_kdtree():
     assert grid._kdtree_dirty is False
 
 
+def _assert_same_tessellation(grid, fresh):
+    """Compare by position since cell coordinates can differ after mutations."""
+    cells = {tuple(c.position): c for c in grid.all_cells}
+    assert len(cells) == len(fresh.all_cells)
+    for expected in fresh.all_cells:
+        cell = cells[tuple(expected.position)]
+        assert {tuple(c.position) for c in cell.connections.values()} == {
+            tuple(c.position) for c in expected.connections.values()
+        }
+        np.testing.assert_allclose(
+            cell.properties["polygon"], expected.properties["polygon"]
+        )
+        assert cell.properties["area"] == pytest.approx(expected.properties["area"])
+        assert cell.capacity == expected.capacity
+
+
+@pytest.mark.parametrize("capacity", [None, 7, int])
+def test_voronoi_add_cell_rebuilds_tessellation(capacity):
+    """An inserted site splits a border and changes neighboring areas."""
+    sites = [[1, 1], [9, 1], [5, 9]]
+    bounds = [[0, 10], [0, 10]]
+    grid = VoronoiGrid(sites, capacity, random=random.Random(42), bounds=bounds)
+    left, right, top = grid.all_cells
+    middle = Cell(99, position=[5, 1], random=grid.random)
+    grid.add_cell(middle)
+
+    assert middle.connections == {0: left, 1: right, 2: top}
+    assert 1 not in left.connections
+    assert middle.properties["area"] == pytest.approx(20)
+    fresh = VoronoiGrid(
+        [*sites, [5, 1]], capacity, random=random.Random(42), bounds=bounds
+    )
+    _assert_same_tessellation(grid, fresh)
+
+
+def test_voronoi_remove_cell_rebuilds_tessellation():
+    """Removing an interior index restores the border between former neighbors."""
+    sites = [[1, 1], [5, 1], [9, 1], [5, 9]]
+    bounds = [[0, 10], [0, 10]]
+    grid = VoronoiGrid(sites, int, random=random.Random(42), bounds=bounds)
+    left, middle, right, _ = grid.all_cells
+    grid.remove_cell(middle)
+
+    assert all(middle not in c.connections.values() for c in grid.all_cells)
+    assert left.connections[2] is right
+    fresh = VoronoiGrid(
+        [sites[0], *sites[2:]], int, random=random.Random(42), bounds=bounds
+    )
+    _assert_same_tessellation(grid, fresh)
+
+
+def test_voronoi_replace_cell_outside_bounds():
+    """A displaced site leaves both the collinear tessellation and the index."""
+    grid = VoronoiGrid(
+        [[1, 1], [5, 1], [9, 1]],
+        capacity=int,
+        random=random.Random(42),
+        bounds=[[0, 10], [0, 10]],
+    )
+    left, middle, right = grid.all_cells
+    outside = Cell(1, position=[100, 1], random=grid.random)
+    grid.add_cell(outside)
+
+    assert left.connections == {2: right}
+    assert outside.connections == {}
+    assert outside.properties["polygon"] == []
+    assert outside.properties["area"] == 0.0
+    assert outside.capacity == 0
+    assert grid.centroids_coordinates == [[1, 1], [100, 1], [9, 1]]
+    assert grid.find_nearest_cell(middle.position) in (left, right)
+    assert grid.find_nearest_cell(outside.position) is outside
+
+
 def test_voronoi_lazy_rebuild_deferred_until_query():
     """VoronoiGrid KDTree rebuild should be deferred until nearest-cell query."""
     centroids = [(0.0, 0.0), (10.0, 0.0)]
