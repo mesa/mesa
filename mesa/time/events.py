@@ -42,6 +42,24 @@ def _name_of(function: Callable[..., Any]) -> str:
     return getattr(function, "__qualname__", type(function).__qualname__)
 
 
+def _track_owner(
+    function: Callable[..., Any],
+) -> tuple[bool, str | None, ReferenceType[Any] | None]:
+    """Return what is needed to decide on a warning once the callable is dead.
+
+    These are whether an agent owns the callable, its name for the warning, and a
+    weak reference to the agent. The last two are None when they aren't needed.
+    """
+    unwrapped, owner = get_owner(function)
+    if not hasattr(owner, "_removed"):
+        return False, _name_of(unwrapped), None
+    if unwrapped is function:
+        # A method of the agent only dies with the agent, so it never warns.
+        return True, None, None
+    # A partial of an agent's method can die while the agent is still active.
+    return True, _name_of(unwrapped), ref(owner)
+
+
 def _is_owner_gone(agent_owned: bool, agent_ref: ReferenceType[Any] | None) -> bool:
     """Return whether the agent owning a dead callable was removed or collected.
 
@@ -138,17 +156,7 @@ class Event:
         weak_ref_fn = create_callable_reference(function)
 
         self.fn = weak_ref_fn
-        unwrapped, owner = get_owner(function)
-        self._agent_owned = hasattr(owner, "_removed")
-        self._agent_ref: ReferenceType[Any] | None = None
-        self._fn_name: str | None = None
-        # An agent's method only dies with the agent, so it never triggers the
-        # warning. A partial of one can die on its own, so keep track of the agent.
-        if not self._agent_owned:
-            self._fn_name = _name_of(unwrapped)
-        elif unwrapped is not function:
-            self._fn_name = _name_of(unwrapped)
-            self._agent_ref = ref(owner)
+        self._agent_owned, self._fn_name, self._agent_ref = _track_owner(function)
 
         self.unique_id = next(self._ids)
         self.function_args = function_args if function_args else []
@@ -333,17 +341,7 @@ class EventGenerator:
         """
         self.model = model
         self.function = create_callable_reference(function)
-        unwrapped, owner = get_owner(function)
-        self._agent_owned = hasattr(owner, "_removed")
-        self._agent_ref: ReferenceType[Any] | None = None
-        self._fn_name: str | None = None
-        # An agent's method only dies with the agent, so it never triggers the
-        # warning. A partial of one can die on its own, so keep track of the agent.
-        if not self._agent_owned:
-            self._fn_name = _name_of(unwrapped)
-        elif unwrapped is not function:
-            self._fn_name = _name_of(unwrapped)
-            self._agent_ref = ref(owner)
+        self._agent_owned, self._fn_name, self._agent_ref = _track_owner(function)
         self.schedule = schedule
         self.priority = priority
 
