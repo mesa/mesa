@@ -56,7 +56,9 @@ def test_single_missing_measure_logs_and_renders(model, backend, caplog):
 
     messages = _warnings(caplog)
     assert len(messages) == 1
-    assert "Measure 'Grass' is not in the collected data and is not plotted" in messages[0]
+    assert (
+        "Measure 'Grass' is not in the collected data and is not plotted" in messages[0]
+    )
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
