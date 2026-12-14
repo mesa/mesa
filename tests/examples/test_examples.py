@@ -223,6 +223,30 @@ def test_epstein():  # noqa: D103
     assert ref() is None
 
 
+def test_pd_grid_first_step_copies_best_neighbor():
+    """The first strategy update should follow the starting moves' payoffs."""
+    model = PdGrid(
+        scenario=PrisonersDilemmaScenario(
+            rng=7, width=10, height=10, activation_order="Simultaneous"
+        )
+    )
+    start = {agent: agent.move for agent in model.agents}
+
+    def payoff(agent):
+        return sum(
+            model.payoff[(start[agent], start[other])]
+            for other in agent.cell.neighborhood.agents
+        )
+
+    model.step()
+
+    for agent in model.agents:
+        players = [*agent.cell.neighborhood.agents, agent]
+        best = max(payoff(player) for player in players)
+        best_moves = {start[p] for p in players if payoff(p) == best}
+        assert agent.move in best_moves
+
+
 def test_pd_grid():  # noqa: D103
     from mesa.examples.advanced.pd_grid import app  # noqa: PLC0415
 
@@ -501,3 +525,11 @@ def test_virus_on_network_single_node():
 
     assert model.grid.G.number_of_nodes() == 1
     assert model.grid.G.number_of_edges() == 0
+
+
+def test_wolf_sheep_rectangular():
+    """Width and height should map to the x and y axes of the grid and meadow."""
+    model = WolfSheep(scenario=WolfSheepScenario(width=30, height=10, rng=1))
+
+    assert tuple(model.grid.dimensions) == (30, 10)
+    assert model.meadow.dimensions.tolist() == [[0, 30], [0, 10]]

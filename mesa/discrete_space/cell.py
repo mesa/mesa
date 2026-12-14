@@ -93,10 +93,6 @@ class Cell:
             self._position = position
         return position
 
-    @position.setter
-    def position(self, value: np.ndarray | None) -> None:
-        self._position = value
-
     def __init__(
         self,
         coordinate: Coordinate,
@@ -115,6 +111,9 @@ class Cell:
         """
         super().__init__()
         self.coordinate = coordinate  # Logical index
+        if position is not None:
+            position = np.asarray(position, dtype=float)
+            position.flags.writeable = False
         self._position = position  # Physical position
         self.connections: dict[Coordinate, Cell] = {}
         self._agents: list[
@@ -169,7 +168,9 @@ class Cell:
             raise CellFullException(self.coordinate)
 
         self._agents.append(agent)
-        self.empty = False
+        # Only a change between empty and occupied updates the empty layer
+        if len(self._agents) == 1:
+            self.empty = False
 
     def remove_agent(self, agent: CellAgent) -> None:
         """Removes an agent from the cell.
@@ -183,12 +184,13 @@ class Cell:
         except ValueError as e:
             raise AgentMissingException(agent, self.coordinate) from e
 
-        self.empty = self.is_empty
+        if not self._agents:
+            self.empty = True
 
     @property
     def is_empty(self) -> bool:
         """Returns a bool of the contents of a cell."""
-        return len(self._agents) == 0
+        return not self._agents
 
     @property
     def is_full(self) -> bool:
