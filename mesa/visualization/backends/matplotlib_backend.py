@@ -97,10 +97,7 @@ def _to_numpy_argument_array(key: str, value: list) -> np.ndarray:
         if not any(edgecolor is not None for edgecolor in value):
             return np.asarray([])
 
-        normalized = [
-            edgecolor if edgecolor is not None else "none" for edgecolor in value
-        ]
-        return _coerce_color_array(normalized)
+        return _coerce_color_array(value)
 
     if key == "c":
         return _coerce_color_array(value)
@@ -519,7 +516,7 @@ class MatplotlibBackend(AbstractRenderer):
         distinct_markers = list(codes)
 
         for z_order in np.unique(zorder[scatter_mask]):
-            for kind in kinds.values():
+            for (filled, hollow), kind in kinds.items():
                 mask = (
                     scatter_mask
                     & (zorder == z_order)
@@ -530,6 +527,40 @@ class MatplotlibBackend(AbstractRenderer):
                 group_ids = marker_ids[mask]
 
                 scatter_args = {k: v[mask] for k, v in arguments.items()}
+
+                edges = scatter_args.get("edgecolors")
+                if (
+                    edges is not None
+                    and edges.ndim == 1
+                    and edges.dtype == object
+                    and any(edge is None for edge in edges)
+                ):
+                    if all(edge is None for edge in edges):
+                        scatter_args.pop("edgecolors")
+                    elif filled and not hollow:
+                        default = plt.rcParams["scatter.edgecolors"]
+                        scatter_args["edgecolors"] = _coerce_color_array(
+                            [
+                                edge
+                                if edge is not None
+                                else (
+                                    face
+                                    if default == "face"
+                                    else to_rgba(default, alpha=alpha)
+                                )
+                                for edge, face, alpha in zip(
+                                    edges,
+                                    scatter_args["c"],
+                                    scatter_args["alpha"],
+                                    strict=True,
+                                )
+                            ]
+                        )
+                    else:
+                        scatter_args["edgecolors"] = _coerce_color_array(
+                            ["none" if edge is None else edge for edge in edges]
+                        )
+
                 scatter_kwargs = kwargs.copy()
                 if precomputed_facecolors:
                     scatter_args.pop("alpha")
