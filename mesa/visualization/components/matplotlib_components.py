@@ -43,7 +43,6 @@ def make_mpl_plot_component(
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
     """
-
     # One set per plot component, so a measure that was never collected is
     # logged once for this plot instead of once per render.
     reported = set()
