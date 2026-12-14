@@ -2993,6 +2993,8 @@ def test_grid_empties_3d_and_pickle_roundtrip() -> None:
 
     restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
     assert [c.coordinate for c in restored.empties] == expected_coords
+
+
 def test_grid_empty_layer_tracks_multi_agent_transitions() -> None:
     """Empty layer and cell flags stay consistent across 0 <-> 1 <-> 2 agent counts."""
     model = Model()
