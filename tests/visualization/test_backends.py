@@ -1079,16 +1079,40 @@ def test_altair_backend_outlines_numeric_colors_in_their_own_color():
     assert encoding["stroke"]["scale"] == encoding["fill"]["scale"]
 
 
-def test_altair_backend_numeric_colors_keep_their_edgecolors():
-    """An agent's own edgecolors still win over the color scale."""
-    chart = _agents_colored_by_kind(
-        lambda a: AgentPortrayalStyle(
-            color=a.kind, edgecolors="#000000" if a.kind == 0 else None
-        )
-    )
+@pytest.mark.parametrize("cmap", ["viridis", "tab10"])
+def test_altair_backend_numeric_colors_keep_their_edgecolors(cmap):
+    """Explicit edge colors must not remove other agents' default outlines."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 1), random=model.random)
 
-    assert chart.to_dict()["encoding"]["stroke"]["field"] == "viz_stroke_color"
-    assert chart.data["viz_stroke_color"][0] == "#000000"
+    for kind in range(4):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(kind, 0)]
+        agent.kind = kind
+
+    renderer = SpaceRenderer(model, backend="altair")
+    chart = renderer.setup_agents(
+        lambda a: AgentPortrayalStyle(
+            color=a.kind,
+            edgecolors=["#000000", None, "none", None][a.kind],
+            marker="x" if a.kind == 3 else "o",
+        ),
+        cmap=cmap,
+    ).draw_agents()
+
+    encoding = chart.to_dict()["encoding"]
+    stroke = encoding["stroke"]
+
+    assert stroke["field"] == "original_color"
+    assert stroke["scale"] == encoding["fill"]["scale"]
+    assert "legend" not in stroke
+    assert stroke["condition"]["test"] == "isString(datum.viz_stroke_color)"
+    assert stroke["condition"]["value"] == {"expr": "datum.viz_stroke_color"}
+    strokes = chart.data["viz_stroke_color"].tolist()
+    assert strokes[0] == "#000000"
+    assert pd.isna(strokes[1])
+    assert strokes[2] == "none"
+    assert pd.isna(strokes[3])
 
 
 def test_matplotlib_backend_draw_property_layer_all_nan():
