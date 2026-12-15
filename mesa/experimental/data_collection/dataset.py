@@ -83,7 +83,8 @@ class BaseDataSet(abc.ABC):
         fields: the fields to collect
         schema: the types of the fields, as a mapping from field name to type or
             as a :class:`pyarrow.Schema`. A type is ``int``, ``float``, ``bool``,
-            ``str``, an Enum class, a NumPy dtype, or an Arrow type. Fields left
+            ``str``, an Enum class (an IntEnum gives an int column, any other
+            Enum a string column), a NumPy dtype, or an Arrow type. Fields left
             out get their type from the first snapshot in which they have a
             value.
 

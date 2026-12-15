@@ -6,7 +6,9 @@ snapshot was taken. For agent data the next column is ``unique_id``. After that
 come the fields of the dataset.
 
 Each cell holds a number, a boolean, a string, or a missing value. Integers are
-stored as int64 and floats as float64. Enum members are stored by their name.
+stored as int64 and floats as float64. Members of a plain Enum are stored by
+their name. Members of an IntEnum or StrEnum (or any Enum that is also an int or
+a str) behave like their values, so they are stored as their values.
 ``None`` and NaN both count as missing, so a snapshot never contains NaN.
 
 The type of each column is fixed by the dataset's schema. A schema is either
@@ -61,7 +63,8 @@ def to_arrow_type(column_type: Any) -> pa.DataType:
     if isinstance(column_type, pa.DataType):
         return _widen_type(column_type)
     if isinstance(column_type, type) and issubclass(column_type, enum.Enum):
-        return pa.string()
+        # An IntEnum is stored as its value, a plain Enum by its name
+        return pa.int64() if issubclass(column_type, int) else pa.string()
     if isinstance(column_type, type) and column_type in _PYTHON_TYPES:
         return _PYTHON_TYPES[column_type]
     try:
@@ -170,10 +173,8 @@ def _array_from_python(values: Sequence) -> pa.Array:
     try:
         array = pa.array(_name_enums(values))
     except _ARROW_ERRORS as error:
-        # An Enum member that doesn't come first is only found when Arrow fails.
-        values = [
-            value.name if isinstance(value, enum.Enum) else value for value in values
-        ]
+        # A plain Enum member that doesn't come first is only found when Arrow fails.
+        values = [_name_enum(value) for value in values]
         try:
             array = pa.array(values)
         except _ARROW_ERRORS:
@@ -191,12 +192,26 @@ def _has_nan(array: pa.Array) -> bool:
     )
 
 
+def _is_plain_enum(value: Any) -> bool:
+    """Return whether a value is a member of an Enum that isn't also an int or a str.
+
+    Arrow can't store such a member, while it stores an IntEnum or StrEnum
+    member as its value, wherever it is in a column.
+    """
+    return isinstance(value, enum.Enum) and not isinstance(value, int | str)
+
+
+def _name_enum(value: Any) -> Any:
+    """Return the name of a plain Enum member, and any other value unchanged."""
+    return value.name if _is_plain_enum(value) else value
+
+
 def _name_enums(values: Sequence) -> Sequence:
-    """Replace Enum members by their names if the first real value is one."""
+    """Replace plain Enum members by their names if the first real value is one."""
     for value in values:
         if value is not None:
-            if isinstance(value, enum.Enum):
-                return [v.name if isinstance(v, enum.Enum) else v for v in values]
+            if _is_plain_enum(value):
+                return [_name_enum(v) for v in values]
             return values
     return values
 

@@ -94,6 +94,44 @@ def test_enums_are_recorded_by_name(model):
     assert sorted(snapshot.column("color").to_pylist()) == ["BLUE", "RED", "RED"]
 
 
+class Level(enum.IntEnum):
+    """An IntEnum."""
+
+    LOW = 1
+    HIGH = 2
+
+
+class Letter(enum.StrEnum):
+    """A StrEnum."""
+
+    A = "a"
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([Level.LOW, Level.HIGH], [1, 2]),
+        ([Level.LOW, 3], [1, 3]),
+        ([3, Level.LOW], [3, 1]),
+        ([None, Level.HIGH], [None, 2]),
+        ([Letter.A, "x"], ["a", "x"]),
+        (["x", Letter.A], ["x", "a"]),
+    ],
+)
+def test_int_and_str_enums_are_recorded_by_value(values, expected):
+    """IntEnum and StrEnum members are stored as their values, wherever they are."""
+    assert to_arrow_array(values, pa.null()).to_pylist() == expected
+
+
+@pytest.mark.parametrize(
+    ("enum_class", "arrow_type"),
+    [(Color, pa.string()), (Level, pa.int64()), (Letter, pa.string())],
+)
+def test_enum_class_in_schema(enum_class, arrow_type):
+    """An IntEnum class gives an int column, any other Enum class a string column."""
+    assert to_arrow_type(enum_class) == arrow_type
+
+
 def test_enum_after_another_value_is_recorded_by_name():
     """An Enum member that isn't the first value is found as well."""
     array = to_arrow_array(["GREEN", Color.RED], pa.null())
