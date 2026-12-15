@@ -1185,6 +1185,45 @@ def test_console_preserves_stdout_and_stderr(commands):
     assert entry.is_error
 
 
+def test_console_multiline_completion_triggers_force_update(monkeypatch):
+    """Completing a buffered multi-line block triggers a UI refresh."""
+    model = mesa.Model(rng=42)
+    console = ConsoleManager(model=model)
+    updates = 0
+
+    def fake_force_update():
+        nonlocal updates
+        updates += 1
+
+    monkeypatch.setattr(command_console, "force_update", fake_force_update)
+
+    console.execute_code("for _ in range(3):", lambda _: None)
+    console.execute_code("    model.step()", lambda _: None)
+    updates_before_completion = updates
+
+    console.execute_code("", lambda _: None)
+
+    assert model.time == 3.0
+    assert updates == updates_before_completion + 1
+
+
+@pytest.mark.parametrize("special_cmd", ["tips", "history"])
+def test_console_special_commands_mid_block_preserve_history(special_cmd):
+    """Special commands inside a multi-line block do not corrupt history."""
+    model = mesa.Model(rng=42)
+    console = ConsoleManager(model=model)
+
+    console.execute_code("msg = '''", lambda _: None)
+    console.execute_code(special_cmd, lambda _: None)
+    console.execute_code("'''", lambda _: None)
+
+    entries = console.get_entries()
+    assert len(entries) == 1
+    assert not entries[0].is_continuation
+    assert not entries[0].is_error
+    assert entries[0].command == f"msg = '''\n{special_cmd}\n'''"
+
+
 PLOT_COMPONENTS = {"matplotlib": PlotMatplotlib, "altair": PlotAltair}
 
 
