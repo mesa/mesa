@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 from random import Random
+from reprlib import recursive_repr
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
@@ -216,6 +217,7 @@ class Agent[M: Model]:
         """Return a human-readable string representation of the agent."""
         return f"{self.__class__.__name__}, agent_id = {self.unique_id}"
 
+    @recursive_repr()
     def __repr__(self) -> str:
         """Return an unambiguous string representation including agent state."""
         # Get excluded fields (allows subclasses to override)
