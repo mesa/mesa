@@ -336,6 +336,19 @@ def test_at_level_overlapping_paths_use_nearest_depth():
     assert set(meta_agents.at_level(2, root=root)) == set()
 
 
+def test_at_level_root_unique_id():
+    """A root ID resolves to the same agent and direct members."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    group = Agent(model)
+    meta_agents.add_member(group, Agent(model))
+
+    assert list(meta_agents.at_level(1, root=group.unique_id)) == list(
+        meta_agents.at_level(1, root=group)
+    )
+    assert list(meta_agents.at_level(0, root=group.unique_id)) == [group]
+
+
 def test_at_level_empty_and_validation():
     """Absent levels are empty; invalid level/root raise ValueError."""
     model = Model()
@@ -348,8 +361,9 @@ def test_at_level_empty_and_validation():
     with pytest.raises(ValueError, match="non-negative"):
         meta_agents.at_level(-1, root=root)
 
-    with pytest.raises(ValueError, match="not registered"):
-        meta_agents.at_level(0, root=outsider)
+    for invalid_root in (outsider, 10**9, True, False):
+        with pytest.raises(ValueError, match="not registered"):
+            meta_agents.at_level(0, root=invalid_root)
 
 
 def test_at_level_cyclic_membership_terminates():

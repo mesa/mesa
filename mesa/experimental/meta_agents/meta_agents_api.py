@@ -423,6 +423,11 @@ class MetaAgents:
         if level < 0:
             raise ValueError(f"level must be non-negative, got {level}")
 
+        if isinstance(root, int) and not isinstance(root, bool):
+            root = next(
+                (agent for agent in self.model.agents if agent.unique_id == root), root
+            )
+
         if root not in self.model.agents:
             raise ValueError(f"root {root!r} is not registered in the model")
 
