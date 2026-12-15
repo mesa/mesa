@@ -645,6 +645,8 @@ def ModelController(
         try:
             while running.value and playing.value:
                 time.sleep(play_interval.value / 1000)
+                if not running.value or not playing.value:
+                    break
                 do_step()
                 if use_threads.value:
                     visualization_pause_event.set()
