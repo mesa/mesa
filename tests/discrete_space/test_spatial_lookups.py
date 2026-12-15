@@ -57,6 +57,33 @@ def test_grid_upper_edge_belongs_to_last_cell():
 
 
 @pytest.mark.parametrize(
+    ("cell_size", "origin"),
+    [(0.7, (0.0, 0.0)), ((0.7, 1.0), (1.3, -2.0))],
+)
+def test_torus_grid_wraps_fractional_period_boundaries(cell_size, origin):
+    """A fractional torus period maps its exact upper edge to the first cell."""
+    grid = OrthogonalMooreGrid(
+        (3, 3),
+        cell_size=cell_size,
+        origin=origin,
+        torus=True,
+        random=random.Random(42),
+    )
+    period = 3 * grid.cell_size[0]
+    edge = grid.origin[0] + period
+
+    assert grid.find_nearest_cell([edge, origin[1] + 0.5]).coordinate == (0, 0)
+    assert grid.find_nearest_cell([edge - 1e-12, origin[1] + 0.5]).coordinate == (
+        2,
+        0,
+    )
+    assert grid.find_nearest_cell([edge + 1e-12, origin[1] + 0.5]).coordinate == (
+        0,
+        0,
+    )
+
+
+@pytest.mark.parametrize(
     ("n", "width", "origin"),
     [(49, 1.0, 0.0), (98, 1.0, 0.1), (49, 1.0, -1.0), (161, 1.0, 0.0)],
 )

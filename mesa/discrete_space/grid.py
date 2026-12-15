@@ -337,7 +337,19 @@ class Grid(DiscreteSpace[T]):
 
         # Handle torus wrapping
         if self.torus:
-            coord = [c % d for c, d in zip(coord, self.dimensions)]
+            for i, (c, d) in enumerate(zip(coord, self.dimensions)):
+                wrapped = c % d
+                if wrapped == 0:
+                    period = d * cell_size[i]
+                    boundary = origin[i] + (c // d) * period
+                    if position[i] < boundary:
+                        wrapped = d - 1
+                elif wrapped == d - 1:
+                    period = d * cell_size[i]
+                    boundary = origin[i] + ((c + 1) // d) * period
+                    if position[i] >= boundary:
+                        wrapped = 0
+                coord[i] = wrapped
         else:
             for i, (c, d) in enumerate(zip(coord, self.dimensions)):
                 if (
