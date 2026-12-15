@@ -2098,6 +2098,8 @@ def test_event_scheduled_by_time_advancing_handler_is_recorded(recorder_first):
     # time doesn't advance further, so no extra event is scheduled there
     assert df["time"].tolist() == [0.0, 1.0, 2.0]
     assert df["value"].tolist() == [10, 20, 20]
+
+
 @pytest.mark.parametrize("existing_file", [False, True])
 def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file):
     """A value that cannot be encoded fails before the destination is opened."""

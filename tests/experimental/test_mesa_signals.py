@@ -4,8 +4,8 @@ import copy
 import doctest
 import gc
 import pickle
-from typing import ClassVar
 from functools import partial
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import numpy as np
