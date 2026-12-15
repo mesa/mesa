@@ -11,7 +11,7 @@ import contextlib
 import functools
 import math
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -328,7 +328,7 @@ class Threshold:
         state: ContinuousState,
         limit: float | Observable,
         callback: str,
-        direction: str = "crossing",
+        direction: Literal["rising", "falling", "crossing"] = "crossing",
     ) -> None:
         """Initialize the Threshold descriptor.
 
@@ -339,7 +339,14 @@ class Threshold:
                 updates automatically whenever the limit changes.
             callback: Name of the agent method to call when the limit is crossed.
             direction: The boundary direction constraint ("rising", "falling", or "crossing").
+
+        Raises:
+            ValueError: If direction is not one of the three values above.
         """
+        if direction not in ("rising", "falling", "crossing"):
+            raise ValueError(
+                f"direction must be 'rising', 'falling' or 'crossing', got {direction!r}"
+            )
         self.state = state
         self.limit = limit
         self.callback = callback
