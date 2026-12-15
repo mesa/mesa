@@ -638,7 +638,8 @@ class MatplotlibBackend(AbstractRenderer):
             if color:
                 rgba_color = to_rgba(color)
                 cmap = LinearSegmentedColormap.from_list(
-                    layer_name, [(0, 0, 0, 0), (*rgba_color[:3], alpha)]
+                    layer_name,
+                    [(0, 0, 0, 0), (*rgba_color[:3], rgba_color[3] * alpha)],
                 )
             elif colormap:
                 cmap = get_colormap(colormap, layer_name)
@@ -676,7 +677,7 @@ class MatplotlibBackend(AbstractRenderer):
                     normalized_colors = np.where(np.isfinite(colors), norm(colors), 0.0)
                     normalized_colors = np.clip(normalized_colors, 0, 1)
                     rgba_colors = np.full((len(colors), 4), rgba_color)
-                    rgba_colors[:, 3] = normalized_colors * alpha
+                    rgba_colors[:, 3] *= normalized_colors * alpha
                 else:
                     rgba_colors = cmap(norm(np.ma.masked_invalid(colors)))
                     rgba_colors[..., 3] *= alpha
