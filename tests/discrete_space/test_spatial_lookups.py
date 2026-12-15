@@ -1,5 +1,6 @@
 """Test the spatial lookups and physical positioning of different discrete spaces."""
 
+import copy
 import math
 import pickle
 import random
@@ -143,13 +144,22 @@ def test_grid_cell_position_is_read_only():
     ],
     ids=["orthogonal", "hex", "network", "voronoi"],
 )
-def test_cell_position_cannot_be_changed(make_space):
+@pytest.mark.parametrize("method", ["original", "deepcopy", "pickle"])
+def test_cell_position_cannot_be_changed(make_space, method):
     """No space lets a cell move away from where its KD-tree has it (#4588)."""
     space = make_space()
+    # Orthogonal grids cache cell centers on first access.
+    assert not next(iter(space.all_cells)).position.flags.writeable
+    if method == "deepcopy":
+        space = copy.deepcopy(space)
+    elif method == "pickle":
+        space = pickle.loads(pickle.dumps(space))  # noqa: S301
+
     for cell in space.all_cells:
+        assert cell.position.flags.writeable is False
         before = cell.position.copy()
         with pytest.raises(ValueError):
-            cell.position += 1.0
+            cell.position[:] = before + 1.0
         with pytest.raises(AttributeError):
             cell.position = before + 1.0
         np.testing.assert_array_equal(cell.position, before)
