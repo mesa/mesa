@@ -1125,6 +1125,8 @@ def test_get_neighbors_in_radius_excludes_self():
     assert agent not in neighbors_pos
     assert far not in neighbors_pos
     np.testing.assert_allclose(dists_pos, [0.0, 1.0])
+
+
 def test_toroidal_difference_vector_half_period():
     """Preserve displacement direction at half-period ties."""
     model = Model(rng=42)
