@@ -514,3 +514,38 @@ def test_fields_with_the_same_name_raise():
     """Each field is a column, so names can't repeat."""
     with pytest.raises(ValueError, match="same name"):
         TableDataSet("table", ["a", "a"])
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.int64, np.float32, np.bool_])
+@pytest.mark.parametrize("as_arrow", [False, True])
+def test_snapshot_does_not_share_memory_with_an_array(dtype, as_arrow):
+    """Changing an array in place doesn't change a snapshot built from it."""
+    values = np.zeros(3, dtype=dtype)
+    column = pa.array(values) if as_arrow else values
+    dataset = Columns("columns", {"value": column})
+    snapshot = dataset.take_snapshot(0)
+    values[:] = 1
+    assert snapshot.column("value").to_pylist() == [0, 0, 0]
+
+
+def test_int_column_getting_floats_suggests_a_schema(model):
+    """A counter that starts at 0 and later holds fractions points to the schema."""
+    model.total = 0
+    dataset = ModelDataSet("stats", model, fields="total")
+    dataset.take_snapshot(0)
+    model.total = 0.5
+    with pytest.raises(TypeError, match="give it the type float"):
+        dataset.take_snapshot(1)
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [{"x": [1], "value": [2]}, {}],
+    ids=["extra column", "missing column"],
+)
+def test_collected_columns_must_match_the_fields(columns):
+    """A column that isn't a field, or a field without a column, raises."""
+    dataset = Columns("columns", {"value": [2]})
+    dataset.values = columns
+    with pytest.raises(ValueError, match="DataSet 'columns' collected the columns"):
+        dataset.take_snapshot(0)

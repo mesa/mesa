@@ -200,8 +200,14 @@ class BaseDataSet(abc.ABC):
             None if the schema stays the same
 
         Raises:
+            ValueError: if the columns are not exactly the dataset's columns
             TypeError: if values don't fit the type of their column
         """
+        if columns.keys() != self._column_names:
+            raise ValueError(
+                f"DataSet '{self.name}' collected the columns "
+                f"{sorted(columns)}, but its columns are {sorted(self._column_names)}"
+            )
         arrays = []
         changed = False
         for name, arrow_type in self._fields:
@@ -226,6 +232,7 @@ class BaseDataSet(abc.ABC):
         self._schema = schema
         self._snapshot_schema = schema.insert(0, TIME_FIELD)
         self._fields = list(zip(schema.names, schema.types))
+        self._column_names = frozenset(schema.names)
 
     def _check_closed(self):
         """Check to see if the data set has been closed."""
@@ -694,11 +701,11 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
         return self._agent_data[: self._n_active].copy()
 
     def _collect_columns(self) -> dict[str, Any]:
-        # Copies, since the arrays keep changing after the snapshot is taken.
+        # Views are fine: the snapshot copies them.
         data = self._agent_data[: self._n_active]
-        columns = {"unique_id": self._agent_ids[: self._n_active].copy()}
+        columns = {"unique_id": self._agent_ids[: self._n_active]}
         for attribute, j in self._attribute_to_index.items():
-            columns[attribute] = data[:, j].copy()
+            columns[attribute] = data[:, j]
         return columns
 
     @property

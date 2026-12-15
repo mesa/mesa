@@ -138,17 +138,22 @@ def to_arrow_array(values: Any, arrow_type: pa.DataType) -> pa.Array:
 
     Raises:
         TypeError: if the values don't fit the type, or can't be stored at all
+
+    A snapshot never shares memory with the values it is built from, so a
+    NumPy or Arrow array is copied. Arrow would otherwise keep a view of an
+    int64 or float64 NumPy array, and the snapshot would change with it.
     """
     if type(values) in (list, tuple):
         array = _array_from_python(values)
     elif isinstance(values, pa.ChunkedArray | pa.Array):
-        if isinstance(values, pa.ChunkedArray):
-            values = values.combine_chunks()
-        array = _replace_nan(values)
+        chunks = values.chunks if isinstance(values, pa.ChunkedArray) else [values]
+        array = _replace_nan(
+            pa.concat_arrays(chunks) if chunks else pa.array([], type=values.type)
+        )
     elif isinstance(values, np.ndarray) and values.dtype.kind in "biuf":
         if values.ndim != 1:
             raise TypeError("each row holds one value, not an array")
-        array = pa.array(values, from_pandas=values.dtype.kind == "f")
+        array = pa.array(values.copy(), from_pandas=values.dtype.kind == "f")
     else:
         if isinstance(values, np.ndarray):
             values = values.tolist()
@@ -221,7 +226,14 @@ def _cast(array: pa.Array, arrow_type: pa.DataType) -> pa.Array:
         or (pa.types.is_string(target) and pa.types.is_large_string(source))
     )
     if not fits:
-        raise TypeError(f"values of type {source} don't fit a column of type {target}")
+        message = f"values of type {source} don't fit a column of type {target}"
+        if pa.types.is_integer(target) and pa.types.is_floating(source):
+            # For example a counter that starts at 0 and later holds fractions
+            message += (
+                ". If this column should hold fractions, give it the type float "
+                "in the schema of the dataset"
+            )
+        raise TypeError(message)
     try:
         return array.cast(target, safe=True)
     except _ARROW_ERRORS as error:

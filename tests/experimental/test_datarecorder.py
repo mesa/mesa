@@ -287,14 +287,31 @@ class LayerDataSet(BaseDataSet):
         return {"x": x.ravel(), "y": y.ravel(), "value": self.values.ravel()}
 
 
+class GrowingLayer(Model):
+    """A model that changes its layer in place at every step."""
+
+    def __init__(self):
+        """Init."""
+        super().__init__()
+        self.layer = np.arange(9.0).reshape(3, 3)
+
+    def step(self):
+        """Grow every cell."""
+        self.layer += 10
+
+
 @pytest.mark.parametrize(
     "recorder_class",
     [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
 )
 def test_custom_dataset_is_recorded_by_every_recorder(tmp_path, recorder_class):
-    """A dataset defined outside Mesa only needs to build its columns."""
-    model = Model()
-    layer = LayerDataSet("layer", np.arange(9.0).reshape(3, 3))
+    """A dataset defined outside Mesa only needs to build its columns.
+
+    The layer changes in place, so this also checks that a snapshot doesn't
+    share memory with the array it was built from.
+    """
+    model = GrowingLayer()
+    layer = LayerDataSet("layer", model.layer)
     model.data_registry.add_dataset(layer)
     kwargs = (
         {"output_dir": tmp_path}
@@ -307,7 +324,9 @@ def test_custom_dataset_is_recorded_by_every_recorder(tmp_path, recorder_class):
     df = recorder.get_table_dataframe("layer")
     assert list(df.columns) == ["time", "x", "y", "value"]
     assert len(df) == 27
-    assert df["value"].tolist() == list(np.arange(9.0)) * 3
+    assert df["value"].tolist() == [
+        value + 10 * step for step in range(3) for value in np.arange(9.0)
+    ]
 
 
 def test_dataset_without_collect_columns_fails_when_created():
