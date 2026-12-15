@@ -588,17 +588,58 @@ class TestThresholdBinding:
         assert machine.fuel == 6.0
         assert machine.dry == 6.0
 
-    def test_threshold_keeps_its_state_when_a_subclass_replaces_it(
+    def test_replacing_a_watched_state_with_something_else_raises(
         self, model: TramModel
     ) -> None:
-        """A Threshold watches its declared state if the override is not a ContinuousState."""
+        """A subclass cannot replace a watched state with something that is not a ContinuousState."""
 
         class Gauge(Machine):
             fuel = Observable(fallback_value=12.0)
 
-        gauge = Gauge(model)
+        with pytest.raises(
+            TypeError,
+            match="Threshold 'dry' watches the ContinuousState 'fuel', but Gauge "
+            "has no ContinuousState named 'fuel'",
+        ):
+            Gauge(model)
 
-        assert gauge.dry == 12.0
+    def test_inherited_threshold_uses_the_limit_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """An inherited Threshold reads the limit Observable the subclass declares."""
+
+        class Tank(Machine):
+            reserve = Observable(fallback_value=2.0)
+            low = Threshold(
+                state=Machine.fuel, limit=reserve, callback="stop", direction="falling"
+            )
+
+        class CautiousTank(Tank):
+            reserve = Observable(fallback_value=4.0)
+
+        assert Tank(model).low == 10.0
+        assert CautiousTank(model).low == 8.0
+
+    def test_replacing_a_limit_with_something_else_raises(
+        self, model: TramModel
+    ) -> None:
+        """A subclass cannot replace a limit Observable with something that is not one."""
+
+        class Tank(Machine):
+            reserve = Observable(fallback_value=2.0)
+            low = Threshold(
+                state=Machine.fuel, limit=reserve, callback="stop", direction="falling"
+            )
+
+        class FixedTank(Tank):
+            reserve = 4.0
+
+        with pytest.raises(
+            TypeError,
+            match="Threshold 'low' takes its limit from the Observable 'reserve', "
+            "but FixedTank has no Observable named 'reserve'",
+        ):
+            FixedTank(model)
 
     def test_threshold_binding_does_not_replace_continuous_state(
         self, monkeypatch: pytest.MonkeyPatch
