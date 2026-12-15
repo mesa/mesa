@@ -344,6 +344,8 @@ def test_reset_with_explicit_rng_and_default_scenario(model_class):
     """Reset must not inject a conflicting scenario alongside an explicit rng."""
     model = solara.reactive(model_class(rng=42))
     old_model = model.value
+    old_model.run_for(2)
+    assert old_model.time == 2
 
     @solara.component
     def Page():
