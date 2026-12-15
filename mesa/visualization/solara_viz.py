@@ -585,7 +585,7 @@ def _build_model_init_kwargs(
     kwargs: dict[str, Any] = {}
     scenario_kwargs: dict[str, Any] = {}
 
-    if getattr(model, "scenario", None):
+    if getattr(model, "scenario", None) is not None:
         scenario = model.scenario
         scenario_class = type(scenario)
         scenario_parameters = _get_scenario_parameters(scenario)
@@ -876,7 +876,7 @@ def _check_model_params(model_or_func, model_params):
     )
 
     scenario_parameters = {}
-    if model is not None and getattr(model, "scenario", None):
+    if model is not None and getattr(model, "scenario", None) is not None:
         scenario_parameters = _get_scenario_parameters(model.scenario)
 
     for name in model_parameters:
