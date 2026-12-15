@@ -1966,6 +1966,28 @@ def test_get_neighborhood_mask():
     assert not mask[grid._cells[(2, 2)].coordinate]
 
 
+def test_get_neighborhood_mask_dimensions_and_radius():
+    """Test get_neighborhood_mask across 1D/2D/3D grids and radius=2."""
+    rng = random.Random(42)
+
+    grid_1d = OrthogonalMooreGrid((5,), torus=False, random=rng)
+    mask_1d = grid_1d.get_neighborhood_mask((2,), radius=1, include_center=False)
+    assert mask_1d.shape == (5,)
+    assert np.array_equal(mask_1d, np.array([False, True, False, True, False]))
+
+    grid_2d = OrthogonalMooreGrid((5, 5), torus=False, random=rng)
+    mask_r2 = grid_2d.get_neighborhood_mask((2, 2), radius=2, include_center=False)
+    assert mask_r2.shape == (5, 5)
+    assert mask_r2.sum() == 24
+    assert not mask_r2[2, 2]
+
+    grid_3d = OrthogonalMooreGrid((4, 4, 4), torus=False, random=rng)
+    mask_3d = grid_3d.get_neighborhood_mask((1, 1, 1), radius=1, include_center=False)
+    assert mask_3d.shape == (4, 4, 4)
+    assert mask_3d.sum() == 26
+    assert not mask_3d[1, 1, 1]
+
+
 def test_cell_agent():  # noqa: D103
     cell1 = Cell((1,), capacity=None, random=random.Random())
     cell2 = Cell((2,), capacity=None, random=random.Random())

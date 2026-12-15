@@ -9,7 +9,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
-from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgba
+from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize, to_rgba
 from matplotlib.figure import Figure
 from matplotlib.markers import MarkerStyle
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
@@ -276,8 +276,14 @@ class MatplotlibBackend(AbstractRenderer):
                 if isinstance(color, int | float | np.number)
                 else to_rgba("none" if color is None else color, alpha=alpha)
             )
-            arguments["marker"].append(get_marker(aps.marker))
-            arguments["zorder"].append(aps.zorder)
+            arguments["marker"].append(
+                get_marker(
+                    aps.marker if aps.marker is not None else style_fields.get("marker")
+                )
+            )
+            arguments["zorder"].append(
+                aps.zorder if aps.zorder is not None else style_fields.get("zorder")
+            )
             arguments["alpha"].append(alpha)
             arguments["edgecolors"].append(
                 to_rgba(aps.edgecolors, alpha=alpha)
@@ -474,6 +480,14 @@ class MatplotlibBackend(AbstractRenderer):
                         kwargs.get("vmax"),
                     )
                 )
+                # Widening below vmax by one can cross zero on a log scale.
+                if (
+                    isinstance(numeric_color_norm, LogNorm)
+                    and kwargs.get("vmin") is None
+                    and kwargs.get("vmax") is not None
+                    and numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax
+                ):
+                    numeric_color_norm.vmin = numeric_color_norm.vmax / 2
             numeric_color_map = (
                 numeric_colorizer.cmap
                 if numeric_colorizer is not None
@@ -595,7 +609,7 @@ class MatplotlibBackend(AbstractRenderer):
             if isinstance(space, OrthogonalGrid):
                 if color:
                     data = data.T
-                    norm = Normalize(vmin=vmin, vmax=vmax)
+                    norm = Normalize(vmin=vmin, vmax=vmax, clip=True)
                     normalized_data = np.where(np.isfinite(data), norm(data), 0.0)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha

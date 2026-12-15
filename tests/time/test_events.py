@@ -1493,6 +1493,44 @@ class TestEventGeneratorPauseResume:
         # resume() schedules a new event too, so this must not double up either.
         assert calls == [1.0, 2.0, 3.0, 4.0]
 
+    def test_pause_from_interval(self, setup):
+        """Pausing in the interval leaves only the resumed schedule."""
+        model, _ = setup
+        calls = []
+
+        def dispatch():
+            calls.append(model.time)
+
+        def delay(model):
+            if model.time == 1:
+                gen.pause()
+            return 5
+
+        gen = model.schedule_recurring(dispatch, Schedule(start=1, interval=delay))
+        model.run_until(2)
+        assert gen.state is EventGeneratorState.PAUSED
+        assert gen.next_scheduled_time is None
+
+        gen.resume()
+        model.run_until(13)
+        assert calls == [1, 7, 12]
+
+    def test_cancel_from_interval(self, setup):
+        """Canceling in the interval leaves no scheduled execution."""
+        model, fn = setup
+
+        def delay(model):
+            gen.cancel()
+            return 5
+
+        gen = model.schedule_recurring(fn, Schedule(start=1, interval=delay))
+        model.run_until(2)
+        assert gen.state is EventGeneratorState.CANCELED
+        assert gen.next_scheduled_time is None
+
+        model.run_until(13)
+        fn.assert_called_once_with()
+
     def test_pause_resume_in_the_last_callback_respects_count(self, setup):
         """The count is used up before the call, so resume() finishes instead."""
         model, _ = setup
