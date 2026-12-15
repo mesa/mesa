@@ -3,12 +3,8 @@ from collections import defaultdict
 
 import altair as alt
 import pandas as pd
-
-# import matplotlib.pyplot as plt
-# import networkx as nx
 import solara
 
-# from matplotlib.figure import Figure
 from mesa.examples.advanced.alliance_formation.model import (
     AllianceScenario,
     MultiLevelAllianceModel,
