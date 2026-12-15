@@ -116,9 +116,12 @@ def test_matplotlib_backend_collects_agent_data():
     assert "loc" in data and data["loc"].shape[0] == 1
 
 
-@pytest.mark.parametrize(("field", "expected"), [("alpha", 1.0), ("linewidths", 1.0)])
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [("alpha", 1.0), ("linewidths", 1.0), ("marker", "o"), ("zorder", 1)],
+)
 def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
-    """None alpha and linewidths use the AgentPortrayalStyle defaults."""
+    """None style fields use the AgentPortrayalStyle defaults."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
     mb.initialize_canvas()
 
@@ -207,7 +210,7 @@ def test_matplotlib_backend_numeric_colors_keep_scatter_alpha():
 
 @pytest.mark.parametrize("edgecolor", ["black", (1.0, 0.0, 0.0, 1.0)])
 def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
-    """Unset edges remain transparent when another agent sets an edgecolor."""
+    """Unset edges retain their default color when another agent sets an edgecolor."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
     mb.initialize_canvas()
 
@@ -231,12 +234,12 @@ def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
         data = mb.collect_agent_data(DummySpace(), agent_portrayal)
 
     expected_edgecolor = to_rgba(edgecolor)
-    assert data["edgecolors"].tolist() == [expected_edgecolor, "none"]
+    assert data["edgecolors"].tolist() == [expected_edgecolor, None]
     assert len(data["edgecolors"]) == data["loc"].shape[0]
 
     collection = mb.draw_agents(data).collections[0]
     assert collection.get_edgecolors()[0, 3] == 1.0
-    assert collection.get_edgecolors()[1, 3] == 0.0
+    np.testing.assert_allclose(collection.get_edgecolors()[1], to_rgba("red"))
 
 
 def test_matplotlib_backend_default_color_with_partial_edgecolors():
@@ -304,7 +307,7 @@ def test_matplotlib_numeric_colors_alpha_and_partial_edgecolors():
     scatter.assert_called_once()
     assert "alpha" not in scatter.call_args.kwargs
     np.testing.assert_allclose(collection.get_facecolors()[:, 3], [0.25, 0.75])
-    np.testing.assert_allclose(collection.get_edgecolors()[:, 3], [0.25, 0.0])
+    np.testing.assert_allclose(collection.get_edgecolors()[:, 3], [0.25, 0.75])
 
 
 def test_matplotlib_backend_collects_tuple_markers_without_flattening():
@@ -655,6 +658,44 @@ def test_matplotlib_backend_draw_agents():
     assert result == mb.ax
 
 
+@pytest.mark.parametrize("tooltip_count, expected_warnings", [(0, 0), (1, 1), (2, 1)])
+def test_matplotlib_warns_once_per_render_for_unsupported_tooltips(
+    tooltip_count, expected_warnings
+):
+    """Multiple agent tooltips warn once without dropping any agents."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    for i in range(3):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+
+    def portrayal(agent):
+        x = agent.cell.coordinate[0]
+        tooltip = {"cell": x} if 0 < x <= tooltip_count else None
+        return AgentPortrayalStyle(tooltip=tooltip)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    try:
+        for _ in range(2):
+            renderer.canvas.clear()
+            renderer.setup_agents(portrayal)
+            with warnings.catch_warnings(record=True) as recorded:
+                warnings.filterwarnings(
+                    "always", message=".*tooltip.*", category=UserWarning
+                )
+                renderer.render()
+            assert len(recorded) == expected_warnings
+            points = [
+                tuple(pos)
+                for collection in renderer.canvas.collections
+                if isinstance(collection, PathCollection)
+                for pos in collection.get_offsets()
+            ]
+            assert sorted(points) == [(0, 0), (1, 0), (2, 0)]
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_forwards_scatter_kwargs_without_warning():
     """Extra setup options reach scatter without warning or being consumed."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
@@ -679,6 +720,46 @@ def test_matplotlib_backend_forwards_scatter_kwargs_without_warning():
     assert not recorded
     scatter.assert_called_once()
     assert scatter.call_args.kwargs["edgecolors"] == "red"
+
+
+def test_setup_agents_linewidths_kwarg_works_with_default_portrayal():
+    """setup_agents linewidths applies in Matplotlib when portrayal uses default."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[(0, 0)]
+
+    mpl_renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(edgecolors="black"),
+        linewidths=2.5,
+    )
+    ax = mpl_renderer.draw_agents()
+    assert ax.collections[0].get_linewidths()[0] == 2.5
+
+    alt_renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(edgecolors="black"),
+        linewidths=2.5,
+    )
+    with pytest.warns(UserWarning, match="linewidths"):
+        alt_renderer.draw_agents()
+
+
+def test_setup_agents_linewidths_kwarg_conflicts_with_explicit_portrayal():
+    """Explicit portrayal linewidths conflicts with setup_agents linewidths kwarg."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[(0, 0)]
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(edgecolors="black", linewidths=1.5),
+        linewidths=2.5,
+    )
+    with pytest.raises(
+        ValueError,
+        match="linewidths is specified in agent portrayal and via plotting kwargs",
+    ):
+        renderer.draw_agents()
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
@@ -1120,22 +1201,30 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
 @pytest.mark.parametrize(
     ("values", "vmin", "vmax", "expected_mpl", "expected_altair"),
     [
-        ([1.0] * 4, 5, None, (5, 5), [5, 6]),
-        ([1.0] * 4, None, -1, (-1, -1), [-1, 0]),
-        ([np.nan] * 4, 5, None, (5, 5), [5, 6]),
-        ([np.nan] * 4, None, -1, (-1, -1), [-1, 0]),
+        ([1.0] * 4, 5, None, (5, 6), [5, 6]),
+        ([1.0] * 4, None, -1, (-2, -1), [-2, -1]),
+        ([np.nan] * 4, 5, None, (5, 6), [5, 6]),
+        ([np.nan] * 4, None, -1, (-2, -1), [-2, -1]),
+        ([1.0] * 4, np.uint8(255), None, (255, 256), [255, 256]),
+        ([1.0] * 4, None, np.uint8(0), (-1, 0), [-1, 0]),
+        ([1.0] * 4, np.int8(127), None, (127, 128), [127, 128]),
+        ([1.0] * 4, None, np.int8(-128), (-129, -128), [-129, -128]),
     ],
     ids=[
         "vmin-above-data",
         "vmax-below-data",
         "vmin-above-nan",
         "vmax-below-nan",
+        "unsigned-vmin",
+        "unsigned-vmax",
+        "signed-vmin",
+        "signed-vmax",
     ],
 )
 def test_property_layer_single_bound_clamps_resolved_range(
     backend_cls, values, vmin, vmax, expected_mpl, expected_altair
 ):
-    """Single-sided bounds outside data clamp the computed bound so rendering succeeds."""
+    """A single bound outside the data leaves a one-unit range."""
     space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
     space.create_property_layer("test", default_value=0.0)
     space.property_layers["test"][:] = np.array(values).reshape(2, 2)
@@ -1162,6 +1251,36 @@ def test_property_layer_single_bound_clamps_resolved_range(
     finally:
         if backend_cls is MatplotlibBackend:
             plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("bounds", "endpoint"), [({"vmax": 1}, 1.0), ({"vmin": 6}, 0.0)]
+)
+def test_property_layer_single_bound_uses_end_color(bounds, endpoint):
+    """Values beyond a single bound get the corresponding end color."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = [[2, 3], [4, 5]]
+    style = PropertyLayerStyle(colormap="viridis", colorbar=False, **bounds)
+    expected = plt.cm.viridis(endpoint)
+
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    try:
+        mb.draw_property_layer(space, space.property_layers, lambda _: style)
+        image = mb.ax.images[0]
+        assert np.all(image.to_rgba(image.get_array()) == expected)
+    finally:
+        plt.close(mb.ax.figure)
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space, space.property_layers, lambda _: style
+    )
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    assert scale["clamp"]
+    index = -1 if endpoint else 0
+    assert scale["domain"][index] == bounds["vmax" if endpoint else "vmin"]
+    assert scale["range"][index] == to_hex(expected, keep_alpha=True)
 
 
 @pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
@@ -1651,12 +1770,12 @@ def test_collect_agent_data_preserves_explicit_coordinates(backend_cls):
     ("edgecolors", "expected"),
     [
         ([None, None], []),
-        (["black", None], ["black", "none"]),
-        ([(1.0, 0.0, 0.0, 1.0), None], [(1.0, 0.0, 0.0, 1.0), "none"]),
+        (["black", None], ["black", None]),
+        ([(1.0, 0.0, 0.0, 1.0), None], [(1.0, 0.0, 0.0, 1.0), None]),
     ],
 )
 def test_to_numpy_argument_array_edgecolors(edgecolors, expected):
-    """Edgecolors normalize None to "none", or drop entirely if unused by anyone."""
+    """Edgecolors preserve None, or drop entirely if unused by anyone."""
     result = _to_numpy_argument_array("edgecolors", edgecolors)
     assert result.tolist() == expected
 
@@ -1920,6 +2039,25 @@ def test_matplotlib_backend_uniform_color_layer_orthogonal():
 
     alpha_channel = np.asarray(mb.ax.images[-1].get_array()[..., 3], dtype=float)
     assert np.all(alpha_channel == 0)
+
+
+def test_matplotlib_backend_color_layer_alpha_above_vmax():
+    """Values at or above vmax use the configured alpha on both grids."""
+    for grid in (OrthogonalMooreGrid, HexGrid):
+        space = grid([2, 2], random=random.Random(42))
+        space.create_property_layer("test", default_value=0.0)
+        space.property_layers["test"][:] = [[0, 10], [15, 20]]
+        drawer = HexSpaceDrawer(space) if grid is HexGrid else MagicMock()
+        mb = MatplotlibBackend(space_drawer=drawer)
+        mb.initialize_canvas()
+
+        _uniform_alpha(space, mb, vmax=10)
+
+        if grid is HexGrid:
+            alpha = mb.ax.collections[-1].get_facecolors()[:, 3]
+        else:
+            alpha = mb.ax.images[-1].get_array()[..., 3].T.ravel()
+        np.testing.assert_array_equal(alpha, [0, 0.5, 0.5, 0.5])
 
 
 def test_matplotlib_backend_uniform_color_layer_hexgrid():
@@ -2404,13 +2542,13 @@ def _altair_fill_domain(spec):
 @pytest.mark.parametrize(
     ("colors", "bounds", "expected"),
     [
-        pytest.param((0, 1, 2), {"vmin": 5}, (5, 5), id="vmin-above-data"),
-        pytest.param((0, 1, 2), {"vmax": -1}, (-1, -1), id="vmax-below-data"),
+        pytest.param((0, 1, 2), {"vmin": 5}, (5, 6), id="vmin-above-data"),
+        pytest.param((0, 1, 2), {"vmax": -1}, (-2, -1), id="vmax-below-data"),
         pytest.param((0, 1, 2), {"vmin": 1}, (1, 2), id="vmin-inside-data"),
         pytest.param((0, 1, 2), {"vmax": 1}, (0, 1), id="vmax-inside-data"),
         pytest.param((0, 1, np.inf), {"vmin": 0.5}, (0.5, 1), id="infinite-vmin"),
         pytest.param((0, 1, np.inf), {}, (0, 1), id="infinite-no-bounds"),
-        pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 5), id="nan-vmin-above-data"),
+        pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 6), id="nan-vmin-above-data"),
     ],
 )
 def test_agent_color_range_matches_across_backends(colors, bounds, expected):
@@ -2428,14 +2566,17 @@ def test_agent_color_range_matches_across_backends(colors, bounds, expected):
     domain = _altair_fill_domain(
         _numeric_agent_renderer("altair", colors, **bounds).canvas.to_dict()
     )
-    # Altair widens an empty range by one, as Matplotlib gives it the lowest color
-    lower, upper = expected
-    assert domain == [lower, upper if lower != upper else lower + 1]
+    assert domain == list(expected)
 
 
 @pytest.mark.parametrize(
     ("bounds", "expected"),
-    [({}, (1, 10)), ({"vmax": 5}, (1, 5)), ({"vmin": 50}, (50, 50))],
+    [
+        ({}, (1, 10)),
+        ({"vmax": 5}, (1, 5)),
+        ({"vmin": 50}, (50, 51)),
+        ({"vmax": 1}, (0.5, 1)),
+    ],
 )
 def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(bounds, expected):
     """A color of 0 doesn't become the lower limit of a log norm."""
@@ -2461,3 +2602,168 @@ def test_setup_agents_rejects_vmin_greater_than_vmax(backend):
         SpaceRenderer(model, backend=backend).setup_agents(
             lambda agent: AgentPortrayalStyle(color=1.0), vmin=1, vmax=0
         )
+
+
+def test_matplotlib_log_norm_preserves_masked_color_transparency():
+    """Masked numeric agent colors remain transparent with log normalization."""
+    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), norm="log")
+    fig, ax = plt.subplots()
+
+    try:
+        reference = ax.scatter(
+            [0, 0, 0],
+            [0, 1, 2],
+            c=[0, 1, 10],
+            cmap="viridis",
+            norm="log",
+            alpha=1.0,
+        )
+        fig.canvas.draw()
+
+        (collection,) = (
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        )
+
+        np.testing.assert_allclose(
+            collection.get_facecolors(),
+            reference.get_facecolors(),
+        )
+    finally:
+        plt.close(fig)
+        plt.close(renderer.canvas.get_figure())
+
+
+@pytest.mark.parametrize("numeric", [False, True])
+@pytest.mark.parametrize("alpha", [0.5, 1.0])
+def test_partial_edgecolors_preserve_default_outline(numeric, alpha):
+    """Highlighting one agent must not change another agent's default outline."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+
+    for i in range(3):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = [0.2, 0.5, 0.8][i] if numeric else "green"
+
+    def draw(highlight):
+        renderer = SpaceRenderer(model, backend="matplotlib")
+
+        def portrayal(agent):
+            i = agent.cell.coordinate[0]
+            edge = None
+            if highlight and i == 1:
+                edge = "black"
+            elif highlight and i == 2:
+                edge = "none"
+
+            return AgentPortrayalStyle(
+                color=agent.color,
+                edgecolors=edge,
+                alpha=alpha,
+                linewidths=3,
+            )
+
+        renderer.setup_agents(portrayal)
+        renderer.render()
+
+        try:
+            return {
+                int(pos[0]): (face.copy(), edge.copy())
+                for collection in renderer.canvas.collections
+                if isinstance(collection, PathCollection)
+                for pos, face, edge in zip(
+                    collection.get_offsets(),
+                    collection.get_facecolors(),
+                    collection.get_edgecolors(),
+                    strict=True,
+                )
+            }
+        finally:
+            plt.close(renderer.canvas.figure)
+
+    baseline = draw(False)
+    highlighted = draw(True)
+
+    np.testing.assert_allclose(highlighted[0][1], baseline[0][1])
+    np.testing.assert_allclose(highlighted[1][1], to_rgba("black", alpha))
+    assert highlighted[2][1][3] == 0.0
+
+    for i in range(3):
+        np.testing.assert_allclose(highlighted[i][0], baseline[i][0])
+
+
+@pytest.mark.parametrize("colormap", ["viridis", "tab10"])
+def test_altair_equal_explicit_property_layer_bounds(colormap):
+    """Equal bounds map every value to the lowest color."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    layer = model.grid.create_property_layer("resource")
+    layer[:] = [[4, 5], [6, 7]]
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_property_layer(
+        PropertyLayerStyle(colormap=colormap, vmin=5, vmax=5, colorbar=False)
+    )
+
+    chart = renderer.draw_property_layer()
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+
+    expected = to_hex(colormaps[colormap](0.0), keep_alpha=True)
+    assert set(scale["range"]) == {expected}
+
+
+def test_altair_equal_explicit_single_color_bounds():
+    """Equal bounds keep a single-color property layer transparent."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    layer = model.grid.create_property_layer("resource")
+    layer[:] = [[4, 5], [6, 7]]
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_property_layer(
+        PropertyLayerStyle(color="red", vmin=5, vmax=5, colorbar=False)
+    )
+
+    chart = renderer.draw_property_layer()
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+
+    assert set(scale["range"]) == {"rgba(255,0,0,0)"}
+
+
+@pytest.mark.parametrize("cmap", ["viridis", "tab10"])
+def test_altair_equal_explicit_agent_color_bounds(cmap):
+    """Equal color bounds map every agent to the lowest color."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+
+    for value, cell in zip((4, 5, 6, 7), model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell = cell
+        agent.value = value
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.value),
+        cmap=cmap,
+        vmin=5,
+        vmax=5,
+    )
+
+    scale = renderer.draw_agents().to_dict()["encoding"]["fill"]["scale"]
+    expected = to_hex(colormaps[cmap](0.0), keep_alpha=True)
+    assert set(scale["range"]) == {expected}
+
+
+@pytest.mark.parametrize(("dtype", "value"), [(np.uint8, 255), (np.int8, 127)])
+def test_altair_uniform_integer_layer_domain(dtype, value):
+    """Extending a uniform layer's color domain must not overflow."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("resource", default_value=value, dtype=dtype)
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space,
+        space.property_layers,
+        lambda _: PropertyLayerStyle(colormap="viridis"),
+    )
+
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    assert scale["domain"] == [value, value + 1]

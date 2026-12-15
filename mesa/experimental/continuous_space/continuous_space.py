@@ -215,6 +215,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         point = np.asanyarray(point)
+        self._validate_point(point)
         if self.torus:
             point = self._wrap_point(point)
 
@@ -230,13 +231,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             inverse_delta = delta - np.sign(delta) * self.size
 
             # we need to use the lowest absolute value from delta and inverse delta
-            logical = np.abs(delta) < np.abs(inverse_delta)
-
-            out = np.zeros(delta.shape)
-            out[logical] = delta[logical]
-            out[~logical] = inverse_delta[~logical]
-
-            delta = out
+            delta = np.where(
+                np.abs(delta) < np.abs(inverse_delta),
+                delta,
+                inverse_delta,
+            ).astype(float, copy=False)
 
         return delta
 
@@ -275,6 +274,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         point = np.asanyarray(point)
+        if not _in_bounds:
+            self._validate_point(point)
 
         if agents is None:
             positions = self.agent_positions
@@ -452,14 +453,12 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         Raises:
             ValueError: If a point doesn't have one coordinate per dimension.
         """
-        if not isinstance(point, np.ndarray):
-            # Several points (a nested sequence) and a single number go through numpy
-            try:
-                use_numpy = len(point) and isinstance(point[0], Sequence | np.ndarray)
-            except TypeError:  # a number such as 5.0 or np.float64(5.0) has no len
-                use_numpy = True
-            if use_numpy:
-                point = np.asarray(point)
+        # Only lists and tuples use positional indexing directly.
+        if not isinstance(point, np.ndarray) and (
+            type(point) not in (list, tuple)
+            or (point and isinstance(point[0], Sequence | np.ndarray))
+        ):
+            point = np.asarray(point)
 
         if isinstance(point, np.ndarray) and point.ndim != 1:
             n_coordinates = point.shape[-1] if point.ndim else 0
@@ -479,6 +478,17 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             if not lower <= value <= upper:
                 return False
         return True
+
+    def _validate_point(self, point: np.ndarray) -> None:
+        """Validate that a query point is 1D with one coordinate per space dimension."""
+        if point.shape != (self.ndims,):
+            if point.ndim == 1:
+                raise ValueError(
+                    self._describe_dimension_error(len(point), "point has")
+                )
+            raise ValueError(
+                f"point must have shape ({self.ndims},), got {point.shape}"
+            )
 
     def _describe_dimension_error(self, n_coordinates: int, subject: str) -> str:
         """Return the message for a point with the wrong number of coordinates."""

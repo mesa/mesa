@@ -482,6 +482,103 @@ class TestNamespaceCollision:
 
                 speed = ContinuousState(fallback_value=0.0, rate=1.0)
 
+    def test_colliding_instance_attribute_raises(self, model: TramModel) -> None:
+        """Ensure assigning `self.<name>_rate` in `__init__` is rejected."""
+
+        class Draining(Agent, HasEmitters):
+            energy = ContinuousState(fallback_value=100.0, rate=lambda a: a.energy_rate)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.energy_rate = -1.0
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+            Draining(model)
+
+    def test_colliding_assignment_with_constant_rate_raises(
+        self, model: TramModel
+    ) -> None:
+        """Ensure assigning `<name>_rate` is rejected and stores nothing."""
+        wolf = Wolf(model)
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+            wolf.energy_rate = -2.0
+
+        assert "_energy_rate" not in vars(wolf)
+        assert type(wolf).energy.get_rate(wolf) == -1.0
+
+    def test_colliding_inherited_attribute_raises(self) -> None:
+        """Ensure a `<name>_rate` attribute inherited from a base class is rejected."""
+
+        class Animal(Agent, HasEmitters):
+            energy_rate = -1.0
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+
+            class Sheep(Animal):
+                energy = ContinuousState(
+                    fallback_value=100.0, rate=lambda a: a.energy_rate
+                )
+
+    def test_overriding_a_state_in_a_subclass_is_not_a_collision(
+        self, model: TramModel
+    ) -> None:
+        """Ensure a subclass can redeclare a ContinuousState of the same name."""
+
+        class Walker(Agent, HasEmitters):
+            position = ContinuousState(fallback_value=0.0, rate=1.0)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.position = 0.0
+
+        class Runner(Walker):
+            pace = Observable(fallback_value=3.0)
+            position = ContinuousState(fallback_value=0.0, rate=lambda a: a.pace)
+
+        runner = Runner(model)
+        model.run_for(2.0)
+        assert runner.position == pytest.approx(6.0)
+
+        runner.pace = 5.0
+        model.run_for(2.0)
+        assert runner.position == pytest.approx(16.0)
+
+    def test_rate_change_is_still_signalled_as_name_rate(
+        self, model: TramModel
+    ) -> None:
+        """Ensure `<name>_rate` still names the CHANGED signal of the rate."""
+
+        class Runner(Agent, HasEmitters):
+            pace = Observable(fallback_value=3.0)
+            position = ContinuousState(fallback_value=0.0, rate=lambda a: a.pace)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.position = 0.0
+
+        assert ObservableSignals.CHANGED in set(Runner.observables["position_rate"])
+
+        runner = Runner(model)
+        received = []
+
+        def on_rate_change(message) -> None:
+            received.append((message.name, message.signal_type))
+
+        runner.observe("position_rate", ObservableSignals.CHANGED, on_rate_change)
+        runner.pace = 5.0
+
+        assert received == [("position_rate", ObservableSignals.CHANGED)]
+
 
 class TestRateResolutionFailures:
     """Validates which AttributeErrors are absorbed as init races and which propagate."""
@@ -692,6 +789,21 @@ class TestThresholdBinding:
 
         model.run_until(100.0)
         assert agent.triggered
+
+
+class TestThresholdDirection:
+    """Validates that a Threshold only accepts the documented directions."""
+
+    @pytest.mark.parametrize("direction", ["up", "Rising", "rise", ""])
+    def test_unknown_direction_raises(self, direction: str) -> None:
+        """Ensure a misspelt direction is rejected where the Threshold is declared."""
+        level = ContinuousState(fallback_value=0.0, rate=1.0)
+
+        with pytest.raises(
+            ValueError,
+            match=f"direction must be 'rising', 'falling' or 'crossing', got {direction!r}",
+        ):
+            Threshold(state=level, limit=3.0, callback="on_full", direction=direction)
 
 
 class TestApexRejection:
