@@ -11,6 +11,8 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.agentset import AgentSet
+from mesa.discrete_space import OrthogonalMooreGrid
+from mesa.experimental.locations import CellLocation
 from mesa.model import Model
 
 
@@ -471,6 +473,73 @@ def test_agent_remove_cleans_up_datasets():
 
     assert agent not in dataset.active_agents
     assert len(dataset) == 0
+
+
+def test_agent_remove_after_dataset_close_cleans_up_everywhere():
+    """Closing a dataset must not interrupt agent and location cleanup."""
+
+    class LocatedAgent(Agent):
+        cell = CellLocation("ground")
+
+    model = Model()
+    model.ground = OrthogonalMooreGrid((2, 2), random=model.random)
+    energy = model.data_registry.track_agents_numpy(
+        LocatedAgent, "energy", fields="energy"
+    )
+    age = model.data_registry.track_agents_numpy(LocatedAgent, "age", fields="age")
+    agent = LocatedAgent(model)
+    agent.energy = 4
+    agent.age = 3
+    cell = model.ground[(0, 0)]
+    agent.cell = cell
+
+    energy.close()
+    energy.close()
+    agent.remove()
+    agent.remove()
+
+    assert agent not in model.agents
+    assert agent._removed
+    assert agent not in cell.agents
+    assert len(age) == 0
+
+
+def test_closing_dataset_detaches_all_tracked_agents():
+    """Closing a dataset clears bookkeeping for each tracked agent."""
+
+    class DatasetAgent(Agent):
+        pass
+
+    model = Model()
+    dataset = model.data_registry.track_agents_numpy(
+        DatasetAgent, "values", fields="value"
+    )
+    agents = [DatasetAgent(model) for _ in range(3)]
+
+    dataset.close()
+    for agent in agents:
+        agent.remove()
+
+    assert len(model.agents) == 0
+    assert all(agent._removed for agent in agents)
+
+
+def test_closed_dataset_does_not_track_new_agents():
+    """A directly closed dataset is inactive for subsequently created agents."""
+
+    class DatasetAgent(Agent):
+        pass
+
+    model = Model()
+    dataset = model.data_registry.track_agents_numpy(
+        DatasetAgent, "values", fields="value"
+    )
+    dataset.close()
+
+    agent = DatasetAgent(model)
+
+    assert agent in model.agents
+    assert len(model.agents) == 1
 
 
 def test_agent_advance_is_noop():
