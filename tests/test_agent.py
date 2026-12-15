@@ -11,6 +11,7 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.agentset import AgentSet
+from mesa.experimental.data_collection import AgentColumn
 from mesa.model import Model
 
 
@@ -457,7 +458,7 @@ def test_agent_remove_cleans_up_datasets():
     """Test that remove() removes the agent from every dataset it belongs to."""
 
     class DatasetAgent(AgentTest):
-        pass
+        x = AgentColumn(float)
 
     model = Model()
     dataset = model.data_registry.track_agents_numpy(
@@ -465,12 +466,14 @@ def test_agent_remove_cleans_up_datasets():
     )
 
     agent = DatasetAgent(model)
+    agent.x = 3.0
     assert agent in dataset.active_agents
 
     agent.remove()
 
     assert agent not in dataset.active_agents
     assert len(dataset) == 0
+    assert agent.x == 3.0  # the removed agent keeps its value
 
 
 def test_agent_advance_is_noop():

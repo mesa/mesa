@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
+from mesa.experimental.data_collection import AgentColumn
 from mesa.model import Model
 
 
@@ -137,6 +138,8 @@ def test_remove_all_agents_keeps_datasets_open():
             self.fitness = 1.0
 
     class Cell(Agent):
+        energy = AgentColumn(float)
+
         def __init__(self, model):
             super().__init__(model)
             self.energy = 1.0
@@ -160,6 +163,7 @@ def test_remove_all_agents_keeps_datasets_open():
     assert registry["stats"].data == {"time": 0.0}
     assert len(registry["creatures"].data) == 5
     assert len(registry["cells"].data) == 5
+    assert registry["cells"].data.tolist() == [[1.0]] * 5
 
 
 def test_agents_hashed_by_unique_id():
