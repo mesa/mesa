@@ -161,13 +161,23 @@ class SpaceRenderer:
         """Setup agents on the space without drawing.
 
         Args:
-            agent_portrayal (Callable): Function that takes an agent and returns AgentPortrayalStyle.
+            agent_portrayal (Callable): Function that takes an agent and returns AgentPortrayalStyle,
+                or None to leave the agent out of the drawing.
             **kwargs: Additional keyword arguments for the setup function.
             Checkout respective `SpaceDrawer` class on details how to pass **kwargs.
 
         Returns:
             SpaceRenderer: The current instance for method chaining.
+
+        Raises:
+            ValueError: If both vmin and vmax are given and vmin is greater than vmax.
         """
+        vmin, vmax = kwargs.get("vmin"), kwargs.get("vmax")
+        if vmin is not None and vmax is not None and vmin > vmax:
+            raise ValueError(
+                f"vmin ({vmin}) must be less than or equal to vmax ({vmax})"
+            )
+
         self.agent_portrayal = agent_portrayal
         self.draw_agent_kwargs = kwargs
         self.agent_mesh = None

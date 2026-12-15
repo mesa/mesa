@@ -39,7 +39,7 @@ class VirusOnNetwork(Model):
         rng=None,
     ):
         super().__init__(rng=rng)
-        prob = avg_node_degree / num_nodes
+        prob = avg_node_degree / max(1, num_nodes - 1)
         graph = nx.erdos_renyi_graph(n=num_nodes, p=prob, seed=self.random)
         self.grid = Network(graph, capacity=1, random=self.random)
 

@@ -4,9 +4,12 @@ import random
 from unittest.mock import MagicMock, patch
 
 import altair as alt
+import matplotlib.pyplot as plt
 import networkx as nx
 import pytest
 from matplotlib.collections import LineCollection
+from matplotlib.colors import to_hex
+from matplotlib.figure import Figure
 
 from mesa.discrete_space import HexGrid, Network, OrthogonalMooreGrid, VoronoiGrid
 from mesa.experimental.continuous_space import ContinuousSpace
@@ -66,19 +69,54 @@ class TestOrthogonalSpaceDrawer:
         ax = drawer.draw_matplotlib()
 
         assert ax == mock_ax
-        # Should draw grid lines for each row/col + 1
-        assert mock_ax.axvline.call_count == orthogonal_grid.width + 1
-        assert mock_ax.axhline.call_count == orthogonal_grid.height + 1
         mock_ax.set_xlim.assert_called_with(drawer.viz_xmin, drawer.viz_xmax)
         mock_ax.set_ylim.assert_called_with(drawer.viz_ymin, drawer.viz_ymax)
+
+    def test_draw_matplotlib_grid_lines(self):
+        """Grid lines run along every cell edge, as one collection per direction."""
+        grid = OrthogonalMooreGrid([4, 3], random=random.Random(42))
+        ax = Figure().add_subplot()
+
+        OrthogonalSpaceDrawer(grid).draw_matplotlib(ax, color="red", linewidth=2)
+
+        vertical, horizontal = ax.collections
+        assert isinstance(vertical, LineCollection)
+        assert isinstance(horizontal, LineCollection)
+        assert [seg.tolist() for seg in vertical.get_segments()] == [
+            [[x, -0.5], [x, 2.5]] for x in (-0.5, 0.5, 1.5, 2.5, 3.5)
+        ]
+        assert [seg.tolist() for seg in horizontal.get_segments()] == [
+            [[-0.5, y], [3.5, y]] for y in (-0.5, 0.5, 1.5, 2.5)
+        ]
+        for lines in (vertical, horizontal):
+            assert to_hex(lines.get_color()[0]) == "#ff0000"
+            assert lines.get_linewidth()[0] == 2
 
     def test_draw_altair(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
         chart = drawer.draw_altair()
         assert isinstance(chart, alt.Chart)
-        assert chart.encoding.x.shorthand == "X:Q"
-        assert chart.encoding.y.shorthand == "Y:Q"
-        assert chart.mark.type == "point"
+        assert chart.encoding.x.shorthand == "x:Q"
+        assert chart.encoding.y.shorthand == "y:Q"
+        spec = chart.to_dict()
+        mark = spec["mark"]
+        assert mark["type"] == "rule"
+        assert mark["color"] == to_hex("gray", keep_alpha=True)
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
+        for channel in ("x", "y"):
+            axis = spec["encoding"][channel]["axis"]
+            assert axis["grid"] is False
+            assert axis["tickMinStep"] == 1
+        assert len(chart.data) == orthogonal_grid.width + orthogonal_grid.height + 2
+        vertical = chart.data[chart.data["x"] == chart.data["x2"]]
+        horizontal = chart.data[chart.data["y"] == chart.data["y2"]]
+        assert vertical["x"].tolist() == pytest.approx(
+            [x - 0.5 for x in range(orthogonal_grid.width + 1)]
+        )
+        assert horizontal["y"].tolist() == pytest.approx(
+            [y - 0.5 for y in range(orthogonal_grid.height + 1)]
+        )
 
     def test_get_viz_limits(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
@@ -90,6 +128,18 @@ class TestOrthogonalSpaceDrawer:
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
         ax = drawer.draw_matplotlib(ax=mock_ax)
         assert ax == mock_ax
+
+    def test_draw_matplotlib_uses_integer_ticks(self):
+        """Matplotlib orthogonal grids label whole cell indices on small grids."""
+        grid = OrthogonalMooreGrid((6, 3), random=random.Random(42))
+        ax = OrthogonalSpaceDrawer(grid).draw_matplotlib()
+        try:
+            xticks = [t for t in ax.get_xticks() if -0.5 <= t <= 5.5]
+            yticks = [t for t in ax.get_yticks() if -0.5 <= t <= 2.5]
+            assert xticks == [0, 1, 2, 3, 4, 5]
+            assert yticks == [0, 1, 2]
+        finally:
+            plt.close(ax.figure)
 
 
 class TestHexSpaceDrawer:
@@ -129,6 +179,15 @@ class TestHexSpaceDrawer:
         assert isinstance(chart, alt.Chart)
         assert chart.mark.type == "line"
         assert chart.encoding.detail.shorthand == "edge_id:N"
+        mark = chart.to_dict()["mark"]
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
+
+    def test_draw_altair_uses_integer_ticks(self, hex_grid):
+        """Altair hex grids use whole-number ticks on both axes."""
+        encoding = HexSpaceDrawer(hex_grid).draw_altair().to_dict()["encoding"]
+        for channel in ("x", "y"):
+            assert encoding[channel]["axis"]["tickMinStep"] == 1
 
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
@@ -326,6 +385,11 @@ class TestVoronoiSpaceDrawer:
         assert isinstance(chart, alt.Chart)
         assert chart.mark.type == "line"
         assert "line_id" in chart.encoding.detail.shorthand
+        mark = chart.to_dict()["mark"]
+        assert mark["color"] == to_hex("black", keep_alpha=True)
+        assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
+        assert mark["strokeWidth"] == pytest.approx(100 / 72)
+        assert mark["opacity"] == 1.0
 
     def test_get_viz_limits(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)
@@ -376,3 +440,68 @@ class TestEdgeCases:  # noqa: D101
         drawer = HexSpaceDrawer(grid)
         assert len(drawer.hexagons) == 1
         assert drawer.s_default == (180 / 1) ** 2
+
+
+def _mark_colors(spec):
+    """Return every color, fill and stroke of the marks in a Vega-Lite spec."""
+    colors = []
+    if isinstance(spec, dict):
+        mark = spec.get("mark")
+        if isinstance(mark, dict):
+            colors += [mark[k] for k in ("color", "fill", "stroke") if k in mark]
+        for value in spec.values():
+            colors += _mark_colors(value)
+    elif isinstance(spec, list):
+        for value in spec:
+            colors += _mark_colors(value)
+    return colors
+
+
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("tab:red", "#d62728ff"),
+        ("C3", "#d62728ff"),
+        ((0.839, 0.153, 0.157), "#d62728ff"),
+        ("none", "#00000000"),
+        ("transparent", "transparent"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("drawer_cls", "make_space", "make_kwargs"),
+    [
+        pytest.param(
+            OrthogonalSpaceDrawer,
+            lambda: OrthogonalMooreGrid([3, 3], random=random.Random(42)),
+            lambda c: {"grid_color": c},
+            id="orthogonal",
+        ),
+        pytest.param(
+            HexSpaceDrawer,
+            lambda: HexGrid([3, 3], random=random.Random(42)),
+            lambda c: {"color": c},
+            id="hex",
+        ),
+        pytest.param(
+            VoronoiSpaceDrawer,
+            lambda: VoronoiGrid(
+                [(0, 0), (1, 0), (0, 1), (1, 1), (0.5, 0.5)], random=random.Random(42)
+            ),
+            lambda c: {"color": c},
+            id="voronoi",
+        ),
+        pytest.param(
+            NetworkSpaceDrawer,
+            lambda: Network(nx.path_graph(3), random=random.Random(42)),
+            lambda c: {"node_kwargs": {"color": c}, "edge_kwargs": {"stroke": c}},
+            id="network",
+        ),
+    ],
+)
+def test_draw_altair_converts_matplotlib_colors(
+    drawer_cls, make_space, make_kwargs, color, expected
+):
+    """Matplotlib colors reach Vega as hex, and other colors unchanged."""
+    chart = drawer_cls(make_space()).draw_altair(**make_kwargs(color))
+
+    assert expected in _mark_colors(chart.to_dict())

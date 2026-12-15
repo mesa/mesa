@@ -5,6 +5,7 @@ import doctest
 import gc
 import pickle
 from typing import ClassVar
+from functools import partial
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -25,7 +26,7 @@ from mesa.experimental.mesa_signals import (
     emit,
     signal_types,
 )
-from mesa.experimental.mesa_signals.core import BaseObservable
+from mesa.experimental.mesa_signals.core import BaseObservable, ComputedState
 from mesa.experimental.mesa_signals.signals_util import (
     Message,
     _AllSentinel,
@@ -1459,11 +1460,13 @@ def test_dead_handlers_pruned_without_undoing_unobserve(with_live_handler):
     def live(signal):
         live_calls.append(signal.additional_kwargs["new"])
 
-    # only weakly referenced, so this handler is gone right away
-    farmer.observe("wealth", ObservableSignals.CHANGED, Listener().handler)
+    # Keep listener alive for subscription, then drop it before emitting
+    listener = Listener()
+    farmer.observe("wealth", ObservableSignals.CHANGED, listener.handler)
     farmer.observe("wealth", ObservableSignals.CHANGED, once)
     if with_live_handler:
         farmer.observe("wealth", ObservableSignals.CHANGED, live)
+    del listener
     gc.collect()
 
     farmer.wealth = 1
@@ -1909,3 +1912,178 @@ def test_generator_signal_types_register_observer():
     model.value = 10
 
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_lambda_handler(use_class):
+    """observe() and observe_class() fail fast when passed an inline lambda."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 0
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe("value", ObservableSignals.CHANGED, lambda m: None)
+
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_inline_partial_and_dead_bound_method(use_class):
+    """Handlers already collected at subscription raise ValueError; live ones work."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 0
+
+    class TemporaryReceiver:
+        def on_change(self, msg):
+            seen.append(("method", msg.additional_kwargs["new"]))
+
+    seen = []
+
+    def record(tag, msg):
+        seen.append((tag, msg.additional_kwargs["new"]))
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe("value", ObservableSignals.CHANGED, partial(record, "dead"))
+
+    with pytest.raises(ValueError, match="alive"):
+        subscribe(
+            "value",
+            ObservableSignals.CHANGED,
+            TemporaryReceiver().on_change,
+        )
+
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
+    kept_partial = partial(record, "kept")
+    kept_receiver = TemporaryReceiver()
+    subscribe("value", ObservableSignals.CHANGED, kept_partial)
+    subscribe("value", ObservableSignals.CHANGED, kept_receiver.on_change)
+    model.value = 5
+    assert seen == [("kept", 5), ("method", 5)]
+
+    del kept_partial, kept_receiver
+    gc.collect()
+    model.value = 6
+    assert seen == [("kept", 5), ("method", 5)]
+    assert not model._has_subscribers("value", ObservableSignals.CHANGED)
+
+
+@pytest.mark.parametrize("use_class", [False, True])
+def test_observe_rejects_non_callable_and_non_weakrefable(use_class):
+    """Non-callable and non-weakrefable handlers raise TypeError."""
+
+    class TrackedModel(HasEmitters):
+        value = Observable()
+
+    class NoWeakRef:
+        __slots__ = ()
+
+        def __call__(self, msg):
+            pass
+
+    model = TrackedModel()
+    subscribe = TrackedModel.observe_class if use_class else model.observe
+
+    with pytest.raises(TypeError, match="callable"):
+        subscribe("value", ObservableSignals.CHANGED, None)
+
+    no_weakref = NoWeakRef()
+    assert no_weakref(None) is None
+
+    with pytest.raises(TypeError, match="weak referenceable"):
+        subscribe("value", ObservableSignals.CHANGED, no_weakref)
+
+
+def test_computed_property_deepcopy_and_pickle_track_copied_owner():
+    """Deepcopy and pickle preserve reactive recomputation on the copied object."""
+    orig = FallbackModel()
+    assert orig.doubled == 10
+
+    deep_copied = copy.deepcopy(orig)
+    deep_copied.with_fallback = 12
+    assert deep_copied.doubled == 24
+    assert orig.doubled == 10
+
+    unpickled = pickle.loads(pickle.dumps(orig))  # noqa: S301
+    unpickled.with_fallback = 20
+    assert unpickled.doubled == 40
+    assert orig.doubled == 10
+
+
+def _manual_computation(owner):
+    """Computation for a manually created ComputedState; module-level so it pickles."""
+    return owner.value * 2
+
+
+class ManualStateHolder(HasEmitters):
+    """Holder carrying a manually created ComputedState (no @computed_property)."""
+
+    value = Observable()
+
+    def __init__(self):
+        """Create the holder."""
+        super().__init__()
+        self.value = 3
+
+
+def test_computed_state_pickle_without_computed_property():
+    """A manually created ComputedState restores its func from the pickle."""
+    holder = ManualStateHolder()
+    state = ComputedState(holder, "manual", _manual_computation)
+    assert state.evaluate() == 6
+
+    restored = pickle.loads(pickle.dumps(state))  # noqa: S301
+    assert restored.func is _manual_computation
+    assert restored.value == 6
+    assert restored.owner.value == 3
+
+    restored.owner.value = 4
+    assert restored.evaluate() == 8
+
+
+def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
+    """A dirty computed property whose parents are unchanged is not recomputed."""
+    calls = []
+
+    class Source(HasEmitters):
+        v = Observable(fallback_value=1)
+
+    class Tracked(HasEmitters):
+        x = Observable(fallback_value=1)
+
+        def __init__(self, source):
+            """Create the tracked object reading from ``source``."""
+            super().__init__()
+            self.source = source
+
+        @computed_property
+        def total(self):
+            """Sum both parents' values, recording the call."""
+            calls.append((self.x, self.source.v))
+            return self.x + self.source.v
+
+    obj = Tracked(Source())
+    assert obj.total == 2
+
+    # Dirty without any parent changing (e.g. a batched net-zero change):
+    # the dirty check must walk every parent, find no change, and skip
+    # recomputation while clearing the dirty flag.
+    obj._computed_total.is_dirty = True
+    assert obj.total == 2
+    assert calls == [(1, 1)]
+    assert obj._computed_total.is_dirty is False
