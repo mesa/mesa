@@ -3,7 +3,37 @@
 import solara
 from matplotlib.colors import to_hex
 
+# Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
+_POINTS_TO_PIXELS = 100 / 72
+
+# Width and height in pixels that Matplotlib's default figure leaves for the plot.
+_MATPLOTLIB_PLOT_SIZE = (610, 448)
+
+# Vega parameter that scales the agents' markers with the plot.
+_MARKER_ZOOM = "marker_zoom"
+
 update_counter = solara.reactive(0)
+
+
+def get_marker_zoom(width, height, keeps_aspect=True):
+    """Return how much larger a plot is than Matplotlib draws the same space.
+
+    Matplotlib's image is scaled as a whole, so a marker always covers the same
+    part of a cell. Scaling Altair's markers by this factor does the same.
+
+    Args:
+        width: Width of the plot in pixels.
+        height: Height of the plot in pixels.
+        keeps_aspect: Whether the plot has the proportions of the space, so that it
+            fills Matplotlib's plot area in one direction only.
+
+    Returns:
+        The zoom factor, or 1 for a size that isn't a number, such as "container".
+    """
+    if not all(isinstance(size, int | float) for size in (width, height)):
+        return 1
+    zooms = (width / _MATPLOTLIB_PLOT_SIZE[0], height / _MATPLOTLIB_PLOT_SIZE[1])
+    return max(zooms) if keeps_aspect else min(zooms)
 
 
 def force_update():  # noqa: D103
@@ -32,3 +62,20 @@ def convert_to_vega_color(color, keep_alpha=True):
         return to_hex(color, keep_alpha=keep_alpha)
     except ValueError:
         return color
+
+
+def missing_measure_message(measure, columns) -> str:
+    """Describe a measure that the collector never created.
+
+    Args:
+        measure: The measure the plot was asked for.
+        columns: The columns of the collected dataframe.
+
+    Returns:
+        str: A message naming the measure and the measures that do exist.
+    """
+    available = ", ".join(sorted(str(column) for column in columns)) or "none"
+    return (
+        f"Measure {measure!r} is not in the collected data. "
+        f"Collected measures: {available}."
+    )

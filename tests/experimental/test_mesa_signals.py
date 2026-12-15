@@ -5,6 +5,7 @@ import doctest
 import gc
 import pickle
 from functools import partial
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -25,7 +26,7 @@ from mesa.experimental.mesa_signals import (
     emit,
     signal_types,
 )
-from mesa.experimental.mesa_signals.core import BaseObservable
+from mesa.experimental.mesa_signals.core import BaseObservable, ComputedState
 from mesa.experimental.mesa_signals.signals_util import (
     Message,
     _AllSentinel,
@@ -1104,6 +1105,60 @@ def test_overridden_emitter_remains_registered():
     assert ModelSignals.AGENT_REMOVED in CountingModel.observables["agents"]
 
 
+def test_emitted_signals_declares_signals_sent_with_notify():
+    """A signal declared in emitted_signals can be observed and sent with notify."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    sender = Sender()
+    handler = Mock()
+    sender.observe("value", "changed", handler)
+    sender.notify("value", "changed", amount=3)
+
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {"amount": 3}
+
+
+def test_emitted_signals_combine_with_emit_and_are_inherited():
+    """Declared signals combine with @emit signals and are inherited."""
+
+    class Parent(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"declared"}}
+
+        @emit("value", "decorated")
+        def update(self):
+            pass
+
+    class Child(Parent):
+        emitted_signals: ClassVar[dict] = {"other": {"declared"}}
+
+    assert Parent.observables["value"] == frozenset({"declared", "decorated"})
+    assert Child.observables["value"] == frozenset({"declared", "decorated"})
+    assert Child.observables["other"] == frozenset({"declared"})
+
+
+def test_undeclared_signal_cannot_be_observed():
+    """A signal that is neither declared nor emitted cannot be observed."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    with pytest.raises(ValueError):
+        Sender().observe("value", "other", Mock())
+
+
+@pytest.mark.parametrize(
+    "signals", [ModelSignals.TIME_ADVANCING, "changed", [1]], ids=["enum", "str", "int"]
+)
+def test_emitted_signals_must_be_a_set_of_signals(signals):
+    """A single signal or a value that isn't a signal fails when the class is made."""
+    with pytest.raises(TypeError, match="emitted_signals of Sender"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"value": signals}
+
+
 def test_ObservableList_slice_delitem():
     """Test that __delitem__ with a slice emits a REMOVED signal with normalized index."""
 
@@ -2106,3 +2161,83 @@ def test_observe_rejects_non_callable_and_non_weakrefable(use_class):
 
     with pytest.raises(TypeError, match="weak referenceable"):
         subscribe("value", ObservableSignals.CHANGED, no_weakref)
+
+
+def test_computed_property_deepcopy_and_pickle_track_copied_owner():
+    """Deepcopy and pickle preserve reactive recomputation on the copied object."""
+    orig = FallbackModel()
+    assert orig.doubled == 10
+
+    deep_copied = copy.deepcopy(orig)
+    deep_copied.with_fallback = 12
+    assert deep_copied.doubled == 24
+    assert orig.doubled == 10
+
+    unpickled = pickle.loads(pickle.dumps(orig))  # noqa: S301
+    unpickled.with_fallback = 20
+    assert unpickled.doubled == 40
+    assert orig.doubled == 10
+
+
+def _manual_computation(owner):
+    """Computation for a manually created ComputedState; module-level so it pickles."""
+    return owner.value * 2
+
+
+class ManualStateHolder(HasEmitters):
+    """Holder carrying a manually created ComputedState (no @computed_property)."""
+
+    value = Observable()
+
+    def __init__(self):
+        """Create the holder."""
+        super().__init__()
+        self.value = 3
+
+
+def test_computed_state_pickle_without_computed_property():
+    """A manually created ComputedState restores its func from the pickle."""
+    holder = ManualStateHolder()
+    state = ComputedState(holder, "manual", _manual_computation)
+    assert state.evaluate() == 6
+
+    restored = pickle.loads(pickle.dumps(state))  # noqa: S301
+    assert restored.func is _manual_computation
+    assert restored.value == 6
+    assert restored.owner.value == 3
+
+    restored.owner.value = 4
+    assert restored.evaluate() == 8
+
+
+def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
+    """A dirty computed property whose parents are unchanged is not recomputed."""
+    calls = []
+
+    class Source(HasEmitters):
+        v = Observable(fallback_value=1)
+
+    class Tracked(HasEmitters):
+        x = Observable(fallback_value=1)
+
+        def __init__(self, source):
+            """Create the tracked object reading from ``source``."""
+            super().__init__()
+            self.source = source
+
+        @computed_property
+        def total(self):
+            """Sum both parents' values, recording the call."""
+            calls.append((self.x, self.source.v))
+            return self.x + self.source.v
+
+    obj = Tracked(Source())
+    assert obj.total == 2
+
+    # Dirty without any parent changing (e.g. a batched net-zero change):
+    # the dirty check must walk every parent, find no change, and skip
+    # recomputation while clearing the dirty flag.
+    obj._computed_total.is_dirty = True
+    assert obj.total == 2
+    assert calls == [(1, 1)]
+    assert obj._computed_total.is_dirty is False

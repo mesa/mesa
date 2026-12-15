@@ -46,7 +46,12 @@ from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider, UserParam
-from mesa.visualization.utils import force_update, update_counter
+from mesa.visualization.utils import (
+    _MARKER_ZOOM,
+    force_update,
+    get_marker_zoom,
+    update_counter,
+)
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -115,8 +120,10 @@ def SolaraViz(
             Currently supported arguments:
             - additional_imports: Dictionary of names to objects to import into the command console.
                 - Example:
-                    >>> console_kwargs = {"additional_imports": {"numpy": np}}  # doctest: +SKIP
-                    >>> SolaraViz(model, console_kwargs=console_kwargs)  # doctest: +SKIP
+                    >>> import numpy as np
+                    >>> from mesa.visualization import CommandConsole
+                    >>> console_kwargs = {"additional_imports": {"numpy": np}}
+                    >>> SolaraViz(model, components=[CommandConsole], **console_kwargs)  # doctest: +SKIP
 
     Returns:
         solara.component: A Solara component that renders the visualization interface for the model.
@@ -325,8 +332,18 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
             set_plot_size(new_size)
 
     _ChartFit(event_measured=on_measured)
+    chart = chart.properties(width=plot_size[0], height=plot_size[1])
+    if chart.params is not alt.Undefined:
+        # Keep the markers the same size compared to a cell
+        zoom = alt.param(
+            name=_MARKER_ZOOM, value=get_marker_zoom(*plot_size, drawer.keeps_aspect)
+        ).param
+        chart.params = [
+            zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
+            for param in chart.params
+        ]
     solara.FigureAltair(
-        chart.properties(width=plot_size[0], height=plot_size[1]),
+        chart,
         on_click=None,
         on_hover=None,
     )
@@ -404,16 +421,14 @@ def SpaceRendererComponent(
         if renderer.property_layer_mesh:
             props = renderer.draw_property_layer()
 
-        spatial_charts_list = [chart for chart in [structure, props, agents] if chart]
+        spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
 
         final_chart = None
         if spatial_charts_list:
             final_chart = (
                 spatial_charts_list[0]
                 if len(spatial_charts_list) == 1
-                else alt.layer(*spatial_charts_list).resolve_axis(
-                    x="independent", y="independent"
-                )
+                else alt.layer(*spatial_charts_list)
             )
 
         if final_chart is None:
@@ -541,18 +556,22 @@ def ComponentsView(
 JupyterViz = SolaraViz
 
 
-def _get_scenario_defaults(scenario: Scenario) -> dict[str, Any]:
-    """Return defaults for a scenario instance, validating scenario type."""
+def _get_scenario_parameters(scenario: Scenario) -> dict[str, Any]:
+    """Return the parameters of a scenario instance, validating scenario type.
+
+    These are the class defaults and the parameters given when the scenario
+    was created, plus ``rng``.
+    """
     scenario_class = type(scenario)
     if not issubclass(scenario_class, Scenario):
         raise ValueError(
             "Expected model.scenario to be a subclass instance of mesa.experimental.scenarios.Scenario."
         )
 
-    defaults = getattr(scenario, "_scenario_defaults", {}).copy()
-    defaults["rng"] = None
+    parameters = dict(scenario)
+    parameters["rng"] = None
 
-    return defaults
+    return parameters
 
 
 def _build_model_init_kwargs(
@@ -566,14 +585,14 @@ def _build_model_init_kwargs(
     kwargs: dict[str, Any] = {}
     scenario_kwargs: dict[str, Any] = {}
 
-    if getattr(model, "scenario", None):
+    if getattr(model, "scenario", None) is not None:
         scenario = model.scenario
         scenario_class = type(scenario)
-        scenario_defaults = _get_scenario_defaults(scenario)
+        scenario_parameters = _get_scenario_parameters(scenario)
         model_init_params = inspect.signature(type(model).__init__).parameters
 
         for key, value in model_parameters.items():
-            if key in scenario_defaults and key not in model_init_params:
+            if key in scenario_parameters and key not in model_init_params:
                 scenario_kwargs[key] = value
             else:
                 kwargs[key] = value
@@ -585,7 +604,7 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
-            kwargs["scenario"] = scenario_class(**scenario_kwargs)
+            kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
 
@@ -856,9 +875,9 @@ def _check_model_params(model_or_func, model_params):
         for param in model_parameters.values()
     )
 
-    scenario_defaults = {}
-    if model is not None and getattr(model, "scenario", None):
-        scenario_defaults = _get_scenario_defaults(model.scenario)
+    scenario_parameters = {}
+    if model is not None and getattr(model, "scenario", None) is not None:
+        scenario_parameters = _get_scenario_parameters(model.scenario)
 
     for name in model_parameters:
         if (
@@ -872,7 +891,7 @@ def _check_model_params(model_or_func, model_params):
     for name in model_params:
         if (
             name not in model_parameters
-            and name not in scenario_defaults
+            and name not in scenario_parameters
             and name not in ["rng", "seed"]
             and not has_var_keyword
         ):

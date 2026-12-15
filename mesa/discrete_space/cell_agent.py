@@ -48,6 +48,7 @@ class HasCell:
     """Descriptor for cell movement behavior."""
 
     _mesa_cell: Cell | None = None
+    _mesa_locations: tuple = ()  # filled in by Agent for classes with locations
 
     @property
     def cell(self) -> Cell | None:  # noqa: D102
@@ -63,6 +64,13 @@ class HasCell:
 
         # Attempt to add first
         if cell is not None:
+            # on every move, since the new cell can be in another space
+            if self._mesa_locations:
+                from mesa.experimental.locations import (  # noqa: PLC0415
+                    _check_cell_agent,
+                )
+
+                _check_cell_agent(self, cell)
             cell.add_agent(self)
 
         if old_cell is not None:
@@ -86,10 +94,16 @@ class BasicMovement:
 
         Raises:
             SpaceException: If the agent is not in a cell.
+            TypeError: If the agent's cell is not part of a grid.
             ValueError: If there is no cell in the given direction.
         """
         cell = _require_cell(self, "move")
-        new_cell = cell.connections.get(direction)
+        if cell._mesa_offsets is None:
+            raise TypeError(
+                f"move_relative needs a cell in a grid, but {type(cell).__name__} "
+                "has no directions."
+            )
+        new_cell = cell.directions.get(direction)
         if new_cell is not None:
             self.cell = new_cell
         else:
@@ -117,6 +131,10 @@ class FixedCell(HasCell):
             raise ValueError("Cannot move agent in FixedCell")
         if cell is None:
             return  # still unplaced, nothing to do
+        if self._mesa_locations:
+            from mesa.experimental.locations import _check_cell_agent  # noqa: PLC0415
+
+            _check_cell_agent(self, cell)
         cell.add_agent(self)
         self._mesa_cell = cell
 
