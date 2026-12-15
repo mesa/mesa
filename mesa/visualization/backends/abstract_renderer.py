@@ -17,6 +17,7 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
+from mesa.utils import NUMPY_NUMBER_TYPES, convert_numpy_scalar
 
 if TYPE_CHECKING:
     from mesa.visualization.components import PropertyLayerStyle
@@ -116,16 +117,17 @@ class AbstractRenderer(ABC):
         Returns:
             The lower and upper normalization limits.
         """
-        if isinstance(vmin, np.integer):
-            vmin = int(vmin)
-        if isinstance(vmax, np.integer):
-            vmax = int(vmax)
+        # Plain Python numbers, so that adding or taking 1 can't overflow
+        if isinstance(vmin, NUMPY_NUMBER_TYPES):
+            vmin = convert_numpy_scalar(vmin)
+        if isinstance(vmax, NUMPY_NUMBER_TYPES):
+            vmax = convert_numpy_scalar(vmax)
 
         finite_mask = np.isfinite(data)
         finite_data = data if finite_mask.all() else data[finite_mask]
 
-        lower = finite_data.min() if finite_data.size else 0.0
-        upper = finite_data.max() if finite_data.size else 1.0
+        lower = finite_data.min().item() if finite_data.size else 0.0
+        upper = finite_data.max().item() if finite_data.size else 1.0
         if vmin is None:
             if vmax is None:
                 return lower, upper

@@ -96,8 +96,6 @@ def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Sca
     color, as Matplotlib does for a colormap with few colors. Otherwise Vega
     blends neighbouring colors.
     """
-    if isinstance(vmin, np.integer):
-        vmin = int(vmin)
     if vmin == vmax:
         # Vega needs a domain of some width, but with one color it doesn't matter which
         return alt.Scale(domain=[vmin, vmin + 1], range=[colors[0], colors[0]])
