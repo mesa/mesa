@@ -206,7 +206,8 @@ class DiscreteSpace[T: Cell](ABC):
 
         """
         cell1.disconnect(cell2)
-        cell2.disconnect(cell1)
+        if cell1 is not cell2:
+            cell2.disconnect(cell1)
 
     @cached_property
     def all_cells(self):

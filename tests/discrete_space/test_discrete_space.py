@@ -362,6 +362,21 @@ def test_dynamic_modifications_to_space():
     assert cell2 in cell1.neighborhood
 
 
+def test_remove_self_connection_on_torus():
+    """Remove a self-connection created by wraparound and again after adding it back."""
+    grid = OrthogonalMooreGrid((1, 4), torus=True, random=random.Random(42))
+    cell = grid[0, 0]
+    assert cell in cell.connections.values()
+
+    grid.remove_connection(cell, cell)
+    assert cell not in cell.connections.values()
+
+    grid.add_connection(cell, cell)
+    assert cell in cell.connections.values()
+    grid.remove_connection(cell, cell)
+    assert cell not in cell.connections.values()
+
+
 def test_neighborhood_cache_invalidated_on_topology_change():
     """connect() and disconnect() must invalidate the cached neighborhood.
 
