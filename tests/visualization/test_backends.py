@@ -658,6 +658,44 @@ def test_matplotlib_backend_draw_agents():
     assert result == mb.ax
 
 
+@pytest.mark.parametrize("tooltip_count, expected_warnings", [(0, 0), (1, 1), (2, 1)])
+def test_matplotlib_warns_once_per_render_for_unsupported_tooltips(
+    tooltip_count, expected_warnings
+):
+    """Multiple agent tooltips warn once without dropping any agents."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    for i in range(3):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+
+    def portrayal(agent):
+        x = agent.cell.coordinate[0]
+        tooltip = {"cell": x} if 0 < x <= tooltip_count else None
+        return AgentPortrayalStyle(tooltip=tooltip)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    try:
+        for _ in range(2):
+            renderer.canvas.clear()
+            renderer.setup_agents(portrayal)
+            with warnings.catch_warnings(record=True) as recorded:
+                warnings.filterwarnings(
+                    "always", message=".*tooltip.*", category=UserWarning
+                )
+                renderer.render()
+            assert len(recorded) == expected_warnings
+            points = [
+                tuple(pos)
+                for collection in renderer.canvas.collections
+                if isinstance(collection, PathCollection)
+                for pos in collection.get_offsets()
+            ]
+            assert sorted(points) == [(0, 0), (1, 0), (2, 0)]
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_forwards_scatter_kwargs_without_warning():
     """Extra setup options reach scatter without warning or being consumed."""
     mb = MatplotlibBackend(space_drawer=MagicMock())

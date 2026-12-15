@@ -194,6 +194,7 @@ class MatplotlibBackend(AbstractRenderer):
 
         # Warn only once per call instead of once per agent
         dict_portrayal_warned = False
+        tooltip_warned = False
 
         for agent in space.agents:
             portray_input = agent_portrayal(agent)
@@ -242,7 +243,7 @@ class MatplotlibBackend(AbstractRenderer):
                     )
             else:
                 aps = portray_input
-                if aps.tooltip is not None:
+                if aps.tooltip is not None and not tooltip_warned:
                     warnings.warn(
                         "The 'tooltip' attribute in AgentPortrayalStyle is "
                         "only supported by the Altair backend. "
@@ -250,6 +251,7 @@ class MatplotlibBackend(AbstractRenderer):
                         UserWarning,
                         stacklevel=2,
                     )
+                    tooltip_warned = True
 
             # Determine final position without mutating aps in-place
             if aps.x is None and aps.y is None:
