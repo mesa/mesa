@@ -368,6 +368,25 @@ def test_continuous_space_torus_out_of_bounds_query():
         assert np.all(np.abs(vector) <= space.size / 2), point
 
 
+def test_continuous_space_torus_unsigned_query():
+    """Unsigned coordinates below the lower bound wrap without underflow."""
+    model = Model(rng=42)
+    dimensions = np.array([[100, 200], [100, 200]], dtype=np.uint16)
+    space = ContinuousSpace(dimensions, torus=True, random=model.random)
+    wrapped = np.array([190, 150], dtype=np.uint16)
+    agent = ContinuousSpaceAgent(space, model, position=wrapped)
+
+    for point in (np.array([90, 150], dtype=np.uint16), wrapped):
+        np.testing.assert_array_equal(space.torus_correct(point), wrapped)
+        distances, _ = space.calculate_distances(point)
+        np.testing.assert_array_equal(distances, [0])
+        np.testing.assert_array_equal(
+            space.calculate_difference_vector(point), [[0, 0]]
+        )
+        agents, _ = space.get_agents_in_radius(point, radius=1)
+        assert agents == [agent]
+
+
 def test_continuous_space_torus_agent_queries_skip_bounds_check():
     """Agents query with their own position, which is always inside the space.
 

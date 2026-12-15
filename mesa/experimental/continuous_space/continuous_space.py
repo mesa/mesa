@@ -497,5 +497,5 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def torus_correct(self, point: ArrayLike) -> np.ndarray:
         """Apply a torus correction to the point."""
         return self.dimensions[:, 0] + np.mod(
-            np.asanyarray(point) - self.dimensions[:, 0], self.size
+            np.asanyarray(point, dtype=float) - self.dimensions[:, 0], self.size
         )
