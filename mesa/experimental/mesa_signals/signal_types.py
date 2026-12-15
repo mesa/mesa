@@ -80,7 +80,11 @@ class ListSignals(SignalType):
 
 
 class ModelSignals(SignalType):
-    """Signal types for model-level events."""
+    """Signal types for model-level events.
+
+    See the docstring of :class:`mesa.Model` for when each signal is sent and
+    what its message carries.
+    """
 
     AGENT_ADDED = "agent_added"
     AGENT_REMOVED = "agent_removed"

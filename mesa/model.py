@@ -55,6 +55,25 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         rng: a seeded numpy.random.Generator
         scenario: the scenario instance containing model parameters
 
+    Signals:
+        The model sends these signals, which can be observed with ``observe``.
+
+        - ``("agents", ModelSignals.AGENT_ADDED)`` after an agent is registered.
+        - ``("agents", ModelSignals.AGENT_REMOVED)`` after an agent is removed.
+        - ``("model", ModelSignals.TIME_ADVANCING)`` when all events at the
+          current time have run and time is about to move on. The message
+          carries ``new_time``, the time the model moves to next, while
+          ``model.time`` still has its current value, so a handler reads the
+          state at the current time. The signal is not sent at the end of a
+          run, since time doesn't move on then. If an event runs at the current
+          time after the signal was sent, for example one scheduled by a
+          handler, the signal is sent again before time moves on. A handler
+          that schedules an event at the current time on every call therefore
+          keeps the model at that time forever.
+        - ``("model", ModelSignals.RUN_ENDED)`` after ``run_for`` or
+          ``run_until`` returns. Together with ``TIME_ADVANCING`` it gives the
+          state at the last time of a run.
+
     Notes:
         Model.agents returns the AgentSet containing all agents registered with the model. Changing
         the content of the AgentSet directly can result in strange behavior. If you want change the
