@@ -91,17 +91,17 @@ def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Sca
     """Return a Vega scale that colors vmin to vmax the way Matplotlib's Normalize does.
 
     Values outside vmin and vmax get the end colors. When vmin equals vmax,
-    Normalize gives every value the lowest color, where Vega would give it the
-    middle one, so the domain becomes [vmin, vmin + 1]. With ``binned``, the
-    domain is split into one equal bin per color, as Matplotlib does for a
-    colormap with few colors. Otherwise Vega blends neighbouring colors.
+    Normalize gives every value the lowest color, so the scale then uses only
+    that color. With ``binned``, the domain is split into one equal bin per
+    color, as Matplotlib does for a colormap with few colors. Otherwise Vega
+    blends neighbouring colors.
     """
-    domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
     if vmin == vmax:
-        colors = [colors[0]] * len(colors)
+        # Vega needs a domain of some width, but with one color it doesn't matter which
+        return alt.Scale(domain=[vmin, vmin + 1], range=[colors[0], colors[0]])
     if binned:
-        return alt.Scale(type="quantize", domain=domain, range=colors)
-    return alt.Scale(domain=domain, range=colors, interpolate="rgb", clamp=True)
+        return alt.Scale(type="quantize", domain=[vmin, vmax], range=colors)
+    return alt.Scale(domain=[vmin, vmax], range=colors, interpolate="rgb", clamp=True)
 
 
 class AltairBackend(AbstractRenderer):
