@@ -102,6 +102,43 @@ class Wolf(Agent, HasEmitters):
         self.remove()
 
 
+class Machine(Agent, HasEmitters):
+    """Burns fuel while it runs; subclasses override the watched ``fuel`` state."""
+
+    hours = ContinuousState(fallback_value=0.0, rate=1.0)
+    fuel = ContinuousState(fallback_value=12.0, rate=-1.0)
+    dry = Threshold(state=fuel, limit=0.0, callback="stop", direction="falling")
+
+    def __init__(self, model: Model, fuel: float | None = None) -> None:
+        """Initialize the Machine, assigning ``hours`` before ``fuel``.
+
+        Args:
+            model: The Mesa model instance.
+            fuel: The starting fuel level, or None to keep the fallback value.
+        """
+        super().__init__(model)
+        self.hours = 0.0
+        if fuel is not None:
+            self.fuel = fuel
+        self.stopped_at: float | None = None
+
+    def stop(self) -> None:
+        """Record the time the machine ran dry."""
+        self.stopped_at = self.model.time
+
+
+class ThirstyMachine(Machine):
+    """Burns fuel three times as fast as a Machine."""
+
+    fuel = ContinuousState(fallback_value=12.0, rate=-3.0)
+
+
+class SmallMachine(Machine):
+    """Starts with half the fuel of a Machine."""
+
+    fuel = ContinuousState(fallback_value=6.0, rate=-1.0)
+
+
 class BadRateAgent(Agent, HasEmitters):
     """An agent designed to trigger a genuine AttributeError in a rate lambda."""
 
@@ -623,6 +660,83 @@ class TestThresholdBinding:
         Tram.__dict__["_cruise"].__set_name__(Tram, "_cruise")
 
         assert Tram._continuous_thresholds.count("_cruise") == 1
+
+    def test_inherited_threshold_uses_the_rate_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """A subclass's rate applies even when another state is assigned first."""
+        machine = ThirstyMachine(model, fuel=12.0)
+
+        assert ThirstyMachine.fuel.get_rate(machine) == -3.0
+        assert machine.dry == 4.0
+
+        model.run_until(2.0)
+        assert machine.fuel == 6.0
+
+        model.run_until(20.0)
+        assert machine.stopped_at == 4.0
+
+    def test_inherited_threshold_uses_the_fallback_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """A subclass's fallback value applies when the state is never assigned."""
+        machine = SmallMachine(model)
+
+        assert machine.fuel == 6.0
+        assert machine.dry == 6.0
+
+    def test_replacing_a_watched_state_with_something_else_raises(
+        self, model: TramModel
+    ) -> None:
+        """A subclass cannot replace a watched state with something that is not a ContinuousState."""
+
+        class Gauge(Machine):
+            fuel = Observable(fallback_value=12.0)
+
+        with pytest.raises(
+            TypeError,
+            match="Threshold 'dry' watches the ContinuousState 'fuel', but Gauge "
+            "has no ContinuousState named 'fuel'",
+        ):
+            Gauge(model)
+
+    def test_inherited_threshold_uses_the_limit_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """An inherited Threshold reads the limit Observable the subclass declares."""
+
+        class Tank(Machine):
+            reserve = Observable(fallback_value=2.0)
+            low = Threshold(
+                state=Machine.fuel, limit=reserve, callback="stop", direction="falling"
+            )
+
+        class CautiousTank(Tank):
+            reserve = Observable(fallback_value=4.0)
+
+        assert Tank(model).low == 10.0
+        assert CautiousTank(model).low == 8.0
+
+    def test_replacing_a_limit_with_something_else_raises(
+        self, model: TramModel
+    ) -> None:
+        """A subclass cannot replace a limit Observable with something that is not one."""
+
+        class Tank(Machine):
+            reserve = Observable(fallback_value=2.0)
+            low = Threshold(
+                state=Machine.fuel, limit=reserve, callback="stop", direction="falling"
+            )
+
+        class FixedTank(Tank):
+            reserve = 4.0
+
+        with pytest.raises(
+            TypeError,
+            match="Threshold 'low' takes its limit from the Observable 'reserve', "
+            "but FixedTank has no Observable named 'reserve'",
+        ):
+            FixedTank(model)
 
     def test_threshold_binding_does_not_replace_continuous_state(
         self, monkeypatch: pytest.MonkeyPatch

@@ -392,15 +392,54 @@ class Threshold:
         if name not in owner._continuous_thresholds:
             owner._continuous_thresholds.append(name)
 
+    def _limit_observable(self, instance: Agent) -> BaseObservable | None:
+        """Return the limit Observable as the instance's class declares it.
+
+        Returns None when the limit is a fixed float. A subclass may override
+        the Observable this Threshold was declared with, so look it up by name.
+
+        Raises:
+            TypeError: If the class has no Observable under the limit's name.
+        """
+        if not isinstance(self.limit, BaseObservable):
+            return None
+        name = self.limit.public_name
+        limit = getattr(type(instance), name, None)
+        if not isinstance(limit, BaseObservable):
+            raise TypeError(
+                f"Threshold '{self.public_name}' takes its limit from the Observable "
+                f"'{name}', but {type(instance).__name__} has no Observable named '{name}'."
+            )
+        return limit
+
     def _resolve_limit(self, instance: Agent) -> float:
         """Return the current limit value for this instance.
 
         If the limit is an Observable descriptor, reads its current value
         from the instance. Otherwise returns the fixed float.
         """
-        if isinstance(self.limit, BaseObservable):
-            return self.limit.__get__(instance, type(instance))
-        return self.limit
+        limit = self._limit_observable(instance)
+        if limit is None:
+            return self.limit
+        return limit.__get__(instance, type(instance))
+
+    def _resolve_state(self, instance: Agent) -> ContinuousState:
+        """Return the watched ContinuousState as the instance's class declares it.
+
+        A subclass may override the state this Threshold was declared with, so
+        look it up by name instead of using the declared descriptor.
+
+        Raises:
+            TypeError: If the class has no ContinuousState under the state's name.
+        """
+        name = self.state.public_name
+        state = getattr(type(instance), name, None)
+        if not isinstance(state, ContinuousState):
+            raise TypeError(
+                f"Threshold '{self.public_name}' watches the ContinuousState '{name}', "
+                f"but {type(instance).__name__} has no ContinuousState named '{name}'."
+            )
+        return state
 
     def bind(self, instance: Agent) -> None:
         """Wire up this threshold for the instance via the signal bus.
@@ -414,6 +453,11 @@ class Threshold:
         """
         if hasattr(instance, f"_{self.public_name}_recalc"):
             return
+
+        # Resolve both first, so a class that replaced either one fails here
+        # before anything is set on the instance.
+        state = self._resolve_state(instance)
+        limit = self._limit_observable(instance)
 
         setattr(instance, self.time_attr, math.inf)
         setattr(instance, self.event_attr, None)
@@ -429,10 +473,10 @@ class Threshold:
         setattr(instance, f"_{self.public_name}_recalc", _recalc)
         setattr(instance, f"_{self.public_name}_trigger", _trigger)
 
-        instance.observe(self.state.public_name, ObservableSignals.CHANGED, _recalc)
+        instance.observe(state.public_name, ObservableSignals.CHANGED, _recalc)
 
-        if isinstance(self.limit, BaseObservable):
-            instance.observe(self.limit.public_name, ObservableSignals.CHANGED, _recalc)
+        if limit is not None:
+            instance.observe(limit.public_name, ObservableSignals.CHANGED, _recalc)
 
         self.recalculate(instance)
 
@@ -447,12 +491,13 @@ class Threshold:
 
         Solves the intersection root using 0.5*a*t^2 + v*t + (x0 - limit) = 0.
         """
-        state_dict = self.state._get_state(instance)
-        self.state._refresh_rate_if_dirty(state_dict, instance)
+        state = self._resolve_state(instance)
+        state_dict = state._get_state(instance)
+        state._refresh_rate_if_dirty(state_dict, instance)
         v = state_dict["current_rate"]
         a = state_dict["second_order_rate"]
 
-        current_value = self.state.__get__(instance)
+        current_value = state.__get__(instance)
         # current_rate is the rate at the trajectory's base time (last_time); the
         # crossing is solved from the current value, so bring the rate to now too.
         v += a * (instance.model.time - state_dict["last_time"])
