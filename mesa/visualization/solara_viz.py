@@ -601,6 +601,21 @@ def _build_model_init_kwargs(
         accepts_scenario = "scenario" in model_init_params or has_kwargs
         should_add_scenario = add_scenario_when_empty or bool(scenario_kwargs)
 
+        # An explicit seed can initialize the default empty scenario itself.
+        # Do not pass both rng and a Scenario instance to the model.
+        scenario_param = model_init_params.get("scenario")
+        if (
+            scenario_class is Scenario
+            and not scenario
+            and not scenario_kwargs
+            and kwargs.get("rng") is not None
+            and (
+                scenario_param is None
+                or scenario_param.default is not inspect.Parameter.empty
+            )
+        ):
+            should_add_scenario = False
+
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
