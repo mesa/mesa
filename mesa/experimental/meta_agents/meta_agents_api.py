@@ -21,6 +21,15 @@ from .meta_agent import (
 )
 
 
+def _triplet_sort(triplet: Triplet) -> tuple[int, int, str]:
+    """Return a sort key based on agent ID, group ID, and relation."""
+    return (
+        _unique_id_sort_key(triplet[0]),
+        _unique_id_sort_key(triplet[1]),
+        repr(triplet[2]),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class MembershipEdge:
     """A membership edge with live agent and group objects."""
@@ -126,14 +135,7 @@ class MetaAgents:
     def _resolve_view(self, entity: Any, triplets: Iterable[Triplet]) -> MembershipView:
         """Convert backend triplets into a user-facing snapshot."""
         resolved_edges: list[MembershipEdge] = []
-        for agent, group, relation in sorted(
-            triplets,
-            key=lambda triplet: (
-                _unique_id_sort_key(triplet[0]),
-                _unique_id_sort_key(triplet[1]),
-                repr(triplet[2]),
-            ),
-        ):
+        for agent, group, relation in sorted(triplets, key=_triplet_sort):
             resolved_edges.append(
                 MembershipEdge(
                     agent=agent,

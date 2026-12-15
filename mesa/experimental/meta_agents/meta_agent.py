@@ -17,12 +17,7 @@ from mesa.agent import Agent
 
 
 def _unique_id_sort_key(entity: Agent) -> int:
-    """Order agents by ``unique_id``.
-
-    Mesa guarantees every registered agent has an ``int`` ``unique_id``, so
-    sorting numerically avoids both lexicographic ordering (``10`` before
-    ``2``) and dependence on ``__str__`` or set iteration order.
-    """
+    """Return the agent's ``unique_id`` for numeric ordering."""
     return entity.unique_id
 
 
