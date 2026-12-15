@@ -1256,3 +1256,32 @@ def test_plot_component_is_built_from_the_measures():
     """make_plot_component hands the measures to the plot component."""
     plot, _ = make_plot_component(["Wolves", "Sheep"], backend="matplotlib")
     assert plot(_Model()) is not None
+
+
+def test_altair_property_layers_draw_below_grid():
+    """Opaque property layers must not cover grid boundaries or agents."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    model.grid.create_property_layer("temperature", default_value=1.0)
+    CellAgent(model).cell = model.grid[(1, 1)]
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_property_layer(
+        PropertyLayerStyle(colormap="viridis", alpha=1, vmin=0, vmax=1)
+    )
+    renderer.setup_agents(lambda _: AgentPortrayalStyle())
+    renderer.render()
+
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []),
+        handle_error=False,
+    )
+    try:
+        (chart,) = rc.find(VegaLite).widgets
+        layers = chart.spec["layer"]
+
+        assert layers[0]["layer"][0]["mark"]["type"] == "rect"
+        assert layers[1]["mark"]["type"] == "rule"
+        assert layers[2]["mark"]["type"] == "point"
+    finally:
+        rc.close()

@@ -347,9 +347,10 @@ def test_altair_canvas_with_property_layer(with_agents):
     assert isinstance(chart, alt.LayerChart)
     chart.to_dict()  # raises if the combined chart is not a valid spec
 
-    # the grid structure, the property layer chart, then the agents on top
+    # the property layer, the grid structure, then the agents on top
     assert len(chart.layer) == (3 if with_agents else 2)
-    assert isinstance(chart.layer[1], alt.LayerChart)
+    assert isinstance(chart.layer[0], alt.LayerChart)
+    assert chart.layer[1].to_dict()["mark"]["type"] == "rule"
     if with_agents:
         assert chart.layer[2].to_dict()["mark"]["type"] == "point"
 
@@ -429,7 +430,7 @@ def test_hexgrid_property_layer_alignment(backend):
         max_idx = np.argmax(facecolors[:, 0])
         assert cells[max_idx].coordinate == (3, 0)
     else:
-        chart = sr.canvas.layer[1]
+        chart = sr.canvas.layer[0]
         data = next(iter(chart.to_dict()["datasets"].values()))
         max_idx = max(data, key=lambda row: row["value"])["cell"]
         assert cells[max_idx].coordinate == (3, 0)
