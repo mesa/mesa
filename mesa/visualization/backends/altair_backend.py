@@ -97,6 +97,8 @@ def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Sca
     colormap with few colors. Otherwise Vega blends neighbouring colors.
     """
     domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
+    if vmin == vmax:
+        colors = [colors[0]] * len(colors)
     if binned:
         return alt.Scale(type="quantize", domain=domain, range=colors)
     return alt.Scale(domain=domain, range=colors, interpolate="rgb", clamp=True)
