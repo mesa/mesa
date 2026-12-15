@@ -116,6 +116,11 @@ class AbstractRenderer(ABC):
         Returns:
             The lower and upper normalization limits.
         """
+        if isinstance(vmin, np.integer):
+            vmin = int(vmin)
+        if isinstance(vmax, np.integer):
+            vmax = int(vmax)
+
         finite_mask = np.isfinite(data)
         finite_data = data if finite_mask.all() else data[finite_mask]
 

@@ -1205,12 +1205,20 @@ def test_property_layer_nonfinite_bounds(backend_cls, values, limits, expected):
         ([1.0] * 4, None, -1, (-2, -1), [-2, -1]),
         ([np.nan] * 4, 5, None, (5, 6), [5, 6]),
         ([np.nan] * 4, None, -1, (-2, -1), [-2, -1]),
+        ([1.0] * 4, np.uint8(255), None, (255, 256), [255, 256]),
+        ([1.0] * 4, None, np.uint8(0), (-1, 0), [-1, 0]),
+        ([1.0] * 4, np.int8(127), None, (127, 128), [127, 128]),
+        ([1.0] * 4, None, np.int8(-128), (-129, -128), [-129, -128]),
     ],
     ids=[
         "vmin-above-data",
         "vmax-below-data",
         "vmin-above-nan",
         "vmax-below-nan",
+        "unsigned-vmin",
+        "unsigned-vmax",
+        "signed-vmin",
+        "signed-vmax",
     ],
 )
 def test_property_layer_single_bound_clamps_resolved_range(
@@ -2682,3 +2690,19 @@ def test_partial_edgecolors_preserve_default_outline(numeric, alpha):
 
     for i in range(3):
         np.testing.assert_allclose(highlighted[i][0], baseline[i][0])
+
+
+@pytest.mark.parametrize(("dtype", "value"), [(np.uint8, 255), (np.int8, 127)])
+def test_altair_uniform_integer_layer_domain(dtype, value):
+    """Extending a uniform layer's color domain must not overflow."""
+    space = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    space.create_property_layer("resource", default_value=value, dtype=dtype)
+
+    chart = AltairBackend(space_drawer=MagicMock()).draw_property_layer(
+        space,
+        space.property_layers,
+        lambda _: PropertyLayerStyle(colormap="viridis"),
+    )
+
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+    assert scale["domain"] == [value, value + 1]

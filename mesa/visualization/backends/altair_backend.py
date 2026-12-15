@@ -96,6 +96,8 @@ def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Sca
     domain is split into one equal bin per color, as Matplotlib does for a
     colormap with few colors. Otherwise Vega blends neighbouring colors.
     """
+    if isinstance(vmin, np.integer):
+        vmin = int(vmin)
     domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
     if binned:
         return alt.Scale(type="quantize", domain=domain, range=colors)
