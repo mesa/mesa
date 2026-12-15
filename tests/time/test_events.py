@@ -436,22 +436,17 @@ class TestEventListPeekAhead:
         event_times = [e.time for e in events]
         assert event_times == sorted(times)[:5]
 
-
-class TestEventListPeekEvent:
-    def test_peek_event_returns_first_without_removing(self):
+    def test_peek_one_returns_first_without_removing(self):
         el = EventList()
         for t in [5.0, 1.0, 3.0]:
             el.add_event(Event(t, _noop))
 
-        event = el.peek_event()
+        [event] = el.peek_ahead()
         assert event.time == 1.0
         assert len(el) == 3
         assert el.pop_event() is event
 
-    def test_peek_event_empty_returns_none(self):
-        assert EventList().peek_event() is None
-
-    def test_peek_event_skips_canceled(self):
+    def test_peek_drops_canceled_events_at_the_front(self):
         el = EventList()
         first = Event(1.0, _noop)
         second = Event(2.0, _noop)
@@ -459,19 +454,20 @@ class TestEventListPeekEvent:
         el.add_event(second)
         first.cancel()
 
-        assert el.peek_event() is second
+        assert el.peek_ahead() == [second]
         # the canceled event is dropped, and the count stays consistent
         assert el._n_canceled == 0
         assert len(el) == 1
         assert not el.is_empty()
 
-    def test_peek_event_only_canceled_returns_none(self):
+    def test_peek_only_canceled_raises(self):
         el = EventList()
         event = Event(1.0, _noop)
         el.add_event(event)
         event.cancel()
 
-        assert el.peek_event() is None
+        with pytest.raises(IndexError):
+            el.peek_ahead()
         assert el.is_empty()
         assert el._n_canceled == 0
 

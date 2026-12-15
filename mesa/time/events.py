@@ -651,7 +651,7 @@ class EventList:
             self.compact()
 
     def peek_ahead(self, n: int = 1) -> list[Event]:
-        """Look at the first n non-canceled event in the event list.
+        """Look at the first n non-canceled events in the event list.
 
         Args:
             n (int): The number of events to look ahead
@@ -663,28 +663,24 @@ class EventList:
             IndexError: If the eventlist is empty
 
         Notes:
-            this method can return a list shorted then n if the number of non-canceled events on the event list
-            is less than n.
+            This method can return a list shorter than n if the number of
+            non-canceled events on the event list is less than n. Canceled
+            events at the front of the list are dropped on the way, so looking
+            at the next event only costs O(1) on average.
 
-        """
-        # look n events ahead
-        if self.is_empty():
-            raise IndexError("event list is empty")
-
-        # Filter out canceled events and get n smallest in correct chronological order
-        return nsmallest(n, (e for e in self._events if not e.CANCELED))
-
-    def peek_event(self) -> Event | None:
-        """Return the next event that is not canceled, without removing it.
-
-        Canceled events at the front of the heap are dropped on the way, so
-        this costs O(1) on average. Returns None if the list holds no events.
         """
         events = self._events
         while events and events[0].CANCELED:
             heappop(events)
             self._n_canceled -= 1
-        return events[0] if events else None
+
+        if not events:
+            raise IndexError("event list is empty")
+        if n == 1:
+            return [events[0]]
+
+        # Filter out canceled events and get n smallest in correct chronological order
+        return nsmallest(n, (e for e in events if not e.CANCELED))
 
     def pop_event(self) -> Event:
         """Pop the first element from the event list."""

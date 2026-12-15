@@ -181,7 +181,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         # announcement we look at the event list again.
         announced = None
         while True:
-            event = event_list.peek_event()
+            try:
+                event = event_list.peek_ahead()[0]
+            except IndexError:
+                event = None
             due = event is not None and event.time <= until
             target = event.time if due else until
 
