@@ -542,6 +542,27 @@ def test_closed_dataset_does_not_track_new_agents():
     assert len(model.agents) == 1
 
 
+def test_closed_dataset_does_not_track_subclasses():
+    """A closed dataset must not reject agents of a tracked class's subclass."""
+
+    class TrackedAgent(Agent):
+        pass
+
+    class ChildAgent(TrackedAgent):
+        pass
+
+    model = Model()
+    dataset = model.data_registry.track_agents_numpy(
+        TrackedAgent, "values", fields="value"
+    )
+    dataset.close()
+
+    child = ChildAgent(model)
+
+    assert child in model.agents
+    assert child._removed is False
+
+
 def test_agent_advance_is_noop():
     """Test that advance() is a no-op."""
     model = Model()
