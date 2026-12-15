@@ -11,7 +11,7 @@ import contextlib
 import functools
 import math
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -328,7 +328,7 @@ class Threshold:
         state: ContinuousState,
         limit: float | Observable,
         callback: str,
-        direction: str = "crossing",
+        direction: Literal["rising", "falling", "crossing"] = "crossing",
     ) -> None:
         """Initialize the Threshold descriptor.
 
