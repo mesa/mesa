@@ -55,7 +55,7 @@ This namespace contains experimental features. These are under development, and 
 
 Signals let objects react to changes in other objects. Declare an `Observable` as a class attribute of a `HasEmitters` subclass; assigning a new value to it emits a signal to every subscribed handler. `ObservableList` does the same for a list and also signals changes made in place, and `computed_property` derives a cached value from observables.
 
-A method decorated with `emit` sends a signal each time it is called. A signal that is sent directly with `notify` must be declared in the class attribute `emitted_signals`, which maps an emitter name to the signal types it sends.
+A class declares the signals it sends in the class attribute `emitted_signals`, which maps an emitter name to an enum of signal types or to a set of them. A signal that is sent directly with `notify` must be declared there. A method decorated with `emit` sends a signal each time it is called and declares that signal itself. Declarations under the same name are combined, also with those of parent classes, so a subclass adds signals by declaring a new enum. An emitter name can't also be the name of an observable.
 
 ```{eval-rst}
 .. autoclass:: experimental.mesa_signals.Observable
