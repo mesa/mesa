@@ -405,7 +405,12 @@ def test_continuous_space_torus_agent_queries_skip_bounds_check():
     agent = ContinuousSpaceAgent(space, model, position=[0.1, 0.1])
     other = ContinuousSpaceAgent(space, model, position=[0.9, 0.1])
 
-    with patch.object(space, "_wrap_point", wraps=space._wrap_point) as wrap_point:
+    with (
+        patch.object(space, "_wrap_point", wraps=space._wrap_point) as wrap_point,
+        patch.object(
+            space, "_validate_point", wraps=space._validate_point
+        ) as validate_point,
+    ):
         agents, distances = agent.get_neighbors_in_radius(radius=0.5)
         assert agents == [other]
         assert np.allclose(distances, [0.2])
@@ -413,10 +418,12 @@ def test_continuous_space_torus_agent_queries_skip_bounds_check():
         assert agents == [other]
         assert np.allclose(distances, [0.2])
         wrap_point.assert_not_called()
+        validate_point.assert_not_called()
 
         space.get_agents_in_radius([0.1, 0.1], radius=0.5)
         space.get_k_nearest_agents([0.1, 0.1], k=1)
         assert wrap_point.call_count == 2
+        assert validate_point.call_count == 2
 
 
 @pytest.mark.parametrize(
