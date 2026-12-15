@@ -2682,3 +2682,64 @@ def test_partial_edgecolors_preserve_default_outline(numeric, alpha):
 
     for i in range(3):
         np.testing.assert_allclose(highlighted[i][0], baseline[i][0])
+
+
+@pytest.mark.parametrize("colormap", ["viridis", "tab10"])
+def test_altair_equal_explicit_property_layer_bounds(colormap):
+    """Equal bounds map every value to the lowest color."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    layer = model.grid.create_property_layer("resource")
+    layer[:] = [[4, 5], [6, 7]]
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_property_layer(
+        PropertyLayerStyle(colormap=colormap, vmin=5, vmax=5, colorbar=False)
+    )
+
+    chart = renderer.draw_property_layer()
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+
+    expected = to_hex(colormaps[colormap](0.0), keep_alpha=True)
+    assert set(scale["range"]) == {expected}
+
+
+def test_altair_equal_explicit_single_color_bounds():
+    """Equal bounds keep a single-color property layer transparent."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    layer = model.grid.create_property_layer("resource")
+    layer[:] = [[4, 5], [6, 7]]
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_property_layer(
+        PropertyLayerStyle(color="red", vmin=5, vmax=5, colorbar=False)
+    )
+
+    chart = renderer.draw_property_layer()
+    scale = chart.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+
+    assert set(scale["range"]) == {"rgba(255,0,0,0)"}
+
+
+@pytest.mark.parametrize("cmap", ["viridis", "tab10"])
+def test_altair_equal_explicit_agent_color_bounds(cmap):
+    """Equal color bounds map every agent to the lowest color."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+
+    for value, cell in zip((4, 5, 6, 7), model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell = cell
+        agent.value = value
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.value),
+        cmap=cmap,
+        vmin=5,
+        vmax=5,
+    )
+
+    scale = renderer.draw_agents().to_dict()["encoding"]["fill"]["scale"]
+    expected = to_hex(colormaps[cmap](0.0), keep_alpha=True)
+    assert set(scale["range"]) == {expected}
