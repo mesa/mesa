@@ -361,7 +361,19 @@ def test_unique_id_sort_key_orders_numerically():
 
     expected = sorted(a.unique_id for a in agents)
     assert [a.unique_id for a in meta_agents.members_of(group)] == expected
+    assert [e.agent.unique_id for e in meta_agents.query_memberships(group)] == expected
     assert [_unique_id_sort_key(a) for a in agents] == [a.unique_id for a in agents]
+
+
+def test_create_reuses_lowest_numeric_group_id():
+    """Reuse the lowest-numbered group even when a later group's member comes first."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agents = [Agent(model) for _ in range(8)]
+    first = meta_agents.create("Group", agents[:4])
+    meta_agents.create("Group", agents[4:])
+
+    assert meta_agents.create("Group", [agents[4], agents[0]]) is first
 
 
 def test_groups_of_and_query_memberships_sort_numerically_past_nine():
@@ -385,6 +397,7 @@ def test_groups_of_and_query_memberships_sort_numerically_past_nine():
         for i in range(12)
     ]
 
+    assert {str(g) for g in groups} == {"constant"}
     expected = sorted(g.unique_id for g in groups)
     # Guard the guard: lexicographic order must actually differ, or this
     # test cannot discriminate numeric from string sorting.
