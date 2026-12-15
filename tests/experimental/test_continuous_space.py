@@ -1271,3 +1271,27 @@ def test_toroidal_difference_vector_empty_space():
 
     assert result.shape == (0, 2)
     assert result.dtype == np.dtype(float)
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_single_nearest_neighbor_after_removal(torus):
+    """Single-neighbor queries preserve creation-order ties after removal."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    query = ContinuousSpaceAgent(space, model, position=(5, 5))
+    removed = ContinuousSpaceAgent(space, model, position=(9, 9))
+    earlier = ContinuousSpaceAgent(space, model, position=(4, 5))
+    later = ContinuousSpaceAgent(space, model, position=(6, 5))
+
+    removed.remove()
+
+    neighbors, distances = query.get_nearest_neighbors(k=1)
+    assert neighbors == [earlier]
+    np.testing.assert_allclose(distances, [1.0])
+
+    # The closest agent should win when the tie disappears.
+    later.position = (5, 5)
+    neighbors, distances = query.get_nearest_neighbors(k=1)
+    assert neighbors == [later]
+    np.testing.assert_allclose(distances, [0.0])
