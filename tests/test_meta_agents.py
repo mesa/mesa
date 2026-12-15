@@ -6,7 +6,7 @@ import pickle
 import pytest
 
 from mesa import Agent, Model
-from mesa.discrete_space.cell_agent import CellAgent
+from mesa.discrete_space.cell_agent import CellAgent, FixedAgent
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import extract_class
@@ -272,6 +272,24 @@ def test_create_repeated_instances_with_descriptor_parent():
     assert isinstance(swarm2, CellAgent)
     assert swarm2.cell == grid[5, 5]
     assert swarm1.cell == grid[2, 2]
+
+
+def test_create_fixed_agent_with_cell():
+    """Creating a fixed group assigns its cell exactly once."""
+    model = Model(rng=42)
+    api = MetaAgents(model)
+    member = Agent(model)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+
+    group = api.create("Depot", [member], FixedAgent, meta_attributes={"cell": cell})
+
+    assert group in model.agents
+    assert group.cell is cell
+    assert cell.agents == [group]
+    assert len(api.query_memberships(group)) == 1
+    assert list(api.members_of(group)) == [member]
+    assert list(api.groups_of(member)) == [group]
 
 
 @pytest.mark.parametrize("copy_model", ["pickle", "deepcopy"])

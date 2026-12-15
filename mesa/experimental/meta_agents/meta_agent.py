@@ -62,9 +62,14 @@ def extract_class(agents_by_type: dict, new_agent_class: object) -> type[Agent] 
 def _apply_meta_attributes(
     meta_agent: MetaAgent,
     meta_attributes: dict[str, Any] | None,
+    *,
+    after_init: bool = False,
 ) -> None:
     """Set resolved meta-agent attributes on an instance."""
     for key, value in (meta_attributes or {}).items():
+        # Restore parent overrides without repeating write-once setters.
+        if after_init and getattr(meta_agent, key, object()) is value:
+            continue
         setattr(meta_agent, key, value)
 
 
@@ -178,7 +183,7 @@ def _create_meta_agent_instance(
         initial_attributes=meta_attributes,
         _membership_api=_membership_api,
     )
-    _apply_meta_attributes(meta_agent, meta_attributes)
+    _apply_meta_attributes(meta_agent, meta_attributes, after_init=True)
     _apply_meta_methods(meta_agent, meta_methods)
     return meta_agent
 
