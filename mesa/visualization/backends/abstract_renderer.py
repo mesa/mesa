@@ -17,6 +17,7 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
+from mesa.utils import NUMPY_NUMBER_TYPES, convert_numpy_scalar
 
 if TYPE_CHECKING:
     from mesa.visualization.components import PropertyLayerStyle
@@ -105,8 +106,8 @@ class AbstractRenderer(ABC):
         """Fill in a missing vmin or vmax from the data so that vmin <= vmax.
 
         A bound left out takes the extreme of the finite data, or 0 and 1 without
-        any. It never passes the bound that was given, so one bound outside the
-        data doesn't reverse the range.
+        any. If a single given bound would collapse or reverse the range,
+        place the missing bound one unit away so colors saturate at the given end.
 
         Args:
             data: Values to be colored. NaN and infinity are ignored.
@@ -116,15 +117,23 @@ class AbstractRenderer(ABC):
         Returns:
             The lower and upper normalization limits.
         """
+        # Plain Python numbers, so that adding or taking 1 can't overflow
+        if isinstance(vmin, NUMPY_NUMBER_TYPES):
+            vmin = convert_numpy_scalar(vmin)
+        if isinstance(vmax, NUMPY_NUMBER_TYPES):
+            vmax = convert_numpy_scalar(vmax)
+
         finite_mask = np.isfinite(data)
         finite_data = data if finite_mask.all() else data[finite_mask]
 
-        lower = finite_data.min() if finite_data.size else 0.0
-        upper = finite_data.max() if finite_data.size else 1.0
+        lower = finite_data.min().item() if finite_data.size else 0.0
+        upper = finite_data.max().item() if finite_data.size else 1.0
         if vmin is None:
-            vmin = min(lower, vmax) if vmax is not None else lower
+            if vmax is None:
+                return lower, upper
+            return (vmax - 1 if lower >= vmax else lower), vmax
         if vmax is None:
-            vmax = max(upper, vmin)
+            return vmin, (vmin + 1 if upper <= vmin else upper)
         return vmin, vmax
 
     def _get_agent_pos(self, agent, space):
