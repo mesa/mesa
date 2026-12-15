@@ -1093,3 +1093,36 @@ def test_spatial_query_rejects_unplaced_agent(method):
 
     with pytest.raises(ValueError, match="Agent is not in this space"):
         getattr(space, method)([0.0, 0.0], agents=[agent])
+
+
+def test_toroidal_difference_vector_half_period():
+    """Preserve displacement direction at half-period ties."""
+    model = Model(rng=42)
+    space = ContinuousSpace(
+        [[0, 10], [0, 20], [0, 30]],
+        torus=True,
+        random=model.random,
+    )
+
+    a = ContinuousSpaceAgent(space, model, position=[5, 0, 15])
+    b = ContinuousSpaceAgent(space, model, position=[0, 19, 16])
+
+    result = space.calculate_difference_vector([0, 10, 0], agents=[b, a])
+
+    np.testing.assert_array_equal(result, [[0, 9, -14], [-5, 10, -15]])
+    assert result.dtype == np.dtype(float)
+
+
+def test_toroidal_difference_vector_empty_space():
+    """Preserve the shape and dtype of empty results."""
+    model = Model(rng=42)
+    space = ContinuousSpace(
+        [[0, 10], [0, 10]],
+        torus=True,
+        random=model.random,
+    )
+
+    result = space.calculate_difference_vector([0, 0])
+
+    assert result.shape == (0, 2)
+    assert result.dtype == np.dtype(float)
