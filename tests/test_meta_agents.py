@@ -69,10 +69,25 @@ def test_create_reuses_existing_class_for_new_instance(setup_agents):
         meta_methods={"function2": lambda self: "function2"},
     )
     assert meta_agent is not meta_agent2
+    assert type(meta_agent) is type(meta_agent2)
     assert meta_agent.function1() == "function1"
     assert set(model.meta_agents.members_of(meta_agent)) == {agents[2], agents[0]}
     assert meta_agent2.function2() == "function2"
     assert set(model.meta_agents.members_of(meta_agent2)) == {agents[1], agents[3]}
+
+
+@pytest.mark.parametrize("custom_first", [False, True])
+def test_disjoint_groups_with_same_name_respect_agent_type(setup_agents, custom_first):
+    """Each new group inherits its requested base regardless of creation order."""
+    model, agents = setup_agents
+    create = model.meta_agents.create
+    first, second = (CustomAgent, None) if custom_first else (None, CustomAgent)
+    one = create("Team", [agents[1]], mesa_agent_type=first)
+    two = create("Team", [agents[2]], mesa_agent_type=second)
+    custom, default = (one, two) if custom_first else (two, one)
+
+    assert isinstance(custom, CustomAgent)
+    assert not isinstance(default, CustomAgent)
 
 
 def test_create_reuses_a_name_after_the_last_group_is_dissolved(setup_agents):
