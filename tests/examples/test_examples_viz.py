@@ -17,6 +17,7 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
+from mesa.examples.advanced.wolf_sheep.app import lineplot_component
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -368,6 +369,13 @@ def test_pd_grid_model(solara_test, page_session: playwright.sync_api.Page):
         solara_test=solara_test,
         page_session=page_session,
     )
+
+
+def test_wolf_sheep_app_picks_the_plot_for_its_measures():
+    """The example builds its plot from the measures the model collects."""
+    for grass in (False, True):
+        model = WolfSheep(scenario=WolfSheepScenario(grass=grass, rng=42))
+        assert lineplot_component.f(model) is not None
 
 
 # fixme: model has no space, so test code breaks on this
