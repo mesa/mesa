@@ -2,7 +2,7 @@
 
 import pytest
 
-from mesa.visualization.utils import convert_to_vega_color
+from mesa.visualization.utils import convert_to_vega_color, get_marker_zoom
 
 
 @pytest.mark.parametrize(
@@ -14,6 +14,7 @@ from mesa.visualization.utils import convert_to_vega_color
         ((1, 0, 0, 0.5), True, "#ff000080"),
         ("none", True, "#00000000"),
         ("rgb(255, 0, 0)", True, "rgb(255, 0, 0)"),
+        (None, True, None),
         ("tab:orange", False, "#ff7f0e"),
         ((1, 0, 0, 0.5), False, "#ff0000"),
         ("none", False, "none"),
@@ -24,3 +25,23 @@ from mesa.visualization.utils import convert_to_vega_color
 def test_convert_to_vega_color(color, keep_alpha, expected):
     """Matplotlib colors become hex, "none" without alpha and unknown colors stay."""
     assert convert_to_vega_color(color, keep_alpha=keep_alpha) == expected
+
+
+@pytest.mark.parametrize(
+    ("size", "keeps_aspect", "zoom"),
+    [
+        # Matplotlib fits a square space in its 610x448 plot area as 448x448,
+        # and a wide one as 610x203
+        ((448, 448), True, 1),
+        ((224, 224), True, 0.5),
+        ((610, 203), True, 1),
+        ((1220, 407), True, 2),
+        # A plot that may be stretched is limited by its smaller side
+        ((610, 448), False, 1),
+        ((1220, 448), False, 1),
+        (("container", 448), True, 1),
+    ],
+)
+def test_get_marker_zoom(size, keeps_aspect, zoom):
+    """The zoom compares a plot with the size Matplotlib draws the space at."""
+    assert get_marker_zoom(*size, keeps_aspect) == pytest.approx(zoom)

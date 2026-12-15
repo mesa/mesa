@@ -3,6 +3,7 @@
 import copy
 import gc
 import itertools
+import math
 import pickle
 import random
 import random as stdlib_random
@@ -389,11 +390,11 @@ def test_neighborhood_cache_invalidated_for_larger_radius():
     `cells[0]` itself was not touched. See #3379.
     """
     cells = [Cell((i,), capacity=None, random=random.Random()) for i in range(3)]
-    cells[0].connect(cells[1], key=(1,))
+    cells[0].connect(cells[1])
 
     assert set(cells[0].get_neighborhood(radius=2).cells) == {cells[1]}  # warms
 
-    cells[1].connect(cells[2], key=(1,))
+    cells[1].connect(cells[2])
 
     assert set(cells[0].get_neighborhood(radius=2).cells) == {cells[1], cells[2]}
 
@@ -681,7 +682,7 @@ def test_voronoigrid():
     for connection in grid._cells[0].connections.values():
         assert connection.coordinate in [1, 3]
 
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         VoronoiGrid(points, capacity="str", random=random.Random(42))
 
     with pytest.raises(ValueError):
@@ -914,7 +915,7 @@ def test_grid_validate_parameters():
     with pytest.raises(TypeError, match="Torus must be a boolean"):
         OrthogonalMooreGrid((5, 5), torus="true", random=random.Random(42))
 
-    with pytest.raises(TypeError, match="Capacity must be a number or None"):
+    with pytest.raises(TypeError, match="capacity must be an integer"):
         OrthogonalMooreGrid((5, 5), capacity="invalid", random=random.Random(42))
 
 
@@ -1027,14 +1028,13 @@ def test_cell_deepcopy():
     grid_copy = copy.deepcopy(grid)
 
     cell = grid_copy[(0, 0)]
-    # In a grid, the key to a neighbor is the offset.
-    # From (0,0), the cell at (0,1) is at offset (0, 1)
+    # Connections are keyed by the coordinate of the neighbor
     neighbor = cell.connections[(0, 1)]
     assert isinstance(neighbor, Cell)
     assert neighbor.coordinate == (0, 1)
 
-    # From (0,1), the cell at (0,0) is at offset (0, -1)
-    assert neighbor.connections[(0, -1)] is cell
+    # From (0,1), the cell at (0,0) is in direction (0, -1)
+    assert neighbor.directions[(0, -1)] is cell
 
 
 def test_cell_is_full_with_none_capacity():
@@ -1966,6 +1966,28 @@ def test_get_neighborhood_mask():
     assert not mask[grid._cells[(2, 2)].coordinate]
 
 
+def test_get_neighborhood_mask_dimensions_and_radius():
+    """Test get_neighborhood_mask across 1D/2D/3D grids and radius=2."""
+    rng = random.Random(42)
+
+    grid_1d = OrthogonalMooreGrid((5,), torus=False, random=rng)
+    mask_1d = grid_1d.get_neighborhood_mask((2,), radius=1, include_center=False)
+    assert mask_1d.shape == (5,)
+    assert np.array_equal(mask_1d, np.array([False, True, False, True, False]))
+
+    grid_2d = OrthogonalMooreGrid((5, 5), torus=False, random=rng)
+    mask_r2 = grid_2d.get_neighborhood_mask((2, 2), radius=2, include_center=False)
+    assert mask_r2.shape == (5, 5)
+    assert mask_r2.sum() == 24
+    assert not mask_r2[2, 2]
+
+    grid_3d = OrthogonalMooreGrid((4, 4, 4), torus=False, random=rng)
+    mask_3d = grid_3d.get_neighborhood_mask((1, 1, 1), radius=1, include_center=False)
+    assert mask_3d.shape == (4, 4, 4)
+    assert mask_3d.sum() == 26
+    assert not mask_3d[1, 1, 1]
+
+
 def test_cell_agent():  # noqa: D103
     cell1 = Cell((1,), capacity=None, random=random.Random())
     cell2 = Cell((2,), capacity=None, random=random.Random())
@@ -2516,8 +2538,8 @@ def test_large_radius_neighborhood():
 
     # Connect them in a chain
     for i in range(len(cells) - 1):
-        cells[i].connect(cells[i + 1], key=(1,))
-        cells[i + 1].connect(cells[i], key=(-1,))
+        cells[i].connect(cells[i + 1])
+        cells[i + 1].connect(cells[i])
 
     # This should NOT raise RecursionError (previously crashed at radius > 1000)
     neighbors = cells[0].get_neighborhood(radius=1500)
@@ -2531,8 +2553,8 @@ def test_large_radius_with_include_center():
     cells = [Cell((i,), random=random.Random(42)) for i in range(1500)]
 
     for i in range(len(cells) - 1):
-        cells[i].connect(cells[i + 1], key=(1,))
-        cells[i + 1].connect(cells[i], key=(-1,))
+        cells[i].connect(cells[i + 1])
+        cells[i + 1].connect(cells[i])
 
     # With include_center=True
     neighbors_with_center = cells[0].get_neighborhood(radius=1200, include_center=True)
@@ -2554,8 +2576,8 @@ def test_radius_exceeds_reachable_cells():
     cells = [Cell((i,), random=random.Random(42)) for i in range(100)]
 
     for i in range(len(cells) - 1):
-        cells[i].connect(cells[i + 1], key=(1,))
-        cells[i + 1].connect(cells[i], key=(-1,))
+        cells[i].connect(cells[i + 1])
+        cells[i + 1].connect(cells[i])
 
     # Request radius much larger than chain length - should not crash
     neighbors = cells[0].get_neighborhood(radius=5000)
@@ -2946,3 +2968,388 @@ def test_grid_add_and_remove_cell_raise(factory) -> None:
     assert grid._cells[(1, 1)] is cell
     assert list(cell.neighborhood) == neighbors
     assert len(grid.all_cells) == 16
+
+
+def test_add_connection_keeps_existing_neighbors():
+    """A connection added at runtime must not replace a neighbor. See #4354."""
+    grid = OrthogonalMooreGrid((5, 5), random=random.Random(42))
+    cell, east, far = grid[2, 2], grid[2, 3], grid[0, 1]
+
+    # (0, 1) is both the coordinate of far and the direction of east
+    grid.add_connection(cell, far)
+
+    assert cell.connections[(0, 1)] is far
+    assert cell.connections[(2, 3)] is east
+    assert len(cell.connections) == 9
+    assert cell.directions[(0, 1)] is east
+    assert far not in cell.directions.values()
+
+
+def test_directions_follow_removed_and_added_connections():
+    """Directions are rebuilt after connections change."""
+    grid = OrthogonalVonNeumannGrid((5, 5), random=random.Random(42))
+    cell, east = grid[2, 2], grid[2, 3]
+    agent = CellAgent(Model(rng=42))
+    agent.cell = cell
+    assert cell.directions[(0, 1)] is east
+
+    grid.remove_connection(cell, east)
+    assert (0, 1) not in cell.directions
+    with pytest.raises(ValueError):
+        agent.move_relative((0, 1))
+
+    grid.add_connection(cell, east)
+    agent.move_relative((0, 1))
+    assert agent.cell is east
+
+
+def test_directions_on_small_torus():
+    """On a torus of width 2, east and west lead to the same cell."""
+    grid = OrthogonalVonNeumannGrid((2, 2), torus=True, random=random.Random(42))
+    cell = grid[0, 0]
+
+    assert len(cell.connections) == 2
+    assert cell.directions[(0, 1)] is grid[0, 1]
+    assert cell.directions[(0, -1)] is grid[0, 1]
+    assert cell.directions[(1, 0)] is grid[1, 0]
+    assert cell.directions[(-1, 0)] is grid[1, 0]
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_hex_grid_directions_match_connections(torus):
+    """Every connection of a hex grid has a direction."""
+    grid = HexGrid((6, 6), torus=torus, random=random.Random(42))
+    for cell in grid.all_cells:
+        assert set(cell.directions.values()) == set(cell.connections.values())
+
+
+def test_directions_are_rebuilt_after_pickle():
+    """Directions refer to the restored cells, not to the original ones."""
+    grid = OrthogonalMooreGrid((5, 5), torus=True, random=random.Random(42))
+    assert grid[0, 0].directions[(0, -1)] is grid[0, 4]  # build before pickling
+
+    for restored in (pickle.loads(pickle.dumps(grid)), copy.deepcopy(grid)):  # noqa: S301
+        assert restored[0, 0].directions[(0, -1)] is restored[0, 4]
+
+
+def test_cells_outside_a_grid_have_no_directions():
+    """Asking a cell outside a grid for its directions raises."""
+    cells = [Cell((i,), random=random.Random(42)) for i in range(2)]
+    cells[0].connect(cells[1])
+    with pytest.raises(AttributeError, match="no directions"):
+        cells[0].directions  # noqa: B018
+    assert not hasattr(cells[0], "directions")
+
+    network = Network(nx.path_graph(3), random=random.Random(42))
+    agent = CellAgent(Model(rng=42))
+    agent.cell = network[0]
+    with pytest.raises(TypeError, match="needs a cell in a grid"):
+        agent.move_relative(1)
+
+
+@pytest.mark.parametrize("factory", GRID_FACTORIES)
+def test_grid_empties_matches_cell_selection(factory) -> None:
+    """Grid.empties matches all_cells.select(is_empty) across occupancy states."""
+    grid = factory(None)
+    model = Model()
+    all_cells = list(grid.all_cells)
+    assert list(grid.empties) == all_cells
+
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+    a3 = CellAgent(model)
+    a1.cell = all_cells[0]
+    a2.cell = all_cells[0]
+    a3.cell = all_cells[5]
+
+    expected = list(grid.all_cells.select(lambda c: c.is_empty))
+    assert list(grid.empties) == expected
+    assert grid.empties.random is grid.random
+
+    a1.cell = None
+    assert list(grid.empties) == list(grid.all_cells.select(lambda c: c.is_empty))
+
+    a2.cell = None
+    a3.cell = None
+    assert list(grid.empties) == all_cells
+
+    agents = [CellAgent(model) for _ in all_cells]
+    for agent, cell in zip(agents, all_cells):
+        agent.cell = cell
+    assert list(grid.empties) == []
+
+
+def test_grid_empties_3d_and_pickle_roundtrip() -> None:
+    """Grid.empties preserves cell order in 3D grids and after unpickling."""
+    model = Model()
+    grid = OrthogonalMooreGrid((2, 3, 4), torus=False, random=model.random)
+    CellAgent(model).cell = grid[(0, 1, 2)]
+    CellAgent(model).cell = grid[(1, 2, 0)]
+
+    expected_coords = [c.coordinate for c in grid.all_cells if c.is_empty]
+    assert [c.coordinate for c in grid.empties] == expected_coords
+
+    restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
+    assert [c.coordinate for c in restored.empties] == expected_coords
+
+
+def test_grid_empty_layer_tracks_multi_agent_transitions() -> None:
+    """Empty layer and cell flags stay consistent across 0 <-> 1 <-> 2 agent counts."""
+    model = Model()
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+
+    assert cell.is_empty
+    assert cell.empty
+    assert bool(grid.empty[1, 1]) is True
+
+    a1.cell = cell
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a2.cell = cell
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a1.cell = None
+    assert not cell.is_empty
+    assert not cell.empty
+    assert bool(grid.empty[1, 1]) is False
+
+    a2.cell = None
+    assert cell.is_empty
+    assert cell.empty
+    assert bool(grid.empty[1, 1]) is True
+
+
+def test_standalone_cell_empty_tracks_multi_agent_transitions() -> None:
+    """Standalone Cell.empty and is_empty stay consistent across 0 <-> 1 <-> 2 agents."""
+    model = Model()
+    cell = Cell((0, 0), random=model.random)
+    a1 = CellAgent(model)
+    a2 = CellAgent(model)
+
+    assert cell.is_empty
+    assert cell.empty
+
+    cell.add_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.add_agent(a2)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.remove_agent(a1)
+    assert not cell.is_empty
+    assert not cell.empty
+
+    cell.remove_agent(a2)
+    assert cell.is_empty
+    assert cell.empty
+
+
+_SPACE_FACTORIES = {
+    "moore": lambda capacity: OrthogonalMooreGrid(
+        (3, 3), capacity=capacity, random=random.Random(42)
+    ),
+    "hex": lambda capacity: HexGrid(
+        (4, 4), capacity=capacity, random=random.Random(42)
+    ),
+    "network": lambda capacity: Network(
+        nx.path_graph(3), capacity=capacity, random=random.Random(42)
+    ),
+    "voronoi": lambda capacity: VoronoiGrid(
+        [[0, 0], [0, 1], [1, 0], [1, 1]], capacity=capacity, random=random.Random(42)
+    ),
+}
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+@pytest.mark.parametrize(
+    ("capacity", "expected"),
+    [(3, 3), (np.int64(3), 3), (np.uint8(3), 3), (0, 0)],
+)
+def test_capacity_accepts_python_and_numpy_integers(space, capacity, expected):
+    """Capacity may be a Python or NumPy integer, and cells get a plain Python int."""
+    grid = _SPACE_FACTORIES[space](capacity)
+    assert grid.capacity == expected
+    assert type(grid.capacity) is type(expected)
+    for cell in grid.all_cells:
+        assert type(cell.capacity) is type(expected)
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+@pytest.mark.parametrize(
+    "capacity", [True, np.True_, "3", 2.0, 2.5, np.float32(2.0), math.inf]
+)
+def test_capacity_rejects_non_integers(space, capacity):
+    """Capacity must be an integer or None, not a boolean or a float."""
+    with pytest.raises(TypeError, match="capacity must be an integer, or None"):
+        _SPACE_FACTORIES[space](capacity)
+
+
+@pytest.mark.parametrize("space", _SPACE_FACTORIES)
+def test_capacity_rejects_negative_values(space):
+    """A negative capacity is meaningless."""
+    with pytest.raises(ValueError, match="capacity must not be negative"):
+        _SPACE_FACTORIES[space](-1)
+
+
+@pytest.mark.parametrize(
+    "cell_size", [np.float32(2.0), np.int64(2), [2.0, np.int64(2)], (2, np.float32(2))]
+)
+def test_cell_size_accepts_python_and_numpy_numbers(cell_size):
+    """cell_size may be one number or one per dimension, Python or numpy."""
+    grid = OrthogonalMooreGrid((3, 3), cell_size=cell_size, random=random.Random(42))
+    assert grid.cell_size.tolist() == [2.0, 2.0]
+
+
+@pytest.mark.parametrize("cell_size", [True, [2.0, True], ["2", 2.0]])
+def test_cell_size_rejects_non_numbers(cell_size):
+    """cell_size must be numbers, not booleans or strings."""
+    with pytest.raises(TypeError, match="cell_size must be an integer or float"):
+        OrthogonalMooreGrid((3, 3), cell_size=cell_size, random=random.Random(42))
+
+
+def test_cell_collection_select_falsey_callable():
+    """A falsey callable must not be treated as an absent filter."""
+
+    class CellFilter:
+        def __init__(self, coordinates):
+            self.coordinates = set(coordinates)
+
+        def __len__(self):
+            return len(self.coordinates)
+
+        def __call__(self, cell):
+            return cell.coordinate in self.coordinates
+
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    collection = grid.all_cells
+
+    cell_filter = CellFilter([])
+
+    assert not cell_filter
+    assert len(collection.select(cell_filter)) == 0
+    assert len(collection.select()) == 9
+
+
+@pytest.mark.parametrize("include_center", [False, True])
+@pytest.mark.parametrize("radius", [2, 3, 10])
+def test_neighborhood_bfs_preserves_order(radius, include_center):
+    """BFS preserves discovery order and live agent-list references."""
+    model = Model(rng=42)
+    a, b, c, d, e, f = (Cell((i,), random=model.random) for i in range(6))
+
+    a.connect(a)
+    a.connect(b)
+    a.connect(c)
+    a.connect(b)  # connecting again keeps a single connection
+
+    b.connect(d)
+    c.connect(d)
+    c.connect(e)
+    d.connect(a)
+    e.connect(f)
+    f.connect(b)
+
+    expected = [b, c, d, e]
+    if radius >= 3:
+        expected.append(f)
+    if include_center:
+        expected.append(a)
+
+    neighborhood = a._neighborhood(radius, include_center)
+
+    assert list(neighborhood) == expected
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+    agent = CellAgent(model)
+    agent.cell = d
+
+    assert neighborhood[d] == [agent]
+
+
+@pytest.mark.parametrize(
+    "grid_class",
+    [OrthogonalMooreGrid, OrthogonalVonNeumannGrid, HexGrid],
+)
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("include_center", [False, True])
+def test_neighborhood_bfs_reaches_all_cells(grid_class, torus, include_center):
+    """Large-radius BFS visits every reachable cell exactly once."""
+    grid = grid_class((6, 6), torus=torus, random=random.Random(42))
+    center = grid[(0, 0)]
+
+    neighborhood = center._neighborhood(radius=20, include_center=include_center)
+
+    expected = set(grid.all_cells)
+    if not include_center:
+        expected.remove(center)
+
+    assert set(neighborhood) == expected
+    assert len(neighborhood) == len(expected)
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+
+@pytest.mark.parametrize("include_center", [False, True])
+def test_neighborhood_bfs_custom_cell_equality(include_center):
+    """Preserve traversal behavior for cells with custom equality."""
+
+    class CoordinateCell(Cell):
+        """Cell whose equality depends on its coordinate."""
+
+        def __eq__(self, other):
+            """Compare cells by coordinate."""
+            if not isinstance(other, CoordinateCell):
+                return NotImplemented
+            return self.coordinate == other.coordinate
+
+        def __hash__(self):
+            """Hash cells by coordinate."""
+            return hash(self.coordinate)
+
+    center = CoordinateCell((0,))
+    assert center != Cell((0,))
+    equivalent_center = CoordinateCell((0,))
+    b = CoordinateCell((1,))
+    c = CoordinateCell((2,))
+    d = CoordinateCell((3,))
+
+    # Connections are keyed by coordinate, so a cell can have at most one
+    # neighbor per coordinate. A neighbor equal to the center is still left out.
+    center.connect(equivalent_center)
+    center.connect(b)
+
+    equivalent_center.connect(c)
+    b.connect(d)
+
+    expected = [b, c, d]
+    if include_center:
+        expected.append(center)
+
+    neighborhood = center._neighborhood(2, include_center)
+
+    assert len(neighborhood) == len(expected)
+    assert all(
+        actual is wanted for actual, wanted in zip(neighborhood, expected, strict=True)
+    )
+    assert all(neighborhood[cell] is cell._agents for cell in expected)
+
+
+def test_cell_collection_warns_without_random():
+    """CellCollection warns when no random generator is given."""
+    with pytest.warns(UserWarning):
+        CellCollection([])
+
+
+def test_cell_collection_repr():
+    """The repr shows the class name and its cells."""
+    collection = CellCollection([], random=random.Random(1))
+    assert repr(collection) == "CellCollection({})"

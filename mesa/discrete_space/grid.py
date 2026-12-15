@@ -14,7 +14,6 @@ or Hex for more uniform distances.
 from __future__ import annotations
 
 import math
-import numbers
 from collections.abc import Sequence
 from itertools import chain, product
 from random import Random
@@ -26,6 +25,7 @@ from scipy.spatial import KDTree
 from mesa.discrete_space import Cell, DiscreteSpace
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.exceptions import SpaceException
+from mesa.utils import FLOAT_TYPES, INT_TYPES, normalize_count
 
 T = TypeVar("T", bound=Cell)
 
@@ -94,7 +94,7 @@ class Grid(DiscreteSpace[T]):
         self,
         dimensions: Sequence[int],
         torus: bool = False,
-        capacity: float | None = None,
+        capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[T] = Cell,
         cell_size: float | Sequence[float] = 1.0,
@@ -121,18 +121,7 @@ class Grid(DiscreteSpace[T]):
         self._ndims = len(dimensions)
         self._validate_parameters()
         self._set_mapping(cell_size, origin)
-        # A class-local reducer avoids copyreg retaining the class and its layers.
-        self.cell_klass = type(
-            "GridCell",
-            (self.cell_klass,),
-            {
-                "property_layers": set(),
-                "__slots__": (),
-                "_mesa_scale": self.cell_size,
-                "_mesa_offset": self.origin,
-                "__reduce__": pickle_gridcell,
-            },
-        )
+        self.cell_klass = self._create_cell_class(self.cell_klass)
         self.property_layers: dict[str, np.ndarray] = {}
         # Track which property layers are read-only so the constraint survives
         # pickling and deepcopy (see __getstate__/__setstate__).
@@ -141,12 +130,34 @@ class Grid(DiscreteSpace[T]):
         coordinates = product(*(range(dim) for dim in self.dimensions))
 
         self._cells = {
-            coord: self.cell_klass(coord, capacity=capacity, random=self.random)
+            coord: self.cell_klass(coord, capacity=self.capacity, random=self.random)
             for coord in coordinates
         }
         self._celllist = list(self._cells.values())
         self._connect_cells()
         self.create_property_layer("empty", default_value=True, dtype=bool)
+
+    def _create_cell_class(self, base: type[T]) -> type[T]:
+        """Create the cell class for this grid.
+
+        The class carries what cells need to know about the grid, so cells need
+        no reference to their space. A class-local reducer avoids copyreg
+        retaining the class and its layers.
+        """
+        return type(
+            "GridCell",
+            (base,),
+            {
+                "property_layers": set(),
+                "__slots__": (),
+                "_mesa_scale": self.cell_size,
+                "_mesa_offset": self.origin,
+                "_mesa_offsets": self._get_offsets(),
+                "_mesa_dimensions": tuple(self.dimensions),
+                "_mesa_torus": self.torus,
+                "__reduce__": pickle_gridcell,
+            },
+        )
 
     def _set_mapping(
         self, cell_size: float | Sequence[float], origin: Sequence[float] | None
@@ -157,10 +168,9 @@ class Grid(DiscreteSpace[T]):
         and ``find_nearest_cell`` use it, so it can grow into an affine transform.
         """
         n = self._ndims
-        if isinstance(cell_size, numbers.Real):
-            sizes = [float(cell_size)] * n
-        else:
-            sizes = [float(size) for size in cell_size]
+        if isinstance(cell_size, INT_TYPES + FLOAT_TYPES):
+            cell_size = [cell_size] * n
+        sizes = [float(normalize_count(size, "cell_size")) for size in cell_size]
         origins = [0.0] * n if origin is None else [float(o) for o in origin]
         if len(sizes) != n or len(origins) != n:
             raise ValueError(
@@ -302,9 +312,8 @@ class Grid(DiscreteSpace[T]):
             include_center=include_center, radius=radius
         )
         mask = np.zeros(self.dimensions, dtype=bool)
-        coords = np.array([c.coordinate for c in neighborhood])
-        if coords.size:
-            mask[tuple(coords[:, i] for i in range(coords.shape[1]))] = True
+        for c in neighborhood:
+            mask[c.coordinate] = True
         return mask
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
@@ -354,29 +363,36 @@ class Grid(DiscreteSpace[T]):
 
         return self._cells[tuple(coord)]
 
+    def _get_offsets(self) -> tuple[list[tuple[int, ...]], ...]:
+        """Return the offsets from a cell to its neighbors.
+
+        Returns a tuple with one list of offsets or, if the offsets depend on the
+        row, one list per row parity (as in a hex grid).
+        """
+        raise NotImplementedError(  # pragma: no cover
+            f"{type(self).__name__} does not implement _get_offsets()."
+        )
+
     def _connect_cells(self) -> None:
-        if self._ndims == 2:
-            self._connect_cells_2d()
-        else:
-            self._connect_cells_nd()
-
-    def _connect_cells_2d(self) -> None:
-        raise NotImplementedError(  # pragma: no cover
-            f"{type(self).__name__} does not implement _connect_cells_2d(). "
+        offsets = self.cell_klass._mesa_offsets
+        connect = (
+            self._connect_single_cell_2d
+            if self._ndims == 2
+            else self._connect_single_cell_nd
         )
-
-    def _connect_cells_nd(self) -> None:
-        raise NotImplementedError(  # pragma: no cover
-            f"{type(self).__name__} does not implement _connect_cells_nd(). "
-        )
+        for cell in self.all_cells:
+            cell_offsets = (
+                offsets[0]
+                if len(offsets) == 1
+                else offsets[cell.coordinate[1] % len(offsets)]
+            )
+            connect(cell, cell_offsets)
 
     def _validate_parameters(self):
         if not all(isinstance(dim, int) and dim > 0 for dim in self.dimensions):
             raise ValueError("Dimensions must be a list of positive integers.")
         if not isinstance(self.torus, bool):
             raise TypeError("Torus must be a boolean.")
-        if self.capacity is not None and not isinstance(self.capacity, float | int):
-            raise TypeError("Capacity must be a number or None.")
 
     def add_cell(self, cell: T):
         """Not supported: a grid has a fixed set of cells.
@@ -441,6 +457,16 @@ class Grid(DiscreteSpace[T]):
                 "available. Cannot select a random empty cell."
             ) from e
         return self._cells[np.unravel_index(random_index, empty_layer.shape)]
+
+    @property
+    def empties(self) -> CellCollection[T]:
+        """Return all empty cells in the grid."""
+        celllist = self._celllist
+        empty_indices = np.flatnonzero(self.property_layers["empty"])
+        return CellCollection(
+            {celllist[i]: celllist[i]._agents for i in empty_indices},
+            random=self.random,
+        )
 
     @property
     def cells_with_capacity(self) -> CellCollection[T]:
@@ -513,7 +539,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 n_coord = tuple(nc % d for nc, d in zip(n_coord, self.dimensions))
             if all(0 <= nc < d for nc, d in zip(n_coord, self.dimensions)):
-                cell.connect(self._cells[n_coord], d_coord)
+                cell.connect(self._cells[n_coord])
 
     def _connect_single_cell_2d(self, cell: T, offsets: list[tuple[int, int]]) -> None:
         i, j = cell.coordinate
@@ -524,7 +550,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 ni, nj = ni % height, nj % width
             if 0 <= ni < height and 0 <= nj < width:
-                cell.connect(self._cells[ni, nj], (di, dj))
+                cell.connect(self._cells[ni, nj])
 
     def __getstate__(self) -> dict[str, Any]:
         """Custom __getstate__ for handling dynamic GridCell class and property_layer accessors."""
@@ -546,17 +572,7 @@ class Grid(DiscreteSpace[T]):
         super().__setstate__(state)
         self._freeze_mapping()  # pickling doesn't keep arrays read-only
         base_klass = self.cell_klass
-        self.cell_klass = type(
-            "GridCell",
-            (base_klass,),
-            {
-                "property_layers": set(),
-                "__slots__": (),
-                "_mesa_scale": self.cell_size,
-                "_mesa_offset": self.origin,
-                "__reduce__": pickle_gridcell,
-            },
-        )
+        self.cell_klass = self._create_cell_class(base_klass)
         for cell in self._cells.values():
             # cells of other classes added at runtime are left untouched
             if type(cell) is base_klass:
@@ -594,24 +610,19 @@ class OrthogonalMooreGrid(Grid[T]):
     ]
     """
 
-    def _connect_cells_2d(self) -> None:
-        # fmt: off
-        offsets = [
-            (-1, -1), (-1, 0), (-1, 1),
-            ( 0, -1),          ( 0, 1),
-            ( 1, -1), ( 1, 0), ( 1, 1),
-        ]
-        # fmt: on
-
-        for cell in self.all_cells:
-            self._connect_single_cell_2d(cell, offsets)
-
-    def _connect_cells_nd(self) -> None:
-        offsets = list(product([-1, 0, 1], repeat=len(self.dimensions)))
-        offsets.remove((0,) * len(self.dimensions))  # Remove the central cell
-
-        for cell in self.all_cells:
-            self._connect_single_cell_nd(cell, offsets)
+    def _get_offsets(self) -> tuple[list[tuple[int, ...]], ...]:
+        if self._ndims == 2:
+            # fmt: off
+            offsets = [
+                (-1, -1), (-1, 0), (-1, 1),
+                ( 0, -1),          ( 0, 1),
+                ( 1, -1), ( 1, 0), ( 1, 1),
+            ]
+            # fmt: on
+        else:
+            offsets = list(product([-1, 0, 1], repeat=self._ndims))
+            offsets.remove((0,) * self._ndims)  # Remove the central cell
+        return (offsets,)
 
 
 class OrthogonalVonNeumannGrid(Grid[T]):
@@ -625,32 +636,25 @@ class OrthogonalVonNeumannGrid(Grid[T]):
     ]
     """
 
-    def _connect_cells_2d(self) -> None:
-        # fmt: off
-        offsets = [
-                    (-1, 0),
-            (0, -1),         (0, 1),
-                    ( 1, 0),
-        ]
-        # fmt: on
+    def _get_offsets(self) -> tuple[list[tuple[int, ...]], ...]:
+        if self._ndims == 2:
+            # fmt: off
+            offsets = [
+                        (-1, 0),
+                (0, -1),         (0, 1),
+                        ( 1, 0),
+            ]
+            # fmt: on
+            return (offsets,)
 
-        for cell in self.all_cells:
-            self._connect_single_cell_2d(cell, offsets)
-
-    def _connect_cells_nd(self) -> None:
         offsets: list[tuple[int, ...]] = []
-        dimensions = len(self.dimensions)
-        for dim in range(dimensions):
-            for delta in [
-                -1,
-                1,
-            ]:  # Move one step in each direction for the current dimension
-                offset = [0] * dimensions
+        for dim in range(self._ndims):
+            # Move one step in each direction for the current dimension
+            for delta in [-1, 1]:
+                offset = [0] * self._ndims
                 offset[dim] = delta
                 offsets.append(tuple(offset))
-
-        for cell in self.all_cells:
-            self._connect_single_cell_nd(cell, offsets)
+        return (offsets,)
 
 
 class HexGrid(Grid[T]):
@@ -670,7 +674,7 @@ class HexGrid(Grid[T]):
         self,
         dimensions: Sequence[int],
         torus: bool = False,
-        capacity: float | None = None,
+        capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[T] = Cell,
     ) -> None:
@@ -697,43 +701,68 @@ class HexGrid(Grid[T]):
 
         Refer https://www.redblobgames.com/grids/hexagons/#hex-to-pixel for more detail
         """
-        positions = []
-        self._kdtree_coords = []
-
         size = 1.0
-        for coord, cell in self._cells.items():
-            col, row = coord
-            # even-r: even rows are shifted right, matching _connect_cells_2d
-            x = size * math.sqrt(3) * (col + 0.5 * ((row + 1) % 2))
-            y = size * 1.5 * row
-            position = np.array([x, y])
-
-            cell.position = position
-            positions.append(position)
-            self._kdtree_coords.append(coord)
+        # even-r: even rows are shifted right, matching _connect_cells_2d
+        positions = np.array(
+            [
+                (size * math.sqrt(3) * (col + 0.5 * ((row + 1) % 2)), size * 1.5 * row)
+                for col, row in self._cells
+            ]
+        )
+        positions.flags.writeable = False
+        for cell, position in zip(self._cells.values(), positions):
+            cell._position = position
+        self._kdtree_coords = list(self._cells)
 
         # On a torus, the nearest cell may lie across an edge, so the tree must be periodic.
         boxsize = (self.dimensions[0] * math.sqrt(3), self.dimensions[1] * 1.5)
-        self._kdtree = KDTree(
-            np.array(positions), boxsize=boxsize if self.torus else None
-        )
+        self._kdtree = KDTree(positions, boxsize=boxsize if self.torus else None)
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
-        """Find the hex cell at the given position."""
+        """Find the hex cell at the given position.
+
+        Raises:
+            ValueError: If position is outside grid bounds and not a torus
+        """
         position = np.asarray(position)
 
+        # Physical extents of the hex layout: cell centers are spaced
+        # sqrt(3) apart horizontally and 1.5 apart vertically (see
+        # _init_hex_geometry), matching the torus wrapping below.
+        cell_sizes = (math.sqrt(3), 1.5)
+        extents = (
+            self.dimensions[0] * cell_sizes[0],
+            self.dimensions[1] * cell_sizes[1],
+        )
+
         if self.torus:
-            width_pixels = self.dimensions[0] * math.sqrt(3)
-            height_pixels = self.dimensions[1] * 1.5
-            position = np.array(
-                [position[0] % width_pixels, position[1] % height_pixels]
+            position = np.array([position[0] % extents[0], position[1] % extents[1]])
+        else:
+            # Cell centers start at y = 0 and, on odd rows, x = 0, so the
+            # hexagons reach half a cell width left (only if there is an odd
+            # row) and one radius below and above the layout.
+            lower = (
+                0.0 if self.dimensions[1] == 1 else -cell_sizes[0] / 2,
+                -1.0,
             )
+            upper = (extents[0], extents[1] - cell_sizes[1] + 1.0)
+            for value, low, high, size in zip(
+                position, lower, upper, cell_sizes, strict=True
+            ):
+                # Like Grid.find_nearest_cell, a position within a
+                # billionth of a cell past an edge counts as on it.
+                tolerance = 1e-9 * size
+                if value < low - tolerance or value > high + tolerance:
+                    raise ValueError(
+                        f"Position {position.tolist()} is outside grid bounds. "
+                        f"Dimensions: {self.dimensions}"
+                    )
 
         _, index = self._kdtree.query(position)
         coord = self._kdtree_coords[index]
         return self._cells[coord]
 
-    def _connect_cells_2d(self) -> None:
+    def _get_offsets(self) -> tuple[list[tuple[int, ...]], ...]:
         # fmt: off
         odd_offsets = [
                         (-1, -1), (0, -1),
@@ -746,14 +775,8 @@ class HexGrid(Grid[T]):
                         ( 0, 1), ( 1, 1),
                 ]
         # fmt: on
-
-        for cell in self.all_cells:
-            i = cell.coordinate[1]
-            offsets = even_offsets if i % 2 == 0 else odd_offsets
-            self._connect_single_cell_2d(cell, offsets=offsets)
-
-    def _connect_cells_nd(self) -> None:
-        raise NotImplementedError("HexGrids are only defined for 2 dimensions")
+        # indexed by the parity of the row, coordinate[1]
+        return (even_offsets, odd_offsets)
 
     def _validate_parameters(self):
         super()._validate_parameters()
