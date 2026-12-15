@@ -1005,6 +1005,17 @@ def test_undeclared_signal_cannot_be_observed():
         Sender().observe("value", "other", Mock())
 
 
+@pytest.mark.parametrize(
+    "signals", [ModelSignals.TIME_ADVANCING, "changed", [1]], ids=["enum", "str", "int"]
+)
+def test_emitted_signals_must_be_a_set_of_signals(signals):
+    """A single signal or a value that isn't a signal fails when the class is made."""
+    with pytest.raises(TypeError, match="emitted_signals of Sender"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"value": signals}
+
+
 def test_ObservableList_slice_delitem():
     """Test that __delitem__ with a slice emits a REMOVED signal with normalized index."""
 

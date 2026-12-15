@@ -981,6 +981,13 @@ def descriptor_generator(
 
         # Signals sent with notify() rather than through @emit
         for observable_name, signals in base_dict.get("emitted_signals", {}).items():
+            # A single signal is a string itself, so update() would add its characters
+            if isinstance(signals, str) or not all(isinstance(s, str) for s in signals):
+                raise TypeError(
+                    f"emitted_signals of {base.__name__} must map '{observable_name}' "
+                    f"to a set of signals, such as {{ModelSignals.TIME_ADVANCING}}, "
+                    f"not {signals!r}"
+                )
             emitters[observable_name].update(signals)
 
         for name, entry in base_dict.items():
