@@ -478,3 +478,35 @@ def test_agent_advance_is_noop():
     model = Model()
     agent = AgentTest(model)
     assert agent.advance() is None
+
+
+def test_agent_repr_self_reference():
+    """Agent repr handles references to itself."""
+    model = Model(rng=42)
+    agent = Agent(model)
+    agent.friend = agent
+
+    assert repr(agent) == "<Agent id=1 friend=...>"
+
+
+def test_agent_repr_mutual_reference():
+    """Agent repr handles circular references between agents."""
+    model = Model(rng=42)
+    first = Agent(model)
+    second = Agent(model)
+
+    first.friend = second
+    second.friend = first
+
+    assert repr(first) == "<Agent id=1 friend=<Agent id=2 friend=...>>"
+    assert repr(second) == "<Agent id=2 friend=<Agent id=1 friend=...>>"
+
+
+def test_agent_repr_non_recursive_reference():
+    """Agent repr preserves ordinary references."""
+    model = Model(rng=42)
+    first = Agent(model)
+    second = Agent(model)
+    first.friend = second
+
+    assert repr(first) == "<Agent id=1 friend=<Agent id=2>>"
