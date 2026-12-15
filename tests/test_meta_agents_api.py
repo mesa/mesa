@@ -459,6 +459,39 @@ def test_dissolve_rejects_group_from_original_model():
     assert trial.backend.as_triplets() == trial_memberships
 
 
+def test_dissolve_non_agent_with_model_attribute():
+    """A hashable key's model attribute does not imply Mesa ownership."""
+
+    class GroupKey:
+        model = "not-a-model"
+
+    model = Model()
+    meta_agents = MetaAgents(model)
+    key = GroupKey()
+    group = Agent(model)
+    meta_agents.backend.add_membership(key, group, "member")
+
+    snapshot = meta_agents.dissolve(key)
+
+    assert snapshot.as_triplets() == {(key, group, "member")}
+    assert meta_agents.backend.as_triplets() == set()
+
+
+def test_dissolve_rejects_plain_agent_from_other_model():
+    """A plain Agent from a different model is rejected and left intact."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    group = Agent(model)
+    foreign = Agent(Model())
+    meta_agents.backend.add_membership(foreign, group, "member")
+    triplets_before = meta_agents.backend.as_triplets()
+
+    with pytest.raises(ValueError, match=r"^entity belongs to a different model$"):
+        meta_agents.dissolve(foreign)
+
+    assert meta_agents.backend.as_triplets() == triplets_before
+
+
 def test_dissolve_with_agent_object():
     """Dissolve works directly with the group agent object."""
     model = Model()
