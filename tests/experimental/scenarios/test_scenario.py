@@ -563,3 +563,106 @@ def test_spawn_replications_after_pickle():
         assert child.seed_sequence.spawn_key == control.seed_sequence.spawn_key
         assert child.rng.random() == control.rng.random()
         assert dict(child) == {"density": 0.8}
+
+
+@pytest.mark.parametrize(
+    "algorithm",
+    [
+        np.random.PCG64,
+        np.random.Philox,
+        np.random.MT19937,
+        np.random.SFC64,
+        np.random.PCG64DXSM,
+    ],
+)
+def test_spawn_replications_preserves_rng_algorithm(algorithm):
+    """Replications preserve the selected algorithm and derived streams."""
+    parent = Scenario(
+        rng=np.random.Generator(algorithm(42)),
+        scenario_id=10,
+        density=0.8,
+    )
+
+    children = parent.spawn_replications(2)
+    children += parent.spawn_replications(2)
+
+    expected_seeds = np.random.SeedSequence(42).spawn(4)
+
+    assert [child.replication_id for child in children] == list(range(4))
+    assert parent.seed_sequence.n_children_spawned == 4
+
+    for child, seed in zip(children, expected_seeds):
+        assert type(child.rng.bit_generator) is algorithm
+        assert child.seed_sequence.spawn_key == seed.spawn_key
+        assert child.scenario_id == parent.scenario_id
+        assert dict(child) == dict(parent)
+
+        expected_rng = np.random.Generator(algorithm(seed))
+        model = Model(scenario=child)
+
+        np.testing.assert_array_equal(
+            model.rng.random(10),
+            expected_rng.random(10),
+        )
+
+    np.testing.assert_array_equal(
+        parent.rng.random(10),
+        np.random.Generator(algorithm(42)).random(10),
+    )
+
+
+def test_scenario_inherited_defaults():
+    """Resolve inherited parameters using normal Python attribute lookup."""
+
+    class BaseScenario(Scenario):
+        speed: float = 1.0
+        population: int = 100
+
+    class FastScenario(BaseScenario):
+        speed = 5.0
+
+    class FasterScenario(FastScenario):
+        speed = 10.0
+
+    assert BaseScenario(rng=42).speed == 1.0
+    assert FastScenario(rng=42).speed == 5.0
+    assert FasterScenario(rng=42).speed == 10.0
+    assert FastScenario(rng=42).population == 100
+    assert FastScenario(rng=42, speed=3.0).speed == 3.0
+
+    scenario = FastScenario(rng=42)
+    assert dict(scenario) == {"speed": 5.0, "population": 100}
+    assert all(s.speed == 5.0 for s in scenario.spawn_replications(3))
+
+
+def test_scenario_defaults_follow_mro():
+    """Resolve overlapping inherited defaults according to the MRO."""
+
+    class LeftScenario(Scenario):
+        speed: float = 2.0
+
+    class RightScenario(Scenario):
+        speed: float = 3.0
+
+    class CombinedScenario(LeftScenario, RightScenario):
+        pass
+
+    assert CombinedScenario(rng=42).speed == 2.0
+
+
+def test_scenario_defaults_exclude_private_and_undefined_attributes():
+    """Only collect public parameters with defined defaults."""
+
+    class BaseScenario(Scenario):
+        speed: float = 1.0
+        _internal: int = 10
+        undefined: float
+
+    class FastScenario(BaseScenario):
+        speed = 5.0
+
+    scenario = FastScenario(rng=42)
+
+    assert dict(scenario) == {"speed": 5.0}
+    assert "_internal" not in dict(scenario)
+    assert "undefined" not in dict(scenario)

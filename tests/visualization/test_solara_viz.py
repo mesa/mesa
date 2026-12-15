@@ -26,6 +26,8 @@ from mesa.visualization.command_console import (
     format_output_html,
 )
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
+from mesa.visualization.components.altair_components import PlotAltair
+from mesa.visualization.components.matplotlib_components import PlotMatplotlib
 from mesa.visualization.solara_viz import (
     ModelController,
     ModelCreator,
@@ -1015,6 +1017,55 @@ def test_space_renderer_component_sizes_altair_chart_from_state():
     assert chart.spec.get("autosize") is None
 
 
+@pytest.mark.parametrize("with_structure", [True, False])
+def test_space_renderer_component_scales_markers_with_the_plot(mocker, with_structure):
+    """Markers keep their size compared to a cell when the plot is resized."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    renderer = SpaceRenderer(model, backend="altair")
+    if with_structure:
+        renderer.setup_structure()
+    renderer.setup_agents(lambda _: AgentPortrayalStyle(size=50)).render()
+
+    zooms = {}
+    for width in (224, 448, 896):
+        mocker.patch.object(
+            renderer.space_drawer, "get_chart_size", return_value=(width, width)
+        )
+        _, rc = solara.render(
+            SpaceRendererComponent(model, renderer, []), handle_error=False
+        )
+        (chart,) = rc.find(VegaLite).widgets
+        assert chart.spec["width"] == width
+        (param,) = chart.spec["params"]
+        zooms[width] = param["value"]
+        rc.close()
+
+    assert zooms == pytest.approx({224: 0.5, 448: 1, 896: 2})
+
+
+def test_space_renderer_component_keeps_params_from_post_process():
+    """Only the marker zoom is replaced when the chart is resized."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(size=50)
+    )
+    renderer.post_process = lambda chart: chart.add_params(
+        alt.param(name="mine", value=3)
+    )
+    renderer.render()
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []), handle_error=False
+    )
+    (chart,) = rc.find(VegaLite).widgets
+    params = {param["name"]: param["value"] for param in chart.spec["params"]}
+    assert params["mine"] == 3
+    assert set(params) == {"mine", "marker_zoom"}
+
+
 def test_space_renderer_component_draws_concat_charts_as_they_are():
     """A post_process chart that is not a single or layered chart is not resized."""
 
@@ -1132,3 +1183,76 @@ def test_console_preserves_stdout_and_stderr(commands):
     assert "100\n" in entry.output
     assert "AttributeError" in entry.output
     assert entry.is_error
+
+
+PLOT_COMPONENTS = {"matplotlib": PlotMatplotlib, "altair": PlotAltair}
+
+
+class _Model(mesa.Model):
+    """Collects Wolves and Sheep, never Grass, like wolf_sheep with grass off."""
+
+    def __init__(self):
+        super().__init__(rng=42)
+        self.wolves = 10
+        self.sheep = 100
+        self.datacollector = mesa.DataCollector(
+            model_reporters={
+                "Wolves": lambda m: m.wolves,
+                "Sheep": lambda m: m.sheep,
+            }
+        )
+        for _ in range(5):
+            self.datacollector.collect(self)
+
+
+@pytest.fixture
+def model():
+    """A model whose collector has no Grass column."""
+    return _Model()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_missing_measure_raises(model, backend):
+    """A measure that was never collected raises instead of being skipped."""
+    plot_component = PLOT_COMPONENTS[backend]
+    with pytest.raises(KeyError, match="Measure 'Grass' is not in the collected data"):
+        plot_component.f(model, "Grass")
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_error_lists_the_collected_measures(model, backend):
+    """The error names the measures that do exist, not just the missing one."""
+    plot_component = PLOT_COMPONENTS[backend]
+    with pytest.raises(KeyError, match=r"Collected measures: Sheep, Wolves\."):
+        plot_component.f(model, "Grass")
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_dict_with_one_missing_measure_raises(model, backend):
+    """A dict of measures raises for the one that was never collected."""
+    plot_component = PLOT_COMPONENTS[backend]
+    with pytest.raises(KeyError, match="Measure 'Grass'"):
+        plot_component.f(
+            model, {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"}
+        )
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_list_with_one_missing_measure_raises(model, backend):
+    """A list of measures raises for the one that was never collected."""
+    plot_component = PLOT_COMPONENTS[backend]
+    with pytest.raises(KeyError, match="Measure 'Grass'"):
+        plot_component.f(model, ["Wolves", "Grass"])
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_no_error_when_every_measure_is_collected(model, backend):
+    """Nothing fails when the measures all exist."""
+    plot_component = PLOT_COMPONENTS[backend]
+    plot_component.f(model, ["Wolves", "Sheep"])
+
+
+def test_plot_component_is_built_from_the_measures():
+    """make_plot_component hands the measures to the plot component."""
+    plot, _ = make_plot_component(["Wolves", "Sheep"], backend="matplotlib")
+    assert plot(_Model()) is not None

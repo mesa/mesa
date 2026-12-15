@@ -2,9 +2,9 @@
 
 ## Summary
 
-The Schelling segregation model is a classic agent-based model, demonstrating how even a mild preference for similar neighbors can lead to a much higher degree of segregation than we would intuitively expect. The model consists of agents on a square grid, where each grid cell can contain at most one agent. Agents come in two colors: orange and blue. They are happy if a certain number of their eight possible neighbors are of the same color, and unhappy otherwise. Unhappy agents will pick a random empty cell to move to each step, until they are happy. The model keeps running until there are no unhappy agents.
+The Schelling segregation model is a classic agent-based model, demonstrating how even a mild preference for similar neighbors can lead to a much higher degree of segregation than we would intuitively expect. The model consists of agents on a square grid, where each grid cell can contain at most one agent. Agents come in two colors: orange and blue. They are happy if the fraction of their occupied neighboring cells containing agents of the same color meets or exceeds the homophily threshold, and unhappy otherwise. Unhappy agents will pick a random empty cell to move to each step, until they are happy. The model keeps running until there are no unhappy agents.
 
-By default, the number of similar neighbors the agents need to be happy is set to 3. That means the agents would be perfectly happy with a majority of their neighbors being of a different color (e.g. a Blue agent would be happy with five Orange neighbors and three Blue ones). Despite this, the model consistently leads to a high degree of segregation, with most agents ending up with no neighbors of a different color.
+By default, the homophily threshold is 0.4, meaning at least 40% of an agent's neighbors must be of the same color. Empty neighboring cells are excluded from this calculation. For example, an agent with two similar neighbors out of four is happy, whereas an agent with three similar neighbors out of eight is unhappy. Agents without neighbors have a similarity fraction of zero. Even this relatively mild preference can lead to a high degree of segregation.
 
 ## How to Run
 

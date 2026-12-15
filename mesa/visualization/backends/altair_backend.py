@@ -19,7 +19,12 @@ from mesa.visualization.backends.abstract_renderer import (
     get_colormap,
     get_marker,
 )
-from mesa.visualization.utils import _POINTS_TO_PIXELS, convert_to_vega_color
+from mesa.visualization.utils import (
+    _MARKER_ZOOM,
+    _POINTS_TO_PIXELS,
+    convert_to_vega_color,
+    get_marker_zoom,
+)
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -86,15 +91,17 @@ def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Sca
     """Return a Vega scale that colors vmin to vmax the way Matplotlib's Normalize does.
 
     Values outside vmin and vmax get the end colors. When vmin equals vmax,
-    Normalize gives every value the lowest color, where Vega would give it the
-    middle one, so the domain becomes [vmin, vmin + 1]. With ``binned``, the
-    domain is split into one equal bin per color, as Matplotlib does for a
-    colormap with few colors. Otherwise Vega blends neighbouring colors.
+    Normalize gives every value the lowest color, so the scale then uses only
+    that color. With ``binned``, the domain is split into one equal bin per
+    color, as Matplotlib does for a colormap with few colors. Otherwise Vega
+    blends neighbouring colors.
     """
-    domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
+    if vmin == vmax:
+        # Vega needs a domain of some width, but with one color it doesn't matter which
+        return alt.Scale(domain=[vmin, vmin + 1], range=[colors[0], colors[0]])
     if binned:
-        return alt.Scale(type="quantize", domain=domain, range=colors)
-    return alt.Scale(domain=domain, range=colors, interpolate="rgb", clamp=True)
+        return alt.Scale(type="quantize", domain=[vmin, vmax], range=colors)
+    return alt.Scale(domain=[vmin, vmax], range=colors, interpolate="rgb", clamp=True)
 
 
 class AltairBackend(AbstractRenderer):
@@ -443,8 +450,9 @@ class AltairBackend(AbstractRenderer):
         # Handle custom colormapping
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
         if color_is_numeric:
-            color_min = vmin if vmin is not None else df["original_color"].min()
-            color_max = vmax if vmax is not None else df["original_color"].max()
+            color_min, color_max = self._resolve_value_range(
+                df["original_color"].to_numpy(), vmin, vmax
+            )
 
             cmap = get_colormap(cmap, "agents")
             color_scale = _make_color_scale(
@@ -473,6 +481,15 @@ class AltairBackend(AbstractRenderer):
         # The space drawer decides whether there are axes; the agents follow it.
         axis = alt.Undefined if self.space_drawer.has_axes else None
 
+        # Markers scale with the plot, as in Matplotlib's image. SolaraViz updates
+        # the parameter when it fits the chart to its card.
+        zoom = alt.param(
+            name=_MARKER_ZOOM,
+            value=get_marker_zoom(
+                chart_width, chart_height, self.space_drawer.keeps_aspect
+            ),
+        )
+
         chart = (
             alt.Chart(df)
             .mark_point()
@@ -489,7 +506,16 @@ class AltairBackend(AbstractRenderer):
                     scale=alt.Scale(type="linear", domain=[ymin, ymax]),
                     axis=axis,
                 ),
-                size=alt.Size("size:Q", legend=None, scale=None),
+                size=alt.Size(
+                    "size:Q",
+                    legend=None,
+                    # A size is an area, so it grows with the square of the zoom
+                    scale=alt.Scale(
+                        type="linear",
+                        domain=[0, 1],
+                        range=[0, alt.ExprRef(f"pow({_MARKER_ZOOM}, 2)")],
+                    ),
+                ),
                 shape=alt.Shape(
                     "shape:N",
                     scale=alt.Scale(
@@ -512,12 +538,21 @@ class AltairBackend(AbstractRenderer):
                 ),
                 fill=fill_encoding,
                 stroke=stroke_encoding,
-                strokeWidth=alt.StrokeWidth("strokeWidth:Q", scale=None),
+                strokeWidth=alt.StrokeWidth(
+                    "strokeWidth:Q",
+                    legend=None,
+                    scale=alt.Scale(
+                        type="linear",
+                        domain=[0, 1],
+                        range=[0, alt.ExprRef(_MARKER_ZOOM)],
+                    ),
+                ),
                 tooltip=tooltip_list,
                 # A higher zorder is painted on top, as in Matplotlib
                 order=alt.Order("order:Q"),
             )
             .properties(title=title, width=chart_width, height=chart_height)
+            .add_params(zoom)
         )
 
         return chart
