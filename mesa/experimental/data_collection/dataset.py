@@ -5,26 +5,39 @@ from __future__ import annotations
 import abc
 import operator
 from collections import Counter
+from collections.abc import Mapping
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
+import pyarrow as pa
 
 from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
 from mesa.experimental.data_collection import BaseDataRecorder, DatasetConfig
+from mesa.experimental.data_collection.snapshot import (
+    TIME_FIELD,
+    Snapshot,
+    to_arrow_array,
+    to_arrow_schema,
+    to_arrow_type,
+)
+from mesa.experimental.scenarios.store import ID_COLUMNS
 
 if TYPE_CHECKING:
     from mesa.model import Model
 
 __all__ = [
     "AgentDataSet",
+    "BaseDataSet",
     "DataRegistry",
     "DataSet",
     "ModelDataSet",
     "NumpyAgentDataSet",
     "TableDataSet",
 ]
+
+SchemaLike = pa.Schema | Mapping[str, Any]
 
 
 @runtime_checkable
@@ -36,9 +49,8 @@ class DataSet(Protocol):
 
     name: str
 
-    @property
-    def data(self) -> Any:
-        """Return collected data."""
+    def take_snapshot(self, time: float) -> Snapshot:
+        """Return a snapshot of the dataset at the given time."""
         ...
 
     def close(self):
@@ -52,39 +64,176 @@ class DataSet(Protocol):
         ...
 
 
+def _as_list(fields: str | list[str] | None) -> list[str]:
+    """Return the fields as a list, and raise if there are none."""
+    if fields is None:
+        raise ValueError("please pass one or more fields to collect")
+    return [fields] if isinstance(fields, str) else list(fields)
+
+
 class BaseDataSet(abc.ABC):
     """Abstract base class for data sets.
 
+    A dataset gives a snapshot of its data with :meth:`take_snapshot`. The
+    snapshot is a :class:`pyarrow.RecordBatch` whose first column is ``time``.
+    Subclasses only build their own columns, in :meth:`_collect_columns`.
+
     Args:
-       name: the name of the data set
-       fields: the fields to collect
+        name: the name of the data set
+        fields: the fields to collect
+        schema: the types of the fields, as a mapping from field name to type or
+            as a :class:`pyarrow.Schema`. A type is ``int``, ``float``, ``bool``,
+            ``str``, an Enum class (an IntEnum gives an int column, any other
+            Enum a string column), a NumPy dtype, or an Arrow type. Fields left
+            out get their type from the first snapshot in which they have a
+            value.
+
+    Attributes:
+        reserved_names: column names a field can't have. ``time`` is the time
+            of the snapshot, and the identity columns of a run are added when
+            the outputs of an experiment are stored.
+
+    Raises:
+        ValueError: if a field has a reserved name, or the schema doesn't match
+            the fields
 
     """
 
+    reserved_names: ClassVar[frozenset[str]] = frozenset({TIME_FIELD.name, *ID_COLUMNS})
+    _key_columns: ClassVar[dict[str, pa.DataType]] = {}
+
     def __init__(
         self,
-        name,
+        name: str,
         *,
         fields: str | list[str] | None = None,
+        schema: SchemaLike | None = None,
     ):
         """Initialize a base data set."""
         self.name = name
-
-        if fields is not None:
-            if isinstance(fields, str):
-                fields = [fields]
-        else:
-            raise ValueError("please pass one or more fields to collect")
-
+        fields = _as_list(fields)
+        reserved = [field for field in fields if field in self.reserved_names]
+        if reserved:
+            raise ValueError(
+                f"DataSet '{name}' can't have fields named {reserved}; these names "
+                f"are reserved: {sorted(self.reserved_names)}"
+            )
+        if len(set(fields)) != len(fields):
+            raise ValueError(f"DataSet '{name}' has fields with the same name")
         self._attributes = fields
-        self._collector = operator.attrgetter(*self._attributes)
+        self._set_schema(
+            to_arrow_schema(
+                [*self._key_columns, *fields], schema, fixed=self._key_columns
+            )
+        )
         self._closed = False
 
     @property
+    def schema(self) -> pa.Schema:
+        """The types of the columns, without ``time``.
+
+        A column whose values have all been missing so far has the null type.
+        """
+        return self._schema
+
+    @property
+    def columns(self) -> list[str]:
+        """The names of the columns of a snapshot, without ``time``."""
+        return self._schema.names
+
+    def take_snapshot(self, time: float) -> Snapshot:
+        """Return a snapshot of the dataset at the given time.
+
+        Args:
+            time: the time of the snapshot
+
+        Raises:
+            RuntimeError: if the dataset has been closed
+            TypeError: if a value doesn't fit the type of its column
+
+        """
+        self._check_closed()
+        return self._build_snapshot(time, self._collect_columns())
+
     @abc.abstractmethod
-    def data(self):
-        """Return the data of the dataset."""
-        ...
+    def _collect_columns(self) -> dict[str, Any]:
+        """Return the values of each column, keyed by column name.
+
+        The values of a column are a sequence, a one-dimensional NumPy array,
+        or an Arrow array. Each dataset collects them in the way that is
+        fastest for its data.
+        """
+
+    def _build_snapshot(self, time: float, columns: dict[str, Any]) -> Snapshot:
+        """Turn the collected columns into a snapshot, checking them against the schema.
+
+        The schema only changes once all columns fit, so a rejected snapshot
+        leaves it as it was.
+        """
+        arrays, schema = self._convert_columns(columns, f"at time {time}")
+        snapshot_schema = (
+            self._snapshot_schema if schema is None else schema.insert(0, TIME_FIELD)
+        )
+        times = pa.array(np.full(len(arrays[0]), time, dtype=np.float64))
+        try:
+            snapshot = pa.RecordBatch.from_arrays(
+                [times, *arrays], schema=snapshot_schema
+            )
+        except ValueError as error:  # pa.ArrowInvalid is a ValueError as well
+            raise ValueError(
+                f"DataSet '{self.name}' collected columns of unequal length"
+            ) from error
+        if schema is not None:
+            self._set_schema(schema)
+        return snapshot
+
+    def _convert_columns(
+        self, columns: dict[str, Any], when: str
+    ) -> tuple[list[pa.Array], pa.Schema | None]:
+        """Convert the columns to Arrow arrays of the types in the schema.
+
+        Args:
+            columns: the values of each column, keyed by column name
+            when: where the values come from, for the error message
+
+        Returns:
+            the arrays, and the new schema if a column got its first type, or
+            None if the schema stays the same
+
+        Raises:
+            ValueError: if the columns are not exactly the dataset's columns
+            TypeError: if values don't fit the type of their column
+        """
+        if columns.keys() != self._column_names:
+            raise ValueError(
+                f"DataSet '{self.name}' collected the columns "
+                f"{sorted(columns)}, but its columns are {sorted(self._column_names)}"
+            )
+        arrays = []
+        changed = False
+        for name, arrow_type in self._fields:
+            try:
+                array = to_arrow_array(columns[name], arrow_type)
+            except TypeError as error:
+                raise TypeError(
+                    f"Can't record column '{name}' of DataSet '{self.name}' "
+                    f"{when}: {error}"
+                ) from None
+            changed = changed or array.type != arrow_type
+            arrays.append(array)
+        if not changed:
+            return arrays, None
+        names = [name for name, _ in self._fields]
+        return arrays, pa.schema(
+            [pa.field(name, array.type) for name, array in zip(names, arrays)]
+        )
+
+    def _set_schema(self, schema: pa.Schema) -> None:
+        """Set the schema, and the schema of snapshots that follows from it."""
+        self._schema = schema
+        self._snapshot_schema = schema.insert(0, TIME_FIELD)
+        self._fields = list(zip(schema.names, schema.types))
+        self._column_names = frozenset(schema.names)
 
     def _check_closed(self):
         """Check to see if the data set has been closed."""
@@ -93,9 +242,6 @@ class BaseDataSet(abc.ABC):
 
     def close(self):
         """Cleanup and close the data set."""
-        if self._closed:
-            return
-        self._collector = None
         self._closed = True
 
     def record(
@@ -106,89 +252,89 @@ class BaseDataSet(abc.ABC):
         return self
 
 
-class AgentDataSet[A: Agent](BaseDataSet):
+class _AttributeDataSet(BaseDataSet):
+    """A dataset that reads its fields as attributes of objects."""
+
+    def __init__(self, name, *, fields=None, schema=None):
+        super().__init__(name, fields=fields, schema=schema)
+        self._collector = operator.attrgetter(*self.columns)
+
+    def close(self):
+        """Close the data set."""
+        super().close()
+        self._collector = None
+
+
+class AgentDataSet[A: Agent](_AttributeDataSet):
     """Data set for agents data.
+
+    A snapshot has one row per agent, with ``unique_id`` as its first column
+    after ``time``.
 
     Args:
         name: the name of the data set
         agents: the agents to collect data from
         fields: fields to collect
-        use_dirty_flag: if True, enables manual dirty-flag caching optimization.
-                        Default is False (always recompute snapshot).
+        schema: the types of the fields, see :class:`BaseDataSet`
     """
+
+    reserved_names = BaseDataSet.reserved_names | {"unique_id"}
+    _key_columns: ClassVar[dict[str, pa.DataType]] = {"unique_id": pa.int64()}
 
     def __init__(
         self,
         name: str,
         agents: AbstractAgentSet[A],
         *,
-        use_dirty_flag: bool = False,
         fields: str | list[str] | None = None,
+        schema: SchemaLike | None = None,
     ):
         """Init. of AgentDataSet."""
-        if fields is None:
-            raise ValueError("please pass one or more fields to collect")
-        elif isinstance(fields, str):
-            fields = [fields]
-
-        super().__init__(name, fields=["unique_id", *fields])
+        super().__init__(name, fields=fields, schema=schema)
         self.agents = agents
-
-        # Dirty-flag behavior (opt-in only)
-        self._use_dirty_flag: bool = use_dirty_flag
-        self._is_dirty: bool = True
-        self._cache: list[dict[str, Any]] | None = None
 
     @property
     def data(self) -> list[dict[str, Any]]:
-        """Return the data of the dataset."""
+        """Return the current values as one dict per agent."""
         self._check_closed()
+        columns = self.columns
+        return [dict(zip(columns, self._collector(agent))) for agent in self.agents]
 
-        if (not self._use_dirty_flag) or self._is_dirty or self._cache is None:
-            snapshot = [
-                dict(zip(self._attributes, self._collector(agent)))
-                for agent in self.agents
-            ]
-
-            if not self._use_dirty_flag:
-                return snapshot
-
-            self._cache = snapshot
-            self._is_dirty = False
-
-        return self._cache
-
-    def set_dirty_flag(self) -> None:
-        """Mark the dataset as dirty.
-
-        Only meaningful if `use_dirty_flag=True`.
-        The next access to `.data` will recompute the snapshot.
-        """
-        self._check_closed()
-
-        if self._use_dirty_flag:
-            self._is_dirty = True
+    def _collect_columns(self) -> dict[str, Any]:
+        rows = [self._collector(agent) for agent in self.agents]
+        if not rows:
+            return dict.fromkeys(self.columns, ())
+        return dict(zip(self.columns, zip(*rows)))
 
     def close(self):
         """Close the data set."""
         super().close()
         self.agents = None
-        self._cache = None
 
 
-class ModelDataSet[M: Model](BaseDataSet):
+class ModelDataSet[M: Model](_AttributeDataSet):
     """Data set for model data.
+
+    A snapshot has a single row.
 
     Args:
         name: the name of the data set
         model: the model to collect data from
         fields: the fields to collect.
+        schema: the types of the fields, see :class:`BaseDataSet`
 
     """
 
-    def __init__(self, name, model: M, fields: str | list[str] | None = None):
+    def __init__(
+        self,
+        name,
+        model: M,
+        fields: str | list[str] | None = None,
+        *,
+        schema: SchemaLike | None = None,
+    ):
         """Init of ModelDataSet."""
-        super().__init__(name, fields=fields)
+        super().__init__(name, fields=fields, schema=schema)
         self.model = model
 
     @property
@@ -201,33 +347,42 @@ class ModelDataSet[M: Model](BaseDataSet):
         else:
             return dict(zip(self._attributes, values))
 
+    def _collect_columns(self) -> dict[str, Any]:
+        return {name: (value,) for name, value in self.data.items()}
+
     def close(self):
         """Close the data set."""
         super().close()
         self.model = None
 
 
-class TableDataSet:
+class TableDataSet(BaseDataSet):
     """A Table DataSet.
+
+    Rows are added with :meth:`add_row`. A snapshot holds the rows added since
+    a given row, and its ``time`` column is the time of the snapshot, not of the
+    rows. A table that needs its own times uses a field such as ``event_time``.
+
+    The type of each field is fixed by the schema, or else by the first row in
+    which the field has a value. A row that doesn't fit raises when it is added.
 
     Args:
         name: the name of the data set
         fields: string or list of strings specifying the columns
-
-    fixme: this needs a closer look
-        it now follows the datacollector, so you just add
-        a row.
+        schema: the types of the fields, see :class:`BaseDataSet`
 
     """
 
-    def __init__(self, name, fields: str | list[str] | None = None):
+    def __init__(
+        self,
+        name,
+        fields: str | list[str] | None = None,
+        *,
+        schema: SchemaLike | None = None,
+    ):
         """Init."""
-        self.name = name
-
-        if fields is None:
-            raise ValueError("please pass one or more fields to collect")
-
-        self.fields = fields if isinstance(fields, list) else [fields]
+        super().__init__(name, fields=fields, schema=schema)
+        self.fields = self._attributes
         self.rows = []
 
     def add_row(self, row: dict[str, Any]):
@@ -241,10 +396,10 @@ class TableDataSet:
             ValueError: if the row is empty
             ValueError: if the row is missing required fields
             ValueError: if the row contains unexpected fields
+            TypeError: if a value doesn't fit the type of its field
 
         """
-        if self.rows is None:
-            raise RuntimeError(f"DataSet '{self.name}' has been closed")
+        self._check_closed()
 
         row_keys = set(row)
         fields_set = set(self.fields)
@@ -263,19 +418,22 @@ class TableDataSet:
         if unexpected:
             raise ValueError(f"Row contains unexpected fields: {unexpected}")
 
-        # Adding the row to rows
         row_to_add = {k: row[k] for k in self.fields}
+        # Checking the row also fixes the type of fields that get their first value.
+        _, schema = self._convert_columns(
+            {k: (v,) for k, v in row_to_add.items()}, "in the added row"
+        )
+        if schema is not None:
+            self._set_schema(schema)
         self.rows.append(row_to_add)
 
     @property
     def data(self) -> list[dict[str, Any]]:
         """Return the data of the dataset.
 
-        This is the live list of rows, not a copy. Rows are shared with any
-        data recorder, so modifying a returned row also modifies recorded data.
+        This is the live list of rows, not a copy.
         """
-        if self.rows is None:
-            raise RuntimeError(f"DataSet '{self.name}' has been closed")
+        self._check_closed()
         return self.rows
 
     def get_rows_since(self, index: int) -> list[dict[str, Any]]:
@@ -292,20 +450,31 @@ class TableDataSet:
             RuntimeError: if the dataset has been closed
 
         """
-        if self.rows is None:
-            raise RuntimeError(f"DataSet '{self.name}' has been closed")
+        self._check_closed()
         return self.rows[index:]
+
+    def take_snapshot(self, time: float, since: int = 0) -> Snapshot:
+        """Return a snapshot of the rows added since the given row index.
+
+        Args:
+            time: the time of the snapshot
+            since: the number of rows already seen
+
+        Raises:
+            RuntimeError: if the dataset has been closed
+
+        """
+        self._check_closed()
+        return self._build_snapshot(time, self._collect_columns(since))
+
+    def _collect_columns(self, since: int = 0) -> dict[str, Any]:
+        rows = self.rows[since:]
+        return {field: [row[field] for row in rows] for field in self.fields}
 
     def close(self):
         """Close the data set."""
+        super().close()
         self.rows = None
-
-    def record(
-        self, recorder: BaseDataRecorder, configuration: DatasetConfig | None = None
-    ) -> DataSet:
-        """Record the collected data."""
-        recorder.add_dataset(self, configuration=configuration)
-        return self
 
 
 def _attribute_key(attribute_name: str) -> str:
@@ -313,16 +482,16 @@ def _attribute_key(attribute_name: str) -> str:
     return f"_mesa_numpy_{attribute_name}"
 
 
-class NumpyAgentDataSet[A: Agent]:
+class NumpyAgentDataSet[A: Agent](BaseDataSet):
     """A NumPy array data set for storing agent data.
 
-    Uses swap-with-last removal to keep data contiguous, allowing views.
-
-    Note:
-        This class does not inherit from BaseDataSet because it doesn't
-        use the attrgetter-based collection mechanism.
+    Uses swap-with-last removal to keep data contiguous, allowing views. The
+    types of the columns follow from ``dtype``.
 
     """
+
+    reserved_names = BaseDataSet.reserved_names | {"unique_id"}
+    _key_columns: ClassVar[dict[str, pa.DataType]] = {"unique_id": pa.int64()}
 
     _GROWTH_FACTOR = 2.0
     _MIN_GROWTH = 100
@@ -350,17 +519,13 @@ class NumpyAgentDataSet[A: Agent]:
             dtype: NumPy dtype for the array
 
         Raises:
-            ValueError: if no attributes are specified
+            ValueError: if no attributes are specified, or one has a reserved name
+            TypeError: if values of ``dtype`` can't be stored in a snapshot
 
         """
-        if fields is None:
-            raise ValueError("please pass one or more fields to collect")
-        elif isinstance(fields, str):
-            fields = [fields]
-
-        self.name = name
-        self._attributes = fields
-        self._closed = False
+        fields = _as_list(fields)
+        column_type = to_arrow_type(dtype)
+        super().__init__(name, fields=fields, schema=dict.fromkeys(fields, column_type))
         self.dtype = dtype
         self._index_in_table = f"_index_datatable_{name}"
 
@@ -439,11 +604,6 @@ class NumpyAgentDataSet[A: Agent]:
         new_ids = np.zeros(new_size, dtype=int)
         new_ids[:current_size] = self._agent_ids
         self._agent_ids = new_ids
-
-    def _check_closed(self) -> None:
-        """Raise if dataset has been closed."""
-        if self._closed:
-            raise RuntimeError(f"DataSet '{self.name}' has been closed")
 
     def add_agent(self, agent: A) -> int:
         """Add an agent to the dataset.
@@ -541,6 +701,14 @@ class NumpyAgentDataSet[A: Agent]:
         self._check_closed()
         return self._agent_data[: self._n_active].copy()
 
+    def _collect_columns(self) -> dict[str, Any]:
+        # Views are fine: the snapshot copies them.
+        data = self._agent_data[: self._n_active]
+        columns = {"unique_id": self._agent_ids[: self._n_active]}
+        for attribute, j in self._attribute_to_index.items():
+            columns[attribute] = data[:, j]
+        return columns
+
     @property
     def agent_ids(self) -> np.ndarray:
         """Return the agent ids as a view (no copy)."""
@@ -591,13 +759,6 @@ class NumpyAgentDataSet[A: Agent]:
         self.__dict__.update(state)
         if not self._closed:
             self._install_properties()
-
-    def record(
-        self, recorder: BaseDataRecorder, configuration: DatasetConfig | None = None
-    ) -> DataSet:
-        """Record the collected data."""
-        recorder.add_dataset(self, configuration=configuration)
-        return self
 
 
 class DataRegistry:
@@ -716,15 +877,18 @@ class DataRegistry:
         name: str,
         fields: str | list[str] | None = None,
         *,
-        use_dirty_flag: bool = False,
+        schema: SchemaLike | None = None,
     ) -> AgentDataSet:
-        """Track the specified fields for the agents in the AgentSet."""
+        """Track the specified fields for the agents in the AgentSet.
+
+        Args:
+            agents: the agents to collect data from
+            name: name of the dataset
+            fields: attribute names to track
+            schema: the types of the fields, see :class:`BaseDataSet`
+        """
         return self.create_dataset(
-            AgentDataSet,
-            name,
-            agents,
-            fields=fields,
-            use_dirty_flag=use_dirty_flag,
+            AgentDataSet, name, agents, fields=fields, schema=schema
         )
 
     def track_model(
@@ -732,9 +896,20 @@ class DataRegistry:
         model: Model,
         name: str,
         fields: str | list[str] | None = None,
+        *,
+        schema: SchemaLike | None = None,
     ) -> ModelDataSet:
-        """Track the specified fields in the model."""
-        return self.create_dataset(ModelDataSet, name, model, fields=fields)
+        """Track the specified fields in the model.
+
+        Args:
+            model: the model to collect data from
+            name: name of the dataset
+            fields: attribute names to track
+            schema: the types of the fields, see :class:`BaseDataSet`
+        """
+        return self.create_dataset(
+            ModelDataSet, name, model, fields=fields, schema=schema
+        )
 
     def track_agents_numpy(
         self,
@@ -784,18 +959,3 @@ class DataRegistry:
     def __iter__(self):
         """Iterate over datasets."""
         return iter(self.datasets.values())
-
-
-if __name__ == "__main__":
-    from mesa.examples import BoltzmannWealth
-
-    model = BoltzmannWealth()
-    model.test = 5
-    agent_data = AgentDataSet("wealth", model.agents, "wealth")
-    # model_data = ModelDataSet("gini", model, "test", gini=model.compute_gini)
-    data = []
-    for _ in range(5):
-        model.step()
-        data.append(agent_data.data)
-        # data.append(model_data.data)
-    print("blaat")
