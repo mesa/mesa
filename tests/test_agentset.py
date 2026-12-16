@@ -1281,6 +1281,23 @@ def test_select_random_fraction():
     assert len(sampled_half) == 10
 
 
+@pytest.mark.parametrize(
+    ("fraction", "expected"),
+    [(0.29, 29), (0.57, 57), (0.58, 58), (0.295, 29), (1 / 3, 33), (1.0, 100)],
+)
+def test_fractions_round_down_without_floating_point_loss(fraction, expected):
+    """A fraction that is a whole number of agents selects that many (#4732).
+
+    100 * 0.29 is 28.999999999999996 in floating point, which used to give 28.
+    Fractions between whole numbers still round down.
+    """
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(100)], random=model.random)
+
+    assert len(agentset.select(at_most=fraction)) == expected
+    assert len(agentset.select_random(fraction)) == expected
+
+
 def test_select_random_inplace():
     """Test inplace selection."""
     model = Model()

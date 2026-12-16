@@ -1244,6 +1244,17 @@ def test_cell_collection_cells_is_an_immutable_tuple():
     assert collection.cells is cells
 
 
+@pytest.mark.parametrize(("at_most", "expected"), [(0.29, 29), (0.295, 29)])
+def test_cell_collection_select_fraction_without_floating_point_loss(at_most, expected):
+    """0.29 of 100 cells selects 29, not 28 (#4732)."""
+    rng = random.Random(42)
+    collection = CellCollection(
+        [Cell((i,), random=rng) for i in range(100)], random=rng
+    )
+
+    assert len(collection.select(at_most=at_most)) == expected
+
+
 @pytest.mark.parametrize(
     ("at_most", "expected"),
     [
