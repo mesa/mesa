@@ -2868,3 +2868,51 @@ def test_collect_agent_data_preserves_partial_coordinates(backend_cls, x, y, exp
 
     np.testing.assert_array_equal(data["loc"], expected)
     assert (portrayal.x, portrayal.y) == (x, y)
+
+
+@pytest.mark.parametrize("numeric", [False, True])
+@pytest.mark.parametrize("edgecolor", ["black", (0.2, 0.3, 0.4), "face", "none"])
+def test_shared_edgecolor_respects_agent_alpha(numeric, edgecolor):
+    """Shared outline colors respect individual agent opacity."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+
+    alphas = [0.25, 0.75, 0.5]
+
+    for i in range(3):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+
+    def portrayal(agent):
+        i = agent.cell.coordinate[0]
+        return AgentPortrayalStyle(
+            color=float(i) if numeric else "red",
+            alpha=alphas[i],
+            zorder=1 if i < 2 else 2,
+        )
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.setup_agents(portrayal, edgecolors=edgecolor)
+    renderer.render()
+
+    try:
+        for collection in renderer.canvas.collections:
+            if not isinstance(collection, PathCollection):
+                continue
+
+            edges = collection.get_edgecolors()
+            faces = collection.get_facecolors()
+
+            if edgecolor == "none":
+                assert edges.size == 0
+                continue
+
+            if edgecolor == "face":
+                np.testing.assert_allclose(edges, faces)
+                continue
+
+            for position, edge in zip(collection.get_offsets(), edges, strict=True):
+                i = int(position[0])
+                np.testing.assert_allclose(edge, to_rgba(edgecolor, alpha=alphas[i]))
+    finally:
+        plt.close(renderer.canvas.figure)
