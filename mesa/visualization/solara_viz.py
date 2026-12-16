@@ -986,8 +986,12 @@ def UserInputs(user_params, on_change=None):
             )
 
         elif input_type == "InputText":
+            text_parameter = isinstance(options.get("value"), str)
 
-            def input_change_handler(value, name=name):
+            def input_change_handler(value, name=name, text_parameter=text_parameter):
+                if text_parameter:
+                    on_change(name, value)
+                    return
                 converted = value
                 with contextlib.suppress(ValueError, TypeError):
                     converted = int(value)
