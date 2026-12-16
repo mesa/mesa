@@ -2149,3 +2149,43 @@ def test_empty_callable_observer_stays_subscribed(level):
     emitter.value = 3
 
     assert recorder.recorded == [1, 2]
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_observable_list_inplace_add_preserves_reference(batched):
+    """Augmented assignment extends the same observable list."""
+
+    class Owner(HasEmitters):
+        items = ObservableList()
+
+    owner = Owner()
+    owner.items = [1]
+    items = owner.items
+    handler = Mock()
+    owner.observe("items", ALL, handler)
+
+    if batched:
+        with owner.batch():
+            owner.items += [2]
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.SET,
+                owner=owner,
+                additional_kwargs={"old": [1], "new": [1, 2]},
+            )
+        )
+    else:
+        owner.items += [2]
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.APPENDED,
+                owner=owner,
+                additional_kwargs={"index": 1, "new": 2},
+            )
+        )
+
+    assert owner.items is items
+    items.append(3)
+    assert list(owner.items) == [1, 2, 3]

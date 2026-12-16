@@ -43,6 +43,9 @@ class ObservableList(BaseObservable):
 
         """
         old_list = getattr(instance, self.private_name, None)
+        # Augmented assignment has already mutated the SignalingList in place.
+        if old_list is not None and value is old_list:
+            return
         new_list = SignalingList(value, instance, self.public_name)
         setattr(instance, self.private_name, new_list)
 
