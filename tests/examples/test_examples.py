@@ -301,6 +301,20 @@ def test_wolf_sheep():  # noqa: D103
     assert ref() is None
 
 
+@pytest.mark.parametrize(
+    ("scenario", "species"),
+    [
+        (WolfSheepScenario(initial_wolves=0, rng=42), "Wolves"),
+        (WolfSheepScenario(initial_sheep=0, rng=42), "Sheep"),
+    ],
+)
+def test_wolf_sheep_zero_population(scenario, species):
+    """An absent species counts as zero at initialization and after a step."""
+    model = WolfSheep(scenario)
+    model.step()
+    assert model.datacollector.model_vars[species] == [0, 0]
+
+
 def test_wolf_sheep_grass_disabled():
     """Regression test for #3597: grass=False must not raise StopIteration."""
     model = WolfSheep(scenario=WolfSheepScenario(grass=False, rng=42))

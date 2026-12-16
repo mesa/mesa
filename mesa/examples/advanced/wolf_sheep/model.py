@@ -88,12 +88,12 @@ class WolfSheep(Model):
 
         # Set up data collection
         model_reporters = {
-            "Wolves": lambda m: len(m.agents_by_type[Wolf]),
-            "Sheep": lambda m: len(m.agents_by_type[Sheep]),
+            "Wolves": lambda m: len(m.agents_by_type.get(Wolf, ())),
+            "Sheep": lambda m: len(m.agents_by_type.get(Sheep, ())),
         }
         if self.grass:
-            model_reporters["Grass"] = lambda m: len(
-                m.agents_by_type[GrassPatch].select(lambda a: a.fully_grown)
+            model_reporters["Grass"] = lambda m: sum(
+                patch.fully_grown for patch in m.agents_by_type.get(GrassPatch, ())
             )
 
         self.datacollector = DataCollector(model_reporters)
@@ -140,8 +140,9 @@ class WolfSheep(Model):
     def step(self):
         """Execute one step of the model."""
         # First activate all sheep, then all wolves, both in random order
-        self.agents_by_type[Sheep].shuffle_do("step")
-        self.agents_by_type[Wolf].shuffle_do("step")
+        for species in (Sheep, Wolf):
+            if agents := self.agents_by_type.get(species):
+                agents.shuffle_do("step")
 
         # Collect data
         self.datacollector.collect(self)
