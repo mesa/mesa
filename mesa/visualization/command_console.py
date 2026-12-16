@@ -362,7 +362,7 @@ def format_command_html(entry):
 
     return f"""
     <div style="margin: 0px 0 0 0;">
-        <div style="background-color: #f5f5f5; padding: 6px 8px; border-radius: 4px; font-family: 'Consolas', monospace; font-size: 0.9em;">
+        <div style="background-color: rgba(128, 128, 128, 0.15); padding: 6px 8px; border-radius: 4px; font-family: 'Consolas', monospace; font-size: 0.9em;">
         {command_html}
         </div>
     """
@@ -376,7 +376,7 @@ def format_output_html(entry):
     escaped_output = _escape_html(entry.output)
 
     return f"""
-    <div style="background-color: #ffffff; padding: 6px 8px; border-left: 3px solid {"#ff3860" if entry.is_error else "#2196F3"}; margin-top: 2px; font-family: 'Consolas', monospace; font-size: 0.9em; {"color: #ff3860;" if entry.is_error else ""}">
+    <div style="padding: 6px 8px; border-left: 3px solid {"#ff3860" if entry.is_error else "#2196F3"}; margin-top: 2px; font-family: 'Consolas', monospace; font-size: 0.9em; {"color: #ff3860;" if entry.is_error else ""}">
     {escaped_output}
     </div>
     </div>
@@ -405,7 +405,7 @@ def ConsoleInput(on_submit, on_up, on_down):
         dense=True,
         height="auto",
         background_color="transparent",
-        style_="font-family: monospace; border: none; box-shadow: none; padding: 0; margin: 0; background-color: transparent; color: #000; flex-grow: 1;",
+        style_="font-family: monospace; border: none; box-shadow: none; padding: 0; margin: 0; background-color: transparent; flex-grow: 1;",
         placeholder="",
         solo=False,
         filled=False,
