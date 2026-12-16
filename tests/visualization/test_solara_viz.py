@@ -811,6 +811,21 @@ def test_command_console_markdown_preserves_angle_brackets():
         rc.close()
 
 
+def test_console_entries_readable_in_dark_theme():
+    """Console entries must not draw theme-colored text on a solid light background.
+
+    The text color comes from the theme (white in dark mode), so any background
+    behind it has to be translucent to stay readable in both themes.
+    """
+    entry = ConsoleEntry(command="model.time", output="3.0")
+    raw_html = format_command_html(entry) + format_output_html(entry)
+
+    backgrounds = re.findall(r"background-color:\s*([^;]+);", raw_html)
+    assert backgrounds  # commands are still highlighted
+    for background in backgrounds:
+        assert background.startswith("rgba(") or background == "transparent"
+
+
 def test_copy_renderer_keeps_setup_kwargs():
     """Reset rebuilds the renderer with copy_renderer, which must keep the setup kwargs."""
     model = mesa.Model(rng=42)
@@ -1256,3 +1271,71 @@ def test_plot_component_is_built_from_the_measures():
     """make_plot_component hands the measures to the plot component."""
     plot, _ = make_plot_component(["Wolves", "Sheep"], backend="matplotlib")
     assert plot(_Model()) is not None
+
+
+def test_altair_property_layers_draw_below_grid():
+    """Opaque property layers must not cover grid boundaries or agents."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    model.grid.create_property_layer("temperature", default_value=1.0)
+    CellAgent(model).cell = model.grid[(1, 1)]
+
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_property_layer(
+        PropertyLayerStyle(colormap="viridis", alpha=1, vmin=0, vmax=1)
+    )
+    renderer.setup_agents(lambda _: AgentPortrayalStyle())
+    renderer.render()
+
+    _, rc = solara.render(
+        SpaceRendererComponent(model, renderer, []),
+        handle_error=False,
+    )
+    try:
+        (chart,) = rc.find(VegaLite).widgets
+        layers = chart.spec["layer"]
+
+        assert layers[0]["layer"][0]["mark"]["type"] == "rect"
+        assert layers[1]["mark"]["type"] == "rule"
+        assert layers[2]["mark"]["type"] == "point"
+    finally:
+        rc.close()
+
+
+def test_playback_does_not_step_after_pause(mocker):
+    """Pausing during the play interval must prevent further steps."""
+    model = DummyModel()
+    task = mocker.patch("solara.lab.use_task")
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(20),
+            play_interval=solara.reactive(500),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        playback = task.call_args.args[0]
+
+        def pause_during_sleep(_):
+            rc.find(vw.Btn, children=["❚❚"]).widget.click()
+
+        clock = mocker.patch("mesa.visualization.solara_viz.time")
+        clock.sleep.side_effect = pause_during_sleep
+
+        playback()
+
+        clock.sleep.assert_called_once_with(0.5)
+        assert rc.find(vw.Btn, children=["▶"]).widget is not None
+        assert model.time == 0
+
+        # Manual stepping must still work after pausing.
+        rc.find(vw.Btn, children=["Step"]).widget.click()
+        assert model.time == 20
+    finally:
+        rc.close()

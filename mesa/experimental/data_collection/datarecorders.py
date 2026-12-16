@@ -8,7 +8,7 @@ Architecture:
 
     - DataRegistry: Pure extraction (what to collect)
     - DataRecorders: Storage orchestration (efficient accumulation) derived from BaseDataRecorder
-    - Observable-based auto-collection - subscribes to model.time observable
+    - Automatic collection just before model time advances (ModelSignals.TIME_ADVANCING)
 
 """
 
