@@ -643,6 +643,17 @@ def ModelController(
     visualization_pause_event = solara.use_memo(threading.Event, [])
 
     error_message = solara.use_reactive(None)
+    # After an error in its step the model's state is undefined, so it can only
+    # be reset, not continued.
+    step_failed = solara.use_reactive(False)
+
+    def show_step_error(error: Exception):
+        """Show an error from the model's step and stop playing."""
+        traceback.print_exception(error)
+        error_message.value = f"error in step: {error}"
+        step_failed.value = True
+        # Last, because the task that plays the model is restarted by it
+        playing.value = False
 
     def step():
         try:
@@ -654,9 +665,7 @@ def ModelController(
                 if use_threads.value:
                     visualization_pause_event.set()
         except Exception as e:
-            error_message.value = f"error in step: {e}"
-            traceback.print_exc()
-            return
+            show_step_error(e)
 
     def visualization_task():
         if use_threads.value:
@@ -699,10 +708,18 @@ def ModelController(
                     break
             force_update()
 
+    def on_step_click():
+        """Advance the model, and keep the page if the model raises an error."""
+        try:
+            do_step()
+        except Exception as e:
+            show_step_error(e)
+
     @function_logger(__name__)
     def do_reset():
         """Reset the model to its initial state."""
         error_message.set(None)
+        step_failed.value = False
         playing.value = False
         running.value = True
         visualization_pause_event.clear()
@@ -733,13 +750,13 @@ def ModelController(
             label="▶" if not playing.value else "❚❚",
             color="primary",
             on_click=do_play_pause,
-            disabled=not running.value,
+            disabled=not running.value or step_failed.value,
         )
         solara.Button(
             label="Step",
             color="primary",
-            on_click=do_step,
-            disabled=playing.value or not running.value,
+            on_click=on_step_click,
+            disabled=playing.value or not running.value or step_failed.value,
         )
 
     if error_message.value:
