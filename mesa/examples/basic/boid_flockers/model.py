@@ -104,7 +104,9 @@ class BoidFlockers(Model):
             self.average_heading = 0
             return
 
-        headings = np.array([agent.direction for agent in self.agents])
+        headings = np.array([agent.direction for agent in self.agents], dtype=float)
+        norms = np.linalg.norm(headings, axis=1, keepdims=True)
+        np.divide(headings, norms, out=headings, where=norms != 0)
         mean_heading = np.mean(headings, axis=0)
         self.average_heading = np.arctan2(mean_heading[1], mean_heading[0])
 

@@ -193,6 +193,20 @@ def test_boid_initial_headings():
         assert boid.angle == pytest.approx(math.degrees(math.atan2(dy, dx)))
 
 
+def test_boid_average_heading():
+    """Nonzero directions contribute equally regardless of length."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=3))
+    east, north, stationary = model.agents
+    east.direction[:] = (1, 0)
+    north.direction[:] = (0, 0.5)
+    stationary.direction[:] = (0, 0)
+
+    model.update_average_heading()
+
+    assert model.average_heading == pytest.approx(math.pi / 4)
+    assert north.direction[1] == 0.5
+
+
 def test_boid_isolated_boids_move_at_configured_speed():
     """Boids without neighbors travel exactly `speed` units per step."""
     model = BoidFlockers(
