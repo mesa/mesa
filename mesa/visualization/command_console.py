@@ -169,7 +169,7 @@ class ConsoleManager:
         self.current_input = ""
         # Custom Commands
         # A. History
-        if code_line == "history":
+        if not self.buffer and code_line == "history":
             # Get the current history except the custom commands
             cur_his = [
                 (
@@ -194,13 +194,13 @@ class ConsoleManager:
             return
 
         # B. Clear
-        if code_line == "cls":
+        if not self.buffer and code_line == "cls":
             self.clear_console()
             set_input_text("")
             return
 
         # C. Tips
-        if code_line == "tips":
+        if not self.buffer and code_line == "tips":
             self.history.append(
                 ConsoleEntry(
                     command="[tips]",
@@ -219,6 +219,7 @@ class ConsoleManager:
             if self.buffer:
                 full_code = "\n".join(self.buffer)
                 more, (output, error) = self.console.push("")
+                force_update()
 
                 # Remove the redundant commands from the history
                 for _ in range(len(self.buffer) - 1):
