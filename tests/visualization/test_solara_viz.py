@@ -4,6 +4,7 @@ import random
 import re
 import time
 import unittest
+from unittest.mock import Mock
 
 import ipyvue
 import ipyvuetify as vw
@@ -1052,5 +1053,31 @@ def test_playback_does_not_step_after_pause(mocker):
         # Manual stepping must still work after pausing.
         rc.find(vw.Btn, children=["Step"]).widget.click()
         assert model.time == 20
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize(
+    ("default", "entered", "expected"),
+    [
+        ("A123", "00123", "00123"),
+        ("A123", "1e3", "1e3"),
+        ("00100", "00123", "00123"),
+        (42, "100", 100),
+        (0.5, "0.25", 0.25),
+    ],
+)
+def test_input_text_preserves_text_parameters(monkeypatch, default, entered, expected):
+    """Text parameters retain their type while numeric inputs still convert."""
+    widget = Mock()
+    on_change = Mock()
+    monkeypatch.setattr(solara, "InputText", widget)
+    _, rc = solara.render(
+        UserInputs({"parameter": {"type": "InputText", "value": default}}, on_change),
+        handle_error=False,
+    )
+    try:
+        widget.call_args.kwargs["on_value"](entered)
+        on_change.assert_called_once_with("parameter", expected)
     finally:
         rc.close()
