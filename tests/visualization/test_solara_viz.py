@@ -1285,3 +1285,42 @@ def test_altair_property_layers_draw_below_grid():
         assert layers[2]["mark"]["type"] == "point"
     finally:
         rc.close()
+
+
+def test_playback_does_not_step_after_pause(mocker):
+    """Pausing during the play interval must prevent further steps."""
+    model = DummyModel()
+    task = mocker.patch("solara.lab.use_task")
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(20),
+            play_interval=solara.reactive(500),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        playback = task.call_args.args[0]
+
+        def pause_during_sleep(_):
+            rc.find(vw.Btn, children=["❚❚"]).widget.click()
+
+        clock = mocker.patch("mesa.visualization.solara_viz.time")
+        clock.sleep.side_effect = pause_during_sleep
+
+        playback()
+
+        clock.sleep.assert_called_once_with(0.5)
+        assert rc.find(vw.Btn, children=["▶"]).widget is not None
+        assert model.time == 0
+
+        # Manual stepping must still work after pausing.
+        rc.find(vw.Btn, children=["Step"]).widget.click()
+        assert model.time == 20
+    finally:
+        rc.close()
