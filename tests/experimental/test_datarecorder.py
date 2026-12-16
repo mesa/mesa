@@ -553,6 +553,21 @@ def test_json_recorder_replaces_existing_file_on_first_save(tmp_path):
     assert saved == [{"time": 1, "data": {"model_val": 20}}]
 
 
+def test_json_recorder_overwrite_preserves_unmatched_timestamp(tmp_path):
+    """is_overwrite=True only drops the last snapshot if its timestamp matches."""
+    recorder = JSONDataRecorder(
+        MockModel(n=1), {"model_data": DatasetConfig()}, output_dir=tmp_path
+    )
+    recorder._store_dataset_snapshot("model_data", 1, {"model_val": 20})
+    recorder._store_dataset_snapshot(
+        "model_data", 0, {"model_val": 99}, is_overwrite=True
+    )
+
+    df = recorder.get_table_dataframe("model_data")
+    assert list(df["time"]) == [1, 0]
+    assert list(df["model_val"]) == [20, 99]
+
+
 @pytest.mark.parametrize("recorder_class", [JSONDataRecorder, ParquetDataRecorder])
 def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
     """File recorders can reject an existing dataset at construction time."""

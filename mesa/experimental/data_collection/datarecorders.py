@@ -344,7 +344,11 @@ class JSONDataRecorder(BaseDataRecorder):
     ) -> None:
         """Store snapshot as dict."""
         # handle overwrite
-        if is_overwrite and self.data[dataset_name]:
+        if (
+            is_overwrite
+            and self.data[dataset_name]
+            and self.data[dataset_name][-1]["time"] == time
+        ):
             self.data[dataset_name].pop()
 
         match data:
