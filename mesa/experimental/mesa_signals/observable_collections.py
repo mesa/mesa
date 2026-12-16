@@ -73,6 +73,7 @@ class SignalingList(MutableSequence[Any]):
     """A standard list that emits signals on changes to the underlying list."""
 
     __slots__ = ["data", "name", "owner"]
+    __hash__ = None
 
     def __init__(self, iterable: Iterable, owner: HasEmitters, name: str):
         """Initialize a SignalingList.
@@ -192,6 +193,14 @@ class SignalingList(MutableSequence[Any]):
         index = len(self.data)
         self.data.append(value)
         self.owner.notify(self.name, ListSignals.APPENDED, index=index, new=value)
+
+    def __eq__(self, other: object) -> bool:
+        """Compare list contents with another SignalingList or plain list."""
+        if isinstance(other, SignalingList):
+            return self.data == other.data
+        if isinstance(other, list):
+            return self.data == other
+        return NotImplemented
 
     def __str__(self):
         return self.data.__str__()
