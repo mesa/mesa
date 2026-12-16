@@ -2916,3 +2916,45 @@ def test_shared_edgecolor_respects_agent_alpha(numeric, edgecolor):
                 np.testing.assert_allclose(edge, to_rgba(edgecolor, alpha=alphas[i]))
     finally:
         plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize("numeric", [False, True])
+@pytest.mark.parametrize("rgba", [False, True])
+def test_agent_outline_sequences_follow_zorder_groups(numeric, rgba):
+    """Sequence-valued scatter options stay aligned with their agents."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    for i in range(3):
+        CellAgent(model).cell = model.grid[i, 0]
+
+    colors = ["red", "green", "blue"]
+    widths = np.array([1, 3, 5])
+    edgecolors = np.array([to_rgba(color) for color in colors]) if rgba else colors
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            color=float(agent.unique_id) if numeric else "gray",
+            zorder=1 if agent.unique_id % 2 else 2,
+        ),
+        edgecolors=edgecolors,
+        linewidths=widths,
+    )
+    renderer.render()
+    try:
+        seen = set()
+        for collection in renderer.canvas.collections:
+            if not isinstance(collection, PathCollection):
+                continue
+            for position, color, width in zip(
+                collection.get_offsets(),
+                collection.get_edgecolors(),
+                collection.get_linewidths(),
+                strict=True,
+            ):
+                i = int(position[0])
+                seen.add(i)
+                np.testing.assert_allclose(color, to_rgba(colors[i]))
+                assert width == widths[i]
+        assert seen == {0, 1, 2}
+    finally:
+        plt.close(renderer.canvas.figure)

@@ -534,6 +534,17 @@ class MatplotlibBackend(AbstractRenderer):
             marker_kinds[code] = kinds.setdefault(kind, len(kinds))
         distinct_markers = list(codes)
 
+        # Scatter receives only one group at a time, so full-length outline
+        # sequences must be sliced along with the individual agent properties.
+        per_agent_kwargs = {}
+        for key in ("edgecolors", "linewidths"):
+            value = kwargs.get(key)
+            if value is None or (key == "edgecolors" and is_color_like(value)):
+                continue
+            values = _coerce_color_array(value)
+            if values.ndim > 0 and len(values) == len(marker):
+                per_agent_kwargs[key] = values
+
         for z_order in np.unique(zorder[scatter_mask]):
             for (filled, hollow), kind in kinds.items():
                 mask = (
@@ -581,6 +592,9 @@ class MatplotlibBackend(AbstractRenderer):
                         )
 
                 scatter_kwargs = kwargs.copy()
+                scatter_kwargs.update(
+                    {key: values[mask] for key, values in per_agent_kwargs.items()}
+                )
                 if precomputed_facecolors:
                     # Apply per-agent opacity to a shared outline color too.
                     edgecolor = scatter_kwargs.get("edgecolors")
