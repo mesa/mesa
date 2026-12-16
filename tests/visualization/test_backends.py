@@ -1105,7 +1105,7 @@ def test_altair_backend_numeric_colors_keep_their_edgecolors(cmap):
 
     assert stroke["field"] == "original_color"
     assert stroke["scale"] == encoding["fill"]["scale"]
-    assert "legend" not in stroke
+    assert stroke["legend"] is None
     assert stroke["condition"]["test"] == "isString(datum.viz_stroke_color)"
     assert stroke["condition"]["value"] == {"expr": "datum.viz_stroke_color"}
     strokes = chart.data["viz_stroke_color"].tolist()

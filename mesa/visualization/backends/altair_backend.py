@@ -466,22 +466,20 @@ class AltairBackend(AbstractRenderer):
                 title="Color",
             )
 
-        # Use conditional encoding only when numeric colors have a mix
-        # of explicit and default outlines.
-        if color_is_numeric:
-            missing_stroke = df["original_stroke"].isna()
-            if missing_stroke.all():
-                stroke_encoding = alt.Stroke(
-                    "original_color:Q", scale=color_scale, legend=None
-                )
-            elif missing_stroke.any():
-                stroke_encoding = alt.condition(
-                    "isString(datum.viz_stroke_color)",
-                    alt.value(alt.ExprRef(expr="datum.viz_stroke_color")),
-                    alt.Stroke("original_color:Q", scale=color_scale),
-                )
-            else:
-                stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
+        # Matplotlib outlines a marker in its own colour, so a number colour uses the
+        # fill's scale. Colours set through edgecolors win, so when only some
+        # agents set them, a condition picks theirs and the scale for the rest.
+        missing_stroke = df["original_stroke"].isna()
+        if color_is_numeric and missing_stroke.all():
+            stroke_encoding = alt.Stroke(
+                "original_color:Q", scale=color_scale, legend=None
+            )
+        elif color_is_numeric and missing_stroke.any():
+            stroke_encoding = alt.condition(
+                "isString(datum.viz_stroke_color)",
+                alt.value(alt.ExprRef(expr="datum.viz_stroke_color")),
+                alt.Stroke("original_color:Q", scale=color_scale, legend=None),
+            )
         else:
             stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
 
