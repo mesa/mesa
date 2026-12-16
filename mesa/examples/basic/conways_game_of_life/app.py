@@ -53,7 +53,7 @@ model_params = {
 }
 
 # Create initial model instance
-model1 = ConwaysGameOfLife()
+model1 = ConwaysGameOfLife(rng=42)
 
 renderer = SpaceRenderer(model1, backend="matplotlib").setup_agents(agent_portrayal)
 renderer.render()
