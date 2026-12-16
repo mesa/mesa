@@ -754,30 +754,34 @@ def _render_controller(model):
     return rc
 
 
+def _button(rc, label):
+    return rc.find(vw.Btn, children=[label]).widget
+
+
 def test_model_controller_shows_error_from_step_button():
-    """An error after clicking Step is shown in the page, which stays usable."""
+    """An error after clicking Step is shown, and only Reset goes on from there."""
     model = FailingModel()
     rc = _render_controller(model)
 
-    def click(label):
-        rc.find(vw.Btn, children=[label]).widget.click()
-
-    click("Step")
+    _button(rc, "Step").click()
     assert len(rc.find(vw.Alert)) == 0
-    click("Step")
+    _button(rc, "Step").click()
     assert rc.find(vw.Alert).widget.children == ["error in step: boom"]
-    assert not rc.find(vw.Btn, children=["Step"]).widget.disabled
+    # the model can't go on from an undefined state
+    assert _button(rc, "Step").disabled
+    assert _button(rc, "▶").disabled
+    assert not _button(rc, "Reset").disabled
 
-    # the error is gone once a step works again
-    click("Step")
-    assert model.step_calls == 3
+    _button(rc, "Reset").click()
     assert len(rc.find(vw.Alert)) == 0
+    assert not _button(rc, "Step").disabled
+    assert not _button(rc, "▶").disabled
 
 
 def test_model_controller_pauses_after_error_while_playing():
-    """An error while playing is shown, and the controls are back to paused."""
+    """An error while playing is shown, and only Reset goes on from there."""
     rc = _render_controller(FailingModel())
-    rc.find(vw.Btn, children=["▶"]).widget.click()
+    _button(rc, "▶").click()
 
     # the model is played in a thread, which also draws the result
     def wait_until(condition):
@@ -786,12 +790,15 @@ def test_model_controller_pauses_after_error_while_playing():
             time.sleep(0.01)
         return condition()
 
-    assert wait_until(lambda: len(rc.find(vw.Btn, children=["Step"], disabled=False)))
-    assert wait_until(lambda: len(rc.find(vw.Btn, children=["▶"])))
+    assert wait_until(lambda: len(rc.find(vw.Btn, children=["▶"], disabled=True)))
     assert rc.find(vw.Alert).widget.children == ["error in step: boom"]
+    assert _button(rc, "Step").disabled
+    assert not _button(rc, "Reset").disabled
 
-    rc.find(vw.Btn, children=["Reset"]).widget.click()
+    _button(rc, "Reset").click()
     assert wait_until(lambda: len(rc.find(vw.Alert)) == 0)
+    assert wait_until(lambda: not _button(rc, "▶").disabled)
+    assert not _button(rc, "Step").disabled
 
 
 def test_command_console_uses_new_model_after_reset(monkeypatch):
