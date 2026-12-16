@@ -596,6 +596,53 @@ class TestThresholdCrossing:
 
         assert agent.events == [pytest.approx(math.sqrt(10.0))]
 
+    @pytest.mark.parametrize(
+        ("start", "rate", "accel", "limit", "expected_time"),
+        [
+            (1e6 - 1e-10, 1e-11, 0.0, 1e6, (1e6 - (1e6 - 1e-10)) / 1e-11),
+            (
+                1e6 - 1e-10,
+                0.0,
+                1e-12,
+                1e6,
+                math.sqrt(2.0 * (1e6 - (1e6 - 1e-10)) / 1e-12),
+            ),
+            (math.nextafter(1.0, 0.0), 1.0, 0.0, 1.0, 1.0 - math.nextafter(1.0, 0.0)),
+        ],
+        ids=["slow_linear_near_1e6", "slow_quadratic_near_1e6", "one_ulp_below_1"],
+    )
+    def test_near_limit_approaching_threshold_still_fires(
+        self,
+        start: float,
+        rate: float,
+        accel: float,
+        limit: float,
+        expected_time: float,
+    ) -> None:
+        """Starting within 1 ULP of limit while moving toward it must still fire."""
+
+        class ApproachAgent(Agent, HasEmitters):
+            velocity = ContinuousState(fallback_value=rate, rate=accel)
+            position = ContinuousState(fallback_value=start, rate=lambda a: a.velocity)
+            hit = Threshold(
+                state=position, limit=limit, callback="on_hit", direction="rising"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.velocity = rate
+                self.position = start
+                self.fired: list[float] = []
+
+            def on_hit(self) -> None:
+                self.fired.append(self.model.time)
+
+        model = Model()
+        agent = ApproachAgent(model)
+        model.run_until(expected_time + 1.0)
+
+        assert agent.fired == [pytest.approx(expected_time)]
+
     def test_crossing_removed_in_callback_does_not_reschedule_second_crossing(
         self,
     ) -> None:

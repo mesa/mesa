@@ -387,6 +387,7 @@ class Threshold:
         self.time_attr = f"_{name}_projected_time"
         self.event_attr = f"_{name}_event"
         self.recalc_count_attr = f"_{name}_recalc_count"
+        self.firing_attr = f"_{name}_firing"
 
         if "_continuous_thresholds" not in owner.__dict__:
             owner._continuous_thresholds = []
@@ -463,6 +464,7 @@ class Threshold:
         setattr(instance, self.time_attr, math.inf)
         setattr(instance, self.event_attr, None)
         setattr(instance, self.recalc_count_attr, 0)
+        setattr(instance, self.firing_attr, False)
 
         # Partials of module-level functions rather than closures: deepcopy and
         # pickle copy a partial's arguments, so a copied agent's handlers act on
@@ -511,11 +513,14 @@ class Threshold:
         v += a * (instance.model.time - state_dict["last_time"])
         limit = self._resolve_limit(instance)
 
-        at_limit = after_firing or math.isclose(
+        near_limit = math.isclose(
             current_value,
             limit,
             rel_tol=0,
             abs_tol=np.finfo(float).eps * abs(limit or 1.0),
+        )
+        at_limit = after_firing or (
+            getattr(instance, self.firing_attr, False) and near_limit
         )
 
         valid_times = []
@@ -577,7 +582,7 @@ class Threshold:
             # the rate (e.g. brake() sets acceleration=-3.0 while position==limit)
             # or when rescheduling a return crossing after a non-mutating
             # callback; scheduling at model.time+0 would immediately re-fire.
-            if t == 0.0 and at_limit:
+            if t == 0.0 and (at_limit or near_limit):
                 continue
 
             if not math.isfinite(t):
@@ -631,7 +636,11 @@ class Threshold:
         recalc_before = getattr(instance, self.recalc_count_attr, 0)
 
         callback_method = getattr(instance, self.callback)
-        callback_method()
+        setattr(instance, self.firing_attr, True)
+        try:
+            callback_method()
+        finally:
+            setattr(instance, self.firing_attr, False)
 
         if (
             not instance._removed
