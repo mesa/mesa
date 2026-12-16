@@ -566,6 +566,7 @@ def test_dissolve_non_agent_with_model_attribute():
     """A hashable key's model attribute does not imply Mesa ownership."""
 
     class GroupKey:
+        unique_id = 0
         model = "not-a-model"
 
     model = Model()
