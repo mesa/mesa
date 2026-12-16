@@ -1424,7 +1424,8 @@ def test_unobserve_inside_handler(level):
         ("observe", [("first", 1), ("first", 2), ("other", 2)]),
     ],
 )
-def test_handler_changing_another_subscription(change, expected):
+@pytest.mark.parametrize("target_level", ["instance", "class"])
+def test_handler_changing_another_subscription(change, expected, target_level):
     """A handler that (un)subscribes another one changes it from the next signal."""
 
     class Farmer(HasEmitters):
@@ -1433,17 +1434,24 @@ def test_handler_changing_another_subscription(change, expected):
     farmer = Farmer()
     calls = []
 
+    if target_level == "instance":
+        observe, unobserve = farmer.observe, farmer.unobserve
+    else:
+        observe, unobserve = Farmer.observe_class, Farmer.unobserve_class
+
     def other(signal):
         calls.append(("other", signal.additional_kwargs["new"]))
 
     def first(signal):
         calls.append(("first", signal.additional_kwargs["new"]))
         if signal.additional_kwargs["new"] == 1:
-            getattr(farmer, change)("wealth", ObservableSignals.CHANGED, other)
+            (observe if change == "observe" else unobserve)(
+                "wealth", ObservableSignals.CHANGED, other
+            )
 
     farmer.observe("wealth", ObservableSignals.CHANGED, first)
     if change == "unobserve":
-        farmer.observe("wealth", ObservableSignals.CHANGED, other)
+        observe("wealth", ObservableSignals.CHANGED, other)
     farmer.wealth = 1
     farmer.wealth = 2
 
