@@ -468,7 +468,7 @@ def _mark_colors(spec):
         pytest.param(
             OrthogonalSpaceDrawer,
             lambda: OrthogonalMooreGrid([3, 3], random=random.Random(42)),
-            lambda c: {"grid_color": c},
+            lambda c: {"color": c},
             id="orthogonal",
         ),
         pytest.param(
@@ -500,3 +500,133 @@ def test_draw_altair_converts_matplotlib_colors(
     chart = drawer_cls(make_space()).draw_altair(**make_kwargs(color))
 
     assert expected in _mark_colors(chart.to_dict())
+
+
+GRID_DRAWERS = [
+    pytest.param(
+        OrthogonalSpaceDrawer,
+        lambda: OrthogonalMooreGrid([3, 3], random=random.Random(42)),
+        id="orthogonal",
+    ),
+    pytest.param(
+        HexSpaceDrawer,
+        lambda: HexGrid([3, 3], random=random.Random(42)),
+        id="hex",
+    ),
+    pytest.param(
+        VoronoiSpaceDrawer,
+        lambda: VoronoiGrid(
+            [(0, 0), (1, 0), (0, 1), (1, 1), (0.5, 0.5)], random=random.Random(42)
+        ),
+        id="voronoi",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"color": "tab:red", "linestyle": "--", "linewidth": 2, "alpha": 0.5},
+        {"color": "tab:red", "ls": "dashed", "lw": 2, "alpha": 0.5},
+        {"color": "C3", "linestyle": (0, (3.7, 1.6)), "linewidth": 2, "alpha": 0.5},
+        {"color": "red", "linestyle": "-", "linewidth": 3, "alpha": 1},
+        {"color": "red", "linestyle": ":", "linewidth": 1, "alpha": 1},
+        {"color": "red", "linestyle": "-.", "linewidth": 1.5, "alpha": 0.2},
+    ],
+)
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_line_options_mean_the_same_in_both_backends(drawer_cls, make_space, kwargs):
+    """One setup_structure call gives the same lines in Matplotlib and Altair."""
+    drawer = drawer_cls(make_space())
+    ax = drawer.draw_matplotlib(ax=Figure().add_subplot(), **kwargs)
+    lines = next(c for c in ax.collections if isinstance(c, LineCollection))
+    mark = drawer.draw_altair(**kwargs).to_dict()["mark"]
+
+    pixels = 100 / 72
+    _, dashes = lines.get_linestyle()[0]
+    assert mark["strokeWidth"] == pytest.approx(lines.get_linewidth()[0] * pixels)
+    assert mark["strokeDash"] == pytest.approx([d * pixels for d in dashes or ()])
+    assert mark["opacity"] == lines.get_alpha()
+    assert mark["color"][:7] == to_hex(lines.get_color()[0])
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_keeps_vega_line_options(drawer_cls, make_space):
+    """Vega's own options are used as they are, in pixels."""
+    options = {"strokeDash": [6, 2], "strokeWidth": 3, "opacity": 0.3}
+    mark = drawer_cls(make_space()).draw_altair(**options).to_dict()["mark"]
+    assert {key: mark[key] for key in options} == options
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_warns_about_matplotlib_only_options(drawer_cls, make_space):
+    """Options only Matplotlib has are ignored with a warning instead of failing."""
+    with pytest.warns(UserWarning, match="unused with the Altair backend: zorder, dpi"):
+        drawer_cls(make_space()).draw_altair(zorder=2, dpi=200)
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_matplotlib_warns_about_altair_only_options(drawer_cls, make_space):
+    """Options only Altair has are ignored with a warning instead of failing."""
+    ax = Figure().add_subplot()
+    with pytest.warns(
+        UserWarning,
+        match="unused with the Matplotlib backend: chart_width, opacity, strokeDash",
+    ):
+        drawer_cls(make_space()).draw_matplotlib(
+            ax=ax, strokeDash=[2, 2], opacity=0.5, chart_width=300, color="red"
+        )
+    (collection, *_) = ax.collections
+    assert to_hex(collection.get_colors()[0]) == "#ff0000"
+
+
+def test_draw_matplotlib_ignores_old_altair_grid_names(orthogonal_grid):
+    """The old Altair grid names don't break the Matplotlib backend."""
+    with pytest.warns(UserWarning, match="grid_color, grid_dash"):
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_matplotlib(
+            ax=Figure().add_subplot(), grid_color="red", grid_dash=[2, 2]
+        )
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_vega_name_wins_over_shared_name(drawer_cls, make_space):
+    """If a shared name and its Vega name are both given, the Vega name is used."""
+    with pytest.warns(UserWarning, match="Both linewidth and strokeWidth; alpha and"):
+        mark = (
+            drawer_cls(make_space())
+            .draw_altair(linewidth=5, strokeWidth=2, alpha=0.2, opacity=0.7)
+            .to_dict()["mark"]
+        )
+    assert (mark["strokeWidth"], mark["opacity"]) == (2, 0.7)
+
+
+def test_draw_altair_unknown_linestyle(orthogonal_grid):
+    """An unknown line style gives a clear error."""
+    with pytest.raises(ValueError, match="Unknown linestyle 'wavy'"):
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_altair(linestyle="wavy")
+
+
+@pytest.mark.parametrize(
+    ("old", "value", "option"),
+    [
+        ("grid_color", "#ff0000ff", "color"),
+        ("grid_dash", [6, 2], "strokeDash"),
+        ("grid_width", 3, "strokeWidth"),
+        ("grid_opacity", 0.3, "opacity"),
+    ],
+)
+def test_draw_altair_grid_arguments_are_deprecated(orthogonal_grid, old, value, option):
+    """The old Altair names still work, with a warning."""
+    drawer = OrthogonalSpaceDrawer(orthogonal_grid)
+    with pytest.warns(FutureWarning, match=f"'{old}' is deprecated"):
+        mark = drawer.draw_altair(**{old: value}).to_dict()["mark"]
+    assert mark[option] == value
+
+
+def test_orthogonal_axis_labels_in_both_backends(orthogonal_grid):
+    """The xlabel and ylabel arguments label the axes in both backends."""
+    drawer = OrthogonalSpaceDrawer(orthogonal_grid)
+    ax = drawer.draw_matplotlib(ax=Figure().add_subplot(), xlabel="a", ylabel="b")
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("a", "b")
+    encoding = drawer.draw_altair(xlabel="a", ylabel="b").to_dict()["encoding"]
+    assert (encoding["x"]["title"], encoding["y"]["title"]) == ("a", "b")
