@@ -8,7 +8,7 @@ Architecture:
 
     - DataRegistry: Pure extraction (what to collect)
     - DataRecorders: Storage orchestration (efficient accumulation) derived from BaseDataRecorder
-    - Observable-based auto-collection - subscribes to model.time observable
+    - Automatic collection just before model time advances (ModelSignals.TIME_ADVANCING)
 
 """
 
@@ -590,7 +590,7 @@ class ParquetDataRecorder(BaseDataRecorder):
                 summary_data[name] = {
                     "enabled": self.configs[name].enabled,
                     "interval": self.configs[name].interval,
-                    "rows": 0,
+                    "rows": len(self.buffers[name]),
                     "size_mb": 0,
                     "next_collection": self.configs[name]._next_collection,
                 }
@@ -731,7 +731,8 @@ class SQLDataRecorder(BaseDataRecorder):
                     # write, so opening a recorder never changes old output.
                     if not self.conn.in_transaction:
                         self.conn.execute("BEGIN")
-                    self.conn.execute(f'DROP TABLE IF EXISTS "{dataset_name}"')
+                    if self.if_exists == "replace":
+                        self.conn.execute(f'DROP TABLE IF EXISTS "{dataset_name}"')
                     metadata["table_created"] = False
                     metadata["columns"] = []
                 elif is_overwrite and metadata["table_created"]:

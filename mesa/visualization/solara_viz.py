@@ -46,7 +46,12 @@ from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider, UserParam
-from mesa.visualization.utils import force_update, update_counter
+from mesa.visualization.utils import (
+    _MARKER_ZOOM,
+    force_update,
+    get_marker_zoom,
+    update_counter,
+)
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -327,8 +332,18 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
             set_plot_size(new_size)
 
     _ChartFit(event_measured=on_measured)
+    chart = chart.properties(width=plot_size[0], height=plot_size[1])
+    if chart.params is not alt.Undefined:
+        # Keep the markers the same size compared to a cell
+        zoom = alt.param(
+            name=_MARKER_ZOOM, value=get_marker_zoom(*plot_size, drawer.keeps_aspect)
+        ).param
+        chart.params = [
+            zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
+            for param in chart.params
+        ]
     solara.FigureAltair(
-        chart.properties(width=plot_size[0], height=plot_size[1]),
+        chart,
         on_click=None,
         on_hover=None,
     )
@@ -406,7 +421,7 @@ def SpaceRendererComponent(
         if renderer.property_layer_mesh:
             props = renderer.draw_property_layer()
 
-        spatial_charts_list = [chart for chart in [structure, props, agents] if chart]
+        spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
 
         final_chart = None
         if spatial_charts_list:
@@ -570,7 +585,7 @@ def _build_model_init_kwargs(
     kwargs: dict[str, Any] = {}
     scenario_kwargs: dict[str, Any] = {}
 
-    if getattr(model, "scenario", None):
+    if getattr(model, "scenario", None) is not None:
         scenario = model.scenario
         scenario_class = type(scenario)
         scenario_parameters = _get_scenario_parameters(scenario)
@@ -589,6 +604,9 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
+            # A model takes its rng from the scenario when it gets one.
+            if "rng" in kwargs:
+                scenario_kwargs["rng"] = kwargs.pop("rng")
             kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
@@ -630,6 +648,8 @@ def ModelController(
         try:
             while running.value and playing.value:
                 time.sleep(play_interval.value / 1000)
+                if not running.value or not playing.value:
+                    break
                 do_step()
                 if use_threads.value:
                     visualization_pause_event.set()
@@ -861,7 +881,7 @@ def _check_model_params(model_or_func, model_params):
     )
 
     scenario_parameters = {}
-    if model is not None and getattr(model, "scenario", None):
+    if model is not None and getattr(model, "scenario", None) is not None:
         scenario_parameters = _get_scenario_parameters(model.scenario)
 
     for name in model_parameters:

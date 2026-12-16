@@ -1,6 +1,7 @@
 # noqa: D100
 import copy
 import gc
+import importlib
 import math
 import random
 import weakref
@@ -221,6 +222,30 @@ def test_epstein():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_pd_grid_first_step_copies_best_neighbor():
+    """The first strategy update should follow the starting moves' payoffs."""
+    model = PdGrid(
+        scenario=PrisonersDilemmaScenario(
+            rng=7, width=10, height=10, activation_order="Simultaneous"
+        )
+    )
+    start = {agent: agent.move for agent in model.agents}
+
+    def payoff(agent):
+        return sum(
+            model.payoff[(start[agent], start[other])]
+            for other in agent.cell.neighborhood.agents
+        )
+
+    model.step()
+
+    for agent in model.agents:
+        players = [*agent.cell.neighborhood.agents, agent]
+        best = max(payoff(player) for player in players)
+        best_moves = {start[p] for p in players if payoff(p) == best}
+        assert agent.move in best_moves
 
 
 def test_pd_grid():  # noqa: D103
@@ -501,3 +526,86 @@ def test_virus_on_network_single_node():
 
     assert model.grid.G.number_of_nodes() == 1
     assert model.grid.G.number_of_edges() == 0
+
+
+def test_wolf_sheep_rectangular():
+    """Width and height should map to the x and y axes of the grid and meadow."""
+    model = WolfSheep(scenario=WolfSheepScenario(width=30, height=10, rng=1))
+
+    assert tuple(model.grid.dimensions) == (30, 10)
+    assert model.meadow.dimensions.tolist() == [[0, 30], [0, 10]]
+
+
+@pytest.mark.parametrize(
+    ("resources_a", "resources_b", "expected_trades"),
+    [
+        ((1000, 4000), (4000, 1000), 1499),
+        ((4000, 1000), (1000, 4000), 1499),
+        ((10, 10), (20, 20), 0),
+        ((10, 11), (11, 10), 0),
+        ((11, 10), (10, 11), 0),
+    ],
+)
+def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_trades):
+    """Preserve trade direction, stopping rules and resource conservation."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=2,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    a, b = list(model.agents)
+    a.sugar, a.spice = resources_a
+    b.sugar, b.spice = resources_b
+
+    total_sugar = a.sugar + b.sugar
+    total_spice = a.spice + b.spice
+
+    a.trade(b)
+
+    assert len(a.prices) == expected_trades
+    assert a.trade_partners == [b.unique_id] * expected_trades
+    assert a.sugar + b.sugar == total_sugar
+    assert a.spice + b.spice == total_spice
+
+
+@pytest.mark.parametrize(
+    ("app_module", "model_name"),
+    [
+        ("mesa.examples.basic.boltzmann_wealth_model.app", "model"),
+        ("mesa.examples.basic.boid_flockers.app", "model"),
+        ("mesa.examples.basic.conways_game_of_life.app", "model1"),
+        ("mesa.examples.basic.schelling.app", "model1"),
+        ("mesa.examples.basic.virus_on_network.app", "model1"),
+        ("mesa.examples.advanced.alliance_formation.app", "model"),
+        ("mesa.examples.advanced.epstein_civil_violence.app", "epstein_model"),
+        ("mesa.examples.advanced.pd_grid.app", "initial_model"),
+        ("mesa.examples.advanced.sugarscape_g1mt.app", "model"),
+        ("mesa.examples.advanced.wolf_sheep.app", "model"),
+        ("mesa.examples.experimental.tram_model.app", "model"),
+    ],
+)
+def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
+    """Reset with untouched controls builds the same model the app started with."""
+    from mesa.visualization.solara_viz import (  # noqa: PLC0415
+        _build_model_init_kwargs,
+        split_model_params,
+    )
+
+    app = importlib.import_module(app_module)
+    model = getattr(app, model_name)
+    user_params, fixed_params = split_model_params(app.model_params)
+    controls = {**fixed_params, **{k: v.get("value") for k, v in user_params.items()}}
+    reset = type(model)(
+        **_build_model_init_kwargs(
+            model,
+            controls,
+            add_scenario_when_empty=True,
+            require_model_accepts_scenario=True,
+        )
+    )
+
+    assert dict(model.scenario) == dict(reset.scenario)
+    assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy

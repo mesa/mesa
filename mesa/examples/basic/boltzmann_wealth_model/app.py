@@ -62,6 +62,7 @@ def post_process(chart):
 
 model = BoltzmannWealth(
     scenario=BoltzmannScenario(
+        rng=42,
         n=50,
         width=10,
         height=10,

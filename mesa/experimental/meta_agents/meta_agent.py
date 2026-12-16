@@ -16,10 +16,9 @@ from typing import Any, cast
 from mesa.agent import Agent
 
 
-def _unique_id_sort_key(agent: Agent) -> tuple[bool, str]:
-    """Return a deterministic, type-stable key for ordering agents by ID."""
-    unique_id = getattr(agent, "unique_id", None)
-    return (unique_id is not None, "" if unique_id is None else str(unique_id))
+def _unique_id_sort_key(entity: Agent) -> int:
+    """Return the agent's ``unique_id`` for numeric ordering."""
+    return entity.unique_id
 
 
 def _deduplicate_preserving_order(agents: Iterable[Any]) -> list[Any]:

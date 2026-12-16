@@ -91,7 +91,9 @@ def _pop_line_mark_kwargs(kwargs: dict, color, alpha: float = 1) -> dict:
 
     ``color``, ``linestyle``, ``linewidth`` and ``alpha`` mean the same as in
     Matplotlib, including short names such as ``lw``. Vega's own ``strokeDash``,
-    ``strokeWidth`` and ``opacity`` are used as they are and take precedence.
+    ``strokeWidth`` and ``opacity`` are used as they are. If both a shared name and
+    the Vega name for the same property are given, the Vega name wins, with a
+    warning.
 
     Args:
         kwargs: The options given to the drawer. The line options are removed.
@@ -109,6 +111,19 @@ def _pop_line_mark_kwargs(kwargs: dict, color, alpha: float = 1) -> dict:
     if "colors" in line_options:
         line_options.setdefault("color", line_options.pop("colors"))
     line_options = normalize_kwargs(line_options, LineCollection)
+
+    duplicates = [
+        f"{name} and {vega_name}"
+        for name, vega_name in _VEGA_NAMES.items()
+        if name in line_options and vega_name in kwargs
+    ]
+    if duplicates:
+        warnings.warn(
+            f"Both {'; '.join(duplicates)} were given. They set the same property, "
+            "so the Vega name is used.",
+            UserWarning,
+            stacklevel=3,
+        )
 
     color = line_options.pop("color", color)
     alpha = line_options.pop("alpha", alpha)
@@ -135,6 +150,57 @@ def _pop_line_mark_kwargs(kwargs: dict, color, alpha: float = 1) -> dict:
         stroke_dash = _to_stroke_dash(linestyle, linewidth)
     mark_kwargs["strokeDash"] = stroke_dash
     return mark_kwargs
+
+
+# Mesa's old Altair names for the grid line options of the orthogonal grid
+_OLD_GRID_NAMES = ("grid_color", "grid_dash", "grid_width", "grid_opacity")
+
+# Shared names and the Vega names for the same line property
+_VEGA_NAMES = {
+    "linestyle": "strokeDash",
+    "linewidth": "strokeWidth",
+    "alpha": "opacity",
+}
+
+
+def _altair_only_names() -> frozenset[str]:
+    """Return the names that Altair understands for grid lines and Matplotlib doesn't.
+
+    These are Vega's mark and chart options, the chart size and Mesa's old Altair
+    grid names, without the names a Matplotlib ``LineCollection`` also accepts.
+    """
+    names = {"chart_width", "chart_height", *_OLD_GRID_NAMES}
+    for spec in (alt.MarkDef, alt.TopLevelUnitSpec):
+        names.update(spec.resolve_references()["properties"])
+    return frozenset(
+        name
+        for name in names
+        if name != "transform" and not hasattr(LineCollection, f"set_{name}")
+    )
+
+
+_ALTAIR_ONLY_NAMES = _altair_only_names()
+
+
+def _drop_altair_only_kwargs(kwargs: dict) -> None:
+    """Remove the options only Altair understands from kwargs, with a warning.
+
+    This lets the same arguments be used with both backends, so switching
+    backends never fails.
+
+    Args:
+        kwargs: The options given to a Matplotlib drawer.
+    """
+    unused = sorted(key for key in kwargs if key in _ALTAIR_ONLY_NAMES)
+    for key in unused:
+        del kwargs[key]
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Matplotlib backend: "
+            f"{', '.join(unused)}. They only apply with the Altair backend.",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 class BaseSpaceDrawer:
@@ -236,6 +302,8 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
                   grid lines in both backends.
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
                 * Other kwargs are passed to Matplotlib's LineCollection.
+                  Names only Altair understands, such as ``strokeDash`` or
+                  ``opacity``, are ignored with a warning.
 
         Examples:
                 drawer.draw_matplotlib(figsize=(10, 10), color="blue", linewidth=2)
@@ -251,6 +319,7 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        _drop_altair_only_kwargs(draw_space_kwargs)
         if "xlabel" in draw_space_kwargs:
             ax.set_xlabel(draw_space_kwargs.pop("xlabel"))
         if "ylabel" in draw_space_kwargs:
@@ -459,7 +528,10 @@ class HexSpaceDrawer(BaseSpaceDrawer):
 
         Args:
             ax: Matplotlib axes object to draw on
-            **draw_space_kwargs: Additional keyword arguments for styling.
+            **draw_space_kwargs: Keyword arguments passed to Matplotlib's
+                LineCollection, such as ``color``, ``linestyle``, ``linewidth`` and
+                ``alpha``. Names only Altair understands, such as ``strokeDash`` or
+                ``opacity``, are ignored with a warning.
 
         Examples:
                 figsize=(8, 8), color="red", alpha=0.5.
@@ -475,6 +547,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        _drop_altair_only_kwargs(draw_space_kwargs)
         line_kwargs = {
             "color": "black",
             "linestyle": ":",
@@ -539,13 +612,13 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], zero=False),
-                    axis=alt.Axis(grid=False),
+                    axis=alt.Axis(grid=False, tickMinStep=1),
                     title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], zero=False),
-                    axis=alt.Axis(grid=False),
+                    axis=alt.Axis(grid=False, tickMinStep=1),
                     title="",
                 ),
                 detail="edge_id:N",
@@ -923,7 +996,9 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         Args:
             ax: Matplotlib axes object to draw on
-            **draw_space_kwargs: Keyword arguments passed to matplotlib's LineCollection.
+            **draw_space_kwargs: Keyword arguments passed to Matplotlib's
+                LineCollection. Names only Altair understands, such as
+                ``strokeDash`` or ``opacity``, are ignored with a warning.
 
         Examples:
                 lw=2, alpha=0.5, colors='red'
@@ -931,6 +1006,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         Returns:
             The modified axes object
         """
+        _drop_altair_only_kwargs(draw_space_kwargs)
         if ax is None:
             _, ax = plt.subplots()
 

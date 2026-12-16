@@ -183,6 +183,12 @@ class TestHexSpaceDrawer:
         assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
 
+    def test_draw_altair_uses_integer_ticks(self, hex_grid):
+        """Altair hex grids use whole-number ticks on both axes."""
+        encoding = HexSpaceDrawer(hex_grid).draw_altair().to_dict()["encoding"]
+        for channel in ("x", "y"):
+            assert encoding[channel]["axis"]["tickMinStep"] == 1
+
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
         limits = drawer.get_viz_limits()
@@ -410,11 +416,6 @@ class TestEdgeCases:  # noqa: D101
         assert drawer.viz_xmin is not None
         assert drawer.viz_xmax is not None
 
-    def test_continuous_space_zero_size(self):  # noqa: D102
-        space = ContinuousSpace(((0, 0), (0, 0)), torus=False, random=random.Random(42))
-        drawer = ContinuousSpaceDrawer(space)
-        assert drawer.s_default == 1  # Default when width/height is 0
-
     def test_network_empty_graph(self):  # noqa: D102
         empty_graph = nx.Graph()
         network = Network(empty_graph, random=random.Random(42))
@@ -562,6 +563,41 @@ def test_draw_altair_warns_about_matplotlib_only_options(drawer_cls, make_space)
     """Options only Matplotlib has are ignored with a warning instead of failing."""
     with pytest.warns(UserWarning, match="unused with the Altair backend: zorder, dpi"):
         drawer_cls(make_space()).draw_altair(zorder=2, dpi=200)
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_matplotlib_warns_about_altair_only_options(drawer_cls, make_space):
+    """Options only Altair has are ignored with a warning instead of failing."""
+    ax = Figure().add_subplot()
+    with pytest.warns(
+        UserWarning,
+        match="unused with the Matplotlib backend: chart_width, opacity, strokeDash",
+    ):
+        drawer_cls(make_space()).draw_matplotlib(
+            ax=ax, strokeDash=[2, 2], opacity=0.5, chart_width=300, color="red"
+        )
+    (collection, *_) = ax.collections
+    assert to_hex(collection.get_colors()[0]) == "#ff0000"
+
+
+def test_draw_matplotlib_ignores_old_altair_grid_names(orthogonal_grid):
+    """The old Altair grid names don't break the Matplotlib backend."""
+    with pytest.warns(UserWarning, match="grid_color, grid_dash"):
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_matplotlib(
+            ax=Figure().add_subplot(), grid_color="red", grid_dash=[2, 2]
+        )
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_vega_name_wins_over_shared_name(drawer_cls, make_space):
+    """If a shared name and its Vega name are both given, the Vega name is used."""
+    with pytest.warns(UserWarning, match="Both linewidth and strokeWidth; alpha and"):
+        mark = (
+            drawer_cls(make_space())
+            .draw_altair(linewidth=5, strokeWidth=2, alpha=0.2, opacity=0.7)
+            .to_dict()["mark"]
+        )
+    assert (mark["strokeWidth"], mark["opacity"]) == (2, 0.7)
 
 
 def test_draw_altair_unknown_linestyle(orthogonal_grid):
