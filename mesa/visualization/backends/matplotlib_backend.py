@@ -663,7 +663,7 @@ class MatplotlibBackend(AbstractRenderer):
                 rgba_color = to_rgba(color)
                 cmap = LinearSegmentedColormap.from_list(
                     layer_name,
-                    [(0, 0, 0, 0), (*rgba_color[:3], rgba_color[3] * alpha)],
+                    [(*rgba_color[:3], 0), (*rgba_color[:3], rgba_color[3] * alpha)],
                 )
             elif colormap:
                 cmap = get_colormap(colormap, layer_name)

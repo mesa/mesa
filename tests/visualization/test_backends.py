@@ -2916,3 +2916,32 @@ def test_shared_edgecolor_respects_agent_alpha(numeric, edgecolor):
                 np.testing.assert_allclose(edge, to_rgba(edgecolor, alpha=alphas[i]))
     finally:
         plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
+@pytest.mark.parametrize("color", ["red", "#3366cc80"])
+def test_single_color_property_layer_colorbar_matches_cells(grid_cls, color):
+    """The legend keeps the same RGB as the cells at intermediate values."""
+    space = grid_cls((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = [[0, 0.5], [0.5, 1]]
+    drawer = HexSpaceDrawer(space) if grid_cls is HexGrid else MagicMock()
+    backend = MatplotlibBackend(space_drawer=drawer)
+    backend.initialize_canvas()
+    try:
+        _, colorbar = backend.draw_property_layer(
+            space,
+            space.property_layers,
+            lambda _: PropertyLayerStyle(
+                color=color, alpha=0.8, vmin=0, vmax=1, colorbar=True
+            ),
+        )
+        if grid_cls is HexGrid:
+            cell = backend.ax.collections[-1].get_facecolors()[1]
+        else:
+            cell = backend.ax.images[-1].get_array()[0, 1]
+        legend = colorbar.cmap(colorbar.norm(0.5))
+        np.testing.assert_allclose(legend[:3], cell[:3])
+        assert legend[3] == pytest.approx(cell[3], abs=1 / 255)
+    finally:
+        plt.close(backend.ax.figure)
