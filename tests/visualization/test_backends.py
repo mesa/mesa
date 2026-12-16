@@ -1079,16 +1079,40 @@ def test_altair_backend_outlines_numeric_colors_in_their_own_color():
     assert encoding["stroke"]["scale"] == encoding["fill"]["scale"]
 
 
-def test_altair_backend_numeric_colors_keep_their_edgecolors():
-    """An agent's own edgecolors still win over the color scale."""
-    chart = _agents_colored_by_kind(
-        lambda a: AgentPortrayalStyle(
-            color=a.kind, edgecolors="#000000" if a.kind == 0 else None
-        )
-    )
+@pytest.mark.parametrize("cmap", ["viridis", "tab10"])
+def test_altair_backend_numeric_colors_keep_their_edgecolors(cmap):
+    """Explicit edge colors must not remove other agents' default outlines."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 1), random=model.random)
 
-    assert chart.to_dict()["encoding"]["stroke"]["field"] == "viz_stroke_color"
-    assert chart.data["viz_stroke_color"][0] == "#000000"
+    for kind in range(4):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(kind, 0)]
+        agent.kind = kind
+
+    renderer = SpaceRenderer(model, backend="altair")
+    chart = renderer.setup_agents(
+        lambda a: AgentPortrayalStyle(
+            color=a.kind,
+            edgecolors=["#000000", None, "none", None][a.kind],
+            marker="x" if a.kind == 3 else "o",
+        ),
+        cmap=cmap,
+    ).draw_agents()
+
+    encoding = chart.to_dict()["encoding"]
+    stroke = encoding["stroke"]
+
+    assert stroke["field"] == "original_color"
+    assert stroke["scale"] == encoding["fill"]["scale"]
+    assert stroke["legend"] is None
+    assert stroke["condition"]["test"] == "isString(datum.viz_stroke_color)"
+    assert stroke["condition"]["value"] == {"expr": "datum.viz_stroke_color"}
+    strokes = chart.data["viz_stroke_color"].tolist()
+    assert strokes[0] == "#000000"
+    assert pd.isna(strokes[1])
+    assert strokes[2] == "none"
+    assert pd.isna(strokes[3])
 
 
 def test_matplotlib_backend_draw_property_layer_all_nan():
@@ -2817,6 +2841,33 @@ def test_property_layer_preserves_color_alpha(grid_cls, backend_cls, color):
     finally:
         if backend_cls is MatplotlibBackend:
             plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+@pytest.mark.parametrize(
+    ("x", "y", "expected"),
+    [
+        (2.25, None, [[2.25, 2], [2.25, 3]]),
+        (None, 2.25, [[1, 2.25], [3, 2.25]]),
+        (0, None, [[0, 2], [0, 3]]),
+        (None, 0, [[1, 0], [3, 0]]),
+    ],
+)
+def test_collect_agent_data_preserves_partial_coordinates(backend_cls, x, y, expected):
+    """Resolve unspecified coordinates independently without mutating portrayals."""
+    model = Model(rng=42)
+    space = OrthogonalMooreGrid((5, 5), random=model.random)
+
+    CellAgent(model).cell = space[(1, 2)]
+    CellAgent(model).cell = space[(3, 3)]
+
+    portrayal = AgentPortrayalStyle(x=x, y=y)
+    backend = backend_cls(space_drawer=MagicMock())
+
+    data = backend.collect_agent_data(space, lambda _: portrayal)
+
+    np.testing.assert_array_equal(data["loc"], expected)
+    assert (portrayal.x, portrayal.y) == (x, y)
 
 
 @pytest.mark.parametrize("numeric", [False, True])
