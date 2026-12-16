@@ -68,6 +68,15 @@ def test_boltzmann_model_init_variants():  # noqa: D103
     assert model.grid.height == 9
 
 
+@pytest.mark.parametrize("n", [0, 2])
+def test_boltzmann_gini_zero_wealth(n):
+    """Gini is zero for an empty population or agents with no wealth."""
+    model = BoltzmannWealth(scenario=BoltzmannScenario(n=n))
+    for agent in model.agents:
+        agent.wealth = 0
+    assert model.gini == 0.0
+
+
 def test_boltzmann_wealth_legend_matches_agent_colors():
     """The Wealth legend reads the values the agents are colored by."""
     from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
