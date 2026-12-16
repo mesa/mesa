@@ -1074,6 +1074,61 @@ def test_emitted_signals_extends_a_name_with_another_enum():
     assert Phased.observables["phases"] == frozenset(PhaseSignals)
 
 
+def test_emitted_signals_reject_a_shared_value_under_one_name():
+    """Members of two enums with the same value under one name raise."""
+
+    class Checkpoint(SignalType):
+        TIME_ADVANCING = "time_advancing"
+
+    with pytest.raises(
+        TypeError,
+        match=r"Checkpoint\.TIME_ADVANCING and ModelSignals\.TIME_ADVANCING of Checked",
+    ):
+
+        class Checked(Model):
+            emitted_signals: ClassVar[dict] = {"model": Checkpoint}
+
+    class Finished(SignalType):
+        ENDED = "ended"
+
+    with pytest.raises(TypeError, match="the same value 'ended' under 'phases'"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+            @emit("phases", Finished.ENDED)
+            def finish(self):
+                pass
+
+
+def test_emitted_signals_allow_the_same_signal_twice():
+    """The same member twice, or a string next to its member, is one signal."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"phases": {PhaseSignals.ENDED, "started"}}
+
+        @emit("phases", PhaseSignals.STARTED)
+        def start(self):
+            pass
+
+    class Child(Sender):
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+    assert Child.observables["phases"] == frozenset(PhaseSignals)
+
+
+def test_emitted_signals_error_shows_the_declared_enum():
+    """The error for an enum that isn't a SignalType shows the enum itself."""
+
+    class PlainPhases(enum.Enum):
+        START = "start"
+
+    with pytest.raises(TypeError, match=r"which are strings.*not <enum 'PlainPhases'>"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"phases": PlainPhases}
+
+
 def test_observables_holds_frozensets():
     """Every name maps to a frozenset, which also finds the string value."""
 
