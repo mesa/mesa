@@ -421,7 +421,7 @@ def SpaceRendererComponent(
         if renderer.property_layer_mesh:
             props = renderer.draw_property_layer()
 
-        spatial_charts_list = [chart for chart in [structure, props, agents] if chart]
+        spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
 
         final_chart = None
         if spatial_charts_list:
@@ -604,6 +604,9 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
+            # A model takes its rng from the scenario when it gets one.
+            if "rng" in kwargs:
+                scenario_kwargs["rng"] = kwargs.pop("rng")
             kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
@@ -645,6 +648,8 @@ def ModelController(
         try:
             while running.value and playing.value:
                 time.sleep(play_interval.value / 1000)
+                if not running.value or not playing.value:
+                    break
                 do_step()
                 if use_threads.value:
                     visualization_pause_event.set()

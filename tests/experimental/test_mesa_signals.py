@@ -5,6 +5,7 @@ import doctest
 import gc
 import pickle
 from functools import partial
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -959,6 +960,60 @@ def test_overridden_emitter_remains_registered():
             super().deregister_agent(agent)
 
     assert ModelSignals.AGENT_REMOVED in CountingModel.observables["agents"]
+
+
+def test_emitted_signals_declares_signals_sent_with_notify():
+    """A signal declared in emitted_signals can be observed and sent with notify."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    sender = Sender()
+    handler = Mock()
+    sender.observe("value", "changed", handler)
+    sender.notify("value", "changed", amount=3)
+
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {"amount": 3}
+
+
+def test_emitted_signals_combine_with_emit_and_are_inherited():
+    """Declared signals combine with @emit signals and are inherited."""
+
+    class Parent(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"declared"}}
+
+        @emit("value", "decorated")
+        def update(self):
+            pass
+
+    class Child(Parent):
+        emitted_signals: ClassVar[dict] = {"other": {"declared"}}
+
+    assert Parent.observables["value"] == frozenset({"declared", "decorated"})
+    assert Child.observables["value"] == frozenset({"declared", "decorated"})
+    assert Child.observables["other"] == frozenset({"declared"})
+
+
+def test_undeclared_signal_cannot_be_observed():
+    """A signal that is neither declared nor emitted cannot be observed."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    with pytest.raises(ValueError):
+        Sender().observe("value", "other", Mock())
+
+
+@pytest.mark.parametrize(
+    "signals", [ModelSignals.TIME_ADVANCING, "changed", [1]], ids=["enum", "str", "int"]
+)
+def test_emitted_signals_must_be_a_set_of_signals(signals):
+    """A single signal or a value that isn't a signal fails when the class is made."""
+    with pytest.raises(TypeError, match="emitted_signals of Sender"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"value": signals}
 
 
 def test_ObservableList_slice_delitem():
@@ -2043,3 +2098,54 @@ def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
     assert obj.total == 2
     assert calls == [(1, 1)]
     assert obj._computed_total.is_dirty is False
+
+
+@pytest.mark.parametrize("level", ["instance", "class"])
+def test_empty_callable_observer_stays_subscribed(level):
+    """A live callable buffer must not be treated as a collected observer."""
+
+    class Emitter(HasEmitters):
+        value = Observable()
+
+    class Recorder:
+        def __init__(self):
+            self.pending = []
+            self.recorded = []
+
+        def __len__(self):
+            return len(self.pending)
+
+        def __call__(self, signal):
+            self.pending.append(signal.additional_kwargs["new"])
+            self.recorded.extend(self.pending)
+            self.pending.clear()
+
+    emitter = Emitter()
+    recorder = Recorder()
+
+    if level == "instance":
+        observe, unobserve = emitter.observe, emitter.unobserve
+    else:
+        observe, unobserve = Emitter.observe_class, Emitter.unobserve_class
+
+    def other(signal):
+        pass
+
+    observe("value", ObservableSignals.CHANGED, recorder)
+    observe("value", ObservableSignals.CHANGED, other)
+    unobserve("value", ObservableSignals.CHANGED, other)
+
+    dead = Recorder()
+    observe("value", ObservableSignals.CHANGED, dead)
+    del dead
+    gc.collect()
+
+    emitter.value = 1
+    emitter.value = 2
+
+    assert recorder.recorded == [1, 2]
+
+    unobserve("value", ObservableSignals.CHANGED, recorder)
+    emitter.value = 3
+
+    assert recorder.recorded == [1, 2]

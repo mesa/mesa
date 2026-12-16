@@ -69,6 +69,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         Internally, a numpy array is used to store the positions of all agents. This is resized if needed,
         but you can control the initial size explicitly by passing n_agents.
 
+        Raises:
+            ValueError: If a lower bound is not less than its upper bound.
 
         """
         if random is None:
@@ -82,6 +84,15 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         self.dimensions: np.array = np.asanyarray(dimensions)
         self.ndims: int = self.dimensions.shape[0]
+
+        # Every dimension needs a positive width: reversed bounds make no sense, and
+        # zero width breaks torus wrapping (modulo zero) whether or not torus is set.
+        lower, upper = self.dimensions[:, 0], self.dimensions[:, 1]
+        if np.any(lower >= upper):
+            raise ValueError(
+                "each lower bound must be less than its upper bound, "
+                f"got dimensions {self.dimensions.tolist()}"
+            )
 
         self.size: np.array = self.dimensions[:, 1] - self.dimensions[:, 0]
         self.center: np.array = np.sum(self.dimensions, axis=1) / 2
@@ -215,6 +226,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         point = np.asanyarray(point)
+        self._validate_point(point)
         if self.torus:
             point = self._wrap_point(point)
 
@@ -230,13 +242,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             inverse_delta = delta - np.sign(delta) * self.size
 
             # we need to use the lowest absolute value from delta and inverse delta
-            logical = np.abs(delta) < np.abs(inverse_delta)
-
-            out = np.zeros(delta.shape)
-            out[logical] = delta[logical]
-            out[~logical] = inverse_delta[~logical]
-
-            delta = out
+            delta = np.where(
+                np.abs(delta) < np.abs(inverse_delta),
+                delta,
+                inverse_delta,
+            ).astype(float, copy=False)
 
         return delta
 
@@ -275,6 +285,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         point = np.asanyarray(point)
+        if not _in_bounds:
+            self._validate_point(point)
 
         if agents is None:
             positions = self.agent_positions
@@ -477,6 +489,17 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             if not lower <= value <= upper:
                 return False
         return True
+
+    def _validate_point(self, point: np.ndarray) -> None:
+        """Validate that a query point is 1D with one coordinate per space dimension."""
+        if point.shape != (self.ndims,):
+            if point.ndim == 1:
+                raise ValueError(
+                    self._describe_dimension_error(len(point), "point has")
+                )
+            raise ValueError(
+                f"point must have shape ({self.ndims},), got {point.shape}"
+            )
 
     def _describe_dimension_error(self, n_coordinates: int, subject: str) -> str:
         """Return the message for a point with the wrong number of coordinates."""

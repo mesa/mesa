@@ -7,7 +7,7 @@ import altair as alt
 import numpy as np
 import pandas as pd
 from altair.utils.core import infer_vegalite_type_for_pandas
-from matplotlib.colors import Colormap, to_hex, to_rgb
+from matplotlib.colors import Colormap, to_hex, to_rgba
 
 import mesa
 from mesa.discrete_space import (
@@ -91,15 +91,17 @@ def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Sca
     """Return a Vega scale that colors vmin to vmax the way Matplotlib's Normalize does.
 
     Values outside vmin and vmax get the end colors. When vmin equals vmax,
-    Normalize gives every value the lowest color, where Vega would give it the
-    middle one, so the domain becomes [vmin, vmin + 1]. With ``binned``, the
-    domain is split into one equal bin per color, as Matplotlib does for a
-    colormap with few colors. Otherwise Vega blends neighbouring colors.
+    Normalize gives every value the lowest color, so the scale then uses only
+    that color. With ``binned``, the domain is split into one equal bin per
+    color, as Matplotlib does for a colormap with few colors. Otherwise Vega
+    blends neighbouring colors.
     """
-    domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
+    if vmin == vmax:
+        # Vega needs a domain of some width, but with one color it doesn't matter which
+        return alt.Scale(domain=[vmin, vmin + 1], range=[colors[0], colors[0]])
     if binned:
-        return alt.Scale(type="quantize", domain=domain, range=colors)
-    return alt.Scale(domain=domain, range=colors, interpolate="rgb", clamp=True)
+        return alt.Scale(type="quantize", domain=[vmin, vmax], range=colors)
+    return alt.Scale(domain=[vmin, vmax], range=colors, interpolate="rgb", clamp=True)
 
 
 class AltairBackend(AbstractRenderer):
@@ -246,8 +248,10 @@ class AltairBackend(AbstractRenderer):
             else:
                 aps = portray_input
 
-            if aps.x is None and aps.y is None:
+            if aps.x is None or aps.y is None:
                 agent_x, agent_y = self._get_agent_pos(agent, space)
+                agent_x = aps.x if aps.x is not None else agent_x
+                agent_y = aps.y if aps.y is not None else agent_y
             else:
                 agent_x, agent_y = aps.x, aps.y
 
@@ -465,11 +469,18 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Matplotlib outlines a marker in its own colour, so a number colour uses the
-        # fill's scale. One encoding can't mix that scale with colours set through
-        # edgecolors, so it's only used when no agent sets them.
-        if color_is_numeric and df["original_stroke"].isna().all():
+        # fill's scale. Colours set through edgecolors win, so when only some
+        # agents set them, a condition picks theirs and the scale for the rest.
+        missing_stroke = df["original_stroke"].isna()
+        if color_is_numeric and missing_stroke.all():
             stroke_encoding = alt.Stroke(
                 "original_color:Q", scale=color_scale, legend=None
+            )
+        elif color_is_numeric and missing_stroke.any():
+            stroke_encoding = alt.condition(
+                "isString(datum.viz_stroke_color)",
+                alt.value(alt.ExprRef(expr="datum.viz_stroke_color")),
+                alt.Stroke("original_color:Q", scale=color_scale, legend=None),
             )
         else:
             stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
@@ -608,11 +619,11 @@ class AltairBackend(AbstractRenderer):
 
             if color:
                 # For a single color gradient, we define the range from transparent to solid.
-                rgb = to_rgb(color)
-                r, g, b = (int(c * 255) for c in rgb)
+                r, g, b, color_alpha = to_rgba(color)
+                r, g, b = (int(c * 255) for c in (r, g, b))
 
                 min_color = f"rgba({r},{g},{b},0)"
-                max_color = f"rgba({r},{g},{b},{alpha})"
+                max_color = f"rgba({r},{g},{b},{color_alpha * alpha})"
                 opacity = 1
                 color_scale = _make_color_scale([min_color, max_color], vmin, vmax)
 

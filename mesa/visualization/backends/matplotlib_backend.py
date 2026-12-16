@@ -9,7 +9,14 @@ import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
-from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize, to_rgba
+from matplotlib.colors import (
+    LinearSegmentedColormap,
+    LogNorm,
+    Normalize,
+    is_color_like,
+    to_rgba,
+    to_rgba_array,
+)
 from matplotlib.figure import Figure
 from matplotlib.markers import MarkerStyle
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
@@ -194,6 +201,7 @@ class MatplotlibBackend(AbstractRenderer):
 
         # Warn only once per call instead of once per agent
         dict_portrayal_warned = False
+        tooltip_warned = False
 
         for agent in space.agents:
             portray_input = agent_portrayal(agent)
@@ -242,7 +250,7 @@ class MatplotlibBackend(AbstractRenderer):
                     )
             else:
                 aps = portray_input
-                if aps.tooltip is not None:
+                if aps.tooltip is not None and not tooltip_warned:
                     warnings.warn(
                         "The 'tooltip' attribute in AgentPortrayalStyle is "
                         "only supported by the Altair backend. "
@@ -250,10 +258,13 @@ class MatplotlibBackend(AbstractRenderer):
                         UserWarning,
                         stacklevel=2,
                     )
+                    tooltip_warned = True
 
             # Determine final position without mutating aps in-place
-            if aps.x is None and aps.y is None:
+            if aps.x is None or aps.y is None:
                 agent_x, agent_y = self._get_agent_pos(agent, space)
+                agent_x = aps.x if aps.x is not None else agent_x
+                agent_y = aps.y if aps.y is not None else agent_y
             else:
                 agent_x, agent_y = aps.x, aps.y
 
@@ -571,6 +582,21 @@ class MatplotlibBackend(AbstractRenderer):
 
                 scatter_kwargs = kwargs.copy()
                 if precomputed_facecolors:
+                    # Apply per-agent opacity to a shared outline color too.
+                    edgecolor = scatter_kwargs.get("edgecolors")
+                    if (
+                        edgecolor is not None
+                        and is_color_like(edgecolor)
+                        and not (
+                            isinstance(edgecolor, str) and edgecolor.lower() == "none"
+                        )
+                    ):
+                        rgba = to_rgba(edgecolor)
+                        if np.any(scatter_args["alpha"] != rgba[3]):
+                            scatter_kwargs["edgecolors"] = to_rgba_array(
+                                np.asarray([rgba]),
+                                alpha=scatter_args["alpha"],
+                            )
                     scatter_args.pop("alpha")
                     for key in ("alpha", "colorizer", "cmap", "norm", "vmin", "vmax"):
                         scatter_kwargs.pop(key, None)
@@ -636,7 +662,8 @@ class MatplotlibBackend(AbstractRenderer):
             if color:
                 rgba_color = to_rgba(color)
                 cmap = LinearSegmentedColormap.from_list(
-                    layer_name, [(0, 0, 0, 0), (*rgba_color[:3], alpha)]
+                    layer_name,
+                    [(0, 0, 0, 0), (*rgba_color[:3], rgba_color[3] * alpha)],
                 )
             elif colormap:
                 cmap = get_colormap(colormap, layer_name)
@@ -674,7 +701,7 @@ class MatplotlibBackend(AbstractRenderer):
                     normalized_colors = np.where(np.isfinite(colors), norm(colors), 0.0)
                     normalized_colors = np.clip(normalized_colors, 0, 1)
                     rgba_colors = np.full((len(colors), 4), rgba_color)
-                    rgba_colors[:, 3] = normalized_colors * alpha
+                    rgba_colors[:, 3] *= normalized_colors * alpha
                 else:
                     rgba_colors = cmap(norm(np.ma.masked_invalid(colors)))
                     rgba_colors[..., 3] *= alpha
