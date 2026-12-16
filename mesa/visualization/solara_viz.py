@@ -604,6 +604,9 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
+            # A model takes its rng from the scenario when it gets one.
+            if "rng" in kwargs:
+                scenario_kwargs["rng"] = kwargs.pop("rng")
             kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
