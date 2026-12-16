@@ -643,6 +643,36 @@ class TestThresholdCrossing:
 
         assert agent.fired == [pytest.approx(expected_time)]
 
+    def test_nonzero_start_callback_rate_increase_does_not_refire_at_same_time(
+        self,
+    ) -> None:
+        """Increasing rate mid-callback must not reschedule at the current timestamp."""
+
+        class TankAgent(Agent, HasEmitters):
+            inflow = Observable(fallback_value=0.0)
+            level = ContinuousState(fallback_value=0.0, rate=lambda a: a.inflow)
+            full = Threshold(
+                state=level, limit=3.0, callback="on_full", direction="rising"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.inflow = 0.7
+                self.level = 0.0
+                self.fired: list[float] = []
+
+            def on_full(self) -> None:
+                self.fired.append(self.model.time)
+                if len(self.fired) < 5:
+                    self.inflow = 4.0
+
+        model = Model()
+        model.run_for(10.0)
+        tank = TankAgent(model)
+        model.run_for(5.0)
+
+        assert tank.fired == [pytest.approx(10.0 + 3.0 / 0.7)]
+
     def test_crossing_removed_in_callback_does_not_reschedule_second_crossing(
         self,
     ) -> None:

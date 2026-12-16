@@ -513,15 +513,14 @@ class Threshold:
         v += a * (instance.model.time - state_dict["last_time"])
         limit = self._resolve_limit(instance)
 
+        firing = getattr(instance, self.firing_attr, False)
         near_limit = math.isclose(
             current_value,
             limit,
             rel_tol=0,
             abs_tol=np.finfo(float).eps * abs(limit or 1.0),
         )
-        at_limit = after_firing or (
-            getattr(instance, self.firing_attr, False) and near_limit
-        )
+        at_limit = after_firing or (firing and near_limit)
 
         valid_times = []
 
@@ -583,6 +582,9 @@ class Threshold:
             # or when rescheduling a return crossing after a non-mutating
             # callback; scheduling at model.time+0 would immediately re-fire.
             if t == 0.0 and (at_limit or near_limit):
+                continue
+
+            if firing and instance.model.time + t <= instance.model.time:
                 continue
 
             if not math.isfinite(t):
