@@ -194,7 +194,7 @@ class ConsoleManager:
             return
 
         # B. Clear
-        if code_line == "cls":
+        if not self.buffer and code_line == "cls":
             self.clear_console()
             set_input_text("")
             return

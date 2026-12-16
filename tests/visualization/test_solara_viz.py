@@ -1207,7 +1207,7 @@ def test_console_multiline_completion_triggers_force_update(monkeypatch):
     assert updates == updates_before_completion + 1
 
 
-@pytest.mark.parametrize("special_cmd", ["tips", "history"])
+@pytest.mark.parametrize("special_cmd", ["tips", "history", "cls"])
 def test_console_special_commands_mid_block_preserve_history(special_cmd):
     """Special commands inside a multi-line block do not corrupt history."""
     model = mesa.Model(rng=42)
@@ -1222,6 +1222,10 @@ def test_console_special_commands_mid_block_preserve_history(special_cmd):
     assert not entries[0].is_continuation
     assert not entries[0].is_error
     assert entries[0].command == f"msg = '''\n{special_cmd}\n'''"
+
+    if special_cmd == "cls":
+        console.execute_code("cls", lambda _: None)
+        assert console.get_entries() == []
 
 
 PLOT_COMPONENTS = {"matplotlib": PlotMatplotlib, "altair": PlotAltair}
