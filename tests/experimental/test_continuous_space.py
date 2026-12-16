@@ -1176,3 +1176,28 @@ def test_toroidal_difference_vector_empty_space():
 
     assert result.shape == (0, 2)
     assert result.dtype == np.dtype(float)
+
+
+@pytest.mark.parametrize("dtype", [np.int16, np.int64, np.float64])
+def test_torus_width_does_not_overflow_integer_bounds(dtype):
+    """Valid compact integer bounds must not corrupt toroidal geometry."""
+    model = Model(rng=42)
+    bounds = np.array([[-20000, 20000], [0, 10000]], dtype=dtype)
+    space = ContinuousSpace(bounds, torus=True, random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[19990, 5000])
+    neighbor = ContinuousSpaceAgent(space, model, position=[-19990, 5000])
+
+    np.testing.assert_array_equal(space.size, [40000, 10000])
+    agents, distances = agent.get_neighbors_in_radius(25)
+    assert agents == [neighbor]
+    np.testing.assert_array_equal(distances, [20])
+    agents, distances = agent.get_nearest_neighbors()
+    assert agents == [neighbor]
+    np.testing.assert_array_equal(distances, [20])
+    np.testing.assert_array_equal(
+        space.calculate_difference_vector(agent.position, agents=[neighbor]),
+        [[20, 0]],
+    )
+    np.testing.assert_array_equal(
+        space.torus_correct(np.array([20010.0, 5000.0])), neighbor.position
+    )

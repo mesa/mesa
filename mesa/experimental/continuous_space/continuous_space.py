@@ -94,7 +94,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 f"got dimensions {self.dimensions.tolist()}"
             )
 
-        self.size: np.array = self.dimensions[:, 1] - self.dimensions[:, 0]
+        # Compute widths in floating point before subtraction to avoid integer overflow.
+        self.size: np.array = np.subtract(upper, lower, dtype=float)
         self.center: np.array = np.sum(self.dimensions, axis=1) / 2
 
         # Plain Python copies of the bounds, used by _wrap_point for a cheap bounds check.
