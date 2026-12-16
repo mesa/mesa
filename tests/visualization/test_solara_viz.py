@@ -2,7 +2,9 @@
 
 import random
 import re
+import time
 import unittest
+from unittest.mock import Mock
 
 import altair as alt
 import ipyvue
@@ -729,6 +731,79 @@ def test_step_button_stops_when_model_stops_running():
     assert not model.running
 
 
+class FailingModel(mesa.Model):
+    """Model whose second step raises an error."""
+
+    def __init__(self):  # noqa: D107
+        super().__init__(rng=42)
+        self.step_calls = 0
+
+    def step(self):  # noqa: D102
+        self.step_calls += 1
+        if self.step_calls == 2:
+            raise ValueError("boom")
+
+
+def _render_controller(model):
+    _, rc = solara.render(
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        ),
+        handle_error=False,
+    )
+    return rc
+
+
+def _button(rc, label):
+    return rc.find(vw.Btn, children=[label]).widget
+
+
+def test_model_controller_shows_error_from_step_button():
+    """An error after clicking Step is shown, and only Reset goes on from there."""
+    model = FailingModel()
+    rc = _render_controller(model)
+
+    _button(rc, "Step").click()
+    assert len(rc.find(vw.Alert)) == 0
+    _button(rc, "Step").click()
+    assert rc.find(vw.Alert).widget.children == ["error in step: boom"]
+    # the model can't go on from an undefined state
+    assert _button(rc, "Step").disabled
+    assert _button(rc, "▶").disabled
+    assert not _button(rc, "Reset").disabled
+
+    _button(rc, "Reset").click()
+    assert len(rc.find(vw.Alert)) == 0
+    assert not _button(rc, "Step").disabled
+    assert not _button(rc, "▶").disabled
+
+
+def test_model_controller_pauses_after_error_while_playing():
+    """An error while playing is shown, and only Reset goes on from there."""
+    rc = _render_controller(FailingModel())
+    _button(rc, "▶").click()
+
+    # the model is played in a thread, which also draws the result
+    def wait_until(condition):
+        deadline = time.monotonic() + 10
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return condition()
+
+    assert wait_until(lambda: len(rc.find(vw.Btn, children=["▶"], disabled=True)))
+    assert rc.find(vw.Alert).widget.children == ["error in step: boom"]
+    assert _button(rc, "Step").disabled
+    assert not _button(rc, "Reset").disabled
+
+    _button(rc, "Reset").click()
+    assert wait_until(lambda: len(rc.find(vw.Alert)) == 0)
+    assert wait_until(lambda: not _button(rc, "▶").disabled)
+    assert not _button(rc, "Step").disabled
+
+
 def test_command_console_uses_new_model_after_reset(monkeypatch):
     """After Reset, ``model`` in the CommandConsole is the model shown in the UI."""
     consoles = []
@@ -811,6 +886,21 @@ def test_command_console_markdown_preserves_angle_brackets():
         rc.close()
 
 
+def test_console_entries_readable_in_dark_theme():
+    """Console entries must not draw theme-colored text on a solid light background.
+
+    The text color comes from the theme (white in dark mode), so any background
+    behind it has to be translucent to stay readable in both themes.
+    """
+    entry = ConsoleEntry(command="model.time", output="3.0")
+    raw_html = format_command_html(entry) + format_output_html(entry)
+
+    backgrounds = re.findall(r"background-color:\s*([^;]+);", raw_html)
+    assert backgrounds  # commands are still highlighted
+    for background in backgrounds:
+        assert background.startswith("rgba(") or background == "transparent"
+
+
 def test_copy_renderer_keeps_setup_kwargs():
     """Reset rebuilds the renderer with copy_renderer, which must keep the setup kwargs."""
     model = mesa.Model(rng=42)
@@ -818,12 +908,12 @@ def test_copy_renderer_keeps_setup_kwargs():
 
     renderer = (
         SpaceRenderer(model, backend="matplotlib")
-        .setup_structure(grid_color="red")
+        .setup_structure(color="red")
         .setup_agents(lambda _: AgentPortrayalStyle(), cmap="viridis")
     )
     new_renderer = copy_renderer(renderer, model)
 
-    assert new_renderer.draw_space_kwargs == {"grid_color": "red"}
+    assert new_renderer.draw_space_kwargs == {"color": "red"}
     assert new_renderer.draw_agent_kwargs == {"cmap": "viridis"}
 
     # the copies should not share the same dict with the original renderer
@@ -1185,6 +1275,49 @@ def test_console_preserves_stdout_and_stderr(commands):
     assert entry.is_error
 
 
+def test_console_multiline_completion_triggers_force_update(monkeypatch):
+    """Completing a buffered multi-line block triggers a UI refresh."""
+    model = mesa.Model(rng=42)
+    console = ConsoleManager(model=model)
+    updates = 0
+
+    def fake_force_update():
+        nonlocal updates
+        updates += 1
+
+    monkeypatch.setattr(command_console, "force_update", fake_force_update)
+
+    console.execute_code("for _ in range(3):", lambda _: None)
+    console.execute_code("    model.step()", lambda _: None)
+    updates_before_completion = updates
+
+    console.execute_code("", lambda _: None)
+
+    assert model.time == 3.0
+    assert updates == updates_before_completion + 1
+
+
+@pytest.mark.parametrize("special_cmd", ["tips", "history", "cls"])
+def test_console_special_commands_mid_block_preserve_history(special_cmd):
+    """Special commands inside a multi-line block do not corrupt history."""
+    model = mesa.Model(rng=42)
+    console = ConsoleManager(model=model)
+
+    console.execute_code("msg = '''", lambda _: None)
+    console.execute_code(special_cmd, lambda _: None)
+    console.execute_code("'''", lambda _: None)
+
+    entries = console.get_entries()
+    assert len(entries) == 1
+    assert not entries[0].is_continuation
+    assert not entries[0].is_error
+    assert entries[0].command == f"msg = '''\n{special_cmd}\n'''"
+
+    if special_cmd == "cls":
+        console.execute_code("cls", lambda _: None)
+        assert console.get_entries() == []
+
+
 PLOT_COMPONENTS = {"matplotlib": PlotMatplotlib, "altair": PlotAltair}
 
 
@@ -1283,5 +1416,70 @@ def test_altair_property_layers_draw_below_grid():
         assert layers[0]["layer"][0]["mark"]["type"] == "rect"
         assert layers[1]["mark"]["type"] == "rule"
         assert layers[2]["mark"]["type"] == "point"
+    finally:
+        rc.close()
+
+
+def test_playback_does_not_step_after_pause(mocker):
+    """Pausing during the play interval must prevent further steps."""
+    model = DummyModel()
+    task = mocker.patch("solara.lab.use_task")
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(20),
+            play_interval=solara.reactive(500),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        playback = task.call_args.args[0]
+
+        def pause_during_sleep(_):
+            rc.find(vw.Btn, children=["❚❚"]).widget.click()
+
+        clock = mocker.patch("mesa.visualization.solara_viz.time")
+        clock.sleep.side_effect = pause_during_sleep
+
+        playback()
+
+        clock.sleep.assert_called_once_with(0.5)
+        assert rc.find(vw.Btn, children=["▶"]).widget is not None
+        assert model.time == 0
+
+        # Manual stepping must still work after pausing.
+        rc.find(vw.Btn, children=["Step"]).widget.click()
+        assert model.time == 20
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize(
+    ("default", "entered", "expected"),
+    [
+        ("A123", "00123", "00123"),
+        ("A123", "1e3", "1e3"),
+        ("00100", "00123", "00123"),
+        (42, "100", 100),
+        (0.5, "0.25", 0.25),
+    ],
+)
+def test_input_text_preserves_text_parameters(monkeypatch, default, entered, expected):
+    """Text parameters retain their type while numeric inputs still convert."""
+    widget = Mock()
+    on_change = Mock()
+    monkeypatch.setattr(solara, "InputText", widget)
+    _, rc = solara.render(
+        UserInputs({"parameter": {"type": "InputText", "value": default}}, on_change),
+        handle_error=False,
+    )
+    try:
+        widget.call_args.kwargs["on_value"](entered)
+        on_change.assert_called_once_with("parameter", expected)
     finally:
         rc.close()

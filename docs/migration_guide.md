@@ -8,6 +8,60 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
+### Grid movement directions follow the physical x/y axes
+
+`Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree
+with the physical positions of cells: x increases to the east (right), and y
+increases to the north (up). Previously, `Grid2DMovingAgent` treated the first
+coordinate as the vertical axis and the second as the horizontal axis, while its
+vertical signs also disagreed with the visualization. The hex-grid diagonal
+directions and their north/south aliases had the opposite vertical orientation.
+
+This changes the destination of existing calls to `move()` and can change
+simulation results. For `Grid2DMovingAgent`, the new offsets are:
+
+| Direction aliases | Old offset | New offset |
+| --- | --- | --- |
+| north, n, up | `(-1, 0)` | `(0, 1)` |
+| south, s, down | `(1, 0)` | `(0, -1)` |
+| east, e, right | `(0, 1)` | `(1, 0)` |
+| west, w, left | `(0, -1)` | `(-1, 0)` |
+| northeast, ne, upright | `(-1, 1)` | `(1, 1)` |
+| northwest, nw, upleft | `(-1, -1)` | `(-1, 1)` |
+| southeast, se, downright | `(1, 1)` | `(1, -1)` |
+| southwest, sw, downleft | `(1, -1)` | `(-1, -1)` |
+
+For example, code that used `move("north")` now moves toward increasing y. To
+retain the old displacement, use the old relative offset explicitly:
+
+```python
+# Old Grid2DMovingAgent behavior: north changed the first coordinate by -1
+agent.move_relative((-1, 0))
+
+# New physical direction
+agent.move("north")  # equivalent to move_relative((0, 1))
+```
+
+For `HexGridMovingAgent`, east and west are unchanged. The diagonal offsets and
+north/south aliases are reflected vertically in both row-parity maps:
+
+| Row parity | Direction aliases | Old offset | New offset |
+| --- | --- | --- | --- |
+| Even | northwest, nw, north, n | `(0, -1)` | `(0, 1)` |
+| Even | northeast, ne | `(1, -1)` | `(1, 1)` |
+| Even | southwest, sw, south, s | `(0, 1)` | `(0, -1)` |
+| Even | southeast, se | `(1, 1)` | `(1, -1)` |
+| Odd | northwest, nw, north, n | `(-1, -1)` | `(-1, 1)` |
+| Odd | northeast, ne | `(0, -1)` | `(0, 1)` |
+| Odd | southwest, sw, south, s | `(-1, 1)` | `(-1, -1)` |
+| Odd | southeast, se | `(0, 1)` | `(0, -1)` |
+
+The `north`/`n` alias continues to select the northwest neighbor and the
+`south`/`s` alias the southwest neighbor; their physical vertical directions
+now match the names.
+
+- Ref: [Issue #4476](https://github.com/mesa/mesa/issues/4476), [PR #4672](https://github.com/mesa/mesa/pull/4672)
+
 ### `ContinuousSpaceAgent` requires a `position`
 A new `ContinuousSpaceAgent` used to start with an uninitialized position, or with the position of an agent that was removed earlier, until you set it. It could be returned as a neighbor before it was placed. `position` is now a required keyword-only argument, so an agent has a valid position from the moment it exists. The position is checked (shape, bounds, torus wrapping) before the agent is added to the model or the space, so an invalid position raises and leaves no agent and no row behind.
 
@@ -392,6 +446,17 @@ space = Network(graph, layout=lambda g: nx.spring_layout(g, seed=0), random=mode
 ```
 
 - Ref: [#4440](https://github.com/mesa/mesa/issues/4440)
+
+### Grid lines use the same arguments in both backends
+`setup_structure` now takes `color`, `linestyle`, `linewidth` and `alpha` for orthogonal, hexagonal and Voronoi grids with both the `matplotlib` and the `altair` backend. They have Matplotlib's meaning, so `linewidth` is in points. The Altair-only names `grid_color`, `grid_dash`, `grid_width` and `grid_opacity` still work, but give a `FutureWarning`.
+
+```python
+# Old
+renderer.setup_structure(grid_color="black", grid_dash=[6, 2], grid_opacity=0.3)
+
+# New
+renderer.setup_structure(color="black", linestyle="--", alpha=0.3)
+```
 
 ### Legacy space drawing API removed
 The space drawing API from before Mesa 3.3 is gone; draw spaces with `SpaceRenderer` instead. This removes `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `SpaceMatplotlib`, `SpaceAltair`, the `make_space_matplotlib` and `make_space_altair` aliases, and the `mesa.visualization.mpl_space_drawing` module (`draw_space` and the per-space helpers such as `draw_orthogonal_grid`). From Mesa 3.5.3, the 3.5 series warns when you use them.

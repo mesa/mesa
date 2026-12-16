@@ -1548,7 +1548,8 @@ def test_unobserve_inside_handler(level):
         ("observe", [("first", 1), ("first", 2), ("other", 2)]),
     ],
 )
-def test_handler_changing_another_subscription(change, expected):
+@pytest.mark.parametrize("target_level", ["instance", "class"])
+def test_handler_changing_another_subscription(change, expected, target_level):
     """A handler that (un)subscribes another one changes it from the next signal."""
 
     class Farmer(HasEmitters):
@@ -1557,17 +1558,24 @@ def test_handler_changing_another_subscription(change, expected):
     farmer = Farmer()
     calls = []
 
+    if target_level == "instance":
+        observe, unobserve = farmer.observe, farmer.unobserve
+    else:
+        observe, unobserve = Farmer.observe_class, Farmer.unobserve_class
+
     def other(signal):
         calls.append(("other", signal.additional_kwargs["new"]))
 
     def first(signal):
         calls.append(("first", signal.additional_kwargs["new"]))
         if signal.additional_kwargs["new"] == 1:
-            getattr(farmer, change)("wealth", ObservableSignals.CHANGED, other)
+            (observe if change == "observe" else unobserve)(
+                "wealth", ObservableSignals.CHANGED, other
+            )
 
     farmer.observe("wealth", ObservableSignals.CHANGED, first)
     if change == "unobserve":
-        farmer.observe("wealth", ObservableSignals.CHANGED, other)
+        observe("wealth", ObservableSignals.CHANGED, other)
     farmer.wealth = 1
     farmer.wealth = 2
 
@@ -2222,3 +2230,94 @@ def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
     assert obj.total == 2
     assert calls == [(1, 1)]
     assert obj._computed_total.is_dirty is False
+
+
+@pytest.mark.parametrize("level", ["instance", "class"])
+def test_empty_callable_observer_stays_subscribed(level):
+    """A live callable buffer must not be treated as a collected observer."""
+
+    class Emitter(HasEmitters):
+        value = Observable()
+
+    class Recorder:
+        def __init__(self):
+            self.pending = []
+            self.recorded = []
+
+        def __len__(self):
+            return len(self.pending)
+
+        def __call__(self, signal):
+            self.pending.append(signal.additional_kwargs["new"])
+            self.recorded.extend(self.pending)
+            self.pending.clear()
+
+    emitter = Emitter()
+    recorder = Recorder()
+
+    if level == "instance":
+        observe, unobserve = emitter.observe, emitter.unobserve
+    else:
+        observe, unobserve = Emitter.observe_class, Emitter.unobserve_class
+
+    def other(signal):
+        pass
+
+    observe("value", ObservableSignals.CHANGED, recorder)
+    observe("value", ObservableSignals.CHANGED, other)
+    unobserve("value", ObservableSignals.CHANGED, other)
+
+    dead = Recorder()
+    observe("value", ObservableSignals.CHANGED, dead)
+    del dead
+    gc.collect()
+
+    emitter.value = 1
+    emitter.value = 2
+
+    assert recorder.recorded == [1, 2]
+
+    unobserve("value", ObservableSignals.CHANGED, recorder)
+    emitter.value = 3
+
+    assert recorder.recorded == [1, 2]
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_observable_list_inplace_add_preserves_reference(batched):
+    """Augmented assignment extends the same observable list."""
+
+    class Owner(HasEmitters):
+        items = ObservableList()
+
+    owner = Owner()
+    owner.items = [1]
+    items = owner.items
+    handler = Mock()
+    owner.observe("items", ALL, handler)
+
+    if batched:
+        with owner.batch():
+            owner.items += [2]
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.SET,
+                owner=owner,
+                additional_kwargs={"old": [1], "new": [1, 2]},
+            )
+        )
+    else:
+        owner.items += [2]
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.APPENDED,
+                owner=owner,
+                additional_kwargs={"index": 1, "new": 2},
+            )
+        )
+
+    assert owner.items is items
+    items.append(3)
+    assert list(owner.items) == [1, 2, 3]

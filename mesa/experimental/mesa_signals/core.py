@@ -688,7 +688,7 @@ class HasEmitters:
                 if key in subs_dict:
                     remaining = []
                     for ref in subs_dict[key]:
-                        if subscriber := ref():  # noqa: SIM102
+                        if (subscriber := ref()) is not None:  # noqa: SIM102
                             if subscriber != handler:
                                 remaining.append(ref)
 
@@ -827,23 +827,28 @@ class HasEmitters:
         signal_type = signal.signal_type
         key = (observable, signal_type)
 
-        for subs_dict in (self.subscribers, self._class_subscribers):
-            observers = subs_dict.get(key, [])
+        # Snapshot both levels before dispatch: changes made by any handler
+        # take effect from the next signal.
+        subscriptions = (
+            (self.subscribers, tuple(self.subscribers.get(key, ()))),
+            (self._class_subscribers, tuple(self._class_subscribers.get(key, ()))),
+        )
+        for subs_dict, observers in subscriptions:
             if not observers:
                 continue
 
             has_dead = False
-            # Loop over a copy: a handler subscribed or unsubscribed while the
-            # signal is sent takes effect from the next signal
-            for observer in tuple(observers):
-                if active_observer := observer():
+            for observer in observers:
+                if (active_observer := observer()) is not None:
                     active_observer(signal)
                 else:
                     has_dead = True
 
             # Prune the current list, not the copy, to keep those changes
             if has_dead:
-                if alive := [ref for ref in subs_dict.get(key, ()) if ref()]:
+                if alive := [
+                    ref for ref in subs_dict.get(key, ()) if ref() is not None
+                ]:
                     subs_dict[key] = alive
                 else:
                     subs_dict.pop(key, None)

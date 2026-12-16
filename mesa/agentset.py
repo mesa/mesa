@@ -31,7 +31,12 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 import numpy as np
 import pandas as pd
 
-from mesa.utils import NUMPY_NUMBER_TYPES, normalize_count, resolve_at_most
+from mesa.utils import (
+    NUMPY_NUMBER_TYPES,
+    fraction_to_count,
+    normalize_count,
+    resolve_at_most,
+)
 
 if TYPE_CHECKING:
     from mesa.agent import Agent
@@ -311,7 +316,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 raise ValueError(
                     f"Fractional sample size n must be in the range (0.0, 1.0], got {n}."
                 )
-            sample_size = int(len(self) * n)
+            sample_size = fraction_to_count(n, len(self))
 
         if not replace and sample_size > len(self):
             raise ValueError(
