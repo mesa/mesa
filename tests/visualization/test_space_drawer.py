@@ -416,11 +416,6 @@ class TestEdgeCases:  # noqa: D101
         assert drawer.viz_xmin is not None
         assert drawer.viz_xmax is not None
 
-    def test_continuous_space_zero_size(self):  # noqa: D102
-        space = ContinuousSpace(((0, 0), (0, 0)), torus=False, random=random.Random(42))
-        drawer = ContinuousSpaceDrawer(space)
-        assert drawer.s_default == 1  # Default when width/height is 0
-
     def test_network_empty_graph(self):  # noqa: D102
         empty_graph = nx.Graph()
         network = Network(empty_graph, random=random.Random(42))

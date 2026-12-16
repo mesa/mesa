@@ -479,7 +479,7 @@ class SpaceRenderer:
                 prop_layers = self.draw_property_layer()
 
             spatial_charts_list = [
-                chart for chart in [structure, prop_layers, agents] if chart
+                chart for chart in [prop_layers, structure, agents] if chart
             ]
 
             final_chart = None

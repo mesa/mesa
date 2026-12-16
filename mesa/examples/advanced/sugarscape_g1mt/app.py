@@ -1,4 +1,7 @@
-from mesa.examples.advanced.sugarscape_g1mt.model import SugarscapeG1mt
+from mesa.examples.advanced.sugarscape_g1mt.model import (
+    SugarscapeG1mt,
+    SugarScapeScenario,
+)
 from mesa.visualization import Slider, SolaraViz, SpaceRenderer, make_plot_component
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 
@@ -50,7 +53,7 @@ model_params = {
     "enable_trade": {"type": "Checkbox", "value": True, "label": "Enable Trading"},
 }
 
-model = SugarscapeG1mt()
+model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42))
 
 # Here, the renderer uses the Altair backend, while the plot components
 # use the Matplotlib backend.

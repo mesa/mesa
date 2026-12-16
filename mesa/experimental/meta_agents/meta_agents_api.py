@@ -389,9 +389,9 @@ class MetaAgents:
         ----------
         level : int
             Non-negative containment depth relative to ``root``.
-        root : Hashable
-            Hierarchy root (live agent or unique id). Must be registered on
-            this model's membership manager.
+        root : Agent
+            Live agent object registered with this model to use as the
+            hierarchy root.
         relation : RelationKey or None, default ``"member"``
             Membership relation to traverse. ``None`` includes all relations.
 
@@ -403,7 +403,8 @@ class MetaAgents:
         Raises:
         ------
         ValueError
-            If ``level`` is negative or ``root`` is not in the model.
+            If ``level`` is negative or ``root`` is not a registered agent
+            in this model. Passing a ``unique_id`` as ``root`` raises this error.
 
         Examples:
         --------
