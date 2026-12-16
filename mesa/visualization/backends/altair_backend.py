@@ -262,10 +262,8 @@ class AltairBackend(AbstractRenderer):
                 size_to_collect = class_default_size
             arguments["size"].append(size_to_collect)
 
-            color = aps.color if aps.color is not None else style_fields.get("color")
-            if color is not None:
-                color = convert_to_vega_color(color, keep_alpha=False)
-            arguments["color"].append(color)
+            color = "none" if aps.color is None else aps.color
+            arguments["color"].append(convert_to_vega_color(color, keep_alpha=False))
 
             arguments["tooltip"].append(aps.tooltip)
 
@@ -387,7 +385,7 @@ class AltairBackend(AbstractRenderer):
             df["is_filled"], df["original_color"], df["original_stroke"]
         ):
             stroke_spec = stroke if isinstance(stroke, str) else None
-            if filled:
+            if filled or main_color == "none":
                 fill_colors.append(main_color)
                 # Matplotlib outlines a marker in its own colour by default.
                 # A number colour gets its outline from the colour scale below.

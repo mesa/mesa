@@ -140,6 +140,43 @@ def test_matplotlib_backend_uses_default_for_none_agent_style(field, expected):
     mb.draw_agents(data)
 
 
+def test_none_agent_color_matches_matplotlib():
+    """Explicit None is transparent, while omitted colors retain the default."""
+    styles = [
+        AgentPortrayalStyle(color="red"),
+        AgentPortrayalStyle(color=None),
+        {"color": None, "edgecolors": "black"},
+        AgentPortrayalStyle(),
+        {},
+    ]
+    space = types.SimpleNamespace(
+        agents=[
+            types.SimpleNamespace(position=(i, 0), style=s)
+            for i, s in enumerate(styles)
+        ]
+    )
+    ab = AltairBackend(space_drawer=MagicMock())
+    ab.space_drawer.get_viz_limits.return_value = (0, 5, 0, 1)
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+    with pytest.warns(FutureWarning):
+        data = ab.collect_agent_data(space, lambda a: a.style)
+        collection = mb.draw_agents(
+            mb.collect_agent_data(space, lambda a: a.style)
+        ).collections[0]
+
+    for filled in (True, False):
+        data["filled"][1:3] = filled
+        rows = ab.draw_agents(data).data
+        assert rows["viz_fill_color"].tolist()[1:3] == ["none", "none"]
+        np.testing.assert_allclose(
+            [to_rgba(c) for c in rows["viz_fill_color"]], collection.get_facecolors()
+        )
+        np.testing.assert_allclose(
+            [to_rgba(c) for c in rows["viz_stroke_color"]], collection.get_edgecolors()
+        )
+
+
 def test_matplotlib_backend_converts_none_color_to_transparent():
     """color='none' stays transparent when an alpha override is provided."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
