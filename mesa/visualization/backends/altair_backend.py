@@ -467,11 +467,18 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Matplotlib outlines a marker in its own colour, so a number colour uses the
-        # fill's scale. One encoding can't mix that scale with colours set through
-        # edgecolors, so it's only used when no agent sets them.
-        if color_is_numeric and df["original_stroke"].isna().all():
+        # fill's scale. Colours set through edgecolors win, so when only some
+        # agents set them, a condition picks theirs and the scale for the rest.
+        missing_stroke = df["original_stroke"].isna()
+        if color_is_numeric and missing_stroke.all():
             stroke_encoding = alt.Stroke(
                 "original_color:Q", scale=color_scale, legend=None
+            )
+        elif color_is_numeric and missing_stroke.any():
+            stroke_encoding = alt.condition(
+                "isString(datum.viz_stroke_color)",
+                alt.value(alt.ExprRef(expr="datum.viz_stroke_color")),
+                alt.Stroke("original_color:Q", scale=color_scale, legend=None),
             )
         else:
             stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
