@@ -70,8 +70,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         but you can control the initial size explicitly by passing n_agents.
 
         Raises:
-            ValueError: If a lower bound is greater than its upper bound, or equal to
-                it on a torus.
+            ValueError: If a lower bound is not less than its upper bound.
 
         """
         if random is None:
@@ -86,16 +85,12 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.dimensions: np.array = np.asanyarray(dimensions)
         self.ndims: int = self.dimensions.shape[0]
 
+        # Every dimension needs a positive width: reversed bounds make no sense, and
+        # zero width breaks torus wrapping (modulo zero) whether or not torus is set.
         lower, upper = self.dimensions[:, 0], self.dimensions[:, 1]
-        if np.any(lower > upper):
+        if np.any(lower >= upper):
             raise ValueError(
-                "each lower bound must not be greater than its upper bound, "
-                f"got dimensions {self.dimensions.tolist()}"
-            )
-        # A torus wraps points modulo the width, which is undefined for zero width.
-        if torus and np.any(lower == upper):
-            raise ValueError(
-                "each lower bound must be less than its upper bound on a torus, "
+                "each lower bound must be less than its upper bound, "
                 f"got dimensions {self.dimensions.tolist()}"
             )
 
