@@ -1535,3 +1535,26 @@ def test_observable_list_inplace_add_preserves_reference(batched):
     assert owner.items is items
     items.append(3)
     assert list(owner.items) == [1, 2, 3]
+
+
+def test_signaling_list_equality():
+    """SignalingList compares by contents with plain lists and other SignalingLists."""
+
+    class Bag(HasObservables):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    a = Bag([1, 2])
+    b = Bag([1, 2])
+    c = Bag([1, 3])
+
+    expected = [1, 2]
+    assert a.items == [1, 2]
+    assert expected == a.items
+    assert a.items == b.items
+    assert a.items != [1, 3]
+    assert a.items != c.items
+    assert a.items != (1, 2)
