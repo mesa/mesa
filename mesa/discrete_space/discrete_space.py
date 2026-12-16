@@ -252,9 +252,6 @@ class DiscreteSpace[T: Cell](ABC):
             self.cell_klass = type(next(iter(self._cells.values())))
 
         for cell in self._cells.values():
-            # Deepcopy and pickle can make stored positions writable again.
-            if cell._position is not None:
-                cell._position.flags.writeable = False
             cell.connections = {
                 key: self._cells[coord] for key, coord in cell.connections.items()
             }

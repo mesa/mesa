@@ -175,6 +175,23 @@ def test_cell_given_position_is_stored_as_read_only_floats():
         cell.position[0] = 5.0
 
 
+@pytest.mark.parametrize("method", ["copy", "deepcopy", "pickle"])
+def test_single_cell_position_stays_read_only(method):
+    """Copying or pickling a single cell keeps its position read-only."""
+    cell = Cell((0, 0), position=[1, 2])
+    if method == "copy":
+        restored = copy.copy(cell)
+    elif method == "deepcopy":
+        restored = copy.deepcopy(cell)
+    else:
+        restored = pickle.loads(pickle.dumps(cell))  # noqa: S301
+
+    assert restored.position.flags.writeable is False
+    with pytest.raises(ValueError):
+        restored.position[0] = 5.0
+    np.testing.assert_array_equal(restored.position, [1.0, 2.0])
+
+
 def test_cell_position_is_a_copy_of_the_given_array():
     """A cell neither freezes the caller's array nor moves when the caller changes it."""
     position = np.array([1.0, 2.0])
