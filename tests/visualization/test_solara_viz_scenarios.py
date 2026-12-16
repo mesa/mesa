@@ -368,3 +368,29 @@ def test_reset_with_explicit_rng_and_default_scenario(model_class):
         assert len(model.value.agents) == len(old_model.agents)
     finally:
         rc.close()
+
+
+def test_reset_with_explicit_rng_and_custom_scenario():
+    """Route an explicit rng into a parameterized scenario."""
+
+    class CustomScenario(Scenario):
+        """A scenario with a configurable parameter."""
+
+        n: int = 3
+
+    model = SeededRandomWalkModel(scenario=CustomScenario(rng=42))
+
+    kwargs = _build_model_init_kwargs(
+        model,
+        {"rng": 7, "n": 9},
+        add_scenario_when_empty=True,
+        require_model_accepts_scenario=True,
+    )
+
+    assert "rng" not in kwargs
+
+    reset_model = SeededRandomWalkModel(**kwargs)
+
+    assert isinstance(reset_model.scenario, CustomScenario)
+    assert reset_model.scenario.n == 9
+    assert reset_model.scenario.seed_sequence.entropy == 7
