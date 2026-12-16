@@ -5,6 +5,7 @@ import doctest
 import gc
 import pickle
 from functools import partial
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -959,6 +960,60 @@ def test_overridden_emitter_remains_registered():
             super().deregister_agent(agent)
 
     assert ModelSignals.AGENT_REMOVED in CountingModel.observables["agents"]
+
+
+def test_emitted_signals_declares_signals_sent_with_notify():
+    """A signal declared in emitted_signals can be observed and sent with notify."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    sender = Sender()
+    handler = Mock()
+    sender.observe("value", "changed", handler)
+    sender.notify("value", "changed", amount=3)
+
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {"amount": 3}
+
+
+def test_emitted_signals_combine_with_emit_and_are_inherited():
+    """Declared signals combine with @emit signals and are inherited."""
+
+    class Parent(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"declared"}}
+
+        @emit("value", "decorated")
+        def update(self):
+            pass
+
+    class Child(Parent):
+        emitted_signals: ClassVar[dict] = {"other": {"declared"}}
+
+    assert Parent.observables["value"] == frozenset({"declared", "decorated"})
+    assert Child.observables["value"] == frozenset({"declared", "decorated"})
+    assert Child.observables["other"] == frozenset({"declared"})
+
+
+def test_undeclared_signal_cannot_be_observed():
+    """A signal that is neither declared nor emitted cannot be observed."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    with pytest.raises(ValueError):
+        Sender().observe("value", "other", Mock())
+
+
+@pytest.mark.parametrize(
+    "signals", [ModelSignals.TIME_ADVANCING, "changed", [1]], ids=["enum", "str", "int"]
+)
+def test_emitted_signals_must_be_a_set_of_signals(signals):
+    """A single signal or a value that isn't a signal fails when the class is made."""
+    with pytest.raises(TypeError, match="emitted_signals of Sender"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"value": signals}
 
 
 def test_ObservableList_slice_delitem():

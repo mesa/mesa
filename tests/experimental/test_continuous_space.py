@@ -1095,6 +1095,38 @@ def test_spatial_query_rejects_unplaced_agent(method):
         getattr(space, method)([0.0, 0.0], agents=[agent])
 
 
+@pytest.mark.parametrize("radius", [-0.1, 0])
+def test_get_neighbors_in_radius_empty_and_negative_radius(radius):
+    """Negative or zero radius on a solo agent returns empty results without IndexError."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
+
+    neighbors, dists = agent.get_neighbors_in_radius(radius=radius)
+    assert neighbors == []
+    assert len(dists) == 0
+
+
+def test_get_neighbors_in_radius_excludes_self():
+    """get_neighbors_in_radius excludes self for zero and positive radii."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
+    colocated = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
+    nearby = ContinuousSpaceAgent(space, model, position=[6.0, 5.0])
+    far = ContinuousSpaceAgent(space, model, position=[9.0, 9.0])
+
+    neighbors_zero, dists_zero = agent.get_neighbors_in_radius(radius=0)
+    assert neighbors_zero == [colocated]
+    np.testing.assert_allclose(dists_zero, [0.0])
+
+    neighbors_pos, dists_pos = agent.get_neighbors_in_radius(radius=1.5)
+    assert set(neighbors_pos) == {colocated, nearby}
+    assert agent not in neighbors_pos
+    assert far not in neighbors_pos
+    np.testing.assert_allclose(dists_pos, [0.0, 1.0])
+
+
 def test_toroidal_difference_vector_half_period():
     """Preserve displacement direction at half-period ties."""
     model = Model(rng=42)

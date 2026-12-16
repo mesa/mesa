@@ -7,7 +7,7 @@ import altair as alt
 import numpy as np
 import pandas as pd
 from altair.utils.core import infer_vegalite_type_for_pandas
-from matplotlib.colors import Colormap, to_hex, to_rgb
+from matplotlib.colors import Colormap, to_hex, to_rgba
 
 import mesa
 from mesa.discrete_space import (
@@ -612,11 +612,11 @@ class AltairBackend(AbstractRenderer):
 
             if color:
                 # For a single color gradient, we define the range from transparent to solid.
-                rgb = to_rgb(color)
-                r, g, b = (int(c * 255) for c in rgb)
+                r, g, b, color_alpha = to_rgba(color)
+                r, g, b = (int(c * 255) for c in (r, g, b))
 
                 min_color = f"rgba({r},{g},{b},0)"
-                max_color = f"rgba({r},{g},{b},{alpha})"
+                max_color = f"rgba({r},{g},{b},{color_alpha * alpha})"
                 opacity = 1
                 color_scale = _make_color_scale([min_color, max_color], vmin, vmax)
 
