@@ -2841,3 +2841,30 @@ def test_property_layer_preserves_color_alpha(grid_cls, backend_cls, color):
     finally:
         if backend_cls is MatplotlibBackend:
             plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+@pytest.mark.parametrize(
+    ("x", "y", "expected"),
+    [
+        (2.25, None, [[2.25, 2], [2.25, 3]]),
+        (None, 2.25, [[1, 2.25], [3, 2.25]]),
+        (0, None, [[0, 2], [0, 3]]),
+        (None, 0, [[1, 0], [3, 0]]),
+    ],
+)
+def test_collect_agent_data_preserves_partial_coordinates(backend_cls, x, y, expected):
+    """Resolve unspecified coordinates independently without mutating portrayals."""
+    model = Model(rng=42)
+    space = OrthogonalMooreGrid((5, 5), random=model.random)
+
+    CellAgent(model).cell = space[(1, 2)]
+    CellAgent(model).cell = space[(3, 3)]
+
+    portrayal = AgentPortrayalStyle(x=x, y=y)
+    backend = backend_cls(space_drawer=MagicMock())
+
+    data = backend.collect_agent_data(space, lambda _: portrayal)
+
+    np.testing.assert_array_equal(data["loc"], expected)
+    assert (portrayal.x, portrayal.y) == (x, y)
