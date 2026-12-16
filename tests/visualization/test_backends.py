@@ -2769,6 +2769,56 @@ def test_altair_uniform_integer_layer_domain(dtype, value):
     assert scale["domain"] == [value, value + 1]
 
 
+@pytest.mark.parametrize("grid_cls", [OrthogonalMooreGrid, HexGrid])
+@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
+@pytest.mark.parametrize("color", ["#ff000080", "none", "red"])
+def test_property_layer_preserves_color_alpha(grid_cls, backend_cls, color):
+    """Property layers preserve transparency embedded in their color."""
+    space = grid_cls((2, 2), random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+    space.property_layers["test"][:] = [[0, 5], [10, 20]]
+
+    drawer = HexSpaceDrawer(space) if grid_cls is HexGrid else MagicMock()
+    backend = backend_cls(space_drawer=drawer)
+    backend.initialize_canvas()
+
+    style = PropertyLayerStyle(
+        color=color,
+        alpha=0.8,
+        vmin=0,
+        vmax=10,
+        colorbar=True,
+    )
+
+    expected_alpha = to_rgba(color)[3] * style.alpha
+
+    try:
+        result = backend.draw_property_layer(
+            space, space.property_layers, lambda _: style
+        )
+
+        if backend_cls is MatplotlibBackend:
+            if grid_cls is HexGrid:
+                actual = backend.ax.collections[-1].get_facecolors()[:, 3]
+            else:
+                actual = backend.ax.images[-1].get_array()[..., 3].T.ravel()
+
+            np.testing.assert_allclose(
+                actual, np.array([0, 0.5, 1, 1]) * expected_alpha
+            )
+
+            colorbar = result[1]
+            assert colorbar.cmap(1.0)[3] == pytest.approx(expected_alpha)
+        else:
+            scale = result.to_dict()["layer"][0]["encoding"]["color"]["scale"]
+            max_color = scale["range"][-1]
+            actual_alpha = float(max_color.rsplit(",", 1)[-1].rstrip(")"))
+            assert actual_alpha == pytest.approx(expected_alpha)
+    finally:
+        if backend_cls is MatplotlibBackend:
+            plt.close(backend.ax.figure)
+
+
 @pytest.mark.parametrize("numeric", [False, True])
 @pytest.mark.parametrize("edgecolor", ["black", (0.2, 0.3, 0.4), "face", "none"])
 def test_shared_edgecolor_respects_agent_alpha(numeric, edgecolor):

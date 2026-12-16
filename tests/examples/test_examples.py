@@ -1,6 +1,7 @@
 # noqa: D100
 import copy
 import gc
+import importlib
 import math
 import random
 import weakref
@@ -568,3 +569,43 @@ def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_t
     assert a.trade_partners == [b.unique_id] * expected_trades
     assert a.sugar + b.sugar == total_sugar
     assert a.spice + b.spice == total_spice
+
+
+@pytest.mark.parametrize(
+    ("app_module", "model_name"),
+    [
+        ("mesa.examples.basic.boltzmann_wealth_model.app", "model"),
+        ("mesa.examples.basic.boid_flockers.app", "model"),
+        ("mesa.examples.basic.conways_game_of_life.app", "model1"),
+        ("mesa.examples.basic.schelling.app", "model1"),
+        ("mesa.examples.basic.virus_on_network.app", "model1"),
+        ("mesa.examples.advanced.alliance_formation.app", "model"),
+        ("mesa.examples.advanced.epstein_civil_violence.app", "epstein_model"),
+        ("mesa.examples.advanced.pd_grid.app", "initial_model"),
+        ("mesa.examples.advanced.sugarscape_g1mt.app", "model"),
+        ("mesa.examples.advanced.wolf_sheep.app", "model"),
+        ("mesa.examples.experimental.tram_model.app", "model"),
+    ],
+)
+def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
+    """Reset with untouched controls builds the same model the app started with."""
+    from mesa.visualization.solara_viz import (  # noqa: PLC0415
+        _build_model_init_kwargs,
+        split_model_params,
+    )
+
+    app = importlib.import_module(app_module)
+    model = getattr(app, model_name)
+    user_params, fixed_params = split_model_params(app.model_params)
+    controls = {**fixed_params, **{k: v.get("value") for k, v in user_params.items()}}
+    reset = type(model)(
+        **_build_model_init_kwargs(
+            model,
+            controls,
+            add_scenario_when_empty=True,
+            require_model_accepts_scenario=True,
+        )
+    )
+
+    assert dict(model.scenario) == dict(reset.scenario)
+    assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy

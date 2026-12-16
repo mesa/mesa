@@ -108,7 +108,7 @@ def post_process_lineplot(chart):
     return chart
 
 
-model1 = VirusOnNetwork()
+model1 = VirusOnNetwork(rng=42)
 renderer = (
     SpaceRenderer(model1, backend="altair")
     .setup_structure(  # Do this to draw the underlying network and customize it
