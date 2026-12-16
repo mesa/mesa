@@ -1574,6 +1574,41 @@ def test_altair_backend_draw_property_layer():
         )
 
 
+def test_altair_backend_draw_property_layer_returns_none_when_all_skipped():
+    """Returning None or skipping all layers yields None instead of an empty LayerChart."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+
+    assert ab.draw_property_layer(space, space.property_layers, lambda _: None) is None
+
+    space.property_layers["bad"] = np.zeros((1, 1))
+    with pytest.warns(UserWarning, match="Property Layer bad dimensions"):
+        assert (
+            ab.draw_property_layer(
+                space,
+                {"bad": space.property_layers["bad"]},
+                lambda _: PropertyLayerStyle(color="red"),
+            )
+            is None
+        )
+
+
+def test_altair_backend_draw_property_layer_unsupported_space():
+    """Unsupported space types raise NotImplementedError like MatplotlibBackend."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    space = ContinuousSpace([[0, 10], [0, 10]], random=random.Random(42))
+
+    with pytest.raises(
+        NotImplementedError, match="Property Layer visualization not implemented"
+    ):
+        ab.draw_property_layer(
+            space,
+            {"layer": np.zeros((2, 2))},
+            lambda _: PropertyLayerStyle(color="red"),
+        )
+
+
 def test_backend_get_agent_pos():
     """Test extracting agent position from pos and cell.coordinate attributes."""
     mb = MatplotlibBackend(space_drawer=MagicMock())

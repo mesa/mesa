@@ -327,6 +327,28 @@ def test_mismatched_property_layer_dimensions_returns_none_colorbar():
     assert result == (sr.backend_renderer.ax, None)
 
 
+def test_altair_canvas_with_skipped_property_layer():
+    """Altair canvas remains valid when all property layers are skipped."""
+    model = CustomModel()
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_property_layer(lambda _: None)
+
+    sr.render()
+    assert sr.property_layer_mesh is None
+    spec = sr.canvas.to_dict()
+    assert "layer" in spec or "mark" in spec
+
+    model.grid.property_layers["test"] = np.zeros((1, 1))
+    sr2 = SpaceRenderer(model, backend="altair")
+    sr2.setup_property_layer(lambda _: PropertyLayerStyle(color="red"))
+
+    with pytest.warns(UserWarning, match="Property Layer test dimensions"):
+        sr2.render()
+    assert sr2.property_layer_mesh is None
+    spec2 = sr2.canvas.to_dict()
+    assert "layer" in spec2 or "mark" in spec2
+
+
 @pytest.mark.parametrize("with_agents", [False, True])
 def test_altair_canvas_with_property_layer(with_agents):
     """The Altair canvas should work when a property layer is drawn.

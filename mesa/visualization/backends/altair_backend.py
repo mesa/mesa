@@ -576,9 +576,15 @@ class AltairBackend(AbstractRenderer):
             chart_height: The height of the chart.
 
         Returns:
-            alt.LayerChart: All property layers combined into one chart. Each layer's
-                legend is part of this chart, there is no separate color bar chart.
+            alt.LayerChart | None: All property layers combined into one chart, or
+                None if no layers were drawn. Each layer's legend is part of this
+                chart, there is no separate color bar chart.
         """
+        if not isinstance(space, OrthogonalGrid | HexGrid):
+            raise NotImplementedError(
+                f"Property Layer visualization not implemented for {type(space)}"
+            )
+
         main_charts = []
 
         for layer_name, layer in property_layers.items():
@@ -655,6 +661,9 @@ class AltairBackend(AbstractRenderer):
                     chart_height=chart_height,
                 )
             )
+
+        if not main_charts:
+            return None
 
         base = alt.layer(*main_charts).resolve_scale(color="independent")
         return base
