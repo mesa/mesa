@@ -80,7 +80,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             random = Random()
         self.random = random
 
-        self.dimensions: np.array = np.asanyarray(dimensions)
+        self.dimensions: np.array = np.asanyarray(dimensions, dtype=float)
         self.ndims: int = self.dimensions.shape[0]
 
         self.size: np.array = self.dimensions[:, 1] - self.dimensions[:, 0]
@@ -497,5 +497,5 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def torus_correct(self, point: ArrayLike) -> np.ndarray:
         """Apply a torus correction to the point."""
         return self.dimensions[:, 0] + np.mod(
-            np.asanyarray(point, dtype=float) - self.dimensions[:, 0], self.size
+            np.asanyarray(point) - self.dimensions[:, 0], self.size
         )
