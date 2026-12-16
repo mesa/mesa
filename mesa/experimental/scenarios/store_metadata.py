@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 #: Bump on any change to file layout, filename conventions, or the schema of
 #: the files below. PR 5 only records this; enforcement on resume is PR 8.
-STORE_FORMAT_VERSION = 1
+STORE_FORMAT_VERSION = 2
 
 STORE_MANIFEST = "store.json"
 SCENARIOS_MANIFEST = "scenarios.json"
@@ -227,7 +227,8 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
 
     Serializes each scenario via ``to_dict()``: user parameters plus
     ``scenario_id``, ``replication_id``, ``seed_sequence_entropy``,
-    ``seed_sequence_spawn_key``, and ``generator_class``. Together these
+    ``seed_sequence_spawn_key``, ``seed_sequence_pool_size``,
+    and ``generator_class``. Together these
     round-trip the SeedSequence bit-exactly.
 
     The other parameters in a scenario are cast to python native types. So e.g.,
@@ -265,11 +266,14 @@ def read_scenarios_manifest(
     for entry in entries:
         entropy = entry.pop("seed_sequence_entropy")
         spawn_key = tuple(entry.pop("seed_sequence_spawn_key"))
+        pool_size = entry.pop("seed_sequence_pool_size")
         generator_class = entry.pop("generator_class")
         scenario_id = entry.pop("scenario_id")
         replication_id = entry.pop("replication_id")
 
-        seed_seq = np.random.SeedSequence(entropy, spawn_key=spawn_key)
+        seed_seq = np.random.SeedSequence(
+            entropy, spawn_key=spawn_key, pool_size=pool_size
+        )
         try:
             bg_class = getattr(np.random, generator_class)
         except AttributeError as e:
