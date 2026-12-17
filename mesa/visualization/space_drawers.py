@@ -332,7 +332,7 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
             "linewidth": 1,
             "alpha": 1,
         }
-        line_kwargs.update(draw_space_kwargs)
+        line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -554,7 +554,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
             "linewidth": 1,
             "alpha": 0.8,
         }
-        line_kwargs.update(draw_space_kwargs)
+        line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -1017,8 +1017,8 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         if final_segments:
             # Define default styles for the plot
-            style_args = {"colors": "k", "linestyle": "dotted", "lw": 1}
-            style_args.update(draw_space_kwargs)
+            style_args = {"colors": "k", "linestyle": "dotted", "linewidth": 1}
+            style_args.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
             # Create the LineCollection with the final styles
             lc = LineCollection(final_segments, **style_args)
