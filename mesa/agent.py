@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+from contextvars import ContextVar
 from random import Random
+from reprlib import recursive_repr
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
@@ -32,6 +34,10 @@ def _collect_locations(cls: type) -> tuple:
         for location in klass.__dict__.get("_mesa_declared_locations", ()):
             locations[location.name] = location
     return tuple(locations.values())
+
+
+# Set while an agent's repr is built, so agents inside it are shown by id only
+_IN_AGENT_REPR: ContextVar[bool] = ContextVar("_IN_AGENT_REPR", default=False)
 
 
 class Agent[M: Model]:
@@ -216,6 +222,7 @@ class Agent[M: Model]:
         """Return a human-readable string representation of the agent."""
         return f"{self.__class__.__name__}, agent_id = {self.unique_id}"
 
+    @recursive_repr()
     def __repr__(self) -> str:
         """Return an unambiguous string representation including agent state."""
         # Get excluded fields (allows subclasses to override)
@@ -228,8 +235,12 @@ class Agent[M: Model]:
             if not k.startswith("_") and k not in excluded
         }
 
-        if user_attrs:
-            attr_str = ", ".join(f"{k}={v!r}" for k, v in user_attrs.items())
+        if user_attrs and not _IN_AGENT_REPR.get():
+            token = _IN_AGENT_REPR.set(True)
+            try:
+                attr_str = ", ".join(f"{k}={v!r}" for k, v in user_attrs.items())
+            finally:
+                _IN_AGENT_REPR.reset(token)
             return f"<{self.__class__.__name__} id={self.unique_id} {attr_str}>"
         else:
             return f"<{self.__class__.__name__} id={self.unique_id}>"

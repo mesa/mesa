@@ -17,6 +17,7 @@ clean separation of concerns.
 
 from __future__ import annotations
 
+import copy
 import functools
 import weakref
 from collections import defaultdict, namedtuple
@@ -28,10 +29,16 @@ from mesa.experimental.mesa_signals.signals_util import (
     Message,
     SignalType,
     _has_changed,
-    create_weakref,
 )
+from mesa.utils import create_callable_reference
 
 from .signal_types import ObservableSignals
+
+# A handler is held by weak reference, so it must be kept alive by something else
+_DEAD_HANDLER_MESSAGE = (
+    "handler must stay alive after subscription; a lambda or an inline partial "
+    "is collected right away, so use a method or a named function"
+)
 
 __all__ = [
     "BaseObservable",
@@ -357,6 +364,54 @@ class ComputedState:
         self.is_dirty = False
         return self.value
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> ComputedState:
+        """Deep-copy state while remapping weak-keyed parents through ``memo``."""
+        cls = self.__class__
+        copied = cls.__new__(cls)
+        memo[id(self)] = copied
+        copied.owner = copy.deepcopy(self.owner, memo)
+        copied.name = self.name
+        copied.func = self.func
+        copied.value = copy.deepcopy(self.value, memo)
+        copied.is_dirty = self.is_dirty
+        copied.dependencies = copy.deepcopy(self.dependencies, memo)
+        copied.parents = weakref.WeakKeyDictionary(
+            {
+                copy.deepcopy(parent, memo): copy.deepcopy(attrs, memo)
+                for parent, attrs in self.parents.items()
+            }
+        )
+        return copied
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Prepare state for pickling without WeakKeyDictionary or shadowed func."""
+        descriptor = getattr(type(self.owner), self.name, None)
+        is_computed_prop = isinstance(descriptor, ComputedProperty)
+        return {
+            "owner": self.owner,
+            "name": self.name,
+            "func": None if is_computed_prop else self.func,
+            "_from_computed_property": is_computed_prop,
+            "value": self.value,
+            "is_dirty": self.is_dirty,
+            "dependencies": self.dependencies,
+            "parents": list(self.parents.items()),
+        }
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore state and weak-keyed parent tracking after unpickling."""
+        self.owner = state["owner"]
+        self.name = state["name"]
+        if state.pop("_from_computed_property", False):
+            descriptor = getattr(type(self.owner), self.name)
+            self.func = descriptor.fget.__wrapped__
+        else:
+            self.func = state["func"]
+        self.value = state["value"]
+        self.is_dirty = state["is_dirty"]
+        self.dependencies = state["dependencies"]
+        self.parents = weakref.WeakKeyDictionary(state["parents"])
+
 
 class ComputedProperty(property):
     """A custom property class to identify computed properties."""
@@ -410,9 +465,6 @@ def computed_property(
                     changed = True
                 else:
                     for parent, observations in state.parents.items():
-                        if parent is None:
-                            changed = True
-                            break
                         for attr, old_val in observations.items():
                             current_val = getattr(parent, attr)
                             if _has_changed(old_val, current_val):
@@ -450,16 +502,25 @@ class HasEmitters:
     attributes; HasEmitters discovers them when the subclass is created. A
     subclass's ``__init__`` must call ``super().__init__()``.
 
+    A method decorated with ``emit`` sends a signal each time it is called. A
+    signal sent directly with ``notify`` must be declared in the class
+    attribute ``emitted_signals``, which maps an emitter name to the signal
+    types it sends, for example
+    ``emitted_signals = {"model": {ModelSignals.TIME_ADVANCING}}``. Declared
+    signals are inherited and combined with those from ``emit``; only declared
+    signals can be observed.
+
     Other code subscribes with ``observe`` (one instance) or ``observe_class``
     (all instances of the class). Handlers are called with a Message
     describing the signal.
 
     Subscriptions hold their handlers by weak reference, so subscribing does
     not keep a handler alive. A bound method stays subscribed as long as its
-    object exists. A lambda, or a function defined inside another function, is
-    dropped as soon as nothing else refers to it, and is then no longer called.
-    Keep a reference to such a handler, or use a method or a module-level
-    function instead.
+    object exists. A function defined inside another function is dropped as soon
+    as nothing else refers to it, and is then no longer called; keep a
+    reference to such a handler, or use a method or a module-level function
+    instead. Passing a ``lambda`` or an already-collected handler (such as an
+    inline ``functools.partial``) raises ``ValueError``.
 
     Subscriptions are kept when the object is deep-copied or pickled, as far
     as their handlers come along. A bound method is re-bound to a copy of its
@@ -535,7 +596,12 @@ class HasEmitters:
         instance_state["subscribers"] = defaultdict(
             list,
             {
-                key: [create_weakref(handler) for handler in handlers]
+                key: [
+                    create_callable_reference(
+                        handler, error_message=_DEAD_HANDLER_MESSAGE
+                    )
+                    for handler in handlers
+                ]
                 for key, handlers in instance_state.get("subscribers", {}).items()
             },
         )
@@ -576,11 +642,19 @@ class HasEmitters:
             handler: the callable to call with a Message
 
         Raises:
-            ValueError: if the Observable <name> is not registered or if the Observable
-            does not emit the given signal_type
+            ValueError: if the Observable <name> is not registered, if the
+                Observable does not emit the given signal_type, or if ``handler``
+                is a ``lambda`` or already dead at subscription.
+            TypeError: if ``handler`` is not callable or cannot be weak-referenced.
 
         """
-        self._register_observer(self.subscribers, observable_name, signal_type, handler)
+        handler_ref = create_callable_reference(
+            handler, error_message=_DEAD_HANDLER_MESSAGE
+        )
+        handler = None
+        self._register_observer(
+            self.subscribers, observable_name, signal_type, handler_ref
+        )
 
     @classmethod
     def _unregister_observer(
@@ -604,7 +678,7 @@ class HasEmitters:
                 if key in subs_dict:
                     remaining = []
                     for ref in subs_dict[key]:
-                        if subscriber := ref():  # noqa: SIM102
+                        if (subscriber := ref()) is not None:  # noqa: SIM102
                             if subscriber != handler:
                                 remaining.append(ref)
 
@@ -743,23 +817,28 @@ class HasEmitters:
         signal_type = signal.signal_type
         key = (observable, signal_type)
 
-        for subs_dict in (self.subscribers, self._class_subscribers):
-            observers = subs_dict.get(key, [])
+        # Snapshot both levels before dispatch: changes made by any handler
+        # take effect from the next signal.
+        subscriptions = (
+            (self.subscribers, tuple(self.subscribers.get(key, ()))),
+            (self._class_subscribers, tuple(self._class_subscribers.get(key, ()))),
+        )
+        for subs_dict, observers in subscriptions:
             if not observers:
                 continue
 
             has_dead = False
-            # Loop over a copy: a handler subscribed or unsubscribed while the
-            # signal is sent takes effect from the next signal
-            for observer in tuple(observers):
-                if active_observer := observer():
+            for observer in observers:
+                if (active_observer := observer()) is not None:
                     active_observer(signal)
                 else:
                     has_dead = True
 
             # Prune the current list, not the copy, to keep those changes
             if has_dead:
-                if alive := [ref for ref in subs_dict.get(key, ()) if ref()]:
+                if alive := [
+                    ref for ref in subs_dict.get(key, ()) if ref() is not None
+                ]:
                     subs_dict[key] = alive
                 else:
                     subs_dict.pop(key, None)
@@ -834,9 +913,19 @@ class HasEmitters:
             signal_type: the type of signal to subscribe to (a SignalType member
                 or its string value), an iterable of these, or ALL
             handler: the callable to call with a Message
+
+        Raises:
+            ValueError: if the Observable <name> is not registered, if the
+                Observable does not emit the given signal_type, or if ``handler``
+                is a ``lambda`` or already dead at subscription.
+            TypeError: if ``handler`` is not callable or cannot be weak-referenced.
         """
+        handler_ref = create_callable_reference(
+            handler, error_message=_DEAD_HANDLER_MESSAGE
+        )
+        handler = None
         cls._register_observer(
-            cls._class_subscribers, observable_name, signal_type, handler
+            cls._class_subscribers, observable_name, signal_type, handler_ref
         )
 
     @classmethod
@@ -845,9 +934,11 @@ class HasEmitters:
         subs_dict: dict,
         observable_name: ObservableName,
         signal_type: SignalSpec,
-        handler: Callable,
+        handler_ref: weakref.ref,
     ):
-        """Shared logic to validate and register an observer to a dictionary."""
+        """Shared logic to validate and register an observer reference to a dictionary."""
+        if handler_ref() is None:
+            raise ValueError(_DEAD_HANDLER_MESSAGE)
         names = cls._process_name(observable_name)
         target_signals = cls._process_signal_type(signal_type)
 
@@ -865,9 +956,8 @@ class HasEmitters:
                 if st not in cls.observables[name]:
                     raise ValueError(f"Signal {st} not supported by {name}")
 
-            ref = create_weakref(handler)
             for st in current_signals:
-                subs_dict[(name, st)].append(ref)
+                subs_dict[(name, st)].append(handler_ref)
 
     def peek(self, name: str, default: Any = None) -> Any:
         """Retrieve an attribute without registering it in the dependency graph."""
@@ -893,6 +983,17 @@ def descriptor_generator(
 
     for base in cls.__mro__:
         base_dict = vars(base)
+
+        # Signals sent with notify() rather than through @emit
+        for observable_name, signals in base_dict.get("emitted_signals", {}).items():
+            # A single signal is a string itself, so update() would add its characters
+            if isinstance(signals, str) or not all(isinstance(s, str) for s in signals):
+                raise TypeError(
+                    f"emitted_signals of {base.__name__} must map '{observable_name}' "
+                    f"to a set of signals, such as {{ModelSignals.TIME_ADVANCING}}, "
+                    f"not {signals!r}"
+                )
+            emitters[observable_name].update(signals)
 
         for name, entry in base_dict.items():
             # Not shadowed, since an override can still emit through super()

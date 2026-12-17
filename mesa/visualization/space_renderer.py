@@ -161,13 +161,23 @@ class SpaceRenderer:
         """Setup agents on the space without drawing.
 
         Args:
-            agent_portrayal (Callable): Function that takes an agent and returns AgentPortrayalStyle.
+            agent_portrayal (Callable): Function that takes an agent and returns AgentPortrayalStyle,
+                or None to leave the agent out of the drawing.
             **kwargs: Additional keyword arguments for the setup function.
             Checkout respective `SpaceDrawer` class on details how to pass **kwargs.
 
         Returns:
             SpaceRenderer: The current instance for method chaining.
+
+        Raises:
+            ValueError: If both vmin and vmax are given and vmin is greater than vmax.
         """
+        vmin, vmax = kwargs.get("vmin"), kwargs.get("vmax")
+        if vmin is not None and vmax is not None and vmin > vmax:
+            raise ValueError(
+                f"vmin ({vmin}) must be less than or equal to vmax ({vmax})"
+            )
+
         self.agent_portrayal = agent_portrayal
         self.draw_agent_kwargs = kwargs
         self.agent_mesh = None
@@ -190,6 +200,41 @@ class SpaceRenderer:
         self.property_layer_mesh = None
 
         return self
+
+    def _get_altair_chart_size(self):
+        """Chart size for the Altair backend, or no arguments for other backends.
+
+        A chart_width or chart_height given to setup_structure or setup_agents is
+        used for every layer. If only one of the two is given, the other is
+        derived from the proportions of the space. Altair can only layer charts
+        that have the same size.
+
+        Raises:
+            ValueError: If setup_structure and setup_agents get different sizes.
+        """
+        if self.backend != "altair":
+            return {}
+        width, height = self.space_drawer.get_chart_size()
+        given = {}
+        for key in ("chart_width", "chart_height"):
+            values = {
+                kwargs[key]
+                for kwargs in (self.draw_space_kwargs, self.draw_agent_kwargs)
+                if kwargs.get(key) is not None
+            }
+            if len(values) > 1:
+                raise ValueError(
+                    f"setup_structure and setup_agents got different values for "
+                    f"{key}: {sorted(values)}. They must be the same."
+                )
+            if values:
+                given[key] = values.pop()
+        if self.space_drawer.keeps_aspect:
+            if "chart_width" in given and "chart_height" not in given:
+                given["chart_height"] = round(given["chart_width"] * height / width)
+            elif "chart_height" in given and "chart_width" not in given:
+                given["chart_width"] = round(given["chart_height"] * width / height)
+        return {"chart_width": width, "chart_height": height, **given}
 
     def draw_structure(self, **kwargs):
         """Draw the space structure.
@@ -221,7 +266,9 @@ class SpaceRenderer:
             self.space_drawer = self._get_space_drawer()
             self.backend_renderer.space_drawer = self.space_drawer
 
-        self.space_mesh = self.backend_renderer.draw_structure(**self.draw_space_kwargs)
+        self.space_mesh = self.backend_renderer.draw_structure(
+            **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
+        )
         return self.space_mesh
 
     def draw_agents(self, agent_portrayal=None, **kwargs):
@@ -260,7 +307,7 @@ class SpaceRenderer:
         arguments = self._map_coordinates(arguments)
 
         self.agent_mesh = self.backend_renderer.draw_agents(
-            arguments, **self.draw_agent_kwargs
+            arguments, **{**self._get_altair_chart_size(), **self.draw_agent_kwargs}
         )
         return self.agent_mesh
 
@@ -348,7 +395,10 @@ class SpaceRenderer:
             raise Exception("No property layers were found on the space.")
 
         self.property_layer_mesh = self.backend_renderer.draw_property_layer(
-            self.space, property_layers, self.property_layer_portrayal
+            self.space,
+            property_layers,
+            self.property_layer_portrayal,
+            **self._get_altair_chart_size(),
         )
         return self.property_layer_mesh
 
@@ -425,11 +475,11 @@ class SpaceRenderer:
                 structure = self.draw_structure()
             if self.agent_portrayal is not None:
                 agents = self.draw_agents()
-            if self.property_layer_mesh:
+            if self.property_layer_portrayal is not None:
                 prop_layers = self.draw_property_layer()
 
             spatial_charts_list = [
-                chart for chart in [structure, prop_layers, agents] if chart
+                chart for chart in [prop_layers, structure, agents] if chart
             ]
 
             final_chart = None

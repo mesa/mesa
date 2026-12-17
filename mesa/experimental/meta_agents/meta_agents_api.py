@@ -17,7 +17,17 @@ from .meta_agent import (
     MetaAgent,
     _create_meta_agent_instance,
     _deduplicate_preserving_order,
+    _unique_id_sort_key,
 )
+
+
+def _triplet_sort(triplet: Triplet) -> tuple[int, int, str]:
+    """Return a sort key based on agent ID, group ID, and relation."""
+    return (
+        _unique_id_sort_key(triplet[0]),
+        _unique_id_sort_key(triplet[1]),
+        repr(triplet[2]),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,14 +135,7 @@ class MetaAgents:
     def _resolve_view(self, entity: Any, triplets: Iterable[Triplet]) -> MembershipView:
         """Convert backend triplets into a user-facing snapshot."""
         resolved_edges: list[MembershipEdge] = []
-        for agent, group, relation in sorted(
-            triplets,
-            key=lambda triplet: (
-                str(triplet[0]),
-                str(triplet[1]),
-                repr(triplet[2]),
-            ),
-        ):
+        for agent, group, relation in sorted(triplets, key=_triplet_sort):
             resolved_edges.append(
                 MembershipEdge(
                     agent=agent,
@@ -332,14 +335,20 @@ class MetaAgents:
     ) -> AgentSet:
         """Return the live members of one group as an AgentSet."""
         group = self._resolve_group(group)
-        members = sorted(self.backend.agents_of(group, relation=relation), key=str)
+        members = sorted(
+            self.backend.agents_of(group, relation=relation),
+            key=_unique_id_sort_key,
+        )
         return AgentSet(members, random=self.model.random)
 
     def groups_of(
         self, agent: Hashable, relation: RelationKey | None = None
     ) -> AgentSet:
         """Return the live groups that contain one agent as an AgentSet."""
-        groups = sorted(self.backend.groups_of(agent, relation=relation), key=str)
+        groups = sorted(
+            self.backend.groups_of(agent, relation=relation),
+            key=_unique_id_sort_key,
+        )
         return AgentSet(groups, random=self.model.random)
 
     def query_memberships(
@@ -385,9 +394,9 @@ class MetaAgents:
         ----------
         level : int
             Non-negative containment depth relative to ``root``.
-        root : Hashable
-            Hierarchy root (live agent or unique id). Must be registered on
-            this model's membership manager.
+        root : Agent
+            Live agent object registered with this model to use as the
+            hierarchy root.
         relation : RelationKey or None, default ``"member"``
             Membership relation to traverse. ``None`` includes all relations.
 
@@ -399,7 +408,8 @@ class MetaAgents:
         Raises:
         ------
         ValueError
-            If ``level`` is negative or ``root`` is not in the model.
+            If ``level`` is negative or ``root`` is not a registered agent
+            in this model. Passing a ``unique_id`` as ``root`` raises this error.
 
         Examples:
         --------
@@ -440,7 +450,7 @@ class MetaAgents:
                 continue
             members = sorted(
                 self.backend.agents_of(group, relation=relation),
-                key=str,
+                key=_unique_id_sort_key,
             )
             for member in members:
                 if member in visited:
@@ -500,6 +510,7 @@ class MetaAgents:
             min_size, max_size = size
             size_range = range(min_size, max_size + 1)
 
+        group = tuple(group)
         combinations = []
         for candidate_group in itertools.chain.from_iterable(
             itertools.combinations(group, combination_size)

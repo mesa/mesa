@@ -33,7 +33,9 @@ if run:
     step = 0
     # init grid
     df_grid = pd.DataFrame()
-    df_gini = pd.DataFrame({"step": [0], "gini": [-1]})
+    df_gini = pd.DataFrame(
+        {"step": [0], "gini": [model.datacollector.model_vars["Gini"][0]]}
+    )
     for x in range(width):
         for y in range(height):
             df_grid = pd.concat(
@@ -65,9 +67,10 @@ if run:
     line_chart = st.altair_chart(line)
 
     color_scale = alt.Scale(
-        domain=[0, 1, 2, 3, 4], range=["red", "cyan", "white", "white", "blue"]
+        domain=[0, 1, 2, 3, 4],
+        range=["#4292c6", "#2171b5", "#08519c", "#08306b", "#041f4a"],
     )
-    for i in range(num_ticks):
+    for i in range(1, num_ticks + 1):
         model.step()
         my_bar.progress((i / num_ticks), text="Simulation progress")
         placeholder.text(f"Step = {i}")

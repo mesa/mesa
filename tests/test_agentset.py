@@ -971,15 +971,23 @@ def test_hardkeyagentset_downgrade():
         assert isinstance(group, list)
 
 
-def test_hardkeyagentset_select_random_garbage_collection():
-    """Test that select_random on _HardKeyAgentSet allows removed agents to be garbage collected (#3992)."""
+def test_hardkeyagentset_views_garbage_collection():
+    """Derived AgentSets must not prevent removed agents from being collected."""
     model = Model()
     agent = AgentTest(model)
     agent_ref = weakref.ref(agent)
 
-    sample = model.agents.select_random(1)
-    assert isinstance(sample, AgentSet)
-    assert not isinstance(sample, _HardKeyAgentSet)
+    views = [
+        model.agents.select(),
+        model.agents.select(at_most=1),
+        model.agents.groupby("unique_id").groups[agent.unique_id],
+        model.agents.select_random(1),
+    ]
+
+    for view in views:
+        assert type(view) is AgentSet
+        assert view.random is model.random
+        assert len(view) == 1
 
     agent.remove()
     del agent
@@ -1273,6 +1281,23 @@ def test_select_random_fraction():
     assert len(sampled_half) == 10
 
 
+@pytest.mark.parametrize(
+    ("fraction", "expected"),
+    [(0.29, 29), (0.57, 57), (0.58, 58), (0.295, 29), (1 / 3, 33), (1.0, 100)],
+)
+def test_fractions_round_down_without_floating_point_loss(fraction, expected):
+    """A fraction that is a whole number of agents selects that many (#4732).
+
+    100 * 0.29 is 28.999999999999996 in floating point, which used to give 28.
+    Fractions between whole numbers still round down.
+    """
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(100)], random=model.random)
+
+    assert len(agentset.select(at_most=fraction)) == expected
+    assert len(agentset.select_random(fraction)) == expected
+
+
 def test_select_random_inplace():
     """Test inplace selection."""
     model = Model()
@@ -1415,6 +1440,28 @@ def test_select_random_weighted_without_replacement_excludes_zero_weights():
 
     assert len(sampled) == 3
     assert agents[3] not in sampled
+
+
+@pytest.mark.parametrize("sample_size", [1, 2, 3, 200])
+@pytest.mark.parametrize("draw", [0.0, 0.5])
+def test_select_random_weighted_without_replacement_stable_ties(
+    monkeypatch, sample_size, draw
+):
+    """Partial selection and sorting preserve insertion order for tied keys."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(240)]
+    agentset = AgentSet(agents, random=model.random)
+
+    weights = [0.0 if i % 6 == 0 else 1.0 for i in range(240)]
+    expected = [a for a, w in zip(agents, weights) if w > 0]
+
+    draws = iter([draw] * 200)
+    monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
+
+    sampled = agentset.select_random(sample_size, weights=weights, replace=False)
+
+    assert list(sampled) == expected[:sample_size]
+    assert next(draws, None) is None
 
 
 def test_select_random_weighted_without_replacement_handles_tiny_weights():
@@ -1696,18 +1743,39 @@ def test_agentset_set_operations_with_python_set():
 
 
 def test_agentset_subclass_set_operations():
-    """Binary set operations on an AgentSet subclass must preserve the subclass type."""
+    """Derived AgentSets preserve subclasses with keyword-only random constructors."""
 
     class CustomAgentSet(AgentSet):
-        pass
+        def __init__(self, agents, *, random):
+            super().__init__(agents, random=random)
 
     model = Model(rng=42)
     a1 = AgentTest(model)
     a2 = AgentTest(model)
 
     cset = CustomAgentSet([a1, a2], random=model.random)
+
+    selected = cset.select(at_most=1)
+    assert type(selected) is CustomAgentSet
+    assert selected.random is model.random
+    assert list(selected) == [a1]
+
+    groups = cset.groupby(lambda a: a.unique_id)
+
+    for agent in (a1, a2):
+        group = groups.groups[agent.unique_id]
+        assert type(group) is CustomAgentSet
+        assert group.random is model.random
+        assert list(group) == [agent]
+
+    for n, sample_size in ((0.1, 0), (1, 1)):
+        sampled = cset.select_random(n)
+        assert type(sampled) is CustomAgentSet
+        assert sampled.random is model.random
+        assert len(sampled) == sample_size
+        assert set(sampled).issubset(cset)
+
     diff = cset - {a1}
-    assert isinstance(diff, CustomAgentSet)
     assert type(diff) is CustomAgentSet
     assert diff.random is model.random
     assert list(diff) == [a2]
@@ -1802,3 +1870,28 @@ def test_weighted_overflow_preserves_selection():
     ]
 
     assert large_draws == normalized_draws
+
+
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_select_falsey_callable(agentset_class):
+    """A callable filter must be evaluated even when it is falsey."""
+
+    class EligibilityFilter:
+        def __init__(self, eligible_ids):
+            self.eligible_ids = set(eligible_ids)
+
+        def __len__(self):
+            return len(self.eligible_ids)
+
+        def __call__(self, agent):
+            return agent.unique_id in self.eligible_ids
+
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(10)]
+    agentset = agentset_class(agents, random=model.random)
+
+    eligible = EligibilityFilter([])
+
+    assert not eligible
+    assert len(agentset.select(eligible)) == 0
+    assert len(agentset.select()) == 10

@@ -20,7 +20,7 @@ class PDAgent(CellAgent):
             self.move = starting_move
         else:
             self.move = self.random.choice(["C", "D"])
-        self.next_move = None
+        self.next_move = self.move
 
     @property
     def is_cooperating(self):

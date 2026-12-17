@@ -12,6 +12,7 @@ Notes:
 """
 
 import code
+import html
 import io
 import sys
 from collections.abc import Callable
@@ -164,9 +165,11 @@ class ConsoleManager:
         self, code_line: str, set_input_text: Callable[[str], None]
     ) -> None:
         """Execute the provided code line and update the console history."""
+        self.history_index = -1
+        self.current_input = ""
         # Custom Commands
         # A. History
-        if code_line == "history":
+        if not self.buffer and code_line == "history":
             # Get the current history except the custom commands
             cur_his = [
                 (
@@ -191,13 +194,13 @@ class ConsoleManager:
             return
 
         # B. Clear
-        if code_line == "cls":
+        if not self.buffer and code_line == "cls":
             self.clear_console()
             set_input_text("")
             return
 
         # C. Tips
-        if code_line == "tips":
+        if not self.buffer and code_line == "tips":
             self.history.append(
                 ConsoleEntry(
                     command="[tips]",
@@ -216,6 +219,14 @@ class ConsoleManager:
             if self.buffer:
                 full_code = "\n".join(self.buffer)
                 more, (output, error) = self.console.push("")
+                force_update()
+
+                if more:
+                    # A blank line does not finish an open expression or string.
+                    self.buffer.append("")
+                    self.history.append(ConsoleEntry(command="", is_continuation=True))
+                    set_input_text("")
+                    return
 
                 # Remove the redundant commands from the history
                 for _ in range(len(self.buffer) - 1):
@@ -224,7 +235,7 @@ class ConsoleManager:
                 # Completing a multi-line block
                 if self.history:
                     self.history[-1].command = full_code
-                    self.history[-1].output = error if error else output
+                    self.history[-1].output = output + error
                     self.history[-1].is_error = bool(error)
                     self.history[-1].is_continuation = False
                 self.buffer = []
@@ -258,7 +269,7 @@ class ConsoleManager:
                 self.history.append(
                     ConsoleEntry(
                         command=code_line,
-                        output=error if error else output,
+                        output=output + error,
                         is_error=bool(error),
                         is_continuation=False,
                     )
@@ -273,7 +284,7 @@ class ConsoleManager:
                 full_code = "\n".join(self.buffer)
                 if self.history:
                     self.history[-1].command = full_code
-                    self.history[-1].output = error if error else output
+                    self.history[-1].output = output + error
                     self.history[-1].is_error = bool(error)
                     self.history[-1].is_continuation = False
                 self.buffer = []
@@ -334,6 +345,11 @@ class ConsoleManager:
             set_input_text(self.history[self.history_index].command)
 
 
+def _escape_html(text: str) -> str:
+    """Escape HTML special characters and preserve spaces and newlines."""
+    return html.escape(text, quote=False).replace(" ", "&nbsp;").replace("\n", "<br>")
+
+
 def format_command_html(entry):
     """Format the command part of a console entry as HTML."""
     prompt = "..: " if entry.is_continuation else ">>> "
@@ -346,15 +362,17 @@ def format_command_html(entry):
     for i, line in enumerate(command_lines):
         line_prompt = prompt if i == 0 else "..: "
         line_prompt_color = prompt_color if i == 0 else "#6c757d"
+        stripped_line = line.removeprefix(">>> ").removeprefix("..: ")
         formatted_lines.append(
-            f'<span style="color: {line_prompt_color};">{line_prompt}</span><span>{line.removeprefix(">>> ").removeprefix("..: ")}</span>'
+            f'<span style="color: {line_prompt_color};">{_escape_html(line_prompt)}</span>'
+            f"<span>{_escape_html(stripped_line)}</span>"
         )
 
     command_html = "<br>".join(formatted_lines)
 
     return f"""
     <div style="margin: 0px 0 0 0;">
-        <div style="background-color: #f5f5f5; padding: 6px 8px; border-radius: 4px; font-family: 'Consolas', monospace; font-size: 0.9em;">
+        <div style="background-color: rgba(128, 128, 128, 0.15); padding: 6px 8px; border-radius: 4px; font-family: 'Consolas', monospace; font-size: 0.9em;">
         {command_html}
         </div>
     """
@@ -365,16 +383,10 @@ def format_output_html(entry):
     if not entry.output:
         return "</div>"
 
-    escaped_output = (
-        entry.output.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace(" ", "&nbsp;")
-        .replace("\n", "<br>")
-    )
+    escaped_output = _escape_html(entry.output)
 
     return f"""
-    <div style="background-color: #ffffff; padding: 6px 8px; border-left: 3px solid {"#ff3860" if entry.is_error else "#2196F3"}; margin-top: 2px; font-family: 'Consolas', monospace; font-size: 0.9em; {"color: #ff3860;" if entry.is_error else ""}">
+    <div style="padding: 6px 8px; border-left: 3px solid {"#ff3860" if entry.is_error else "#2196F3"}; margin-top: 2px; font-family: 'Consolas', monospace; font-size: 0.9em; {"color: #ff3860;" if entry.is_error else ""}">
     {escaped_output}
     </div>
     </div>
@@ -403,7 +415,7 @@ def ConsoleInput(on_submit, on_up, on_down):
         dense=True,
         height="auto",
         background_color="transparent",
-        style_="font-family: monospace; border: none; box-shadow: none; padding: 0; margin: 0; background-color: transparent; color: #000; flex-grow: 1;",
+        style_="font-family: monospace; border: none; box-shadow: none; padding: 0; margin: 0; background-color: transparent; flex-grow: 1;",
         placeholder="",
         solo=False,
         filled=False,

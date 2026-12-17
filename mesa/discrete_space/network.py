@@ -74,7 +74,7 @@ class Network(DiscreteSpace[Cell]):
         # Create cells and gather KD-Tree data simultaneously
         for node_id in self.G.nodes:
             try:
-                pos = np.array(node_positions[node_id])
+                pos = node_positions[node_id]
             except KeyError as e:
                 raise SpaceException(
                     f"Node ID '{node_id}' is missing from the provided layout dictionary."
@@ -82,7 +82,7 @@ class Network(DiscreteSpace[Cell]):
 
             cell = self.cell_klass(
                 coordinate=node_id,
-                capacity=capacity,
+                capacity=self.capacity,
                 random=self.random,
                 position=pos,
             )
@@ -113,7 +113,7 @@ class Network(DiscreteSpace[Cell]):
 
     def _connect_single_cell(self, cell: Cell):
         for node_id in self.G.neighbors(cell.coordinate):
-            cell.connect(self._cells[node_id], node_id)
+            cell.connect(self._cells[node_id])
 
     def find_nearest_cell(self, position: np.ndarray) -> Cell:
         """Find the network node nearest to the given position.

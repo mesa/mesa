@@ -1,10 +1,12 @@
 # noqa: D100
 import copy
 import gc
+import importlib
 import math
 import random
 import weakref
 
+import numpy as np
 import pytest
 
 from mesa.examples import (
@@ -21,7 +23,10 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
+from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
+from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
+from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -61,6 +66,16 @@ def test_boltzmann_model_init_variants():  # noqa: D103
     assert model.num_agents == 7
     assert model.grid.width == 8
     assert model.grid.height == 9
+
+
+def test_boltzmann_wealth_legend_matches_agent_colors():
+    """The Wealth legend reads the values the agents are colored by."""
+    from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
+
+    spec = app.post_process(app.renderer.canvas).to_dict()
+    agents = spec["layer"][-1]["encoding"]
+    assert spec["encoding"]["color"]["field"] == agents["fill"]["field"]
+    assert spec["encoding"]["color"]["type"] == "quantitative"
 
 
 def test_conways_game_model():  # noqa: D103
@@ -178,6 +193,36 @@ def test_boid_initial_headings():
         assert boid.angle == pytest.approx(math.degrees(math.atan2(dy, dx)))
 
 
+def test_boid_average_heading():
+    """Initial directions have unit length and their mean gives the flock heading."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=3))
+    directions = np.array([boid.direction for boid in model.agents])
+    np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1)
+
+    dx, dy = directions.mean(axis=0)
+    assert model.average_heading == pytest.approx(math.atan2(dy, dx))
+
+    for boid in model.agents:
+        boid.direction[:] = (0, 0)
+    model.update_average_heading()
+    assert model.average_heading == 0
+
+
+def test_boid_isolated_boids_move_at_configured_speed():
+    """Boids without neighbors travel exactly `speed` units per step."""
+    model = BoidFlockers(
+        scenario=BoidsScenario(rng=42, population_size=100, vision=10, speed=5)
+    )
+    start = {boid.unique_id: boid.position.copy() for boid in model.agents}
+    model.run_for(1)
+
+    size = model.space.size
+    for boid in model.agents:
+        delta = boid.position - start[boid.unique_id]
+        delta = (delta + size / 2) % size - size / 2  # undo torus wrapping
+        assert np.linalg.norm(delta) == pytest.approx(boid.speed)
+
+
 def test_epstein():  # noqa: D103
     from mesa.examples.advanced.epstein_civil_violence import app  # noqa: PLC0415
 
@@ -192,6 +237,30 @@ def test_epstein():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_pd_grid_first_step_copies_best_neighbor():
+    """The first strategy update should follow the starting moves' payoffs."""
+    model = PdGrid(
+        scenario=PrisonersDilemmaScenario(
+            rng=7, width=10, height=10, activation_order="Simultaneous"
+        )
+    )
+    start = {agent: agent.move for agent in model.agents}
+
+    def payoff(agent):
+        return sum(
+            model.payoff[(start[agent], start[other])]
+            for other in agent.cell.neighborhood.agents
+        )
+
+    model.step()
+
+    for agent in model.agents:
+        players = [*agent.cell.neighborhood.agents, agent]
+        best = max(payoff(player) for player in players)
+        best_moves = {start[p] for p in players if payoff(p) == best}
+        assert agent.move in best_moves
 
 
 def test_pd_grid():  # noqa: D103
@@ -381,3 +450,177 @@ def test_tram_model():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+@pytest.mark.parametrize("max_iters", [10, 100])
+def test_epstein_max_iterations(max_iters):
+    """The model should stop at the configured maximum iteration."""
+    model = EpsteinCivilViolence(
+        width=10,
+        height=10,
+        scenario=EpsteinScenario(rng=42, max_iters=max_iters),
+    )
+
+    model.run_model()
+
+    assert model.time == max_iters
+    assert not model.running
+    assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
+
+
+@pytest.mark.parametrize("grass", [True, False])
+def test_wolf_sheep_starvation_depends_on_grass(grass):
+    """Sheep should only lose energy and starve when grass is enabled."""
+    model = WolfSheep(
+        scenario=WolfSheepScenario(rng=42, grass=grass, sheep_reproduce=0)
+    )
+
+    for patch in model.agents_by_type.get(GrassPatch, ()):
+        patch.fully_grown = False
+
+    sheep = next(iter(model.agents_by_type[Sheep]))
+    sheep.energy = 0.5
+
+    sheep.step()
+
+    if grass:
+        assert sheep not in model.agents
+    else:
+        assert sheep in model.agents
+        assert sheep.energy == 0.5
+
+
+def test_wolf_sheep_reproduction_without_grass():
+    """Sheep can reproduce without grass regardless of their energy."""
+    model = WolfSheep(
+        scenario=WolfSheepScenario(rng=42, grass=False, sheep_reproduce=1)
+    )
+
+    sheep = next(iter(model.agents_by_type[Sheep]))
+    sheep.energy = 0.5
+    population = len(model.agents_by_type[Sheep])
+
+    sheep.step()
+
+    assert sheep in model.agents
+    assert len(model.agents_by_type[Sheep]) == population + 1
+
+
+@pytest.mark.parametrize("population", [200, 500])
+def test_sugarscape_unique_initial_locations(population):
+    """Traders should start on distinct cells."""
+    model = SugarscapeG1mt(SugarScapeScenario(rng=42, initial_population=population))
+
+    assert len(model.agents) == population
+    assert len({agent.cell for agent in model.agents}) == population
+
+
+@pytest.mark.parametrize(
+    ("num_nodes", "avg_degree"),
+    [(10, 8), (10, 3), (30, 4)],
+)
+def test_virus_on_network_expected_degree(mocker, num_nodes, avg_degree):
+    """Network generation should target the requested expected degree."""
+    import networkx as nx  # noqa: PLC0415
+
+    graph_generator = mocker.spy(nx, "erdos_renyi_graph")
+
+    VirusOnNetwork(
+        num_nodes=num_nodes,
+        avg_node_degree=avg_degree,
+        rng=42,
+    )
+
+    probability = graph_generator.call_args.kwargs["p"]
+    assert (num_nodes - 1) * probability == pytest.approx(avg_degree)
+
+
+def test_virus_on_network_single_node():
+    """A single-node network has no possible edges."""
+    model = VirusOnNetwork(num_nodes=1, rng=42)
+
+    assert model.grid.G.number_of_nodes() == 1
+    assert model.grid.G.number_of_edges() == 0
+
+
+def test_wolf_sheep_rectangular():
+    """Width and height should map to the x and y axes of the grid and meadow."""
+    model = WolfSheep(scenario=WolfSheepScenario(width=30, height=10, rng=1))
+
+    assert tuple(model.grid.dimensions) == (30, 10)
+    assert model.meadow.dimensions.tolist() == [[0, 30], [0, 10]]
+
+
+@pytest.mark.parametrize(
+    ("resources_a", "resources_b", "expected_trades"),
+    [
+        ((1000, 4000), (4000, 1000), 1499),
+        ((4000, 1000), (1000, 4000), 1499),
+        ((10, 10), (20, 20), 0),
+        ((10, 11), (11, 10), 0),
+        ((11, 10), (10, 11), 0),
+    ],
+)
+def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_trades):
+    """Preserve trade direction, stopping rules and resource conservation."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=2,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    a, b = list(model.agents)
+    a.sugar, a.spice = resources_a
+    b.sugar, b.spice = resources_b
+
+    total_sugar = a.sugar + b.sugar
+    total_spice = a.spice + b.spice
+
+    a.trade(b)
+
+    assert len(a.prices) == expected_trades
+    assert a.trade_partners == [b.unique_id] * expected_trades
+    assert a.sugar + b.sugar == total_sugar
+    assert a.spice + b.spice == total_spice
+
+
+@pytest.mark.parametrize(
+    ("app_module", "model_name"),
+    [
+        ("mesa.examples.basic.boltzmann_wealth_model.app", "model"),
+        ("mesa.examples.basic.boid_flockers.app", "model"),
+        ("mesa.examples.basic.conways_game_of_life.app", "model1"),
+        ("mesa.examples.basic.schelling.app", "model1"),
+        ("mesa.examples.basic.virus_on_network.app", "model1"),
+        ("mesa.examples.advanced.alliance_formation.app", "model"),
+        ("mesa.examples.advanced.epstein_civil_violence.app", "epstein_model"),
+        ("mesa.examples.advanced.pd_grid.app", "initial_model"),
+        ("mesa.examples.advanced.sugarscape_g1mt.app", "model"),
+        ("mesa.examples.advanced.wolf_sheep.app", "model"),
+        ("mesa.examples.experimental.tram_model.app", "model"),
+    ],
+)
+def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
+    """Reset with untouched controls builds the same model the app started with."""
+    from mesa.visualization.solara_viz import (  # noqa: PLC0415
+        _build_model_init_kwargs,
+        split_model_params,
+    )
+
+    app = importlib.import_module(app_module)
+    model = getattr(app, model_name)
+    user_params, fixed_params = split_model_params(app.model_params)
+    controls = {**fixed_params, **{k: v.get("value") for k, v in user_params.items()}}
+    reset = type(model)(
+        **_build_model_init_kwargs(
+            model,
+            controls,
+            add_scenario_when_empty=True,
+            require_model_accepts_scenario=True,
+        )
+    )
+
+    assert dict(model.scenario) == dict(reset.scenario)
+    assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy
