@@ -87,9 +87,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     }
 
     # fixme how can we declare that "agents" is observable?
-    time = (
-        Observable()
-    )  # we can now just subscribe to change events on the observable time
+    # Starts at 0.0, so setting the start time in __init__ is not a change
+    time = Observable(fallback_value=0.0)
 
     @property
     def scenario(self) -> S:
@@ -119,8 +118,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             rng: Seed for the random number generator. Accepts any value accepted by
                 numpy.random.default_rng(). ``model.random`` is seeded from the same
                 seed sequence, so models given the same generator get identical
-                ``model.random`` streams. Ignored if a Scenario instance is passed;
-                used to instantiate the scenario when a Scenario class is passed.
+                ``model.random`` streams. If a Scenario instance is passed,
+                rng must be None. If a Scenario class is passed, rng is used
+                to instantiate it.
             scenario: A Scenario instance or subclass to use for this model. If a class
                 is passed it is instantiated with rng. If an instance is passed, rng
                 must not be set.

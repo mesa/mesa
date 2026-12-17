@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import traceback
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from typing import TYPE_CHECKING, Any
 
@@ -137,8 +137,12 @@ class RunConfiguration:
         # columns has nothing to persist. Caught here as EXTRACTING (not later as a
         # write error) because it is a statement about what extraction produced, not
         # about writing. A columned zero-row frame is valid and passes.
+        if not isinstance(output, Mapping):
+            raise OutcomeExtractionException(
+                RunId(scenario.scenario_id, scenario.replication_id), self.outcomes
+            )
         for name, frame in output.items():
-            if frame.shape[1] == 0:
+            if not isinstance(frame, pd.DataFrame) or frame.shape[1] == 0:
                 raise OutcomeExtractionException(
                     RunId(scenario.scenario_id, scenario.replication_id), [name]
                 )

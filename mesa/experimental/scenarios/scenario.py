@@ -257,15 +257,21 @@ class Scenario:
     def to_dict(self) -> dict[str, Any]:
         """Return dict representation of the scenario.
 
-        Seed_sequence_entropy and seed_sequence_spawn_key together can be used to reconstruct the SeedSequence.
+        The seed sequence entropy, spawn key, and pool size allow
+        reconstruction of the initial random number stream.
 
         """
+        entropy = self.seed_sequence.entropy
+        if isinstance(entropy, np.ndarray):
+            entropy = entropy.tolist()
+
         return {
             **self.__dict__,
             "scenario_id": self.scenario_id,
             "replication_id": self.replication_id,
-            "seed_sequence_entropy": self.seed_sequence.entropy,
+            "seed_sequence_entropy": entropy,
             "seed_sequence_spawn_key": tuple(self.seed_sequence.spawn_key),
+            "seed_sequence_pool_size": self.seed_sequence.pool_size,
             "generator_class": self._generator_class,
         }
 

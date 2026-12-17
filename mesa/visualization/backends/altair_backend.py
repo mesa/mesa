@@ -248,8 +248,10 @@ class AltairBackend(AbstractRenderer):
             else:
                 aps = portray_input
 
-            if aps.x is None and aps.y is None:
+            if aps.x is None or aps.y is None:
                 agent_x, agent_y = self._get_agent_pos(agent, space)
+                agent_x = aps.x if aps.x is not None else agent_x
+                agent_y = aps.y if aps.y is not None else agent_y
             else:
                 agent_x, agent_y = aps.x, aps.y
 
@@ -260,10 +262,8 @@ class AltairBackend(AbstractRenderer):
                 size_to_collect = class_default_size
             arguments["size"].append(size_to_collect)
 
-            color = aps.color if aps.color is not None else style_fields.get("color")
-            if color is not None:
-                color = convert_to_vega_color(color, keep_alpha=False)
-            arguments["color"].append(color)
+            color = "none" if aps.color is None else aps.color
+            arguments["color"].append(convert_to_vega_color(color, keep_alpha=False))
 
             arguments["tooltip"].append(aps.tooltip)
 
@@ -272,17 +272,21 @@ class AltairBackend(AbstractRenderer):
             raw_marker = get_marker(
                 aps.marker if aps.marker is not None else style_fields.get("marker")
             )
-            if raw_marker in marker_to_shape_map:
-                shape_value = marker_to_shape_map[raw_marker]
-            else:
-                if raw_marker not in unsupported_markers_warned:
+            shape_value = (
+                marker_to_shape_map.get(raw_marker)
+                if isinstance(raw_marker, str)
+                else None
+            )
+            if shape_value is None:
+                marker_label = str(raw_marker)
+                if marker_label not in unsupported_markers_warned:
                     warnings.warn(
-                        f"Marker '{raw_marker}' is not supported in Altair. "
+                        f"Marker '{marker_label}' is not supported in Altair. "
                         "Using 'circle' as default.",
                         UserWarning,
                         stacklevel=2,
                     )
-                    unsupported_markers_warned.add(raw_marker)
+                    unsupported_markers_warned.add(marker_label)
                 shape_value = "circle"
             arguments["shape"].append(shape_value)
 
@@ -385,7 +389,7 @@ class AltairBackend(AbstractRenderer):
             df["is_filled"], df["original_color"], df["original_stroke"]
         ):
             stroke_spec = stroke if isinstance(stroke, str) else None
-            if filled:
+            if filled or main_color == "none":
                 fill_colors.append(main_color)
                 # Matplotlib outlines a marker in its own colour by default.
                 # A number colour gets its outline from the colour scale below.
@@ -467,11 +471,18 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Matplotlib outlines a marker in its own colour, so a number colour uses the
-        # fill's scale. One encoding can't mix that scale with colours set through
-        # edgecolors, so it's only used when no agent sets them.
-        if color_is_numeric and df["original_stroke"].isna().all():
+        # fill's scale. Colours set through edgecolors win, so when only some
+        # agents set them, a condition picks theirs and the scale for the rest.
+        missing_stroke = df["original_stroke"].isna()
+        if color_is_numeric and missing_stroke.all():
             stroke_encoding = alt.Stroke(
                 "original_color:Q", scale=color_scale, legend=None
+            )
+        elif color_is_numeric and missing_stroke.any():
+            stroke_encoding = alt.condition(
+                "isString(datum.viz_stroke_color)",
+                alt.value(alt.ExprRef(expr="datum.viz_stroke_color")),
+                alt.Stroke("original_color:Q", scale=color_scale, legend=None),
             )
         else:
             stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
@@ -576,9 +587,15 @@ class AltairBackend(AbstractRenderer):
             chart_height: The height of the chart.
 
         Returns:
-            alt.LayerChart: All property layers combined into one chart. Each layer's
-                legend is part of this chart, there is no separate color bar chart.
+            alt.LayerChart | None: All property layers combined into one chart, or
+                None if no layers were drawn. Each layer's legend is part of this
+                chart, there is no separate color bar chart.
         """
+        if not isinstance(space, OrthogonalGrid | HexGrid):
+            raise NotImplementedError(
+                f"Property Layer visualization not implemented for {type(space)}"
+            )
+
         main_charts = []
 
         for layer_name, layer in property_layers.items():
@@ -655,6 +672,9 @@ class AltairBackend(AbstractRenderer):
                     chart_height=chart_height,
                 )
             )
+
+        if not main_charts:
+            return None
 
         base = alt.layer(*main_charts).resolve_scale(color="independent")
         return base

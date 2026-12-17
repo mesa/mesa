@@ -94,7 +94,10 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         alt.Chart(df_long)
         .mark_line()
         .encode(
-            x=alt.X("Step:Q", axis=alt.Axis(tickMinStep=1, title="Step", grid=grid)),
+            x=alt.X(
+                "Step:Q",
+                axis=alt.Axis(tickMinStep=1, format="d", title="Step", grid=grid),
+            ),
             y=alt.Y("Value:Q", axis=alt.Axis(title=y_title, grid=grid)),
             tooltip=["Step", "Measure", "Value"],
         )

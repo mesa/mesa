@@ -43,6 +43,9 @@ class ObservableList(BaseObservable):
 
         """
         old_list = getattr(instance, self.private_name, None)
+        # Augmented assignment has already mutated the SignalingList in place.
+        if old_list is not None and value is old_list:
+            return
         new_list = SignalingList(value, instance, self.public_name)
         setattr(instance, self.private_name, new_list)
 
@@ -70,6 +73,7 @@ class SignalingList(MutableSequence[Any]):
     """A standard list that emits signals on changes to the underlying list."""
 
     __slots__ = ["data", "name", "owner"]
+    __hash__ = None
 
     def __init__(self, iterable: Iterable, owner: HasEmitters, name: str):
         """Initialize a SignalingList.
@@ -189,6 +193,28 @@ class SignalingList(MutableSequence[Any]):
         index = len(self.data)
         self.data.append(value)
         self.owner.notify(self.name, ListSignals.APPENDED, index=index, new=value)
+
+    def sort(self, *, key=None, reverse=False):
+        """Sort the list in place, as one REPLACED signal for the whole list.
+
+        Args:
+            key: function that gives the value to sort each item by
+            reverse: sort from largest to smallest if True
+
+        """
+        self[:] = sorted(self.data, key=key, reverse=reverse)
+
+    def copy(self) -> list:
+        """Return a shallow copy as a plain list, like slicing does."""
+        return self.data.copy()
+
+    def __eq__(self, other: object) -> bool:
+        """Compare list contents with another SignalingList or plain list."""
+        if isinstance(other, SignalingList):
+            return self.data == other.data
+        if isinstance(other, list):
+            return self.data == other
+        return NotImplemented
 
     def __str__(self):
         return self.data.__str__()

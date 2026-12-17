@@ -324,3 +324,73 @@ def test_reset_with_empty_scenario(model_parameters):
             assert model.value.scenario.seed_sequence.entropy == 123
     finally:
         rc.close()
+
+
+class SeededRandomWalkModel(mesa.Model):
+    """A model that forwards its seed and keyword arguments."""
+
+    def __init__(self, rng=None, **kwargs):
+        """Initialize the model."""
+        super().__init__(rng=rng, **kwargs)
+        RandomWalker.create_agents(self, 10)
+
+    def step(self):
+        """Advance the walkers."""
+        self.agents.do("step")
+
+
+@pytest.mark.parametrize("model_class", [mesa.Model, SeededRandomWalkModel])
+def test_reset_with_explicit_rng_and_default_scenario(model_class):
+    """Reset must not inject a conflicting scenario alongside an explicit rng."""
+    model = solara.reactive(model_class(rng=42))
+    old_model = model.value
+    old_model.run_for(2)
+    assert old_model.time == 2
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive({"rng": 123}),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+        assert model.value is not old_model
+        assert model.value.time == 0
+        assert model.value.scenario.seed_sequence.entropy == 123
+        assert len(model.value.agents) == len(old_model.agents)
+    finally:
+        rc.close()
+
+
+def test_reset_with_explicit_rng_and_custom_scenario():
+    """Route an explicit rng into a parameterized scenario."""
+
+    class CustomScenario(Scenario):
+        """A scenario with a configurable parameter."""
+
+        n: int = 3
+
+    model = SeededRandomWalkModel(scenario=CustomScenario(rng=42))
+
+    kwargs = _build_model_init_kwargs(
+        model,
+        {"rng": 7, "n": 9},
+        add_scenario_when_empty=True,
+        require_model_accepts_scenario=True,
+    )
+
+    assert "rng" not in kwargs
+
+    reset_model = SeededRandomWalkModel(**kwargs)
+
+    assert isinstance(reset_model.scenario, CustomScenario)
+    assert reset_model.scenario.n == 9
+    assert reset_model.scenario.seed_sequence.entropy == 7

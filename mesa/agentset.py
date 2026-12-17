@@ -31,7 +31,12 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 import numpy as np
 import pandas as pd
 
-from mesa.utils import NUMPY_NUMBER_TYPES, normalize_count, resolve_at_most
+from mesa.utils import (
+    NUMPY_NUMBER_TYPES,
+    fraction_to_count,
+    normalize_count,
+    resolve_at_most,
+)
 
 if TYPE_CHECKING:
     from mesa.agent import Agent
@@ -257,8 +262,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             for agent in self:
                 if count >= at_most:
                     break
-                if (filter_func is None or filter_func(agent)) and (
-                    not agent_type or isinstance(agent, agent_type)
+                if (agent_type is None or isinstance(agent, agent_type)) and (
+                    filter_func is None or filter_func(agent)
                 ):
                     yield agent
                     count += 1
@@ -311,7 +316,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 raise ValueError(
                     f"Fractional sample size n must be in the range (0.0, 1.0], got {n}."
                 )
-            sample_size = int(len(self) * n)
+            sample_size = fraction_to_count(n, len(self))
 
         if not replace and sample_size > len(self):
             raise ValueError(
@@ -484,12 +489,14 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         The behavior is derived from ``value`` (the same value-based rule pandas
         uses for column assignment):
 
-        - A ``list``, ``tuple``, ``numpy.ndarray`` or ``pandas.Series`` is treated
+        - A ``collections.abc.Sequence`` (such as a list, tuple or range),
+          a NumPy array with a length, a pandas Series or a pandas Index is treated
           as one value per agent and is assigned element-wise, in iteration order
           (the same order ``get`` uses), so a ``get -> transform -> set``
           round-trip stays consistent. It must have the same length as the
           AgentSet; a length mismatch raises ``ValueError``.
-        - Any other value (a scalar, a string, or any non-sequence) is broadcast:
+        - Strings, bytes, bytearrays, ``collections.UserString``, dictionaries,
+          sets (including AgentSet) and other non-sequence values are broadcast:
           every agent receives the same value.
 
         Args:
@@ -505,9 +512,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 number of agents in the AgentSet.
 
         Notes:
-            A per-agent sequence is recognized by its type (list, tuple, ndarray,
-            Series). To assign a single sequence value to every agent, broadcast
-            it explicitly, e.g. ``[value] * len(agentset)``. Elements are assigned
+            To assign a single sequence value to every agent, broadcast it
+            explicitly, e.g. ``[value] * len(agentset)``. Elements are assigned
             by reference, so a mutable element repeated this way is shared by all
             those agents and triggers a warning; give each agent its own copy if
             that is not intended.

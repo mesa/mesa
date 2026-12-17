@@ -327,6 +327,55 @@ def test_mismatched_property_layer_dimensions_returns_none_colorbar():
     assert result == (sr.backend_renderer.ax, None)
 
 
+def test_altair_canvas_with_skipped_property_layer():
+    """Altair canvas remains valid when all property layers are skipped."""
+    model = CustomModel()
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_property_layer(lambda _: None)
+
+    sr.render()
+    assert sr.property_layer_mesh is None
+    spec = sr.canvas.to_dict()
+    assert "layer" in spec or "mark" in spec
+
+    model.grid.property_layers["test"] = np.zeros((1, 1))
+    sr2 = SpaceRenderer(model, backend="altair")
+    sr2.setup_property_layer(lambda _: PropertyLayerStyle(color="red"))
+
+    with pytest.warns(UserWarning, match="Property Layer test dimensions"):
+        sr2.render()
+    assert sr2.property_layer_mesh is None
+    with pytest.warns(UserWarning, match="Property Layer test dimensions"):
+        spec2 = sr2.canvas.to_dict()
+    assert "layer" in spec2 or "mark" in spec2
+
+
+@pytest.mark.parametrize("initially_visible", [False, True])
+def test_altair_canvas_property_layer_visibility_recovers(initially_visible):
+    """An initially hidden or temporarily hidden property layer can reappear."""
+    model = CustomModel()
+    water = model.grid.property_layers["test"]
+    water.fill(int(initially_visible))
+
+    def property_layer_portrayal(_):
+        if water.any():
+            return PropertyLayerStyle(colormap="Blues", vmin=0, vmax=1)
+        return None
+
+    sr = (
+        SpaceRenderer(model, backend="altair")
+        .setup_property_layer(property_layer_portrayal)
+        .render()
+    )
+
+    for _ in range(4):
+        spec = sr.canvas.to_dict()
+        assert (sr.property_layer_mesh is not None) == bool(water.any())
+        if water.any():
+            assert spec["layer"][0]["layer"][0]["mark"]["type"] == "rect"
+        water.fill(0 if water.any() else 1)
+
+
 @pytest.mark.parametrize("with_agents", [False, True])
 def test_altair_canvas_with_property_layer(with_agents):
     """The Altair canvas should work when a property layer is drawn.
@@ -638,3 +687,4 @@ def test_altair_orthogonal_grid_lines_follow_cell_edges_and_use_integer_ticks():
         axis = structure_layer["encoding"][channel]["axis"]
         assert axis["grid"] is False
         assert axis["tickMinStep"] == 1
+        assert axis["format"] == "d"
