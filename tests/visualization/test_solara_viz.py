@@ -1607,3 +1607,29 @@ def test_input_text_preserves_text_parameters(monkeypatch, default, entered, exp
         on_change.assert_called_once_with("parameter", expected)
     finally:
         rc.close()
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        {"stroke": "red", "strokeWidth": 4, "fill": "#eeeeee"},
+        {"stroke": None},
+        {"fill": "#eeeeee"},
+    ],
+)
+def test_altair_post_process_preserves_view_configuration(view):
+    """User-defined view properties take precedence over Mesa defaults."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+
+    renderer = SpaceRenderer(model, backend="altair").render()
+    renderer.post_process = lambda chart: chart.configure_view(**view)
+
+    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+    try:
+        actual = rc.find(VegaLite).widget.spec["config"]["view"]
+        expected = {"stroke": "black", "strokeWidth": 1.5, **view}
+        for key, value in expected.items():
+            assert actual[key] == value
+    finally:
+        rc.close()
