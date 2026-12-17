@@ -66,13 +66,15 @@ class Grid(DiscreteSpace[T]):
 
     Attributes:
         dimensions (Sequence[int]): the dimensions of the grid
+        property_layers (dict[str, np.ndarray]): array-based cell properties
         torus (bool): whether the grid is a torus
         capacity (int): the capacity of a grid cell
         random (Random): the random number generator
         _try_random (bool): whether to get empty cell be repeatedly trying random cell
 
     Notes:
-        width and height are accessible via property_layers, higher dimensions can be retrieved via dimensions
+        The width and height of a two-dimensional grid are accessible via
+        ``width`` and ``height``. All dimensions are available via ``dimensions``.
 
     """
 
