@@ -393,6 +393,28 @@ def test_tram_model_reaches_every_stop_across_parameters():
         assert peak <= cruise_speed + 1e-9
 
 
+def test_tram_model_stands_still_while_dwelling():
+    """At each station the tram's speed is exactly 0, not a rounding residue.
+
+    A residue of about 1e-14 m/s left the app showing the tram as coasting
+    while it waited at a station.
+    """
+    from mesa.examples.experimental.tram_model.utils import phase  # noqa: PLC0415
+
+    scenario = TramScenario(n_stations=6, station_spacing=500.0, cruise_speed=8.0)
+    model = TransitSystem(scenario=scenario)
+    dwelling = 0
+    while not model.tram.route_complete:
+        model.step()
+        tram = model.tram
+        if tram.acceleration == 0 and abs(tram.speed) < 1e-6:
+            dwelling += 1
+            assert tram.speed == 0.0
+            assert phase(tram) in ("dwelling at station", "route complete")
+
+    assert dwelling >= scenario.dwell_time * (scenario.n_stations - 2)
+
+
 def agent_states(model):
     """Return the simple attributes of every agent, to compare two models."""
     simple = (int, float, str, bool, tuple)

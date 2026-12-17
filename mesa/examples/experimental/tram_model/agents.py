@@ -149,6 +149,8 @@ class Tram(Agent, HasEmitters):
 
     def arrive_at_station(self) -> None:
         """Come to a stop and schedule departure for the next station, if any."""
+        # Braking leaves a rounding residue of about 1e-14 m/s, so stop exactly.
+        self.speed = 0.0
         self.acceleration = 0.0
         self._segment_index += 1
 
