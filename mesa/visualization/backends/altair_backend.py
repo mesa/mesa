@@ -272,17 +272,21 @@ class AltairBackend(AbstractRenderer):
             raw_marker = get_marker(
                 aps.marker if aps.marker is not None else style_fields.get("marker")
             )
-            if raw_marker in marker_to_shape_map:
-                shape_value = marker_to_shape_map[raw_marker]
-            else:
-                if raw_marker not in unsupported_markers_warned:
+            shape_value = (
+                marker_to_shape_map.get(raw_marker)
+                if isinstance(raw_marker, str)
+                else None
+            )
+            if shape_value is None:
+                marker_label = str(raw_marker)
+                if marker_label not in unsupported_markers_warned:
                     warnings.warn(
-                        f"Marker '{raw_marker}' is not supported in Altair. "
+                        f"Marker '{marker_label}' is not supported in Altair. "
                         "Using 'circle' as default.",
                         UserWarning,
                         stacklevel=2,
                     )
-                    unsupported_markers_warned.add(raw_marker)
+                    unsupported_markers_warned.add(marker_label)
                 shape_value = "circle"
             arguments["shape"].append(shape_value)
 

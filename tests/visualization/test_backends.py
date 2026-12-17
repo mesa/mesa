@@ -436,6 +436,42 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
         plt.close(renderer.canvas.figure)
 
 
+@pytest.mark.parametrize("as_array", [False, True])
+def test_matplotlib_vertex_markers_render_at_correct_positions(as_array):
+    """Custom shapes defined by vertices render alongside ordinary markers."""
+    vertices = [(0, -1), (1, 0), (0, 1), (0.25, 0), (0, -1)]
+    marker = np.asarray(vertices) if as_array else vertices
+    markers = [marker, "o", marker]
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+    for i, shape in enumerate(markers):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.marker = shape
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker, color="red")
+    )
+    try:
+        renderer.render()
+        FigureCanvasAgg(renderer.canvas.figure).draw()
+        actual = {}
+        for collection in renderer.canvas.collections:
+            if isinstance(collection, PathCollection):
+                paths = collection.get_paths()
+                for i, (x, y) in enumerate(collection.get_offsets()):
+                    actual[(x, y)] = paths[i % len(paths)].vertices
+
+        assert set(actual) == {(0, 0), (1, 0), (2, 0)}
+        for i, shape in enumerate(markers):
+            style = MarkerStyle(shape)
+            path = style.get_path().transformed(style.get_transform())
+            np.testing.assert_allclose(actual[(i, 0)], path.vertices)
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 @pytest.mark.parametrize(
     ("markers", "zorders", "values", "scatter_kwargs", "limits", "colors"),
     [
@@ -2402,6 +2438,24 @@ def test_altair_backend_unsupported_marker_warns_and_falls_back_to_circle():
     assert list(data["shape"]) == ["circle"]
 
 
+@pytest.mark.parametrize("as_array", [False, True])
+def test_altair_vertex_markers_warn_and_fall_back(as_array):
+    """Unsupported vertex markers must warn rather than crash the Altair chart."""
+    vertices = [(0, -1), (1, 0), (0, 1), (0.25, 0), (0, -1)]
+    marker = np.asarray(vertices) if as_array else vertices
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for i in range(2):
+        CellAgent(model).cell = model.grid[i, 0]
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(marker=marker)
+    )
+    with pytest.warns(UserWarning, match="not supported in Altair") as caught:
+        renderer.render()
+    assert len(caught) == 1
+    assert renderer.agent_mesh.data["shape"].tolist() == ["circle", "circle"]
+
+
 def test_matplotlib_backend_unsupported_marker_warns_and_falls_back_to_circle():
     """Markers Matplotlib cannot draw warn and fall back to 'o' instead of raising."""
     with pytest.warns(UserWarning, match="not supported in Matplotlib"):
@@ -3037,3 +3091,31 @@ def test_single_color_property_layer_colorbar_matches_cells(grid_cls, color):
         assert legend[3] == pytest.approx(cell[3], abs=1 / 255)
     finally:
         plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_matplotlib_identical_vertex_markers_share_path(as_array):
+    """Independently created markers with equal vertices share one path."""
+    vertices = [(0, -1), (1, 0), (0, 1), (0.25, 0), (0, -1)]
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+
+    for i in range(3):
+        CellAgent(model).cell = model.grid[i, 0]
+
+    def portrayal(_):
+        marker = np.array(vertices) if as_array else list(vertices)
+        return AgentPortrayalStyle(marker=marker)
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(portrayal)
+
+    try:
+        renderer.render()
+        collections = [
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        ]
+        assert len(collections) == 1
+        assert len(collections[0].get_offsets()) == 3
+        assert len(collections[0].get_paths()) == 1
+    finally:
+        plt.close(renderer.canvas.figure)

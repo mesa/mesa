@@ -386,10 +386,15 @@ class MatplotlibBackend(AbstractRenderer):
         image_cache = {}
 
         codes = {}
-        marker_ids = np.array(
-            [codes.setdefault(m, len(codes)) for m in marker],
-            dtype=int,
-        )
+        ids = []
+        for mark in marker:
+            # Vertex sequences become hashable without changing their shape.
+            key = (
+                tuple(map(tuple, mark)) if isinstance(mark, list | np.ndarray) else mark
+            )
+            ids.append(codes.setdefault(key, len(codes)))
+
+        marker_ids = np.asarray(ids, dtype=int)
 
         # Separate image and non-image markers
         image_markers = set()
