@@ -106,6 +106,13 @@ class InteractiveConsole(code.InteractiveConsole):
         super().__init__(locals=locals_dict if locals_dict is not None else {})
         self.capturer = CaptureOutput()
 
+    def runcode(self, code):
+        """Run code and show any exception, including the SystemExit from exit()."""
+        try:
+            exec(code, self.locals)  # noqa: S102
+        except BaseException:
+            self.showtraceback()
+
     def push(self, line):
         """Push a line to the command interpreter and execute it.
 

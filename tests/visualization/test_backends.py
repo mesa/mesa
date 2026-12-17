@@ -707,6 +707,67 @@ def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
         plt.close(renderer.canvas.figure)
 
 
+@pytest.mark.parametrize(
+    "marker_pair",
+    [
+        [("o", "red"), ("x", "blue")],
+        [("x", "blue"), ("o", "red")],
+    ],
+)
+def test_matplotlib_preserves_marker_kind_order(marker_pair):
+    """Distinct marker kinds draw in deterministic first-seen group order."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    # "o" (filled) and "x" (unfilled) form separate scatter groups, so their
+    # collection order decides which overlaps the other when zorder matches.
+    for marker, color in marker_pair:
+        agent = CellAgent(model)
+        agent.cell = model.grid[1, 1]
+        agent.marker = marker
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker, color=agent.color)
+    )
+    try:
+        ax = renderer.draw_agents()
+        drawn_colors = [
+            to_hex(collection.get_edgecolors()[0]) for collection in ax.collections
+        ]
+        assert drawn_colors == [to_hex(color) for _, color in marker_pair]
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
+def test_matplotlib_preserves_image_marker_order(tmp_path):
+    """Image marker artists preserve first-seen order within the image group."""
+    first, second = tmp_path / "first.png", tmp_path / "second.png"
+    Image.new("RGBA", (12, 12), (255, 0, 0, 255)).save(first)
+    Image.new("RGBA", (12, 12), (0, 0, 255, 255)).save(second)
+
+    for paths, expected in (
+        ([str(first), str(second)], [255, 0]),
+        ([str(second), str(first)], [0, 255]),
+    ):
+        model = Model(rng=42)
+        model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+        for path in paths:
+            agent = CellAgent(model)
+            agent.cell = model.grid[1, 1]
+            agent.image_path = path
+
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda agent: AgentPortrayalStyle(marker=agent.image_path)
+        )
+        try:
+            ax = renderer.draw_agents()
+            assert [
+                int(a.offsetbox.get_data()[0, 0, 0]) for a in ax.artists
+            ] == expected
+        finally:
+            plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_draw_agents():
     """Test drawing agents."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
@@ -3138,3 +3199,57 @@ def test_matplotlib_identical_vertex_markers_share_path(as_array):
         assert len(collections[0].get_paths()) == 1
     finally:
         plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize("image_color", ["tab:blue", 100])
+@pytest.mark.parametrize(
+    ("scatter_kwargs", "limits"),
+    [
+        ({}, (1, 3)),
+        ({"vmin": 0, "vmax": 4}, (0, 4)),
+    ],
+)
+def test_matplotlib_image_markers_preserve_numeric_color_normalization(
+    tmp_path, image_color, scatter_kwargs, limits
+):
+    """Image markers must not change the numeric scatter color scale."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+    portrayals = {}
+
+    for i, color in enumerate((1, 3, image_color)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        portrayals[agent] = AgentPortrayalStyle(
+            color=color,
+            marker=str(image_path) if i == 2 else "o",
+            zorder=i + 1,
+        )
+
+    backend = MatplotlibBackend(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    backend.ax.set_xlim(-0.5, 2.5)
+    backend.ax.set_ylim(-0.5, 1.5)
+    canvas = FigureCanvasAgg(backend.fig)
+
+    try:
+        data = backend.collect_agent_data(model.grid, portrayals.get)
+        backend.draw_agents(data, cmap="viridis", **scatter_kwargs)
+        canvas.draw()
+
+        assert len(backend.ax.artists) == 1
+        assert tuple(backend.ax.artists[0].xy) == (2, 0)
+        assert len(backend.ax.collections) == 2
+
+        for collection in backend.ax.collections:
+            assert (collection.norm.vmin, collection.norm.vmax) == limits
+
+        values = (np.array([1, 3]) - limits[0]) / (limits[1] - limits[0])
+        expected = colormaps["viridis"](values)
+        actual = [c.get_facecolors()[0] for c in backend.ax.collections]
+        np.testing.assert_allclose(actual, expected)
+    finally:
+        plt.close(backend.fig)

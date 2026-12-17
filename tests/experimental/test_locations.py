@@ -324,6 +324,17 @@ def test_continuous_location_rejects_nan_and_inf(model, point):
     assert newcomer not in model.traits.active_agents
 
 
+def test_continuous_location_and_agent_reject_points_alike(model):
+    """A location and a continuous space agent give the same message for a point."""
+    citizen = Citizen(model)
+    agent = ContinuousSpaceAgent(model.opinion, model, position=[0.0, 0.0])
+    message = "point has 1 coordinate, but the space has 2 dimensions"
+    with pytest.raises(ValueError, match=message):
+        citizen.view = [0.5]
+    with pytest.raises(ValueError, match=message):
+        agent.position = [0.5]
+
+
 def test_continuous_locations_in_several_spaces(model):
     """One agent can be in several continuous spaces, next to other agents."""
     citizens = [Citizen(model) for _ in range(5)]

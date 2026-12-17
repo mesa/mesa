@@ -156,6 +156,26 @@ def test_safe_call_extraction_failure():
     assert "extraction failed" in failure.message
 
 
+@pytest.mark.parametrize(
+    "output",
+    [{"gini": pd.Series([0.1, 0.2], name="gini")}, {"gini": 0.2}, 0.2, None],
+)
+def test_safe_call_output_that_is_not_a_dataframe(output):
+    """An output that is not a dict of DataFrames fails the run at extraction."""
+
+    class _Config(RunConfiguration):
+        def extract_output(self, model):
+            return output
+
+    ref, failure = _safe_call(
+        _Config(_DummyModel, until=5), Scenario(), InMemoryWriter()
+    )
+
+    assert ref is None
+    assert failure.origin == FailureOrigin.EXTRACTING
+    assert failure.exception_type == "OutcomeExtractionException"
+
+
 def test_safe_call_writer_failure(basic_config):
     """Test the failure branch of safe call."""
     ref, failure = _safe_call(basic_config, Scenario(), _FailingWriter())

@@ -11,8 +11,10 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
+from mesa import Model
 from mesa.discrete_space import HexGrid, Network, OrthogonalMooreGrid, VoronoiGrid
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.visualization import SpaceRenderer
 from mesa.visualization.space_drawers import (
     ContinuousSpaceDrawer,
     HexSpaceDrawer,
@@ -366,6 +368,42 @@ class TestContinuousSpaceDrawer:
         drawer = ContinuousSpaceDrawer(space)
         with pytest.raises(ValueError, match=r"viz_dims must be within"):
             drawer.set_viz_dims(viz_dims)
+
+    def test_draw_matplotlib_ignores_altair_only_options_with_warning(
+        self, continuous_space
+    ):
+        """Altair-only options warn instead of dropping valid Spine kwargs."""
+        ax = Figure().add_subplot()
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Matplotlib backend: chart_height, chart_width",
+        ):
+            ContinuousSpaceDrawer(continuous_space).draw_matplotlib(
+                ax=ax,
+                chart_width=300,
+                chart_height=200,
+                color="red",
+                bounds=(0, 1),
+                fill=False,
+            )
+        for spine in ax.spines.values():
+            assert to_hex(spine.get_edgecolor()) == "#ff0000"
+            assert spine.get_bounds() == (0, 1)
+            assert spine.get_fill() is False
+
+        model = Model(rng=42)
+        model.space = continuous_space
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+            chart_width=300, chart_height=200
+        )
+        try:
+            with pytest.warns(
+                UserWarning,
+                match="unused with the Matplotlib backend: chart_height, chart_width",
+            ):
+                renderer.draw_structure()
+        finally:
+            plt.close(renderer.canvas.figure)
 
 
 class TestVoronoiSpaceDrawer:
