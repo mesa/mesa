@@ -27,8 +27,7 @@ If you would like to see an example of explicit meta-agent formation see the [wa
 
 ## Further Reading
 
-The full tutorial describing how the model is built can be found at:
-https://mesa.readthedocs.io/en/latest/tutorials/intro_tutorial.html
+The meta-agents this model uses to form alliances are described in the [meta-agents API documentation](https://mesa.readthedocs.io/latest/apis/meta_agents.html).
 
 An example of the bilateral shapley value in another model:
 [Techno-Social Energy Infrastructure Siting: Sustainable Energy Modeling Programming (SEMPro)](https://www.jasss.org/16/3/6.html)
