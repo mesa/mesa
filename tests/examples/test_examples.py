@@ -468,6 +468,30 @@ def test_epstein_max_iterations(max_iters):
     assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
 
 
+def test_epstein_probabilistically_absent_citizens():
+    """Positive citizen density can produce no citizens on a small grid."""
+    model = EpsteinCivilViolence(
+        width=4,
+        height=4,
+        scenario=EpsteinScenario(
+            rng=4,
+            citizen_density=0.1,
+            cop_density=0.1,
+            max_iters=5,
+        ),
+    )
+
+    model.run_model()
+
+    assert len(model.agents) == 4
+    assert model.time == 5
+    assert not model.running
+
+    data = model.datacollector.get_model_vars_dataframe()
+    assert len(data) == 6
+    assert (data[["active", "quiet", "arrested"]] == 0).all().all()
+
+
 @pytest.mark.parametrize("grass", [True, False])
 def test_wolf_sheep_starvation_depends_on_grass(grass):
     """Sheep should only lose energy and starve when grass is enabled."""

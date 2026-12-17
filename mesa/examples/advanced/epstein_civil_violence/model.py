@@ -118,7 +118,8 @@ class EpsteinCivilViolence(mesa.Model):
 
     def _update_counts(self):
         """Helper function for counting nr. of citizens in given state."""
-        counts = self.agents_by_type[Citizen].groupby("state").count()
+        citizens = self.agents_by_type.get(Citizen)
+        counts = citizens.groupby("state").count() if citizens is not None else {}
 
         for state in CitizenState:
             setattr(self, state.name, counts.get(state, 0))
