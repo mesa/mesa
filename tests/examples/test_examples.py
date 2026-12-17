@@ -72,9 +72,10 @@ def test_boltzmann_wealth_legend_matches_agent_colors():
     """The Wealth legend reads the values the agents are colored by."""
     from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
 
-    spec = app.post_process(app.renderer.canvas).to_dict()
-    agents = spec["layer"][-1]["encoding"]
-    assert agents["fill"]["legend"]["title"] == "Wealth"
+    spec = app.renderer.canvas.to_dict()
+    colorbar, agents = spec["layer"][-1]["layer"]
+    assert colorbar["encoding"]["fill"]["legend"]["title"] == "Wealth"
+    assert colorbar["encoding"]["fill"]["field"] == agents["encoding"]["fill"]["field"]
     # Nothing is added to the whole chart, so the grid layer keeps its lines
     assert "encoding" not in spec
 

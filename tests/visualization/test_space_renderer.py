@@ -688,3 +688,73 @@ def test_altair_orthogonal_grid_lines_follow_cell_edges_and_use_integer_ticks():
         assert axis["grid"] is False
         assert axis["tickMinStep"] == 1
         assert axis["format"] == "d"
+
+
+def _colorbar_labels(sr):
+    """Labels of the colorbars drawn by either backend."""
+    if sr.backend == "matplotlib":
+        return [cbar.ax.get_ylabel() for cbar in sr.backend_renderer._active_colorbars]
+    return [
+        encoding[channel]["legend"]["title"]
+        for encoding in _layer_encodings(sr.canvas.to_dict())
+        for channel in ("fill", "color")
+        if (encoding.get(channel) or {}).get("legend")
+    ]
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_agents_colorbar_shows_their_color_scale(backend):
+    """Colorbar draws the agents' color scale, with its label, in both backends."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_agents(
+        lambda _: AgentPortrayalStyle(color=3),
+        vmin=0,
+        vmax=10,
+        colorbar=True,
+        colorbar_label="Wealth",
+    )
+    sr.render()
+
+    assert _colorbar_labels(sr) == ["Wealth"]
+    if backend == "matplotlib":
+        norm = sr.backend_renderer._active_colorbars[0].mappable.norm
+        assert (norm.vmin, norm.vmax) == (0, 10)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(("color", "colorbar"), [(3, False), ("red", True)])
+def test_agents_colorbar_only_with_the_option_and_number_colors(
+    backend, color, colorbar
+):
+    """No colorbar unless asked for, and none for colors that aren't numbers."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_agents(lambda _: AgentPortrayalStyle(color=color), colorbar=colorbar)
+    sr.render()
+
+    assert _colorbar_labels(sr) == []
+
+
+def test_colorbar_label_needs_colorbar():
+    """A colorbar label without a colorbar is a mistake, for agents and layers."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (5, 5)), backend="altair")
+    with pytest.raises(ValueError, match="colorbar_label"):
+        sr.setup_agents(lambda _: AgentPortrayalStyle(), colorbar_label="Wealth")
+    with pytest.raises(ValueError, match="colorbar_label"):
+        PropertyLayerStyle(colormap="viridis", colorbar=False, colorbar_label="Food")
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(("label", "expected"), [(None, "food"), ("Food", "Food")])
+def test_property_layer_colorbar_label(backend, label, expected):
+    """A property layer's colorbar shows its label, or else the layer's name."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    model.grid.create_property_layer("food", default_value=1.0)
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_property_layer(
+        lambda _: PropertyLayerStyle(colormap="viridis", colorbar_label=label)
+    )
+    sr.render()
+
+    assert _colorbar_labels(sr) == [expected]

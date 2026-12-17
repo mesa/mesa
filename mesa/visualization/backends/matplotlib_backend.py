@@ -346,6 +346,8 @@ class MatplotlibBackend(AbstractRenderer):
         title = kwargs.pop("title", None)
         xlabel = kwargs.pop("xlabel", None)
         ylabel = kwargs.pop("ylabel", None)
+        colorbar = kwargs.pop("colorbar", False)
+        colorbar_label = kwargs.pop("colorbar_label", None)
 
         # The chart size is Altair's, so it doesn't stop a switch of backend
         unused = [
@@ -549,6 +551,15 @@ class MatplotlibBackend(AbstractRenderer):
             # them a second time (it warns when cmap/norm accompany RGBA colors).
             for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
                 kwargs.pop(key, None)
+            if colorbar:
+                mappable = ScalarMappable(
+                    norm=numeric_color_norm, cmap=numeric_color_map
+                )
+                self._active_colorbars.append(
+                    self.ax.get_figure().colorbar(
+                        mappable, ax=self.ax, label=colorbar_label or ""
+                    )
+                )
 
         # scatter takes a single marker, so agents are drawn together and then each
         # gets the path of its own marker. It colors filled and unfilled markers
@@ -749,6 +760,9 @@ class MatplotlibBackend(AbstractRenderer):
                 norm = Normalize(vmin=vmin, vmax=vmax)
                 sm = ScalarMappable(norm=norm, cmap=cmap)
                 sm.set_array([])
-                cbar = plt.colorbar(sm, ax=self.ax, label=layer_name)
+                label = portrayal.colorbar_label
+                cbar = plt.colorbar(
+                    sm, ax=self.ax, label=layer_name if label is None else label
+                )
                 self._active_colorbars.append(cbar)
         return self.ax, cbar

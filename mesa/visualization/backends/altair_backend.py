@@ -345,6 +345,8 @@ class AltairBackend(AbstractRenderer):
         cmap = kwargs.pop("cmap", "viridis")
         vmin = kwargs.pop("vmin", None)
         vmax = kwargs.pop("vmax", None)
+        colorbar = kwargs.pop("colorbar", False)
+        colorbar_label = kwargs.pop("colorbar_label", None)
 
         if kwargs:
             unused = ", ".join(sorted(kwargs))
@@ -462,7 +464,7 @@ class AltairBackend(AbstractRenderer):
             color_scale = _make_color_scale(
                 _sample_colors(cmap), color_min, color_max, binned=cmap.N <= _SAMPLES
             )
-            fill_encoding = alt.Fill("original_color:Q", scale=color_scale)
+            fill_encoding = alt.Fill("original_color:Q", scale=color_scale, legend=None)
         else:
             fill_encoding = alt.Fill(
                 "viz_fill_color:N",
@@ -501,22 +503,24 @@ class AltairBackend(AbstractRenderer):
             ),
         )
 
+        x_encoding = alt.X(
+            "x:Q",
+            title=xlabel,
+            scale=alt.Scale(type="linear", domain=[xmin, xmax]),
+            axis=axis,
+        )
+        y_encoding = alt.Y(
+            "y:Q",
+            title=ylabel,
+            scale=alt.Scale(type="linear", domain=[ymin, ymax]),
+            axis=axis,
+        )
         chart = (
             alt.Chart(df)
             .mark_point()
             .encode(
-                x=alt.X(
-                    "x:Q",
-                    title=xlabel,
-                    scale=alt.Scale(type="linear", domain=[xmin, xmax]),
-                    axis=axis,
-                ),
-                y=alt.Y(
-                    "y:Q",
-                    title=ylabel,
-                    scale=alt.Scale(type="linear", domain=[ymin, ymax]),
-                    axis=axis,
-                ),
+                x=x_encoding,
+                y=y_encoding,
                 size=alt.Size(
                     "size:Q",
                     legend=None,
@@ -565,6 +569,29 @@ class AltairBackend(AbstractRenderer):
             .properties(title=title, width=chart_width, height=chart_height)
             .add_params(zoom)
         )
+
+        if colorbar and color_is_numeric:
+            # Vega-Lite merges the fill and stroke legends of the agents into one of
+            # symbols, so an invisible layer with only a fill draws the colorbar,
+            # with a legend of its own. It goes below the agents, so their
+            # tooltips still show.
+            colorbar_layer = (
+                alt.Chart(df)
+                .mark_point(filled=True, opacity=0)
+                .encode(
+                    x=x_encoding,
+                    y=y_encoding,
+                    fill=alt.Fill(
+                        "original_color:Q",
+                        scale=color_scale,
+                        legend=alt.Legend(title=colorbar_label),
+                    ),
+                )
+                .properties(width=chart_width, height=chart_height)
+            )
+            return alt.layer(colorbar_layer, chart).resolve_legend(
+                fill="independent", stroke="independent"
+            )
 
         return chart
 
@@ -647,8 +674,11 @@ class AltairBackend(AbstractRenderer):
                     f"Property Layer {layer_name} portrayal must include 'color' or 'colormap'."
                 )
 
+            label = portrayal.colorbar_label
             legend = (
-                alt.Legend(title=layer_name, orient="bottom")
+                alt.Legend(
+                    title=layer_name if label is None else label, orient="bottom"
+                )
                 if portrayal.colorbar
                 else None
             )
