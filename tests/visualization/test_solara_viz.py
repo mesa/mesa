@@ -1545,6 +1545,13 @@ def test_altair_property_layers_draw_below_grid():
         rc.close()
 
 
+def _contains_rect_layer(node):
+    """Return whether a Vega-Lite spec or any sub-layer defines a rect mark."""
+    return node.get("mark", {}).get("type") == "rect" or any(
+        _contains_rect_layer(layer) for layer in node.get("layer", [])
+    )
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 @pytest.mark.parametrize("initially_visible", [False, True])
 def test_solara_viz_property_layer_visibility_recovers(backend, initially_visible):
@@ -1580,14 +1587,7 @@ def test_solara_viz_property_layer_visibility_recovers(backend, initially_visibl
     def has_overlay():
         if backend == "matplotlib":
             return bool(renderer.canvas.images)
-        spec = rc.find(VegaLite).widget.spec
-
-        def contains_rect(node):
-            return node.get("mark", {}).get("type") == "rect" or any(
-                contains_rect(layer) for layer in node.get("layer", [])
-            )
-
-        return contains_rect(spec)
+        return _contains_rect_layer(rc.find(VegaLite).widget.spec)
 
     try:
         assert has_overlay() == initially_visible
@@ -1595,6 +1595,41 @@ def test_solara_viz_property_layer_visibility_recovers(backend, initially_visibl
             model.step()
             force_update()
             assert has_overlay() == bool(model.grid.property_layers["water"].any())
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_solara_viz_draws_property_layer_configured_after_render(backend):
+    """SolaraViz draws property layers configured after the initial render."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    model.grid.create_property_layer("water", default_value=1.0)
+
+    renderer = SpaceRenderer(model, backend=backend).render()
+    if backend == "matplotlib":
+        assert len(renderer.canvas.images) == 0
+    renderer.setup_property_layer(
+        PropertyLayerStyle(colormap="Blues", vmin=0, vmax=1, colorbar=False)
+    )
+
+    _, rc = solara.render(SolaraViz(model, renderer), handle_error=False)
+    try:
+        if backend == "matplotlib":
+            assert len(renderer.canvas.images) == 1
+        else:
+            assert _contains_rect_layer(rc.find(VegaLite).widget.spec)
+
+        # Reconfiguring after a prior property-layer render invalidates the cache too.
+        renderer.setup_property_layer(
+            PropertyLayerStyle(colormap="Reds", vmin=0, vmax=1, colorbar=False)
+        )
+        force_update()
+        if backend == "matplotlib":
+            assert len(renderer.canvas.images) == 1
+            assert renderer.canvas.images[0].get_cmap().name == "Reds"
+        else:
+            assert _contains_rect_layer(rc.find(VegaLite).widget.spec)
     finally:
         rc.close()
 

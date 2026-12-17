@@ -707,6 +707,67 @@ def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
         plt.close(renderer.canvas.figure)
 
 
+@pytest.mark.parametrize(
+    "marker_pair",
+    [
+        [("o", "red"), ("x", "blue")],
+        [("x", "blue"), ("o", "red")],
+    ],
+)
+def test_matplotlib_preserves_marker_kind_order(marker_pair):
+    """Distinct marker kinds draw in deterministic first-seen group order."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    # "o" (filled) and "x" (unfilled) form separate scatter groups, so their
+    # collection order decides which overlaps the other when zorder matches.
+    for marker, color in marker_pair:
+        agent = CellAgent(model)
+        agent.cell = model.grid[1, 1]
+        agent.marker = marker
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker, color=agent.color)
+    )
+    try:
+        ax = renderer.draw_agents()
+        drawn_colors = [
+            to_hex(collection.get_edgecolors()[0]) for collection in ax.collections
+        ]
+        assert drawn_colors == [to_hex(color) for _, color in marker_pair]
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
+def test_matplotlib_preserves_image_marker_order(tmp_path):
+    """Image marker artists preserve first-seen order within the image group."""
+    first, second = tmp_path / "first.png", tmp_path / "second.png"
+    Image.new("RGBA", (12, 12), (255, 0, 0, 255)).save(first)
+    Image.new("RGBA", (12, 12), (0, 0, 255, 255)).save(second)
+
+    for paths, expected in (
+        ([str(first), str(second)], [255, 0]),
+        ([str(second), str(first)], [0, 255]),
+    ):
+        model = Model(rng=42)
+        model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+        for path in paths:
+            agent = CellAgent(model)
+            agent.cell = model.grid[1, 1]
+            agent.image_path = path
+
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda agent: AgentPortrayalStyle(marker=agent.image_path)
+        )
+        try:
+            ax = renderer.draw_agents()
+            assert [
+                int(a.offsetbox.get_data()[0, 0, 0]) for a in ax.artists
+            ] == expected
+        finally:
+            plt.close(renderer.canvas.figure)
+
+
 def test_matplotlib_backend_draw_agents():
     """Test drawing agents."""
     mb = MatplotlibBackend(space_drawer=MagicMock())

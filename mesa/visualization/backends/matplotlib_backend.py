@@ -412,15 +412,15 @@ class MatplotlibBackend(AbstractRenderer):
 
         marker_ids = np.asarray(ids, dtype=int)
 
-        # Separate image and non-image markers
-        image_markers = set()
-        regular_markers = set()
+        # Separate image and non-image markers while keeping codes' insertion order
+        image_markers = []
+        regular_markers = []
 
         for mark in codes:
             if isinstance(mark, str | os.PathLike) and os.path.isfile(mark):
-                image_markers.add(mark)
+                image_markers.append(mark)
             else:
-                regular_markers.add(mark)
+                regular_markers.append(mark)
 
         self.ax.get_figure().canvas.draw()
 
