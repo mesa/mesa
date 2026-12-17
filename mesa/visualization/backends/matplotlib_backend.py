@@ -347,6 +347,20 @@ class MatplotlibBackend(AbstractRenderer):
         xlabel = kwargs.pop("xlabel", None)
         ylabel = kwargs.pop("ylabel", None)
 
+        # The chart size is Altair's, so it doesn't stop a switch of backend
+        unused = [
+            key
+            for key in ("chart_width", "chart_height")
+            if kwargs.pop(key, None) is not None
+        ]
+        if unused:
+            warnings.warn(
+                f"The following arguments are unused with the Matplotlib backend: "
+                f"{', '.join(unused)}. They only apply with the Altair backend.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         if title is not None:
             self.ax.set_title(title)
         if xlabel is not None:
