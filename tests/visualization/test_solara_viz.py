@@ -721,6 +721,24 @@ def test_solara_viz_accepts_model_instance():
     )
 
 
+def test_interval_sliders_show_the_intervals_in_use():
+    """A slider shows its value rounded to min + k * step, so the intervals must fit."""
+    model = DummyModel()
+
+    @solara.component
+    def Page():
+        # The controls are in the sidebar, which needs an AppLayout
+        with solara.AppLayout():
+            SolaraViz(model, components=[], render_interval=10, play_interval=100)
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    for label, value in [("Render Interval (steps)", 10), ("Play Interval (ms)", 100)]:
+        slider = rc.find(vw.Slider, label=label).widget
+        assert slider.v_model == value
+        assert (value - slider.min) % slider.step == 0
+
+
 def test_step_button_stops_when_model_stops_running():
     """Step with render_interval > 1 must not step past model.running = False."""
 
