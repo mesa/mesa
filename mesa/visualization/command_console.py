@@ -221,6 +221,13 @@ class ConsoleManager:
                 more, (output, error) = self.console.push("")
                 force_update()
 
+                if more:
+                    # A blank line does not finish an open expression or string.
+                    self.buffer.append("")
+                    self.history.append(ConsoleEntry(command="", is_continuation=True))
+                    set_input_text("")
+                    return
+
                 # Remove the redundant commands from the history
                 for _ in range(len(self.buffer) - 1):
                     self.history.pop()
