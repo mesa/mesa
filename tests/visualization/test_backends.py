@@ -3091,3 +3091,31 @@ def test_single_color_property_layer_colorbar_matches_cells(grid_cls, color):
         assert legend[3] == pytest.approx(cell[3], abs=1 / 255)
     finally:
         plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_matplotlib_identical_vertex_markers_share_path(as_array):
+    """Independently created markers with equal vertices share one path."""
+    vertices = [(0, -1), (1, 0), (0, 1), (0.25, 0), (0, -1)]
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+
+    for i in range(3):
+        CellAgent(model).cell = model.grid[i, 0]
+
+    def portrayal(_):
+        marker = np.array(vertices) if as_array else list(vertices)
+        return AgentPortrayalStyle(marker=marker)
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(portrayal)
+
+    try:
+        renderer.render()
+        collections = [
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        ]
+        assert len(collections) == 1
+        assert len(collections[0].get_offsets()) == 3
+        assert len(collections[0].get_paths()) == 1
+    finally:
+        plt.close(renderer.canvas.figure)

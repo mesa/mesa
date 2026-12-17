@@ -386,24 +386,14 @@ class MatplotlibBackend(AbstractRenderer):
         image_cache = {}
 
         codes = {}
-        try:
-            ids = [codes.setdefault(m, len(codes)) for m in marker]
-        except TypeError:
-            # Vertex lists and arrays are valid markers but cannot be dict keys.
-            # Keep the usual hashable-marker path fast; reuse styles by identity
-            # for the same vertices when building the fallback groups.
-            codes.clear()
-            styles = {}
-            ids = []
-            for mark in marker:
-                try:
-                    code = codes.setdefault(mark, len(codes))
-                except TypeError:
-                    key = id(mark)
-                    if key not in styles:
-                        styles[key] = MarkerStyle(mark)
-                    code = codes.setdefault(styles[key], len(codes))
-                ids.append(code)
+        ids = []
+        for mark in marker:
+            # Vertex sequences become hashable without changing their shape.
+            key = (
+                tuple(map(tuple, mark)) if isinstance(mark, list | np.ndarray) else mark
+            )
+            ids.append(codes.setdefault(key, len(codes)))
+
         marker_ids = np.asarray(ids, dtype=int)
 
         # Separate image and non-image markers
