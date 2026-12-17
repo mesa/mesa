@@ -839,8 +839,8 @@ def ModelCreator(
     Example:
         >>> model = solara.reactive(MyModel())  # doctest: +SKIP
         >>> model_params = {
-        ...     "param1": {"type": "slider", "value": 10, "min": 0, "max": 100},
-        ...     "param2": {"type": "slider", "value": 5, "min": 1, "max": 10},
+        ...     "param1": {"type": "SliderInt", "value": 10, "min": 0, "max": 100},
+        ...     "param2": {"type": "SliderInt", "value": 5, "min": 1, "max": 10},
         ... }
         >>> creator = ModelCreator(model, model_params)  # doctest: +SKIP
         >>> creator  # doctest: +SKIP
@@ -848,7 +848,6 @@ def ModelCreator(
     Notes:
         - The `model_params` argument should be a dictionary where keys are parameter names and values either fixed values
           or are dictionaries containing parameter details such as type, value, min, and max.
-        - The `seed` argument ensures reproducibility by setting the initial seed for the model's random number generator.
         - The component provides an interface for adjusting user-defined parameters and reseeding the model.
     """
     if model_parameters is None:
