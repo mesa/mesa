@@ -90,7 +90,8 @@ class VoronoiGrid(DiscreteSpace):
             capacity=numeric_capacity, random=random, cell_klass=cell_klass
         )
         try:
-            self.centroids_coordinates = np.asarray(centroids_coordinates, dtype=float)
+            # A copy, so making it read-only below doesn't freeze the caller's array
+            self.centroids_coordinates = np.array(centroids_coordinates, dtype=float)
         except ValueError as e:
             raise ValueError(
                 "Centroid coordinates should be a homogeneous array of numbers"
@@ -285,6 +286,12 @@ class VoronoiGrid(DiscreteSpace):
             if self.capacity_function is not None:
                 # The capacity of this cell is derived from its area
                 capacity = self.capacity_function(polygon_area)
-                cell.capacity = (
-                    None if capacity is None else self._check_capacity(capacity)
-                )
+                try:
+                    cell.capacity = (
+                        None if capacity is None else self._check_capacity(capacity)
+                    )
+                except (TypeError, ValueError) as e:
+                    raise type(e)(
+                        f"The capacity function returned {capacity!r} for a cell "
+                        f"with area {polygon_area}, which is not a valid capacity: {e}"
+                    ) from e

@@ -3031,6 +3031,15 @@ def test_voronoi_accepts_any_sequence_of_points(centroids) -> None:
         )
 
 
+def test_voronoi_leaves_the_callers_centroids_writeable() -> None:
+    """The grid keeps a read-only copy of the centroids, not the caller's array."""
+    centroids = np.array(_VORONOI_CENTROIDS, dtype=float)
+    grid = VoronoiGrid(centroids, random=random.Random(42))
+    centroids[0] = [99.0, 99.0]
+    assert grid.centroids_coordinates[0].tolist() == _VORONOI_CENTROIDS[0]
+    assert not grid.centroids_coordinates.flags.writeable
+
+
 def test_voronoi_cell_positions_are_read_only_arrays() -> None:
     """Cell positions are float arrays that can't be changed in place, as on grids."""
     grid = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
@@ -3067,7 +3076,7 @@ def test_voronoi_rejects_centroids_that_are_not_points(centroids, message) -> No
 )
 def test_voronoi_callable_capacity_is_checked(capacity_function, error) -> None:
     """A capacity computed from the area must be a valid capacity (#4101)."""
-    with pytest.raises(error, match="capacity"):
+    with pytest.raises(error, match="capacity function returned"):
         VoronoiGrid(
             _VORONOI_CENTROIDS, capacity=capacity_function, random=random.Random(42)
         )
