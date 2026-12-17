@@ -392,7 +392,7 @@ class DataCollector:
                     value = reporter(model)
                 # Check if model attribute
                 elif isinstance(reporter, str):
-                    value = getattr(model, reporter, None)
+                    value = getattr(model, reporter)
                 # Check if function with arguments
                 elif isinstance(reporter, list):
                     self._check_list_reporter(var, reporter)

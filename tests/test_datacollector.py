@@ -46,6 +46,27 @@ def test_failed_model_reporter_preserves_collected_rows(collect_first):
     }
 
 
+@pytest.mark.parametrize("collect_first", [False, True])
+def test_string_reporter_propagates_property_attributeerror(collect_first):
+    """A string reporter naming a property must propagate AttributeError."""
+    model = Model()
+
+    class _Leader:
+        wealth = 10
+
+    model.leader = _Leader()
+    type(model).leader_wealth = property(lambda self: self.leader.wealth)
+
+    collector = DataCollector(model_reporters={"lw": "leader_wealth"})
+    if collect_first:
+        collector.collect(model)
+
+    model.leader = None
+
+    with pytest.raises(AttributeError):
+        collector.collect(model)
+
+
 def test_model_reporter_copy_failure_preserves_collected_rows():
     """A deepcopy failure leaves the existing model row intact."""
     model = Model()
