@@ -3138,3 +3138,57 @@ def test_matplotlib_identical_vertex_markers_share_path(as_array):
         assert len(collections[0].get_paths()) == 1
     finally:
         plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize("image_color", ["tab:blue", 100])
+@pytest.mark.parametrize(
+    ("scatter_kwargs", "limits"),
+    [
+        ({}, (1, 3)),
+        ({"vmin": 0, "vmax": 4}, (0, 4)),
+    ],
+)
+def test_matplotlib_image_markers_preserve_numeric_color_normalization(
+    tmp_path, image_color, scatter_kwargs, limits
+):
+    """Image markers must not change the numeric scatter color scale."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+    portrayals = {}
+
+    for i, color in enumerate((1, 3, image_color)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        portrayals[agent] = AgentPortrayalStyle(
+            color=color,
+            marker=str(image_path) if i == 2 else "o",
+            zorder=i + 1,
+        )
+
+    backend = MatplotlibBackend(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    backend.ax.set_xlim(-0.5, 2.5)
+    backend.ax.set_ylim(-0.5, 1.5)
+    canvas = FigureCanvasAgg(backend.fig)
+
+    try:
+        data = backend.collect_agent_data(model.grid, portrayals.get)
+        backend.draw_agents(data, cmap="viridis", **scatter_kwargs)
+        canvas.draw()
+
+        assert len(backend.ax.artists) == 1
+        assert tuple(backend.ax.artists[0].xy) == (2, 0)
+        assert len(backend.ax.collections) == 2
+
+        for collection in backend.ax.collections:
+            assert (collection.norm.vmin, collection.norm.vmax) == limits
+
+        values = (np.array([1, 3]) - limits[0]) / (limits[1] - limits[0])
+        expected = colormaps["viridis"](values)
+        actual = [c.get_facecolors()[0] for c in backend.ax.collections]
+        np.testing.assert_allclose(actual, expected)
+    finally:
+        plt.close(backend.fig)

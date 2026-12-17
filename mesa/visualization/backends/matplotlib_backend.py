@@ -488,6 +488,17 @@ class MatplotlibBackend(AbstractRenderer):
         numeric_color_map = None
         numeric_colorizer = kwargs.get("colorizer")
         colors = arguments["c"]
+        # Image marker colors are unused and must not prevent numeric
+        # scatter colors from sharing a normalization range.
+        if image_markers and colors.ndim == 1 and colors.dtype.kind == "O":
+            scatter_colors = _coerce_color_array(colors[scatter_mask].tolist())
+            if (
+                scatter_colors.size
+                and scatter_colors.ndim == 1
+                and scatter_colors.dtype.kind in "biuf"
+            ):
+                colors = np.zeros(len(colors), dtype=scatter_colors.dtype)
+                colors[scatter_mask] = scatter_colors
         precomputed_facecolors = colors.ndim == 2 and colors.shape[1] == 4
         if colors.ndim == 1 and colors.dtype.kind in "biuf":
             numeric_color_norm = (
