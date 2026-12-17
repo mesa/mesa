@@ -1145,6 +1145,9 @@ def test_fit_plot_size_keeps_the_ratio_in_the_room_left_by_axes_and_legend():
     assert _fit_plot_size((600, 500), chart, plot, None) == (503, 458)
     # A card too small for the extras still gets a drawable plot.
     assert _fit_plot_size((10, 10), chart, plot, 1.0) == (50, 50)
+    # An extreme aspect ratio never rounds a positive dimension down to zero.
+    assert _fit_plot_size((600, 392), chart, plot, 0.001) == (1, 350)
+    assert _fit_plot_size((600, 392), chart, plot, 2000.0) == (503, 1)
 
 
 def test_space_renderer_component_sizes_altair_chart_from_state():

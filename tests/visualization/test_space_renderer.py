@@ -582,6 +582,37 @@ def test_altair_missing_chart_side_follows_the_proportions_of_the_space():
     assert sizes == {(900, 450)}
 
 
+@pytest.mark.parametrize(
+    ("shape", "setup_kwargs", "expected_size", "expected_default"),
+    [
+        ((1, 1000), {}, (1, 350), (1, 350)),
+        ((1, 1000), {"chart_width": 2}, (2, 2000), (1, 350)),
+        ((1, 1000), {"chart_height": 100}, (1, 100), (1, 350)),
+        ((1000, 1), {}, (450, 1), (450, 1)),
+        ((1000, 1), {"chart_height": 2}, (2000, 2), (450, 1)),
+        ((1000, 1), {"chart_width": 100}, (100, 1), (450, 1)),
+    ],
+)
+def test_altair_narrow_grid_chart_size_does_not_divide_by_zero(
+    shape, setup_kwargs, expected_size, expected_default
+):
+    """Narrow grids keep positive chart dimensions across default and inferred sizes."""
+    model = _grid_model(OrthogonalMooreGrid, shape)
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_structure(**setup_kwargs)
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {
+        (node["width"], node["height"])
+        for node in [canvas, *canvas.get("layer", [])]
+        if "width" in node
+    }
+    assert sizes == {expected_size}
+    assert sr.space_drawer.get_chart_size() == expected_default
+
+
 def test_altair_different_chart_sizes_for_structure_and_agents_raise():
     """setup_structure and setup_agents must agree on the chart size."""
     model = _grid_model(OrthogonalMooreGrid, (10, 10))

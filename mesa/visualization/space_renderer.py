@@ -229,11 +229,17 @@ class SpaceRenderer:
                 )
             if values:
                 given[key] = values.pop()
-        if self.space_drawer.keeps_aspect:
-            if "chart_width" in given and "chart_height" not in given:
-                given["chart_height"] = round(given["chart_width"] * height / width)
-            elif "chart_height" in given and "chart_width" not in given:
-                given["chart_width"] = round(given["chart_height"] * width / height)
+        if self.space_drawer.keeps_aspect and len(given) == 1:
+            xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
+            x_range, y_range = xmax - xmin, ymax - ymin
+            if "chart_width" in given:
+                given["chart_height"] = max(
+                    1, round(given["chart_width"] * y_range / x_range)
+                )
+            else:
+                given["chart_width"] = max(
+                    1, round(given["chart_height"] * x_range / y_range)
+                )
         return {"chart_width": width, "chart_height": height, **given}
 
     def draw_structure(self, **kwargs):

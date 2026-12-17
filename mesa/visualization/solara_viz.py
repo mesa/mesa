@@ -300,7 +300,7 @@ def _fit_plot_size(
     height = max(card[1] - (chart[1] - plot[1]), _MIN_PLOT_SIZE)
     if ratio is not None:
         width, height = min(width, height * ratio), min(height, width / ratio)
-    return round(width), round(height)
+    return max(1, round(width)), max(1, round(height))
 
 
 @solara.component

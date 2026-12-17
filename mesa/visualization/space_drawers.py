@@ -256,7 +256,7 @@ class BaseSpaceDrawer:
         if x_range <= 0 or y_range <= 0:
             return max_width, max_height
         scale = min(max_width / x_range, max_height / y_range)
-        return round(x_range * scale), round(y_range * scale)
+        return max(1, round(x_range * scale)), max(1, round(y_range * scale))
 
     def get_viz_limits(self):
         """Get visualization limits for the space.
