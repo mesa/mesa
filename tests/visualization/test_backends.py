@@ -8,6 +8,7 @@ import warnings
 from typing import ClassVar
 from unittest.mock import MagicMock
 
+import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
@@ -20,7 +21,7 @@ from matplotlib.markers import MarkerStyle
 from PIL import Image
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, HexGrid
+from mesa.discrete_space import CellAgent, HexGrid, Network, VoronoiGrid
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.visualization import SpaceRenderer
@@ -1595,6 +1596,60 @@ def test_altair_backend_draw_property_layer():
             lambda l: PropertyLayerStyle(  # noqa: E741
                 color=None, colormap=None, alpha=1.0, vmin=0, vmax=1, colorbar=False
             ),
+        )
+
+
+def test_altair_backend_draw_property_layer_returns_none_when_all_skipped():
+    """Returning None or skipping all layers yields None instead of an empty LayerChart."""
+    ab = AltairBackend(space_drawer=MagicMock())
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+
+    assert ab.draw_property_layer(space, space.property_layers, lambda _: None) is None
+
+    space.property_layers["bad"] = np.zeros((1, 1))
+    with pytest.warns(UserWarning, match="Property Layer bad dimensions"):
+        assert (
+            ab.draw_property_layer(
+                space,
+                {"bad": space.property_layers["bad"]},
+                lambda _: PropertyLayerStyle(color="red"),
+            )
+            is None
+        )
+
+
+@pytest.mark.parametrize("backend_cls", [AltairBackend, MatplotlibBackend])
+@pytest.mark.parametrize(
+    "space_factory",
+    [
+        lambda: ContinuousSpace([[0, 10], [0, 10]], random=random.Random(42)),
+        lambda: Network(nx.path_graph(3), random=random.Random(42)),
+        lambda: VoronoiGrid(
+            [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], random=random.Random(42)
+        ),
+    ],
+    ids=["continuous", "network", "voronoi"],
+)
+@pytest.mark.parametrize(
+    "portrayal",
+    [lambda _: None, lambda _: PropertyLayerStyle(color="red")],
+    ids=["none-portrayal", "color-portrayal"],
+)
+def test_backend_draw_property_layer_unsupported_space(
+    backend_cls, space_factory, portrayal
+):
+    """Unsupported space types raise NotImplementedError in both backends."""
+    backend = backend_cls(space_drawer=MagicMock())
+    space = space_factory()
+
+    with pytest.raises(
+        NotImplementedError, match="Property Layer visualization not implemented"
+    ):
+        backend.draw_property_layer(
+            space,
+            {"layer": np.zeros((2, 2))},
+            portrayal,
         )
 
 
