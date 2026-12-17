@@ -91,6 +91,9 @@ class BoltzmannWealth(Model):
         agent_wealths = [agent.wealth for agent in self.agents]
         x = sorted(agent_wealths)
         n = self.num_agents
+        total_wealth = sum(x)
+        if n == 0 or total_wealth == 0:
+            return 0.0
         # Calculate using the standard formula for Gini coefficient
-        b = sum(xi * (n - i) for i, xi in enumerate(x)) / (n * sum(x))
+        b = sum(xi * (n - i) for i, xi in enumerate(x)) / (n * total_wealth)
         return 1 + (1 / n) - 2 * b
