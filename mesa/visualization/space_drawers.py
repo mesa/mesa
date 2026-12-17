@@ -327,7 +327,7 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
         # gridline styling kwargs
         line_kwargs = {
-            "color": "gray",
+            "colors": "gray",
             "linestyle": ":",
             "linewidth": 1,
             "alpha": 1,
