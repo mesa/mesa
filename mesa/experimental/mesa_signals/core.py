@@ -18,10 +18,11 @@ clean separation of concerns.
 from __future__ import annotations
 
 import copy
+import enum
 import functools
 import weakref
 from collections import defaultdict, namedtuple
-from collections.abc import Callable, Generator, Iterable, MutableSequence
+from collections.abc import Callable, Generator, Iterable, MutableSequence, Set
 from typing import Any, ClassVar, Literal
 
 from mesa.experimental.mesa_signals.signals_util import (
@@ -507,13 +508,22 @@ class HasEmitters:
     attributes; HasEmitters discovers them when the subclass is created. A
     subclass's ``__init__`` must call ``super().__init__()``.
 
-    A method decorated with ``emit`` sends a signal each time it is called. A
-    signal sent directly with ``notify`` must be declared in the class
-    attribute ``emitted_signals``, which maps an emitter name to the signal
-    types it sends, for example
-    ``emitted_signals = {"model": {ModelSignals.TIME_ADVANCING}}``. Declared
-    signals are inherited and combined with those from ``emit``; only declared
-    signals can be observed.
+    A class declares the signals it sends in the class attribute
+    ``emitted_signals``. It maps an emitter name to an enum of signal types, or
+    to a set of signal types, for example
+    ``emitted_signals = {"phases": PhaseSignals, "model": {ModelSignals.RUN_ENDED}}``.
+    The name groups related signals, and a class can declare several names.
+    A signal sent directly with ``notify`` must be declared there. A method
+    decorated with ``emit`` sends a signal each time it is called, and declares
+    that signal itself. Only declared signals can be observed.
+
+    Declarations under the same emitter name are combined, whether they come
+    from ``emitted_signals``, from ``emit``, or from a parent class. So a
+    subclass adds signals by declaring a new enum, either under a new name or
+    under a name it inherits. Signals are compared by their value, so two
+    enums under one name can't have members with the same value. An emitter
+    name can't also be the name of an Observable or computed property, because
+    the name then no longer says what sent the signal.
 
     Other code subscribes with ``observe`` (one instance) or ``observe_class``
     (all instances of the class). Handlers are called with a Message
@@ -536,7 +546,8 @@ class HasEmitters:
 
     Attributes:
         subscribers: mapping of observables/emitters and signal type to subscribers
-        observables: mapping of observables/emitters to their available signal types
+        observables: mapping of every observable and emitter name to the frozenset
+            of signal types it sends, combined over the class and its parents
 
     """
 
@@ -545,7 +556,7 @@ class HasEmitters:
     subscribers: dict[
         tuple[str, SignalType], list[weakref.ref]
     ]  # (observable_name, signal_type) -> list of weakref subscribers
-    observables: dict[str, type[SignalType] | frozenset[SignalType]]
+    observables: dict[str, frozenset[SignalType]]
 
     _class_subscribers: ClassVar[dict[tuple[str, SignalType], list[weakref.ref]]] = (
         defaultdict(list)
@@ -1014,12 +1025,24 @@ class HasEmitters:
 
 def descriptor_generator(
     cls,
-) -> Generator[tuple[str, type[SignalType] | frozenset[SignalType]]]:
-    """Yield the name and signal_types for each Observable defined on cls.
+) -> Generator[tuple[str, frozenset[SignalType]]]:
+    """Yield the name and signal types of each observable and emitter of cls.
 
-    This handles both legacy BaseObservable descriptors and new @computed_properties.
+    Observables are Observable descriptors, observable collections, and computed
+    properties. Emitters are declared in ``emitted_signals`` or through ``emit``.
+    Signal types are yielded as a frozenset, which is quicker to search than
+    an enum.
+
+    Raises:
+        TypeError: if a value in ``emitted_signals`` is not an enum or a set of
+            signal types, if members of different enums have the same value
+            under one emitter name, or if an emitter name is also the name of
+            an observable
     """
-    emitters = defaultdict(set)
+    # A list rather than a set, so members with the same value are all kept
+    # until _check_shared_values has looked at them
+    emitters = defaultdict(list)
+    observables = {}
     seen = set()
 
     for base in cls.__mro__:
@@ -1027,20 +1050,15 @@ def descriptor_generator(
 
         # Signals sent with notify() rather than through @emit
         for observable_name, signals in base_dict.get("emitted_signals", {}).items():
-            # A single signal is a string itself, so update() would add its characters
-            if isinstance(signals, str) or not all(isinstance(s, str) for s in signals):
-                raise TypeError(
-                    f"emitted_signals of {base.__name__} must map '{observable_name}' "
-                    f"to a set of signals, such as {{ModelSignals.TIME_ADVANCING}}, "
-                    f"not {signals!r}"
-                )
-            emitters[observable_name].update(signals)
+            emitters[observable_name].extend(
+                _declared_signals(base, observable_name, signals)
+            )
 
         for name, entry in base_dict.items():
             # Not shadowed, since an override can still emit through super()
             if hasattr(entry, "_mesa_signal_emitter"):
                 observable_name, signal = entry._mesa_signal_emitter
-                emitters[observable_name].add(signal)
+                emitters[observable_name].append(signal)
 
             if name in seen:
                 continue
@@ -1048,12 +1066,68 @@ def descriptor_generator(
             seen.add(name)
 
             if isinstance(entry, ComputedProperty):
-                yield name, entry.signal_types
+                observables[name] = frozenset(entry.signal_types)
             elif isinstance(entry, BaseObservable):
-                yield entry.public_name, entry.signal_types
+                observables[entry.public_name] = frozenset(entry.signal_types)
+
+    if clashes := sorted(emitters.keys() & observables.keys()):
+        raise TypeError(
+            f"{', '.join(map(repr, clashes))} of {cls.__name__} can't be both an "
+            "observable and an emitter name in emitted_signals or emit"
+        )
 
     for name, signals in emitters.items():
+        _check_shared_values(cls, name, signals)
+
+    yield from observables.items()
+    for name, signals in emitters.items():
         yield name, frozenset(signals)
+
+
+def _check_shared_values(cls: type, observable_name: str, signals: list) -> None:
+    """Check that no two enums declare a signal with the same value under one name.
+
+    Signals are compared by value, so such members would silently become one
+    signal. The same member declared twice, or a string next to the member
+    with that value, is still a single signal.
+
+    Raises:
+        TypeError: if members of different enums have the same value
+    """
+    by_value = {}
+    for signal in signals:
+        if not isinstance(signal, enum.Enum):
+            continue
+        known = by_value.setdefault(signal.value, signal)
+        if type(known) is not type(signal):
+            raise TypeError(
+                f"{type(known).__name__}.{known.name} and "
+                f"{type(signal).__name__}.{signal.name} of {cls.__name__} have "
+                f"the same value {signal.value!r} under '{observable_name}'"
+            )
+
+
+def _declared_signals(base: type, observable_name: str, signals) -> Iterable[str]:
+    """Return the signal types declared for one emitter name in emitted_signals.
+
+    Raises:
+        TypeError: if signals is not an enum or a set of signal types
+    """
+    if isinstance(signals, type) and issubclass(signals, enum.Enum):
+        members = list(signals)
+    elif isinstance(signals, Set):
+        members = signals
+    else:
+        # A dict, list, or single signal would otherwise be taken apart silently
+        members = None
+
+    if members is None or not all(isinstance(s, str) for s in members):
+        raise TypeError(
+            f"emitted_signals of {base.__name__} must map '{observable_name}' "
+            "to a SignalType enum or a set of signal types, which are strings, "
+            f"such as {{ModelSignals.TIME_ADVANCING}}, not {signals!r}"
+        )
+    return members
 
 
 def emit(observable_name, signal_to_emit, when: Literal["before", "after"] = "after"):
