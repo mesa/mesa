@@ -643,15 +643,16 @@ def ModelController(
     visualization_pause_event = solara.use_memo(threading.Event, [])
 
     error_message = solara.use_reactive(None)
-    # After an error in its step the model's state is undefined, so it can only
-    # be reset, not continued.
-    step_failed = solara.use_reactive(False)
+    # After an error the model can only be reset, not continued: after an error
+    # in its step its state is undefined, and after a failed Reset the
+    # parameters shown are not the model's.
+    needs_reset = solara.use_reactive(False)
 
     def show_step_error(error: Exception):
         """Show an error from the model's step and stop playing."""
         traceback.print_exception(error)
         error_message.value = f"error in step: {error}"
-        step_failed.value = True
+        needs_reset.value = True
         # Last, because the task that plays the model is restarted by it
         playing.value = False
 
@@ -719,7 +720,7 @@ def ModelController(
     def do_reset():
         """Reset the model to its initial state."""
         error_message.set(None)
-        step_failed.value = False
+        needs_reset.value = False
         playing.value = False
         running.value = True
         visualization_pause_event.clear()
@@ -727,14 +728,22 @@ def ModelController(
             10,
             f"creating new {type(model.value)} instance with {model_parameters.value}",
         )
-        kwargs = _build_model_init_kwargs(
-            model.value,
-            model_parameters.value,
-            add_scenario_when_empty=True,
-            require_model_accepts_scenario=True,
-        )
+        try:
+            kwargs = _build_model_init_kwargs(
+                model.value,
+                model_parameters.value,
+                add_scenario_when_empty=True,
+                require_model_accepts_scenario=True,
+            )
+            new_model = type(model.value)(**kwargs)
+        except Exception as e:
+            # for example a seed typed as text: keep the page and the current model
+            traceback.print_exception(e)
+            error_message.value = f"error in reset: {e}"
+            needs_reset.value = True
+            return
 
-        model.value = type(model.value)(**kwargs)
+        model.value = new_model
         if renderer is not None:
             renderer.value = copy_renderer(renderer.value, model.value)
             force_update()
@@ -750,13 +759,13 @@ def ModelController(
             label="▶" if not playing.value else "❚❚",
             color="primary",
             on_click=do_play_pause,
-            disabled=not running.value or step_failed.value,
+            disabled=not running.value or needs_reset.value,
         )
         solara.Button(
             label="Step",
             color="primary",
             on_click=on_step_click,
-            disabled=playing.value or not running.value or step_failed.value,
+            disabled=playing.value or not running.value or needs_reset.value,
         )
 
     if error_message.value:

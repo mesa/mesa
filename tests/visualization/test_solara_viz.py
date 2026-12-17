@@ -744,13 +744,16 @@ class FailingModel(mesa.Model):
             raise ValueError("boom")
 
 
-def _render_controller(model):
+def _render_controller(model, **kwargs):
+    if not isinstance(model, solara.Reactive):
+        model = solara.reactive(model)
     _, rc = solara.render(
         ModelController(
-            solara.reactive(model),
+            model,
             render_interval=solara.reactive(1),
             play_interval=solara.reactive(1),
             use_threads=solara.reactive(False),
+            **kwargs,
         ),
         handle_error=False,
     )
@@ -802,6 +805,41 @@ def test_model_controller_pauses_after_error_while_playing():
     assert wait_until(lambda: len(rc.find(vw.Alert)) == 0)
     assert wait_until(lambda: not _button(rc, "▶").disabled)
     assert not _button(rc, "Step").disabled
+
+
+class ScenarioModel(mesa.Model):
+    """Model that gets its seed from its scenario, as the example apps do."""
+
+    def __init__(self, scenario: Scenario = Scenario):  # noqa: D107
+        super().__init__(scenario=scenario)
+
+
+# what the "Random Seed" text box of the example apps passes for 42.0, -5, abc and ""
+@pytest.mark.parametrize("seed", [42.0, -5, "abc", ""])
+def test_model_controller_shows_error_from_reset(seed):
+    """A model that can't be created on Reset is shown as an error, and the page stays."""
+    model = solara.reactive(ScenarioModel())
+    current = model.value
+    parameters = solara.reactive({"rng": seed})
+    rc = _render_controller(model, model_parameters=parameters)
+
+    _button(rc, "Reset").click()
+    assert rc.find(vw.Alert).widget.children[0].startswith("error in reset: ")
+    assert model.value is current
+    # as after an error in a step, only Reset goes on from here
+    assert _button(rc, "Step").disabled
+    assert _button(rc, "▶").disabled
+    assert not _button(rc, "Reset").disabled
+
+    parameters.value = {"rng": 7}
+    _button(rc, "Reset").click()
+    assert len(rc.find(vw.Alert)) == 0
+    assert model.value is not current
+    # the new model got the corrected seed
+    seeded = ScenarioModel(Scenario(rng=7))
+    assert model.value.rng.random() == seeded.rng.random()
+    assert not _button(rc, "Step").disabled
+    assert not _button(rc, "▶").disabled
 
 
 def test_command_console_uses_new_model_after_reset(monkeypatch):
