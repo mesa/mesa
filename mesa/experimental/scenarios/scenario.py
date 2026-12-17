@@ -336,8 +336,14 @@ class Scenario:
            replications: the number of replications to create for each scenario
 
         Returns:
-           a list of scenario instances, with scenario ids counting from 0 in
-           row order
+           a list of scenario instances
+
+        Notes:
+            Each row becomes a scenario whose scenario_id is the row's position,
+            counting from 0 in every call. Its replications share that
+            scenario_id and get replication ids 0 to replications - 1. Scenarios
+            from separate calls therefore share ids, so build a whole design in
+            one call before passing it to run_scenarios.
 
         """
         if isinstance(experiments, pd.Series):
@@ -383,6 +389,10 @@ class Scenario:
 
         Returns:
            a list of scenario instances
+
+        Notes:
+            Scenario ids are handed out as in from_dataframe: each row's
+            scenario_id is its position, counting from 0 in every call.
 
         """
         if experiments.ndim == 1 and len(parameter_names) == 1:
