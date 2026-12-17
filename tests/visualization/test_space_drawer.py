@@ -92,6 +92,15 @@ class TestOrthogonalSpaceDrawer:
             assert to_hex(lines.get_color()[0]) == "#ff0000"
             assert lines.get_linewidth()[0] == 2
 
+    @pytest.mark.parametrize("colors", ["red", ["red", "blue"]])
+    def test_draw_matplotlib_grid_line_colors(self, orthogonal_grid, colors):
+        """The native Matplotlib colors argument sets both sets of grid lines."""
+        ax = Figure().add_subplot()
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_matplotlib(ax, colors=colors)
+        expected = ["#ff0000"] if isinstance(colors, str) else ["#ff0000", "#0000ff"]
+        for lines in ax.collections:
+            assert [to_hex(color) for color in lines.get_colors()] == expected
+
     def test_draw_altair(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
         chart = drawer.draw_altair()
