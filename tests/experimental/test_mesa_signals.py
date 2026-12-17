@@ -1346,6 +1346,73 @@ def test_class_level_subscribe():
     assert handler_calls[2] == ("active", "done")
 
 
+def test_class_level_subscribe_covers_subclasses():
+    """A subscription on a base class reaches instances of its subclasses, not of siblings."""
+
+    class Animal(HasEmitters):
+        energy = Observable()
+
+    class Sheep(Animal):
+        pass
+
+    class Wolf(Animal):
+        pass
+
+    calls = []
+
+    def on_energy(msg):
+        calls.append((type(msg.owner).__name__, msg.additional_kwargs["new"]))
+
+    sheep, wolf, animal = Sheep(), Wolf(), Animal()
+
+    Animal.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    sheep.energy = 1
+    wolf.energy = 2
+    animal.energy = 3
+    assert calls == [("Sheep", 1), ("Wolf", 2), ("Animal", 3)]
+
+    # Inside a batch, the flush finds the base-class subscription too
+    with sheep.batch():
+        sheep.energy = 4
+        sheep.energy = 5
+    assert calls[-1] == ("Sheep", 5)
+    assert len(calls) == 4
+
+    calls.clear()
+    Animal.unobserve_class("energy", ObservableSignals.CHANGED, on_energy)
+    Sheep.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    sheep.energy = 6
+    wolf.energy = 7
+    animal.energy = 8
+    assert calls == [("Sheep", 6)]
+
+    # Subscribing on both a base and a subclass reaches a subclass instance twice
+    Animal.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    calls.clear()
+    sheep.energy = 9
+    assert calls == [("Sheep", 9), ("Sheep", 9)]
+    Animal.clear_all_class_subscriptions("energy")
+    calls.clear()
+    wolf.energy = 10
+    assert calls == []
+
+    # Every user model subclasses Model
+    class MyModel(Model):
+        pass
+
+    added = []
+
+    def on_added(msg):
+        added.append(type(msg.owner).__name__)
+
+    Model.observe_class("agents", ModelSignals.AGENT_ADDED, on_added)
+    try:
+        Agent(MyModel(rng=1))
+    finally:
+        Model.unobserve_class("agents", ModelSignals.AGENT_ADDED, on_added)
+    assert added == ["MyModel"]
+
+
 def test_unobserve_class():
     """Test that class-level subscriptions can be unobserved."""
 
