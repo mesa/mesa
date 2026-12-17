@@ -44,6 +44,7 @@ from mesa.visualization.solara_viz import (
     copy_renderer,
 )
 from mesa.visualization.space_renderer import SpaceRenderer
+from mesa.visualization.utils import force_update
 
 
 class TestMakeUserInput(unittest.TestCase):  # noqa: D101
@@ -1485,6 +1486,60 @@ def test_altair_property_layers_draw_below_grid():
         assert layers[0]["layer"][0]["mark"]["type"] == "rect"
         assert layers[1]["mark"]["type"] == "rule"
         assert layers[2]["mark"]["type"] == "point"
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize("initially_visible", [False, True])
+def test_solara_viz_property_layer_visibility_recovers(backend, initially_visible):
+    """A flood overlay must reappear when water returns after a dry step."""
+
+    class FloodModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((4, 4), random=self.random)
+            self.grid.create_property_layer(
+                "water", default_value=float(initially_visible)
+            )
+
+        def step(self):
+            water = self.grid.property_layers["water"]
+            water.fill(0.0 if water.any() else 1.0)
+
+    model = FloodModel()
+
+    def property_layer_portrayal(name):
+        if model.grid.property_layers[name].any():
+            return PropertyLayerStyle(colormap="Blues", vmin=0, vmax=1, colorbar=False)
+        return None
+
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_property_layer(property_layer_portrayal)
+        .render()
+    )
+
+    _, rc = solara.render(SolaraViz(model, renderer), handle_error=False)
+
+    def has_overlay():
+        if backend == "matplotlib":
+            return bool(renderer.canvas.images)
+        spec = rc.find(VegaLite).widget.spec
+
+        def contains_rect(node):
+            return node.get("mark", {}).get("type") == "rect" or any(
+                contains_rect(layer) for layer in node.get("layer", [])
+            )
+
+        return contains_rect(spec)
+
+    try:
+        assert has_overlay() == initially_visible
+        for _ in range(3):
+            model.step()
+            force_update()
+            assert has_overlay() == bool(model.grid.property_layers["water"].any())
     finally:
         rc.close()
 

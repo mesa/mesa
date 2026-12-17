@@ -418,7 +418,7 @@ def SpaceRendererComponent(
             structure = renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             agents = renderer.draw_agents()
-        if renderer.property_layer_mesh:
+        if renderer.property_layer_portrayal is not None:
             props = renderer.draw_property_layer()
 
         spatial_charts_list = [chart for chart in [props, structure, agents] if chart]

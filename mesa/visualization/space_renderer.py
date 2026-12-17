@@ -475,7 +475,7 @@ class SpaceRenderer:
                 structure = self.draw_structure()
             if self.agent_portrayal is not None:
                 agents = self.draw_agents()
-            if self.property_layer_mesh:
+            if self.property_layer_portrayal is not None:
                 prop_layers = self.draw_property_layer()
 
             spatial_charts_list = [
