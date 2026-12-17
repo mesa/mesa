@@ -73,6 +73,8 @@ class BoidFlockers(Model):
             self.rng.random(size=(scenario.population_size, 2)) * self.space.size
         )
         directions = self.rng.uniform(-1, 1, size=(scenario.population_size, 2))
+        directions[~directions.any(axis=1)] = (1, 0)
+        directions /= np.linalg.norm(directions, axis=1, keepdims=True)
         Boid.create_agents(
             self,
             scenario.population_size,

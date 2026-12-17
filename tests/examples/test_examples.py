@@ -175,6 +175,21 @@ def test_boid_initial_headings():
         assert boid.angle == pytest.approx(math.degrees(math.atan2(dy, dx)))
 
 
+def test_boid_average_heading():
+    """Initial directions have unit length and their mean gives the flock heading."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=3))
+    directions = np.array([boid.direction for boid in model.agents])
+    np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1)
+
+    dx, dy = directions.mean(axis=0)
+    assert model.average_heading == pytest.approx(math.atan2(dy, dx))
+
+    for boid in model.agents:
+        boid.direction[:] = (0, 0)
+    model.update_average_heading()
+    assert model.average_heading == 0
+
+
 def test_boid_isolated_boids_move_at_configured_speed():
     """Boids without neighbors travel exactly `speed` units per step."""
     model = BoidFlockers(
