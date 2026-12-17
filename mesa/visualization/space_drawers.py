@@ -16,6 +16,7 @@ import pandas as pd
 from matplotlib import rcParams
 from matplotlib.cbook import normalize_kwargs
 from matplotlib.collections import LineCollection
+from matplotlib.spines import Spine
 from matplotlib.ticker import MaxNLocator
 
 import mesa
@@ -163,11 +164,11 @@ _VEGA_NAMES = {
 }
 
 
-def _altair_only_names() -> frozenset[str]:
-    """Return the names that Altair understands for grid lines and Matplotlib doesn't.
+def _altair_only_names(artist_cls: type) -> frozenset[str]:
+    """Return the names that Altair understands and a Matplotlib artist doesn't.
 
     These are Vega's mark and chart options, the chart size and Mesa's old Altair
-    grid names, without the names a Matplotlib ``LineCollection`` also accepts.
+    grid names, without the names accepted by ``artist_cls``.
     """
     names = {"chart_width", "chart_height", *_OLD_GRID_NAMES}
     for spec in (alt.MarkDef, alt.TopLevelUnitSpec):
@@ -175,14 +176,17 @@ def _altair_only_names() -> frozenset[str]:
     return frozenset(
         name
         for name in names
-        if name != "transform" and not hasattr(LineCollection, f"set_{name}")
+        if name != "transform" and not hasattr(artist_cls, f"set_{name}")
     )
 
 
-_ALTAIR_ONLY_NAMES = _altair_only_names()
+_ALTAIR_ONLY_NAMES = _altair_only_names(LineCollection)
+_ALTAIR_ONLY_SPINE_NAMES = _altair_only_names(Spine)
 
 
-def _drop_altair_only_kwargs(kwargs: dict) -> None:
+def _drop_altair_only_kwargs(
+    kwargs: dict, *, altair_only: frozenset[str] = _ALTAIR_ONLY_NAMES
+) -> None:
     """Remove the options only Altair understands from kwargs, with a warning.
 
     This lets the same arguments be used with both backends, so switching
@@ -190,8 +194,9 @@ def _drop_altair_only_kwargs(kwargs: dict) -> None:
 
     Args:
         kwargs: The options given to a Matplotlib drawer.
+        altair_only: Names unsupported by the target Matplotlib artist.
     """
-    unused = sorted(key for key in kwargs if key in _ALTAIR_ONLY_NAMES)
+    unused = sorted(key for key in kwargs if key in altair_only)
     for key in unused:
         del kwargs[key]
     if unused:
@@ -886,7 +891,9 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             ax: Matplotlib axes object to draw on.
             **draw_space_kwargs: Keyword arguments for styling the axis frame. You may
                 optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
-                n-dimensional space are projected to x/y.
+                n-dimensional space are projected to x/y. Names only Altair understands,
+                such as ``chart_width``, ``chart_height``, or ``strokeDash``, are
+                ignored with a warning.
 
         Examples:
                 linewidth=3, color="green"
@@ -901,6 +908,9 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots()
 
+        _drop_altair_only_kwargs(
+            draw_space_kwargs, altair_only=_ALTAIR_ONLY_SPINE_NAMES
+        )
         border_style = "solid" if not self.space.torus else (0, (5, 10))
         spine_kwargs = {"linewidth": 1.5, "color": "black", "linestyle": border_style}
         spine_kwargs.update(draw_space_kwargs)
