@@ -554,8 +554,10 @@ def test_wolf_sheep_rectangular():
 @pytest.mark.parametrize(
     ("resources_a", "resources_b", "expected_trades"),
     [
-        ((1000, 4000), (4000, 1000), 1499),
-        ((4000, 1000), (1000, 4000), 1499),
+        ((1000, 4000), (4000, 1000), 1500),
+        ((4000, 1000), (1000, 4000), 1500),
+        ((1, 3), (3, 1), 1),
+        ((3, 1), (1, 3), 1),
         ((10, 10), (20, 20), 0),
         ((10, 11), (11, 10), 0),
         ((11, 10), (10, 11), 0),
@@ -577,8 +579,17 @@ def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_t
 
     total_sugar = a.sugar + b.sugar
     total_spice = a.spice + b.spice
+    welfare_a = a.calculate_welfare(a.sugar, a.spice)
+    welfare_b = b.calculate_welfare(b.sugar, b.spice)
 
     a.trade(b)
+
+    if expected_trades:
+        assert a.calculate_welfare(a.sugar, a.spice) > welfare_a
+        assert b.calculate_welfare(b.sugar, b.spice) > welfare_b
+        assert a.calculate_MRS(a.sugar, a.spice) == pytest.approx(
+            b.calculate_MRS(b.sugar, b.spice)
+        )
 
     assert len(a.prices) == expected_trades
     assert a.trade_partners == [b.unique_id] * expected_trades
