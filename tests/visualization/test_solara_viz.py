@@ -196,6 +196,26 @@ def test_altair_plot_preserves_named_index(mocker):
     pd.testing.assert_frame_equal(frame, original)
 
 
+def test_altair_plot_labels_steps_as_whole_numbers(mocker):
+    """The Step axis asks for whole-number labels in a way Vega-Lite 5 keeps."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = pd.DataFrame(
+        {"Balance": [37, 51]}
+    )
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(
+        "Balance", backend="altair", post_process=post_process
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    axis = post_process.call_args.args[0].to_dict()["encoding"]["x"]["axis"]
+    assert axis["tickMinStep"] == 1
+    assert axis["format"] == "d"
+
+
 @pytest.mark.parametrize(
     ("color", "expected"),
     [("tab:orange", "#ff7f0eff"), ((1, 0, 0, 0.5), "#ff000080")],

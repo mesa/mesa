@@ -436,14 +436,14 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
                     "x:Q",
                     title=xlabel,
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], nice=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                 ),
                 x2="x2:Q",
                 y=alt.Y(
                     "y:Q",
                     title=ylabel,
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], nice=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                 ),
                 y2="y2:Q",
             )
@@ -612,13 +612,13 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], zero=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                     title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], zero=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                     title="",
                 ),
                 detail="edge_id:N",
