@@ -144,9 +144,14 @@ class Agent[M: Model]:
             AgentSet containing the agents created.
 
         Warning:
-            A list, tuple, ndarray, or pandas Series argument is treated as one
-            value per agent and must have length n; a length mismatch raises
-            ValueError. This is especially easy to hit with coordinate tuples:
+            A ``collections.abc.Sequence`` (such as a list, tuple or range),
+            a NumPy array with a length, a pandas Series or a pandas Index is
+            treated as one value per agent and must have length n; a length
+            mismatch raises ValueError. Strings, bytes, bytearrays,
+            ``collections.UserString``, dictionaries and sets (including
+            AgentSet) are broadcast instead.
+
+            The per-agent rule is especially easy to hit with coordinate tuples:
             create_agents(model, 2, pos=(10, 20)) does NOT give both agents
             pos=(10, 20); it gives agent 0 pos=10 and agent 1 pos=20, since the
             tuple's length (2) matches n (2).
