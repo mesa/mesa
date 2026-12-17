@@ -239,6 +239,11 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
 
     """
     entries = [scenario.to_dict() for scenario in scenarios]
+    for entry in entries:
+        entropy = entry["seed_sequence_entropy"]
+        if isinstance(entropy, np.ndarray):
+            entry["seed_sequence_entropy"] = entropy.tolist()
+
     content = json.dumps(entries, default=_json_default, indent=2)
     with (store_dir / SCENARIOS_MANIFEST).open("x") as f:
         f.write(content)
