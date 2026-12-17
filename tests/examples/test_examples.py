@@ -586,6 +586,40 @@ def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_t
     assert a.spice + b.spice == total_spice
 
 
+def test_sugarscape_trader_stays_on_best_current_cell():
+    """Traders consider their current cell when moving and prefer staying on ties."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=1,
+            vision_min=1,
+            vision_max=1,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    trader = next(iter(model.agents))
+    current_cell = trader.cell
+
+    # Strictly richer current cell -> trader stays put.
+    current_cell.sugar = 10
+    current_cell.spice = 10
+    for neighbor in current_cell.neighborhood:
+        neighbor.sugar = 0
+        neighbor.spice = 0
+
+    trader.move()
+    assert trader.cell is current_cell
+
+    # Equal welfare with a neighbor -> distance 0 tie-breaker keeps trader in place.
+    for neighbor in current_cell.neighborhood:
+        neighbor.sugar = 10
+        neighbor.spice = 10
+
+    trader.move()
+    assert trader.cell is current_cell
+
+
 @pytest.mark.parametrize(
     ("app_module", "model_name"),
     [
