@@ -2,6 +2,7 @@
 
 import random
 import re
+import threading
 import time
 import unittest
 from unittest.mock import Mock
@@ -17,7 +18,7 @@ from solara.widgets import VegaLite
 import mesa
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
 from mesa.experimental.scenarios import Scenario
-from mesa.visualization import command_console, make_plot_component
+from mesa.visualization import command_console, make_plot_component, solara_viz
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
 from mesa.visualization.command_console import (
@@ -1721,5 +1722,146 @@ def test_altair_post_process_preserves_view_configuration(view):
         expected = {"stroke": "black", "strokeWidth": 1.5, **view}
         for key, value in expected.items():
             assert actual[key] == value
+    finally:
+        rc.close()
+
+
+def test_model_controller_visualization_threads_exit_on_pause_reset_and_stop(
+    monkeypatch,
+):
+    """visualization_task threads must exit without leaking on pause, reset, and stop."""
+    spawned_threads: list[threading.Thread] = []
+    orig_use_thread = solara.use_thread
+
+    def tracking_use_thread(fn, dependencies=None, **kwargs):
+        def wrapper():
+            spawned_threads.append(threading.current_thread())
+            return fn()
+
+        return orig_use_thread(wrapper, dependencies=dependencies, **kwargs)
+
+    monkeypatch.setattr(solara, "use_thread", tracking_use_thread)
+    monkeypatch.setattr(solara_viz, "force_update", lambda: None)
+
+    class AutoStopModel(mesa.Model):
+        def __init__(self, stop_after=None):
+            super().__init__(rng=42)
+            self.stop_after = stop_after
+            self.steps_taken = 0
+
+        def step(self):
+            self.steps_taken += 1
+            if self.stop_after is not None and self.steps_taken >= self.stop_after:
+                self.running = False
+
+    model = solara.reactive(AutoStopModel())
+    use_threads = solara.reactive(True)
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive({}),
+            play_interval=solara.reactive(5),
+            render_interval=solara.reactive(1),
+            use_threads=use_threads,
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        rc.find(vw.Btn, children=["❚❚"]).widget.click()
+        for t in spawned_threads:
+            t.join(timeout=2)
+            assert not t.is_alive()
+
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+        for t in spawned_threads:
+            t.join(timeout=2)
+            assert not t.is_alive()
+
+        model.value = AutoStopModel(stop_after=2)
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        for t in spawned_threads:
+            t.join(timeout=2)
+            assert not t.is_alive()
+    finally:
+        rc.close()
+
+
+def test_model_controller_use_threads_toggle_updates_dependencies(monkeypatch):
+    """Toggling use_threads mid-run updates task dependencies and keeps updates flowing."""
+    task_deps_history = []
+    thread_deps_history = []
+    spawned_threads: list[threading.Thread] = []
+    update_event = threading.Event()
+    update_count = 0
+
+    orig_use_task = solara.lab.use_task
+    orig_use_thread = solara.use_thread
+
+    def tracking_use_task(fn, dependencies=None, **kwargs):
+        task_deps_history.append(list(dependencies or []))
+        return orig_use_task(fn, dependencies=dependencies, **kwargs)
+
+    def tracking_use_thread(fn, dependencies=None, **kwargs):
+        thread_deps_history.append(list(dependencies or []))
+
+        def wrapper():
+            spawned_threads.append(threading.current_thread())
+            return fn()
+
+        return orig_use_thread(wrapper, dependencies=dependencies, **kwargs)
+
+    def counting_force_update():
+        nonlocal update_count
+        update_count += 1
+        update_event.set()
+
+    monkeypatch.setattr(solara.lab, "use_task", tracking_use_task)
+    monkeypatch.setattr(solara, "use_thread", tracking_use_thread)
+    monkeypatch.setattr(solara_viz, "force_update", counting_force_update)
+
+    model = solara.reactive(mesa.Model(rng=42))
+    use_threads = solara.reactive(False)
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive({}),
+            play_interval=solara.reactive(5),
+            render_interval=solara.reactive(1),
+            use_threads=use_threads,
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        assert len(task_deps_history[-1]) == 3
+        assert len(thread_deps_history[-1]) == 3
+        assert task_deps_history[-1][2] is False
+        assert thread_deps_history[-1][2] is False
+
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        use_threads.value = True
+        assert task_deps_history[-1][2] is True
+        assert thread_deps_history[-1][2] is True
+
+        update_event.clear()
+        assert update_event.wait(timeout=2)
+
+        use_threads.value = False
+        for t in spawned_threads:
+            t.join(timeout=2)
+            assert not t.is_alive()
+
+        prev_updates = update_count
+        deadline = time.monotonic() + 2
+        while update_count == prev_updates and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert update_count > prev_updates
+
+        rc.find(vw.Btn, children=["❚❚"]).widget.click()
     finally:
         rc.close()

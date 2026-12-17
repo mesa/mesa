@@ -646,6 +646,8 @@ def ModelController(
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
     visualization_pause_event = solara.use_memo(threading.Event, [])
+    viz_generation = solara.use_memo(itertools.count, [])
+    active_viz_id = solara.use_memo(lambda: [None], [])
 
     error_message = solara.use_reactive(None)
     # After an error the model can only be reset, not continued: after an error
@@ -661,6 +663,18 @@ def ModelController(
         # Last, because the task that plays the model is restarted by it
         playing.value = False
 
+    def _wake_visualization_on_change():
+        def cleanup():
+            active_viz_id[0] = None
+            visualization_pause_event.set()
+
+        return cleanup
+
+    solara.use_effect(
+        _wake_visualization_on_change,
+        dependencies=[playing.value, running.value, use_threads.value],
+    )
+
     def step():
         try:
             while running.value and playing.value:
@@ -672,12 +686,30 @@ def ModelController(
                     visualization_pause_event.set()
         except Exception as e:
             show_step_error(e)
+            return
+        finally:
+            visualization_pause_event.set()
 
     def visualization_task():
-        if use_threads.value:
+        run_id = next(viz_generation)
+        active_viz_id[0] = run_id
+        if use_threads.value and playing.value and running.value:
+            visualization_pause_event.clear()
             try:
-                while playing.value and running.value:
+                while (
+                    active_viz_id[0] == run_id
+                    and playing.value
+                    and running.value
+                    and use_threads.value
+                ):
                     visualization_pause_event.wait()
+                    if (
+                        active_viz_id[0] != run_id
+                        or not playing.value
+                        or not running.value
+                        or not use_threads.value
+                    ):
+                        break
                     visualization_pause_event.clear()
                     force_update()
 
@@ -686,12 +718,14 @@ def ModelController(
                 traceback.print_exc()
 
     solara.lab.use_task(
-        step, dependencies=[playing.value, running.value], prefer_threaded=True
+        step,
+        dependencies=[playing.value, running.value, use_threads.value],
+        prefer_threaded=True,
     )
 
     solara.use_thread(
         visualization_task,
-        dependencies=[playing.value, running.value],
+        dependencies=[playing.value, running.value, use_threads.value],
     )
 
     @function_logger(__name__)
@@ -728,7 +762,7 @@ def ModelController(
         needs_reset.value = False
         playing.value = False
         running.value = True
-        visualization_pause_event.clear()
+        visualization_pause_event.set()
         _mesa_logger.log(
             10,
             f"creating new {type(model.value)} instance with {model_parameters.value}",
@@ -757,6 +791,8 @@ def ModelController(
     def do_play_pause():
         """Toggle play/pause."""
         playing.value = not playing.value
+        if not playing.value:
+            visualization_pause_event.set()
 
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
