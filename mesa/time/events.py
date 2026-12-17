@@ -410,7 +410,8 @@ class EventGenerator:
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
         fn = self.function() if self.function is not None else None
-        if fn is None or getattr(get_owner(fn)[1], "_removed", False):
+        owner = get_owner(fn)[1] if fn is not None else None
+        if fn is None or getattr(owner, "_removed", False):
             # Cancel the generator if weakref is dead or its agent was removed.
             # A dead callable is only worth a warning if its agent isn't gone: a
             # removed agent is collected right away, so it also shows up as dead.
@@ -434,10 +435,13 @@ class EventGenerator:
                 self._state is EventGeneratorState.ACTIVE
                 and self._current_event is None
             ):
-                # The callback didn't pause, cancel or resume it. If both the
-                # callback and the interval raise, the interval's error
-                # surfaces, with the callback's as its context.
-                self._schedule_following()
+                if getattr(owner, "_removed", False):
+                    self._end(EventGeneratorState.CANCELED)
+                else:
+                    # The callback didn't pause, cancel or resume it. If both the
+                    # callback and the interval raise, the interval's error
+                    # surfaces, with the callback's as its context.
+                    self._schedule_following()
 
     def _schedule_following(self) -> bool:
         """Schedule the next execution at now + interval, not before schedule.start.

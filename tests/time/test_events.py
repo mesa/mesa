@@ -1775,6 +1775,46 @@ class TestEventGeneratorWeakref:
             model.run_for(2.0)
         assert gen.state is EventGeneratorState.CANCELED
 
+    def test_stops_immediately_when_callback_removes_owning_agent(self):
+        """A generator cancels right away if its callback removes its owning agent."""
+
+        class SelfRemovingAgent(Agent):
+            def __init__(self, model):
+                super().__init__(model)
+                self.interval_calls = []
+
+            def act(self):
+                self.remove()
+
+            def next_interval(self, model):
+                self.interval_calls.append((self._removed, model.time))
+                return 1.0
+
+        model = Model()
+        agent = SelfRemovingAgent(model)
+        gen = model.schedule_recurring(
+            agent.act, Schedule(interval=agent.next_interval)
+        )
+
+        model.run_for(1.0)
+        assert gen.state is EventGeneratorState.CANCELED
+        assert gen.next_scheduled_time is None
+        assert gen not in model._event_generators
+        assert agent.interval_calls == [(False, 0.0)]
+
+    def test_finite_count_finishes_when_final_callback_removes_owning_agent(self):
+        """A generator reaching schedule.count on removal ends FINISHED, not CANCELED."""
+
+        class SelfRemovingAgent(Agent):
+            def act(self):
+                self.remove()
+
+        model = Model()
+        agent = SelfRemovingAgent(model)
+        gen = model.schedule_recurring(agent.act, Schedule(interval=1.0, count=1))
+        model.run_for(1.0)
+        assert gen.state is EventGeneratorState.FINISHED
+
     @pytest.mark.parametrize("removed", [False, True])
     def test_dead_partial_warns_only_while_its_agent_is_in_the_model(self, removed):
         """The generator is canceled either way, but only an active agent warns."""
