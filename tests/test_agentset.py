@@ -745,6 +745,34 @@ def test_agentset_select_by_type():
     assert len(all_agents) == len(mixed_agents)
 
 
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_select_checks_agent_type_before_filter_func(agentset_class):
+    """filter_func must not run on agents excluded by agent_type."""
+    model = Model()
+    typed_agents = [AgentTest(model) for _ in range(3)]
+    for idx, agent in enumerate(typed_agents):
+        agent.energy = idx
+    other_agents = [OtherAgentType(model) for _ in range(2)]
+    interleaved = [
+        other_agents[0],
+        typed_agents[0],
+        other_agents[1],
+        typed_agents[1],
+        typed_agents[2],
+    ]
+    agentset = agentset_class(interleaved, random=model.random)
+
+    seen = []
+
+    def high_energy(agent):
+        seen.append(agent)
+        return agent.energy >= 1
+
+    filtered = agentset.select(high_energy, agent_type=AgentTest)
+    assert list(filtered) == typed_agents[1:]
+    assert seen == typed_agents
+
+
 def test_agentset_shuffle():
     """Test AgentSet.shuffle."""
     model = Model()
