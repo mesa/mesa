@@ -16,9 +16,8 @@ it easy for users to add aggregations for their own custom signal types::
         ...
 
 Notes:
-    During a batch, computed properties may return stale cached values because
-    their triggering signals are deferred. At flush, aggregated signals dispatch
-    normally and mark computed properties dirty.
+    During a batch, computed properties are marked dirty as soon as a value
+    they depend on changes; only the signals to subscribers are deferred.
 
     During suppress, computed properties may become permanently stale because
     their triggering signals are dropped entirely.]]
@@ -187,8 +186,13 @@ class _BatchContext:
 
         if name not in self.buffer:
             self.buffer[name] = []
-            # Only capture if not already snapshotted before mutation
-            if name not in self._captured_values:
+            # Only capture if not already snapshotted before mutation. A computed
+            # property sends only old, so it needs none, and reading it here
+            # would evaluate it in the middle of the batch.
+            computed = "new" not in signal.additional_kwargs and (
+                signal.signal_type == ObservableSignals.CHANGED
+            )
+            if name not in self._captured_values and not computed:
                 current_value = getattr(signal.owner, name, None)
                 try:
                     self._captured_values[name] = list(current_value)
@@ -236,7 +240,7 @@ class _BatchContext:
 
             for signal in aggregated:
                 if self.instance._has_subscribers(signal.name, signal.signal_type):
-                    self.instance._mesa_notify(signal)
+                    self.instance._mesa_notify(signal, skip_computed=True)
 
     def capture_original_value_once(self, name, value):
         """Store the original value of an observable while batching.

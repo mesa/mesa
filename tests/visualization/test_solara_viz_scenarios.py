@@ -1,6 +1,8 @@
 """Test Solara visualizations with Scenarios."""
 
+import ipyvuetify as vw
 import numpy as np
+import pytest
 import solara
 
 import mesa
@@ -9,7 +11,13 @@ from mesa.examples.basic.boltzmann_wealth_model.model import (
     BoltzmannWealth,
 )
 from mesa.experimental.scenarios import Scenario
-from mesa.visualization.solara_viz import Slider, SolaraViz, _build_model_init_kwargs
+from mesa.visualization.solara_viz import (
+    ModelController,
+    Slider,
+    SolaraViz,
+    _build_model_init_kwargs,
+    _check_model_params,
+)
 
 
 class MyScenario(Scenario):
@@ -168,3 +176,221 @@ def test_boltzmann_scenario_integration():
     }
 
     solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
+
+
+@pytest.mark.parametrize(
+    ("model_parameters", "expected_n"),
+    [
+        ({"n": 60}, 60),
+        ({}, 50),
+    ],
+    ids=["partial-parameters", "no-parameters"],
+)
+def test_reset_preserves_existing_scenario_parameters(model_parameters, expected_n):
+    """Reset should preserve scenario parameters not exposed as controls."""
+    model = solara.reactive(
+        BoltzmannWealth(scenario=BoltzmannScenario(n=50, width=20, height=15))
+    )
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive(model_parameters),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        old_model = model.value
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+        assert model.value is not old_model
+        assert model.value.scenario.n == expected_n
+        assert model.value.scenario.width == 20
+        assert model.value.scenario.height == 15
+    finally:
+        rc.close()
+
+
+class PopulationModel(mesa.Model):
+    """A population model configured through a scenario."""
+
+    def __init__(self, scenario):
+        """Initialize agents using the scenario population."""
+        super().__init__(scenario=scenario)
+        mesa.Agent.create_agents(self, scenario.population)
+
+
+@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+def test_dynamic_scenario_parameter_validation(scenario_class):
+    """Accept parameters supplied directly to a scenario instance."""
+    model = PopulationModel(scenario=scenario_class(rng=42, population=50))
+
+    _check_model_params(
+        model,
+        {"population": Slider("Population", 50, 10, 100, 10)},
+    )
+
+
+@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+def test_reset_with_dynamic_scenario_parameters(scenario_class):
+    """Route instance-defined scenario parameters correctly on reset."""
+    model = solara.reactive(
+        PopulationModel(scenario=scenario_class(rng=42, population=50))
+    )
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive({"population": 60}),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+        assert model.value.scenario.population == 60
+        assert len(model.value.agents) == 60
+    finally:
+        rc.close()
+
+
+class RandomWalker(mesa.Agent):
+    """An agent performing a one-dimensional random walk."""
+
+    def __init__(self, model):
+        """Initialize the walker."""
+        super().__init__(model)
+        self.position = 0
+
+    def step(self):
+        """Move one unit in a randomly chosen direction."""
+        self.position += self.random.choice([-1, 1])
+
+
+class RandomWalkModel(mesa.Model):
+    """A random-walk simulation with a fixed population."""
+
+    def __init__(self, scenario):
+        """Initialize the simulation."""
+        super().__init__(scenario=scenario)
+        RandomWalker.create_agents(self, 100)
+
+    def step(self):
+        """Advance all walkers."""
+        self.agents.do("step")
+
+
+@pytest.mark.parametrize("model_parameters", [{}, {"rng": 123}])
+def test_reset_with_empty_scenario(model_parameters):
+    """Reset must recognize scenarios without user-defined parameters."""
+    model = solara.reactive(RandomWalkModel(Scenario(rng=42)))
+
+    assert not model.value.scenario
+    model.value.run_for(2)
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive(model_parameters),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        old_model = model.value
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+        assert model.value is not old_model
+        assert isinstance(model.value.scenario, Scenario)
+        assert model.value.time == 0
+        assert len(model.value.agents) == 100
+        assert all(a.position == 0 for a in model.value.agents)
+
+        if "rng" in model_parameters:
+            assert model.value.scenario.seed_sequence.entropy == 123
+    finally:
+        rc.close()
+
+
+class SeededRandomWalkModel(mesa.Model):
+    """A model that forwards its seed and keyword arguments."""
+
+    def __init__(self, rng=None, **kwargs):
+        """Initialize the model."""
+        super().__init__(rng=rng, **kwargs)
+        RandomWalker.create_agents(self, 10)
+
+    def step(self):
+        """Advance the walkers."""
+        self.agents.do("step")
+
+
+@pytest.mark.parametrize("model_class", [mesa.Model, SeededRandomWalkModel])
+def test_reset_with_explicit_rng_and_default_scenario(model_class):
+    """Reset must not inject a conflicting scenario alongside an explicit rng."""
+    model = solara.reactive(model_class(rng=42))
+    old_model = model.value
+    old_model.run_for(2)
+    assert old_model.time == 2
+
+    @solara.component
+    def Page():
+        ModelController(
+            model,
+            model_parameters=solara.reactive({"rng": 123}),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+        assert model.value is not old_model
+        assert model.value.time == 0
+        assert model.value.scenario.seed_sequence.entropy == 123
+        assert len(model.value.agents) == len(old_model.agents)
+    finally:
+        rc.close()
+
+
+def test_reset_with_explicit_rng_and_custom_scenario():
+    """Route an explicit rng into a parameterized scenario."""
+
+    class CustomScenario(Scenario):
+        """A scenario with a configurable parameter."""
+
+        n: int = 3
+
+    model = SeededRandomWalkModel(scenario=CustomScenario(rng=42))
+
+    kwargs = _build_model_init_kwargs(
+        model,
+        {"rng": 7, "n": 9},
+        add_scenario_when_empty=True,
+        require_model_accepts_scenario=True,
+    )
+
+    assert "rng" not in kwargs
+
+    reset_model = SeededRandomWalkModel(**kwargs)
+
+    assert isinstance(reset_model.scenario, CustomScenario)
+    assert reset_model.scenario.n == 9
+    assert reset_model.scenario.seed_sequence.entropy == 7

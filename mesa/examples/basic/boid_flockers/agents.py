@@ -64,7 +64,6 @@ class Boid(ContinuousSpaceAgent):
         neighbors, distances = self.get_neighbors_in_radius(radius=self.vision)
         self.neighbors = [n for n in neighbors if n is not self]
 
-        # If no neighbors, maintain current direction
         if not neighbors:
             self.position += self.direction * self.speed
             return

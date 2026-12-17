@@ -18,6 +18,7 @@ import it without creating an import cycle.
 from __future__ import annotations
 
 import math
+import sys
 import types
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -36,6 +37,7 @@ __all__ = [
     "check_time",
     "convert_numpy_scalar",
     "create_callable_reference",
+    "fraction_to_count",
     "get_owner",
     "normalize_count",
     "resolve_at_most",
@@ -82,6 +84,29 @@ def check_time(
         raise ValueError(f"{name} must be a finite number, got {value}")
 
 
+def fraction_to_count(fraction: float, size: int) -> int:
+    """Turn a fraction of ``size`` items into a whole number of items, rounding down.
+
+    ``size * fraction`` can come out just below a whole number in floating point,
+    for example ``100 * 0.29`` is ``28.999999999999996``. A result that close to a
+    whole number counts as that number, so 0.29 of 100 is 29 and not 28. Any
+    other result is rounded down, so the count never exceeds the fraction.
+
+    Args:
+        fraction: The fraction, in (0.0, 1.0].
+        size: The number of items the fraction applies to.
+
+    Returns:
+        The number of items.
+    """
+    product = size * fraction
+    nearest = round(product)
+    # size * fraction is off by at most a few units in the last place
+    if math.isclose(product, nearest, rel_tol=4 * sys.float_info.epsilon):
+        return nearest
+    return math.floor(product)
+
+
 def resolve_at_most(at_most: Any, size: int) -> int | float:
     """Turn an ``at_most`` argument into a maximum count.
 
@@ -110,7 +135,7 @@ def resolve_at_most(at_most: Any, size: int) -> int | float:
         raise ValueError(
             f"Fractional at_most must be in the range (0.0, 1.0], got {at_most}."
         )
-    return int(size * at_most)  # Note that it rounds down (floor)
+    return fraction_to_count(at_most, size)
 
 
 def convert_numpy_scalar(value: Any) -> int | float | bool:

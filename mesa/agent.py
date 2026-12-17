@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+from contextvars import ContextVar
 from random import Random
+from reprlib import recursive_repr
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
@@ -32,6 +34,10 @@ def _collect_locations(cls: type) -> tuple:
         for location in klass.__dict__.get("_mesa_declared_locations", ()):
             locations[location.name] = location
     return tuple(locations.values())
+
+
+# Set while an agent's repr is built, so agents inside it are shown by id only
+_IN_AGENT_REPR: ContextVar[bool] = ContextVar("_IN_AGENT_REPR", default=False)
 
 
 class Agent[M: Model]:
@@ -90,7 +96,16 @@ class Agent[M: Model]:
                 raise
 
     def remove(self) -> None:
-        """Remove and delete the agent from the model."""
+        """Remove and delete the agent from the model.
+
+        Handlers the agent subscribed with ``observe`` are not unsubscribed. They
+        keep running for as long as anything still holds the agent, so an agent
+        that observes something should stop observing it when it is removed::
+
+            def remove(self):
+                self.model.unobserve("time", ObservableSignals.CHANGED, self.on_time)
+                super().remove()
+        """
         with contextlib.suppress(KeyError):
             self.model.deregister_agent(self)
 
@@ -129,9 +144,14 @@ class Agent[M: Model]:
             AgentSet containing the agents created.
 
         Warning:
-            A list, tuple, ndarray, or pandas Series argument is treated as one
-            value per agent and must have length n; a length mismatch raises
-            ValueError. This is especially easy to hit with coordinate tuples:
+            A ``collections.abc.Sequence`` (such as a list, tuple or range),
+            a NumPy array with a length, a pandas Series or a pandas Index is
+            treated as one value per agent and must have length n; a length
+            mismatch raises ValueError. Strings, bytes, bytearrays,
+            ``collections.UserString``, dictionaries and sets (including
+            AgentSet) are broadcast instead.
+
+            The per-agent rule is especially easy to hit with coordinate tuples:
             create_agents(model, 2, pos=(10, 20)) does NOT give both agents
             pos=(10, 20); it gives agent 0 pos=10 and agent 1 pos=20, since the
             tuple's length (2) matches n (2).
@@ -216,6 +236,7 @@ class Agent[M: Model]:
         """Return a human-readable string representation of the agent."""
         return f"{self.__class__.__name__}, agent_id = {self.unique_id}"
 
+    @recursive_repr()
     def __repr__(self) -> str:
         """Return an unambiguous string representation including agent state."""
         # Get excluded fields (allows subclasses to override)
@@ -228,8 +249,12 @@ class Agent[M: Model]:
             if not k.startswith("_") and k not in excluded
         }
 
-        if user_attrs:
-            attr_str = ", ".join(f"{k}={v!r}" for k, v in user_attrs.items())
+        if user_attrs and not _IN_AGENT_REPR.get():
+            token = _IN_AGENT_REPR.set(True)
+            try:
+                attr_str = ", ".join(f"{k}={v!r}" for k, v in user_attrs.items())
+            finally:
+                _IN_AGENT_REPR.reset(token)
             return f"<{self.__class__.__name__} id={self.unique_id} {attr_str}>"
         else:
             return f"<{self.__class__.__name__} id={self.unique_id}>"

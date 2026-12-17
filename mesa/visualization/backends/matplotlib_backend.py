@@ -9,7 +9,14 @@ import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
-from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgba
+from matplotlib.colors import (
+    LinearSegmentedColormap,
+    LogNorm,
+    Normalize,
+    is_color_like,
+    to_rgba,
+    to_rgba_array,
+)
 from matplotlib.figure import Figure
 from matplotlib.markers import MarkerStyle
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
@@ -97,10 +104,7 @@ def _to_numpy_argument_array(key: str, value: list) -> np.ndarray:
         if not any(edgecolor is not None for edgecolor in value):
             return np.asarray([])
 
-        normalized = [
-            edgecolor if edgecolor is not None else "none" for edgecolor in value
-        ]
-        return _coerce_color_array(normalized)
+        return _coerce_color_array(value)
 
     if key == "c":
         return _coerce_color_array(value)
@@ -197,6 +201,7 @@ class MatplotlibBackend(AbstractRenderer):
 
         # Warn only once per call instead of once per agent
         dict_portrayal_warned = False
+        tooltip_warned = False
 
         for agent in space.agents:
             portray_input = agent_portrayal(agent)
@@ -245,7 +250,7 @@ class MatplotlibBackend(AbstractRenderer):
                     )
             else:
                 aps = portray_input
-                if aps.tooltip is not None:
+                if aps.tooltip is not None and not tooltip_warned:
                     warnings.warn(
                         "The 'tooltip' attribute in AgentPortrayalStyle is "
                         "only supported by the Altair backend. "
@@ -253,10 +258,13 @@ class MatplotlibBackend(AbstractRenderer):
                         UserWarning,
                         stacklevel=2,
                     )
+                    tooltip_warned = True
 
             # Determine final position without mutating aps in-place
-            if aps.x is None and aps.y is None:
+            if aps.x is None or aps.y is None:
                 agent_x, agent_y = self._get_agent_pos(agent, space)
+                agent_x = aps.x if aps.x is not None else agent_x
+                agent_y = aps.y if aps.y is not None else agent_y
             else:
                 agent_x, agent_y = aps.x, aps.y
 
@@ -276,8 +284,14 @@ class MatplotlibBackend(AbstractRenderer):
                 if isinstance(color, int | float | np.number)
                 else to_rgba("none" if color is None else color, alpha=alpha)
             )
-            arguments["marker"].append(get_marker(aps.marker))
-            arguments["zorder"].append(aps.zorder)
+            arguments["marker"].append(
+                get_marker(
+                    aps.marker if aps.marker is not None else style_fields.get("marker")
+                )
+            )
+            arguments["zorder"].append(
+                aps.zorder if aps.zorder is not None else style_fields.get("zorder")
+            )
             arguments["alpha"].append(alpha)
             arguments["edgecolors"].append(
                 to_rgba(aps.edgecolors, alpha=alpha)
@@ -333,6 +347,20 @@ class MatplotlibBackend(AbstractRenderer):
         xlabel = kwargs.pop("xlabel", None)
         ylabel = kwargs.pop("ylabel", None)
 
+        # The chart size is Altair's, so it doesn't stop a switch of backend
+        unused = [
+            key
+            for key in ("chart_width", "chart_height")
+            if kwargs.pop(key, None) is not None
+        ]
+        if unused:
+            warnings.warn(
+                f"The following arguments are unused with the Matplotlib backend: "
+                f"{', '.join(unused)}. They only apply with the Altair backend.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         if title is not None:
             self.ax.set_title(title)
         if xlabel is not None:
@@ -351,23 +379,36 @@ class MatplotlibBackend(AbstractRenderer):
         msize = arguments["s"]
 
         # Validate edge arguments
+        from mesa.visualization.components import AgentPortrayalStyle  # noqa: PLC0415
+
+        default_linewidth = AgentPortrayalStyle.linewidths
         for entry in ["edgecolors", "linewidths"]:
             if len(arguments[entry]) == 0:
                 arguments.pop(entry)
             elif entry in kwargs:
-                raise ValueError(
-                    f"{entry} is specified in agent portrayal and via plotting kwargs, "
-                    "you can only use one or the other"
-                )
+                if entry == "linewidths" and np.all(
+                    arguments[entry] == default_linewidth
+                ):
+                    arguments.pop(entry)
+                else:
+                    raise ValueError(
+                        f"{entry} is specified in agent portrayal and via plotting kwargs, "
+                        "you can only use one or the other"
+                    )
 
         # Cache for loaded images and their zoom factors
         image_cache = {}
 
         codes = {}
-        marker_ids = np.array(
-            [codes.setdefault(m, len(codes)) for m in marker],
-            dtype=int,
-        )
+        ids = []
+        for mark in marker:
+            # Vertex sequences become hashable without changing their shape.
+            key = (
+                tuple(map(tuple, mark)) if isinstance(mark, list | np.ndarray) else mark
+            )
+            ids.append(codes.setdefault(key, len(codes)))
+
+        marker_ids = np.asarray(ids, dtype=int)
 
         # Separate image and non-image markers
         image_markers = set()
@@ -380,6 +421,14 @@ class MatplotlibBackend(AbstractRenderer):
                 regular_markers.add(mark)
 
         self.ax.get_figure().canvas.draw()
+
+        # AnnotationBbox only accepts properties it has a setter for, while
+        # arguments such as cmap are meant for scatter
+        image_kwargs = {
+            key: value
+            for key, value in kwargs.items()
+            if callable(getattr(AnnotationBbox, f"set_{key}", None))
+        }
 
         scatter_mask = np.ones(len(marker), dtype=bool)
         for mark in image_markers:
@@ -431,7 +480,7 @@ class MatplotlibBackend(AbstractRenderer):
                                 frameon=False,
                                 pad=0.0,
                                 zorder=z_order,
-                                **kwargs,
+                                **image_kwargs,
                             )
                             self.ax.add_artist(ab)
 
@@ -439,6 +488,17 @@ class MatplotlibBackend(AbstractRenderer):
         numeric_color_map = None
         numeric_colorizer = kwargs.get("colorizer")
         colors = arguments["c"]
+        # Image marker colors are unused and must not prevent numeric
+        # scatter colors from sharing a normalization range.
+        if image_markers and colors.ndim == 1 and colors.dtype.kind == "O":
+            scatter_colors = _coerce_color_array(colors[scatter_mask].tolist())
+            if (
+                scatter_colors.size
+                and scatter_colors.ndim == 1
+                and scatter_colors.dtype.kind in "biuf"
+            ):
+                colors = np.zeros(len(colors), dtype=scatter_colors.dtype)
+                colors[scatter_mask] = scatter_colors
         precomputed_facecolors = colors.ndim == 2 and colors.shape[1] == 4
         if colors.ndim == 1 and colors.dtype.kind in "biuf":
             numeric_color_norm = (
@@ -446,21 +506,42 @@ class MatplotlibBackend(AbstractRenderer):
                 if numeric_colorizer is not None
                 else kwargs.get("norm")
             )
-            if not isinstance(numeric_color_norm, Normalize):
+            own_norm = not isinstance(numeric_color_norm, Normalize)
+            if own_norm:
                 numeric_color_norm = ScalarMappable(norm=numeric_color_norm).norm
-                numeric_color_norm.vmin = kwargs.get("vmin")
-                numeric_color_norm.vmax = kwargs.get("vmax")
             # Share the scale across groups; image colors do not contribute.
             numeric_color_norm.autoscale_None(
                 np.ma.masked_invalid(colors[scatter_mask])
             )
+            if own_norm:
+                # Start from the norm's own limits, because a named norm such as
+                # "log" skips colors it can't show. They are None without colors.
+                numeric_color_norm.vmin, numeric_color_norm.vmax = (
+                    self._resolve_value_range(
+                        np.array(
+                            [numeric_color_norm.vmin, numeric_color_norm.vmax],
+                            dtype=float,
+                        ),
+                        kwargs.get("vmin"),
+                        kwargs.get("vmax"),
+                    )
+                )
+                # Widening below vmax by one can cross zero on a log scale.
+                if (
+                    isinstance(numeric_color_norm, LogNorm)
+                    and kwargs.get("vmin") is None
+                    and kwargs.get("vmax") is not None
+                    and numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax
+                ):
+                    numeric_color_norm.vmin = numeric_color_norm.vmax / 2
             numeric_color_map = (
                 numeric_colorizer.cmap
                 if numeric_colorizer is not None
                 else get_colormap(kwargs.get("cmap", "viridis"), "agents")
             )
-            rgba = np.asarray(numeric_color_map(numeric_color_norm(colors)))
-            rgba[:, 3] = arguments["alpha"]
+            rgba = np.asarray(
+                numeric_color_map(numeric_color_norm(colors), alpha=arguments["alpha"])
+            )
             rgba[~np.isfinite(colors), 3] = 0
             arguments["c"] = rgba
             precomputed_facecolors = True
@@ -469,29 +550,97 @@ class MatplotlibBackend(AbstractRenderer):
             for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
                 kwargs.pop(key, None)
 
+        # scatter takes a single marker, so agents are drawn together and then each
+        # gets the path of its own marker. It colors filled and unfilled markers
+        # differently, so those stay apart.
+        paths = {}
+        marker_kinds = np.zeros(len(codes), dtype=int)
+        kinds = {}
         for mark in regular_markers:
-            mask_marker = marker_ids == codes[mark]
+            style = mark if isinstance(mark, MarkerStyle) else MarkerStyle(mark)
+            code = codes[mark]
+            paths[code] = style.get_path().transformed(style.get_transform())
+            kind = (style.is_filled(), style.get_fillstyle() == "none")
+            marker_kinds[code] = kinds.setdefault(kind, len(kinds))
+        distinct_markers = list(codes)
 
-            unique_zorders = np.unique(zorder[mask_marker])
+        for z_order in np.unique(zorder[scatter_mask]):
+            for (filled, hollow), kind in kinds.items():
+                mask = (
+                    scatter_mask
+                    & (zorder == z_order)
+                    & (marker_kinds[marker_ids] == kind)
+                )
+                if not mask.any():
+                    continue
+                group_ids = marker_ids[mask]
 
-            for z_order in unique_zorders:
-                zorder_mask = (zorder == z_order) & mask_marker
+                scatter_args = {k: v[mask] for k, v in arguments.items()}
 
-                scatter_args = {k: v[zorder_mask] for k, v in arguments.items()}
+                edges = scatter_args.get("edgecolors")
+                if (
+                    edges is not None
+                    and edges.ndim == 1
+                    and edges.dtype == object
+                    and any(edge is None for edge in edges)
+                ):
+                    if all(edge is None for edge in edges):
+                        scatter_args.pop("edgecolors")
+                    elif filled and not hollow:
+                        default = plt.rcParams["scatter.edgecolors"]
+                        scatter_args["edgecolors"] = _coerce_color_array(
+                            [
+                                edge
+                                if edge is not None
+                                else (
+                                    face
+                                    if default == "face"
+                                    else to_rgba(default, alpha=alpha)
+                                )
+                                for edge, face, alpha in zip(
+                                    edges,
+                                    scatter_args["c"],
+                                    scatter_args["alpha"],
+                                    strict=True,
+                                )
+                            ]
+                        )
+                    else:
+                        scatter_args["edgecolors"] = _coerce_color_array(
+                            ["none" if edge is None else edge for edge in edges]
+                        )
+
                 scatter_kwargs = kwargs.copy()
                 if precomputed_facecolors:
+                    # Apply per-agent opacity to a shared outline color too.
+                    edgecolor = scatter_kwargs.get("edgecolors")
+                    if (
+                        edgecolor is not None
+                        and is_color_like(edgecolor)
+                        and not (
+                            isinstance(edgecolor, str) and edgecolor.lower() == "none"
+                        )
+                    ):
+                        rgba = to_rgba(edgecolor)
+                        if np.any(scatter_args["alpha"] != rgba[3]):
+                            scatter_kwargs["edgecolors"] = to_rgba_array(
+                                np.asarray([rgba]),
+                                alpha=scatter_args["alpha"],
+                            )
                     scatter_args.pop("alpha")
                     for key in ("alpha", "colorizer", "cmap", "norm", "vmin", "vmax"):
                         scatter_kwargs.pop(key, None)
 
                 collection = self.ax.scatter(
-                    loc_x[zorder_mask],
-                    loc_y[zorder_mask],
-                    marker=mark,
+                    loc_x[mask],
+                    loc_y[mask],
+                    marker=distinct_markers[group_ids[0]],
                     zorder=z_order,
                     **scatter_args,
                     **scatter_kwargs,
                 )
+                if (group_ids != group_ids[0]).any():
+                    collection.set_paths([paths[code] for code in group_ids])
                 if numeric_color_norm is not None:
                     collection.set_cmap(numeric_color_map)
                     collection.set_norm(numeric_color_norm)
@@ -510,6 +659,11 @@ class MatplotlibBackend(AbstractRenderer):
             tuple: (matplotlib.axes.Axes, colorbar), where colorbar is None if no
             property layer is drawn or no colorbar is created.
         """
+        if not isinstance(space, OrthogonalGrid | HexGrid):
+            raise NotImplementedError(
+                f"Property Layer visualization not implemented for {type(space)}"
+            )
+
         cbar = None
         # Draw each layer
         for layer_name, layer in property_layers.items():
@@ -543,7 +697,8 @@ class MatplotlibBackend(AbstractRenderer):
             if color:
                 rgba_color = to_rgba(color)
                 cmap = LinearSegmentedColormap.from_list(
-                    layer_name, [(0, 0, 0, 0), (*rgba_color[:3], alpha)]
+                    layer_name,
+                    [(*rgba_color[:3], 0), (*rgba_color[:3], rgba_color[3] * alpha)],
                 )
             elif colormap:
                 cmap = get_colormap(colormap, layer_name)
@@ -556,7 +711,7 @@ class MatplotlibBackend(AbstractRenderer):
             if isinstance(space, OrthogonalGrid):
                 if color:
                     data = data.T
-                    norm = Normalize(vmin=vmin, vmax=vmax)
+                    norm = Normalize(vmin=vmin, vmax=vmax, clip=True)
                     normalized_data = np.where(np.isfinite(data), norm(data), 0.0)
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
@@ -571,7 +726,7 @@ class MatplotlibBackend(AbstractRenderer):
                         vmax=vmax,
                         origin="lower",
                     )
-            elif isinstance(space, HexGrid):
+            else:
                 hexagons = self.space_drawer.hexagons
                 norm = Normalize(vmin=vmin, vmax=vmax)
                 # hexagons follow space.all_cells, which is x-major like data
@@ -581,17 +736,13 @@ class MatplotlibBackend(AbstractRenderer):
                     normalized_colors = np.where(np.isfinite(colors), norm(colors), 0.0)
                     normalized_colors = np.clip(normalized_colors, 0, 1)
                     rgba_colors = np.full((len(colors), 4), rgba_color)
-                    rgba_colors[:, 3] = normalized_colors * alpha
+                    rgba_colors[:, 3] *= normalized_colors * alpha
                 else:
                     rgba_colors = cmap(norm(np.ma.masked_invalid(colors)))
                     rgba_colors[..., 3] *= alpha
 
                 collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)
                 self.ax.add_collection(collection)
-            else:
-                raise NotImplementedError(
-                    f"Property Layer visualization not implemented for {type(space)}"
-                )
 
             # Add colorbar if requested
             if portrayal.colorbar:

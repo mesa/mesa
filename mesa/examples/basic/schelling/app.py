@@ -72,7 +72,7 @@ model_params = {
 }
 
 # Note: Models with images as markers are very performance intensive.
-model1 = Schelling(scenario=SchellingScenario())
+model1 = Schelling(scenario=SchellingScenario(rng=42, minority_pc=0.2))
 renderer = SpaceRenderer(model1, backend="matplotlib").setup_agents(agent_portrayal)
 # Here we use renderer.render() to render the agents and grid in one go.
 # This function always renders the grid and then renders the agents or

@@ -1,5 +1,6 @@
 """Altair based solara components for plotting model measures."""
 
+import warnings
 from collections.abc import Callable
 
 import altair as alt
@@ -8,7 +9,11 @@ import pandas as pd
 import solara
 from matplotlib import rcParams
 
-from mesa.visualization.utils import convert_to_vega_color, update_counter
+from mesa.visualization.utils import (
+    convert_to_vega_color,
+    missing_measure_message,
+    update_counter,
+)
 
 
 def make_altair_plot_component(
@@ -16,6 +21,7 @@ def make_altair_plot_component(
     post_process: Callable | None = None,
     page: int = 0,
     grid=False,
+    save_format=None,
 ):
     """Create a plotting function for a specified measure.
 
@@ -24,10 +30,18 @@ def make_altair_plot_component(
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         page: Page number where the plot should be displayed.
         grid: Bool to draw grid or not.
+        save_format: Unused with the Altair backend, it only applies with Matplotlib.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
     """
+    if save_format is not None:
+        warnings.warn(
+            "save_format is unused with the Altair backend. "
+            "It only applies with the Matplotlib backend.",
+            UserWarning,
+            stacklevel=3,  # the make_plot_component call
+        )
 
     def MakePlotAltair(model):
         return PlotAltair(model, measure, post_process=post_process, grid=grid)
@@ -53,12 +67,19 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     update_counter.get()
     df = model.datacollector.get_model_vars_dataframe()
 
-    y_title = "Value"
+    # As in Matplotlib, only a single measure gives the y-axis a title
+    y_title = None
     if isinstance(measure, str):
         measures_to_plot = [measure]
         y_title = measure
     else:
         measures_to_plot = list(dict.fromkeys(measure))
+
+    # A measure that the collector never created is an error, not something to
+    # plot around: a typo in a measure name has to fail loudly.
+    for m in measures_to_plot:
+        if m not in df.columns:
+            raise KeyError(missing_measure_message(m, df.columns))
 
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
@@ -73,7 +94,10 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         alt.Chart(df_long)
         .mark_line()
         .encode(
-            x=alt.X("Step:Q", axis=alt.Axis(tickMinStep=1, title="Step", grid=grid)),
+            x=alt.X(
+                "Step:Q",
+                axis=alt.Axis(tickMinStep=1, format="d", title="Step", grid=grid),
+            ),
             y=alt.Y("Value:Q", axis=alt.Axis(title=y_title, grid=grid)),
             tooltip=["Step", "Measure", "Value"],
         )
