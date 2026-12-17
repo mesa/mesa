@@ -336,7 +336,8 @@ class Scenario:
            replications: the number of replications to create for each scenario
 
         Returns:
-           a list of scenario instances
+           a list of scenario instances, with scenario ids counting from 0 in
+           row order
 
         """
         if isinstance(experiments, pd.Series):
