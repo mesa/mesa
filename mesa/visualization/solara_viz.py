@@ -193,7 +193,6 @@ def SolaraViz(
                 on_value=reactive_play_interval.set,
                 min=1,
                 max=500,
-                step=10,
             )
             solara.SliderInt(
                 label="Render Interval (steps)",
@@ -201,7 +200,6 @@ def SolaraViz(
                 on_value=reactive_render_interval.set,
                 min=1,
                 max=100,
-                step=2,
             )
             if reactive_use_threads.value:
                 solara.Text("Increase play interval to avoid skipping plots")
