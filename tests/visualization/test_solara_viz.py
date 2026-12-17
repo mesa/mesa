@@ -1298,12 +1298,15 @@ def test_console_multiline_completion_triggers_force_update(monkeypatch):
 
 
 @pytest.mark.parametrize("special_cmd", ["tips", "history", "cls"])
-def test_console_special_commands_mid_block_preserve_history(special_cmd):
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_console_special_commands_mid_block_preserve_history(special_cmd, blank_line):
     """Special commands inside a multi-line block do not corrupt history."""
     model = mesa.Model(rng=42)
     console = ConsoleManager(model=model)
 
     console.execute_code("msg = '''", lambda _: None)
+    if blank_line:
+        console.execute_code("", lambda _: None)
     console.execute_code(special_cmd, lambda _: None)
     console.execute_code("'''", lambda _: None)
 
@@ -1311,11 +1314,39 @@ def test_console_special_commands_mid_block_preserve_history(special_cmd):
     assert len(entries) == 1
     assert not entries[0].is_continuation
     assert not entries[0].is_error
-    assert entries[0].command == f"msg = '''\n{special_cmd}\n'''"
+    prefix = "\n" if blank_line else ""
+    assert entries[0].command == f"msg = '''\n{prefix}{special_cmd}\n'''"
+    assert console.locals_dict["msg"] == f"\n{prefix}{special_cmd}\n"
 
     if special_cmd == "cls":
         console.execute_code("cls", lambda _: None)
         assert console.get_entries() == []
+
+
+def test_console_blank_line_inside_multiline_expression():
+    """Keep a pending expression intact until Python finishes executing it."""
+    model = mesa.Model(rng=42)
+    console = ConsoleManager(model=model)
+    commands = [
+        "model.parameters = {",
+        "    'width': 20,",
+        "",
+        "    'height': 10,",
+        "}",
+    ]
+
+    for command in commands[:-1]:
+        console.execute_code(command, lambda _: None)
+        assert console.get_entries()[-1].is_continuation
+
+    console.execute_code(commands[-1], lambda _: None)
+
+    assert model.parameters == {"width": 20, "height": 10}
+    entries = console.get_entries()
+    assert len(entries) == 1
+    assert entries[0].command == "\n".join(commands)
+    assert not entries[0].is_continuation
+    assert not entries[0].is_error
 
 
 PLOT_COMPONENTS = {"matplotlib": PlotMatplotlib, "altair": PlotAltair}
