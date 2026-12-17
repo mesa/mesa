@@ -2220,3 +2220,24 @@ def test_signaling_list_equality():
     assert a.items != [1, 3]
     assert a.items != c.items
     assert a.items != (1, 2)
+
+
+def test_removed_agent_stops_handling_signals():
+    """A removed agent's handler isn't called, even while something still refers to it."""
+
+    class Sheep(Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.seen = []
+            model.observe("time", ObservableSignals.CHANGED, self.on_time)
+
+        def on_time(self, signal):
+            self.seen.append(self.model.time)
+
+    model = Model(rng=42)
+    sheep = Sheep(model)
+    model.run_until(2)
+    sheep.remove()  # the test still holds sheep, like a partner agent would
+    model.run_until(4)
+
+    assert sheep.seen == [1.0, 2.0]
