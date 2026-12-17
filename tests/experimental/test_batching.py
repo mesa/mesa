@@ -310,6 +310,280 @@ def test_batch_computed_staleness():
     assert obj.doubled == 40
 
 
+def test_batch_computed_read_mid_batch_then_dependency_returns_to_original():
+    """A mid-batch computed read is invalidated after a net-zero scalar change."""
+
+    class Forager(HasEmitters):
+        energy = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.energy = 10
+
+        @computed_property
+        def hungry(self):
+            return self.energy < 5
+
+    forager = Forager()
+    handler = Mock()
+    forager.observe("hungry", ObservableSignals.CHANGED, handler)
+    assert forager.hungry is False
+
+    # Leave the computed property dirty when the batch starts.
+    forager.energy = 9
+    forager.energy = 10
+    assert forager._computed_hungry.is_dirty
+    handler.assert_called_once()
+    handler.reset_mock()
+
+    with forager.batch():
+        forager.energy -= 6
+        assert forager.hungry is True
+        forager.energy += 6
+
+    # The mid-batch evaluation must be invalidated even though energy has no
+    # net change and its own aggregated signal is therefore dropped.
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {"old": True}
+    assert forager.energy == 10
+    assert forager.hungry is False
+
+
+def test_batch_computed_read_then_net_change_uses_aggregated_invalidation():
+    """A non-zero aggregate invalidates a computed read exactly once."""
+
+    class Forager(HasEmitters):
+        energy = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.energy = 10
+
+        @computed_property
+        def hungry(self):
+            return self.energy < 5
+
+    forager = Forager()
+    handler = Mock()
+    forager.observe("hungry", ObservableSignals.CHANGED, handler)
+    assert forager.hungry is False
+
+    forager.energy = 9
+    forager.energy = 10
+    handler.reset_mock()
+
+    with forager.batch():
+        forager.energy -= 6
+        assert forager.hungry is True
+        forager.energy += 5
+
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {"old": True}
+    assert forager.energy == 9
+    assert forager.hungry is False
+
+
+def test_batch_computed_read_net_zero_and_net_change_dependencies_notify_once():
+    """A net-zero dependency does not duplicate another dependency's invalidation."""
+
+    class Forager(HasEmitters):
+        energy = Observable()
+        temperature = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.energy = 10
+            self.temperature = 20
+
+        @computed_property
+        def hungry(self):
+            return self.energy < 5 and self.temperature < 10
+
+    forager = Forager()
+    assert forager.hungry is False
+    forager.energy = 9
+    forager.energy = 10
+
+    observed_values = []
+
+    def read_after_invalidation(_signal):
+        observed_values.append(forager.hungry)
+
+    forager.observe("hungry", ObservableSignals.CHANGED, read_after_invalidation)
+
+    with forager.batch():
+        forager.energy -= 6
+        forager.temperature = 5
+        assert forager.hungry is True
+        forager.energy += 6
+        forager.temperature += 1
+
+    assert observed_values == [False]
+    assert forager.energy == 10
+    assert forager.temperature == 6
+    assert forager.hungry is False
+
+
+def test_batch_invalidation_precedes_unrelated_notifications_without_duplicates():
+    """Net-zero and net-change dependencies invalidate before other observers run."""
+
+    class Forager(HasEmitters):
+        energy = Observable()
+        temperature = Observable()
+        trigger = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.energy = 10
+            self.temperature = 20
+            self.trigger = 0
+
+        @computed_property
+        def total(self):
+            return self.energy + self.temperature
+
+    forager = Forager()
+    assert forager.total == 30
+
+    # Leave the computed property dirty when the batch starts.
+    forager.energy = 9
+    forager.energy = 10
+
+    computed_handler = Mock()
+    forager.observe("total", ObservableSignals.CHANGED, computed_handler)
+    values_read_by_trigger = []
+
+    def read_total_on_trigger(_signal):
+        values_read_by_trigger.append(forager.total)
+
+    forager.observe("trigger", ObservableSignals.CHANGED, read_total_on_trigger)
+
+    with forager.batch():
+        # Buffer this unrelated signal first so its callback runs before the
+        # real aggregate for temperature during the flush.
+        forager.trigger = 1
+        forager.energy = 5
+        assert forager.total == 25
+        forager.energy = 10  # net-zero dependency
+        forager.temperature = 21  # dependency with a non-empty aggregate
+
+    # The trigger callback must see the final value, not the mid-batch value.
+    assert values_read_by_trigger == [31]
+    # Pre-invalidation and the later temperature aggregate produce one notice.
+    computed_handler.assert_called_once()
+    assert computed_handler.call_args.args[0].additional_kwargs == {"old": 25}
+    assert forager.total == 31
+
+
+def test_batch_observable_list_first_computed_read_then_net_zero_mutation():
+    """A first in-batch computed read is invalidated after a later list mutation."""
+
+    class Basket(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.items = [1]
+
+        @computed_property
+        def total(self):
+            return sum(self.items)
+
+    basket = Basket()
+
+    with basket.batch():
+        basket.items.append(10)
+        assert basket.total == 11
+        basket.items.pop()
+
+    assert list(basket.items) == [1]
+    assert basket.total == 1
+
+
+def test_batch_computed_read_with_explicit_list_dependency_then_net_zero_change():
+    """Explicit ListSignals.SET dependencies track raw list mutations."""
+
+    class Basket(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.items = [1]
+
+        @computed_property(dependencies=[("items", ListSignals.SET)])
+        def total(self):
+            # Read the backing list directly so this test exercises only the
+            # explicit dependency, not dynamic dependency tracking.
+            return sum(self._items)
+
+    basket = Basket()
+
+    with basket.batch():
+        basket.items.append(10)
+        assert basket.total == 11
+        basket.items.pop()
+
+    assert list(basket.items) == [1]
+    assert basket.total == 1
+
+
+def test_batch_computed_read_with_explicit_dependency_then_net_zero_change():
+    """Explicit computed dependencies are tracked when evaluated inside a batch."""
+
+    class ExplicitForager(HasEmitters):
+        energy = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.energy = 10
+
+        @computed_property(dependencies=[("energy", ObservableSignals.CHANGED)])
+        def hungry(self):
+            return self._energy < 5
+
+    forager = ExplicitForager()
+    assert forager.hungry is False
+    forager.energy = 9
+    forager.energy = 10
+    assert forager._computed_hungry.is_dirty
+
+    with forager.batch():
+        forager.energy -= 6
+        assert forager.hungry is True
+        forager.energy += 6
+
+    assert forager.hungry is False
+
+
+def test_batch_computed_read_in_nested_batch_is_invalidated_after_parent_mutation():
+    """Computed reads in nested batches retain their position in the parent buffer."""
+
+    class Forager(HasEmitters):
+        energy = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.energy = 10
+
+        @computed_property
+        def hungry(self):
+            return self.energy < 5
+
+    forager = Forager()
+    assert forager.hungry is False
+    forager.energy = 9
+    forager.energy = 10
+    assert forager._computed_hungry.is_dirty
+
+    with forager.batch():
+        forager.energy -= 6
+        with forager.batch():
+            assert forager.hungry is True
+        forager.energy += 6
+
+    assert forager.hungry is False
+
+
 def test_batch_computed_on_other_object():
     """Computed that depends on another object's Observable updates after the batch."""
     source = MyObj(10)
@@ -752,3 +1026,137 @@ def test_suppress_inside_nested_batch_snapshot():
     signal = handler.call_args[0][0]
     assert signal.additional_kwargs["old"] == [1, 2, 3]
     assert signal.additional_kwargs["new"] == [1, 2, 3, 4, 5]
+
+
+def test_batch_preinvalidation_ignores_duplicate_explicit_and_dynamic_subscriptions():
+    """The same aggregate is ignored by every subscription for a computed state."""
+
+    class Forager(HasEmitters):
+        energy = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.energy = 10
+
+        @computed_property(dependencies=[("energy", ObservableSignals.CHANGED)])
+        def hungry(self):
+            return self.energy < 5
+
+    forager = Forager()
+    read_during_dispatch = False
+    values_read = []
+
+    # Register before the computed property subscribes. This handler recomputes
+    # the property between its explicit and dynamic dependency callbacks.
+    def read_hungry_on_energy(_signal):
+        if read_during_dispatch:
+            values_read.append(forager.hungry)
+
+    forager.observe("energy", ObservableSignals.CHANGED, read_hungry_on_energy)
+    assert forager.hungry is False
+
+    # Leave the computed property dirty before entering the batch.
+    forager.energy = 9
+    forager.energy = 10
+
+    changed_handler = Mock()
+    forager.observe("hungry", ObservableSignals.CHANGED, changed_handler)
+    read_during_dispatch = True
+
+    with forager.batch():
+        forager.energy = 4
+        assert forager.hungry is True
+        forager.energy = 8
+
+    # The earlier dependency handler reads the recomputed value. Both
+    # subscriptions must continue ignoring the same aggregate message.
+    assert values_read == [False]
+    changed_handler.assert_called_once()
+    assert changed_handler.call_args.args[0].additional_kwargs == {"old": True}
+    assert forager.hungry is False
+
+
+def test_batch_preinvalidation_ignores_aggregates_for_dependencies_read_earlier():
+    """Pre-invalidation suppresses aggregates for all dependencies read by the state."""
+
+    class Mixed(HasEmitters):
+        first = Observable()
+        second = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.first = 1
+            self.second = 0
+
+        @computed_property
+        def total(self):
+            return self.first + self.second
+
+    obj = Mixed()
+    assert obj.total == 1
+
+    # Make the computed property dirty before the batch so it is recomputed
+    # after the first dependency changes inside the batch.
+    obj.first = 2
+    observed = []
+
+    def read_after_invalidation(signal):
+        observed.append((signal.additional_kwargs["old"], obj.total))
+
+    obj.observe("total", ObservableSignals.CHANGED, read_after_invalidation)
+
+    with obj.batch():
+        obj.second = 1  # Nonzero aggregate, observed by the computed read.
+        assert obj.total == 3
+        obj.first = 3
+        obj.first = 2  # Net-zero after the read, causing pre-invalidation.
+
+    # The callback recomputes using final values. The earlier second aggregate
+    # must not invalidate the state again after that recomputation.
+    assert observed == [(3, 3)]
+    assert obj.total == 3
+
+
+def test_batch_preinvalidation_suppresses_aggregate_for_new_dynamic_dependency():
+    """Pre-invalidation also covers dependencies discovered by callback recomputation."""
+
+    class Conditional(HasEmitters):
+        use_first = Observable()
+        first = Observable()
+        second = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.use_first = False
+            self.first = 1
+            self.second = 10
+
+        @computed_property
+        def selected(self):
+            return self.first if self.use_first else self.second
+
+    obj = Conditional()
+    assert obj.selected == 10
+
+    # Dirty the state without changing the final branch.
+    obj.use_first = True
+    obj.use_first = False
+    assert obj._computed_selected.is_dirty
+
+    observed = []
+
+    def read_after_invalidation(signal):
+        observed.append((signal.additional_kwargs["old"], obj.selected))
+
+    obj.observe("selected", ObservableSignals.CHANGED, read_after_invalidation)
+
+    with obj.batch():
+        obj.use_first = True
+        obj.second = 11
+        assert obj.selected == 1  # Recomputes onto the first branch.
+        obj.use_first = False  # Net-zero after the read; selects second again.
+
+    # The invalidation callback recomputes onto second (11). Its aggregate
+    # must not invalidate the new dependency a second time.
+    assert observed == [(1, 11)]
+    assert obj.selected == 11

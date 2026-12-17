@@ -245,6 +245,7 @@ class ComputedState:
 
     __slots__ = [
         "__weakref__",
+        "_batch_signals_to_ignore",
         "dependencies",
         "func",
         "is_dirty",
@@ -274,6 +275,9 @@ class ComputedState:
         self.func = func
         self.value = None
         self.is_dirty = True
+        # Identities of buffered aggregate messages already covered by a
+        # batch-level invalidation. This is empty outside an active flush.
+        self._batch_signals_to_ignore: set[int] = set()
         self.parents: weakref.WeakKeyDictionary[HasEmitters, dict[str, Any]] = (
             weakref.WeakKeyDictionary()
         )
@@ -293,6 +297,10 @@ class ComputedState:
                     self.dependencies.append((obs_name, ALL))
 
     def _set_dirty(self, signal):
+        # Keep the marker until the batch flush finishes: the same handler can
+        # be registered for both an explicit signal type and ALL.
+        if id(signal) in self._batch_signals_to_ignore:
+            return
         if not self.is_dirty:
             self.is_dirty = True
             self.owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
@@ -374,6 +382,7 @@ class ComputedState:
         copied.func = self.func
         copied.value = copy.deepcopy(self.value, memo)
         copied.is_dirty = self.is_dirty
+        copied._batch_signals_to_ignore = set()
         copied.dependencies = copy.deepcopy(self.dependencies, memo)
         copied.parents = weakref.WeakKeyDictionary(
             {
@@ -409,6 +418,7 @@ class ComputedState:
             self.func = state["func"]
         self.value = state["value"]
         self.is_dirty = state["is_dirty"]
+        self._batch_signals_to_ignore = set()
         self.dependencies = state["dependencies"]
         self.parents = weakref.WeakKeyDictionary(state["parents"])
 
@@ -473,10 +483,30 @@ def computed_property(
                         if changed:
                             break
 
-                if changed:
+                evaluated = changed
+                if evaluated:
                     state.evaluate()
 
                 state.is_dirty = False
+
+                if evaluated:
+                    # Remember the dependency states observed by this evaluation.
+                    # If a later mutation is buffered and aggregates to no net
+                    # change, the cached intermediate result still needs invalidation.
+                    for parent, observations in state.parents.items():
+                        batch_context = parent._batch_context
+                        if batch_context is not None:
+                            for attr in observations:
+                                batch_context.register_computed_read(attr, state)
+
+                    batch_context = self._batch_context
+                    if batch_context is not None:
+                        for attr, signal_type in state.dependencies:
+                            batch_context.register_computed_read(
+                                attr,
+                                state,
+                                None if signal_type is ALL else signal_type,
+                            )
 
             if CURRENT_COMPUTED is not None:
                 CURRENT_COMPUTED._record_access(

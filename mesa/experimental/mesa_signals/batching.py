@@ -35,10 +35,10 @@ import functools
 from typing import TYPE_CHECKING, Any
 
 from .signal_types import ListSignals, ObservableSignals
-from .signals_util import Message, SignalType, _has_changed
+from .signals_util import ALL, Message, SignalType, _has_changed
 
 if TYPE_CHECKING:
-    from .core import HasEmitters
+    from .core import ComputedState, HasEmitters
 
 __all__ = ["aggregate"]
 
@@ -157,7 +157,13 @@ class _BatchContext:
     batch, and only the outermost batch aggregates and dispatches.
     """
 
-    __slots__ = ["_captured_values", "_previous", "buffer", "instance"]
+    __slots__ = [
+        "_captured_values",
+        "_computed_reads",
+        "_previous",
+        "buffer",
+        "instance",
+    ]
 
     def __init__(self, instance: HasEmitters):
         self.instance = instance
@@ -166,11 +172,44 @@ class _BatchContext:
             str, list[Message]
         ] = {}  # we cannot use defaultdict here because of snapshot on first entry
         self._captured_values: dict[str, Any] = {}
+        # Computed states evaluated during the batch, with the number of
+        # buffered signals already observed for each dependency at evaluation.
+        self._computed_reads: dict[
+            str, dict[ComputedState, dict[SignalType | None, int]]
+        ] = {}
 
     def __enter__(self):
         self._previous = self.instance._batch_context
         self.instance._batch_context = self
         return self
+
+    def _signal_count(self, name: str, signal_type: SignalType | None) -> int:
+        """Return the buffered signal count for a dependency."""
+        signals = self.buffer.get(name, ())
+        if signal_type is None:
+            return len(signals)
+        if signal_type == ListSignals.SET:
+            # List mutations are aggregated into SET, regardless of their
+            # individual raw signal types (APPENDED, REMOVED, and so on).
+            return sum(
+                isinstance(signal.signal_type, ListSignals) for signal in signals
+            )
+        return sum(signal.signal_type == signal_type for signal in signals)
+
+    def register_computed_read(
+        self,
+        name: str,
+        state: ComputedState,
+        signal_type: SignalType | None = None,
+    ) -> None:
+        """Record how many buffered changes a computed state has observed.
+
+        If another matching signal for this dependency arrives later in the
+        batch, the computed state must be invalidated at flush even when the
+        dependency's aggregate has no net change. ``None`` means all signal types.
+        """
+        reads = self._computed_reads.setdefault(name, {}).setdefault(state, {})
+        reads[signal_type] = self._signal_count(name, signal_type)
 
     def capture(self, signal: Message):
         """Capture a signal and add it to the buffer.
@@ -205,7 +244,17 @@ class _BatchContext:
             return False
 
         if self._previous is not None:
-            # Nested batch: merge buffer into parent
+            # Nested batch: merge computed reads, adjusting their signal counts
+            # by the signals already buffered in the parent context.
+            for name, reads in self._computed_reads.items():
+                parent_reads = self._previous._computed_reads.setdefault(name, {})
+                for state, signal_reads in reads.items():
+                    parent_signal_reads = parent_reads.setdefault(state, {})
+                    for signal_type, observed_count in signal_reads.items():
+                        offset = self._previous._signal_count(name, signal_type)
+                        parent_signal_reads[signal_type] = offset + observed_count
+
+            # Merge buffered signals into parent.
             for name, signals in self.buffer.items():
                 if name not in self._previous.buffer:
                     self._previous.buffer[name] = []
@@ -225,18 +274,91 @@ class _BatchContext:
         return False
 
     def _flush(self):
-        """Aggregate buffered signals and dispatch them."""
+        """Aggregate buffered signals, invalidating reads missed by net-zero changes."""
+        aggregated_by_name = {}
         for name, signals in self.buffer.items():
             if not signals:
                 continue
 
             signal_type = signals[0].signal_type
             value = self._captured_values.get(name, None)
-            aggregated = aggregate(signal_type, signals, value=value)
+            aggregated_by_name[name] = aggregate(signal_type, signals, value=value)
 
-            for signal in aggregated:
-                if self.instance._has_subscribers(signal.name, signal.signal_type):
-                    self.instance._mesa_notify(signal)
+        # A computed property may be evaluated after an intermediate mutation.
+        # If another matching mutation follows, it must be invalidated even when
+        # the dependency's aggregate is empty because the batch has no net change.
+        # All affected states are invalidated before dispatch so callbacks cannot
+        # read an intermediate cached value while other aggregates are pending.
+        states_with_later_changes: dict[ComputedState, set[int]] = {}
+        for name, reads in self._computed_reads.items():
+            aggregated = aggregated_by_name.get(name, ())
+            for state, signal_reads in reads.items():
+                dynamic_dependencies = state.parents.get(self.instance, {})
+                explicit_dependencies = {
+                    signal_type
+                    for dependency_name, signal_type in state.dependencies
+                    if dependency_name == name
+                }
+                changed_after_read = [
+                    signal_type
+                    for signal_type, observed_count in signal_reads.items()
+                    if self._signal_count(name, signal_type) > observed_count
+                    and (
+                        (
+                            signal_type is None
+                            and (
+                                name in dynamic_dependencies
+                                or ALL in explicit_dependencies
+                            )
+                        )
+                        or signal_type in explicit_dependencies
+                    )
+                ]
+                if not changed_after_read:
+                    continue
+
+                states_with_later_changes.setdefault(state, set())
+
+        # A pre-invalidation callback can recompute a state and discover a
+        # different set of dynamic dependencies. That recomputation sees the
+        # final values of the entire batch, so suppress every buffered aggregate
+        # for this state, including signals for dependencies discovered during
+        # the callback.
+        all_aggregated_signal_ids = {
+            id(signal)
+            for aggregated in aggregated_by_name.values()
+            for signal in aggregated
+        }
+        for ignored_signals in states_with_later_changes.values():
+            ignored_signals.update(all_aggregated_signal_ids)
+
+        invalidated_states = [
+            state for state in states_with_later_changes if not state.is_dirty
+        ]
+        for state, ignored_signals in states_with_later_changes.items():
+            state._batch_signals_to_ignore.update(ignored_signals)
+
+        # Mark every affected state before notifying anyone: an observer of one
+        # computed property may read another property affected by this batch.
+        for state in invalidated_states:
+            state.is_dirty = True
+
+        try:
+            for state in invalidated_states:
+                state.owner.notify(
+                    state.name, ObservableSignals.CHANGED, old=state.value
+                )
+
+            for aggregated in aggregated_by_name.values():
+                for signal in aggregated:
+                    if self.instance._has_subscribers(signal.name, signal.signal_type):
+                        self.instance._mesa_notify(signal)
+        finally:
+            # Ignore only the exact buffered aggregate messages already covered
+            # by pre-invalidation. New signals emitted by callbacks must still
+            # invalidate computed states normally.
+            for state, ignored_signals in states_with_later_changes.items():
+                state._batch_signals_to_ignore.difference_update(ignored_signals)
 
     def capture_original_value_once(self, name, value):
         """Store the original value of an observable while batching.
