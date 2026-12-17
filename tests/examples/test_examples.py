@@ -279,6 +279,21 @@ def test_pd_grid():  # noqa: D103
     assert ref() is None
 
 
+def test_pd_grid_app_draws_its_largest_grid():
+    """The app draws the largest grid its sliders allow."""
+    from mesa.examples.advanced.pd_grid import app  # noqa: PLC0415
+    from mesa.visualization import SpaceRenderer  # noqa: PLC0415
+
+    size = app.model_params["width"].max
+    model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42, width=size, height=size))
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_agents(app.pd_agent_portrayal).render()
+
+    spec = renderer.canvas.to_dict()
+    agents = spec["datasets"][spec["layer"][-1]["data"]["name"]]
+    assert len(agents) == size**2
+
+
 def test_sugarscape_g1mt():  # noqa: D103
     from mesa.examples.advanced.sugarscape_g1mt import app  # noqa: PLC0415
     from mesa.examples.advanced.sugarscape_g1mt.model import (  # noqa: PLC0415
