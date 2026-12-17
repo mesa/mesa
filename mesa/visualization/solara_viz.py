@@ -400,7 +400,16 @@ def SpaceRendererComponent(
             renderer.draw_property_layer()
 
         if renderer.post_process:
+            figure = renderer.canvas.get_figure()
+            existing_axes = set(figure.axes)
             renderer.post_process(renderer.canvas)
+
+            # Track colorbars created by post-processing for the next redraw.
+            for ax in figure.axes:
+                if ax not in existing_axes:
+                    colorbar = getattr(ax, "_colorbar", None)
+                    if colorbar is not None:
+                        renderer.backend_renderer._active_colorbars.append(colorbar)
 
         solara.FigureMatplotlib(
             renderer.canvas.get_figure(),

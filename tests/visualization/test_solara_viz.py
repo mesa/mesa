@@ -12,6 +12,7 @@ import ipyvuetify as vw
 import pandas as pd
 import pytest
 import solara
+from matplotlib.collections import PathCollection
 from solara.widgets import VegaLite
 
 import mesa
@@ -1607,3 +1608,32 @@ def test_input_text_preserves_text_parameters(monkeypatch, default, entered, exp
         on_change.assert_called_once_with("parameter", expected)
     finally:
         rc.close()
+
+
+def test_post_process_colorbars_not_duplicated_on_rerender():
+    """Custom colorbars are replaced rather than accumulated."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+
+    for i in range(3):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.energy = i
+
+    renderer = (
+        SpaceRenderer(model, backend="matplotlib")
+        .setup_agents(lambda agent: AgentPortrayalStyle(color=agent.energy))
+        .render()
+    )
+
+    def post_process(ax):
+        agents = next(c for c in ax.collections if isinstance(c, PathCollection))
+        ax.get_figure().colorbar(agents, ax=ax, label="Energy")
+
+    renderer.post_process = post_process
+    figure = renderer.canvas.get_figure()
+
+    for _ in range(4):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(figure.axes) == 2
+        assert figure.axes[-1].get_ylabel() == "Energy"
