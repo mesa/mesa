@@ -487,6 +487,34 @@ class TestThresholdCrossing:
         assert heater.fired == [30.0 / 0.43]
         assert heater.power == 0.86
 
+    def test_callback_raising_the_rate_just_short_of_the_limit_fires_once(
+        self, model: TramModel
+    ) -> None:
+        """A threshold fires at most once at a given time."""
+
+        class Tank(Agent, HasEmitters):
+            inflow = Observable(fallback_value=0.0)
+            level = ContinuousState(fallback_value=0.0, rate=lambda a: a.inflow)
+            _full = Threshold(level, 3.0, "on_full", direction="rising")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.inflow = 0.7
+                self.level = 0.0
+                self.fired: list[float] = []
+
+            def on_full(self) -> None:
+                # The level reads a hair under 3.0 here, so the faster inflow
+                # finds the crossing again a fraction ahead, too small a
+                # fraction to move the time.
+                self.fired.append(self.model.time)
+                self.inflow = 4.0
+
+        model.run_until(10.0)
+        tank = Tank(model)
+        model.run_until(20.0)
+        assert tank.fired == [pytest.approx(10.0 + 3.0 / 0.7)]
+
     def test_tangent_touch_rejection(self, model: TramModel) -> None:
         """Ensure tangent trajectories that don't pass the boundary are rejected."""
         tram = Tram(model)

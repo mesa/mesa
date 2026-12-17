@@ -386,6 +386,7 @@ class Threshold:
         self.public_name = name
         self.time_attr = f"_{name}_projected_time"
         self.rising_attr = f"_{name}_projected_rising"
+        self.fired_attr = f"_{name}_fired_at"
         self.event_attr = f"_{name}_event"
 
         if "_continuous_thresholds" not in owner.__dict__:
@@ -544,6 +545,12 @@ class Threshold:
                 # Tangent touches bounce away rather than crossing the boundary.
                 continue
 
+            # A threshold fires at most once at a given time. A callback that
+            # changes the rate can find its own crossing again, due now.
+            fired_at = getattr(instance, self.fired_attr, None)
+            if fired_at == instance.model.time == instance.model.time + t:
+                continue
+
             # Reject a zero-time root where the state is already sitting exactly
             # at the limit. This occurs mid-callback when the callback changes
             # the rate (e.g. brake() sets acceleration=-3.0 while position==limit),
@@ -578,12 +585,8 @@ class Threshold:
                 self._never_crosses(instance)
                 return
             setattr(instance, self.time_attr, projected_time)
-            # Which way the pending crossing goes, for the due-now check above. None
-            # when it is due at the very time it is computed: that is rounding (a
-            # callback's rate change finding its own crossing again a hair ahead),
-            # not a crossing that was already pending, so it is never kept.
-            ahead = projected_time > instance.model.time
-            setattr(instance, self.rising_attr, v_cross > 0 if ahead else None)
+            # Which way the pending crossing goes, for the due-now check above.
+            setattr(instance, self.rising_attr, v_cross > 0)
 
             # Cancel any previously tracked native event for this threshold
             old_event = getattr(instance, self.event_attr, None)
@@ -618,5 +621,6 @@ class Threshold:
         if instance._removed:
             return
 
+        setattr(instance, self.fired_attr, instance.model.time)
         callback_method = getattr(instance, self.callback)
         callback_method()
