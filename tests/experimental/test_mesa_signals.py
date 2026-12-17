@@ -221,6 +221,36 @@ def test_HasEmitters():
         agent.observe("unknonw_attribute", ObservableSignals.CHANGED, handler)
 
 
+def test_observe_all_on_an_object_with_emitters():
+    """ALL picks the names that send the signal, and an error subscribes nothing."""
+
+    class Economy(Model):
+        tax_rate = Observable()
+
+        def __init__(self):
+            super().__init__(rng=42)
+            self.tax_rate = 0.1
+
+    model = Economy()
+    handler = Mock()
+    model.observe(ALL, ObservableSignals.CHANGED, handler)
+    assert {key for key in model.subscribers if key[1] == "changed"} == {
+        ("tax_rate", ObservableSignals.CHANGED),
+        ("time", ObservableSignals.CHANGED),
+    }
+
+    model.tax_rate = 0.2
+    handler.assert_called_once()
+
+    other = Mock()
+    with pytest.raises(ValueError, match="not supported by agents"):
+        model.observe(["tax_rate", "agents"], ObservableSignals.CHANGED, other)
+    with pytest.raises(ValueError, match="not supported by any Observable"):
+        model.observe(ALL, "no_such_signal", other)
+    model.tax_rate = 0.3
+    other.assert_not_called()
+
+
 def test_ObservableList():
     """Test ObservableList."""
 
