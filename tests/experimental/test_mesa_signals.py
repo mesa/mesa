@@ -2222,22 +2222,37 @@ def test_signaling_list_equality():
     assert a.items != (1, 2)
 
 
-def test_removed_agent_stops_handling_signals():
-    """A removed agent's handler isn't called, even while something still refers to it."""
+def test_signaling_list_sorts_and_copies_like_a_list():
+    """SignalingList has sort and copy like a list."""
 
-    class Sheep(Agent):
-        def __init__(self, model):
-            super().__init__(model)
-            self.seen = []
-            model.observe("time", ObservableSignals.CHANGED, self.on_time)
+    class Bag(HasEmitters):
+        items = ObservableList()
 
-        def on_time(self, signal):
-            self.seen.append(self.model.time)
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
 
-    model = Model(rng=42)
-    sheep = Sheep(model)
-    model.run_until(2)
-    sheep.remove()  # the test still holds sheep, like a partner agent would
-    model.run_until(4)
+    bag = Bag([3, 1, 2])
+    handler = Mock()
+    bag.observe("items", ALL, handler)
 
-    assert sheep.seen == [1.0, 2.0]
+    bag.items.sort(reverse=True)
+    assert bag.items == [3, 2, 1]
+    handler.assert_called_once_with(
+        Message(
+            name="items",
+            signal_type=ListSignals.REPLACED,
+            owner=bag,
+            additional_kwargs={
+                "index": slice(0, 3, 1),
+                "old": [3, 1, 2],
+                "new": [3, 2, 1],
+            },
+        )
+    )
+
+    copied = bag.items.copy()
+    copied.append(0)
+    assert type(copied) is list
+    assert bag.items == [3, 2, 1]
+    handler.assert_called_once()

@@ -117,6 +117,7 @@ class TestOrthogonalSpaceDrawer:
             axis = spec["encoding"][channel]["axis"]
             assert axis["grid"] is False
             assert axis["tickMinStep"] == 1
+            assert axis["format"] == "d"
         assert len(chart.data) == orthogonal_grid.width + orthogonal_grid.height + 2
         vertical = chart.data[chart.data["x"] == chart.data["x2"]]
         horizontal = chart.data[chart.data["y"] == chart.data["y2"]]
@@ -197,6 +198,7 @@ class TestHexSpaceDrawer:
         encoding = HexSpaceDrawer(hex_grid).draw_altair().to_dict()["encoding"]
         for channel in ("x", "y"):
             assert encoding[channel]["axis"]["tickMinStep"] == 1
+            assert encoding[channel]["axis"]["format"] == "d"
 
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
@@ -639,3 +641,34 @@ def test_orthogonal_axis_labels_in_both_backends(orthogonal_grid):
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("a", "b")
     encoding = drawer.draw_altair(xlabel="a", ylabel="b").to_dict()["encoding"]
     assert (encoding["x"]["title"], encoding["y"]["title"]) == ("a", "b")
+
+
+@pytest.mark.parametrize(
+    ("drawer_cls", "space_fixture"),
+    [
+        (OrthogonalSpaceDrawer, "orthogonal_grid"),
+        (HexSpaceDrawer, "hex_grid"),
+        (VoronoiSpaceDrawer, "voronoi_space"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("width_key", "style_key"),
+    [
+        ("linewidth", "linestyle"),
+        ("lw", "ls"),
+        ("linewidths", "linestyles"),
+    ],
+)
+def test_matplotlib_grid_line_style_aliases(
+    drawer_cls, space_fixture, width_key, style_key, request
+):
+    """Native Matplotlib aliases override the default grid styling."""
+    space = request.getfixturevalue(space_fixture)
+    ax = Figure().add_subplot()
+
+    drawer_cls(space).draw_matplotlib(ax, **{width_key: 3, style_key: "solid"})
+
+    assert len(ax.collections) > 0
+    for lines in ax.collections:
+        assert lines.get_linewidths() == pytest.approx([3])
+        assert lines.get_linestyles() == [(0, None)]

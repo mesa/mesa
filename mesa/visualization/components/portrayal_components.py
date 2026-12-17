@@ -13,6 +13,9 @@ These components are designed to be passed into Mesa visualizations to customize
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+from matplotlib.markers import MarkerStyle
+
 ColorLike = str | tuple | int | float
 
 
@@ -26,6 +29,10 @@ class AgentPortrayalStyle:
 
     x, y are determined automatically according to the agent's type
     (normal/CellAgent) and position in the space if not manually declared.
+
+    Matplotlib supports vertex-based markers (lists and NumPy arrays)
+    and MarkerStyle objects. Altair warns and falls back to a circle
+    for unsupported markers.
 
     Example:
         >>> def agent_portrayal(agent):
@@ -50,7 +57,7 @@ class AgentPortrayalStyle:
     x: float | None = None
     y: float | None = None
     color: ColorLike | None = "tab:blue"
-    marker: str | None = "o"
+    marker: str | int | tuple | list | np.ndarray | MarkerStyle | None = "o"
     size: int | float | None = 50
     zorder: int | None = 1
     alpha: float | None = 1.0

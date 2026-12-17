@@ -44,6 +44,7 @@ from mesa.visualization.solara_viz import (
     copy_renderer,
 )
 from mesa.visualization.space_renderer import SpaceRenderer
+from mesa.visualization.utils import force_update
 
 
 class TestMakeUserInput(unittest.TestCase):  # noqa: D101
@@ -193,6 +194,26 @@ def test_altair_plot_preserves_named_index(mocker):
     assert chart.data["Step"].tolist() == [26, 7]
     assert chart.data["Value"].tolist() == [37, 51]
     pd.testing.assert_frame_equal(frame, original)
+
+
+def test_altair_plot_labels_steps_as_whole_numbers(mocker):
+    """The Step axis asks for whole-number labels in a way Vega-Lite 5 keeps."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = pd.DataFrame(
+        {"Balance": [37, 51]}
+    )
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(
+        "Balance", backend="altair", post_process=post_process
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    axis = post_process.call_args.args[0].to_dict()["encoding"]["x"]["axis"]
+    assert axis["tickMinStep"] == 1
+    assert axis["format"] == "d"
 
 
 @pytest.mark.parametrize(
@@ -1489,6 +1510,60 @@ def test_altair_property_layers_draw_below_grid():
         rc.close()
 
 
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize("initially_visible", [False, True])
+def test_solara_viz_property_layer_visibility_recovers(backend, initially_visible):
+    """A flood overlay must reappear when water returns after a dry step."""
+
+    class FloodModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((4, 4), random=self.random)
+            self.grid.create_property_layer(
+                "water", default_value=float(initially_visible)
+            )
+
+        def step(self):
+            water = self.grid.property_layers["water"]
+            water.fill(0.0 if water.any() else 1.0)
+
+    model = FloodModel()
+
+    def property_layer_portrayal(name):
+        if model.grid.property_layers[name].any():
+            return PropertyLayerStyle(colormap="Blues", vmin=0, vmax=1, colorbar=False)
+        return None
+
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_property_layer(property_layer_portrayal)
+        .render()
+    )
+
+    _, rc = solara.render(SolaraViz(model, renderer), handle_error=False)
+
+    def has_overlay():
+        if backend == "matplotlib":
+            return bool(renderer.canvas.images)
+        spec = rc.find(VegaLite).widget.spec
+
+        def contains_rect(node):
+            return node.get("mark", {}).get("type") == "rect" or any(
+                contains_rect(layer) for layer in node.get("layer", [])
+            )
+
+        return contains_rect(spec)
+
+    try:
+        assert has_overlay() == initially_visible
+        for _ in range(3):
+            model.step()
+            force_update()
+            assert has_overlay() == bool(model.grid.property_layers["water"].any())
+    finally:
+        rc.close()
+
+
 def test_playback_does_not_step_after_pause(mocker):
     """Pausing during the play interval must prevent further steps."""
     model = DummyModel()
@@ -1550,5 +1625,31 @@ def test_input_text_preserves_text_parameters(monkeypatch, default, entered, exp
     try:
         widget.call_args.kwargs["on_value"](entered)
         on_change.assert_called_once_with("parameter", expected)
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        {"stroke": "red", "strokeWidth": 4, "fill": "#eeeeee"},
+        {"stroke": None},
+        {"fill": "#eeeeee"},
+    ],
+)
+def test_altair_post_process_preserves_view_configuration(view):
+    """User-defined view properties take precedence over Mesa defaults."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+
+    renderer = SpaceRenderer(model, backend="altair").render()
+    renderer.post_process = lambda chart: chart.configure_view(**view)
+
+    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+    try:
+        actual = rc.find(VegaLite).widget.spec["config"]["view"]
+        expected = {"stroke": "black", "strokeWidth": 1.5, **view}
+        for key, value in expected.items():
+            assert actual[key] == value
     finally:
         rc.close()

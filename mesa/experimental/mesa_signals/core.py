@@ -30,7 +30,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     SignalType,
     _has_changed,
 )
-from mesa.utils import create_callable_reference, get_owner
+from mesa.utils import create_callable_reference
 
 from .signal_types import ObservableSignals
 
@@ -829,11 +829,10 @@ class HasEmitters:
 
             has_dead = False
             for observer in observers:
-                if (active_observer := observer()) is None:
-                    has_dead = True
-                elif not getattr(get_owner(active_observer)[1], "_removed", False):
-                    # A removed agent no longer acts, as with its scheduled events
+                if (active_observer := observer()) is not None:
                     active_observer(signal)
+                else:
+                    has_dead = True
 
             # Prune the current list, not the copy, to keep those changes
             if has_dead:
