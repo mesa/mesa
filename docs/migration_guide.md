@@ -127,8 +127,9 @@ gen = EventGenerator(model, func, Schedule(interval=5.0)).start()
 
 # New
 gen = model.schedule_recurring(func, Schedule(interval=5.0))
-gen.cancel()                # final
-gen.pause(); gen.resume()   # continue later, at now + interval
+gen.pause()
+gen.resume()  # continue later, at now + interval
+gen.cancel()  # final
 ```
 
 - Ref: [Discussion #4120](https://github.com/mesa/mesa/discussions/4120)

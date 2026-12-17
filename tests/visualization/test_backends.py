@@ -436,6 +436,42 @@ def test_matplotlib_tuple_markers_render_at_correct_positions(markers, zorders):
         plt.close(renderer.canvas.figure)
 
 
+@pytest.mark.parametrize("as_array", [False, True])
+def test_matplotlib_vertex_markers_render_at_correct_positions(as_array):
+    """Custom shapes defined by vertices render alongside ordinary markers."""
+    vertices = [(0, -1), (1, 0), (0, 1), (0.25, 0), (0, -1)]
+    marker = np.asarray(vertices) if as_array else vertices
+    markers = [marker, "o", marker]
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+    for i, shape in enumerate(markers):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.marker = shape
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker, color="red")
+    )
+    try:
+        renderer.render()
+        FigureCanvasAgg(renderer.canvas.figure).draw()
+        actual = {}
+        for collection in renderer.canvas.collections:
+            if isinstance(collection, PathCollection):
+                paths = collection.get_paths()
+                for i, (x, y) in enumerate(collection.get_offsets()):
+                    actual[(x, y)] = paths[i % len(paths)].vertices
+
+        assert set(actual) == {(0, 0), (1, 0), (2, 0)}
+        for i, shape in enumerate(markers):
+            style = MarkerStyle(shape)
+            path = style.get_path().transformed(style.get_transform())
+            np.testing.assert_allclose(actual[(i, 0)], path.vertices)
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
 @pytest.mark.parametrize(
     ("markers", "zorders", "values", "scatter_kwargs", "limits", "colors"),
     [
@@ -902,6 +938,25 @@ def test_altair_backend_warns_for_unused_setup_agents_kwargs():
     assert "edgecolors" in message
     assert "plotnonfinite" in message
     assert "Matplotlib backend" in message
+
+
+def test_matplotlib_backend_warns_for_altair_chart_size_in_setup_agents():
+    """An Altair chart size given to setup_agents is ignored with a warning."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(), chart_width=400, chart_height=300
+    )
+
+    with pytest.warns(
+        UserWarning,
+        match="unused with the Matplotlib backend: chart_width, chart_height",
+    ):
+        renderer.draw_agents()
+
+    (collection,) = renderer.canvas.collections
+    assert len(collection.get_offsets()) == 1
 
 
 def test_matplotlib_backend_draw_agents_bad_marker(monkeypatch):
@@ -2402,6 +2457,24 @@ def test_altair_backend_unsupported_marker_warns_and_falls_back_to_circle():
     assert list(data["shape"]) == ["circle"]
 
 
+@pytest.mark.parametrize("as_array", [False, True])
+def test_altair_vertex_markers_warn_and_fall_back(as_array):
+    """Unsupported vertex markers must warn rather than crash the Altair chart."""
+    vertices = [(0, -1), (1, 0), (0, 1), (0.25, 0), (0, -1)]
+    marker = np.asarray(vertices) if as_array else vertices
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for i in range(2):
+        CellAgent(model).cell = model.grid[i, 0]
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle(marker=marker)
+    )
+    with pytest.warns(UserWarning, match="not supported in Altair") as caught:
+        renderer.render()
+    assert len(caught) == 1
+    assert renderer.agent_mesh.data["shape"].tolist() == ["circle", "circle"]
+
+
 def test_matplotlib_backend_unsupported_marker_warns_and_falls_back_to_circle():
     """Markers Matplotlib cannot draw warn and fall back to 'o' instead of raising."""
     with pytest.warns(UserWarning, match="not supported in Matplotlib"):
@@ -3037,3 +3110,85 @@ def test_single_color_property_layer_colorbar_matches_cells(grid_cls, color):
         assert legend[3] == pytest.approx(cell[3], abs=1 / 255)
     finally:
         plt.close(backend.ax.figure)
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_matplotlib_identical_vertex_markers_share_path(as_array):
+    """Independently created markers with equal vertices share one path."""
+    vertices = [(0, -1), (1, 0), (0, 1), (0.25, 0), (0, -1)]
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+
+    for i in range(3):
+        CellAgent(model).cell = model.grid[i, 0]
+
+    def portrayal(_):
+        marker = np.array(vertices) if as_array else list(vertices)
+        return AgentPortrayalStyle(marker=marker)
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(portrayal)
+
+    try:
+        renderer.render()
+        collections = [
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        ]
+        assert len(collections) == 1
+        assert len(collections[0].get_offsets()) == 3
+        assert len(collections[0].get_paths()) == 1
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize("image_color", ["tab:blue", 100])
+@pytest.mark.parametrize(
+    ("scatter_kwargs", "limits"),
+    [
+        ({}, (1, 3)),
+        ({"vmin": 0, "vmax": 4}, (0, 4)),
+    ],
+)
+def test_matplotlib_image_markers_preserve_numeric_color_normalization(
+    tmp_path, image_color, scatter_kwargs, limits
+):
+    """Image markers must not change the numeric scatter color scale."""
+    image_path = tmp_path / "marker.png"
+    Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
+
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+    portrayals = {}
+
+    for i, color in enumerate((1, 3, image_color)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        portrayals[agent] = AgentPortrayalStyle(
+            color=color,
+            marker=str(image_path) if i == 2 else "o",
+            zorder=i + 1,
+        )
+
+    backend = MatplotlibBackend(space_drawer=MagicMock())
+    backend.initialize_canvas()
+    backend.ax.set_xlim(-0.5, 2.5)
+    backend.ax.set_ylim(-0.5, 1.5)
+    canvas = FigureCanvasAgg(backend.fig)
+
+    try:
+        data = backend.collect_agent_data(model.grid, portrayals.get)
+        backend.draw_agents(data, cmap="viridis", **scatter_kwargs)
+        canvas.draw()
+
+        assert len(backend.ax.artists) == 1
+        assert tuple(backend.ax.artists[0].xy) == (2, 0)
+        assert len(backend.ax.collections) == 2
+
+        for collection in backend.ax.collections:
+            assert (collection.norm.vmin, collection.norm.vmax) == limits
+
+        values = (np.array([1, 3]) - limits[0]) / (limits[1] - limits[0])
+        expected = colormaps["viridis"](values)
+        actual = [c.get_facecolors()[0] for c in backend.ax.collections]
+        np.testing.assert_allclose(actual, expected)
+    finally:
+        plt.close(backend.fig)

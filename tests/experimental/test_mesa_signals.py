@@ -2,6 +2,7 @@
 
 import copy
 import doctest
+import enum
 import gc
 import pickle
 from functools import partial
@@ -219,6 +220,36 @@ def test_HasEmitters():
 
     with pytest.raises(ValueError):
         agent.observe("unknonw_attribute", ObservableSignals.CHANGED, handler)
+
+
+def test_observe_all_on_an_object_with_emitters():
+    """ALL picks the names that send the signal, and an error subscribes nothing."""
+
+    class Economy(Model):
+        tax_rate = Observable()
+
+        def __init__(self):
+            super().__init__(rng=42)
+            self.tax_rate = 0.1
+
+    model = Economy()
+    handler = Mock()
+    model.observe(ALL, ObservableSignals.CHANGED, handler)
+    assert {key for key in model.subscribers if key[1] == "changed"} == {
+        ("tax_rate", ObservableSignals.CHANGED),
+        ("time", ObservableSignals.CHANGED),
+    }
+
+    model.tax_rate = 0.2
+    handler.assert_called_once()
+
+    other = Mock()
+    with pytest.raises(ValueError, match="not supported by agents"):
+        model.observe(["tax_rate", "agents"], ObservableSignals.CHANGED, other)
+    with pytest.raises(ValueError, match="not supported by any Observable"):
+        model.observe(ALL, "no_such_signal", other)
+    model.tax_rate = 0.3
+    other.assert_not_called()
 
 
 def test_ObservableList():
@@ -1006,7 +1037,16 @@ def test_undeclared_signal_cannot_be_observed():
 
 
 @pytest.mark.parametrize(
-    "signals", [ModelSignals.TIME_ADVANCING, "changed", [1]], ids=["enum", "str", "int"]
+    "signals",
+    [
+        ModelSignals.TIME_ADVANCING,
+        "changed",
+        [1],
+        ["started"],
+        ("started",),
+        {"started": 1},
+    ],
+    ids=["enum", "str", "int", "list", "tuple", "dict"],
 )
 def test_emitted_signals_must_be_a_set_of_signals(signals):
     """A single signal or a value that isn't a signal fails when the class is made."""
@@ -1014,6 +1054,184 @@ def test_emitted_signals_must_be_a_set_of_signals(signals):
 
         class Sender(HasEmitters):
             emitted_signals: ClassVar[dict] = {"value": signals}
+
+
+def test_emitted_signals_rejects_an_enum_of_numbers():
+    """An enum whose members aren't strings is not a set of signal types."""
+
+    class Numbers(enum.IntEnum):
+        ONE = 1
+
+    with pytest.raises(TypeError, match="emitted_signals of Sender"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"value": Numbers}
+
+
+class PhaseSignals(SignalType):
+    """Signals of a model with phases."""
+
+    STARTED = "started"
+    ENDED = "ended"
+
+
+class ExtraPhaseSignals(SignalType):
+    """More signals for the same phases."""
+
+    PAUSED = "paused"
+
+
+def test_emitted_signals_accepts_an_enum():
+    """An enum declares all its members under one name, next to other names."""
+
+    class Phased(Model):
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+    assert Phased.observables["phases"] == frozenset(PhaseSignals)
+    # the names inherited from Model are kept
+    assert ModelSignals.TIME_ADVANCING in Phased.observables["model"]
+
+    model = Phased()
+    handler = Mock()
+    model.observe("phases", PhaseSignals.STARTED, handler)
+    model.notify("phases", PhaseSignals.STARTED)
+    handler.assert_called_once()
+
+
+def test_emitted_signals_extends_a_name_with_another_enum():
+    """A subclass adds signals to an inherited name by declaring a new enum."""
+
+    class Phased(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+    class Pausing(Phased):
+        emitted_signals: ClassVar[dict] = {"phases": ExtraPhaseSignals}
+
+    assert Pausing.observables["phases"] == frozenset(PhaseSignals) | frozenset(
+        ExtraPhaseSignals
+    )
+    assert Phased.observables["phases"] == frozenset(PhaseSignals)
+
+
+def test_emitted_signals_reject_a_shared_value_under_one_name():
+    """Members of two enums with the same value under one name raise."""
+
+    class Checkpoint(SignalType):
+        TIME_ADVANCING = "time_advancing"
+
+    with pytest.raises(
+        TypeError,
+        match=r"Checkpoint\.TIME_ADVANCING and ModelSignals\.TIME_ADVANCING of Checked",
+    ):
+
+        class Checked(Model):
+            emitted_signals: ClassVar[dict] = {"model": Checkpoint}
+
+    class Finished(SignalType):
+        ENDED = "ended"
+
+    with pytest.raises(TypeError, match="the same value 'ended' under 'phases'"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+            @emit("phases", Finished.ENDED)
+            def finish(self):
+                pass
+
+
+def test_emitted_signals_allow_the_same_signal_twice():
+    """The same member twice, or a string next to its member, is one signal."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"phases": {PhaseSignals.ENDED, "started"}}
+
+        @emit("phases", PhaseSignals.STARTED)
+        def start(self):
+            pass
+
+    class Child(Sender):
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+    assert Child.observables["phases"] == frozenset(PhaseSignals)
+
+
+def test_emitted_signals_error_shows_the_declared_enum():
+    """The error for an enum that isn't a SignalType shows the enum itself."""
+
+    class PlainPhases(enum.Enum):
+        START = "start"
+
+    with pytest.raises(TypeError, match=r"which are strings.*not <enum 'PlainPhases'>"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"phases": PlainPhases}
+
+
+def test_observables_holds_frozensets():
+    """Every name maps to a frozenset, which also finds the string value."""
+
+    class Sender(HasEmitters):
+        value = Observable()
+        items = ObservableList()
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+        @computed_property
+        def doubled(self):
+            return self.value * 2
+
+    for name in ["value", "items", "doubled", "phases"]:
+        assert isinstance(Sender.observables[name], frozenset)
+    assert "changed" in Sender.observables["value"]
+    assert ListSignals.APPENDED in Sender.observables["items"]
+
+
+@pytest.mark.parametrize("declared_with", ["emitted_signals", "emit"])
+def test_emitter_name_cannot_be_an_observable(declared_with):
+    """An emitter name that is also an observable raises when the class is made."""
+    with pytest.raises(TypeError, match="'energy' of Battery can't be both"):
+        if declared_with == "emitted_signals":
+
+            class Battery(HasEmitters):
+                energy = Observable()
+                emitted_signals: ClassVar[dict] = {"energy": {"depleted"}}
+
+        else:
+
+            class Battery(HasEmitters):
+                energy = Observable()
+
+                @emit("energy", "depleted")
+                def drain(self):
+                    pass
+
+
+def test_emitter_name_cannot_be_an_inherited_observable():
+    """The clash is also found when the observable comes from a parent class."""
+
+    class Base(HasEmitters):
+        energy = Observable()
+
+    with pytest.raises(TypeError, match="'energy' of Battery can't be both"):
+
+        class Battery(Base):
+            emitted_signals: ClassVar[dict] = {"energy": {"depleted"}}
+
+
+def test_emit_and_notify_share_an_emitter_name():
+    """A signal sent through emit and with notify under one name is declared once."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"phases": {PhaseSignals.ENDED}}
+
+        @emit("phases", PhaseSignals.ENDED)
+        def end(self):
+            pass
+
+        def end_quietly(self):
+            self.notify("phases", PhaseSignals.ENDED)
+
+    assert Sender.observables["phases"] == frozenset({PhaseSignals.ENDED})
 
 
 def test_ObservableList_slice_delitem():
@@ -1344,6 +1562,73 @@ def test_class_level_subscribe():
     agent1.state = "done"
     assert len(handler_calls) == 3
     assert handler_calls[2] == ("active", "done")
+
+
+def test_class_level_subscribe_covers_subclasses():
+    """A subscription on a base class reaches instances of its subclasses, not of siblings."""
+
+    class Animal(HasEmitters):
+        energy = Observable()
+
+    class Sheep(Animal):
+        pass
+
+    class Wolf(Animal):
+        pass
+
+    calls = []
+
+    def on_energy(msg):
+        calls.append((type(msg.owner).__name__, msg.additional_kwargs["new"]))
+
+    sheep, wolf, animal = Sheep(), Wolf(), Animal()
+
+    Animal.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    sheep.energy = 1
+    wolf.energy = 2
+    animal.energy = 3
+    assert calls == [("Sheep", 1), ("Wolf", 2), ("Animal", 3)]
+
+    # Inside a batch, the flush finds the base-class subscription too
+    with sheep.batch():
+        sheep.energy = 4
+        sheep.energy = 5
+    assert calls[-1] == ("Sheep", 5)
+    assert len(calls) == 4
+
+    calls.clear()
+    Animal.unobserve_class("energy", ObservableSignals.CHANGED, on_energy)
+    Sheep.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    sheep.energy = 6
+    wolf.energy = 7
+    animal.energy = 8
+    assert calls == [("Sheep", 6)]
+
+    # Subscribing on both a base and a subclass reaches a subclass instance twice
+    Animal.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    calls.clear()
+    sheep.energy = 9
+    assert calls == [("Sheep", 9), ("Sheep", 9)]
+    Animal.clear_all_class_subscriptions("energy")
+    calls.clear()
+    wolf.energy = 10
+    assert calls == []
+
+    # Every user model subclasses Model
+    class MyModel(Model):
+        pass
+
+    added = []
+
+    def on_added(msg):
+        added.append(type(msg.owner).__name__)
+
+    Model.observe_class("agents", ModelSignals.AGENT_ADDED, on_added)
+    try:
+        Agent(MyModel(rng=1))
+    finally:
+        Model.unobserve_class("agents", ModelSignals.AGENT_ADDED, on_added)
+    assert added == ["MyModel"]
 
 
 def test_unobserve_class():
@@ -2220,3 +2505,39 @@ def test_signaling_list_equality():
     assert a.items != [1, 3]
     assert a.items != c.items
     assert a.items != (1, 2)
+
+
+def test_signaling_list_sorts_and_copies_like_a_list():
+    """SignalingList has sort and copy like a list."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([3, 1, 2])
+    handler = Mock()
+    bag.observe("items", ALL, handler)
+
+    bag.items.sort(reverse=True)
+    assert bag.items == [3, 2, 1]
+    handler.assert_called_once_with(
+        Message(
+            name="items",
+            signal_type=ListSignals.REPLACED,
+            owner=bag,
+            additional_kwargs={
+                "index": slice(0, 3, 1),
+                "old": [3, 1, 2],
+                "new": [3, 2, 1],
+            },
+        )
+    )
+
+    copied = bag.items.copy()
+    copied.append(0)
+    assert type(copied) is list
+    assert bag.items == [3, 2, 1]
+    handler.assert_called_once()

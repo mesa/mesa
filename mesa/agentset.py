@@ -489,12 +489,14 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         The behavior is derived from ``value`` (the same value-based rule pandas
         uses for column assignment):
 
-        - A ``list``, ``tuple``, ``numpy.ndarray`` or ``pandas.Series`` is treated
+        - A ``collections.abc.Sequence`` (such as a list, tuple or range),
+          a NumPy array with a length, a pandas Series or a pandas Index is treated
           as one value per agent and is assigned element-wise, in iteration order
           (the same order ``get`` uses), so a ``get -> transform -> set``
           round-trip stays consistent. It must have the same length as the
           AgentSet; a length mismatch raises ``ValueError``.
-        - Any other value (a scalar, a string, or any non-sequence) is broadcast:
+        - Strings, bytes, bytearrays, ``collections.UserString``, dictionaries,
+          sets (including AgentSet) and other non-sequence values are broadcast:
           every agent receives the same value.
 
         Args:
@@ -510,9 +512,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 number of agents in the AgentSet.
 
         Notes:
-            A per-agent sequence is recognized by its type (list, tuple, ndarray,
-            Series). To assign a single sequence value to every agent, broadcast
-            it explicitly, e.g. ``[value] * len(agentset)``. Elements are assigned
+            To assign a single sequence value to every agent, broadcast it
+            explicitly, e.g. ``[value] * len(agentset)``. Elements are assigned
             by reference, so a mutable element repeated this way is shared by all
             those agents and triggers a warning; give each agent its own copy if
             that is not intended.

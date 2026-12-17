@@ -194,7 +194,6 @@ def SolaraViz(
                 on_value=reactive_play_interval.set,
                 min=1,
                 max=500,
-                step=10,
             )
             solara.SliderInt(
                 label="Render Interval (steps)",
@@ -202,7 +201,6 @@ def SolaraViz(
                 on_value=reactive_render_interval.set,
                 min=1,
                 max=100,
-                step=2,
             )
             if reactive_use_threads.value:
                 solara.Text("Increase play interval to avoid skipping plots")
@@ -418,7 +416,7 @@ def SpaceRendererComponent(
             structure = renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             agents = renderer.draw_agents()
-        if renderer.property_layer_mesh:
+        if renderer.property_layer_portrayal is not None:
             props = renderer.draw_property_layer()
 
         spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
@@ -440,7 +438,14 @@ def SpaceRendererComponent(
         if renderer.post_process:
             final_chart = renderer.post_process(final_chart)
 
-        final_chart = final_chart.configure_view(stroke="black", strokeWidth=1.5)
+        view_options = {"stroke": "black", "strokeWidth": 1.5}
+        if final_chart.config is not alt.Undefined:
+            config = final_chart.config
+            if not isinstance(config, dict):
+                config = config.to_dict()
+            view_options.update(config.get("view", {}))
+
+        final_chart = final_chart.configure_view(**view_options)
         _FittedAltairChart(final_chart, renderer.space_drawer)
         return None
 
@@ -832,8 +837,8 @@ def ModelCreator(
     Example:
         >>> model = solara.reactive(MyModel())  # doctest: +SKIP
         >>> model_params = {
-        ...     "param1": {"type": "slider", "value": 10, "min": 0, "max": 100},
-        ...     "param2": {"type": "slider", "value": 5, "min": 1, "max": 10},
+        ...     "param1": {"type": "SliderInt", "value": 10, "min": 0, "max": 100},
+        ...     "param2": {"type": "SliderInt", "value": 5, "min": 1, "max": 10},
         ... }
         >>> creator = ModelCreator(model, model_params)  # doctest: +SKIP
         >>> creator  # doctest: +SKIP
@@ -841,7 +846,6 @@ def ModelCreator(
     Notes:
         - The `model_params` argument should be a dictionary where keys are parameter names and values either fixed values
           or are dictionaries containing parameter details such as type, value, min, and max.
-        - The `seed` argument ensures reproducibility by setting the initial seed for the model's random number generator.
         - The component provides an interface for adjusting user-defined parameters and reseeding the model.
     """
     if model_parameters is None:

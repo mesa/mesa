@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 
 
@@ -217,6 +217,26 @@ def test_agents_by_type_keeps_empty_bucket():
     assert Prey in model.agent_types
     assert len(model.agents_by_type[Prey]) == 0
     assert len(model.agents_by_type[Predator]) == 3
+
+
+def test_creating_a_model_sends_no_time_signal():
+    """A class-level observer of time first hears from a model when time moves."""
+    calls = []
+
+    def on_time(message):
+        calls.append((message.additional_kwargs, len(message.owner.agents)))
+
+    class Pasture(Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            Agent(self)
+
+    Pasture.observe_class("time", ObservableSignals.CHANGED, on_time)
+    model = Pasture()
+    assert model.time == 0.0
+    model.step()
+
+    assert calls == [({"old": 0.0, "new": 1.0}, 1)]
 
 
 def test_time_advancing_is_sent_before_time_changes():
