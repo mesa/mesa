@@ -116,8 +116,8 @@ class Scenario:
                 continue
             annotations = getattr(base, "__annotations__", {})
             for key in annotations:
-                if hasattr(base, key) and not key.startswith("_"):
-                    defaults[key] = getattr(base, key)
+                if hasattr(cls, key) and not key.startswith("_"):
+                    defaults[key] = getattr(cls, key)
 
         cls._scenario_defaults = defaults
 
@@ -257,7 +257,8 @@ class Scenario:
     def to_dict(self) -> dict[str, Any]:
         """Return dict representation of the scenario.
 
-        Seed_sequence_entropy and seed_sequence_spawn_key together can be used to reconstruct the SeedSequence.
+        The seed sequence entropy, spawn key, and pool size allow
+        reconstruction of the initial random number stream.
 
         """
         return {
@@ -266,6 +267,7 @@ class Scenario:
             "replication_id": self.replication_id,
             "seed_sequence_entropy": self.seed_sequence.entropy,
             "seed_sequence_spawn_key": tuple(self.seed_sequence.spawn_key),
+            "seed_sequence_pool_size": self.seed_sequence.pool_size,
             "generator_class": self._generator_class,
         }
 

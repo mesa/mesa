@@ -46,7 +46,12 @@ from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider, UserParam
-from mesa.visualization.utils import force_update, update_counter
+from mesa.visualization.utils import (
+    _MARKER_ZOOM,
+    force_update,
+    get_marker_zoom,
+    update_counter,
+)
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -327,8 +332,18 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
             set_plot_size(new_size)
 
     _ChartFit(event_measured=on_measured)
+    chart = chart.properties(width=plot_size[0], height=plot_size[1])
+    if chart.params is not alt.Undefined:
+        # Keep the markers the same size compared to a cell
+        zoom = alt.param(
+            name=_MARKER_ZOOM, value=get_marker_zoom(*plot_size, drawer.keeps_aspect)
+        ).param
+        chart.params = [
+            zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
+            for param in chart.params
+        ]
     solara.FigureAltair(
-        chart.properties(width=plot_size[0], height=plot_size[1]),
+        chart,
         on_click=None,
         on_hover=None,
     )
@@ -403,10 +418,10 @@ def SpaceRendererComponent(
             structure = renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             agents = renderer.draw_agents()
-        if renderer.property_layer_mesh:
+        if renderer.property_layer_portrayal is not None:
             props = renderer.draw_property_layer()
 
-        spatial_charts_list = [chart for chart in [structure, props, agents] if chart]
+        spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
 
         final_chart = None
         if spatial_charts_list:
@@ -425,7 +440,14 @@ def SpaceRendererComponent(
         if renderer.post_process:
             final_chart = renderer.post_process(final_chart)
 
-        final_chart = final_chart.configure_view(stroke="black", strokeWidth=1.5)
+        view_options = {"stroke": "black", "strokeWidth": 1.5}
+        if final_chart.config is not alt.Undefined:
+            config = final_chart.config
+            if not isinstance(config, dict):
+                config = config.to_dict()
+            view_options.update(config.get("view", {}))
+
+        final_chart = final_chart.configure_view(**view_options)
         _FittedAltairChart(final_chart, renderer.space_drawer)
         return None
 
@@ -570,7 +592,7 @@ def _build_model_init_kwargs(
     kwargs: dict[str, Any] = {}
     scenario_kwargs: dict[str, Any] = {}
 
-    if getattr(model, "scenario", None):
+    if getattr(model, "scenario", None) is not None:
         scenario = model.scenario
         scenario_class = type(scenario)
         scenario_parameters = _get_scenario_parameters(scenario)
@@ -589,6 +611,9 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
+            # A model takes its rng from the scenario when it gets one.
+            if "rng" in kwargs:
+                scenario_kwargs["rng"] = kwargs.pop("rng")
             kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
@@ -625,18 +650,30 @@ def ModelController(
     visualization_pause_event = solara.use_memo(threading.Event, [])
 
     error_message = solara.use_reactive(None)
+    # After an error the model can only be reset, not continued: after an error
+    # in its step its state is undefined, and after a failed Reset the
+    # parameters shown are not the model's.
+    needs_reset = solara.use_reactive(False)
+
+    def show_step_error(error: Exception):
+        """Show an error from the model's step and stop playing."""
+        traceback.print_exception(error)
+        error_message.value = f"error in step: {error}"
+        needs_reset.value = True
+        # Last, because the task that plays the model is restarted by it
+        playing.value = False
 
     def step():
         try:
             while running.value and playing.value:
                 time.sleep(play_interval.value / 1000)
+                if not running.value or not playing.value:
+                    break
                 do_step()
                 if use_threads.value:
                     visualization_pause_event.set()
         except Exception as e:
-            error_message.value = f"error in step: {e}"
-            traceback.print_exc()
-            return
+            show_step_error(e)
 
     def visualization_task():
         if use_threads.value:
@@ -679,10 +716,18 @@ def ModelController(
                     break
             force_update()
 
+    def on_step_click():
+        """Advance the model, and keep the page if the model raises an error."""
+        try:
+            do_step()
+        except Exception as e:
+            show_step_error(e)
+
     @function_logger(__name__)
     def do_reset():
         """Reset the model to its initial state."""
         error_message.set(None)
+        needs_reset.value = False
         playing.value = False
         running.value = True
         visualization_pause_event.clear()
@@ -690,14 +735,22 @@ def ModelController(
             10,
             f"creating new {type(model.value)} instance with {model_parameters.value}",
         )
-        kwargs = _build_model_init_kwargs(
-            model.value,
-            model_parameters.value,
-            add_scenario_when_empty=True,
-            require_model_accepts_scenario=True,
-        )
+        try:
+            kwargs = _build_model_init_kwargs(
+                model.value,
+                model_parameters.value,
+                add_scenario_when_empty=True,
+                require_model_accepts_scenario=True,
+            )
+            new_model = type(model.value)(**kwargs)
+        except Exception as e:
+            # for example a seed typed as text: keep the page and the current model
+            traceback.print_exception(e)
+            error_message.value = f"error in reset: {e}"
+            needs_reset.value = True
+            return
 
-        model.value = type(model.value)(**kwargs)
+        model.value = new_model
         if renderer is not None:
             renderer.value = copy_renderer(renderer.value, model.value)
             force_update()
@@ -713,13 +766,13 @@ def ModelController(
             label="▶" if not playing.value else "❚❚",
             color="primary",
             on_click=do_play_pause,
-            disabled=not running.value,
+            disabled=not running.value or needs_reset.value,
         )
         solara.Button(
             label="Step",
             color="primary",
-            on_click=do_step,
-            disabled=playing.value or not running.value,
+            on_click=on_step_click,
+            disabled=playing.value or not running.value or needs_reset.value,
         )
 
     if error_message.value:
@@ -786,8 +839,8 @@ def ModelCreator(
     Example:
         >>> model = solara.reactive(MyModel())  # doctest: +SKIP
         >>> model_params = {
-        ...     "param1": {"type": "slider", "value": 10, "min": 0, "max": 100},
-        ...     "param2": {"type": "slider", "value": 5, "min": 1, "max": 10},
+        ...     "param1": {"type": "SliderInt", "value": 10, "min": 0, "max": 100},
+        ...     "param2": {"type": "SliderInt", "value": 5, "min": 1, "max": 10},
         ... }
         >>> creator = ModelCreator(model, model_params)  # doctest: +SKIP
         >>> creator  # doctest: +SKIP
@@ -795,7 +848,6 @@ def ModelCreator(
     Notes:
         - The `model_params` argument should be a dictionary where keys are parameter names and values either fixed values
           or are dictionaries containing parameter details such as type, value, min, and max.
-        - The `seed` argument ensures reproducibility by setting the initial seed for the model's random number generator.
         - The component provides an interface for adjusting user-defined parameters and reseeding the model.
     """
     if model_parameters is None:
@@ -861,7 +913,7 @@ def _check_model_params(model_or_func, model_params):
     )
 
     scenario_parameters = {}
-    if model is not None and getattr(model, "scenario", None):
+    if model is not None and getattr(model, "scenario", None) is not None:
         scenario_parameters = _get_scenario_parameters(model.scenario)
 
     for name in model_parameters:
@@ -949,8 +1001,12 @@ def UserInputs(user_params, on_change=None):
             )
 
         elif input_type == "InputText":
+            text_parameter = isinstance(options.get("value"), str)
 
-            def input_change_handler(value, name=name):
+            def input_change_handler(value, name=name, text_parameter=text_parameter):
+                if text_parameter:
+                    on_change(name, value)
+                    return
                 converted = value
                 with contextlib.suppress(ValueError, TypeError):
                     converted = int(value)

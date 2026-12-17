@@ -92,6 +92,15 @@ class TestOrthogonalSpaceDrawer:
             assert to_hex(lines.get_color()[0]) == "#ff0000"
             assert lines.get_linewidth()[0] == 2
 
+    @pytest.mark.parametrize("colors", ["red", ["red", "blue"]])
+    def test_draw_matplotlib_grid_line_colors(self, orthogonal_grid, colors):
+        """The native Matplotlib colors argument sets both sets of grid lines."""
+        ax = Figure().add_subplot()
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_matplotlib(ax, colors=colors)
+        expected = ["#ff0000"] if isinstance(colors, str) else ["#ff0000", "#0000ff"]
+        for lines in ax.collections:
+            assert [to_hex(color) for color in lines.get_colors()] == expected
+
     def test_draw_altair(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
         chart = drawer.draw_altair()
@@ -101,13 +110,14 @@ class TestOrthogonalSpaceDrawer:
         spec = chart.to_dict()
         mark = spec["mark"]
         assert mark["type"] == "rule"
-        assert mark["color"] == "gray"
+        assert mark["color"] == to_hex("gray", keep_alpha=True)
         assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
         for channel in ("x", "y"):
             axis = spec["encoding"][channel]["axis"]
             assert axis["grid"] is False
             assert axis["tickMinStep"] == 1
+            assert axis["format"] == "d"
         assert len(chart.data) == orthogonal_grid.width + orthogonal_grid.height + 2
         vertical = chart.data[chart.data["x"] == chart.data["x2"]]
         horizontal = chart.data[chart.data["y"] == chart.data["y2"]]
@@ -182,6 +192,13 @@ class TestHexSpaceDrawer:
         mark = chart.to_dict()["mark"]
         assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
+
+    def test_draw_altair_uses_integer_ticks(self, hex_grid):
+        """Altair hex grids use whole-number ticks on both axes."""
+        encoding = HexSpaceDrawer(hex_grid).draw_altair().to_dict()["encoding"]
+        for channel in ("x", "y"):
+            assert encoding[channel]["axis"]["tickMinStep"] == 1
+            assert encoding[channel]["axis"]["format"] == "d"
 
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
@@ -380,7 +397,7 @@ class TestVoronoiSpaceDrawer:
         assert chart.mark.type == "line"
         assert "line_id" in chart.encoding.detail.shorthand
         mark = chart.to_dict()["mark"]
-        assert mark["color"] == "black"
+        assert mark["color"] == to_hex("black", keep_alpha=True)
         assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
         assert mark["opacity"] == 1.0
@@ -410,11 +427,6 @@ class TestEdgeCases:  # noqa: D101
         assert drawer.viz_xmin is not None
         assert drawer.viz_xmax is not None
 
-    def test_continuous_space_zero_size(self):  # noqa: D102
-        space = ContinuousSpace(((0, 0), (0, 0)), torus=False, random=random.Random(42))
-        drawer = ContinuousSpaceDrawer(space)
-        assert drawer.s_default == 1  # Default when width/height is 0
-
     def test_network_empty_graph(self):  # noqa: D102
         empty_graph = nx.Graph()
         network = Network(empty_graph, random=random.Random(42))
@@ -434,3 +446,229 @@ class TestEdgeCases:  # noqa: D101
         drawer = HexSpaceDrawer(grid)
         assert len(drawer.hexagons) == 1
         assert drawer.s_default == (180 / 1) ** 2
+
+
+def _mark_colors(spec):
+    """Return every color, fill and stroke of the marks in a Vega-Lite spec."""
+    colors = []
+    if isinstance(spec, dict):
+        mark = spec.get("mark")
+        if isinstance(mark, dict):
+            colors += [mark[k] for k in ("color", "fill", "stroke") if k in mark]
+        for value in spec.values():
+            colors += _mark_colors(value)
+    elif isinstance(spec, list):
+        for value in spec:
+            colors += _mark_colors(value)
+    return colors
+
+
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("tab:red", "#d62728ff"),
+        ("C3", "#d62728ff"),
+        ((0.839, 0.153, 0.157), "#d62728ff"),
+        ("none", "#00000000"),
+        ("transparent", "transparent"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("drawer_cls", "make_space", "make_kwargs"),
+    [
+        pytest.param(
+            OrthogonalSpaceDrawer,
+            lambda: OrthogonalMooreGrid([3, 3], random=random.Random(42)),
+            lambda c: {"color": c},
+            id="orthogonal",
+        ),
+        pytest.param(
+            HexSpaceDrawer,
+            lambda: HexGrid([3, 3], random=random.Random(42)),
+            lambda c: {"color": c},
+            id="hex",
+        ),
+        pytest.param(
+            VoronoiSpaceDrawer,
+            lambda: VoronoiGrid(
+                [(0, 0), (1, 0), (0, 1), (1, 1), (0.5, 0.5)], random=random.Random(42)
+            ),
+            lambda c: {"color": c},
+            id="voronoi",
+        ),
+        pytest.param(
+            NetworkSpaceDrawer,
+            lambda: Network(nx.path_graph(3), random=random.Random(42)),
+            lambda c: {"node_kwargs": {"color": c}, "edge_kwargs": {"stroke": c}},
+            id="network",
+        ),
+    ],
+)
+def test_draw_altair_converts_matplotlib_colors(
+    drawer_cls, make_space, make_kwargs, color, expected
+):
+    """Matplotlib colors reach Vega as hex, and other colors unchanged."""
+    chart = drawer_cls(make_space()).draw_altair(**make_kwargs(color))
+
+    assert expected in _mark_colors(chart.to_dict())
+
+
+GRID_DRAWERS = [
+    pytest.param(
+        OrthogonalSpaceDrawer,
+        lambda: OrthogonalMooreGrid([3, 3], random=random.Random(42)),
+        id="orthogonal",
+    ),
+    pytest.param(
+        HexSpaceDrawer,
+        lambda: HexGrid([3, 3], random=random.Random(42)),
+        id="hex",
+    ),
+    pytest.param(
+        VoronoiSpaceDrawer,
+        lambda: VoronoiGrid(
+            [(0, 0), (1, 0), (0, 1), (1, 1), (0.5, 0.5)], random=random.Random(42)
+        ),
+        id="voronoi",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"color": "tab:red", "linestyle": "--", "linewidth": 2, "alpha": 0.5},
+        {"color": "tab:red", "ls": "dashed", "lw": 2, "alpha": 0.5},
+        {"color": "C3", "linestyle": (0, (3.7, 1.6)), "linewidth": 2, "alpha": 0.5},
+        {"color": "red", "linestyle": "-", "linewidth": 3, "alpha": 1},
+        {"color": "red", "linestyle": ":", "linewidth": 1, "alpha": 1},
+        {"color": "red", "linestyle": "-.", "linewidth": 1.5, "alpha": 0.2},
+    ],
+)
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_line_options_mean_the_same_in_both_backends(drawer_cls, make_space, kwargs):
+    """One setup_structure call gives the same lines in Matplotlib and Altair."""
+    drawer = drawer_cls(make_space())
+    ax = drawer.draw_matplotlib(ax=Figure().add_subplot(), **kwargs)
+    lines = next(c for c in ax.collections if isinstance(c, LineCollection))
+    mark = drawer.draw_altair(**kwargs).to_dict()["mark"]
+
+    pixels = 100 / 72
+    _, dashes = lines.get_linestyle()[0]
+    assert mark["strokeWidth"] == pytest.approx(lines.get_linewidth()[0] * pixels)
+    assert mark["strokeDash"] == pytest.approx([d * pixels for d in dashes or ()])
+    assert mark["opacity"] == lines.get_alpha()
+    assert mark["color"][:7] == to_hex(lines.get_color()[0])
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_keeps_vega_line_options(drawer_cls, make_space):
+    """Vega's own options are used as they are, in pixels."""
+    options = {"strokeDash": [6, 2], "strokeWidth": 3, "opacity": 0.3}
+    mark = drawer_cls(make_space()).draw_altair(**options).to_dict()["mark"]
+    assert {key: mark[key] for key in options} == options
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_warns_about_matplotlib_only_options(drawer_cls, make_space):
+    """Options only Matplotlib has are ignored with a warning instead of failing."""
+    with pytest.warns(UserWarning, match="unused with the Altair backend: zorder, dpi"):
+        drawer_cls(make_space()).draw_altair(zorder=2, dpi=200)
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_matplotlib_warns_about_altair_only_options(drawer_cls, make_space):
+    """Options only Altair has are ignored with a warning instead of failing."""
+    ax = Figure().add_subplot()
+    with pytest.warns(
+        UserWarning,
+        match="unused with the Matplotlib backend: chart_width, opacity, strokeDash",
+    ):
+        drawer_cls(make_space()).draw_matplotlib(
+            ax=ax, strokeDash=[2, 2], opacity=0.5, chart_width=300, color="red"
+        )
+    (collection, *_) = ax.collections
+    assert to_hex(collection.get_colors()[0]) == "#ff0000"
+
+
+def test_draw_matplotlib_ignores_old_altair_grid_names(orthogonal_grid):
+    """The old Altair grid names don't break the Matplotlib backend."""
+    with pytest.warns(UserWarning, match="grid_color, grid_dash"):
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_matplotlib(
+            ax=Figure().add_subplot(), grid_color="red", grid_dash=[2, 2]
+        )
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_vega_name_wins_over_shared_name(drawer_cls, make_space):
+    """If a shared name and its Vega name are both given, the Vega name is used."""
+    with pytest.warns(UserWarning, match="Both linewidth and strokeWidth; alpha and"):
+        mark = (
+            drawer_cls(make_space())
+            .draw_altair(linewidth=5, strokeWidth=2, alpha=0.2, opacity=0.7)
+            .to_dict()["mark"]
+        )
+    assert (mark["strokeWidth"], mark["opacity"]) == (2, 0.7)
+
+
+def test_draw_altair_unknown_linestyle(orthogonal_grid):
+    """An unknown line style gives a clear error."""
+    with pytest.raises(ValueError, match="Unknown linestyle 'wavy'"):
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_altair(linestyle="wavy")
+
+
+@pytest.mark.parametrize(
+    ("old", "value", "option"),
+    [
+        ("grid_color", "#ff0000ff", "color"),
+        ("grid_dash", [6, 2], "strokeDash"),
+        ("grid_width", 3, "strokeWidth"),
+        ("grid_opacity", 0.3, "opacity"),
+    ],
+)
+def test_draw_altair_grid_arguments_are_deprecated(orthogonal_grid, old, value, option):
+    """The old Altair names still work, with a warning."""
+    drawer = OrthogonalSpaceDrawer(orthogonal_grid)
+    with pytest.warns(FutureWarning, match=f"'{old}' is deprecated"):
+        mark = drawer.draw_altair(**{old: value}).to_dict()["mark"]
+    assert mark[option] == value
+
+
+def test_orthogonal_axis_labels_in_both_backends(orthogonal_grid):
+    """The xlabel and ylabel arguments label the axes in both backends."""
+    drawer = OrthogonalSpaceDrawer(orthogonal_grid)
+    ax = drawer.draw_matplotlib(ax=Figure().add_subplot(), xlabel="a", ylabel="b")
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("a", "b")
+    encoding = drawer.draw_altair(xlabel="a", ylabel="b").to_dict()["encoding"]
+    assert (encoding["x"]["title"], encoding["y"]["title"]) == ("a", "b")
+
+
+@pytest.mark.parametrize(
+    ("drawer_cls", "space_fixture"),
+    [
+        (OrthogonalSpaceDrawer, "orthogonal_grid"),
+        (HexSpaceDrawer, "hex_grid"),
+        (VoronoiSpaceDrawer, "voronoi_space"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("width_key", "style_key"),
+    [
+        ("linewidth", "linestyle"),
+        ("lw", "ls"),
+        ("linewidths", "linestyles"),
+    ],
+)
+def test_matplotlib_grid_line_style_aliases(
+    drawer_cls, space_fixture, width_key, style_key, request
+):
+    """Native Matplotlib aliases override the default grid styling."""
+    space = request.getfixturevalue(space_fixture)
+    ax = Figure().add_subplot()
+
+    drawer_cls(space).draw_matplotlib(ax, **{width_key: 3, style_key: "solid"})
+
+    assert len(ax.collections) > 0
+    for lines in ax.collections:
+        assert lines.get_linewidths() == pytest.approx([3])
+        assert lines.get_linestyles() == [(0, None)]

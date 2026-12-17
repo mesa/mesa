@@ -198,7 +198,7 @@ def test_base_recorder_manual_collect_same_time_overwrites():
     collect()'s own docstring recommends calling it manually "for manual
     mode or testing", and the observable-driven path already treats a
     second collection at the same time as an overwrite (see
-    _on_time_change). Manual collect() must do the same, or every repeated
+    _on_time_advancing). Manual collect() must do the same, or every repeated
     manual call silently appends a duplicate row for that time.
     """
     model = MockModel(n=5)
@@ -1402,21 +1402,58 @@ def test_sql_recorder_hides_existing_output_until_first_write(tmp_path):
 
 
 def test_sql_recorder_rejects_existing_table(tmp_path):
-    """SQL if_exists='fail' rejects a table during recorder construction."""
+    """SQL if_exists='fail' rejects an exactly-named existing table at construction."""
     db_path = tmp_path / "runs.sqlite"
+    model = Model()
+    model.data_registry.track_model(model, "model_data", fields=["running"])
     first = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        model, {"model_data": DatasetConfig()}, db_path=str(db_path)
     )
-    first._store_dataset_snapshot("model_data", 0, {"model_val": 10})
+    first.collect()
     first.conn.close()
 
-    with pytest.raises(ValueError, match="already exists"):
+    with pytest.raises(ValueError, match="Dataset table already exists: model_data"):
         SQLDataRecorder(
             MockModel(n=1),
             {"model_data": DatasetConfig()},
             db_path=str(db_path),
             if_exists="fail",
         )
+
+
+def test_sql_recorder_fail_mode_casing_variant_fails_on_first_write(tmp_path):
+    """In 'fail' mode a casing-variant table is not dropped on first write.
+
+    Like pandas' to_sql(if_exists='fail'), the exact-name check misses a
+    table created under different casing, but the first write must then
+    fail with OperationalError instead of silently dropping the old table.
+    """
+    db_path = tmp_path / "runs.sqlite"
+    model = Model(rng=42)
+    model.value = 10
+    model.data_registry.track_model(model, "Model_Data", fields=["value"])
+    first = SQLDataRecorder(
+        model, {"Model_Data": DatasetConfig()}, db_path=str(db_path), if_exists="fail"
+    )
+    first.collect()
+    first.conn.close()
+
+    model2 = Model(rng=42)
+    model2.value = 20
+    model2.data_registry.track_model(model2, "model_data", fields=["value"])
+    second = SQLDataRecorder(
+        model2, {"model_data": DatasetConfig()}, db_path=str(db_path), if_exists="fail"
+    )
+    with pytest.raises(sqlite3.OperationalError, match="already exists"):
+        second.collect()
+    second.conn.close()
+
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute('SELECT * FROM "Model_Data"').fetchall()
+    finally:
+        conn.close()
+    assert rows == [(0.0, 10)]
 
 
 def test_sql_recorder_allows_if_exists_fail_for_new_table(tmp_path):
@@ -1992,6 +2029,77 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
         ]
 
 
+def test_continuous_state_recorded_at_its_own_time():
+    """A ContinuousState is recorded with the value it has at the recorded time.
+
+    The state is computed from model.time when it is read, so it must be read
+    before time moves on. Recording on the change of time read it one time
+    unit late.
+    """
+    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
+    from mesa.experimental.states import ContinuousState  # noqa: PLC0415
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=100.0, rate=-1.0)
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.charge = 100.0
+
+    model = Model()
+    Battery(model)
+    recorder = DataRecorder(model)
+    model.data_registry.track_agents(model.agents, "charge", "charge").record(recorder)
+    model.run_for(3)
+
+    df = recorder.get_table_dataframe("charge")
+    assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert df["charge"].tolist() == [100.0, 99.0, 98.0, 97.0]
+
+
+@pytest.mark.parametrize("recorder_first", [True, False])
+def test_event_scheduled_by_time_advancing_handler_is_recorded(recorder_first):
+    """An event scheduled at the current time from a TIME_ADVANCING handler is recorded.
+
+    The event runs after the first announcement at that time, so the model
+    announces again before time moves on and the recorder replaces its sample.
+    This holds whichever handler subscribed first.
+    """
+    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+
+    class Counter(Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.value = 0
+            self.scheduled_at = set()
+
+        def increase(self):
+            self.value += 10
+
+        def on_advancing(self, signal):
+            # schedule one extra event at the current time, once per time
+            if self.time not in self.scheduled_at:
+                self.scheduled_at.add(self.time)
+                self.schedule_event(self.increase, at=self.time)
+
+    model = Counter()
+    model.data_registry.track_model(model, "state", fields=["value"])
+    if recorder_first:
+        recorder = DataRecorder(model, {"state": DatasetConfig()})
+        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
+    else:
+        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
+        recorder = DataRecorder(model, {"state": DatasetConfig()})
+
+    model.run_for(2)
+
+    df = recorder.get_table_dataframe("state")
+    # times 0 and 1 include the extra event; time 2 is the end of the run, where
+    # time doesn't advance further, so no extra event is scheduled there
+    assert df["time"].tolist() == [0.0, 1.0, 2.0]
+    assert df["value"].tolist() == [10, 20, 20]
+
+
 @pytest.mark.parametrize("existing_file", [False, True])
 def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file):
     """A value that cannot be encoded fails before the destination is opened."""
@@ -2129,3 +2237,49 @@ def test_closed_dataset_is_refused():
 
     with pytest.raises(RuntimeError, match="has been closed"):
         recorder.add_dataset(dataset)
+
+
+@pytest.mark.parametrize("existing_file", [False, True])
+def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
+    """Summary includes buffered rows before the first flush."""
+    pytest.importorskip("pyarrow")
+
+    filepath = tmp_path / "agent_data.parquet"
+
+    if existing_file:
+        pd.DataFrame({"time": [0.0], "agent_id": [1], "value": [999]}).to_parquet(
+            filepath
+        )
+
+    model = MockModel(n=100)
+    recorder = ParquetDataRecorder(
+        model,
+        {"agent_data": DatasetConfig()},
+        output_dir=tmp_path,
+    )
+
+    assert recorder.summary()["agent_data"]["rows"] == 0
+
+    model.run_for(2)
+
+    summary = recorder.summary()["agent_data"]
+
+    assert summary["rows"] == 300
+    assert summary["size_mb"] == 0
+    assert filepath.exists() == existing_file
+
+    if existing_file:
+        assert pd.read_parquet(filepath)["value"].tolist() == [999]
+
+    df = recorder.get_table_dataframe("agent_data")
+
+    assert len(df) == 300
+    assert recorder.summary()["agent_data"]["rows"] == 300
+
+    model.run_for(1)
+
+    assert recorder.summary()["agent_data"]["rows"] == 400
+
+    recorder.clear("agent_data")
+
+    assert recorder.summary()["agent_data"]["rows"] == 0

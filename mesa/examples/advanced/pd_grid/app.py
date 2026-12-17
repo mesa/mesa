@@ -43,7 +43,7 @@ model_params = {
 plot_component = make_plot_component("Cooperating_Agents", backend="altair", grid=True)
 
 # Initialize model
-initial_model = PdGrid(scenario=PrisonersDilemmaScenario())
+initial_model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42))
 # Create grid and agent visualization component using Altair
 renderer = (
     SpaceRenderer(initial_model, backend="altair")

@@ -204,7 +204,7 @@ class VoronoiGrid(DiscreteSpace):
 
         for i, cell in self._cells.items():
             for j in neighbors[i]:
-                cell.connect(self._cells[int(j)], int(j))
+                cell.connect(self._cells[int(j)])
 
     def _validate_parameters(self) -> None:
         if self.centroids_coordinates.ndim != 2 or len(self.centroids_coordinates) == 0:
