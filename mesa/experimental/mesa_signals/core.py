@@ -32,6 +32,7 @@ from mesa.experimental.mesa_signals.signals_util import (
 )
 from mesa.utils import create_callable_reference
 
+from .batching import _ACTIVE_BATCH_DEPTH
 from .signal_types import ObservableSignals
 
 # A handler is held by weak reference, so it must be kept alive by something else
@@ -276,8 +277,8 @@ class ComputedState:
         self.value = None
         self.is_dirty = True
         # Identities of buffered aggregate messages already covered by a
-        # batch-level invalidation. This is empty outside an active flush.
-        self._batch_signals_to_ignore: set[int] = set()
+        # batch-level invalidation. None is the normal, allocation-free state.
+        self._batch_signals_to_ignore: set[int] | None = None
         self.parents: weakref.WeakKeyDictionary[HasEmitters, dict[str, Any]] = (
             weakref.WeakKeyDictionary()
         )
@@ -297,13 +298,11 @@ class ComputedState:
                     self.dependencies.append((obs_name, ALL))
 
     def _set_dirty(self, signal):
-        # Keep the marker until the batch flush finishes: the same handler can
-        # be registered for both an explicit signal type and ALL.
-        if id(signal) in self._batch_signals_to_ignore:
-            return
         if not self.is_dirty:
-            self.is_dirty = True
-            self.owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
+            ignored_signals = self._batch_signals_to_ignore
+            if ignored_signals is None or id(signal) not in ignored_signals:
+                self.is_dirty = True
+                self.owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
 
     def _record_access(
         self, parent: HasEmitters, name: str, current_value: Any
@@ -382,7 +381,7 @@ class ComputedState:
         copied.func = self.func
         copied.value = copy.deepcopy(self.value, memo)
         copied.is_dirty = self.is_dirty
-        copied._batch_signals_to_ignore = set()
+        copied._batch_signals_to_ignore = None
         copied.dependencies = copy.deepcopy(self.dependencies, memo)
         copied.parents = weakref.WeakKeyDictionary(
             {
@@ -418,7 +417,7 @@ class ComputedState:
             self.func = state["func"]
         self.value = state["value"]
         self.is_dirty = state["is_dirty"]
-        self._batch_signals_to_ignore = set()
+        self._batch_signals_to_ignore = None
         self.dependencies = state["dependencies"]
         self.parents = weakref.WeakKeyDictionary(state["parents"])
 
@@ -489,10 +488,7 @@ def computed_property(
 
                 state.is_dirty = False
 
-                if evaluated:
-                    # Remember the dependency states observed by this evaluation.
-                    # If a later mutation is buffered and aggregates to no net
-                    # change, the cached intermediate result still needs invalidation.
+                if evaluated and _ACTIVE_BATCH_DEPTH.get():
                     for parent, observations in state.parents.items():
                         batch_context = parent._batch_context
                         if batch_context is not None:
@@ -500,7 +496,7 @@ def computed_property(
                                 batch_context.register_computed_read(attr, state)
 
                     batch_context = self._batch_context
-                    if batch_context is not None:
+                    if batch_context is not None and state.dependencies:
                         for attr, signal_type in state.dependencies:
                             batch_context.register_computed_read(
                                 attr,

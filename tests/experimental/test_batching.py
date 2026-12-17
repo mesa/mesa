@@ -1160,3 +1160,40 @@ def test_batch_preinvalidation_suppresses_aggregate_for_new_dynamic_dependency()
     # must not invalidate the new dependency a second time.
     assert observed == [(1, 11)]
     assert obj.selected == 11
+
+
+def test_batch_computed_property_tracks_another_instances_batch():
+    """A computed property tracks a batched dependency owned by another instance."""
+
+    class Source(HasEmitters):
+        value = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 1
+
+    class Derived(HasEmitters):
+        def __init__(self, source):
+            super().__init__()
+            self.source = source
+
+        @computed_property
+        def doubled(self):
+            return self.source.value * 2
+
+    source = Source()
+    derived = Derived(source)
+    assert derived.doubled == 2
+
+    # Leave the computed property dirty before entering the batch, matching
+    # the reported scenario where the property is normally stale between steps.
+    source.value = 2
+    source.value = 1
+    assert derived._computed_doubled.is_dirty
+
+    with source.batch():
+        source.value = 2
+        assert derived.doubled == 4
+        source.value = 1
+
+    assert derived.doubled == 2
