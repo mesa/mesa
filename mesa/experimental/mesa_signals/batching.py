@@ -204,10 +204,6 @@ class _BatchContext:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.instance._batch_context = self._previous
 
-        if exc_type is not None:
-            # On exception, discard buffer
-            return False
-
         if self._previous is not None:
             # Nested batch: merge buffer into parent
             for name, signals in self.buffer.items():

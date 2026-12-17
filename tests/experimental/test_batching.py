@@ -242,21 +242,42 @@ def test_suppress_nesting():
     handler.assert_called_once()
 
 
-def test_batch_error_discards():
-    """Exception inside batch, verify no signals dispatched."""
+def test_batch_error_dispatches_buffered_signals_and_propagates():
+    """An exception propagates after the batch dispatches its buffered signals."""
     obj = MyObj(10)
     handler = Mock()
     obj.observe("value", ObservableSignals.CHANGED, handler)
 
-    try:
-        with obj.batch():
-            obj.value = 20
-            raise ValueError("test error")
-    except ValueError:
-        pass
+    with pytest.raises(ValueError, match="test error"), obj.batch():
+        obj.value = 20
+        raise ValueError("test error")
 
-    handler.assert_not_called()
-    assert obj.value == 20  # value was still set
+    handler.assert_called_once()
+    signal = handler.call_args.args[0]
+    assert signal.additional_kwargs == {"old": 10, "new": 20}
+    assert obj.value == 20
+
+
+def test_caught_nested_batch_error_dispatches_buffered_signals():
+    """A caught inner batch exception still contributes signals to its parent."""
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.value = 20
+        try:
+            with obj.batch():
+                obj.value = 30
+                raise ValueError("test error")
+        except ValueError:
+            pass
+        obj.value = 40
+
+    handler.assert_called_once()
+    signal = handler.call_args.args[0]
+    assert signal.additional_kwargs == {"old": 10, "new": 40}
+    assert obj.value == 40
 
 
 def test_suppress_inside_batch():
