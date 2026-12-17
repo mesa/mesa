@@ -291,6 +291,7 @@ def test_time_advancing_to_end_of_run():
     model.run_until(4)  # time doesn't change, so nothing is announced
     assert seen == []
 
+
 def test_agent_removal_callbacks_dedupe_and_unregister():
     """Agent-removal callbacks run once, and unregistering stops future calls."""
     model = Model()
