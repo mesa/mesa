@@ -545,12 +545,22 @@ class HasEmitters:
     _class_subscribers: ClassVar[dict[tuple[str, SignalType], list[weakref.ref]]] = (
         defaultdict(list)
     )
+    # The class-level subscribers of this class and of its bases, most derived first
+    _class_subscriber_chain: ClassVar[tuple[dict, ...]] = (_class_subscribers,)
+    # Set by observe_class on the class it is called on, so its subclasses see it too
+    _observed_by_class: ClassVar[bool] = False
 
     def __init_subclass__(cls, **kwargs):
         """Initialize a HasEmitters subclass."""
         super().__init_subclass__(**kwargs)
         cls.observables = dict(descriptor_generator(cls))
         cls._class_subscribers = defaultdict(list)
+        # A subscription on a base class also covers instances of its subclasses
+        cls._class_subscriber_chain = tuple(
+            klass.__dict__["_class_subscribers"]
+            for klass in cls.__mro__
+            if "_class_subscribers" in klass.__dict__
+        )
 
     def __init__(self, *args, **kwargs) -> None:
         """Initialize a HasEmitters."""
@@ -613,14 +623,17 @@ class HasEmitters:
         """Check if there are any subscribers for a given observable and signal type."""
         key = (name, signal_type)
 
-        has_instance_subscribers = (
-            key in self.subscribers and len(self.subscribers[key]) > 0
-        )
-        has_class_subscribers = (
-            key in self._class_subscribers and len(self._class_subscribers[key]) > 0
-        )
-
-        return has_instance_subscribers or has_class_subscribers
+        if self.subscribers.get(key):
+            return True
+        # Hot path: the chain is only walked once observe_class was used on this
+        # class or a base. An empty dict skips hashing the key, and a plain loop
+        # is about twice as fast as any() with a generator here.
+        if not self._observed_by_class:
+            return False
+        for subs in self._class_subscriber_chain:  # noqa: SIM110
+            if subs and subs.get(key):
+                return True
+        return False
 
     def observe(
         self,
@@ -819,10 +832,13 @@ class HasEmitters:
 
         # Snapshot both levels before dispatch: changes made by any handler
         # take effect from the next signal.
-        subscriptions = (
-            (self.subscribers, tuple(self.subscribers.get(key, ()))),
-            (self._class_subscribers, tuple(self._class_subscribers.get(key, ()))),
-        )
+        subscriptions = [(self.subscribers, tuple(self.subscribers.get(key, ())))]
+        # As in _has_subscribers, the class level is only looked at once
+        # observe_class was used, and a loop is faster than a generator here.
+        if self._observed_by_class:
+            for subs in self._class_subscriber_chain:
+                if subs and (observers := subs.get(key)):
+                    subscriptions.append((subs, tuple(observers)))
         for subs_dict, observers in subscriptions:
             if not observers:
                 continue
@@ -927,6 +943,7 @@ class HasEmitters:
         cls._register_observer(
             cls._class_subscribers, observable_name, signal_type, handler_ref
         )
+        cls._observed_by_class = True
 
     @classmethod
     def _register_observer(
