@@ -940,6 +940,25 @@ def test_altair_backend_warns_for_unused_setup_agents_kwargs():
     assert "Matplotlib backend" in message
 
 
+def test_matplotlib_backend_warns_for_altair_chart_size_in_setup_agents():
+    """An Altair chart size given to setup_agents is ignored with a warning."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((1, 1), random=model.random)
+    CellAgent(model).cell = model.grid[(0, 0)]
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(), chart_width=400, chart_height=300
+    )
+
+    with pytest.warns(
+        UserWarning,
+        match="unused with the Matplotlib backend: chart_width, chart_height",
+    ):
+        renderer.draw_agents()
+
+    (collection,) = renderer.canvas.collections
+    assert len(collection.get_offsets()) == 1
+
+
 def test_matplotlib_backend_draw_agents_bad_marker(monkeypatch):
     """Test drawing agents with nonexistent marker file raises ValueError."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
