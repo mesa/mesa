@@ -498,8 +498,21 @@ def test_agent_repr_mutual_reference():
     first.friend = second
     second.friend = first
 
-    assert repr(first) == "<Agent id=1 friend=<Agent id=2 friend=...>>"
-    assert repr(second) == "<Agent id=2 friend=<Agent id=1 friend=...>>"
+    assert repr(first) == "<Agent id=1 friend=<Agent id=2>>"
+    assert repr(second) == "<Agent id=2 friend=<Agent id=1>>"
+
+
+def test_agent_repr_agents_holding_their_neighbors():
+    """Agents inside another agent's repr are shown by id only."""
+    model = Model(rng=42)
+    agents = [Agent(model) for _ in range(6)]
+    for agent in agents:
+        agent.neighbors = [other for other in agents if other is not agent]
+
+    assert repr(agents[0]) == (
+        "<Agent id=1 neighbors=[<Agent id=2>, <Agent id=3>, <Agent id=4>, "
+        "<Agent id=5>, <Agent id=6>]>"
+    )
 
 
 def test_agent_repr_non_recursive_reference():
