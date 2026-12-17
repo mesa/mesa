@@ -428,6 +428,29 @@ class TestVoronoiSpaceDrawer:
         collection = mock_ax.add_collection.call_args[0][0]
         assert isinstance(collection, LineCollection)
 
+    @patch("matplotlib.pyplot.subplots")
+    def test_draw_matplotlib_figsize_dpi(self, mock_subplots, voronoi_space):
+        """figsize/dpi size the figure created when no ax is given (#4806)."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = VoronoiSpaceDrawer(voronoi_space)
+        ax = drawer.draw_matplotlib(figsize=(10, 10), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(10, 10), dpi=80)
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, voronoi_space):
+        """figsize/dpi are accepted (and ignored) when an ax is given (#4806)."""
+        ax = Figure().add_subplot()
+        drawer = VoronoiSpaceDrawer(voronoi_space)
+
+        result = drawer.draw_matplotlib(ax, figsize=(10, 10), dpi=80)
+
+        assert result is ax
+        assert len(ax.collections) == 1
+        assert isinstance(ax.collections[0], LineCollection)
+
     def test_draw_altair(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)
         chart = drawer.draw_altair()

@@ -1011,14 +1011,20 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 ``strokeDash`` or ``opacity``, are ignored with a warning.
 
         Examples:
-                lw=2, alpha=0.5, colors='red'
+                figsize=(8, 8), lw=2, alpha=0.5, colors='red'
 
         Returns:
             The modified axes object
         """
-        _drop_altair_only_kwargs(draw_space_kwargs)
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
+
+        _drop_altair_only_kwargs(draw_space_kwargs)
 
         final_segments = self._get_unique_segments()
 
