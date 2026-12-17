@@ -605,6 +605,11 @@ class MatplotlibBackend(AbstractRenderer):
             tuple: (matplotlib.axes.Axes, colorbar), where colorbar is None if no
             property layer is drawn or no colorbar is created.
         """
+        if not isinstance(space, OrthogonalGrid | HexGrid):
+            raise NotImplementedError(
+                f"Property Layer visualization not implemented for {type(space)}"
+            )
+
         cbar = None
         # Draw each layer
         for layer_name, layer in property_layers.items():
@@ -667,7 +672,7 @@ class MatplotlibBackend(AbstractRenderer):
                         vmax=vmax,
                         origin="lower",
                     )
-            elif isinstance(space, HexGrid):
+            else:
                 hexagons = self.space_drawer.hexagons
                 norm = Normalize(vmin=vmin, vmax=vmax)
                 # hexagons follow space.all_cells, which is x-major like data
@@ -684,10 +689,6 @@ class MatplotlibBackend(AbstractRenderer):
 
                 collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)
                 self.ax.add_collection(collection)
-            else:
-                raise NotImplementedError(
-                    f"Property Layer visualization not implemented for {type(space)}"
-                )
 
             # Add colorbar if requested
             if portrayal.colorbar:
