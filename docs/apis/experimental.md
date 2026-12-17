@@ -57,6 +57,26 @@ Signals let objects react to changes in other objects. Declare an `Observable` a
 
 A method decorated with `emit` sends a signal each time it is called. A signal that is sent directly with `notify` must be declared in the class attribute `emitted_signals`, which maps an emitter name to the signal types it sends.
 
+Removing an agent does not unsubscribe its handlers. A handler keeps running for as long as anything still holds the agent, such as a partner or a list. An agent that observes something should unsubscribe in `remove()`:
+
+```python
+from mesa import Agent
+from mesa.experimental.mesa_signals import ObservableSignals
+
+
+class Sheep(Agent):
+    def __init__(self, model):
+        super().__init__(model)
+        model.observe("time", ObservableSignals.CHANGED, self.on_time)
+
+    def on_time(self, message):
+        self.age = self.model.time
+
+    def remove(self):
+        self.model.unobserve("time", ObservableSignals.CHANGED, self.on_time)
+        super().remove()
+```
+
 ```{eval-rst}
 .. autoclass:: experimental.mesa_signals.Observable
 

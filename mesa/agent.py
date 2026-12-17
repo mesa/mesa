@@ -96,7 +96,16 @@ class Agent[M: Model]:
                 raise
 
     def remove(self) -> None:
-        """Remove and delete the agent from the model."""
+        """Remove and delete the agent from the model.
+
+        Handlers the agent subscribed with ``observe`` are not unsubscribed. They
+        keep running for as long as anything still holds the agent, so an agent
+        that observes something should stop observing it when it is removed::
+
+            def remove(self):
+                self.model.unobserve("time", ObservableSignals.CHANGED, self.on_time)
+                super().remove()
+        """
         with contextlib.suppress(KeyError):
             self.model.deregister_agent(self)
 
