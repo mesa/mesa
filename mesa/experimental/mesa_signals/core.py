@@ -919,7 +919,12 @@ class HasEmitters:
     ):
         """Subscribe at the class level to the Observable <name> for signal_type.
 
-        All instances of this class will trigger the handler when they emit this signal.
+        All instances of this class and of its subclasses will trigger the
+        handler when they emit this signal. Class-level handlers run after the
+        ones subscribed on the instance itself, first those on the instance's
+        own class and then those on its bases, in method resolution order. A
+        handler subscribed on both a base and a subclass runs twice for
+        instances of the subclass.
         The handler is held by weak reference, so it must stay alive by other
         means (see HasEmitters).
 
