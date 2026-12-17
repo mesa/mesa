@@ -56,6 +56,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true
+          cache: "pip" # zizmor: ignore[cache-poisoning]
       - name: Install uv
         run: pip install uv
       - name: Install Mesa and dependencies
