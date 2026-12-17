@@ -255,6 +255,27 @@ def test_run_scenarios_empty_input():
     assert len(store.failed()) == 0
 
 
+@pytest.mark.parametrize("store_kind", ["memory", "disk"])
+def test_run_scenarios_rejects_repeated_run_ids(store_kind, disk_store):
+    """Two designs numbered from 0 can't run together: one would lose its runs."""
+    store = InMemoryStore() if store_kind == "memory" else disk_store
+    low = Scenario.from_dataframe(pd.DataFrame({"x": [1, 2]}), rng=1)
+    high = Scenario.from_dataframe(pd.DataFrame({"x": [10, 20]}), rng=1)
+
+    with pytest.raises(ValueError, match=r"\(0, -1\) is used more than once"):
+        run_scenarios(
+            low + high,
+            RunConfiguration(_DummyModel, until=1),
+            store=store,
+            progress=False,
+        )
+
+    # Refused before anything was recorded or written
+    assert store.read_scenarios() == []
+    if store_kind == "disk":
+        assert not (disk_store.store_dir / "scenarios.json").exists()
+
+
 def test_run_scenarios_aborts_on_broken_pool():
     """A hard worker death aborts every unrun scenario and does not raise.
 

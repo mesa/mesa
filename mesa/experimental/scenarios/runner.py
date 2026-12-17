@@ -228,6 +228,19 @@ def run_scenarios(
         store = InMemoryStore()
 
     scenarios = list(scenarios)
+    # A store keeps one record per RunId, so a repeated one would lose a run's
+    # output or mix it with another's.
+    seen = set()
+    for scenario in scenarios:
+        run_id = RunId(scenario.scenario_id, scenario.replication_id)
+        if run_id in seen:
+            raise ValueError(
+                "Each scenario needs its own (scenario_id, replication_id), but "
+                f"({run_id.scenario_id}, {run_id.replication_id}) is used more "
+                "than once. Scenario.from_dataframe numbers the scenarios of each "
+                "call from 0, so make one call for the whole design."
+            )
+        seen.add(run_id)
     writer = store.writer()
     store.write_scenarios(scenarios, config)
 
