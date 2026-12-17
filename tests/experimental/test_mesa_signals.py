@@ -1007,7 +1007,16 @@ def test_undeclared_signal_cannot_be_observed():
 
 
 @pytest.mark.parametrize(
-    "signals", [ModelSignals.TIME_ADVANCING, "changed", [1]], ids=["enum", "str", "int"]
+    "signals",
+    [
+        ModelSignals.TIME_ADVANCING,
+        "changed",
+        [1],
+        ["started"],
+        ("started",),
+        {"started": 1},
+    ],
+    ids=["enum", "str", "int", "list", "tuple", "dict"],
 )
 def test_emitted_signals_must_be_a_set_of_signals(signals):
     """A single signal or a value that isn't a signal fails when the class is made."""

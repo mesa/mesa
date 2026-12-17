@@ -22,7 +22,7 @@ import enum
 import functools
 import weakref
 from collections import defaultdict, namedtuple
-from collections.abc import Callable, Generator, Iterable, MutableSequence
+from collections.abc import Callable, Generator, Iterable, MutableSequence, Set
 from typing import Any, ClassVar, Literal
 
 from mesa.experimental.mesa_signals.signals_util import (
@@ -1072,17 +1072,21 @@ def _declared_signals(base: type, observable_name: str, signals) -> Iterable[str
     Raises:
         TypeError: if signals is not an enum or a set of signal types
     """
-    declared = signals
     if isinstance(signals, type) and issubclass(signals, enum.Enum):
-        signals = list(signals)
-    # A single signal is a string itself, so it would be taken apart into characters
-    if isinstance(signals, str) or not all(isinstance(s, str) for s in signals):
+        members = list(signals)
+    elif isinstance(signals, Set):
+        members = signals
+    else:
+        # A dict, list, or single signal would otherwise be taken apart silently
+        members = None
+
+    if members is None or not all(isinstance(s, str) for s in members):
         raise TypeError(
             f"emitted_signals of {base.__name__} must map '{observable_name}' "
             "to a SignalType enum or a set of signal types, which are strings, "
-            f"such as {{ModelSignals.TIME_ADVANCING}}, not {declared!r}"
+            f"such as {{ModelSignals.TIME_ADVANCING}}, not {signals!r}"
         )
-    return signals
+    return members
 
 
 def emit(observable_name, signal_to_emit, when: Literal["before", "after"] = "after"):
