@@ -1,6 +1,7 @@
 # noqa: D100
 import copy
 import gc
+import importlib
 import math
 import random
 import weakref
@@ -192,6 +193,21 @@ def test_boid_initial_headings():
         assert boid.angle == pytest.approx(math.degrees(math.atan2(dy, dx)))
 
 
+def test_boid_average_heading():
+    """Initial directions have unit length and their mean gives the flock heading."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=3))
+    directions = np.array([boid.direction for boid in model.agents])
+    np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1)
+
+    dx, dy = directions.mean(axis=0)
+    assert model.average_heading == pytest.approx(math.atan2(dy, dx))
+
+    for boid in model.agents:
+        boid.direction[:] = (0, 0)
+    model.update_average_heading()
+    assert model.average_heading == 0
+
+
 def test_boid_isolated_boids_move_at_configured_speed():
     """Boids without neighbors travel exactly `speed` units per step."""
     model = BoidFlockers(
@@ -261,6 +277,21 @@ def test_pd_grid():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_pd_grid_app_draws_its_largest_grid():
+    """The app draws the largest grid its sliders allow."""
+    from mesa.examples.advanced.pd_grid import app  # noqa: PLC0415
+    from mesa.visualization import SpaceRenderer  # noqa: PLC0415
+
+    size = app.model_params["width"].max
+    model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42, width=size, height=size))
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_agents(app.pd_agent_portrayal).render()
+
+    spec = renderer.canvas.to_dict()
+    agents = spec["datasets"][spec["layer"][-1]["data"]["name"]]
+    assert len(agents) == size**2
 
 
 def test_sugarscape_g1mt():  # noqa: D103
@@ -538,8 +569,10 @@ def test_wolf_sheep_rectangular():
 @pytest.mark.parametrize(
     ("resources_a", "resources_b", "expected_trades"),
     [
-        ((1000, 4000), (4000, 1000), 1499),
-        ((4000, 1000), (1000, 4000), 1499),
+        ((1000, 4000), (4000, 1000), 1500),
+        ((4000, 1000), (1000, 4000), 1500),
+        ((1, 3), (3, 1), 1),
+        ((3, 1), (1, 3), 1),
         ((10, 10), (20, 20), 0),
         ((10, 11), (11, 10), 0),
         ((11, 10), (10, 11), 0),
@@ -561,10 +594,59 @@ def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_t
 
     total_sugar = a.sugar + b.sugar
     total_spice = a.spice + b.spice
+    welfare_a = a.calculate_welfare(a.sugar, a.spice)
+    welfare_b = b.calculate_welfare(b.sugar, b.spice)
 
     a.trade(b)
+
+    if expected_trades:
+        assert a.calculate_welfare(a.sugar, a.spice) > welfare_a
+        assert b.calculate_welfare(b.sugar, b.spice) > welfare_b
+        assert a.calculate_MRS(a.sugar, a.spice) == pytest.approx(
+            b.calculate_MRS(b.sugar, b.spice)
+        )
 
     assert len(a.prices) == expected_trades
     assert a.trade_partners == [b.unique_id] * expected_trades
     assert a.sugar + b.sugar == total_sugar
     assert a.spice + b.spice == total_spice
+
+
+@pytest.mark.parametrize(
+    ("app_module", "model_name"),
+    [
+        ("mesa.examples.basic.boltzmann_wealth_model.app", "model"),
+        ("mesa.examples.basic.boid_flockers.app", "model"),
+        ("mesa.examples.basic.conways_game_of_life.app", "model1"),
+        ("mesa.examples.basic.schelling.app", "model1"),
+        ("mesa.examples.basic.virus_on_network.app", "model1"),
+        ("mesa.examples.advanced.alliance_formation.app", "model"),
+        ("mesa.examples.advanced.epstein_civil_violence.app", "epstein_model"),
+        ("mesa.examples.advanced.pd_grid.app", "initial_model"),
+        ("mesa.examples.advanced.sugarscape_g1mt.app", "model"),
+        ("mesa.examples.advanced.wolf_sheep.app", "model"),
+        ("mesa.examples.experimental.tram_model.app", "model"),
+    ],
+)
+def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
+    """Reset with untouched controls builds the same model the app started with."""
+    from mesa.visualization.solara_viz import (  # noqa: PLC0415
+        _build_model_init_kwargs,
+        split_model_params,
+    )
+
+    app = importlib.import_module(app_module)
+    model = getattr(app, model_name)
+    user_params, fixed_params = split_model_params(app.model_params)
+    controls = {**fixed_params, **{k: v.get("value") for k, v in user_params.items()}}
+    reset = type(model)(
+        **_build_model_init_kwargs(
+            model,
+            controls,
+            add_scenario_when_empty=True,
+            require_model_accepts_scenario=True,
+        )
+    )
+
+    assert dict(model.scenario) == dict(reset.scenario)
+    assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy

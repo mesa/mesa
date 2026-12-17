@@ -238,13 +238,18 @@ def test_write_and_read_scenarios_manifest_round_trips_parameters(tmp_path):
         assert restored.label == original.label
 
 
-def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path):
+@pytest.mark.parametrize("pool_size", [4, 8])
+def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path, pool_size):
     """The reconstructed scenario's rng produces the identical stream as the original."""
-    scenario = Scenario(rng=42, scenario_id=0)
+    scenario = Scenario(
+        rng=np.random.SeedSequence(42, pool_size=pool_size),
+        scenario_id=0,
+    )
     write_scenarios_manifest(tmp_path, [scenario])
 
     [restored] = read_scenarios_manifest(tmp_path, Scenario)
 
+    assert restored.seed_sequence.pool_size == pool_size
     assert [scenario.rng.random() for _ in range(5)] == [
         restored.rng.random() for _ in range(5)
     ]

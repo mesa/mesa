@@ -61,6 +61,24 @@ def test_continuous_space():
     assert not space.in_bounds([1, 0.5, 3])
 
 
+@pytest.mark.parametrize("torus", [False, True], ids=["bounded", "torus"])
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        [[10, 0], [0, 10]],
+        [[0, 10], [10, 0]],
+        [[5, 5], [0, 10]],
+        [[0, 10], [5, 5]],
+        [[0, 0], [0, 0]],
+    ],
+    ids=["reversed-x", "reversed-y", "zero-width-x", "zero-width-y", "zero-size"],
+)
+def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
+    """Each lower bound must be less than its upper bound (#4661)."""
+    with pytest.raises(ValueError, match="lower bound must be less than"):
+        ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
+
+
 def test_continuous_agent():
     """Test ContinuousSpaceAgent class."""
     model = Model(rng=42)
@@ -330,6 +348,35 @@ def test_in_bounds_several_points():
         space.in_bounds(np.ones((4, 3)))
 
 
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ([5.0], "point has 1 coordinate, but the space has 2 dimensions"),
+        ([1.0, 2.0, 3.0], "point has 3 coordinates, but the space has 2 dimensions"),
+        (5.0, "point has 0 coordinates, but the space has 2 dimensions"),
+        ([[1.0, 2.0]], r"expected one point with 2 coordinates, got .* \(1, 2\)"),
+        ([np.nan, 5.0], "NaN or infinite"),
+        ([11.0, 5.0], "outside the bounds of the space"),
+    ],
+)
+def test_check_point_rejects_invalid_points(value, message):
+    """A point needs one coordinate per dimension, finite and inside the space."""
+    space = ContinuousSpace([[0, 10], [0, 10]], random=Model(rng=42).random)
+    with pytest.raises(ValueError, match=message):
+        space._check_point(value)
+
+
+def test_check_point_returns_floats_wrapped_on_a_torus():
+    """A valid point comes back as floats, and a torus wraps it into the space."""
+    space = ContinuousSpace([[0, 10], [0, 10]], random=Model(rng=42).random)
+    point = space._check_point((1, 10))
+    assert point.dtype == float
+    np.testing.assert_array_equal(point, [1.0, 10.0])
+
+    torus = ContinuousSpace([[0, 10], [0, 10]], torus=True, random=Model().random)
+    np.testing.assert_array_equal(torus._check_point([12.0, -1.0]), [2.0, 9.0])
+
+
 @pytest.mark.parametrize("torus", [False, True])
 @pytest.mark.parametrize("point", [[np.nan, 5.0], [5.0, np.inf], [-np.inf, 5.0]])
 def test_agent_position_rejects_nan_and_inf(torus, point):
@@ -393,6 +440,25 @@ def test_continuous_space_torus_out_of_bounds_query():
         vector = space.calculate_difference_vector(point)
         assert np.allclose(vector, [0.2, 0.0]), point
         assert np.all(np.abs(vector) <= space.size / 2), point
+
+
+def test_continuous_space_torus_unsigned_query():
+    """Unsigned coordinates below the lower bound wrap without underflow."""
+    model = Model(rng=42)
+    dimensions = np.array([[100, 200], [100, 200]], dtype=np.uint16)
+    space = ContinuousSpace(dimensions, torus=True, random=model.random)
+    wrapped = np.array([190, 150], dtype=np.uint16)
+    agent = ContinuousSpaceAgent(space, model, position=wrapped)
+
+    for point in (np.array([90, 150], dtype=np.uint16), wrapped):
+        np.testing.assert_array_equal(space.torus_correct(point), wrapped)
+        distances, _ = space.calculate_distances(point)
+        np.testing.assert_array_equal(distances, [0])
+        np.testing.assert_array_equal(
+            space.calculate_difference_vector(point), [[0, 0]]
+        )
+        agents, _ = space.get_agents_in_radius(point, radius=1)
+        assert agents == [agent]
 
 
 def test_continuous_space_torus_agent_queries_skip_bounds_check():
@@ -1093,6 +1159,38 @@ def test_spatial_query_rejects_unplaced_agent(method):
 
     with pytest.raises(ValueError, match="Agent is not in this space"):
         getattr(space, method)([0.0, 0.0], agents=[agent])
+
+
+@pytest.mark.parametrize("radius", [-0.1, 0])
+def test_get_neighbors_in_radius_empty_and_negative_radius(radius):
+    """Negative or zero radius on a solo agent returns empty results without IndexError."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
+
+    neighbors, dists = agent.get_neighbors_in_radius(radius=radius)
+    assert neighbors == []
+    assert len(dists) == 0
+
+
+def test_get_neighbors_in_radius_excludes_self():
+    """get_neighbors_in_radius excludes self for zero and positive radii."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
+    colocated = ContinuousSpaceAgent(space, model, position=[5.0, 5.0])
+    nearby = ContinuousSpaceAgent(space, model, position=[6.0, 5.0])
+    far = ContinuousSpaceAgent(space, model, position=[9.0, 9.0])
+
+    neighbors_zero, dists_zero = agent.get_neighbors_in_radius(radius=0)
+    assert neighbors_zero == [colocated]
+    np.testing.assert_allclose(dists_zero, [0.0])
+
+    neighbors_pos, dists_pos = agent.get_neighbors_in_radius(radius=1.5)
+    assert set(neighbors_pos) == {colocated, nearby}
+    assert agent not in neighbors_pos
+    assert far not in neighbors_pos
+    np.testing.assert_allclose(dists_pos, [0.0, 1.0])
 
 
 def test_toroidal_difference_vector_half_period():
