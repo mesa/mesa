@@ -208,6 +208,9 @@ class SignalingList(MutableSequence[Any]):
         """Return a shallow copy as a plain list, like slicing does."""
         return self.data.copy()
 
+    # For copy.copy() too, which otherwise gives a SignalingList sharing this one's data
+    __copy__ = copy
+
     def __eq__(self, other: object) -> bool:
         """Compare list contents with another SignalingList or plain list."""
         if isinstance(other, SignalingList):
