@@ -1558,3 +1558,39 @@ def test_signaling_list_equality():
     assert a.items != [1, 3]
     assert a.items != c.items
     assert a.items != (1, 2)
+
+
+def test_signaling_list_sorts_and_copies_like_a_list():
+    """SignalingList has sort and copy like a list."""
+
+    class Bag(HasObservables):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([3, 1, 2])
+    handler = Mock()
+    bag.observe("items", ALL, handler)
+
+    bag.items.sort(reverse=True)
+    assert bag.items == [3, 2, 1]
+    handler.assert_called_once_with(
+        Message(
+            name="items",
+            signal_type=ListSignals.REPLACED,
+            owner=bag,
+            additional_kwargs={
+                "index": slice(0, 3, 1),
+                "old": [3, 1, 2],
+                "new": [3, 2, 1],
+            },
+        )
+    )
+
+    copied = bag.items.copy()
+    copied.append(0)
+    assert type(copied) is list
+    assert bag.items == [3, 2, 1]
+    handler.assert_called_once()

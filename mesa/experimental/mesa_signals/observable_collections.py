@@ -194,6 +194,20 @@ class SignalingList(MutableSequence[Any]):
         self.data.append(value)
         self.owner.notify(self.name, ListSignals.APPENDED, index=index, new=value)
 
+    def sort(self, *, key=None, reverse=False):
+        """Sort the list in place, as one REPLACED signal for the whole list.
+
+        Args:
+            key: function that gives the value to sort each item by
+            reverse: sort from largest to smallest if True
+
+        """
+        self[:] = sorted(self.data, key=key, reverse=reverse)
+
+    def copy(self) -> list:
+        """Return a shallow copy as a plain list, like slicing does."""
+        return self.data.copy()
+
     def __eq__(self, other: object) -> bool:
         """Compare list contents with another SignalingList or plain list."""
         if isinstance(other, SignalingList):
