@@ -6,7 +6,6 @@ Core Objects: Agent.
 # Postpone annotation evaluation to avoid NameError from forward references (PEP 563). Remove once Python 3.14+ is required.
 from __future__ import annotations
 
-import contextlib
 import itertools
 from random import Random
 from typing import TYPE_CHECKING, ClassVar
@@ -80,7 +79,8 @@ class Agent[M: Model]:
             it from a space, consider extending this method in your own agent class.
 
         """
-        with contextlib.suppress(KeyError):
+        # Removing twice is a no-op; a KeyError from a removal handler still shows
+        if self in self.model.agents:
             self.model.deregister_agent(self)
 
         # ensures models are also removed from datasets
