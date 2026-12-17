@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import math
 import traceback
 from collections.abc import Iterable, Mapping
@@ -255,8 +254,7 @@ def run_scenarios(
     if executor is None:
         # Sequential: run in the loop so the bar advances per scenario.
         for scenario in _bar(scenarios):
-            # Run a copy, as a process pool does, so the run doesn't advance scenario.rng
-            _record(scenario, _safe_call(config, copy.deepcopy(scenario), writer))
+            _record(scenario, _safe_call(config, scenario, writer))
     else:
         futures = {
             executor.submit(_safe_call, config, scenario, writer): scenario
