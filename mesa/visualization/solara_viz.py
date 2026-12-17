@@ -440,7 +440,14 @@ def SpaceRendererComponent(
         if renderer.post_process:
             final_chart = renderer.post_process(final_chart)
 
-        final_chart = final_chart.configure_view(stroke="black", strokeWidth=1.5)
+        view_options = {"stroke": "black", "strokeWidth": 1.5}
+        if final_chart.config is not alt.Undefined:
+            config = final_chart.config
+            if not isinstance(config, dict):
+                config = config.to_dict()
+            view_options.update(config.get("view", {}))
+
+        final_chart = final_chart.configure_view(**view_options)
         _FittedAltairChart(final_chart, renderer.space_drawer)
         return None
 
