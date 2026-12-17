@@ -194,17 +194,18 @@ def test_boid_initial_headings():
 
 
 def test_boid_average_heading():
-    """Nonzero directions contribute equally regardless of length."""
+    """Initial directions have unit length and their mean gives the flock heading."""
     model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=3))
-    east, north, stationary = model.agents
-    east.direction[:] = (1, 0)
-    north.direction[:] = (0, 0.5)
-    stationary.direction[:] = (0, 0)
+    directions = np.array([boid.direction for boid in model.agents])
+    np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1)
 
+    dx, dy = directions.mean(axis=0)
+    assert model.average_heading == pytest.approx(math.atan2(dy, dx))
+
+    for boid in model.agents:
+        boid.direction[:] = (0, 0)
     model.update_average_heading()
-
-    assert model.average_heading == pytest.approx(math.pi / 4)
-    assert north.direction[1] == 0.5
+    assert model.average_heading == 0
 
 
 def test_boid_isolated_boids_move_at_configured_speed():

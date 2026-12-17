@@ -70,6 +70,8 @@ class BoidFlockers(Model):
             self.rng.random(size=(scenario.population_size, 2)) * self.space.size
         )
         directions = self.rng.uniform(-1, 1, size=(scenario.population_size, 2))
+        directions[~directions.any(axis=1)] = (1, 0)
+        directions /= np.linalg.norm(directions, axis=1, keepdims=True)
         Boid.create_agents(
             self,
             scenario.population_size,
@@ -104,9 +106,7 @@ class BoidFlockers(Model):
             self.average_heading = 0
             return
 
-        headings = np.array([agent.direction for agent in self.agents], dtype=float)
-        norms = np.linalg.norm(headings, axis=1, keepdims=True)
-        np.divide(headings, norms, out=headings, where=norms != 0)
+        headings = np.array([agent.direction for agent in self.agents])
         mean_heading = np.mean(headings, axis=0)
         self.average_heading = np.arctan2(mean_heading[1], mean_heading[0])
 
