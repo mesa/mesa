@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from itertools import compress
 from random import Random
 from typing import TYPE_CHECKING
@@ -69,6 +69,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         Internally, a numpy array is used to store the positions of all agents. This is resized if needed,
         but you can control the initial size explicitly by passing n_agents.
 
+        Raises:
+            ValueError: If a lower bound is not less than its upper bound.
 
         """
         if random is None:
@@ -80,8 +82,17 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             random = Random()
         self.random = random
 
-        self.dimensions: np.array = np.asanyarray(dimensions)
+        self.dimensions: np.array = np.asanyarray(dimensions, dtype=float)
         self.ndims: int = self.dimensions.shape[0]
+
+        # Every dimension needs a positive width: reversed bounds make no sense, and
+        # zero width breaks torus wrapping (modulo zero) whether or not torus is set.
+        lower, upper = self.dimensions[:, 0], self.dimensions[:, 1]
+        if np.any(lower >= upper):
+            raise ValueError(
+                "each lower bound must be less than its upper bound, "
+                f"got dimensions {self.dimensions.tolist()}"
+            )
 
         self.size: np.array = self.dimensions[:, 1] - self.dimensions[:, 0]
         self.center: np.array = np.sum(self.dimensions, axis=1) / 2
@@ -205,6 +216,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             agents: the agents to calculate the difference vector of point with. By default,
                     all agents are considered.
 
+        Raises:
+            ValueError: If any supplied agent is not in this space.
+
         Notes:
             On a torus, the point is wrapped into the space bounds before the
             difference is taken, so a point outside the bounds is equivalent to
@@ -212,6 +226,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         point = np.asanyarray(point)
+        self._validate_point(point)
         if self.torus:
             point = self._wrap_point(point)
 
@@ -227,13 +242,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             inverse_delta = delta - np.sign(delta) * self.size
 
             # we need to use the lowest absolute value from delta and inverse delta
-            logical = np.abs(delta) < np.abs(inverse_delta)
-
-            out = np.zeros(delta.shape)
-            out[logical] = delta[logical]
-            out[~logical] = inverse_delta[~logical]
-
-            delta = out
+            delta = np.where(
+                np.abs(delta) < np.abs(inverse_delta),
+                delta,
+                inverse_delta,
+            ).astype(float, copy=False)
 
         return delta
 
@@ -243,9 +256,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         agents: Iterable[Agent] | None = None,
         *,
         _in_bounds: bool = False,
+        _snapshot_agents: bool = True,
         **kwargs,
     ) -> tuple[np.ndarray, list]:
         """Calculate the distance between the point and all agents.
+
+        By default, the returned agent list is a snapshot aligned with
+        the calculated distances, even if space membership later changes.
 
         Args:
             point: the point to calculate the difference vector for
@@ -253,8 +270,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                     all agents are considered.
             _in_bounds: internal, True if the point is known to be inside the space, which
                     skips the bounds check on a torus. Agents use it with their own position.
+            _snapshot_agents: internal, whether to copy the agent list.
+                Internal queries that build their own result lists can skip this copy.
             kwargs: any additional keyword arguments are passed to scipy's cdist, which is used
                     only if torus is False. This allows for non-Euclidian distance measures.
+
+        Raises:
+            ValueError: If any supplied agent is not in this space.
 
         Notes:
             On a torus, the point is wrapped into the space bounds before distances
@@ -263,10 +285,14 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         """
         point = np.asanyarray(point)
+        if not _in_bounds:
+            self._validate_point(point)
 
         if agents is None:
             positions = self.agent_positions
-            agents = self.active_agents
+            agents = (
+                self.active_agents.copy() if _snapshot_agents else self.active_agents
+            )
         else:
             agents = list(agents)
             positions = self._agent_positions[self._indices(agents)]
@@ -291,8 +317,24 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return dists, agents
 
     def _indices(self, agents: Iterable[Agent]) -> list[int]:
-        holders = self._holders
-        return [holders.get(a, a)._mesa_index for a in agents]
+        # Inline the membership check from _index_of for performance.
+        # Keep the membership checks in both methods consistent.
+        get_holder = self._holders.get
+        get_agent = self._index_to_agent.get
+        indices = []
+
+        for agent in agents:
+            try:
+                index = get_holder(agent, agent)._mesa_index
+            except AttributeError:
+                raise ValueError("Agent is not in this space.") from None
+
+            if index is None or get_agent(index) is not agent:
+                raise ValueError("Agent is not in this space.")
+
+            indices.append(index)
+
+        return indices
 
     def _index_of(self, agent: Agent) -> int | None:
         """Return the agent's row in the position array, or None if it is not here."""
@@ -322,7 +364,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             exclude: an agent to leave out of the result, typically the one asking
             _in_bounds: internal, True if the point is known to be inside the space
         """
-        distances, agents = self.calculate_distances(point, _in_bounds=_in_bounds)
+        distances, agents = self.calculate_distances(
+            point, _in_bounds=_in_bounds, _snapshot_agents=False
+        )
         logical = distances <= radius
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             logical[index] = False
@@ -349,7 +393,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         Notes:
             This method returns exactly k agents, ignoring ties. In case of ties, the
-            earlier an agent is inserted the higher it will rank.
+            earlier an agent is created the higher it will rank (lower unique_id).
 
             If fewer than k agents are present in the space, all agents are returned
             and a UserWarning is emitted to indicate that the requested k could not be
@@ -357,7 +401,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             without a warning.
 
         """
-        dists, agents = self.calculate_distances(point, _in_bounds=_in_bounds)
+        dists, agents = self.calculate_distances(
+            point, _in_bounds=_in_bounds, _snapshot_agents=False
+        )
         n = len(dists)
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             dists[index] = np.inf
@@ -381,7 +427,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         indices = np.argpartition(dists, k - 1)[:k]
 
         # argpartition may choose any agents tied at the cutoff. Keep all closer
-        # agents, then fill the remaining places with the earliest inserted ties.
+        # agents, then fill the remaining places with the earliest created ties.
         cutoff = dists[indices].max()
         closer = np.flatnonzero(dists < cutoff)
         cutoff_ties = np.flatnonzero(dists == cutoff)
@@ -391,7 +437,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             indices[cutoff_indices] = cutoff_ties[: k - len(closer)]
 
         # Preserve the partial-selection ordering between distinct distances,
-        # while making the ranking within each selected tie follow insertion order.
+        # while making the ranking within each selected tie follow creation order.
         tied_positions: dict[float, list[int]] = {}
         for position, index in enumerate(indices):
             tied_positions.setdefault(float(dists[index]), []).append(position)
@@ -405,12 +451,63 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return agents, dists[indices]
 
     def in_bounds(self, point: ArrayLike) -> bool:
-        """Check if point is inside the bounds of the space."""
-        return bool(
-            (
-                (np.asanyarray(point) >= self.dimensions[:, 0])
-                & (point <= self.dimensions[:, 1])
-            ).all()
+        """Check if a point, or every point in an array of points, is inside the bounds.
+
+        Args:
+            point: One point with a coordinate per dimension, or several points
+                as an array (or nested sequence) of shape ``(n_points, n_dims)``.
+
+        Returns:
+            True if the point, or every one of the points, is inside the bounds.
+            The bounds are included.
+
+        Raises:
+            ValueError: If a point doesn't have one coordinate per dimension.
+        """
+        # Only lists and tuples use positional indexing directly.
+        if not isinstance(point, np.ndarray) and (
+            type(point) not in (list, tuple)
+            or (point and isinstance(point[0], Sequence | np.ndarray))
+        ):
+            point = np.asarray(point)
+
+        if isinstance(point, np.ndarray) and point.ndim != 1:
+            n_coordinates = point.shape[-1] if point.ndim else 0
+            if n_coordinates != self.ndims:
+                subject = "points have" if point.ndim > 1 else "point has"
+                raise ValueError(self._describe_dimension_error(n_coordinates, subject))
+            return bool(
+                (
+                    (point >= self.dimensions[:, 0]) & (point <= self.dimensions[:, 1])
+                ).all()
+            )
+
+        # A single point: plain floats are faster than numpy for so few values
+        if len(point) != self.ndims:
+            raise ValueError(self._describe_dimension_error(len(point), "point has"))
+        for value, lower, upper in zip(point, self._lower, self._upper):
+            if not lower <= value <= upper:
+                return False
+        return True
+
+    def _validate_point(self, point: np.ndarray) -> None:
+        """Validate that a query point is 1D with one coordinate per space dimension."""
+        if point.shape != (self.ndims,):
+            if point.ndim == 1:
+                raise ValueError(
+                    self._describe_dimension_error(len(point), "point has")
+                )
+            raise ValueError(
+                f"point must have shape ({self.ndims},), got {point.shape}"
+            )
+
+    def _describe_dimension_error(self, n_coordinates: int, subject: str) -> str:
+        """Return the message for a point with the wrong number of coordinates."""
+        coordinates = "coordinate" if n_coordinates == 1 else "coordinates"
+        dimensions = "dimension" if self.ndims == 1 else "dimensions"
+        return (
+            f"{subject} {n_coordinates} {coordinates}, but the space has "
+            f"{self.ndims} {dimensions}"
         )
 
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:

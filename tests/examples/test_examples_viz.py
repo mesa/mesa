@@ -17,6 +17,7 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
+from mesa.examples.advanced.wolf_sheep.app import lineplot_component
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -31,6 +32,23 @@ def space_component(model, agent_portrayal):
     """Render the model's space with a matplotlib SpaceRenderer."""
     renderer = SpaceRenderer(model).setup_agents(agent_portrayal).render()
     return SpaceRendererComponent(model, renderer)
+
+
+def screenshot_newest_image(page: playwright.sync_api.Page, attempts: int = 3) -> bytes:
+    """Take a screenshot of the newest image on the page.
+
+    A re-render can replace the image while Playwright waits for it to be
+    stable, which fails with "Element is not attached to the DOM". The newest
+    image is then looked up again and the screenshot retaken.
+    """
+    page.wait_for_selector("img")  # buffer for rendering
+    for _ in range(attempts - 1):
+        try:
+            return page.locator("img").last.screenshot()
+        except playwright.sync_api.Error as e:
+            if "not attached to the DOM" not in str(e):
+                raise
+    return page.locator("img").last.screenshot()
 
 
 def run_model_test(
@@ -56,13 +74,11 @@ def run_model_test(
 
         # Display and capture the initial visualizations
         display(space_viz)
-        page_session.wait_for_selector("img")  # buffer for rendering
-        initial_space = page_session.locator("img").last.screenshot()
+        initial_space = screenshot_newest_image(page_session)
 
         if measure_config:
             display(graph_viz)
-            page_session.wait_for_selector("img")
-            initial_graph = page_session.locator("img").last.screenshot()
+            initial_graph = screenshot_newest_image(page_session)
 
         # Run the model for specified number of steps
         model.run_for(steps)
@@ -76,13 +92,11 @@ def run_model_test(
 
         # Display and capture the updated visualizations
         display(space_viz)
-        page_session.wait_for_selector("img")
-        changed_space = page_session.locator("img").last.screenshot()
+        changed_space = screenshot_newest_image(page_session)
 
         if measure_config:
             display(graph_viz)
-            page_session.wait_for_selector("img")
-            changed_graph = page_session.locator("img").last.screenshot()
+            changed_graph = screenshot_newest_image(page_session)
 
         # Convert screenshots to base64 for comparison
         initial_space_encoding = base64.b64encode(initial_space).decode()
@@ -355,6 +369,13 @@ def test_pd_grid_model(solara_test, page_session: playwright.sync_api.Page):
         solara_test=solara_test,
         page_session=page_session,
     )
+
+
+def test_wolf_sheep_app_picks_the_plot_for_its_measures():
+    """The example builds its plot from the measures the model collects."""
+    for grass in (False, True):
+        model = WolfSheep(scenario=WolfSheepScenario(grass=grass, rng=42))
+        assert lineplot_component.f(model) is not None
 
 
 # fixme: model has no space, so test code breaks on this

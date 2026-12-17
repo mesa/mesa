@@ -377,6 +377,13 @@ def setup_examples_pages():
     with open(os.path.join(examples_folder, "README.md")) as fh:
         readme_md = fh.read()
 
+    # The README sits inside the examples directory, while the generated index
+    # sits one level above the example pages.
+    for _, example_path in examples_md:
+        readme_md = readme_md.replace(
+            f"]({example_path})", f"](examples/{example_path})"
+        )
+
     with open(os.path.join(HERE, "examples.md"), "w") as fh:
         content = template.substitute(
             dict(

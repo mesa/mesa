@@ -1,5 +1,8 @@
 """Tests for meta-agent creation, discovery helpers, and group reuse."""
 
+import copy
+import pickle
+
 import pytest
 
 from mesa import Agent, Model
@@ -269,3 +272,23 @@ def test_create_repeated_instances_with_descriptor_parent():
     assert isinstance(swarm2, CellAgent)
     assert swarm2.cell == grid[5, 5]
     assert swarm1.cell == grid[2, 2]
+
+
+@pytest.mark.parametrize("copy_model", ["pickle", "deepcopy"])
+def test_model_with_meta_agents_can_be_copied(setup_agents, copy_model):
+    """A model with meta-agents survives pickling and deep-copying."""
+    model, agents = setup_agents
+    model.meta_agents.create("Team", agents[:2], meta_attributes={"size": 2})
+    model.meta_agents.create("Team", agents[2:], meta_attributes={"size": 2})
+
+    if copy_model == "pickle":
+        copied = pickle.loads(pickle.dumps(model))  # noqa: S301
+    else:
+        copied = copy.deepcopy(model)
+
+    teams = [a for a in copied.agents if type(a).__name__ == "Team"]
+    assert len(teams) == 2
+    assert type(teams[0]) is type(teams[1])
+    for team in teams:
+        assert team.size == 2
+        assert len(set(copied.meta_agents.members_of(team))) == 2

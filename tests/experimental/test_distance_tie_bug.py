@@ -22,8 +22,7 @@ def test_k_nearest_agents_returns_tied_agents_in_insertion_order():
     ]
     agents = []
     for position in positions:
-        agent = ContinuousSpaceAgent(space, model)
-        agent.position = np.asarray(position)
+        agent = ContinuousSpaceAgent(space, model, position=np.asarray(position))
         agents.append(agent)
 
     distances, _ = space.calculate_distances((500, 500))
@@ -65,8 +64,7 @@ def test_k_nearest_agents_selects_earliest_agent_at_tied_cutoff():
     ]
     agents = []
     for position in positions:
-        agent = ContinuousSpaceAgent(space, model)
-        agent.position = np.asarray(position)
+        agent = ContinuousSpaceAgent(space, model, position=np.asarray(position))
         agents.append(agent)
 
     distances, _ = space.calculate_distances((500, 500))
@@ -89,8 +87,7 @@ def test_k_nearest_agents_preserves_tie_order_after_removal():
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
     agents = []
     for position in ([4, 5], [5, 6], [6, 5]):
-        agent = ContinuousSpaceAgent(space, model)
-        agent.position = np.asarray(position)
+        agent = ContinuousSpaceAgent(space, model, position=np.asarray(position))
         agents.append(agent)
 
     # Swap the last agent into the first slot; active order becomes A2, A1.

@@ -34,12 +34,16 @@ jobs:
               head,
               per_page: 100,
             });
-            const matching = prs.filter(pr => pr.head.sha === run.head_sha);
-            if (matching.length !== 1) {
-              core.setFailed(`Expected one open pull request for ${head} at ${run.head_sha}, found ${matching.length}.`);
+            if (prs.length !== 1) {
+              core.setFailed(`Expected one open pull request for ${head}, found ${prs.length}.`);
               return;
             }
-            core.setOutput('number', String(matching[0].number));
+            const pr = prs[0];
+            if (pr.head.sha !== run.head_sha) {
+              core.notice(`PR #${pr.number} head moved from ${run.head_sha} to ${pr.head.sha} while benchmarks ran.`);
+            }
+            core.setOutput('number', String(pr.number));
+            core.setOutput('sha', run.head_sha);
 
       - name: Download benchmark results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -52,6 +56,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
+          BENCH_SHA: ${{ steps.pr.outputs.sha }}
         with:
           script: |
             const fs = require('fs');
@@ -61,5 +66,5 @@ jobs:
               issue_number: prNumber,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: 'Performance benchmarks:\n\n' + output
+              body: `Performance benchmarks for ${process.env.BENCH_SHA}:\n\n` + output
             });

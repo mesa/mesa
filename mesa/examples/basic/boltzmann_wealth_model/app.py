@@ -43,9 +43,11 @@ model_params = {
 
 def post_process(chart):
     """Post-process the Altair chart to add a colorbar legend."""
+    # The agents are colored by their "original_color" values. An independent
+    # legend keeps this one from being merged into the agents' own.
     chart = chart.encode(
         color=alt.Color(
-            "color:N",
+            "original_color:Q",
             scale=alt.Scale(scheme="viridis", domain=[0, 10]),
             legend=alt.Legend(
                 title="Wealth",
@@ -54,12 +56,13 @@ def post_process(chart):
                 gradientLength=200,
             ),
         ),
-    )
+    ).resolve_legend(color="independent")
     return chart
 
 
 model = BoltzmannWealth(
     scenario=BoltzmannScenario(
+        rng=42,
         n=50,
         width=10,
         height=10,
@@ -74,7 +77,7 @@ model = BoltzmannWealth(
 renderer = (
     SpaceRenderer(model, backend="altair")
     .setup_structure(  # To customize the grid appearance.
-        grid_color="black", grid_dash=[6, 2], grid_opacity=0.3
+        color="black", linestyle="--", alpha=0.3
     )
     .setup_agents(agent_portrayal, cmap="viridis", vmin=0, vmax=10)
 )

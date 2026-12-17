@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+from contextvars import ContextVar
 from random import Random
+from reprlib import recursive_repr
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
@@ -34,6 +36,10 @@ def _collect_locations(cls: type) -> tuple:
     return tuple(locations.values())
 
 
+# Set while an agent's repr is built, so agents inside it are shown by id only
+_IN_AGENT_REPR: ContextVar[bool] = ContextVar("_IN_AGENT_REPR", default=False)
+
+
 class Agent[M: Model]:
     """Base class for a model agent in Mesa.
 
@@ -49,20 +55,14 @@ class Agent[M: Model]:
 
     """
 
-    _datasets: ClassVar = set()
     _removed: bool = False
     _repr_excluded_fields: ClassVar[set[str]] = {"model", "current_action", "unique_id"}
     # Locations declared on the class, see mesa.experimental.locations
     _mesa_locations: ClassVar[tuple] = ()
 
     def __init_subclass__(cls, **kwargs):
-        """Called when Agent is subclassed, giving each subclass its own dataset set."""
+        """Called when Agent is subclassed, collecting its declared locations."""
         super().__init_subclass__(**kwargs)
-        # Each subclass gets its own dataset set
-        # we use strings on this to avoid memory leaks
-        # and ensure the retrieved dataset belongs to the same
-        # model instance as the agent
-        cls._datasets = set()
         cls._mesa_locations = _collect_locations(cls)
         for location in cls._mesa_locations:
             location._check_declaration(cls)
@@ -85,17 +85,34 @@ class Agent[M: Model]:
         self.unique_id = None
         self.model.register_agent(self)
 
-        for dataset in self._datasets:
-            self.model.data_registry[dataset].add_agent(self)
+        # Only models with agent datasets pay for the registry call
+        registry = self.model.data_registry
+        if registry._agent_datasets:
+            try:
+                registry.add_agent(self)
+            except Exception:
+                # leave no half-registered agent behind
+                self.model.deregister_agent(self)
+                raise
 
     def remove(self) -> None:
-        """Remove and delete the agent from the model."""
+        """Remove and delete the agent from the model.
+
+        Handlers the agent subscribed with ``observe`` are not unsubscribed. They
+        keep running for as long as anything still holds the agent, so an agent
+        that observes something should stop observing it when it is removed::
+
+            def remove(self):
+                self.model.unobserve("time", ObservableSignals.CHANGED, self.on_time)
+                super().remove()
+        """
         with contextlib.suppress(KeyError):
             self.model.deregister_agent(self)
 
-        # ensures models are also removed from datasets
-        for dataset in self._datasets:
-            self.model.data_registry[dataset].remove_agent(self)
+        # ensures the agent is also removed from datasets
+        registry = self.model.data_registry
+        if registry._agent_datasets:
+            registry.remove_agent(self)
 
         # ensures the agent also leaves the spaces of its declared locations
         for location in self._mesa_locations:
@@ -214,6 +231,7 @@ class Agent[M: Model]:
         """Return a human-readable string representation of the agent."""
         return f"{self.__class__.__name__}, agent_id = {self.unique_id}"
 
+    @recursive_repr()
     def __repr__(self) -> str:
         """Return an unambiguous string representation including agent state."""
         # Get excluded fields (allows subclasses to override)
@@ -226,8 +244,12 @@ class Agent[M: Model]:
             if not k.startswith("_") and k not in excluded
         }
 
-        if user_attrs:
-            attr_str = ", ".join(f"{k}={v!r}" for k, v in user_attrs.items())
+        if user_attrs and not _IN_AGENT_REPR.get():
+            token = _IN_AGENT_REPR.set(True)
+            try:
+                attr_str = ", ".join(f"{k}={v!r}" for k, v in user_attrs.items())
+            finally:
+                _IN_AGENT_REPR.reset(token)
             return f"<{self.__class__.__name__} id={self.unique_id} {attr_str}>"
         else:
             return f"<{self.__class__.__name__} id={self.unique_id}>"

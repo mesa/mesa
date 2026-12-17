@@ -4,6 +4,7 @@ import copy
 import pickle
 
 import numpy as np
+import pandas as pd
 import pytest
 import scipy.stats.qmc as qmc
 
@@ -352,6 +353,39 @@ def test_scenario_from():
         Scenario.from_ndarray(samples, parameter_names=[], rng=42)
 
 
+def test_scenario_from_ndarray_dimensions():
+    """1D arrays with one parameter work; other non-2D arrays raise ValueError."""
+    densities = np.linspace(0.1, 0.9, 5)
+    scenarios = Scenario.from_ndarray(densities, ["density"], rng=42)
+    assert len(scenarios) == 5
+    for i, scenario in enumerate(scenarios):
+        assert scenario.scenario_id == i
+        assert scenario.density == densities[i]
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(densities, ["density", "other"], rng=42)
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(np.zeros((2, 2, 2)), ["a", "b"], rng=42)
+
+
+def test_scenario_from_dataframe_named_series():
+    """A named Series produces scenarios using its name as the parameter."""
+    series = pd.Series([0.1, 0.5, 0.9], name="density")
+    scenarios = Scenario.from_dataframe(series, rng=42)
+    assert len(scenarios) == len(series)
+    for i, scenario in enumerate(scenarios):
+        assert scenario.scenario_id == i
+        assert scenario.density == series.iloc[i]
+
+
+def test_scenario_from_dataframe_unnamed_series():
+    """An unnamed Series raises ValueError."""
+    series = pd.Series([0.1, 0.5, 0.9])
+    with pytest.raises(ValueError):
+        Scenario.from_dataframe(series, rng=42)
+
+
 def test_rescale_basic():
     """Test basic rescaling from unit interval to parameter ranges."""
     samples = np.array([[0.0, 0.5, 1.0], [0.25, 0.75, 0.5]])
@@ -501,15 +535,18 @@ def test_spawn_replications_independent_parents():
 
 
 def test_spawn_replications_invalid_count():
-    """Rejected batch sizes do not consume replication ids or seeds."""
+    """Invalid counts are rejected by NumPy without using up ids or seeds."""
     parent = Scenario(rng=42)
-    parent.spawn_replications(2)
-    for n, error in [(-1, ValueError), (1.5, TypeError)]:
-        with pytest.raises(error):
-            parent.spawn_replications(n)
-    child = parent.spawn_replications(1)[0]
-    assert child.replication_id == 2
-    assert child.seed_sequence.spawn_key == (2,)
+    # NumPy raises ValueError for a negative count from 2.5 and OverflowError before
+    with pytest.raises((ValueError, OverflowError)):
+        parent.spawn_replications(-1)
+    with pytest.raises(TypeError):
+        parent.spawn_replications(1.5)
+    children = parent.spawn_replications(2)
+    assert [child.replication_id for child in children] == [0, 1]
+    assert [child.seed_sequence.spawn_key for child in children] == [(0,), (1,)]
+    # NumPy integers are accepted
+    assert len(parent.spawn_replications(np.int64(2))) == 2
 
 
 def test_spawn_replications_after_pickle():
@@ -526,3 +563,106 @@ def test_spawn_replications_after_pickle():
         assert child.seed_sequence.spawn_key == control.seed_sequence.spawn_key
         assert child.rng.random() == control.rng.random()
         assert dict(child) == {"density": 0.8}
+
+
+@pytest.mark.parametrize(
+    "algorithm",
+    [
+        np.random.PCG64,
+        np.random.Philox,
+        np.random.MT19937,
+        np.random.SFC64,
+        np.random.PCG64DXSM,
+    ],
+)
+def test_spawn_replications_preserves_rng_algorithm(algorithm):
+    """Replications preserve the selected algorithm and derived streams."""
+    parent = Scenario(
+        rng=np.random.Generator(algorithm(42)),
+        scenario_id=10,
+        density=0.8,
+    )
+
+    children = parent.spawn_replications(2)
+    children += parent.spawn_replications(2)
+
+    expected_seeds = np.random.SeedSequence(42).spawn(4)
+
+    assert [child.replication_id for child in children] == list(range(4))
+    assert parent.seed_sequence.n_children_spawned == 4
+
+    for child, seed in zip(children, expected_seeds):
+        assert type(child.rng.bit_generator) is algorithm
+        assert child.seed_sequence.spawn_key == seed.spawn_key
+        assert child.scenario_id == parent.scenario_id
+        assert dict(child) == dict(parent)
+
+        expected_rng = np.random.Generator(algorithm(seed))
+        model = Model(scenario=child)
+
+        np.testing.assert_array_equal(
+            model.rng.random(10),
+            expected_rng.random(10),
+        )
+
+    np.testing.assert_array_equal(
+        parent.rng.random(10),
+        np.random.Generator(algorithm(42)).random(10),
+    )
+
+
+def test_scenario_inherited_defaults():
+    """Resolve inherited parameters using normal Python attribute lookup."""
+
+    class BaseScenario(Scenario):
+        speed: float = 1.0
+        population: int = 100
+
+    class FastScenario(BaseScenario):
+        speed = 5.0
+
+    class FasterScenario(FastScenario):
+        speed = 10.0
+
+    assert BaseScenario(rng=42).speed == 1.0
+    assert FastScenario(rng=42).speed == 5.0
+    assert FasterScenario(rng=42).speed == 10.0
+    assert FastScenario(rng=42).population == 100
+    assert FastScenario(rng=42, speed=3.0).speed == 3.0
+
+    scenario = FastScenario(rng=42)
+    assert dict(scenario) == {"speed": 5.0, "population": 100}
+    assert all(s.speed == 5.0 for s in scenario.spawn_replications(3))
+
+
+def test_scenario_defaults_follow_mro():
+    """Resolve overlapping inherited defaults according to the MRO."""
+
+    class LeftScenario(Scenario):
+        speed: float = 2.0
+
+    class RightScenario(Scenario):
+        speed: float = 3.0
+
+    class CombinedScenario(LeftScenario, RightScenario):
+        pass
+
+    assert CombinedScenario(rng=42).speed == 2.0
+
+
+def test_scenario_defaults_exclude_private_and_undefined_attributes():
+    """Only collect public parameters with defined defaults."""
+
+    class BaseScenario(Scenario):
+        speed: float = 1.0
+        _internal: int = 10
+        undefined: float
+
+    class FastScenario(BaseScenario):
+        speed = 5.0
+
+    scenario = FastScenario(rng=42)
+
+    assert dict(scenario) == {"speed": 5.0}
+    assert "_internal" not in dict(scenario)
+    assert "undefined" not in dict(scenario)

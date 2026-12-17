@@ -7,6 +7,7 @@ import pickle
 import warnings
 from collections.abc import Callable
 from functools import partial
+from itertools import count
 from unittest.mock import MagicMock
 
 import pytest
@@ -219,11 +220,33 @@ class TestEventExecution:
         model = Model()
         agent = Agent(model)
         event = Event(10, partial(agent.remove))
+        agent.remove()
         del agent
         gc.collect()
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             event.execute()
+
+    def test_silent_when_partial_of_a_removed_but_referenced_agent_is_dead(self):
+        """A removed agent counts as gone, even if something still refers to it."""
+        model = Model()
+        agent = Agent(model)  # still referenced here, so not collected
+        event = Event(10, partial(agent.remove))
+        agent.remove()
+        gc.collect()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            event.execute()
+
+    def test_warns_when_partial_dies_while_its_agent_is_in_the_model(self):
+        """A partial can be collected on its own, so its agent may still be active."""
+        model = Model()
+        agent = Agent(model)
+        event = Event(10, partial(agent.remove))  # nothing keeps the partial
+        gc.collect()
+        with pytest.warns(RuntimeWarning, match="Agent.remove"):
+            event.execute()
+        assert agent in model.agents
 
     def test_named_callback_executes(self):
         called = []
@@ -334,6 +357,95 @@ class TestEventPickle:
         new_event.__setstate__(state)
         assert new_event.fn is None
 
+    def test_dead_partial_of_a_live_agent_still_warns_after_unpickling(self):
+        """Unpickling an event keeps the link to the partial's agent."""
+        model = Model()
+        event = Event(10, partial(Agent(model).remove))
+        gc.collect()
+
+        restored_model, restored = pickle.loads(pickle.dumps((model, event)))  # noqa: S301
+        assert len(restored_model.agents) == 1
+        with pytest.warns(RuntimeWarning, match="Agent.remove"):
+            restored.execute()
+
+    def test_dead_partial_of_a_collected_agent_stays_silent_after_unpickling(self):
+        """Unpickling an event doesn't turn a collected agent into a warning."""
+        model = Model()
+        agent = Agent(model)
+        event = Event(10, partial(agent.remove))
+        agent.remove()
+        del agent
+        gc.collect()
+
+        restored = pickle.loads(pickle.dumps(event))  # noqa: S301
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            restored.execute()
+
+
+class WarehouseModel(Model):
+    """Warehouse model with order-dependent scheduled events."""
+
+    def __init__(self):
+        """Initialize the warehouse inventory and order history."""
+        super().__init__(rng=42)
+        self.stock = 0
+        self.orders_completed = 0
+        self.history = []
+
+    def restock(self):
+        self.stock += 100
+        self.history.append("restock")
+
+    def purchase(self):
+        self.history.append("purchase")
+
+        if self.stock >= 50:
+            self.stock -= 50
+            self.orders_completed += 1
+
+
+def test_event_order_preserved_after_unpickling(monkeypatch):
+    """Restored events must precede newly scheduled events at equal priority."""
+    monkeypatch.setattr(Event, "_ids", count())
+
+    model = WarehouseModel()
+    restock = model.schedule_event(model.restock, at=5)
+
+    serialized = pickle.dumps(model)
+
+    # Simulate loading the model in a fresh Python process.
+    monkeypatch.setattr(Event, "_ids", count())
+
+    restored = pickle.loads(serialized)  # noqa: S301
+    purchase = restored.schedule_event(restored.purchase, at=5)
+
+    restored.run_until(5)
+
+    assert purchase.unique_id > restock.unique_id
+    assert restored.history == ["restock", "purchase"]
+    assert restored.stock == 50
+    assert restored.orders_completed == 1
+
+
+def test_unpickling_does_not_reset_advanced_event_counter(monkeypatch):
+    """Restoring an older event must not move the event counter backwards."""
+    monkeypatch.setattr(Event, "_ids", count())
+
+    model = WarehouseModel()
+    model.schedule_event(model.restock, at=5)
+
+    serialized = pickle.dumps(model)
+
+    monkeypatch.setattr(Event, "_ids", count(100))
+
+    existing = model.schedule_event(model.purchase, at=5)
+
+    restored = pickle.loads(serialized)  # noqa: S301
+    new_event = restored.schedule_event(restored.purchase, at=5)
+
+    assert new_event.unique_id > existing.unique_id
+
 
 # ---------------------------------------------------------------------------
 # EventList
@@ -435,6 +547,41 @@ class TestEventListPeekAhead:
         events = el.peek_ahead(5)
         event_times = [e.time for e in events]
         assert event_times == sorted(times)[:5]
+
+    def test_peek_one_returns_first_without_removing(self):
+        el = EventList()
+        for t in [5.0, 1.0, 3.0]:
+            el.add_event(Event(t, _noop))
+
+        [event] = el.peek_ahead()
+        assert event.time == 1.0
+        assert len(el) == 3
+        assert el.pop_event() is event
+
+    def test_peek_drops_canceled_events_at_the_front(self):
+        el = EventList()
+        first = Event(1.0, _noop)
+        second = Event(2.0, _noop)
+        el.add_event(first)
+        el.add_event(second)
+        first.cancel()
+
+        assert el.peek_ahead() == [second]
+        # the canceled event is dropped, and the count stays consistent
+        assert el._n_canceled == 0
+        assert len(el) == 1
+        assert not el.is_empty()
+
+    def test_peek_only_canceled_raises(self):
+        el = EventList()
+        event = Event(1.0, _noop)
+        el.add_event(event)
+        event.cancel()
+
+        with pytest.raises(IndexError):
+            el.peek_ahead()
+        assert el.is_empty()
+        assert el._n_canceled == 0
 
 
 class TestEventListPop:
@@ -1381,6 +1528,44 @@ class TestEventGeneratorPauseResume:
         # resume() schedules a new event too, so this must not double up either.
         assert calls == [1.0, 2.0, 3.0, 4.0]
 
+    def test_pause_from_interval(self, setup):
+        """Pausing in the interval leaves only the resumed schedule."""
+        model, _ = setup
+        calls = []
+
+        def dispatch():
+            calls.append(model.time)
+
+        def delay(model):
+            if model.time == 1:
+                gen.pause()
+            return 5
+
+        gen = model.schedule_recurring(dispatch, Schedule(start=1, interval=delay))
+        model.run_until(2)
+        assert gen.state is EventGeneratorState.PAUSED
+        assert gen.next_scheduled_time is None
+
+        gen.resume()
+        model.run_until(13)
+        assert calls == [1, 7, 12]
+
+    def test_cancel_from_interval(self, setup):
+        """Canceling in the interval leaves no scheduled execution."""
+        model, fn = setup
+
+        def delay(model):
+            gen.cancel()
+            return 5
+
+        gen = model.schedule_recurring(fn, Schedule(start=1, interval=delay))
+        model.run_until(2)
+        assert gen.state is EventGeneratorState.CANCELED
+        assert gen.next_scheduled_time is None
+
+        model.run_until(13)
+        fn.assert_called_once_with()
+
     def test_pause_resume_in_the_last_callback_respects_count(self, setup):
         """The count is used up before the call, so resume() finishes instead."""
         model, _ = setup
@@ -1503,6 +1688,7 @@ class TestEventGeneratorPickle:
     def test_getstate_setstate_with_none(self):
         state = {
             "_fn_strong": None,
+            "_agent_strong": None,
             "function": None,
             "schedule": Schedule(interval=1.0),
             "priority": Priority.DEFAULT,
@@ -1515,6 +1701,19 @@ class TestEventGeneratorPickle:
         gen = EventGenerator.__new__(EventGenerator)
         gen.__setstate__(state)
         assert gen.function is None
+
+    def test_dead_partial_of_a_live_agent_still_warns_after_unpickling(self):
+        """Unpickling a generator keeps the link to the partial's agent."""
+        model = Model()
+        callback = partial(Agent(model).remove)
+        model.schedule_recurring(callback, Schedule(interval=1.0))
+        del callback
+        gc.collect()
+
+        restored = pickle.loads(pickle.dumps(model))  # noqa: S301
+        with pytest.warns(RuntimeWarning, match="Agent.remove"):
+            restored.run_for(1.0)
+        assert len(restored.agents) == 1
 
 
 class TestEventGeneratorWeakref:
@@ -1574,6 +1773,28 @@ class TestEventGeneratorWeakref:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             model.run_for(2.0)
+        assert gen.state is EventGeneratorState.CANCELED
+
+    @pytest.mark.parametrize("removed", [False, True])
+    def test_dead_partial_warns_only_while_its_agent_is_in_the_model(self, removed):
+        """The generator is canceled either way, but only an active agent warns."""
+        model = Model()
+        agent = Agent(model)
+        callback = partial(agent.remove)
+        gen = model.schedule_recurring(callback, Schedule(interval=1.0))
+        del callback
+        gc.collect()
+
+        if removed:
+            agent.remove()
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                model.run_for(2.0)
+        else:
+            with pytest.warns(RuntimeWarning, match="Agent.remove") as record:
+                model.run_for(2.0)
+            assert len(record) == 1
+            assert agent in model.agents
         assert gen.state is EventGeneratorState.CANCELED
 
     def test_warns_for_helper_object_kept_in_a_local_variable(self):

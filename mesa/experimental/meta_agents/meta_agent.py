@@ -7,17 +7,18 @@ internal group ``Agent`` subclass.
 
 from __future__ import annotations
 
+import copyreg
+import functools
 from collections.abc import Callable, Iterable
-from types import MethodType
+from types import MethodType, prepare_class
 from typing import Any, cast
 
 from mesa.agent import Agent
 
 
-def _unique_id_sort_key(agent: Agent) -> tuple[bool, str]:
-    """Return a deterministic, type-stable key for ordering agents by ID."""
-    unique_id = getattr(agent, "unique_id", None)
-    return (unique_id is not None, "" if unique_id is None else str(unique_id))
+def _unique_id_sort_key(entity: Agent) -> int:
+    """Return the agent's ``unique_id`` for numeric ordering."""
+    return entity.unique_id
 
 
 def _deduplicate_preserving_order(agents: Iterable[Any]) -> list[Any]:
@@ -97,14 +98,40 @@ def _find_existing_meta_agent(
     return sorted(existing_meta_agents, key=_unique_id_sort_key)[0]
 
 
+def _reduce_meta_agent_class(cls: type[MetaAgent]):
+    """Pickle a dynamic meta-agent class as the call that builds it."""
+    return _build_meta_agent_class, (cls.__name__, cls.__bases__[1:])
+
+
+@functools.cache
+def _picklable_metaclass(metaclass: type) -> type:
+    """Return a subclass of ``metaclass`` whose classes can be pickled.
+
+    Dynamic meta-agent classes cannot be looked up by name, which is how pickle
+    normally stores a class. Registering a reducer for their metaclass makes
+    pickle rebuild them instead, wherever they appear (as an agent's class or as
+    a key of ``model.agents_by_type``).
+    """
+    picklable = type(f"_Picklable{metaclass.__name__}", (metaclass,), {})
+    copyreg.pickle(picklable, _reduce_meta_agent_class)
+    return picklable
+
+
+@functools.cache
 def _build_meta_agent_class(
     new_agent_class: str,
     mesa_agent_type: tuple[type[Agent], ...],
 ) -> type[MetaAgent]:
-    """Create a dynamic meta-agent class with the requested Mesa base types."""
-    return type(
+    """Create a dynamic meta-agent class with the requested Mesa base types.
+
+    Cached so that a name and base types always map to the same class: members
+    of one group keep sharing one class after unpickling or deep-copying.
+    """
+    bases = (MetaAgent, *mesa_agent_type)
+    metaclass = prepare_class(new_agent_class, bases)[0]
+    return _picklable_metaclass(metaclass)(
         new_agent_class,
-        (MetaAgent, *mesa_agent_type),
+        bases,
         {
             "unique_id": None,
         },

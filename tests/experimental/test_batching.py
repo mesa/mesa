@@ -56,6 +56,17 @@ class ComputedObj(HasEmitters):  # noqa: D101
         return self.base * 2
 
 
+class LinkedObj(HasEmitters):  # noqa: D101
+    def __init__(self, source):  # noqa: D107
+        super().__init__()
+        self.source = source
+
+    @computed_property
+    def doubled(self):
+        """Test."""
+        return self.source.value * 2
+
+
 def test_batch_observable_basic():
     """Batch two CHANGED signals on one Observable, verify single aggregated signal."""
     obj = MyObj(10)
@@ -279,8 +290,8 @@ def test_batch_inside_suppress():
     handler.assert_not_called()
 
 
-def test_batch_computed_staleness():
-    """Computed returns stale value during batch, correct value after flush."""
+def test_batch_computed_during_batch():
+    """Computed is current during a batch and after one that ends where it started."""
     obj = ComputedObj(10)
 
     # Access to initialize the computed
@@ -291,12 +302,101 @@ def test_batch_computed_staleness():
 
     with obj.batch():
         obj.base = 20
-        # During batch, computed may be stale
-        # (dirty notification hasn't fired yet)
+        # marked dirty right away, so this read is current
+        assert obj.doubled == 40
 
-    # After batch, computed should be updated
+    # one signal, though doubled was clean again when the batch ended
     handler.assert_called_once()
+    assert handler.call_args[0][0].additional_kwargs == {"old": 20}
     assert obj.doubled == 40
+
+    # doubled is dirty when the next batch starts. It was last computed for
+    # base == 20, so the read inside marks it clean without evaluating it.
+    obj.base = 11
+    with obj.batch():
+        obj.base = 20
+        assert obj.doubled == 40
+        obj.base = 11
+
+    assert obj.doubled == 22
+
+
+def test_batch_computed_list_after_net_zero_change():
+    """A computed over an ObservableList, first read inside a net-zero batch, is current after it."""
+
+    class Basket(ListObj):
+        @computed_property
+        def total(self):
+            return sum(self.items)
+
+    obj = Basket()
+    obj.items.append(10)
+
+    with obj.batch():
+        obj.items.append(1)
+        assert obj.total == 11
+        obj.items.pop()
+
+    assert obj.total == 10
+
+
+def test_batch_does_not_evaluate_computed():
+    """A batch doesn't evaluate a computed itself, so its inputs may pass through values it can't handle."""
+
+    class Ratio(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.a = 6
+            self.b = 3
+
+        @computed_property
+        def ratio(self):
+            return self.a / self.b
+
+    obj = Ratio()
+    assert obj.ratio == 2
+    handler = Mock()
+    obj.observe("ratio", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.b = 0  # nothing reads ratio here
+        obj.b = 2
+
+    handler.assert_called_once()
+    assert obj.ratio == 3
+
+
+def test_batch_computed_on_other_object():
+    """Computed that depends on another object's Observable updates after the batch."""
+    source = MyObj(10)
+    reader = LinkedObj(source)
+    assert reader.doubled == 20
+
+    handler = Mock()
+    reader.observe("doubled", ObservableSignals.CHANGED, handler)
+
+    with reader.batch():
+        source.value = 20
+        source.value = 30
+
+    handler.assert_called_once()
+    assert handler.call_args[0][0].additional_kwargs == {"old": 20}
+    assert reader.doubled == 60
+
+    # A batch on source marks doubled dirty right away. reader isn't batching,
+    # so it signals as it would without the batch on source.
+    handler.reset_mock()
+    with source.batch():
+        source.value = 40
+        assert reader.doubled == 80
+        source.value = 50
+
+    olds = [call.args[0].additional_kwargs for call in handler.call_args_list]
+    assert olds == [{"old": 60}, {"old": 80}]
+    assert reader.doubled == 100
 
 
 def test_suppress_computed_staleness():

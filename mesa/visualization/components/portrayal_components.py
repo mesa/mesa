@@ -13,6 +13,9 @@ These components are designed to be passed into Mesa visualizations to customize
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+from matplotlib.markers import MarkerStyle
+
 ColorLike = str | tuple | int | float
 
 
@@ -26,6 +29,10 @@ class AgentPortrayalStyle:
 
     x, y are determined automatically according to the agent's type
     (normal/CellAgent) and position in the space if not manually declared.
+
+    Matplotlib supports vertex-based markers (lists and NumPy arrays)
+    and MarkerStyle objects. Altair warns and falls back to a circle
+    for unsupported markers.
 
     Example:
         >>> def agent_portrayal(agent):
@@ -50,7 +57,7 @@ class AgentPortrayalStyle:
     x: float | None = None
     y: float | None = None
     color: ColorLike | None = "tab:blue"
-    marker: str | None = "o"
+    marker: str | int | tuple | list | np.ndarray | MarkerStyle | None = "o"
     size: int | float | None = 50
     zorder: int | None = 1
     alpha: float | None = 1.0
@@ -121,8 +128,12 @@ class PropertyLayerStyle:
     vmax: float | None = None
 
     def __post_init__(self):
-        """Validate that color and colormap are not simultaneously specified."""
+        """Validate the color choice and the value range."""
         if self.color is not None and self.colormap is not None:
             raise ValueError("Specify either 'color' or 'colormap', not both.")
         if self.color is None and self.colormap is None:
             raise ValueError("Specify one of 'color' or 'colormap'")
+        if self.vmin is not None and self.vmax is not None and self.vmin > self.vmax:
+            raise ValueError(
+                f"vmin ({self.vmin}) must be less than or equal to vmax ({self.vmax})"
+            )
