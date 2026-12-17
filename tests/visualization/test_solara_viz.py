@@ -1408,6 +1408,23 @@ def test_console_blank_line_inside_multiline_expression():
     assert not entries[0].is_error
 
 
+def test_console_exit_shows_as_an_error():
+    """exit() can't close the browser console, so it shows as an error."""
+    model = mesa.Model(rng=42)
+    console = ConsoleManager(model=model)
+    inputs = []
+
+    console.execute_code("exit()", inputs.append)
+    console.execute_code("model.step()", inputs.append)
+
+    exit_entry, step_entry = console.get_entries()
+    assert exit_entry.is_error
+    assert "SystemExit" in exit_entry.output
+    assert not step_entry.is_error
+    assert model.time == 1.0
+    assert inputs == ["", ""]
+
+
 PLOT_COMPONENTS = {"matplotlib": PlotMatplotlib, "altair": PlotAltair}
 
 
