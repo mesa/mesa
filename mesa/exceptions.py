@@ -4,6 +4,14 @@
 class MesaException(Exception):  # noqa: N818
     """Base class for all Mesa-specific exceptions."""
 
+    def __reduce__(self):
+        """Rebuild from the message, since subclasses take other arguments.
+
+        Pickle calls the class with ``self.args``, which holds only the message,
+        so an exception raised in a worker process would not reach the parent.
+        """
+        return Exception.__new__, (type(self), *self.args), self.__dict__
+
 
 class SpaceException(MesaException):
     """Base exception for errors in the discrete_space module."""
