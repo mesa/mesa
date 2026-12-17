@@ -117,6 +117,7 @@ class TestOrthogonalSpaceDrawer:
             axis = spec["encoding"][channel]["axis"]
             assert axis["grid"] is False
             assert axis["tickMinStep"] == 1
+            assert axis["format"] == "d"
         assert len(chart.data) == orthogonal_grid.width + orthogonal_grid.height + 2
         vertical = chart.data[chart.data["x"] == chart.data["x2"]]
         horizontal = chart.data[chart.data["y"] == chart.data["y2"]]
@@ -197,6 +198,7 @@ class TestHexSpaceDrawer:
         encoding = HexSpaceDrawer(hex_grid).draw_altair().to_dict()["encoding"]
         for channel in ("x", "y"):
             assert encoding[channel]["axis"]["tickMinStep"] == 1
+            assert encoding[channel]["axis"]["format"] == "d"
 
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)

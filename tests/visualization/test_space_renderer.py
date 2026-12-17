@@ -660,3 +660,4 @@ def test_altair_orthogonal_grid_lines_follow_cell_edges_and_use_integer_ticks():
         axis = structure_layer["encoding"][channel]["axis"]
         assert axis["grid"] is False
         assert axis["tickMinStep"] == 1
+        assert axis["format"] == "d"
