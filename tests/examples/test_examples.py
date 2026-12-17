@@ -74,8 +74,9 @@ def test_boltzmann_wealth_legend_matches_agent_colors():
 
     spec = app.post_process(app.renderer.canvas).to_dict()
     agents = spec["layer"][-1]["encoding"]
-    assert spec["encoding"]["color"]["field"] == agents["fill"]["field"]
-    assert spec["encoding"]["color"]["type"] == "quantitative"
+    assert agents["fill"]["legend"]["title"] == "Wealth"
+    # Nothing is added to the whole chart, so the grid layer keeps its lines
+    assert "encoding" not in spec
 
 
 def test_conways_game_model():  # noqa: D103

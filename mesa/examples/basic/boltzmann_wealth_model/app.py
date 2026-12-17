@@ -42,21 +42,14 @@ model_params = {
 
 
 def post_process(chart):
-    """Post-process the Altair chart to add a colorbar legend."""
-    # The agents are colored by their "original_color" values. An independent
-    # legend keeps this one from being merged into the agents' own.
-    chart = chart.encode(
-        color=alt.Color(
-            "original_color:Q",
-            scale=alt.Scale(scheme="viridis", domain=[0, 10]),
-            legend=alt.Legend(
-                title="Wealth",
-                orient="right",
-                type="gradient",
-                gradientLength=200,
-            ),
-        ),
-    ).resolve_legend(color="independent")
+    """Post-process the Altair chart to add a wealth legend."""
+    # The agents (the last layer) are colored by wealth, so their fill gets the
+    # legend. An encoding on the whole chart would also reach the grid layer,
+    # which has no wealth values and would then draw no lines.
+    agents = chart.layer[-1]
+    fill = agents.encoding.fill.copy()
+    fill.legend = alt.Legend(title="Wealth", orient="right")
+    chart.layer[-1] = agents.encode(fill=fill)
     return chart
 
 
