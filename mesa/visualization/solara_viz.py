@@ -396,7 +396,7 @@ def SpaceRendererComponent(
             renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             renderer.draw_agents()
-        if renderer.property_layer_mesh:
+        if renderer.property_layer_portrayal is not None:
             renderer.draw_property_layer()
 
         if renderer.post_process:
