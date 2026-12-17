@@ -2506,8 +2506,8 @@ def test_signaling_list_sorts_and_copies_like_a_list():
         )
     )
 
-    copied = bag.items.copy()
-    copied.append(0)
-    assert type(copied) is list
-    assert bag.items == [3, 2, 1]
+    for copied in (bag.items.copy(), copy.copy(bag.items)):
+        copied.append(0)
+        assert type(copied) is list
+        assert bag.items == [3, 2, 1]
     handler.assert_called_once()
