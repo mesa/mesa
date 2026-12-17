@@ -11,6 +11,7 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.agentset import AgentSet
+from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 
 
@@ -451,6 +452,25 @@ def test_agent_repr_with_various_types():
     assert "count=42" in r
     assert "status=None" in r
     assert "items=[1, 2, 3]" in r
+
+
+def test_agent_remove_raises_a_keyerror_from_a_removal_handler():
+    """A KeyError in an AGENT_REMOVED handler reaches the caller."""
+    model = Model(rng=42)
+    counts = {}
+
+    def on_removed(message):
+        agent = message.additional_kwargs["args"][0]
+        counts[agent.unique_id] -= 1  # the agent was never counted
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+    agent = Agent(model)
+
+    with pytest.raises(KeyError):
+        agent.remove()
+    assert agent not in model.agents
+
+    agent.remove()  # removing again is still a no-op
 
 
 def test_agent_remove_cleans_up_datasets():

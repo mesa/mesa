@@ -6,7 +6,6 @@ Core Objects: Agent.
 # Postpone annotation evaluation to avoid NameError from forward references (PEP 563). Remove once Python 3.14+ is required.
 from __future__ import annotations
 
-import contextlib
 import itertools
 from contextvars import ContextVar
 from random import Random
@@ -106,7 +105,8 @@ class Agent[M: Model]:
                 self.model.unobserve("time", ObservableSignals.CHANGED, self.on_time)
                 super().remove()
         """
-        with contextlib.suppress(KeyError):
+        # Removing twice is a no-op; a KeyError from a removal handler still shows
+        if self in self.model.agents:
             self.model.deregister_agent(self)
 
         # ensures the agent is also removed from datasets
