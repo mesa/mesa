@@ -994,6 +994,8 @@ class HasEmitters:
         names = cls._process_name(observable_name)
         target_signals = cls._process_signal_type(signal_type)
 
+        # Check every name before subscribing, so an error leaves no subscriptions
+        keys = []
         for name in names:
             if name not in cls.observables:
                 raise ValueError(
@@ -1003,13 +1005,21 @@ class HasEmitters:
             current_signals = (
                 target_signals if target_signals is not None else cls.observables[name]
             )
+            if observable_name is ALL:
+                # ALL also covers emitters, which send their own signal types
+                current_signals = [
+                    st for st in current_signals if st in cls.observables[name]
+                ]
 
             for st in current_signals:
                 if st not in cls.observables[name]:
                     raise ValueError(f"Signal {st} not supported by {name}")
+            keys.extend((name, st) for st in current_signals)
 
-            for st in current_signals:
-                subs_dict[(name, st)].append(handler_ref)
+        if observable_name is ALL and names and not keys:
+            raise ValueError(f"Signal {signal_type} not supported by any Observable")
+        for key in keys:
+            subs_dict[key].append(handler_ref)
 
     def peek(self, name: str, default: Any = None) -> Any:
         """Retrieve an attribute without registering it in the dependency graph."""
