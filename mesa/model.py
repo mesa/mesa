@@ -87,9 +87,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     }
 
     # fixme how can we declare that "agents" is observable?
-    time = (
-        Observable()
-    )  # we can now just subscribe to change events on the observable time
+    # Starts at 0.0, so setting the start time in __init__ is not a change
+    time = Observable(fallback_value=0.0)
 
     @property
     def scenario(self) -> S:
