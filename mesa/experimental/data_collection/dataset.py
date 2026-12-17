@@ -707,6 +707,12 @@ class DataRegistry:
         """Remove an agent from the datasets of its class that include it."""
         state = agent.__dict__
         for dataset in self._agent_datasets.get(type(agent), ()):
+            if dataset._closed:
+                state.pop(dataset._index_in_table, None)
+                for key, _ in dataset._agent_entries:
+                    if state.get(key, (None,))[0] is dataset:
+                        state.pop(key, None)
+                continue
             if dataset._index_in_table in state:
                 dataset.remove_agent(agent)
 

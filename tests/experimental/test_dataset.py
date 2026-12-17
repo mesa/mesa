@@ -925,3 +925,30 @@ def test_agent_dataset_dirty_flag():
     dataset.close()
     with pytest.raises(RuntimeError):
         dataset.set_dirty_flag()
+
+
+def test_remove_agent_after_closing_numpy_dataset():
+    """Removing an agent after closing a tracked NumpyAgentDataSet succeeds."""
+
+    class TrackedAgent(Agent):
+        pass
+
+    model = Model()
+    closed_ds = model.data_registry.track_agents_numpy(
+        TrackedAgent, "closed_ds", fields="x"
+    )
+    open_ds = model.data_registry.track_agents_numpy(
+        TrackedAgent, "open_ds", fields="y"
+    )
+    agent = TrackedAgent(model)
+    agent.x = 1.0
+    agent.y = 2.0
+
+    closed_ds.close()
+    try:
+        agent.remove()
+        assert agent._removed
+        assert agent not in model.agents
+        assert len(open_ds) == 0
+    finally:
+        open_ds.close()
