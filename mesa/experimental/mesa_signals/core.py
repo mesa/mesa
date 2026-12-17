@@ -413,6 +413,11 @@ class ComputedState:
         self.parents = weakref.WeakKeyDictionary(state["parents"])
 
 
+def _marks_computed_dirty(handler: Callable | None) -> bool:
+    """Return whether handler belongs to a computed property, which only marks it dirty."""
+    return isinstance(getattr(handler, "__self__", None), ComputedState)
+
+
 class ComputedProperty(property):
     """A custom property class to identify computed properties."""
 
@@ -558,6 +563,8 @@ class HasEmitters:
         self.subscribers = defaultdict(list)
         self._batch_context = None
         self._suppress = False
+        # Set by observe once a computed property depends on this object
+        self._observed_by_computed = False
 
     def __getstate__(self):
         """Return the state for pickle and deepcopy.
@@ -648,6 +655,8 @@ class HasEmitters:
             TypeError: if ``handler`` is not callable or cannot be weak-referenced.
 
         """
+        if _marks_computed_dirty(handler):
+            self._observed_by_computed = True
         handler_ref = create_callable_reference(
             handler, error_message=_DEAD_HANDLER_MESSAGE
         )
@@ -785,6 +794,12 @@ class HasEmitters:
                 additional_kwargs=kwargs,
             )
             self._batch_context.capture(signal)
+            # Marking a computed property dirty only clears its cached value, so
+            # it is not delayed: the batch combines the signals to subscribers.
+            if self._observed_by_computed:
+                for ref in tuple(self.subscribers.get((observable, signal_type), ())):
+                    if _marks_computed_dirty(handler := ref()):
+                        handler(signal)
             return
 
         # because we are using a list of subscribers
@@ -801,11 +816,13 @@ class HasEmitters:
 
         self._mesa_notify(signal)
 
-    def _mesa_notify(self, signal: Message):
+    def _mesa_notify(self, signal: Message, *, skip_computed: bool = False):
         """Send out the signal.
 
         Args:
         signal: the signal
+        skip_computed: don't send it to the computed properties that depend on
+            it, which a batch has marked dirty already
 
         Notes:
         signal must contain name and type attributes because this is how observers are stored.
@@ -830,6 +847,8 @@ class HasEmitters:
             has_dead = False
             for observer in observers:
                 if (active_observer := observer()) is not None:
+                    if skip_computed and _marks_computed_dirty(active_observer):
+                        continue
                     active_observer(signal)
                 else:
                     has_dead = True
@@ -850,8 +869,8 @@ class HasEmitters:
         Nested batches merge into the outer batch; only the outermost dispatches.
 
         Note:
-            Computed properties may return stale cached values during the batch.
-            They will be updated when aggregated signals are dispatched on exit.
+            Computed properties are marked dirty as soon as a value they depend
+            on changes, so reading one during the batch gives its current value.
 
         """
         from .batching import _BatchContext  # noqa: PLC0415
