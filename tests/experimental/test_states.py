@@ -948,3 +948,17 @@ class TestStateAnchorAtCreation:
         model.run_for(5)
 
         assert agent.energy == pytest.approx(95.0)
+
+    def test_agent_without_creation_time_keeps_first_read_behaviour(self) -> None:
+        """An agent from before this change has no creation time, so it starts at its first read.
+
+        A model pickled before this change unpickles agents without the attribute, and
+        they have to keep working: the state is set up when it is first read, as it was.
+        """
+        model = Model(rng=1)
+        agent = self.Runner(model)
+        del agent._mesa_created_at
+
+        model.run_for(5)
+
+        assert agent.energy == pytest.approx(100.0)
