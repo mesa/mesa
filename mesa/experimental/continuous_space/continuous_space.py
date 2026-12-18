@@ -82,7 +82,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             random = Random()
         self.random = random
 
-        self.dimensions: np.array = np.asanyarray(dimensions, dtype=float)
+        self.dimensions: np.array = np.array(dimensions, dtype=float, copy=True)
         self.ndims: int = self.dimensions.shape[0]
 
         # Every dimension needs a positive width: reversed bounds make no sense, and
@@ -486,7 +486,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         if len(point) != self.ndims:
             raise ValueError(self._describe_dimension_error(len(point), "point has"))
         for value, lower, upper in zip(point, self._lower, self._upper):
-            if not lower <= value <= upper:
+            if not lower <= float(value) <= upper:
                 return False
         return True
 
@@ -549,7 +549,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:
         """Wrap point into the bounds, skipping the numpy work if it is already inside."""
         for value, lower, upper in zip(point, self._lower, self._upper):
-            if value < lower or value > upper:
+            coord = float(value)
+            if coord < lower or coord > upper:
                 return self.torus_correct(point)
         return point
 

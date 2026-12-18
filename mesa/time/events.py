@@ -417,11 +417,11 @@ class EventGenerator:
         fn = self.function() if self.function is not None else None
         if fn is None or _is_owner_removed(fn):
             # Cancel the generator if weakref is dead or its agent was removed.
+            self._end(EventGeneratorState.CANCELED)
             # A dead callable is only worth a warning if its agent isn't gone: a
             # removed agent is collected right away, so it also shows up as dead.
             if fn is None and not _is_owner_gone(self._agent_owned, self._agent_ref):
                 _warn_callable_collected(self._fn_name, "event generator")
-            self._end(EventGeneratorState.CANCELED)
             return
 
         # Use up the count before the call, so a callback that pauses and

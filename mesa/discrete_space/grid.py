@@ -351,7 +351,7 @@ class Grid(DiscreteSpace[T]):
             for i, (c, d) in enumerate(zip(coord, self.dimensions)):
                 if (
                     c == d
-                    and abs(position[i] - origin[i] - d * cell_size[i])
+                    and abs(position[i] - (origin[i] + d * cell_size[i]))
                     <= 1e-9 * cell_size[i]
                 ):
                     coord[i] = d - 1
