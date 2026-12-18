@@ -961,3 +961,175 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+
+class TestSetUpBeforeTimeMoves:
+    """A state nothing reads is set up before model time next moves."""
+
+    class Wolf(Agent, HasEmitters):
+        """An agent whose state is neither read nor assigned in __init__."""
+
+        energy = ContinuousState(fallback_value=100.0, rate=-1.0)
+        low = Threshold(
+            state=energy, limit=50.0, callback="on_low", direction="falling"
+        )
+
+        def __init__(self, model: Model) -> None:
+            """Create the agent without touching the state."""
+            super().__init__(model)
+            self.fired: list[float] = []
+
+        def on_low(self) -> None:
+            """Record when the threshold fires."""
+            self.fired.append(self.model.time)
+
+    def test_value_does_not_depend_on_the_first_read(self) -> None:
+        """An agent read late ends up where an agent read at creation ends up."""
+        model = Model(rng=1)
+        read_early, read_late = self.Wolf(model), self.Wolf(model)
+
+        assert read_early.energy == pytest.approx(100.0)
+
+        model.run_for(10)
+
+        assert read_early.energy == pytest.approx(90.0)
+        assert read_late.energy == pytest.approx(90.0)
+
+    def test_threshold_fires_without_any_read(self) -> None:
+        """A threshold on a state nothing reads fires at the crossing."""
+        model = Model(rng=1)
+        wolf = self.Wolf(model)
+
+        model.run_for(100)
+
+        assert wolf.fired == [pytest.approx(50.0)]
+        assert wolf.energy == pytest.approx(0.0)
+
+    def test_crossing_before_the_first_read_is_kept(self) -> None:
+        """A crossing that happened while nothing was reading still fires, at that time."""
+
+        class Early(Agent, HasEmitters):
+            energy = ContinuousState(fallback_value=100.0, rate=-1.0)
+            low = Threshold(
+                state=energy, limit=95.0, callback="on_low", direction="falling"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.fired: list[float] = []
+
+            def on_low(self) -> None:
+                self.fired.append(self.model.time)
+
+        model = Model(rng=1)
+        agent = Early(model)
+
+        model.run_for(10)
+        assert agent.energy == pytest.approx(90.0)
+
+        model.run_for(10)
+        assert agent.fired == [pytest.approx(5.0)]
+
+    def test_agent_created_mid_run_starts_at_its_creation(self) -> None:
+        """An agent created by an event starts at the event's time."""
+        wolf_class = self.Wolf
+
+        class Spawner(Model):
+            def spawn(self) -> None:
+                self.born = wolf_class(self)
+
+        model = Spawner(rng=1)
+        model.schedule_event(model.spawn, at=5)
+        model.run_for(60)
+
+        assert model.born.energy == pytest.approx(45.0)
+        assert model.born.fired == [pytest.approx(55.0)]
+
+    def test_rate_may_read_model_attributes_set_after_the_agents(self) -> None:
+        """Set-up waits for the model's __init__ to finish as well."""
+
+        class Decayer(Agent, HasEmitters):
+            energy = ContinuousState(
+                fallback_value=100.0, rate=lambda self: -self.model.decay
+            )
+
+        class World(Model):
+            def __init__(self) -> None:
+                super().__init__(rng=1)
+                self.decayer = Decayer(self)
+                self.decay = 2.0
+
+        world = World()
+        world.run_for(10)
+
+        assert world.decayer.energy == pytest.approx(80.0)
+
+    def test_works_with_has_emitters_listed_first(self) -> None:
+        """Set-up runs after every __init__, so the base-class order does not matter."""
+
+        class Hare(HasEmitters, Agent):
+            energy = ContinuousState(fallback_value=100.0, rate=-1.0)
+            low = Threshold(
+                state=energy, limit=95.0, callback="on_low", direction="falling"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.fired: list[float] = []
+
+            def on_low(self) -> None:
+                self.fired.append(self.model.time)
+
+        model = Model(rng=1)
+        hare = Hare(model)
+
+        model.run_for(10)
+
+        assert hare.energy == pytest.approx(90.0)
+        assert hare.fired == [pytest.approx(5.0)]
+
+    def test_agent_removed_before_time_moves_is_skipped(self) -> None:
+        """A state is not set up for an agent that is already gone."""
+        model = Model(rng=1)
+        wolf = self.Wolf(model)
+        wolf.remove()
+
+        model.run_for(20)
+
+        assert wolf.fired == []
+        assert wolf.energy == pytest.approx(100.0)
+
+
+class TestStateAnchorAtCreation:
+    """A state first read after time has passed starts where the agent started."""
+
+    class Runner(Agent, HasEmitters):
+        """An agent whose state is never read or assigned during __init__."""
+
+        energy = ContinuousState(fallback_value=100.0, rate=-1.0)
+
+        def __init__(self, model: Model) -> None:
+            """Create the agent without touching the state."""
+            super().__init__(model)
+
+    def test_state_read_after_run_matches_state_read_at_creation(self) -> None:
+        """Two identical agents agree even when only one of them is read early."""
+        model = Model(rng=1)
+        read_early = self.Runner(model)
+        read_late = self.Runner(model)
+
+        assert read_early.energy == pytest.approx(100.0)
+
+        model.run_for(10)
+
+        assert read_early.energy == pytest.approx(90.0)
+        assert read_late.energy == pytest.approx(90.0)
+
+    def test_state_created_mid_run_starts_at_creation(self) -> None:
+        """An agent created after time has passed starts from its creation time."""
+        model = Model(rng=1)
+        model.run_for(5)
+        agent = self.Runner(model)
+        model.run_for(5)
+
+        assert agent.energy == pytest.approx(95.0)

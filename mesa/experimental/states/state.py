@@ -90,6 +90,13 @@ class ContinuousState(BaseObservable):
         self.private_state_name = f"_{name}_continuous_state"
         self.rate_name = f"{name}_rate"
 
+        # Agents of this class set this state up before model time moves; see
+        # Agent.__init__ and Model._set_up_pending_states.
+        declared = owner.__dict__.get("_mesa_continuous_states")
+        if declared is None:
+            declared = owner._mesa_continuous_states = []
+        declared.append(self)
+
         # Guard against collisions in both the dynamic dict and memory-optimized slots
         collision = self.rate_name in owner.__dict__
         if hasattr(owner, "__slots__"):

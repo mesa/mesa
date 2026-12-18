@@ -21,6 +21,20 @@ if TYPE_CHECKING:
 from mesa.agentset import AgentSet, _resolve_per_agent_values
 
 
+def _collect_continuous_states(cls: type) -> tuple:
+    """Return the continuous states of a class, declared on it or any of its bases.
+
+    Each class records the states it declares itself in
+    ``_mesa_continuous_states`` (see mesa.experimental.states). For each name,
+    the class first in the MRO wins, as in attribute lookup.
+    """
+    states = {}
+    for klass in reversed(cls.__mro__):
+        for state in klass.__dict__.get("_mesa_continuous_states", ()):
+            states[state.public_name] = state
+    return tuple(states.values())
+
+
 def _collect_locations(cls: type) -> tuple:
     """Return the locations of a class, declared on it or any of its bases.
 
@@ -58,6 +72,8 @@ class Agent[M: Model]:
     _repr_excluded_fields: ClassVar[set[str]] = {"model", "current_action", "unique_id"}
     # Locations declared on the class, see mesa.experimental.locations
     _mesa_locations: ClassVar[tuple] = ()
+    # Continuous states declared on the class, see mesa.experimental.states
+    _mesa_continuous_states: ClassVar[tuple] = ()
 
     def __init_subclass__(cls, **kwargs):
         """Called when Agent is subclassed, collecting its declared locations."""
@@ -65,6 +81,7 @@ class Agent[M: Model]:
         cls._mesa_locations = _collect_locations(cls)
         for location in cls._mesa_locations:
             location._check_declaration(cls)
+        cls._mesa_continuous_states = _collect_continuous_states(cls)
 
     def __init__(self, model: M, *args, **kwargs) -> None:
         """Create a new agent.
@@ -83,6 +100,11 @@ class Agent[M: Model]:
         self.model: M = model
         self.unique_id = None
         self.model.register_agent(self)
+
+        # The state is set up before model time next moves, once every __init__
+        # has finished; a class without one does not pay for the queue.
+        if self._mesa_continuous_states:
+            self.model._pending_states.append(self)
 
         # Only models with agent datasets pay for the registry call
         registry = self.model.data_registry
