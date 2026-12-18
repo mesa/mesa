@@ -14,6 +14,7 @@ from types import MethodType, prepare_class
 from typing import Any, cast
 
 from mesa.agent import Agent
+from mesa.discrete_space.cell_agent import FixedCell
 
 
 def _unique_id_sort_key(agent: Agent) -> tuple[bool, str]:
@@ -67,8 +68,12 @@ def _apply_meta_attributes(
 ) -> None:
     """Set resolved meta-agent attributes on an instance."""
     for key, value in (meta_attributes or {}).items():
-        # Restore parent overrides without repeating write-once setters.
-        if after_init and getattr(meta_agent, key, object()) is value:
+        if (
+            after_init
+            and key == "cell"
+            and isinstance(meta_agent, FixedCell)
+            and meta_agent.cell is value
+        ):
             continue
         setattr(meta_agent, key, value)
 

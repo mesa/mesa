@@ -274,6 +274,44 @@ def test_create_repeated_instances_with_descriptor_parent():
     assert swarm1.cell == grid[2, 2]
 
 
+def test_create_defers_membership_getter(setup_agents):
+    """Setting a property must not read it before membership is recorded."""
+    model, agents = setup_agents
+    api = model.meta_agents
+
+    class TeamAgent(Agent):
+        """A team whose budget is readable only once it has members."""
+
+        @property
+        def budget(self):
+            """Return the team's budget."""
+            assert api.members_of(self)
+            return self._budget
+
+        @budget.setter
+        def budget(self, value):
+            self._budget = value
+
+    group = api.create("Team", agents, TeamAgent, meta_attributes={"budget": 100})
+    assert group.budget == 100
+
+
+def test_create_calls_setattr_hook(setup_agents):
+    """Reapply initial attributes through the custom assignment hook."""
+    model, agents = setup_agents
+    assignments = []
+
+    class TrackingAgent(Agent):
+        """Record attribute assignments."""
+
+        def __setattr__(self, key, value):
+            assignments.append((key, value))
+            super().__setattr__(key, value)
+
+    model.meta_agents.create("Team", agents, TrackingAgent, meta_attributes={"size": 4})
+    assert ("size", 4) in assignments
+
+
 def test_create_fixed_agent_with_cell():
     """Creating a fixed group assigns its cell exactly once."""
     model = Model(rng=42)
