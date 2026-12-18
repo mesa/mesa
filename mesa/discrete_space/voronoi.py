@@ -108,7 +108,7 @@ class VoronoiGrid(DiscreteSpace):
         centroids = np.asarray(centroids_coordinates, dtype=float)
         if bounds is None:
             bounds = np.column_stack((centroids.min(axis=0), centroids.max(axis=0)))
-        self.bounds = np.asarray(bounds, dtype=float)
+        self.bounds = np.array(bounds, dtype=float, copy=True)
         if self.bounds.shape != (2, 2) or not np.all(
             (self.bounds[:, 0] <= centroids) & (centroids <= self.bounds[:, 1])
         ):
