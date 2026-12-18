@@ -1345,6 +1345,23 @@ def test_console_history_restores_current_input_after_execution():
     assert recalled[-1] == "new draft"
 
 
+@pytest.mark.parametrize("special_cmd", ["history", "tips"])
+def test_console_recalls_special_commands_as_typed(special_cmd):
+    """The up arrow brings back history and tips as typed, so they run again."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    recalled = []
+
+    console.execute_code("model.time", lambda _: None)
+    console.execute_code(special_cmd, lambda _: None)
+    console.prev_command("", recalled.append)
+    assert recalled[-1] == special_cmd
+
+    console.execute_code(recalled[-1], lambda _: None)
+    entries = console.get_entries()
+    assert not entries[-1].is_error
+    assert entries[-1].output == entries[-2].output
+
+
 @pytest.mark.parametrize(
     "commands",
     [

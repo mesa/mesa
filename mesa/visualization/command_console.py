@@ -183,14 +183,12 @@ class ConsoleManager:
                     f"Command: {entry.command}, \nOutput: {entry.output if entry.output else None}\n"
                 )
                 for entry in self.history
-                if entry.command != "[history]"
-                and entry.command != "[tips]"
-                and entry.command != ""
+                if entry.command not in ("history", "tips", "")
             ]
 
             self.history.append(
                 ConsoleEntry(
-                    command="[history]",
+                    command="history",
                     output="\n".join(cur_his) if cur_his else "No history",
                     is_error=False,
                     is_continuation=False,
@@ -210,7 +208,7 @@ class ConsoleManager:
         if not self.buffer and code_line == "tips":
             self.history.append(
                 ConsoleEntry(
-                    command="[tips]",
+                    command="tips",
                     output="Available Console Commands:\n1. Press Enter to execute a command\n2. Type 'cls' to clear the console screen (it doesn't delete past variables and functions)\n3. Type 'history' to view previous commands\n4. Press Enter on an empty line to complete a multiline block\n5. Use proper indentation for multiline blocks\n6. The console will show '..: ' for continuation lines",
                     is_error=False,
                     is_continuation=False,
