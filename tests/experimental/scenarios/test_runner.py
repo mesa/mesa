@@ -433,3 +433,23 @@ class _DrawConfiguration(RunConfiguration):
 
     def extract_output(self, model):
         return {"draws": pd.DataFrame({"draw": [model.rng.random()]})}
+
+
+def test_run_scenarios_twice_gives_the_same_draws(maybe_executor):
+    """A run doesn't advance the rng of the scenario it was given."""
+    config = _DrawConfiguration(Model, until=1)
+    scenarios = Scenario(rng=42, scenario_id=0).spawn_replications(2)
+
+    draws = []
+    for _ in range(2):
+        store = run_scenarios(
+            scenarios, config, executor=maybe_executor, progress=False
+        )
+        draws.append(
+            [
+                store.retrieve_output(RunId(0, i))["draws"]["draw"].tolist()
+                for i in range(2)
+            ]
+        )
+
+    assert draws[0] == draws[1]
