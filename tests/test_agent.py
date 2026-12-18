@@ -592,8 +592,11 @@ def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
 @pytest.mark.parametrize(
     "agent_cls", [Agent, CellAgent, FixedAgent, ContinuousSpaceAgent]
 )
-def test_remove_preserves_membership_when_deregistration_fails(agent_cls, monkeypatch):
-    """A failed deregistration must leave the agent and its memberships intact."""
+@pytest.mark.parametrize("raises", [True, False])
+def test_remove_preserves_membership_when_deregistration_fails(
+    agent_cls, monkeypatch, raises
+):
+    """An incomplete deregistration must leave the agent and its memberships intact."""
 
     class TestAgent(agent_cls):
         pass
@@ -614,11 +617,15 @@ def test_remove_preserves_membership_when_deregistration_fails(agent_cls, monkey
             agent.cell = space[0, 0]
 
     def fail_deregistration(_agent):
-        raise KeyError("deregistration failed")
+        if raises:
+            raise KeyError("deregistration failed")
 
     with monkeypatch.context() as patch:
         patch.setattr(model, "deregister_agent", fail_deregistration)
-        with pytest.raises(KeyError, match="deregistration failed"):
+        if raises:
+            with pytest.raises(KeyError, match="deregistration failed"):
+                agent.remove()
+        else:
             agent.remove()
 
     assert agent in model.agents
