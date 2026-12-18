@@ -390,7 +390,7 @@ def SpaceRendererComponent(
         for artist in itertools.chain.from_iterable(all_artists):
             artist.remove()
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             renderer.draw_agents()
@@ -412,7 +412,7 @@ def SpaceRendererComponent(
         agents = renderer.agent_mesh if renderer.agent_mesh else None
         props = renderer.property_layer_mesh or None
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             structure = renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             agents = renderer.draw_agents()
@@ -1071,6 +1071,7 @@ def copy_renderer(renderer: SpaceRenderer, model: Model):
         "draw_space_kwargs",
         "draw_agent_kwargs",
         "space_mesh",
+        "_structure_enabled",
         "agent_mesh",
         "property_layer_mesh",
         "post_process_func",

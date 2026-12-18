@@ -3253,3 +3253,18 @@ def test_matplotlib_image_markers_preserve_numeric_color_normalization(
         np.testing.assert_allclose(actual, expected)
     finally:
         plt.close(backend.fig)
+
+
+def test_altair_canvas_redraws_configured_structure():
+    """An Altair canvas honors new grid styling without another render call."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend="altair")
+
+    assert renderer.canvas.to_dict()["mark"]["type"] == "point"
+
+    for width in (2, 3):
+        renderer.setup_structure(linewidth=width)
+        mark = renderer.canvas.to_dict()["mark"]
+        assert mark["type"] == "rule"
+        assert mark["strokeWidth"] == pytest.approx(width * 100 / 72)

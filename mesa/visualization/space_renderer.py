@@ -67,6 +67,7 @@ class SpaceRenderer:
         self.space_drawer = self._get_space_drawer()
 
         self.space_mesh = None
+        self._structure_enabled = False
         self.agent_mesh = None
         self.property_layer_mesh = None
 
@@ -155,6 +156,7 @@ class SpaceRenderer:
             SpaceRenderer: The current instance for method chaining.
         """
         self.draw_space_kwargs = kwargs
+        self._structure_enabled = True
         self.space_mesh = None
 
         return self
@@ -300,6 +302,7 @@ class SpaceRenderer:
         self.space_mesh = self.backend_renderer.draw_structure(
             **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
         )
+        self._structure_enabled = True
         return self.space_mesh
 
     def draw_agents(self, agent_portrayal=None, **kwargs):
@@ -502,7 +505,7 @@ class SpaceRenderer:
             # the legend already part of it, so there is no separate colorbar.
             prop_layers = self.property_layer_mesh if self.property_layer_mesh else None
 
-            if self.space_mesh:
+            if self._structure_enabled:
                 structure = self.draw_structure()
             if self.agent_portrayal is not None:
                 agents = self.draw_agents()
