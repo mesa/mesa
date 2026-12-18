@@ -82,6 +82,12 @@ class Agent[M: Model]:
 
         self.model: M = model
         self.unique_id = None
+
+        # A ContinuousState starts at the time its agent was created, even when it
+        # is first read later. Only agents whose class declares one pay for this.
+        if getattr(type(self), "_continuous_states", None):
+            self._mesa_created_at = self.model.peek("time", 0.0)
+
         self.model.register_agent(self)
 
         # Only models with agent datasets pay for the registry call
