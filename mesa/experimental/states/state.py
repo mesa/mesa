@@ -91,10 +91,7 @@ class ContinuousState(BaseObservable):
         self.private_state_name = f"_{name}_continuous_state"
         self.rate_name = f"{name}_rate"
 
-        if "_continuous_states" not in owner.__dict__:
-            owner._continuous_states = []
-        if name not in owner._continuous_states:
-            owner._continuous_states.append(name)
+        owner._has_continuous_states = True
 
         # Guard against collisions in both the dynamic dict and memory-optimized slots
         collision = self.rate_name in owner.__dict__
