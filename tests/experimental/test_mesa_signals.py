@@ -5,6 +5,7 @@ import doctest
 import enum
 import gc
 import pickle
+import weakref
 from functools import partial
 from typing import ClassVar
 from unittest.mock import Mock, patch
@@ -508,6 +509,28 @@ def test_peek_inside_a_computed_property_keeps_cycle_tracking():
     pair.a, pair.b, pair.trigger_cycle = 1, 2, False
     assert pair.result == 1
     assert core._EVALUATIONS == []
+
+
+def test_reading_a_computed_property_keeps_no_reference():
+    """After a read, nothing in the evaluation tracking keeps the object alive."""
+
+    class Account(HasEmitters):
+        balance = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.balance = 100
+
+        @computed_property
+        def doubled(self):
+            return self.balance * 2
+
+    account = Account()
+    assert account.doubled == 200
+    ref = weakref.ref(account)
+    del account
+    gc.collect()
+    assert ref() is None
 
 
 def test_computed_property_writes_an_observable_twice():

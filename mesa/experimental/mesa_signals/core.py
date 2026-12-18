@@ -877,14 +877,19 @@ class HasEmitters:
             computed, reads, _ = _EVALUATIONS[-1]
             _EVALUATIONS.append((computed, reads, False))
             try:
-                self._call_observers(signal)
+                self._call_observers(signal, skip_computed=skip_computed)
             finally:
                 _EVALUATIONS.pop()
         else:
-            self._call_observers(signal)
+            self._call_observers(signal, skip_computed=skip_computed)
 
-    def _call_observers(self, signal: Message):
-        """Call the observers of a signal."""
+    def _call_observers(self, signal: Message, *, skip_computed: bool = False):
+        """Call the observers of a signal.
+
+        Args:
+            signal: the signal
+            skip_computed: don't call the computed properties that depend on it
+        """
         observable = signal.name
         signal_type = signal.signal_type
         key = (observable, signal_type)
