@@ -591,7 +591,9 @@ def _build_model_init_kwargs(
     scenario_kwargs: dict[str, Any] = {}
 
     if getattr(model, "scenario", None) is not None:
-        scenario = model.scenario
+        scenario = model_parameters.get("scenario", model.scenario)
+        if not isinstance(scenario, Scenario):
+            scenario = model.scenario
         scenario_class = type(scenario)
         scenario_parameters = _get_scenario_parameters(scenario)
         model_init_params = inspect.signature(type(model).__init__).parameters
@@ -609,6 +611,9 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
+            # Preserve an explicitly supplied scenario unless parameters override it.
+            if "scenario" in kwargs and not scenario_kwargs and "rng" not in kwargs:
+                return kwargs
             # A model takes its rng from the scenario when it gets one.
             if "rng" in kwargs:
                 scenario_kwargs["rng"] = kwargs.pop("rng")
