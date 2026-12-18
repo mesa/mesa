@@ -556,6 +556,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
     def torus_correct(self, point: ArrayLike) -> np.ndarray:
         """Apply a torus correction to the point."""
-        return self.dimensions[:, 0] + np.mod(
+        wrapped = self.dimensions[:, 0] + np.mod(
             np.asanyarray(point) - self.dimensions[:, 0], self.size
         )
+        # Rounding can put a wrapped coordinate just above the upper bound.
+        return np.clip(wrapped, self.dimensions[:, 0], self.dimensions[:, 1])
