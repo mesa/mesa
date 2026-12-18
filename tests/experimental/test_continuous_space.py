@@ -325,6 +325,35 @@ def test_in_bounds_edges_and_dimensions():
         line.in_bounds([1.0, 2.0])
 
 
+def test_float32_bounds_match_agent_placement():
+    """Single and batched float32 points follow the same bounds as placement."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 0.1], [0, 1]], torus=False, random=model.random)
+
+    # The nearest float32 to 0.1 lies just above the upper bound.
+    outside = np.array([0.1, 0.5], dtype=np.float32)
+    assert not space.in_bounds(outside)
+    assert not space.in_bounds(outside[None, :])
+    with pytest.raises(ValueError, match="outside the bounds of the space"):
+        ContinuousSpaceAgent(space, model, position=outside)
+
+    inside = np.array([0.05, 0.5], dtype=np.float32)
+    assert space.in_bounds(inside)
+    assert space.in_bounds(inside[None, :])
+    agent = ContinuousSpaceAgent(space, model, position=inside)
+    np.testing.assert_array_equal(agent.position, inside)
+
+
+def test_torus_wraps_float32_point_above_upper_bound():
+    """A float32 point just outside the torus wraps like its float64 equivalent."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 0.1], [0, 1]], torus=True, random=model.random)
+    point = np.array([0.1, 0.5], dtype=np.float32)
+
+    expected = space.torus_correct(point.astype(float))
+    np.testing.assert_array_equal(space._wrap_point(point), expected)
+
+
 def test_in_bounds_several_points():
     """in_bounds checks that every point of an array of points is inside."""
     space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
