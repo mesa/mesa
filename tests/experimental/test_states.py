@@ -913,3 +913,38 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+
+class TestStateAnchorAtCreation:
+    """A state first read after time has passed starts where the agent started."""
+
+    class Runner(Agent, HasEmitters):
+        """An agent whose state is never read or assigned during __init__."""
+
+        energy = ContinuousState(fallback_value=100.0, rate=-1.0)
+
+        def __init__(self, model: Model) -> None:
+            """Create the agent without touching the state."""
+            super().__init__(model)
+
+    def test_state_read_after_run_matches_state_read_at_creation(self) -> None:
+        """Two identical agents agree even when only one of them is read early."""
+        model = Model(rng=1)
+        read_early = self.Runner(model)
+        read_late = self.Runner(model)
+
+        assert read_early.energy == pytest.approx(100.0)
+
+        model.run_for(10)
+
+        assert read_early.energy == pytest.approx(90.0)
+        assert read_late.energy == pytest.approx(90.0)
+
+    def test_state_created_mid_run_starts_at_creation(self) -> None:
+        """An agent created after time has passed starts from its creation time."""
+        model = Model(rng=1)
+        model.run_for(5)
+        agent = self.Runner(model)
+        model.run_for(5)
+
+        assert agent.energy == pytest.approx(95.0)
