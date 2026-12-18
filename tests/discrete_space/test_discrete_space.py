@@ -2014,6 +2014,22 @@ def test_get_neighborhood_mask_dimensions_and_radius():
     assert not mask_3d[1, 1, 1]
 
 
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def test_grid_keeps_its_dimensions_when_the_given_list_changes(grid_class):
+    """Changing the list a grid was built from leaves the grid's size unchanged."""
+    dimensions = [4, 6]
+    grid = grid_class(dimensions, random=random.Random(42))
+    dimensions[0] = 8
+
+    assert list(grid.dimensions) == [4, 6]
+    assert grid.width == 4
+    assert grid.get_neighborhood_mask((0, 0)).shape == (4, 6)
+    assert grid.create_property_layer("sugar").shape == (4, 6)
+    position = (6.5, 0.5) if grid_class is OrthogonalMooreGrid else (12.0, 0.0)
+    with pytest.raises(ValueError, match="outside grid bounds"):
+        grid.find_nearest_cell(position)
+
+
 def test_cell_agent():  # noqa: D103
     cell1 = Cell((1,), capacity=None, random=random.Random())
     cell2 = Cell((2,), capacity=None, random=random.Random())
