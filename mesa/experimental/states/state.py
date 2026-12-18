@@ -385,6 +385,8 @@ class Threshold:
         """Bind the descriptor and register it to the class blueprint."""
         self.public_name = name
         self.time_attr = f"_{name}_projected_time"
+        self.rising_attr = f"_{name}_projected_rising"
+        self.fired_attr = f"_{name}_fired_at"
         self.event_attr = f"_{name}_event"
 
         if "_continuous_thresholds" not in owner.__dict__:
@@ -543,6 +545,12 @@ class Threshold:
                 # Tangent touches bounce away rather than crossing the boundary.
                 continue
 
+            # A threshold fires at most once at a given time. A callback that
+            # changes the rate can find its own crossing again, due now.
+            fired_at = getattr(instance, self.fired_attr, None)
+            if fired_at == instance.model.time == instance.model.time + t:
+                continue
+
             # Reject a zero-time root where the state is already sitting exactly
             # at the limit. This occurs mid-callback when the callback changes
             # the rate (e.g. brake() sets acceleration=-3.0 while position==limit),
@@ -554,22 +562,31 @@ class Threshold:
                 rel_tol=0,
                 abs_tol=np.finfo(float).eps * abs(limit or 1.0),
             ):
+                # Unless the crossing was scheduled earlier, is due now and has not
+                # fired yet (execute() resets the projected time before the callback):
+                # something else changed the rate first at this time. Keep the pending
+                # event if the state still goes through the limit the same way.
+                due_now = getattr(instance, self.time_attr) == instance.model.time
+                if due_now and (v_cross > 0) == getattr(instance, self.rising_attr):
+                    return
                 continue
 
             if not math.isfinite(t):
                 continue
 
-            future_crossings.append(t)
+            future_crossings.append((t, v_cross))
 
         if not future_crossings:
             self._never_crosses(instance)
         else:
-            time_to_cross = min(future_crossings)
+            time_to_cross, v_cross = min(future_crossings)
             projected_time = instance.model.time + time_to_cross
             if not math.isfinite(projected_time):
                 self._never_crosses(instance)
                 return
             setattr(instance, self.time_attr, projected_time)
+            # Which way the pending crossing goes, for the due-now check above.
+            setattr(instance, self.rising_attr, v_cross > 0)
 
             # Cancel any previously tracked native event for this threshold
             old_event = getattr(instance, self.event_attr, None)
@@ -604,5 +621,6 @@ class Threshold:
         if instance._removed:
             return
 
+        setattr(instance, self.fired_attr, instance.model.time)
         callback_method = getattr(instance, self.callback)
         callback_method()
