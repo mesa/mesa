@@ -1007,18 +1007,24 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         Args:
             ax: Matplotlib axes object to draw on
             **draw_space_kwargs: Keyword arguments passed to Matplotlib's
-                LineCollection. Names only Altair understands, such as
+                LineCollection. ``figsize`` and ``dpi`` size the figure when
+                this method creates it. Names only Altair understands, such as
                 ``strokeDash`` or ``opacity``, are ignored with a warning.
 
         Examples:
-                lw=2, alpha=0.5, colors='red'
+                lw=2, alpha=0.5, colors='red', figsize=(10, 10)
 
         Returns:
             The modified axes object
         """
         _drop_altair_only_kwargs(draw_space_kwargs)
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
 
         final_segments = self._get_unique_segments()
 
