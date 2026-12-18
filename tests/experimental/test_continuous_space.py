@@ -79,6 +79,24 @@ def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
         ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
 
 
+def test_continuous_space_copies_dimensions():
+    """Translating the input bounds for another tile leaves the first space unchanged."""
+    model = Model(rng=42)
+    dimensions = np.array([[0, 10], [0, 10]], dtype=np.float64)
+    space = ContinuousSpace(dimensions, torus=True, random=model.random)
+    ContinuousSpaceAgent(space, model, position=[1, 5])
+
+    dimensions[0] += 10
+
+    assert space.dimensions.tolist() == [[0, 10], [0, 10]]
+    assert (space.x_min, space.x_max) == (0, 10)
+    assert space.in_bounds([1, 5])
+    assert space.in_bounds([[1, 5], [9, 5]])
+    assert space.torus_correct([29, 5]).tolist() == [9, 5]
+    distances, _ = space.calculate_distances([29, 5])
+    assert distances.tolist() == [2]
+
+
 def test_continuous_agent():
     """Test ContinuousSpaceAgent class."""
     model = Model(rng=42)
@@ -323,6 +341,35 @@ def test_in_bounds_edges_and_dimensions():
     message = "point has 2 coordinates, but the space has 1 dimension$"
     with pytest.raises(ValueError, match=message):
         line.in_bounds([1.0, 2.0])
+
+
+def test_float32_bounds_match_agent_placement():
+    """Single and batched float32 points follow the same bounds as placement."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 0.1], [0, 1]], torus=False, random=model.random)
+
+    # The nearest float32 to 0.1 lies just above the upper bound.
+    outside = np.array([0.1, 0.5], dtype=np.float32)
+    assert not space.in_bounds(outside)
+    assert not space.in_bounds(outside[None, :])
+    with pytest.raises(ValueError, match="outside the bounds of the space"):
+        ContinuousSpaceAgent(space, model, position=outside)
+
+    inside = np.array([0.05, 0.5], dtype=np.float32)
+    assert space.in_bounds(inside)
+    assert space.in_bounds(inside[None, :])
+    agent = ContinuousSpaceAgent(space, model, position=inside)
+    np.testing.assert_array_equal(agent.position, inside)
+
+
+def test_torus_wraps_float32_point_above_upper_bound():
+    """A float32 point just outside the torus wraps like its float64 equivalent."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 0.1], [0, 1]], torus=True, random=model.random)
+    point = np.array([0.1, 0.5], dtype=np.float32)
+
+    expected = space.torus_correct(point.astype(float))
+    np.testing.assert_array_equal(space._wrap_point(point), expected)
 
 
 def test_in_bounds_several_points():
