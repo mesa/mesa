@@ -575,6 +575,16 @@ class NumpyAgentDataSet[A: Agent]:
         if self._closed:
             return
 
+        # Clear agent-side bookkeeping before resetting mappings so subsequent
+        # agent removal or shared-class accessors never reference a closed dataset.
+        for agent in self._index_to_agent.values():
+            state = agent.__dict__
+            state.pop(self._index_in_table, None)
+            for key, _ in self._agent_entries:
+                entry = state.get(key)
+                if entry is not None and entry[0] is self:
+                    del state[key]
+
         self._reset()
         # Remove properties from agent class once no open dataset relies on them
         for attr in self._attributes:
@@ -691,11 +701,14 @@ class DataRegistry:
                 self._checked_classes.add(agent_class)
             return
         for dataset in datasets:
-            dataset.add_agent(agent)
+            if not dataset._closed:
+                dataset.add_agent(agent)
 
     def _check_not_a_tracked_subclass(self, agent_class: type[Agent]) -> None:
-        for tracked in self._agent_datasets:
-            if issubclass(agent_class, tracked):
+        for tracked, datasets in self._agent_datasets.items():
+            if any(not dataset._closed for dataset in datasets) and issubclass(
+                agent_class, tracked
+            ):
                 raise RuntimeError(
                     f"{agent_class.__name__} is a subclass of {tracked.__name__}, "
                     f"which a dataset tracks. Datasets track the exact class, so "
@@ -707,7 +720,7 @@ class DataRegistry:
         """Remove an agent from the datasets of its class that include it."""
         state = agent.__dict__
         for dataset in self._agent_datasets.get(type(agent), ()):
-            if dataset._index_in_table in state:
+            if not dataset._closed and dataset._index_in_table in state:
                 dataset.remove_agent(agent)
 
     def track_agents(

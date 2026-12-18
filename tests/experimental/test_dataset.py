@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from mesa import Agent, Model
+from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.experimental.data_collection import (
     AgentDataSet,
     DataRegistry,
@@ -709,6 +710,62 @@ def test_data_registry_remove_agent_skips_datasets_without_the_agent():
     dataset.remove_agent(cow)
     cow.remove()
     assert len(model.agents) == 0
+
+
+def test_agent_remove_succeeds_after_closing_numpy_dataset():
+    """Closing a tracked NumPy dataset must not break subsequent Agent.remove()."""
+
+    class TrackedAgent(Agent):
+        pass
+
+    model = Model(rng=1)
+    grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    dataset = model.data_registry.track_agents_numpy(TrackedAgent, "a", fields="x")
+    agent = TrackedAgent(model)
+    agent.cell = grid[0, 0]
+
+    dataset.close()
+    assert dataset._index_in_table not in agent.__dict__
+    assert "_mesa_numpy_x" not in agent.__dict__
+
+    agent.remove()
+    assert agent not in model.agents
+    assert agent not in grid[0, 0].agents
+    assert agent._removed is True
+
+    # Removing again stays a no-op, and creating/removing new agents keeps working.
+    agent.remove()
+    later = TrackedAgent(model)
+    later.remove()
+    assert later not in model.agents
+
+
+def test_closing_one_numpy_dataset_keeps_other_dataset_tracking_agent():
+    """Closing one NumPy dataset leaves sibling datasets on the same agent active."""
+
+    class MultiAgent(Agent):
+        def __init__(self, model, x, y):
+            super().__init__(model)
+            self.x = x
+            self.y = y
+
+    model = Model(rng=1)
+    ds_x = model.data_registry.track_agents_numpy(MultiAgent, "ds_x", fields="x")
+    ds_y = model.data_registry.track_agents_numpy(MultiAgent, "ds_y", fields="y")
+    agent = MultiAgent(model, 1.0, 2.0)
+
+    ds_x.close()
+    assert ds_x._index_in_table not in agent.__dict__
+    assert "_mesa_numpy_x" not in agent.__dict__
+    assert ds_y._index_in_table in agent.__dict__
+    assert "_mesa_numpy_y" in agent.__dict__
+    assert agent.y == 2.0
+    assert len(ds_y) == 1
+
+    agent.remove()
+    assert agent not in model.agents
+    assert len(ds_y) == 0
+    ds_y.close()
 
 
 def test_data_registry_keeps_its_model_after_copying():
