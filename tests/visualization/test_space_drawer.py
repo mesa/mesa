@@ -2,6 +2,7 @@
 
 import random
 from unittest.mock import MagicMock, patch
+from uuid import UUID
 
 import altair as alt
 import matplotlib.pyplot as plt
@@ -12,9 +13,16 @@ from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
 from mesa import Model
-from mesa.discrete_space import HexGrid, Network, OrthogonalMooreGrid, VoronoiGrid
+from mesa.discrete_space import (
+    CellAgent,
+    HexGrid,
+    Network,
+    OrthogonalMooreGrid,
+    VoronoiGrid,
+)
 from mesa.experimental.continuous_space import ContinuousSpace
 from mesa.visualization import SpaceRenderer
+from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import (
     ContinuousSpaceDrawer,
     HexSpaceDrawer,
@@ -233,6 +241,29 @@ class TestNetworkSpaceDrawer:
         chart = drawer.draw_altair()
         assert isinstance(chart, alt.LayerChart)
         assert len(chart.layer) == 2
+
+    def test_altair_node_labels(self):
+        """Altair serializes UUID and tuple labels while preserving primitive labels."""
+        model = Model(rng=42)
+        node = UUID(int=1)
+        graph = nx.path_graph([node, (2, 3), 4, "5"])
+        model.grid = Network(graph, random=model.random)
+        for cell in model.grid.all_cells:
+            CellAgent(model).cell = cell
+
+        renderer = SpaceRenderer(model, backend="altair")
+        renderer.setup_agents(lambda _: AgentPortrayalStyle())
+        renderer.render()
+        canvas = renderer.canvas
+        assert str(node) in canvas.to_json()
+        spec = canvas.to_dict()
+        labels = [
+            row["node"]
+            for rows in spec["datasets"].values()
+            for row in rows
+            if "node" in row
+        ]
+        assert labels == [str(node), "(2, 3)", 4, "5"]
 
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
