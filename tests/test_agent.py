@@ -11,6 +11,8 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.agentset import AgentSet
+from mesa.discrete_space import CellAgent, FixedAgent, OrthogonalMooreGrid
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 
@@ -543,3 +545,45 @@ def test_agent_repr_non_recursive_reference():
     first.friend = second
 
     assert repr(first) == "<Agent id=1 friend=<Agent id=2>>"
+
+
+@pytest.mark.parametrize(
+    "agent_cls", [Agent, CellAgent, FixedAgent, ContinuousSpaceAgent]
+)
+def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
+    """Removal handler failures must not strand deregistered agents."""
+
+    class TestAgent(agent_cls):
+        pass
+
+    model = Model(rng=42)
+    dataset = model.data_registry.track_agents_numpy(
+        TestAgent, "tracked_agents", fields="x"
+    )
+    space = None
+
+    if agent_cls is ContinuousSpaceAgent:
+        space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
+        agent = TestAgent(space, model, position=(0.5, 0.5))
+    else:
+        agent = TestAgent(model)
+        if agent_cls is not Agent:
+            space = OrthogonalMooreGrid((2, 2), random=model.random)
+            agent.cell = space[0, 0]
+
+    def on_removed(message):
+        raise KeyError("missing cache entry")
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+
+    with pytest.raises(KeyError, match="missing cache entry"):
+        agent.remove()
+
+    assert agent not in model.agents
+    assert agent not in dataset.active_agents
+    assert agent._removed
+
+    if space is not None:
+        assert agent not in space.agents
+
+    agent.remove()
