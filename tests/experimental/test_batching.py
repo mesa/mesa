@@ -2,6 +2,8 @@
 
 from unittest.mock import Mock
 
+import pytest
+
 from mesa.experimental.mesa_signals import (
     HasObservables,
     ListSignals,
@@ -191,21 +193,66 @@ def test_suppress_nesting():
     handler.assert_called_once()
 
 
-def test_batch_error_discards():
-    """Exception inside batch, verify no signals dispatched."""
+def test_batch_error_still_dispatches():
+    """Changes made before an exception in a batch are kept, so they are signaled."""
+
+    class Doubler(HasObservables):
+        value = Observable()
+        items = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 10
+            self.items = [1]
+
+        @computed_property
+        def double(self):
+            return self.value * 2
+
+        @computed_property
+        def total(self):
+            return sum(self.items)
+
+    obj = Doubler()
+    assert (obj.double, obj.total) == (20, 1)
+    value_handler, list_handler = Mock(), Mock()
+    obj.observe("value", ObservableSignals.CHANGED, value_handler)
+    obj.observe("items", ListSignals.SET, list_handler)
+
+    with pytest.raises(ValueError, match="test error"), obj.batch():
+        obj.value = 15
+        obj.value = 20
+        obj.items.append(2)
+        raise ValueError("test error")
+
+    # One aggregated signal per name, as for a batch that exits normally
+    value_handler.assert_called_once()
+    assert value_handler.call_args[0][0].additional_kwargs == {"old": 10, "new": 20}
+    list_handler.assert_called_once()
+    assert list_handler.call_args[0][0].additional_kwargs == {
+        "old": [1],
+        "new": [1, 2],
+    }
+    # Computed properties follow the values instead of keeping stale ones
+    assert (obj.value, obj.double) == (20, 40)
+    assert (obj.items, obj.total) == ([1, 2], 3)
+
+
+def test_nested_batch_error_dispatches_at_outer_exit():
+    """An inner batch that raises merges into the outer one, which dispatches once."""
     obj = MyObj(10)
     handler = Mock()
     obj.observe("value", ObservableSignals.CHANGED, handler)
 
-    try:
-        with obj.batch():
+    with obj.batch():
+        with pytest.raises(ValueError), obj.batch():
             obj.value = 20
             raise ValueError("test error")
-    except ValueError:
-        pass
+        handler.assert_not_called()  # still inside the outer batch
+        obj.value = 30
 
-    handler.assert_not_called()
-    assert obj.value == 20  # value was still set
+    handler.assert_called_once()
+    assert handler.call_args[0][0].additional_kwargs == {"old": 10, "new": 30}
 
 
 def test_suppress_inside_batch():
