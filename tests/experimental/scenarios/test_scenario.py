@@ -38,15 +38,18 @@ def test_scenario():
     model = Model(scenario=scenario)
     assert model.scenario is scenario
 
-    # When no scenario is passed, the auto-created scenario shares the model's Generator
+    # The model draws from a copy of the scenario's Generator
     model = Model()
-    assert model.scenario.rng is model.rng
+    assert model.rng is not model.scenario.rng
+    assert model.rng.bit_generator.state == model.scenario.rng.bit_generator.state
 
-    # Passing a pre-built Generator is forwarded as-is
+    # A pre-built Generator is copied too, so running the model doesn't advance it
     gen = np.random.default_rng(42)
     scenario = Scenario(rng=gen)
     model = Model(scenario=scenario)
-    assert model.rng is gen
+    model.rng.random()
+    assert model.rng is not gen
+    assert gen.random() == np.random.default_rng(42).random()
 
     # test we can correctly rebuild seed sequence from the to_dict information.
     scenario = Scenario(rng=42, scenario_id=3)
@@ -142,10 +145,10 @@ def test_model_pickle_and_deepcopy_preserve_rng_state_and_aliases():
             (model, restored),
             (model.child, restored.child),
         ):
-            assert restored_model.scenario.rng is restored_model.rng
+            assert restored_model.scenario.rng is not restored_model.rng
             assert (
                 restored_model.scenario.seed_sequence
-                is restored_model.rng.bit_generator.seed_seq
+                is restored_model.scenario.rng.bit_generator.seed_seq
             )
             assert (
                 restored_model.rng.bit_generator.state

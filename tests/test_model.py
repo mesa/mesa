@@ -5,6 +5,7 @@ import pytest
 
 from mesa.agent import Agent, AgentSet
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
 
 
@@ -82,6 +83,18 @@ def test_rng(rng=23):
             10,
         )
     )
+
+
+def test_reusing_a_generator_or_scenario_gives_the_same_draws():
+    """A model draws from a copy of its generator, so it doesn't advance it."""
+    scenario = Scenario(rng=42)
+    first, second = Model(scenario=scenario), Model(scenario=scenario)
+    assert first.rng.random() == second.rng.random()
+
+    generator = np.random.default_rng(42)
+    first, second = Model(rng=generator), Model(rng=generator)
+    assert first.rng.random() == second.rng.random()
+    assert generator.random() == np.random.default_rng(42).random()
 
 
 def test_agent_types():
