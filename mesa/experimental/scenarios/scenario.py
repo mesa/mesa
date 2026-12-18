@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import warnings
 from collections import defaultdict
 from functools import partial
@@ -153,6 +154,8 @@ class Scenario:
             next(self._ids[type(self)]) if scenario_id is None else scenario_id
         )
         self.replication_id = replication_id
+        if isinstance(rng, np.random.SeedSequence):
+            rng = copy.deepcopy(rng)
         self.rng = np.random.default_rng(rng)
         self.seed_sequence = self.rng.bit_generator.seed_seq
         self._generator_class = self.rng.bit_generator.__class__.__name__
@@ -356,7 +359,13 @@ class Scenario:
         scenarios = []
 
         for i, entry in enumerate(experiments.to_dict(orient="records")):
-            scenario = cls(rng=rng, scenario_id=i, **entry)
+            row_rng = (
+                copy.deepcopy(rng)
+                if replications is not None
+                and isinstance(rng, (np.random.Generator, np.random.BitGenerator))
+                else rng
+            )
+            scenario = cls(rng=row_rng, scenario_id=i, **entry)
             if replications is None:
                 scenarios.append(scenario)
             else:
