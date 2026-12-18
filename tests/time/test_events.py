@@ -1745,6 +1745,7 @@ class TestEventGeneratorWeakref:
             pass
 
         gen = model.schedule_recurring(temp_func, Schedule(interval=1.0))
+        model.run_for(1.0)
         del temp_func
         gc.collect()
 
