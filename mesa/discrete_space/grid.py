@@ -337,29 +337,36 @@ class Grid(DiscreteSpace[T]):
         if isinstance(position, np.ndarray):
             position = position.tolist()
         origin, cell_size = self._mapping
-        # Floor to get cell coordinate; plain floats are several times faster than
-        # numpy for the handful of values involved
-        coord = [
-            math.floor((p - o) / s)
-            for p, o, s in zip(position, origin, cell_size, strict=True)
-        ]
-
-        # Handle torus wrapping
+        # Single pass per axis with plain floats (several times faster than
+        # numpy or a two-pass list comprehension for the handful of values).
+        coord = []
         if self.torus:
-            coord = [c % d for c, d in zip(coord, self.dimensions)]
+            for p, o, s, d in zip(
+                position, origin, cell_size, self.dimensions, strict=True
+            ):
+                c = math.floor((p - o) / s)
+                wrapped = c % d
+                # Floating-point rounding in (p - o) / s can leave an axis one
+                # cell shy of or past a period boundary; re-check against
+                # o + k * (d * s) only on edge cells 0 and d - 1.
+                if wrapped == 0 and p < o + (c // d) * (d * s):
+                    wrapped = d - 1
+                elif wrapped == d - 1 and p >= o + ((c + 1) // d) * (d * s):
+                    wrapped = 0
+                coord.append(wrapped)
         else:
-            for i, (c, d) in enumerate(zip(coord, self.dimensions)):
-                if (
-                    c == d
-                    and abs(position[i] - (origin[i] + d * cell_size[i]))
-                    <= 1e-9 * cell_size[i]
-                ):
-                    coord[i] = d - 1
+            for p, o, s, d in zip(
+                position, origin, cell_size, self.dimensions, strict=True
+            ):
+                c = math.floor((p - o) / s)
+                if c == d and abs(p - (o + d * s)) <= 1e-9 * s:
+                    c = d - 1
                 elif not 0 <= c < d:
                     raise ValueError(
                         f"Position {position} is outside grid bounds. "
                         f"Dimensions: {self.dimensions}"
                     )
+                coord.append(c)
 
         return self._cells[tuple(coord)]
 

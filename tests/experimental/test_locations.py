@@ -1,5 +1,6 @@
 """Tests for locations declared on agents."""
 
+import math
 import pickle
 import random
 
@@ -928,6 +929,28 @@ def test_pickle_keeps_locations(model):
     assert bird.cell is restored.ground[15, 20]
     assert restored.ground.find_nearest_cell(bird.position) is bird.cell
     np.testing.assert_array_equal(citizen.view, [0.5, 0.5])
+
+
+def test_torus_linked_continuous_and_grid_wrap_across_float_edge():
+    """Linked torus locations wrap consistently when position lands on d * cell_size."""
+    model = Model(rng=42)
+    extent = 3 * 0.7
+    model.air = ContinuousSpace(
+        [[0.0, extent], [0.0, extent]], torus=True, random=model.random
+    )
+    model.ground = OrthogonalMooreGrid(
+        (3, 3), cell_size=0.7, torus=True, random=model.random
+    )
+    bird = Bird(model)
+
+    # Stepping just below 0 wraps ContinuousSpace to extent (= 3 * 0.7); the
+    # follower grid must land on cell (0, 1) rather than (2, 1).
+    bird.position = [-1e-17, 1.0]
+    assert bird.position[0] == extent
+    assert bird.cell is model.ground[0, 1]
+
+    bird.position = [math.nextafter(extent, -math.inf), 1.0]
+    assert bird.cell is model.ground[2, 1]
 
 
 def test_agents_with_named_locations_can_be_drawn(model):

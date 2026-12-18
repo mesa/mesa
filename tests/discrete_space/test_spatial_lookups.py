@@ -84,6 +84,77 @@ def test_grid_upper_edge_with_large_origin():
 
 
 @pytest.mark.parametrize(
+    ("dimensions", "cell_size", "origin", "pos", "expected"),
+    [
+        # (3 * 0.7) / 0.7 rounds down below 3, so it must still wrap to cell 0.
+        ((3, 3), (0.7, 1.0), (0.0, 0.0), [3 * 0.7, 0.5], (0, 0)),
+        (
+            (3, 3),
+            (0.7, 1.0),
+            (0.0, 0.0),
+            np.array([math.nextafter(3 * 0.7, -math.inf), 0.5]),
+            (2, 0),
+        ),
+        # (7.0 - eps) / 0.7 rounds up to 10.0, so wrapped == 0 must pull back to 9.
+        (
+            (10, 2),
+            (0.7, 1.0),
+            (0.0, 0.0),
+            [math.nextafter(10 * 0.7, -math.inf), 0.5],
+            (9, 0),
+        ),
+        # Negative periods, multiple periods, non-zero origins, and 1/49 cell sizes.
+        ((3, 3), 0.7, (0.0, 0.0), [-3 * 0.7, -1e-17], (0, 2)),
+        ((3, 3), 0.7, (0.0, 0.0), [math.nextafter(-3 * 0.7, -math.inf), 0.5], (2, 0)),
+        (
+            (3, 3),
+            0.7,
+            (0.1, 5_000_000.0),
+            [0.1 + 3 * 0.7, 5_000_000.0 + 3 * 0.7],
+            (0, 0),
+        ),
+        (
+            (3, 3),
+            0.7,
+            (0.1, 5_000_000.0),
+            [
+                math.nextafter(0.1 + 3 * 0.7, -math.inf),
+                math.nextafter(5_000_000.0 + 3 * 0.7, -math.inf),
+            ],
+            (2, 2),
+        ),
+        ((49, 2), (1 / 49, 1.0), (0.0, 0.0), [49 * (1 / 49), 0.5], (0, 0)),
+        (
+            (49, 2),
+            (1 / 49, 1.0),
+            (0.0, 0.0),
+            [math.nextafter(49 * (1 / 49), -math.inf), 0.5],
+            (48, 0),
+        ),
+        (
+            (3, 3),
+            0.7,
+            (0.0, 0.0),
+            [100 * (3 * 0.7), math.nextafter(100 * (3 * 0.7), -math.inf)],
+            (0, 2),
+        ),
+        # Single-cell axis always resolves to index 0 across boundaries.
+        ((1, 3), 0.7, (0.0, 0.0), [0.7, -1e-17], (0, 2)),
+    ],
+)
+def test_torus_grid_period_boundaries(dimensions, cell_size, origin, pos, expected):
+    """Torus grid lookups honor exact period boundaries across float rounding."""
+    grid = OrthogonalMooreGrid(
+        dimensions,
+        cell_size=cell_size,
+        origin=origin,
+        torus=True,
+        random=random.Random(42),
+    )
+    assert grid.find_nearest_cell(pos).coordinate == expected
+
+
+@pytest.mark.parametrize(
     ("cell_size", "origin"),
     [(1.0, None), (2.0, None), (1 / 3, None), ((0.5, 4.0), (-10.0, 7.5))],
 )
