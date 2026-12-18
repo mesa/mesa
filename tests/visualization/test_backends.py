@@ -2871,7 +2871,7 @@ def test_altair_nonfinite_agent_color_preserves_explicit_outline(
     else:
         assert stroke["field"] == "original_color"
         assert stroke["condition"]["value"] == {"expr": "datum.viz_stroke_color"}
-        assert data["viz_stroke_color"].iloc[3] is None
+        assert pd.isna(data["viz_stroke_color"].iloc[3])
 
 
 @pytest.mark.parametrize(
