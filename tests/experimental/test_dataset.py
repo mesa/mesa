@@ -739,6 +739,36 @@ def test_agent_remove_succeeds_after_closing_numpy_dataset():
     later.remove()
     assert later not in model.agents
 
+    class SubTrackedAgent(TrackedAgent):
+        pass
+
+    sub = SubTrackedAgent(model)
+    sub.remove()
+    assert sub not in model.agents
+
+
+def test_closing_first_dataset_with_same_attribute_preserves_second_dataset():
+    """Closing an earlier dataset keeps attribute entries owned by a newer one."""
+
+    class SharedAttrAgent(Agent):
+        pass
+
+    model = Model(rng=1)
+    first = model.data_registry.track_agents_numpy(SharedAttrAgent, "first", fields="x")
+    second = model.data_registry.track_agents_numpy(
+        SharedAttrAgent, "second", fields="x"
+    )
+    agent = SharedAttrAgent(model)
+    agent.x = 7.0
+
+    first.close()
+    assert agent.__dict__["_mesa_numpy_x"][0] is second
+    assert agent.x == 7.0
+
+    agent.remove()
+    assert len(second) == 0
+    second.close()
+
 
 def test_closing_one_numpy_dataset_keeps_other_dataset_tracking_agent():
     """Closing one NumPy dataset leaves sibling datasets on the same agent active."""
