@@ -1751,3 +1751,22 @@ def test_altair_post_process_preserves_view_configuration(view):
             assert actual[key] == value
     finally:
         rc.close()
+
+
+def test_model_controller_reset_uses_explicit_scenario():
+    """Reset uses the supplied scenario rather than the previous one."""
+
+    class TestScenario(Scenario):
+        population: int = 10
+
+    model = solara.reactive(ScenarioModel(TestScenario(rng=1, population=10)))
+    scenario = TestScenario(rng=2, population=50)
+    rc = _render_controller(model, model_parameters={"scenario": scenario})
+
+    try:
+        _button(rc, "Reset").click()
+        assert model.value.scenario is scenario
+        assert model.value.scenario.population == 50
+        assert model.value.rng.random() == ScenarioModel(scenario).rng.random()
+    finally:
+        rc.close()
