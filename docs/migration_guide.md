@@ -125,6 +125,18 @@ first, second = generator.spawn(2)
 Model(rng=first).rng.random() == Model(rng=second).rng.random()  # False
 ```
 
+Replications created in a loop from one generator are now all the same run, and nothing warns about it. Give each replication its own generator from `rng.spawn()`.
+
+```python
+rng = np.random.default_rng(42)
+
+# Old: ten different runs
+models = [Model(rng=rng) for _ in range(10)]
+
+# New: the loop above gives ten identical runs, so spawn one generator per run
+models = [Model(rng=child) for child in rng.spawn(10)]
+```
+
 - Ref: [PR #4772](https://github.com/mesa/mesa/pull/4772)
 
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
