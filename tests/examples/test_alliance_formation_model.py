@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import solara
+from solara.widgets import VegaLite
+
 from mesa.examples.advanced.alliance_formation.model import (
     AllianceScenario,
     MultiLevelAllianceModel,
@@ -58,3 +61,49 @@ def test_alliance_model_forms_higher_level_alliances():
 
     model.step()
     assert sum(agent.level == 2 for agent in model.agents) == 1
+
+
+def test_alliance_plot_network_wraps_and_renders_edges():
+    """plot_network handles empty edges at step 0 and wraps dense levels with edges after stepping."""
+    from mesa.examples.advanced.alliance_formation.app import plot_network  # noqa: PLC0415
+
+    model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
+
+    # step : 0 no edges yet, so only nodes and labels layers should be present
+    _, rc = solara.render(plot_network(model), handle_error=False)
+
+    try:
+        (chart,) = rc.find(VegaLite).widgets
+        spec = chart.spec
+        assert (spec["width"], spec["height"]) == (460, 360)
+        assert len(spec["layer"]) == 2
+
+        node_rows = next(
+            rows
+            for rows in spec["datasets"].values()
+            if rows and "show_label" in rows[0]
+        )
+        assert len({row["y"] for row in node_rows}) > 1
+        assert all(not row["show_label"] for row in node_rows)
+
+    finally:
+        rc.close()
+
+    # After one step : alliances form, adding edges and visible labels for smaller higher levels
+    model.step()
+
+    _, rc = solara.render(plot_network(model), handle_error=False)
+    try:
+        (chart,) = rc.find(VegaLite).widgets
+        spec = chart.spec
+        assert len(spec["layer"]) == 3
+
+        node_rows = next(
+            rows
+            for rows in spec["datasets"].values()
+            if rows and "show_label" in rows[0]
+        )
+
+        assert any(row["show_label"] for row in node_rows)
+    finally:
+        rc.close()
