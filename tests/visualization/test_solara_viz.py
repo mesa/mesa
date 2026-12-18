@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import ipyvue
 import ipyvuetify as vw
+import matplotlib.pyplot as plt
 import pandas as pd
 import pytest
 import solara
@@ -1028,6 +1029,33 @@ def test_plot_component_draws_grid_in_both_backends(backend, mocker):
         encoding = canvas.to_dict()["encoding"]
         assert encoding["x"]["axis"]["grid"] is True
         assert encoding["y"]["axis"]["grid"] is True
+
+
+@pytest.mark.parametrize("restore_grid", [False, True])
+def test_matplotlib_plot_grid_overrides_style_before_post_process(restore_grid):
+    """grid=False hides style gridlines, but post_process can restore them."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
+    model.balance = 37
+    model.datacollector.collect(model)
+    axes = []
+
+    def post_process(ax):
+        axes.append(ax)
+        if restore_grid:
+            ax.grid(True)
+
+    plot, _ = make_plot_component(
+        "Balance", backend="matplotlib", grid=False, post_process=post_process
+    )
+    with plt.rc_context({"axes.grid": True}):
+        _, context = solara.render(plot(model), handle_error=False)
+        context.close()
+
+    ax = axes[-1]
+    for lines in (ax.get_xgridlines(), ax.get_ygridlines()):
+        assert lines
+        assert all(line.get_visible() == restore_grid for line in lines)
 
 
 def test_altair_plot_component_warns_that_save_format_is_unused():

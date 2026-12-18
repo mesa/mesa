@@ -202,8 +202,7 @@ def PlotMatplotlib(
     ax.set_xlabel("Step")
     # Set integer x axis
     ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
-    if grid:
-        ax.grid(True)
+    ax.grid(grid)
 
     if post_process is not None:
         post_process(ax)
