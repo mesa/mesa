@@ -486,7 +486,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         if len(point) != self.ndims:
             raise ValueError(self._describe_dimension_error(len(point), "point has"))
         for value, lower, upper in zip(point, self._lower, self._upper):
-            if not lower <= value <= upper:
+            if not lower <= float(value) <= upper:
                 return False
         return True
 
@@ -549,7 +549,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:
         """Wrap point into the bounds, skipping the numpy work if it is already inside."""
         for value, lower, upper in zip(point, self._lower, self._upper):
-            if value < lower or value > upper:
+            coord = float(value)
+            if coord < lower or coord > upper:
                 return self.torus_correct(point)
         return point
 
