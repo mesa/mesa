@@ -455,6 +455,13 @@ class AltairBackend(AbstractRenderer):
 
         # Handle custom colormapping
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
+        if colorbar and not color_is_numeric:
+            warnings.warn(
+                "colorbar=True needs agent colors that are numbers, so no "
+                "colorbar is drawn.",
+                UserWarning,
+                stacklevel=2,
+            )
         if color_is_numeric:
             color_min, color_max = self._resolve_value_range(
                 df["original_color"].to_numpy(), vmin, vmax

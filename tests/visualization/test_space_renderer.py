@@ -1,5 +1,6 @@
 """Test cases for the SpaceRenderer class in Mesa."""
 
+import contextlib
 import random
 from unittest.mock import MagicMock, patch
 
@@ -727,13 +728,18 @@ def test_agents_colorbar_shows_their_color_scale(backend):
 def test_agents_colorbar_only_with_the_option_and_number_colors(
     backend, color, colorbar
 ):
-    """No colorbar unless asked for, and none for colors that aren't numbers."""
+    """No colorbar unless asked for, and a warning for colors that aren't numbers."""
     model = _grid_model(OrthogonalMooreGrid, (5, 5))
     sr = SpaceRenderer(model, backend=backend)
     sr.setup_agents(lambda _: AgentPortrayalStyle(color=color), colorbar=colorbar)
-    sr.render()
-
-    assert _colorbar_labels(sr) == []
+    expected_warning = (
+        pytest.warns(UserWarning, match="needs agent colors that are numbers")
+        if colorbar
+        else contextlib.nullcontext()
+    )
+    with expected_warning:
+        sr.render()
+        assert _colorbar_labels(sr) == []
 
 
 def test_colorbar_label_needs_colorbar():

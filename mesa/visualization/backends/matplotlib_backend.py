@@ -560,6 +560,13 @@ class MatplotlibBackend(AbstractRenderer):
                         mappable, ax=self.ax, label=colorbar_label or ""
                     )
                 )
+        elif colorbar:
+            warnings.warn(
+                "colorbar=True needs agent colors that are numbers, so no "
+                "colorbar is drawn.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         # scatter takes a single marker, so agents are drawn together and then each
         # gets the path of its own marker. It colors filled and unfilled markers
