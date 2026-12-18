@@ -185,7 +185,7 @@ class SpaceRenderer:
             vmax: The value drawn in the last color of cmap. Defaults to the
                 highest agent color.
             colorbar: Whether to show a colorbar for the agents' colors. It is
-                only drawn when the agents' colors are numbers.
+                only drawn when at least one agent has a numeric color.
             colorbar_label: The label of the colorbar.
             **kwargs: Additional keyword arguments for the setup function.
             Checkout respective `SpaceDrawer` class on details how to pass **kwargs.
