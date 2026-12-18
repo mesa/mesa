@@ -587,3 +587,51 @@ def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
         assert agent not in space.agents
 
     agent.remove()
+
+
+@pytest.mark.parametrize(
+    "agent_cls", [Agent, CellAgent, FixedAgent, ContinuousSpaceAgent]
+)
+def test_remove_preserves_membership_when_deregistration_fails(agent_cls, monkeypatch):
+    """A failed deregistration must leave the agent and its memberships intact."""
+
+    class TestAgent(agent_cls):
+        pass
+
+    model = Model(rng=42)
+    dataset = model.data_registry.track_agents_numpy(
+        TestAgent, "tracked_agents", fields="x"
+    )
+    space = None
+
+    if agent_cls is ContinuousSpaceAgent:
+        space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
+        agent = TestAgent(space, model, position=(0.5, 0.5))
+    else:
+        agent = TestAgent(model)
+        if agent_cls is not Agent:
+            space = OrthogonalMooreGrid((2, 2), random=model.random)
+            agent.cell = space[0, 0]
+
+    def fail_deregistration(_agent):
+        raise KeyError("deregistration failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "deregister_agent", fail_deregistration)
+        with pytest.raises(KeyError, match="deregistration failed"):
+            agent.remove()
+
+    assert agent in model.agents
+    assert agent in dataset.active_agents
+    assert not agent._removed
+
+    if space is not None:
+        assert agent in space.agents
+
+    agent.remove()
+
+    assert agent not in model.agents
+    assert agent not in dataset.active_agents
+
+    if space is not None:
+        assert agent not in space.agents
