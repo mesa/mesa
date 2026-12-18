@@ -2819,6 +2819,61 @@ def test_agent_color_range_matches_across_backends(colors, bounds, expected):
     assert domain == list(expected)
 
 
+@pytest.mark.parametrize("all_outlined", [False, True])
+@pytest.mark.parametrize(
+    ("invalid", "finite_colors", "domain"),
+    [
+        (np.nan, (0.1, 0.9), [0.1, 0.9]),
+        (np.inf, (0.1, 0.9), [0.1, 0.9]),
+        (np.nan, (np.nan, np.nan), [0.0, 1.0]),
+    ],
+)
+def test_altair_nonfinite_agent_color_preserves_explicit_outline(
+    invalid, finite_colors, domain, all_outlined
+):
+    """A missing numeric fill must not hide a separately specified outline."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 1), random=model.random)
+    for i, color in enumerate((finite_colors[0], invalid, finite_colors[1], invalid)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            color=agent.color,
+            edgecolors="black"
+            if all_outlined or agent.cell.coordinate[0] == 1
+            else None,
+        ),
+        cmap="viridis",
+    )
+    chart = renderer.draw_agents()
+    data = chart.data.sort_values("x")
+    spec = chart.to_dict()
+    fill = spec["encoding"]["fill"]
+    stroke = spec["encoding"]["stroke"]
+
+    # Keep the actual values in the quantitative encoding, including for the
+    # accessible mark descriptions; never substitute a finite color value.
+    np.testing.assert_array_equal(
+        data["original_color"], [finite_colors[0], invalid, finite_colors[1], invalid]
+    )
+    assert fill["field"] == "original_color"
+    assert fill["scale"]["domain"] == domain
+    assert fill["condition"]["value"] == "none"
+    assert spec["mark"]["invalid"] is None
+    assert "isString(datum.original_stroke)" in spec["transform"][0]["filter"]
+    assert data["viz_stroke_color"].iloc[1] == "#000000"
+    if all_outlined:
+        assert stroke["field"] == "viz_stroke_color"
+        assert data["viz_stroke_color"].iloc[3] == "#000000"
+    else:
+        assert stroke["field"] == "original_color"
+        assert stroke["condition"]["value"] == {"expr": "datum.viz_stroke_color"}
+        assert data["viz_stroke_color"].iloc[3] is None
+
+
 @pytest.mark.parametrize(
     ("bounds", "expected"),
     [
