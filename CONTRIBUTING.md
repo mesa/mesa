@@ -37,7 +37,7 @@ First step is to start thinking like a modeller. To understand the fine details 
 - Follow an ABM course (if possible). They might be a bit outdated programming language wise, but conceptually they're sound.
   - This MOOC on ABM concepts: [Agent Based Modeling](https://ocw.tudelft.nl/course-lectures/agent-based-modeling/)
   - This MOOC on practical ABM modelling: [Agent-Based Models with Python: An Introduction to Mesa](https://www.complexityexplorer.org/courses/172-agent-based-models-with-python-an-introduction-to-mesa)
-- Go though multiple of our [examples](https://github.com/mesa/mesa-examples). Play with them, modify things, and get a feel for Mesa and ABMs.
+- Go through multiple of our [examples](https://github.com/mesa/mesa-examples). Play with them, modify things, and get a feel for Mesa and ABMs.
   - Check our open [issues](https://github.com/mesa/mesa-examples/issues) for the examples.
   - If you see anything you want to improve, feel free to open a (small) PR for bug fixes/docs. For enhancements/new features, discuss first and wait for maintainer approval.
 - If you have a feel for Mesa, check our [discussions](https://github.com/mesa/mesa/discussions) and [issues](https://github.com/mesa/mesa/issues).
