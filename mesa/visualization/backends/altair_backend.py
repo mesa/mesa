@@ -487,6 +487,22 @@ class AltairBackend(AbstractRenderer):
         else:
             stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
 
+        # Vega-Lite's default invalid-data filtering discards the entire mark
+        # before the fill and stroke conditions are evaluated. Keep the original
+        # numeric color (also used in accessible descriptions), and replace the
+        # default filter only when a nonfinite color has an explicit outline.
+        preserve_outlined_nonfinite = (
+            color_is_numeric
+            and (~np.isfinite(df["original_color"]) & ~missing_stroke).any()
+        )
+        if preserve_outlined_nonfinite:
+            valid_color = (
+                "isValid(datum.original_color) && isFinite(+datum.original_color)"
+            )
+            fill_encoding = alt.condition(
+                f"!({valid_color})", alt.value("none"), fill_encoding
+            )
+
         # Determine space dimensions
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
         # The space drawer decides whether there are axes; the agents follow it.
@@ -565,6 +581,18 @@ class AltairBackend(AbstractRenderer):
             .properties(title=title, width=chart_width, height=chart_height)
             .add_params(zoom)
         )
+
+        if preserve_outlined_nonfinite:
+            # Preserve the default filtering of other quantitative channels,
+            # and skip invalid colors only when no explicit outline was set.
+            valid_other_channels = " && ".join(
+                f"isValid(datum.{field}) && isFinite(+datum.{field})"
+                for field in ("x", "y", "opacity", "strokeWidth", "size")
+            )
+            chart = chart.mark_point(invalid=None).transform_filter(
+                f"({valid_color} || isString(datum.original_stroke))"
+                f" && {valid_other_channels}"
+            )
 
         return chart
 
