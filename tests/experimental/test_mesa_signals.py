@@ -1594,3 +1594,49 @@ def test_signaling_list_sorts_and_copies_like_a_list():
         assert type(copied) is list
         assert bag.items == [3, 2, 1]
     handler.assert_called_once()
+
+
+def test_signaling_list_concatenates_and_repeats_like_a_list():
+    """SignalingList supports + and * like a list, giving plain lists."""
+
+    class Bag(HasObservables):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([1, 2])
+    other = Bag([3])
+    handler = Mock()
+    bag.observe("items", ALL, handler)
+
+    for result, expected in [
+        (bag.items + [3], [1, 2, 3]),  # noqa: RUF005
+        ([0] + bag.items, [0, 1, 2]),  # noqa: RUF005
+        (bag.items + other.items, [1, 2, 3]),
+        (bag.items * 2, [1, 2, 1, 2]),
+        (2 * bag.items, [1, 2, 1, 2]),
+    ]:
+        assert type(result) is list
+        assert result == expected
+    with pytest.raises(TypeError):
+        bag.items + (3,)  # noqa: RUF005
+    handler.assert_not_called()
+
+    items = bag.items
+    bag.items *= 2
+    assert bag.items is items
+    assert bag.items == [1, 2, 1, 2]
+    handler.assert_called_once_with(
+        Message(
+            name="items",
+            signal_type=ListSignals.REPLACED,
+            owner=bag,
+            additional_kwargs={
+                "index": slice(0, 2, 1),
+                "old": [1, 2],
+                "new": [1, 2, 1, 2],
+            },
+        )
+    )
