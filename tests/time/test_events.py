@@ -1738,6 +1738,26 @@ class TestEventGeneratorWeakref:
         assert gen.state is EventGeneratorState.CANCELED
         assert call_count[0] == 1
 
+    def test_collected_callback_cancels_generator_when_warning_raises(self):
+        model = Model()
+
+        def temp_func():
+            pass
+
+        gen = model.schedule_recurring(temp_func, Schedule(interval=1.0))
+        del temp_func
+        gc.collect()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            with pytest.raises(RuntimeWarning, match="temp_func"):
+                model.run_for(1.0)
+
+        assert gen.state is EventGeneratorState.CANCELED
+        assert gen.is_active is False
+        assert gen.next_scheduled_time is None
+        assert gen not in model._event_generators
+
     def test_removed_agents_partial_stops_the_generator(self):
         class Sheep(Agent):
             def __init__(self, model):
