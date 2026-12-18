@@ -79,6 +79,24 @@ def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
         ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
 
 
+def test_continuous_space_copies_dimensions():
+    """Translating the input bounds for another tile leaves the first space unchanged."""
+    model = Model(rng=42)
+    dimensions = np.array([[0, 10], [0, 10]], dtype=np.float64)
+    space = ContinuousSpace(dimensions, torus=True, random=model.random)
+    ContinuousSpaceAgent(space, model, position=[1, 5])
+
+    dimensions[0] += 10
+
+    assert space.dimensions.tolist() == [[0, 10], [0, 10]]
+    assert (space.x_min, space.x_max) == (0, 10)
+    assert space.in_bounds([1, 5])
+    assert space.in_bounds([[1, 5], [9, 5]])
+    assert space.torus_correct([29, 5]).tolist() == [9, 5]
+    distances, _ = space.calculate_distances([29, 5])
+    assert distances.tolist() == [2]
+
+
 def test_continuous_agent():
     """Test ContinuousSpaceAgent class."""
     model = Model(rng=42)
