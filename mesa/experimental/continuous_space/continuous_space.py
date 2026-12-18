@@ -82,7 +82,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             random = Random()
         self.random = random
 
-        self.dimensions: np.array = np.asanyarray(dimensions, dtype=float)
+        self.dimensions: np.array = np.array(dimensions, dtype=float, copy=True)
         self.ndims: int = self.dimensions.shape[0]
 
         # Every dimension needs a positive width: reversed bounds make no sense, and
