@@ -405,6 +405,29 @@ class TestContinuousSpaceDrawer:
         finally:
             plt.close(renderer.canvas.figure)
 
+    @patch("matplotlib.pyplot.subplots")
+    def test_draw_matplotlib_figsize_dpi(self, mock_subplots, continuous_space):
+        """figsize/dpi size the figure created when no ax is given."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = ContinuousSpaceDrawer(continuous_space)
+        ax = drawer.draw_matplotlib(figsize=(5, 5), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(5, 5), dpi=80)
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, continuous_space):
+        """figsize/dpi are accepted (and ignored) when an ax is given."""
+        ax = Figure().add_subplot()
+        drawer = ContinuousSpaceDrawer(continuous_space)
+
+        result = drawer.draw_matplotlib(ax, figsize=(5, 5), dpi=80)
+
+        assert result is ax
+        assert ax.get_xlim() == (drawer.viz_xmin, drawer.viz_xmax)
+        assert ax.get_ylim() == (drawer.viz_ymin, drawer.viz_ymax)
+
 
 class TestVoronoiSpaceDrawer:
     """Test cases for VoronoiSpaceDrawer class."""

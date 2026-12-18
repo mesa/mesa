@@ -896,17 +896,22 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
                 ignored with a warning.
 
         Examples:
-                linewidth=3, color="green"
+                figsize=(5, 5), linewidth=3, color="green"
 
         Returns:
             The modified axes object.
         """
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         viz_dims = draw_space_kwargs.pop("viz_dims", None)
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
 
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
 
         _drop_altair_only_kwargs(
             draw_space_kwargs, altair_only=_ALTAIR_ONLY_SPINE_NAMES
