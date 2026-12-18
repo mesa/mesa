@@ -794,6 +794,21 @@ def test_voronoigrid_bounds():
         VoronoiGrid(lattice, random=random.Random(42), bounds=[[0, 1], [0, 2]])
 
 
+def test_voronoigrid_copies_bounds():
+    """Reusing the input buffer must leave the original grid fully covered."""
+    bounds = np.array([[0, 2], [0, 2]], dtype=np.float64)
+    grid = VoronoiGrid(
+        [(0, 0), (2, 0), (0, 2)], random=random.Random(42), bounds=bounds
+    )
+
+    bounds[:, 1] = 4
+
+    np.testing.assert_array_equal(grid.bounds, [[0, 2], [0, 2]])
+    area = sum(cell.properties["area"] for cell in grid.all_cells)
+    assert area == pytest.approx(4)
+    assert area / np.prod(np.ptp(grid.bounds, axis=1)) == pytest.approx(1)
+
+
 def test_voronoigrid_cells_tile_bounds():
     """The polygons cover the bounds without gaps or overlaps."""
     rng = random.Random(3)
