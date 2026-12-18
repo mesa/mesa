@@ -1295,3 +1295,18 @@ def test_single_nearest_neighbor_after_removal(torus):
     neighbors, distances = query.get_nearest_neighbors(k=1)
     assert neighbors == [later]
     np.testing.assert_allclose(distances, [0.0])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_single_nearest_neighbor_nan_distance_fallback(torus):
+    """Single-neighbor queries retain the fallback for NaN distances."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=(5, 5))
+
+    neighbors, distances = space.get_k_nearest_agents((np.nan, 5), k=1)
+
+    assert neighbors == [agent]
+    assert distances.shape == (1,)
+    assert np.isnan(distances[0])
