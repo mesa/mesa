@@ -211,13 +211,40 @@ class SignalingList(MutableSequence[Any]):
     # For copy.copy() too, which otherwise gives a SignalingList sharing this one's data
     __copy__ = copy
 
+    @staticmethod
+    def _as_list(other: object) -> list | None:
+        """The plain list behind another SignalingList or plain list, else None."""
+        if isinstance(other, SignalingList):
+            return other.data
+        if isinstance(other, list):
+            return other
+        return None
+
     def __eq__(self, other: object) -> bool:
         """Compare list contents with another SignalingList or plain list."""
-        if isinstance(other, SignalingList):
-            return self.data == other.data
-        if isinstance(other, list):
-            return self.data == other
-        return NotImplemented
+        other = self._as_list(other)
+        return NotImplemented if other is None else self.data == other
+
+    def __add__(self, other: object) -> list:
+        """Concatenate with another SignalingList or plain list, as a plain list."""
+        other = self._as_list(other)
+        return NotImplemented if other is None else self.data + other
+
+    def __radd__(self, other: object) -> list:
+        """Concatenate a plain list with this one, as a plain list."""
+        other = self._as_list(other)
+        return NotImplemented if other is None else other + self.data
+
+    def __mul__(self, n: int) -> list:
+        """Repeat the list n times, as a plain list."""
+        return self.data * n
+
+    __rmul__ = __mul__
+
+    def __imul__(self, n: int) -> "SignalingList":
+        """Repeat the list n times in place, as one REPLACED signal."""
+        self[:] = self.data * n
+        return self
 
     def __str__(self):
         return self.data.__str__()
