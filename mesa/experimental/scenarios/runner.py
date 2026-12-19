@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import traceback
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from typing import TYPE_CHECKING, Any
 
@@ -137,8 +137,12 @@ class RunConfiguration:
         # columns has nothing to persist. Caught here as EXTRACTING (not later as a
         # write error) because it is a statement about what extraction produced, not
         # about writing. A columned zero-row frame is valid and passes.
+        if not isinstance(output, Mapping):
+            raise OutcomeExtractionException(
+                RunId(scenario.scenario_id, scenario.replication_id), self.outcomes
+            )
         for name, frame in output.items():
-            if frame.shape[1] == 0:
+            if not isinstance(frame, pd.DataFrame) or frame.shape[1] == 0:
                 raise OutcomeExtractionException(
                     RunId(scenario.scenario_id, scenario.replication_id), [name]
                 )
@@ -200,7 +204,11 @@ def run_scenarios(
         scenarios: an iterable of scenarios to run
             Scenarios to execute. For replications, construct these via
             ``MyScenario.from_dataframe(df, replications=n)`` — replication is
-            handled at scenario construction, not here.
+            handled at scenario construction, not here. Each scenario needs its
+            own ``(scenario_id, replication_id)``: the store keeps one record per
+            pair, so scenarios that share one lose or mix their results. Since
+            ``from_dataframe`` numbers the scenarios of each call from 0, build
+            the whole design with one call.
         config: a RunConfiguration instance
             Per-scenario execution unit. Must be picklable when using a
             distributed executor (e.g., ProcessPoolExecutor).

@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
 
 
@@ -82,6 +83,18 @@ def test_rng(rng=23):
             10,
         )
     )
+
+
+def test_reusing_a_generator_or_scenario_gives_the_same_draws():
+    """A model draws from a copy of its generator, so it doesn't advance it."""
+    scenario = Scenario(rng=42)
+    first, second = Model(scenario=scenario), Model(scenario=scenario)
+    assert first.rng.random() == second.rng.random()
+
+    generator = np.random.default_rng(42)
+    first, second = Model(rng=generator), Model(rng=generator)
+    assert first.rng.random() == second.rng.random()
+    assert generator.random() == np.random.default_rng(42).random()
 
 
 def test_agent_types():
@@ -217,6 +230,26 @@ def test_agents_by_type_keeps_empty_bucket():
     assert Prey in model.agent_types
     assert len(model.agents_by_type[Prey]) == 0
     assert len(model.agents_by_type[Predator]) == 3
+
+
+def test_creating_a_model_sends_no_time_signal():
+    """A class-level observer of time first hears from a model when time moves."""
+    calls = []
+
+    def on_time(message):
+        calls.append((message.additional_kwargs, len(message.owner.agents)))
+
+    class Pasture(Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            Agent(self)
+
+    Pasture.observe_class("time", ObservableSignals.CHANGED, on_time)
+    model = Pasture()
+    assert model.time == 0.0
+    model.step()
+
+    assert calls == [({"old": 0.0, "new": 1.0}, 1)]
 
 
 def test_time_advancing_is_sent_before_time_changes():

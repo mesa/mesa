@@ -106,6 +106,13 @@ class InteractiveConsole(code.InteractiveConsole):
         super().__init__(locals=locals_dict if locals_dict is not None else {})
         self.capturer = CaptureOutput()
 
+    def runcode(self, code):
+        """Run code and show any exception, including the SystemExit from exit()."""
+        try:
+            exec(code, self.locals)  # noqa: S102
+        except BaseException:
+            self.showtraceback()
+
     def push(self, line):
         """Push a line to the command interpreter and execute it.
 
@@ -169,7 +176,7 @@ class ConsoleManager:
         self.current_input = ""
         # Custom Commands
         # A. History
-        if code_line == "history":
+        if not self.buffer and code_line == "history":
             # Get the current history except the custom commands
             cur_his = [
                 (
@@ -194,13 +201,13 @@ class ConsoleManager:
             return
 
         # B. Clear
-        if code_line == "cls":
+        if not self.buffer and code_line == "cls":
             self.clear_console()
             set_input_text("")
             return
 
         # C. Tips
-        if code_line == "tips":
+        if not self.buffer and code_line == "tips":
             self.history.append(
                 ConsoleEntry(
                     command="[tips]",
@@ -219,6 +226,14 @@ class ConsoleManager:
             if self.buffer:
                 full_code = "\n".join(self.buffer)
                 more, (output, error) = self.console.push("")
+                force_update()
+
+                if more:
+                    # A blank line does not finish an open expression or string.
+                    self.buffer.append("")
+                    self.history.append(ConsoleEntry(command="", is_continuation=True))
+                    set_input_text("")
+                    return
 
                 # Remove the redundant commands from the history
                 for _ in range(len(self.buffer) - 1):

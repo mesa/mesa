@@ -794,6 +794,21 @@ def test_voronoigrid_bounds():
         VoronoiGrid(lattice, random=random.Random(42), bounds=[[0, 1], [0, 2]])
 
 
+def test_voronoigrid_copies_bounds():
+    """Reusing the input buffer must leave the original grid fully covered."""
+    bounds = np.array([[0, 2], [0, 2]], dtype=np.float64)
+    grid = VoronoiGrid(
+        [(0, 0), (2, 0), (0, 2)], random=random.Random(42), bounds=bounds
+    )
+
+    bounds[:, 1] = 4
+
+    np.testing.assert_array_equal(grid.bounds, [[0, 2], [0, 2]])
+    area = sum(cell.properties["area"] for cell in grid.all_cells)
+    assert area == pytest.approx(4)
+    assert area / np.prod(np.ptp(grid.bounds, axis=1)) == pytest.approx(1)
+
+
 def test_voronoigrid_cells_tile_bounds():
     """The polygons cover the bounds without gaps or overlaps."""
     rng = random.Random(3)
@@ -1242,6 +1257,17 @@ def test_cell_collection_cells_is_an_immutable_tuple():
 
     # The tuple is built once, so reading it again costs nothing.
     assert collection.cells is cells
+
+
+@pytest.mark.parametrize(("at_most", "expected"), [(0.29, 29), (0.295, 29)])
+def test_cell_collection_select_fraction_without_floating_point_loss(at_most, expected):
+    """0.29 of 100 cells selects 29, not 28 (#4732)."""
+    rng = random.Random(42)
+    collection = CellCollection(
+        [Cell((i,), random=rng) for i in range(100)], random=rng
+    )
+
+    assert len(collection.select(at_most=at_most)) == expected
 
 
 @pytest.mark.parametrize(
@@ -1988,6 +2014,22 @@ def test_get_neighborhood_mask_dimensions_and_radius():
     assert not mask_3d[1, 1, 1]
 
 
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def test_grid_keeps_its_dimensions_when_the_given_list_changes(grid_class):
+    """Changing the list a grid was built from leaves the grid's size unchanged."""
+    dimensions = [4, 6]
+    grid = grid_class(dimensions, random=random.Random(42))
+    dimensions[0] = 8
+
+    assert list(grid.dimensions) == [4, 6]
+    assert grid.width == 4
+    assert grid.get_neighborhood_mask((0, 0)).shape == (4, 6)
+    assert grid.create_property_layer("sugar").shape == (4, 6)
+    position = (6.5, 0.5) if grid_class is OrthogonalMooreGrid else (12.0, 0.0)
+    with pytest.raises(ValueError, match="outside grid bounds"):
+        grid.find_nearest_cell(position)
+
+
 def test_cell_agent():  # noqa: D103
     cell1 = Cell((1,), capacity=None, random=random.Random())
     cell2 = Cell((2,), capacity=None, random=random.Random())
@@ -2061,7 +2103,7 @@ def test_grid2DMovingAgent():  # noqa: D103
 
     agent.cell = grid[4, 4]
     agent.move("up")
-    assert agent.cell == grid[3, 4]
+    assert agent.cell == grid[4, 5]
 
     grid = OrthogonalVonNeumannGrid((10, 10), torus=False, random=random.Random(42))
 
@@ -2076,23 +2118,75 @@ def test_grid2DMovingAgent():  # noqa: D103
         agent.move("back")
 
 
+@pytest.mark.parametrize(
+    ("direction", "expected_coordinate", "expected_delta"),
+    [
+        ("n", (3, 3), (0, 1)),
+        ("north", (3, 3), (0, 1)),
+        ("up", (3, 3), (0, 1)),
+        ("s", (3, 1), (0, -1)),
+        ("south", (3, 1), (0, -1)),
+        ("down", (3, 1), (0, -1)),
+        ("e", (4, 2), (1, 0)),
+        ("east", (4, 2), (1, 0)),
+        ("right", (4, 2), (1, 0)),
+        ("w", (2, 2), (-1, 0)),
+        ("west", (2, 2), (-1, 0)),
+        ("left", (2, 2), (-1, 0)),
+        ("ne", (4, 3), (1, 1)),
+        ("northeast", (4, 3), (1, 1)),
+        ("upright", (4, 3), (1, 1)),
+        ("nw", (2, 3), (-1, 1)),
+        ("northwest", (2, 3), (-1, 1)),
+        ("upleft", (2, 3), (-1, 1)),
+        ("se", (4, 1), (1, -1)),
+        ("southeast", (4, 1), (1, -1)),
+        ("downright", (4, 1), (1, -1)),
+        ("sw", (2, 1), (-1, -1)),
+        ("southwest", (2, 1), (-1, -1)),
+        ("downleft", (2, 1), (-1, -1)),
+    ],
+)
+def test_grid2d_moving_agent_uses_xy_direction_coordinates(
+    direction, expected_coordinate, expected_delta
+):
+    """Movement names follow the grid's physical x-right, y-up coordinates."""
+    grid = OrthogonalMooreGrid((8, 6), torus=False, random=random.Random(42))
+    agent = Grid2DMovingAgent(Model())
+    agent.cell = grid[3, 2]
+    start_position = agent.cell.position.copy()
+
+    agent.move(direction)
+
+    assert agent.cell.coordinate == expected_coordinate
+    np.testing.assert_allclose(agent.cell.position - start_position, expected_delta)
+
+
 def test_hexGridMovingAgent():
     """Test HexGridMovingAgent with 'even-r' (Even Row Shove) geometry."""
     grid = HexGrid((10, 10), torus=False, random=random.Random(42))
     model = Model()
     agent = HexGridMovingAgent(model)
 
-    # 'nw' offset should be (0, -1).
+    # On an even row, northwest is (0, 1) in the physical x/y axes.
     agent.cell = grid[5, 2]
+    start_position = agent.cell.position.copy()
     agent.move("nw")
 
-    assert agent.cell.coordinate == (5, 1)
+    assert agent.cell.coordinate == (5, 3)
+    np.testing.assert_allclose(
+        agent.cell.position - start_position, (-math.sqrt(3) / 2, 1.5)
+    )
 
-    # 'nw' offset should be (-1, -1)
-    agent.cell = grid[5, 1]  # Reset position to a known Odd row
+    # On an odd row, northwest is (-1, 1).
+    agent.cell = grid[5, 1]  # Reset position to a known odd row
+    start_position = agent.cell.position.copy()
     agent.move("nw")
 
-    assert agent.cell.coordinate == (4, 0)
+    assert agent.cell.coordinate == (4, 2)
+    np.testing.assert_allclose(
+        agent.cell.position - start_position, (-math.sqrt(3) / 2, 1.5)
+    )
 
     # West is (-1, 0) for both parities.
     agent.cell = grid[5, 2]
@@ -2104,6 +2198,60 @@ def test_hexGridMovingAgent():
         agent.move("invalid", distance=0)
     agent.move("w", distance=0)
     assert agent.cell.coordinate == (4, 2)
+
+
+@pytest.mark.parametrize(
+    ("start_coordinate", "direction", "expected_coordinate", "expected_delta"),
+    [
+        # Even rows: NW aliases, NE aliases, SW aliases, SE aliases, W/E.
+        ((5, 4), "nw", (5, 5), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "northwest", (5, 5), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "n", (5, 5), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "north", (5, 5), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "ne", (6, 5), (math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "northeast", (6, 5), (math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "sw", (5, 3), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "southwest", (5, 3), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "s", (5, 3), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "south", (5, 3), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "se", (6, 3), (math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "southeast", (6, 3), (math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "w", (4, 4), (-math.sqrt(3), 0)),
+        ((5, 4), "west", (4, 4), (-math.sqrt(3), 0)),
+        ((5, 4), "e", (6, 4), (math.sqrt(3), 0)),
+        ((5, 4), "east", (6, 4), (math.sqrt(3), 0)),
+        # Odd rows: the offset column differs, but physical directions do not.
+        ((5, 5), "nw", (4, 6), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "northwest", (4, 6), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "n", (4, 6), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "north", (4, 6), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "ne", (5, 6), (math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "northeast", (5, 6), (math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "sw", (4, 4), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "southwest", (4, 4), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "s", (4, 4), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "south", (4, 4), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "se", (5, 4), (math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "southeast", (5, 4), (math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "w", (4, 5), (-math.sqrt(3), 0)),
+        ((5, 5), "west", (4, 5), (-math.sqrt(3), 0)),
+        ((5, 5), "e", (6, 5), (math.sqrt(3), 0)),
+        ((5, 5), "east", (6, 5), (math.sqrt(3), 0)),
+    ],
+)
+def test_hex_grid_moving_agent_directions_follow_cell_positions(
+    start_coordinate, direction, expected_coordinate, expected_delta
+):
+    """Hex directions and aliases match the x-right, y-up cell positions."""
+    grid = HexGrid((10, 10), torus=False, random=random.Random(42))
+    agent = HexGridMovingAgent(Model())
+    agent.cell = grid[start_coordinate]
+    start_position = agent.cell.position.copy()
+
+    agent.move(direction)
+
+    assert agent.cell.coordinate == expected_coordinate
+    np.testing.assert_allclose(agent.cell.position - start_position, expected_delta)
 
 
 def test_move_unplaced_agent_raises():
@@ -2138,7 +2286,7 @@ def test_move_unplaced_agent_raises():
     assert grid_agent.cell is None
     grid_agent.cell = grid[2, 2]
     grid_agent.move("up")
-    assert grid_agent.cell == grid[1, 2]
+    assert grid_agent.cell == grid[2, 3]
 
     hex_agent = HexGridMovingAgent(model)
     for distance in (1, 0):
@@ -2150,7 +2298,7 @@ def test_move_unplaced_agent_raises():
     assert hex_agent.cell is None
     hex_agent.cell = hex_grid[2, 2]
     hex_agent.move("nw")
-    assert hex_agent.cell.coordinate == (2, 1)
+    assert hex_agent.cell.coordinate == (2, 3)
 
     class BareMover(HasCell, BasicMovement):
         pass

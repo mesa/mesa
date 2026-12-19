@@ -745,6 +745,34 @@ def test_agentset_select_by_type():
     assert len(all_agents) == len(mixed_agents)
 
 
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_select_checks_agent_type_before_filter_func(agentset_class):
+    """filter_func must not run on agents excluded by agent_type."""
+    model = Model()
+    typed_agents = [AgentTest(model) for _ in range(3)]
+    for idx, agent in enumerate(typed_agents):
+        agent.energy = idx
+    other_agents = [OtherAgentType(model) for _ in range(2)]
+    interleaved = [
+        other_agents[0],
+        typed_agents[0],
+        other_agents[1],
+        typed_agents[1],
+        typed_agents[2],
+    ]
+    agentset = agentset_class(interleaved, random=model.random)
+
+    seen = []
+
+    def high_energy(agent):
+        seen.append(agent)
+        return agent.energy >= 1
+
+    filtered = agentset.select(high_energy, agent_type=AgentTest)
+    assert list(filtered) == typed_agents[1:]
+    assert seen == typed_agents
+
+
 def test_agentset_shuffle():
     """Test AgentSet.shuffle."""
     model = Model()
@@ -1279,6 +1307,23 @@ def test_select_random_fraction():
     # 0.5 of 20 = 10
     sampled_half = agentset.select_random(0.5)
     assert len(sampled_half) == 10
+
+
+@pytest.mark.parametrize(
+    ("fraction", "expected"),
+    [(0.29, 29), (0.57, 57), (0.58, 58), (0.295, 29), (1 / 3, 33), (1.0, 100)],
+)
+def test_fractions_round_down_without_floating_point_loss(fraction, expected):
+    """A fraction that is a whole number of agents selects that many (#4732).
+
+    100 * 0.29 is 28.999999999999996 in floating point, which used to give 28.
+    Fractions between whole numbers still round down.
+    """
+    model = Model(rng=42)
+    agentset = AgentSet([AgentTest(model) for _ in range(100)], random=model.random)
+
+    assert len(agentset.select(at_most=fraction)) == expected
+    assert len(agentset.select_random(fraction)) == expected
 
 
 def test_select_random_inplace():

@@ -72,6 +72,11 @@ def _is_owner_gone(agent_owned: bool, agent_ref: ReferenceType[Any] | None) -> b
     return agent is None or agent._removed
 
 
+def _is_owner_removed(function: Callable[..., Any]) -> bool:
+    """Return whether the callable is owned by an agent that was removed."""
+    return bool(getattr(get_owner(function)[1], "_removed", False))
+
+
 def _warn_callable_collected(name: str, what: str) -> None:
     """Warn that a callable was garbage-collected while it was still scheduled."""
     warnings.warn(
@@ -174,7 +179,7 @@ class Event:
                 # reference to its method is expected and stays silent.
                 if not _is_owner_gone(self._agent_owned, self._agent_ref):
                     _warn_callable_collected(self._fn_name, "event")
-            elif not getattr(get_owner(fn)[1], "_removed", False):
+            elif not _is_owner_removed(fn):
                 fn(*self.function_args, **self.function_kwargs)
 
     def cancel(self) -> None:
@@ -410,13 +415,13 @@ class EventGenerator:
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
         fn = self.function() if self.function is not None else None
-        if fn is None or getattr(get_owner(fn)[1], "_removed", False):
+        if fn is None or _is_owner_removed(fn):
             # Cancel the generator if weakref is dead or its agent was removed.
+            self._end(EventGeneratorState.CANCELED)
             # A dead callable is only worth a warning if its agent isn't gone: a
             # removed agent is collected right away, so it also shows up as dead.
             if fn is None and not _is_owner_gone(self._agent_owned, self._agent_ref):
                 _warn_callable_collected(self._fn_name, "event generator")
-            self._end(EventGeneratorState.CANCELED)
             return
 
         # Use up the count before the call, so a callback that pauses and
@@ -430,6 +435,9 @@ class EventGenerator:
             if self._count_used_up():
                 if self.is_active:
                     self._end(EventGeneratorState.FINISHED)
+            elif _is_owner_removed(fn):
+                if self.is_active:
+                    self._end(EventGeneratorState.CANCELED)
             elif (
                 self._state is EventGeneratorState.ACTIVE
                 and self._current_event is None

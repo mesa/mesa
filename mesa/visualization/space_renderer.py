@@ -11,6 +11,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from matplotlib.colors import Colormap
+
     from mesa.visualization.components import PropertyLayerStyle
 
 import altair as alt
@@ -133,9 +135,10 @@ class SpaceRenderer:
             self.space,
             OrthogonalGrid | HexGrid | VoronoiGrid | ContinuousSpace | Network,
         ):
-            # Agent positions already come from cell.position (or agent.position),
-            # which is the physical position, so they can be used directly.
-            # HexGrid stores the hexagon centre there, the same point the drawer uses.
+            # Agent positions come from _get_agent_pos: cell.coordinate for orthogonal
+            # grids, which are drawn in cell coordinates, and cell.position (or
+            # agent.position) for the other spaces. HexGrid stores the hexagon centre
+            # there, the same point the drawer uses.
             mapped_arguments["loc"] = arguments["loc"].astype(float)
 
         return mapped_arguments
@@ -157,12 +160,34 @@ class SpaceRenderer:
 
         return self
 
-    def setup_agents(self, agent_portrayal: Callable, **kwargs) -> SpaceRenderer:
+    def setup_agents(
+        self,
+        agent_portrayal: Callable,
+        *,
+        cmap: str | list | Colormap | None = None,
+        vmin: float | None = None,
+        vmax: float | None = None,
+        colorbar: bool = False,
+        colorbar_label: str | None = None,
+        **kwargs,
+    ) -> SpaceRenderer:
         """Setup agents on the space without drawing.
+
+        cmap, vmin and vmax set the color scale of agents whose color is a number,
+        and colorbar shows that scale next to the space, in both backends.
 
         Args:
             agent_portrayal (Callable): Function that takes an agent and returns AgentPortrayalStyle,
                 or None to leave the agent out of the drawing.
+            cmap: Colormap for agents whose color is a number, as a name, a list
+                of colors or a Matplotlib Colormap. Defaults to "viridis".
+            vmin: The value drawn in the first color of cmap. Defaults to the
+                lowest agent color.
+            vmax: The value drawn in the last color of cmap. Defaults to the
+                highest agent color.
+            colorbar: Whether to show a colorbar for the agents' colors. It is
+                only drawn when at least one agent has a numeric color.
+            colorbar_label: The label of the colorbar.
             **kwargs: Additional keyword arguments for the setup function.
             Checkout respective `SpaceDrawer` class on details how to pass **kwargs.
 
@@ -170,13 +195,20 @@ class SpaceRenderer:
             SpaceRenderer: The current instance for method chaining.
 
         Raises:
-            ValueError: If both vmin and vmax are given and vmin is greater than vmax.
+            ValueError: If both vmin and vmax are given and vmin is greater than vmax,
+                or if colorbar_label is given without colorbar.
         """
-        vmin, vmax = kwargs.get("vmin"), kwargs.get("vmax")
         if vmin is not None and vmax is not None and vmin > vmax:
             raise ValueError(
                 f"vmin ({vmin}) must be less than or equal to vmax ({vmax})"
             )
+        if colorbar_label is not None and not colorbar:
+            raise ValueError("colorbar_label needs colorbar=True")
+
+        color_scale = {"cmap": cmap, "vmin": vmin, "vmax": vmax}
+        kwargs.update({k: v for k, v in color_scale.items() if v is not None})
+        if colorbar:
+            kwargs.update(colorbar=True, colorbar_label=colorbar_label)
 
         self.agent_portrayal = agent_portrayal
         self.draw_agent_kwargs = kwargs
@@ -475,7 +507,7 @@ class SpaceRenderer:
                 structure = self.draw_structure()
             if self.agent_portrayal is not None:
                 agents = self.draw_agents()
-            if self.property_layer_mesh:
+            if self.property_layer_portrayal is not None:
                 prop_layers = self.draw_property_layer()
 
             spatial_charts_list = [
