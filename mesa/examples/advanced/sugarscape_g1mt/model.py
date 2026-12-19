@@ -127,7 +127,3 @@ class SugarscapeG1mt(mesa.Model):
         if self.enable_trade:
             self.agents.shuffle_do("trade_with_neighbors")
         self.datacollector.collect(self)
-
-    def run_model(self, step_count=1000):
-        for _ in range(step_count):
-            self.step()
