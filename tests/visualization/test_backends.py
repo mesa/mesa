@@ -1,10 +1,12 @@
 """Test the backends of the visualization package."""
 
 import io
+import json
 import random
 import re
 import types
 import warnings
+from enum import Enum
 from typing import ClassVar
 from unittest.mock import MagicMock
 
@@ -2170,6 +2172,24 @@ def test_altair_tooltip_types(values, expected):
     """Tooltip specifications retain the inferred measurement type."""
     chart = _tooltip_chart([{"value": value} for value in values])
     assert chart.to_dict()["encoding"]["tooltip"][0]["type"] == expected
+
+
+def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
+    """An Enum or other object in a tooltip is sent as its text, not as itself."""
+
+    class State(Enum):
+        INFECTED = 1
+
+    class Herd:
+        def __str__(self):
+            return "herd 3"
+
+    chart = _tooltip_chart([{"State": State.INFECTED, "Herd": Herd(), "Age": 4}])
+
+    json.dumps(chart.to_dict())
+    assert chart.data["tooltip_State"].tolist() == ["State.INFECTED"]
+    assert chart.data["tooltip_Herd"].tolist() == ["herd 3"]
+    assert chart.data["tooltip_Age"].tolist() == [4]
 
 
 @pytest.mark.parametrize("key", [7, None, (1, 2)])
