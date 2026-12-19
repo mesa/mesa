@@ -3032,6 +3032,127 @@ def test_voronoi_int_capacity_enforced_at_runtime() -> None:
         a2.move_to(cell)
 
 
+_VORONOI_CENTROIDS = [
+    [0.0, 0.0],
+    [1.0, 0.0],
+    [0.5, 1.0],
+    [1.5, 1.0],
+    [0.0, 2.0],
+    [1.0, 2.0],
+]
+
+
+@pytest.mark.parametrize(
+    "centroids",
+    [
+        [tuple(c) for c in _VORONOI_CENTROIDS],
+        np.array(_VORONOI_CENTROIDS),
+        list(np.array(_VORONOI_CENTROIDS)),
+    ],
+    ids=["list of tuples", "array", "list of arrays"],
+)
+def test_voronoi_accepts_any_sequence_of_points(centroids) -> None:
+    """Tuples and NumPy arrays give the same grid as a list of lists."""
+    reference = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
+    grid = VoronoiGrid(centroids, random=random.Random(42))
+    for i, cell in grid._cells.items():
+        assert sorted(cell.connections) == sorted(reference._cells[i].connections)
+        assert cell.properties["area"] == pytest.approx(
+            reference._cells[i].properties["area"]
+        )
+
+
+def test_voronoi_leaves_the_callers_centroids_writeable() -> None:
+    """The grid keeps a read-only copy of the centroids, not the caller's array."""
+    centroids = np.array(_VORONOI_CENTROIDS, dtype=float)
+    grid = VoronoiGrid(centroids, random=random.Random(42))
+    centroids[0] = [99.0, 99.0]
+    assert grid.centroids_coordinates[0].tolist() == _VORONOI_CENTROIDS[0]
+    assert not grid.centroids_coordinates.flags.writeable
+
+
+def test_voronoi_cell_positions_are_read_only_arrays() -> None:
+    """Cell positions are float arrays that can't be changed in place, as on grids."""
+    grid = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
+    for i, cell in grid._cells.items():
+        assert isinstance(cell.position, np.ndarray)
+        assert cell.position.tolist() == _VORONOI_CENTROIDS[i]
+        with pytest.raises(ValueError, match="read-only"):
+            cell.position[0] = 5.0
+
+
+@pytest.mark.parametrize(
+    ("centroids", "message"),
+    [
+        ([[0, 0, 0], [1, 0, 0], [0, 1, 0]], "two coordinates"),
+        ([[0, 0], [1, 0], [0, 1, 1]], "homogeneous array"),
+        ([["a", "b"], ["c", "d"]], "homogeneous array"),
+        ([1, 2, 3], "sequence of points"),
+    ],
+)
+def test_voronoi_rejects_centroids_that_are_not_points(centroids, message) -> None:
+    """Centroids must be (x, y) points."""
+    with pytest.raises(ValueError, match=message):
+        VoronoiGrid(centroids, random=random.Random(42))
+
+
+@pytest.mark.parametrize(
+    ("capacity_function", "error"),
+    [
+        (lambda area: area, TypeError),  # a float
+        (lambda area: True, TypeError),
+        (lambda area: -1, ValueError),
+    ],
+    ids=["float", "bool", "negative"],
+)
+def test_voronoi_callable_capacity_is_checked(capacity_function, error) -> None:
+    """A capacity computed from the area must be a valid capacity (#4101)."""
+    with pytest.raises(error, match="capacity function returned"):
+        VoronoiGrid(
+            _VORONOI_CENTROIDS, capacity=capacity_function, random=random.Random(42)
+        )
+
+
+@pytest.mark.parametrize(
+    ("capacity_function", "expected"),
+    [(lambda area: np.int64(3), 3), (lambda area: None, None)],
+    ids=["numpy integer", "no limit"],
+)
+def test_voronoi_callable_capacity_numpy_integer_or_none(
+    capacity_function, expected
+) -> None:
+    """A computed capacity may be a NumPy integer, or None for no limit."""
+    grid = VoronoiGrid(
+        _VORONOI_CENTROIDS, capacity=capacity_function, random=random.Random(42)
+    )
+    for cell in grid._cells.values():
+        assert cell.capacity == expected
+        assert type(cell.capacity) is type(expected)
+
+
+def test_voronoi_callable_capacity_never_reaches_cell_init() -> None:
+    """A cell class only ever receives an int or None as capacity (#4101)."""
+    passed_capacities = []
+
+    class RecordingCell(Cell):
+        def __init__(self, coordinate, position=None, capacity=None, random=None):
+            passed_capacities.append(capacity)
+            super().__init__(
+                coordinate, position=position, capacity=capacity, random=random
+            )
+
+    grid = VoronoiGrid(
+        _VORONOI_CENTROIDS,
+        capacity=round_float,
+        cell_klass=RecordingCell,
+        random=random.Random(42),
+    )
+    assert len(passed_capacities) == len(_VORONOI_CENTROIDS)
+    assert all(c is None or isinstance(c, int) for c in passed_capacities)
+    for cell in grid._cells.values():
+        assert cell.capacity == round_float(cell.properties["area"])
+
+
 def test_cell_neighborhood_self_loop_bug_3885():
     """Verifying radius=1 neighborhood excludes self on self-connected cells when include_center=False (#3885)."""
     # 1. Torus Grid (1xN ring wrapping around)
