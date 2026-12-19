@@ -155,6 +155,14 @@ class SpaceRenderer:
         Returns:
             SpaceRenderer: The current instance for method chaining.
         """
+        if self.backend == "altair":
+            for side in ("width", "height"):
+                if isinstance(kwargs.get(side), (int, float)):
+                    key = f"chart_{side}"
+                    value = kwargs.pop(side)
+                    if kwargs.get(key) is not None and kwargs[key] != value:
+                        raise ValueError(f"{side} and {key} must be the same.")
+                    kwargs[key] = value
         self.draw_space_kwargs = kwargs
         self.space_mesh = None
 
@@ -285,7 +293,7 @@ class SpaceRenderer:
                 PendingDeprecationWarning,
                 stacklevel=2,
             )
-            self.draw_space_kwargs.update(kwargs)
+            self.setup_structure(**(self.draw_space_kwargs | kwargs))
 
         # Network-specific: the space instance is replaced on every model reset.
         # If the drawer still references the old space its layout positions belong
