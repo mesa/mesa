@@ -490,19 +490,20 @@ class MatplotlibBackend(AbstractRenderer):
         numeric_color_map = None
         numeric_colorizer = kwargs.get("colorizer")
         colors = arguments["c"]
-        # Image marker colors are unused and must not prevent numeric
-        # scatter colors from sharing a normalization range.
-        if image_markers and colors.ndim == 1 and colors.dtype.kind == "O":
-            scatter_colors = _coerce_color_array(colors[scatter_mask].tolist())
-            if (
-                scatter_colors.size
-                and scatter_colors.ndim == 1
-                and scatter_colors.dtype.kind in "biuf"
-            ):
-                colors = np.zeros(len(colors), dtype=scatter_colors.dtype)
-                colors[scatter_mask] = scatter_colors
+        # Only regular markers contribute to a numeric scale. Literal colors
+        # remain unchanged, even when other agents use numeric colors.
+        numeric_mask = scatter_mask.copy()
+        if colors.ndim == 1 and colors.dtype.kind == "O":
+            numeric_mask &= np.array(
+                [isinstance(color, int | float | np.number) for color in colors]
+            )
+        elif colors.ndim != 1 or colors.dtype.kind not in "biuf":
+            numeric_mask[:] = False
         precomputed_facecolors = colors.ndim == 2 and colors.shape[1] == 4
-        if colors.ndim == 1 and colors.dtype.kind in "biuf":
+        if numeric_mask.any():
+            numeric_values = colors[numeric_mask]
+            if numeric_values.dtype.kind == "O":
+                numeric_values = _coerce_color_array(numeric_values.tolist())
             numeric_color_norm = (
                 numeric_colorizer.norm
                 if numeric_colorizer is not None
@@ -512,9 +513,7 @@ class MatplotlibBackend(AbstractRenderer):
             if own_norm:
                 numeric_color_norm = ScalarMappable(norm=numeric_color_norm).norm
             # Share the scale across groups; image colors do not contribute.
-            numeric_color_norm.autoscale_None(
-                np.ma.masked_invalid(colors[scatter_mask])
-            )
+            numeric_color_norm.autoscale_None(np.ma.masked_invalid(numeric_values))
             if own_norm:
                 # Start from the norm's own limits, because a named norm such as
                 # "log" skips colors it can't show. They are None without colors.
@@ -541,10 +540,18 @@ class MatplotlibBackend(AbstractRenderer):
                 if numeric_colorizer is not None
                 else get_colormap(kwargs.get("cmap", "viridis"), "agents")
             )
-            rgba = np.asarray(
-                numeric_color_map(numeric_color_norm(colors), alpha=arguments["alpha"])
+            mapped = np.asarray(
+                numeric_color_map(
+                    numeric_color_norm(numeric_values),
+                    alpha=arguments["alpha"][numeric_mask],
+                )
             )
-            rgba[~np.isfinite(colors), 3] = 0
+            mapped[~np.isfinite(numeric_values), 3] = 0
+            rgba = np.zeros((len(colors), 4))
+            rgba[numeric_mask] = mapped
+            literal_mask = scatter_mask & ~numeric_mask
+            if literal_mask.any():
+                rgba[literal_mask] = to_rgba_array(colors[literal_mask].tolist())
             arguments["c"] = rgba
             precomputed_facecolors = True
             # The colors have already been mapped. Do not ask scatter to map
