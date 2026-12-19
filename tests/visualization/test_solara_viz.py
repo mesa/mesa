@@ -1784,3 +1784,28 @@ def test_model_controller_reset_uses_explicit_scenario():
         assert model.value.rng.random() == ScenarioModel(scenario).rng.random()
     finally:
         rc.close()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_model_controller_does_not_step_stopped_model(reset):
+    """Controls cannot advance a model that is already stopped."""
+
+    class StoppedModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.running = False
+
+    model = solara.reactive(StoppedModel())
+    rc = _render_controller(model)
+    try:
+        if reset:
+            _button(rc, "Reset").click()
+        step = _button(rc, "Step")
+        assert step.disabled
+        assert _button(rc, "▶").disabled
+        assert not _button(rc, "Reset").disabled
+        # Guard the model even when a queued click reaches the handler.
+        step.click()
+        assert model.value.time == 0
+    finally:
+        rc.close()
