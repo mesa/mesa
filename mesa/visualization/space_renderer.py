@@ -67,6 +67,7 @@ class SpaceRenderer:
         self.space_drawer = self._get_space_drawer()
 
         self.space_mesh = None
+        self._structure_enabled = False
         self.agent_mesh = None
         self.property_layer_mesh = None
 
@@ -135,9 +136,10 @@ class SpaceRenderer:
             self.space,
             OrthogonalGrid | HexGrid | VoronoiGrid | ContinuousSpace | Network,
         ):
-            # Agent positions already come from cell.position (or agent.position),
-            # which is the physical position, so they can be used directly.
-            # HexGrid stores the hexagon centre there, the same point the drawer uses.
+            # Agent positions come from _get_agent_pos: cell.coordinate for orthogonal
+            # grids, which are drawn in cell coordinates, and cell.position (or
+            # agent.position) for the other spaces. HexGrid stores the hexagon centre
+            # there, the same point the drawer uses.
             mapped_arguments["loc"] = arguments["loc"].astype(float)
 
         return mapped_arguments
@@ -155,6 +157,7 @@ class SpaceRenderer:
             SpaceRenderer: The current instance for method chaining.
         """
         self.draw_space_kwargs = kwargs
+        self._structure_enabled = True
         self.space_mesh = None
 
         return self
@@ -185,7 +188,7 @@ class SpaceRenderer:
             vmax: The value drawn in the last color of cmap. Defaults to the
                 highest agent color.
             colorbar: Whether to show a colorbar for the agents' colors. It is
-                only drawn when the agents' colors are numbers.
+                only drawn when at least one agent has a numeric color.
             colorbar_label: The label of the colorbar.
             **kwargs: Additional keyword arguments for the setup function.
             Checkout respective `SpaceDrawer` class on details how to pass **kwargs.
@@ -300,6 +303,7 @@ class SpaceRenderer:
         self.space_mesh = self.backend_renderer.draw_structure(
             **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
         )
+        self._structure_enabled = True
         return self.space_mesh
 
     def draw_agents(self, agent_portrayal=None, **kwargs):
@@ -502,7 +506,7 @@ class SpaceRenderer:
             # the legend already part of it, so there is no separate colorbar.
             prop_layers = self.property_layer_mesh if self.property_layer_mesh else None
 
-            if self.space_mesh:
+            if self._structure_enabled:
                 structure = self.draw_structure()
             if self.agent_portrayal is not None:
                 agents = self.draw_agents()

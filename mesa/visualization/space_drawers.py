@@ -776,6 +776,17 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             suffixes=("_source", "_target"),
         )
 
+        edge_positions = edge_positions[
+            ["x_source", "y_source", "x_target", "y_target"]
+        ]
+        nodes_df["node"] = nodes_df["node"].map(
+            lambda node: (
+                node
+                if isinstance(node, str | int | float | bool) or node is None
+                else str(node)
+            )
+        )
+
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
 

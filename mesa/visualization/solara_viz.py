@@ -390,7 +390,7 @@ def SpaceRendererComponent(
         for artist in itertools.chain.from_iterable(all_artists):
             artist.remove()
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             renderer.draw_agents()
@@ -412,7 +412,7 @@ def SpaceRendererComponent(
         agents = renderer.agent_mesh if renderer.agent_mesh else None
         props = renderer.property_layer_mesh or None
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             structure = renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             agents = renderer.draw_agents()
@@ -645,7 +645,7 @@ def ModelController(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
     """
     playing = solara.use_reactive(False)
-    running = solara.use_reactive(True)
+    running = solara.use_reactive(model.value.running)
 
     if model_parameters is None:
         model_parameters = {}
@@ -702,6 +702,9 @@ def ModelController(
     @function_logger(__name__)
     def do_step():
         """Advance the model by the number of steps specified by the render_interval slider."""
+        if not model.value.running:
+            running.value = False
+            return
         if playing.value:
             for _ in range(render_interval.value):
                 model.value.step()
@@ -732,7 +735,6 @@ def ModelController(
         error_message.set(None)
         needs_reset.value = False
         playing.value = False
-        running.value = True
         visualization_pause_event.clear()
         _mesa_logger.log(
             10,
@@ -754,6 +756,7 @@ def ModelController(
             return
 
         model.value = new_model
+        running.value = new_model.running
         if renderer is not None:
             renderer.value = copy_renderer(renderer.value, model.value)
             force_update()
@@ -1071,6 +1074,7 @@ def copy_renderer(renderer: SpaceRenderer, model: Model):
         "draw_space_kwargs",
         "draw_agent_kwargs",
         "space_mesh",
+        "_structure_enabled",
         "agent_mesh",
         "property_layer_mesh",
         "post_process_func",

@@ -2188,17 +2188,23 @@ def test_altair_tooltip_duplicate_string_labels():
         _tooltip_chart([{1: 2, "1": 3}])
 
 
-@pytest.mark.parametrize("key", ["a.b", "a[b]", "a\\b", "rate:Q"])
-def test_altair_tooltip_special_fields_are_literal(key):
+@pytest.mark.parametrize(
+    "key, escaped",
+    [
+        ("a.b", r"a\.b"),
+        ("a[b]", r"a\[b\]"),
+        ("a\\b", r"a\\b"),
+        ("rate:Q", "rate:Q"),
+        ("Agent's age", r"Agent\'s age"),
+        ('Length (in")', r"Length (in\")"),
+    ],
+)
+def test_altair_tooltip_special_fields_are_literal(key, escaped):
     """Encoding field paths escape punctuation while dataframe names stay literal."""
     chart = _tooltip_chart([{key: 3}])
     tooltip = chart.to_dict()["encoding"]["tooltip"][0]
-    field = f"tooltip_{key}"
-    escaped = field.replace("\\", "\\\\")
-    for character in ".[]":
-        escaped = escaped.replace(character, f"\\{character}")
-    assert tooltip["field"] == escaped
-    assert chart.data[field].iloc[0] == 3
+    assert tooltip["field"] == f"tooltip_{escaped}"
+    assert chart.data[f"tooltip_{key}"].iloc[0] == 3
 
 
 @pytest.mark.parametrize("title", ["", "Population"])
@@ -3253,3 +3259,118 @@ def test_matplotlib_image_markers_preserve_numeric_color_normalization(
         np.testing.assert_allclose(actual, expected)
     finally:
         plt.close(backend.fig)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_mixed_numeric_and_literal_agent_colors(backend):
+    """A fixed highlight must preserve the numeric agents' shared color scale."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+    for i, color in enumerate((1.0, "red", 3.0)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.color, alpha=0.5),
+        cmap="viridis",
+    )
+    renderer.render()
+
+    if backend == "matplotlib":
+        fig = renderer.canvas.get_figure()
+        try:
+            fig.savefig(io.BytesIO(), format="png")
+            colors = {
+                int(pos[0]): rgba
+                for collection in renderer.canvas.collections
+                if isinstance(collection, PathCollection)
+                for pos, rgba in zip(
+                    collection.get_offsets(), collection.get_facecolors(), strict=True
+                )
+            }
+            np.testing.assert_allclose(colors[0], colormaps["viridis"](0.0, alpha=0.5))
+            np.testing.assert_allclose(colors[1], to_rgba("red", alpha=0.5))
+            np.testing.assert_allclose(colors[2], colormaps["viridis"](1.0, alpha=0.5))
+        finally:
+            plt.close(fig)
+    else:
+        chart = renderer.agent_mesh
+        rows = chart.data.sort_values("x")
+        assert rows["numeric_color"].iloc[0] == 1.0
+        assert rows["numeric_color"].iloc[1] == 1.0
+        assert rows["original_color"].iloc[1] == "#ff0000"
+        assert rows["numeric_color"].iloc[2] == 3.0
+        assert rows["viz_fill_color"].iloc[1] == "#ff0000"
+        spec = chart.to_dict()
+        assert spec["encoding"]["fill"]["scale"]["domain"] == [1.0, 3.0]
+        assert (
+            spec["encoding"]["fill"]["condition"]["value"]["expr"]
+            == "datum.viz_fill_color"
+        )
+        assert (
+            spec["encoding"]["stroke"]["condition"]["value"]["expr"]
+            == "datum.viz_stroke_color"
+        )
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_mixed_numeric_and_literal_agent_colors_with_colorbar(backend):
+    """Only numeric agent colors should contribute to the colorbar."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 2), random=model.random)
+
+    for i, color in enumerate((10.0, "red", 30.0, 50.0)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.color),
+        cmap="viridis",
+        colorbar=True,
+        colorbar_label="Agent value",
+    )
+    renderer.render()
+
+    if backend == "matplotlib":
+        fig = renderer.canvas.get_figure()
+        try:
+            colorbars = renderer.backend_renderer._active_colorbars
+            assert len(colorbars) == 1
+
+            colorbar = colorbars[0]
+            assert colorbar.ax.get_ylabel() == "Agent value"
+            assert colorbar.mappable.norm.vmin == 10.0
+            assert colorbar.mappable.norm.vmax == 50.0
+        finally:
+            plt.close(fig)
+    else:
+        chart = renderer.agent_mesh
+        colorbar_layer, agent_layer = chart.layer
+
+        assert sorted(colorbar_layer.data["numeric_color"]) == [10.0, 30.0, 50.0]
+        assert len(agent_layer.data) == 4
+        assert "#ff0000" in agent_layer.data["viz_fill_color"].values
+
+        spec = chart.to_dict()
+        fill = spec["layer"][0]["encoding"]["fill"]
+
+        assert fill["field"] == "numeric_color"
+        assert fill["scale"]["domain"] == [10.0, 50.0]
+        assert fill["legend"]["title"] == "Agent value"
+
+
+def test_altair_canvas_redraws_configured_structure():
+    """An Altair canvas honors new grid styling without another render call."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend="altair")
+
+    assert renderer.canvas.to_dict()["mark"]["type"] == "point"
+
+    for width in (2, 3):
+        renderer.setup_structure(linewidth=width)
+        mark = renderer.canvas.to_dict()["mark"]
+        assert mark["type"] == "rule"
+        assert mark["strokeWidth"] == pytest.approx(width * 100 / 72)

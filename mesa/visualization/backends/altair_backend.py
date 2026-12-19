@@ -317,6 +317,11 @@ class AltairBackend(AbstractRenderer):
                 arr = np.empty(len(v), dtype=object)
                 arr[:] = v
                 final_data[k] = arr
+            elif k == "color":
+                array = np.asarray(v)
+                if array.dtype.kind in "US":
+                    array = np.asarray(v, dtype=object)
+                final_data[k] = array
             elif k in ["x", "y", "size", "order", "opacity", "strokeWidth"]:
                 final_data[k] = np.asarray(v, dtype=float)
             else:
@@ -441,9 +446,9 @@ class AltairBackend(AbstractRenderer):
             inferred_type = infer_vegalite_type_for_pandas(df[field])
             if isinstance(inferred_type, tuple):
                 inferred_type = inferred_type[0]
-            # Vega-Lite treats dots and brackets as paths unless escaped.
+            # Escape Vega access-path syntax while preserving the original title.
             escaped_field = field.replace("\\", "\\\\")
-            for character in ".[]":
+            for character in ".[]'\"":
                 escaped_field = escaped_field.replace(character, f"\\{character}")
             tooltip_list.append(
                 alt.Tooltip(
@@ -455,23 +460,57 @@ class AltairBackend(AbstractRenderer):
 
         # Handle custom colormapping
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
-        if colorbar and not color_is_numeric:
+        mixed_colors = False
+        color_field = "original_color"
+
+        if (
+            not color_is_numeric
+            and pd.api.types.infer_dtype(df["original_color"], skipna=False) != "string"
+        ):
+            numeric_mask = df["original_color"].map(
+                lambda color: isinstance(color, int | float | np.number)
+            )
+            mixed_colors = numeric_mask.any()
+            if mixed_colors:
+                color_field = "numeric_color"
+                df[color_field] = df["original_color"].where(numeric_mask).astype(float)
+
+        has_numeric_colors = color_is_numeric or mixed_colors
+
+        if colorbar and not has_numeric_colors:
             warnings.warn(
                 "colorbar=True needs agent colors that are numbers, so no "
                 "colorbar is drawn.",
                 UserWarning,
                 stacklevel=2,
             )
-        if color_is_numeric:
-            color_min, color_max = self._resolve_value_range(
-                df["original_color"].to_numpy(), vmin, vmax
+
+        if has_numeric_colors:
+            numeric_values = (
+                df.loc[numeric_mask, color_field].to_numpy()
+                if mixed_colors
+                else df[color_field].to_numpy()
             )
+
+            color_min, color_max = self._resolve_value_range(numeric_values, vmin, vmax)
+
+            if mixed_colors:
+                # Keep literal-color agents visible in Vega-Lite without
+                # allowing their placeholder values to define the scale.
+                df[color_field] = df[color_field].where(numeric_mask, color_min)
 
             cmap = get_colormap(cmap, "agents")
             color_scale = _make_color_scale(
                 _sample_colors(cmap), color_min, color_max, binned=cmap.N <= _SAMPLES
             )
-            fill_encoding = alt.Fill("original_color:Q", scale=color_scale, legend=None)
+            fill_encoding = alt.Fill(f"{color_field}:Q", scale=color_scale, legend=None)
+
+            if mixed_colors:
+                fill_encoding = alt.condition(
+                    "isString(datum.viz_fill_color)",
+                    alt.value(alt.ExprRef(expr="datum.viz_fill_color")),
+                    fill_encoding,
+                )
         else:
             fill_encoding = alt.Fill(
                 "viz_fill_color:N",
@@ -479,19 +518,16 @@ class AltairBackend(AbstractRenderer):
                 title="Color",
             )
 
-        # Matplotlib outlines a marker in its own colour, so a number colour uses the
-        # fill's scale. Colours set through edgecolors win, so when only some
-        # agents set them, a condition picks theirs and the scale for the rest.
         missing_stroke = df["original_stroke"].isna()
         if color_is_numeric and missing_stroke.all():
             stroke_encoding = alt.Stroke(
-                "original_color:Q", scale=color_scale, legend=None
+                f"{color_field}:Q", scale=color_scale, legend=None
             )
-        elif color_is_numeric and missing_stroke.any():
+        elif mixed_colors or (color_is_numeric and missing_stroke.any()):
             stroke_encoding = alt.condition(
                 "isString(datum.viz_stroke_color)",
                 alt.value(alt.ExprRef(expr="datum.viz_stroke_color")),
-                alt.Stroke("original_color:Q", scale=color_scale, legend=None),
+                alt.Stroke(f"{color_field}:Q", scale=color_scale, legend=None),
             )
         else:
             stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
@@ -577,19 +613,21 @@ class AltairBackend(AbstractRenderer):
             .add_params(zoom)
         )
 
-        if colorbar and color_is_numeric:
+        if colorbar and has_numeric_colors:
             # Vega-Lite merges the fill and stroke legends of the agents into one of
             # symbols, so an invisible layer with only a fill draws the colorbar,
             # with a legend of its own. It goes below the agents, so their
             # tooltips still show.
+            # Exclude fixed colors and their rendering placeholders.
+            colorbar_data = df.loc[numeric_mask] if mixed_colors else df
             colorbar_layer = (
-                alt.Chart(df)
+                alt.Chart(colorbar_data)
                 .mark_point(filled=True, opacity=0)
                 .encode(
                     x=x_encoding,
                     y=y_encoding,
                     fill=alt.Fill(
-                        "original_color:Q",
+                        f"{color_field}:Q",
                         scale=color_scale,
                         legend=alt.Legend(title=colorbar_label),
                     ),
