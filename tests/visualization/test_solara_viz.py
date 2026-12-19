@@ -2,8 +2,10 @@
 
 import random
 import re
+import sys
 import time
 import unittest
+import warnings
 from unittest.mock import Mock
 
 import altair as alt
@@ -1770,3 +1772,39 @@ def test_model_controller_reset_uses_explicit_scenario():
         assert model.value.rng.random() == ScenarioModel(scenario).rng.random()
     finally:
         rc.close()
+
+
+@pytest.mark.parametrize(
+    ("lines", "is_error"),
+    [
+        (["import warnings; warnings.warn('careful')"], False),
+        (["import sys; print('careful', file=sys.stderr)"], False),
+        (
+            ["for i in range(2):", "    import warnings; warnings.warn('careful')", ""],
+            False,
+        ),
+        (["raise ValueError('careful')"], True),
+        (["import warnings; warnings.warn('careful'); 1 / 0"], True),
+        (["for i in range(2):", "    raise ValueError('careful')", ""], True),
+        (["careful = = 1"], True),
+    ],
+)
+def test_command_console_marks_only_failures_as_errors(monkeypatch, lines, is_error):
+    """Output on stderr, such as a warning, doesn't make a command an error."""
+
+    def showwarning(message, *args):
+        print(message, file=sys.stderr)
+
+    # pytest records warnings; write them to stderr, as Python does in the app
+    monkeypatch.setattr(warnings, "showwarning", showwarning)
+    console = ConsoleManager()
+    for line in lines:
+        console.execute_code(line, lambda text: None)
+
+    (entry,) = console.history
+    assert entry.is_error is is_error
+    assert "careful" in entry.output
+
+    # A failure doesn't mark the next command.
+    console.execute_code("x = 1", lambda text: None)
+    assert not console.history[-1].is_error

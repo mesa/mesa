@@ -105,6 +105,19 @@ class InteractiveConsole(code.InteractiveConsole):
         """Initialize the InteractiveConsole with the provided locals dictionary."""
         super().__init__(locals=locals_dict if locals_dict is not None else {})
         self.capturer = CaptureOutput()
+        # Whether the last pushed line raised an exception or a syntax error.
+        # Stderr can't tell, because warnings are written there too.
+        self.failed = False
+
+    def showtraceback(self):
+        """Show the exception that was just raised, and mark the line as failed."""
+        self.failed = True
+        super().showtraceback()
+
+    def showsyntaxerror(self, *args, **kwargs):
+        """Show the syntax error that was just raised, and mark the line as failed."""
+        self.failed = True
+        super().showsyntaxerror(*args, **kwargs)
 
     def runcode(self, code):
         """Run code and show any exception, including the SystemExit from exit()."""
@@ -127,6 +140,7 @@ class InteractiveConsole(code.InteractiveConsole):
                 - more (bool): Flag indicating if more input is needed
                 - str: The captured output from executing the command
         """
+        self.failed = False
         with self.capturer:
             more = super().push(line)
         return more, self.capturer.get_output()
@@ -243,7 +257,7 @@ class ConsoleManager:
                 if self.history:
                     self.history[-1].command = full_code
                     self.history[-1].output = output + error
-                    self.history[-1].is_error = bool(error)
+                    self.history[-1].is_error = self.console.failed
                     self.history[-1].is_continuation = False
                 self.buffer = []
             else:
@@ -277,7 +291,7 @@ class ConsoleManager:
                     ConsoleEntry(
                         command=code_line,
                         output=output + error,
-                        is_error=bool(error),
+                        is_error=self.console.failed,
                         is_continuation=False,
                     )
                 )
@@ -292,7 +306,7 @@ class ConsoleManager:
                 if self.history:
                     self.history[-1].command = full_code
                     self.history[-1].output = output + error
-                    self.history[-1].is_error = bool(error)
+                    self.history[-1].is_error = self.console.failed
                     self.history[-1].is_continuation = False
                 self.buffer = []
 
