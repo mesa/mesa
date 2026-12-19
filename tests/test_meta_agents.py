@@ -121,6 +121,26 @@ def test_extract_class_returns_none_for_an_unknown_name(setup_agents):
     assert extract_class(model.agents_by_type, "NoSuchClass") is None
 
 
+def test_create_ignores_non_meta_agent_class_with_same_name(setup_agents):
+    """Creating a group named after an existing Agent class builds a MetaAgent."""
+    model, agents = setup_agents
+
+    class Firm(type(agents[0])):
+        pass
+
+    firm_agent = Firm(model)
+    assert extract_class(model.agents_by_type, "Agent") is None
+    assert extract_class(model.agents_by_type, "Firm") is None
+
+    agent_group = model.meta_agents.create("Agent", [agents[0], agents[1]])
+    firm_group = model.meta_agents.create("Firm", [firm_agent])
+
+    assert agent_group.__class__.__name__ == "Agent"
+    assert firm_group.__class__.__name__ == "Firm"
+    assert extract_class(model.agents_by_type, "Firm") is type(firm_group)
+    assert set(model.meta_agents.members_of(firm_group)) == {firm_agent}
+
+
 def test_create_adds_to_existing_group_of_same_class(setup_agents):
     """Reusing a class name with an overlapping member extends that group."""
     model, agents = setup_agents
