@@ -220,8 +220,5 @@ class MetaAgent(Agent):
         """Dissolve this group through the membership manager."""
         self._membership_api.dissolve(self)
 
-    def step(self) -> None:
-        """Default meta-agent behavior."""
-
 
 __all__ = ["MetaAgent", "extract_class"]
