@@ -1362,6 +1362,18 @@ def test_console_recalls_special_commands_as_typed(special_cmd):
     assert entries[-1].output == entries[-2].output
 
 
+def test_console_history_lists_only_regular_commands():
+    """History leaves out history, tips and blank lines run between commands."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    for command in ["x = 1", "tips", "", "history", "x + 1", "", "history"]:
+        console.execute_code(command, lambda _: None)
+
+    listing = console.get_entries()[-1].output
+    assert (
+        listing == "Command: x = 1, \nOutput: None\n\nCommand: x + 1, \nOutput: 2\n\n"
+    )
+
+
 @pytest.mark.parametrize(
     "commands",
     [
