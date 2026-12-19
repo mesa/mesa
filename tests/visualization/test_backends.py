@@ -3353,3 +3353,18 @@ def test_mixed_numeric_and_literal_agent_colors_with_colorbar(backend):
         assert fill["field"] == "numeric_color"
         assert fill["scale"]["domain"] == [10.0, 50.0]
         assert fill["legend"]["title"] == "Agent value"
+
+
+def test_altair_canvas_redraws_configured_structure():
+    """An Altair canvas honors new grid styling without another render call."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend="altair")
+
+    assert renderer.canvas.to_dict()["mark"]["type"] == "point"
+
+    for width in (2, 3):
+        renderer.setup_structure(linewidth=width)
+        mark = renderer.canvas.to_dict()["mark"]
+        assert mark["type"] == "rule"
+        assert mark["strokeWidth"] == pytest.approx(width * 100 / 72)
