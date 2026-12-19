@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import math
+import pickle
 
 import pytest
 
@@ -850,6 +851,44 @@ class TestApexRejection:
         overflow_tram.brake_point = 1e308
         assert math.isinf(vars(overflow_tram)["__brake_point_projected_time"])
         assert vars(overflow_tram)["__brake_point_event"] is None
+
+
+class Reservoir(Agent, HasEmitters):
+    """Fills at a rate read from ``inflow`` and records when it is full."""
+
+    inflow = Observable(fallback_value=1.0)
+    level = ContinuousState(fallback_value=0.0, rate=lambda self: self.inflow)
+    full = Threshold(state=level, limit=50.0, callback="on_full", direction="rising")
+
+    def __init__(self, model):
+        """Start empty and arm the threshold."""
+        super().__init__(model)
+        self.fired = []
+        _ = self.level
+
+    def on_full(self):
+        """Record the time the reservoir filled up."""
+        self.fired.append(self.model.time)
+
+
+class TestPickle:
+    """A model with a callable rate can be pickled after its state is set up."""
+
+    def test_unpickled_state_keeps_its_rate(self):
+        """The copy continues the trajectory, follows rate changes and fires."""
+        model = Model(rng=1)
+        Reservoir(model)
+        model.run_for(10)
+
+        copied = pickle.loads(pickle.dumps(model))  # noqa: S301
+        reservoir = next(iter(copied.agents))
+        assert reservoir.level == pytest.approx(10.0)
+
+        reservoir.inflow = 4.0
+        copied.run_for(20)
+
+        assert reservoir.level == pytest.approx(90.0)
+        assert reservoir.fired == [20.0]
 
 
 class Tank(Agent, HasEmitters):
