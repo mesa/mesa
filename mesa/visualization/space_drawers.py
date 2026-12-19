@@ -208,17 +208,37 @@ def _drop_altair_only_kwargs(
         )
 
 
-def _drop_matplotlib_only_kwargs(kwargs: dict) -> None:
+def _drop_matplotlib_only_kwargs(kwargs: dict, artist_cls: type | None = None) -> None:
     """Remove the options only Matplotlib understands from kwargs, with a warning.
 
     This is the Altair-backend counterpart of ``_drop_altair_only_kwargs``,
-    for drawer options that have no Altair equivalent, such as the figure
-    size. Grid drawers already drop these in ``_pop_line_mark_kwargs``.
+    for options that are passed on to ``chart.properties()``. These are the
+    figure options and, when ``artist_cls`` is given, the names accepted by
+    that artist without those that are also properties of an Altair chart.
+    Grid drawers already drop the figure options in
+    ``_pop_line_mark_kwargs``.
 
     Args:
         kwargs: The options given to an Altair drawer.
+        artist_cls: The Matplotlib artist that the options style (for
+            example ``Spine`` for the continuous space border), or None to
+            drop only the figure options.
     """
-    unused = [key for key in ("figsize", "dpi") if kwargs.pop(key, None) is not None]
+    chart_properties = (
+        alt.TopLevelUnitSpec.resolve_references()["properties"] if artist_cls else ()
+    )
+    unused = sorted(
+        key
+        for key in kwargs
+        if key in ("figsize", "dpi")
+        or (
+            artist_cls is not None
+            and hasattr(artist_cls, f"set_{key}")
+            and key not in chart_properties
+        )
+    )
+    for key in unused:
+        del kwargs[key]
     if unused:
         warnings.warn(
             f"The following arguments are unused with the Altair backend: "
@@ -987,7 +1007,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
 
-        _drop_matplotlib_only_kwargs(draw_chart_kwargs)
+        _drop_matplotlib_only_kwargs(draw_chart_kwargs, Spine)
 
         chart_props = {"width": chart_width, "height": chart_height}
         chart_props.update(draw_chart_kwargs)
