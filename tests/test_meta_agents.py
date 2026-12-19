@@ -1,6 +1,7 @@
 """Tests for meta-agent creation, discovery helpers, and group reuse."""
 
 import copy
+import gc
 import pickle
 
 import pytest
@@ -91,6 +92,38 @@ def test_create_reuses_a_name_after_the_last_group_is_dissolved(setup_agents):
 
     assert type(rebuilt) is original_class
     assert set(model.meta_agents.members_of(rebuilt)) == {agents[0], agents[1]}
+
+
+def test_group_classes_are_freed_with_their_models():
+    """A group class is not kept alive once no model uses it.
+
+    Models that give each group a unique name (as ``create`` suggests for
+    forcing a new group) used to leave one class behind per group, for the
+    rest of the process.
+    """
+    names = {f"Team_{run}" for run in range(3)}
+    for name in names:
+        model = Model()
+        MetaAgents(model)
+        agents = [Agent(model) for _ in range(4)]
+        model.meta_agents.create(name, agents[:2])
+        del model, agents
+    gc.collect()
+
+    alive = {o.__name__ for o in gc.get_objects() if isinstance(o, type)}
+    assert not names & alive
+
+
+def test_group_class_is_shared_while_in_use():
+    """Two models still share a class for the same name and base types."""
+    first, second = Model(), Model()
+    MetaAgents(first)
+    MetaAgents(second)
+    team = first.meta_agents.create("Team", [Agent(first), Agent(first)])
+    other = second.meta_agents.create("Team", [Agent(second), Agent(second)])
+    gc.collect()
+
+    assert type(other) is type(team)
 
 
 def test_extract_class_does_not_depend_on_live_instances(setup_agents):
