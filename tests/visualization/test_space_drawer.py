@@ -428,6 +428,47 @@ class TestContinuousSpaceDrawer:
         assert ax.get_xlim() == (drawer.viz_xmin, drawer.viz_xmax)
         assert ax.get_ylim() == (drawer.viz_ymin, drawer.viz_ymax)
 
+    def test_draw_altair_ignores_matplotlib_only_options_with_warning(
+        self, continuous_space
+    ):
+        """Matplotlib-only options warn, and the chart properties still apply."""
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: "
+            "alpha, color, dpi, figsize, linestyle, lw",
+        ):
+            chart = ContinuousSpaceDrawer(continuous_space).draw_altair(
+                color="green",
+                lw=3,
+                linestyle="--",
+                alpha=0.5,
+                figsize=(5, 5),
+                dpi=80,
+                title="Space",
+                bounds="flush",
+            )
+
+        spec = chart.to_dict()  # Altair validates the properties here
+        assert spec["title"] == "Space"
+        assert spec["bounds"] == "flush"
+
+    def test_draw_altair_rejects_unknown_options(self, continuous_space):
+        """A name neither backend understands still fails, so typos do too."""
+        chart = ContinuousSpaceDrawer(continuous_space).draw_altair(unknown="Space")
+        with pytest.raises(alt.utils.schemapi.SchemaValidationError, match="unknown"):
+            chart.to_dict()
+
+    def test_matplotlib_options_render_with_altair(self, continuous_space):
+        """The options of the Matplotlib docstring example work in both backends."""
+        model = Model(rng=42)
+        model.space = continuous_space
+        renderer = SpaceRenderer(model, backend="altair").setup_structure(
+            figsize=(5, 5), linewidth=3, color="green"
+        )
+        with pytest.warns(UserWarning, match="unused with the Altair backend"):
+            renderer.render()
+            renderer.canvas.to_dict()
+
 
 class TestVoronoiSpaceDrawer:
     """Test cases for VoronoiSpaceDrawer class."""

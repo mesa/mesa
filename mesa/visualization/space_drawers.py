@@ -208,6 +208,35 @@ def _drop_altair_only_kwargs(
         )
 
 
+def _drop_matplotlib_only_kwargs(kwargs: dict, artist_cls: type) -> None:
+    """Remove the options only Matplotlib understands from kwargs, with a warning.
+
+    The counterpart of ``_drop_altair_only_kwargs``, for options that are passed on
+    to ``chart.properties()``. These are the figure options and the names accepted
+    by ``artist_cls``, without those that are also properties of an Altair chart.
+
+    Args:
+        kwargs: The options given to an Altair drawer.
+        artist_cls: The Matplotlib artist that the options style.
+    """
+    chart_properties = alt.TopLevelUnitSpec.resolve_references()["properties"]
+    unused = sorted(
+        key
+        for key in kwargs
+        if key in ("figsize", "dpi")
+        or (hasattr(artist_cls, f"set_{key}") and key not in chart_properties)
+    )
+    for key in unused:
+        del kwargs[key]
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Altair backend: "
+            f"{', '.join(unused)}. They only apply with the Matplotlib backend.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
 class BaseSpaceDrawer:
     """Base class for all space drawers.
 
@@ -936,7 +965,9 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart.
             **draw_chart_kwargs: Keyword arguments for styling the chart's view properties.
                 You may optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
-                n-dimensional space are projected to x/y.
+                n-dimensional space are projected to x/y. Names only Matplotlib
+                understands, such as ``linewidth``, ``color`` or ``figsize``, are
+                ignored with a warning.
 
         Returns:
             An Altair Chart object representing the space.
@@ -945,6 +976,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
 
+        _drop_matplotlib_only_kwargs(draw_chart_kwargs, Spine)
         chart_props = {"width": chart_width, "height": chart_height}
         chart_props.update(draw_chart_kwargs)
 
