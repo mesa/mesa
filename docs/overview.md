@@ -83,7 +83,10 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```
 
 #### Property Layers
-Discrete spaces support PropertyLayers - efficient numpy-based arrays for storing cell-level property_layers:
+Grids such as `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, and
+`HexGrid` support property layers: efficient NumPy arrays for storing
+cell-level properties. Network and Voronoi spaces do not expose these
+array-based property layers.
 
 ```python
 # Create and use a property layer
