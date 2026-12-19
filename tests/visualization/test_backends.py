@@ -2188,17 +2188,23 @@ def test_altair_tooltip_duplicate_string_labels():
         _tooltip_chart([{1: 2, "1": 3}])
 
 
-@pytest.mark.parametrize("key", ["a.b", "a[b]", "a\\b", "rate:Q"])
-def test_altair_tooltip_special_fields_are_literal(key):
+@pytest.mark.parametrize(
+    "key, escaped",
+    [
+        ("a.b", r"a\.b"),
+        ("a[b]", r"a\[b\]"),
+        ("a\\b", r"a\\b"),
+        ("rate:Q", "rate:Q"),
+        ("Agent's age", r"Agent\'s age"),
+        ('Length (in")', r"Length (in\")"),
+    ],
+)
+def test_altair_tooltip_special_fields_are_literal(key, escaped):
     """Encoding field paths escape punctuation while dataframe names stay literal."""
     chart = _tooltip_chart([{key: 3}])
     tooltip = chart.to_dict()["encoding"]["tooltip"][0]
-    field = f"tooltip_{key}"
-    escaped = field.replace("\\", "\\\\")
-    for character in ".[]":
-        escaped = escaped.replace(character, f"\\{character}")
-    assert tooltip["field"] == escaped
-    assert chart.data[field].iloc[0] == 3
+    assert tooltip["field"] == f"tooltip_{escaped}"
+    assert chart.data[f"tooltip_{key}"].iloc[0] == 3
 
 
 @pytest.mark.parametrize("title", ["", "Population"])
@@ -3353,3 +3359,18 @@ def test_mixed_numeric_and_literal_agent_colors_with_colorbar(backend):
         assert fill["field"] == "numeric_color"
         assert fill["scale"]["domain"] == [10.0, 50.0]
         assert fill["legend"]["title"] == "Agent value"
+
+
+def test_altair_canvas_redraws_configured_structure():
+    """An Altair canvas honors new grid styling without another render call."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend="altair")
+
+    assert renderer.canvas.to_dict()["mark"]["type"] == "point"
+
+    for width in (2, 3):
+        renderer.setup_structure(linewidth=width)
+        mark = renderer.canvas.to_dict()["mark"]
+        assert mark["type"] == "rule"
+        assert mark["strokeWidth"] == pytest.approx(width * 100 / 72)
