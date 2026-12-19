@@ -260,6 +260,16 @@ def test_frame_with_identity_column_raises(tmp_path, column, in_index):
         writer.to_reference(RunId(7, 2), {"results": frame})
 
 
+def test_frame_with_multiindex_columns_raises(tmp_path):
+    """Columns with several levels are rejected instead of stored unreadably."""
+    writer = DiskStreamWriter(tmp_path, session="s1")
+    agents = pd.DataFrame({"Step": [0, 0, 1, 1], "Wealth": [1, 1, 0, 2]})
+    frame = agents.groupby("Step").agg(["mean", "std"])
+
+    with pytest.raises(ValueError, match="MultiIndex columns"):
+        writer.to_reference(RunId(0, 0), {"wealth": frame})
+
+
 # ============================================================
 # Session rotation
 # ============================================================
