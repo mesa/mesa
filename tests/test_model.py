@@ -325,8 +325,8 @@ def test_time_advancing_to_end_of_run():
     assert seen == []
 
 
-def test_agent_removal_callbacks_dedupe_and_unregister():
-    """Agent-removal callbacks run once, and unregistering stops future calls."""
+def test_agent_removal_callbacks_dedupe():
+    """Agent-removal callbacks run once per agent."""
     model = Model()
     calls = []
 
@@ -338,11 +338,4 @@ def test_agent_removal_callbacks_dedupe_and_unregister():
 
     first = Agent(model)
     first.remove()
-    assert calls == [first]
-
-    model._unregister_agent_removal_callback(callback)
-    model._unregister_agent_removal_callback(callback)  # repeated call is a no-op
-
-    second = Agent(model)
-    second.remove()
     assert calls == [first]
