@@ -645,7 +645,7 @@ def ModelController(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
     """
     playing = solara.use_reactive(False)
-    running = solara.use_reactive(model.value.running)
+    running = solara.use_reactive(not model.value.stopped)
 
     if model_parameters is None:
         model_parameters = {}
@@ -702,13 +702,13 @@ def ModelController(
     @function_logger(__name__)
     def do_step():
         """Advance the model by the number of steps specified by the render_interval slider."""
-        if not model.value.running:
+        if model.value.stopped:
             running.value = False
             return
         if playing.value:
             for _ in range(render_interval.value):
                 model.value.step()
-                running.value = model.value.running
+                running.value = not model.value.stopped
                 if not playing.value or not running.value:
                     break
             if not use_threads.value:
@@ -717,7 +717,7 @@ def ModelController(
         else:
             for _ in range(render_interval.value):
                 model.value.step()
-                running.value = model.value.running
+                running.value = not model.value.stopped
                 if not running.value:
                     break
             force_update()
@@ -756,7 +756,7 @@ def ModelController(
             return
 
         model.value = new_model
-        running.value = new_model.running
+        running.value = not new_model.stopped
         if renderer is not None:
             renderer.value = copy_renderer(renderer.value, model.value)
             force_update()

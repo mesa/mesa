@@ -39,12 +39,13 @@ class RunConfiguration:
 
     - ``instantiate_model`` — construct a Model from a Scenario (default:
       ``model_class(*model_args, scenario=scenario, **model_kwargs)``).
-    - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute.
+    - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute, then stops the model.
       Override for alternative run control
     - ``extract_output`` — return a dict with outcome names as key and dataframes as values
 
-    Stopping is the model's responsibility. ``RunConfiguration`` only chooses
-    which run primitive to call.
+    The default ``run_model`` stops the model when it reaches ``until``, so
+    every run has an explicit end. A model that stops itself earlier keeps the
+    time it stopped at, and the stop after it does nothing.
 
     """
 
@@ -98,8 +99,9 @@ class RunConfiguration:
         )
 
     def run_model(self, model: Model) -> None:
-        """Run the model."""
+        """Run the model and stop it, so the run has an explicit end."""
         model.run_until(self.until)
+        model.stop()
 
     def extract_output(self, model: Model) -> dict[str, pd.DataFrame]:
         """Extract output from model."""

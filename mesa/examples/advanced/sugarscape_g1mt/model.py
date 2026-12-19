@@ -53,7 +53,6 @@ class SugarscapeG1mt(mesa.Model):
 
         # Initiate population attributes
         self.enable_trade = self.scenario.enable_trade
-        self.running = True
 
         # initiate mesa grid class
         self.grid = OrthogonalVonNeumannGrid(
