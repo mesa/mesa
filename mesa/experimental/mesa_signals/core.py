@@ -33,7 +33,7 @@ from mesa.experimental.mesa_signals.signals_util import (
 )
 from mesa.utils import create_callable_reference
 
-from .signal_types import ObservableSignals
+from .signal_types import ListSignals, ObservableSignals
 
 # A handler is held by weak reference, so it must be kept alive by something else
 _DEAD_HANDLER_MESSAGE = (
@@ -821,7 +821,25 @@ class HasEmitters:
             # Marking a computed property dirty only clears its cached value, so
             # it is not delayed: the batch combines the signals to subscribers.
             if self._observed_by_computed:
-                for ref in tuple(self.subscribers.get((observable, signal_type), ())):
+                refs = tuple(self.subscribers.get((observable, signal_type), ()))
+                if (
+                    isinstance(signal_type, ListSignals)
+                    and signal_type != ListSignals.SET
+                ):
+                    # The default list aggregator emits SET for any list mutation.
+                    # Invalidate SET dependencies now as well, before a computed
+                    # property can be read again inside the batch.
+                    from .batching import _aggregate_list, aggregate  # noqa: PLC0415
+
+                    if aggregate.dispatch(ListSignals) is _aggregate_list:
+                        refs += tuple(
+                            ref
+                            for ref in self.subscribers.get(
+                                (observable, ListSignals.SET), ()
+                            )
+                            if ref not in refs
+                        )
+                for ref in refs:
                     if _marks_computed_dirty(handler := ref()):
                         handler(signal)
             return

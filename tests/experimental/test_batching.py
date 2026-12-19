@@ -868,3 +868,77 @@ def test_suppress_inside_nested_batch_snapshot():
     signal = handler.call_args[0][0]
     assert signal.additional_kwargs["old"] == [1, 2, 3]
     assert signal.additional_kwargs["new"] == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("read_during", [False, True])
+def test_batch_computed_with_aggregated_set_dependency(nested, read_during):
+    """A computed property depending on SET receives the aggregated signal."""
+
+    class Basket(ListObj):
+        @computed_property(dependencies=[("items", ListSignals.SET)])
+        def total(self):
+            return sum(self.peek("items"))
+
+    obj = Basket()
+    obj.items = [10]
+    assert obj.total == 10
+
+    with obj.batch():
+        if nested:
+            with obj.batch():
+                obj.items.append(1)
+        else:
+            obj.items.append(1)
+        if read_during:
+            assert obj.total == 11
+
+    assert obj.total == 11
+
+
+def test_batch_computed_with_partial_list_dependencies():
+    """A final mutation not observed immediately must still invalidate on SET."""
+
+    class Basket(ListObj):
+        @computed_property(
+            dependencies=[("items", ListSignals.APPENDED, ListSignals.SET)]
+        )
+        def total(self):
+            return sum(self.peek("items"))
+
+    obj = Basket()
+    obj.items = [10]
+    assert obj.total == 10
+    handler = Mock()
+    obj.observe("total", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.items.append(1)
+        assert obj.total == 11
+        obj.items[0] = 20
+        assert obj.total == 21
+
+    handler.assert_called_once()
+    assert obj.total == 21
+
+
+def test_batch_computed_list_read_does_not_notify_twice():
+    """A computed property refreshed after the final mutation stays clean."""
+
+    class Basket(ListObj):
+        @computed_property
+        def total(self):
+            return sum(self.items)
+
+    obj = Basket()
+    obj.items = [10]
+    assert obj.total == 10
+    handler = Mock()
+    obj.observe("total", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.items.append(1)
+        assert obj.total == 11
+
+    handler.assert_called_once()
+    assert obj.total == 11
