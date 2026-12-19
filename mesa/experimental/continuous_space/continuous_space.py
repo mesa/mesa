@@ -422,6 +422,15 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             )
             k = n
 
+        # A single nearest agent does not require partial sorting.
+        if k == 1:
+            index = np.argmin(dists)
+            ties = np.flatnonzero(dists == dists[index])
+            if ties.size:
+                if ties.size > 1:
+                    index = min(ties, key=lambda i: agents[i].unique_id)
+                return [agents[index]], dists[[index]]
+
         # np.argpartition expects zero-based index (k-1) and returns the indices
         # of the k smallest distances.
         indices = np.argpartition(dists, k - 1)[:k]
