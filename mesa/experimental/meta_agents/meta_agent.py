@@ -71,8 +71,13 @@ def _apply_meta_attributes(
         if (
             after_init
             and key == "cell"
+            and value is not None
             and isinstance(meta_agent, FixedCell)
-            and meta_agent.cell is value
+            and isinstance(
+                cell_descriptor := getattr(type(meta_agent), "cell", None), property
+            )
+            and cell_descriptor.fset is FixedCell.cell.fset
+            and meta_agent._mesa_cell is value
         ):
             continue
         setattr(meta_agent, key, value)

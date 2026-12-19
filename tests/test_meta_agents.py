@@ -6,7 +6,7 @@ import pickle
 import pytest
 
 from mesa import Agent, Model
-from mesa.discrete_space.cell_agent import CellAgent, FixedAgent
+from mesa.discrete_space.cell_agent import CellAgent, FixedAgent, FixedCell
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import extract_class
@@ -328,6 +328,84 @@ def test_create_fixed_agent_with_cell():
     assert len(api.query_memberships(group)) == 1
     assert list(api.members_of(group)) == [member]
     assert list(api.groups_of(member)) == [group]
+
+
+def test_create_fixed_agent_custom_cell_property():
+    """Custom cell setters that allow repeated writes must not trigger the getter."""
+    model = Model(rng=42)
+    api = MetaAgents(model)
+    member = Agent(model)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+
+    class CustomCellFixedAgent(FixedAgent):
+        """A FixedAgent whose cell getter requires recorded membership."""
+
+        @property
+        def cell(self):
+            assert api.members_of(self)
+            return self._mesa_cell
+
+        @cell.setter
+        def cell(self, value):
+            if self._mesa_cell is value:
+                return
+            FixedCell.cell.fset(self, value)
+
+    group = api.create(
+        "Depot", [member], CustomCellFixedAgent, meta_attributes={"cell": cell}
+    )
+
+    assert group.cell is cell
+    assert cell.agents == [group]
+    assert list(api.members_of(group)) == [member]
+
+
+def test_create_fixed_agent_custom_cell_getter_with_builtin_setter():
+    """Overriding only FixedCell.cell's getter still skips the duplicate write."""
+    model = Model(rng=42)
+    api = MetaAgents(model)
+    member = Agent(model)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+
+    class CustomGetterFixedAgent(FixedAgent):
+        """A FixedAgent that keeps FixedCell's setter but gates reads on membership."""
+
+        @FixedCell.cell.getter
+        def cell(self):
+            assert api.members_of(self)
+            return self._mesa_cell
+
+    group = api.create(
+        "Depot", [member], CustomGetterFixedAgent, meta_attributes={"cell": cell}
+    )
+
+    assert group.cell is cell
+    assert cell.agents == [group]
+    assert list(api.members_of(group)) == [member]
+
+
+def test_create_fixed_agent_none_cell_calls_setattr():
+    """Setting cell=None still runs a subclass __setattr__ hook."""
+    model = Model(rng=42)
+    api = MetaAgents(model)
+    member = Agent(model)
+    assignments = []
+
+    class TrackingFixedAgent(FixedAgent):
+        """Record attribute assignments."""
+
+        def __setattr__(self, key, value):
+            assignments.append((key, value))
+            super().__setattr__(key, value)
+
+    group = api.create(
+        "Depot", [member], TrackingFixedAgent, meta_attributes={"cell": None}
+    )
+
+    assert ("cell", None) in assignments
+    assert group.cell is None
 
 
 @pytest.mark.parametrize("copy_model", ["pickle", "deepcopy"])
