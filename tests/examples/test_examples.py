@@ -478,10 +478,10 @@ def test_epstein_max_iterations(max_iters):
         scenario=EpsteinScenario(rng=42, max_iters=max_iters),
     )
 
-    model.run_model()
+    model.run_until(max_iters)
 
     assert model.time == max_iters
-    assert not model.running
+    assert model.stopped
     assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
 
 
