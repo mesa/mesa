@@ -372,6 +372,23 @@ def test_torus_wraps_float32_point_above_upper_bound():
     np.testing.assert_array_equal(space._wrap_point(point), expected)
 
 
+def test_torus_roundoff_keeps_position_in_bounds():
+    """Moving just below the lower bound must not wrap past the upper bound."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[-0.1, 0.2], [0, 1]], torus=True, random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[0.18, 0.5])
+
+    point = agent.position + np.array([-0.28, 0.0])
+    agent.position = point
+    assert space.in_bounds(agent.position)
+    assert space.in_bounds(agent.position[None, :])
+    np.testing.assert_array_equal(space.torus_correct(point), [0.2, 0.5])
+
+    batch = np.array([point, [0.0, 1.75]])
+    np.testing.assert_array_equal(space.torus_correct(batch), [[0.2, 0.5], [0.0, 0.75]])
+    assert np.isnan(space.torus_correct([np.nan, 0.5])[0])
+
+
 def test_in_bounds_several_points():
     """in_bounds checks that every point of an array of points is inside."""
     space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
