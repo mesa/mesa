@@ -208,6 +208,26 @@ def _drop_altair_only_kwargs(
         )
 
 
+def _drop_matplotlib_only_kwargs(kwargs: dict) -> None:
+    """Remove the options only Matplotlib understands from kwargs, with a warning.
+
+    This is the Altair-backend counterpart of ``_drop_altair_only_kwargs``,
+    for drawer options that have no Altair equivalent, such as the figure
+    size. Grid drawers already drop these in ``_pop_line_mark_kwargs``.
+
+    Args:
+        kwargs: The options given to an Altair drawer.
+    """
+    unused = [key for key in ("figsize", "dpi") if kwargs.pop(key, None) is not None]
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Altair backend: "
+            f"{', '.join(unused)}. They only apply with the Matplotlib backend.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
 class BaseSpaceDrawer:
     """Base class for all space drawers.
 
@@ -682,14 +702,20 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             ax: Matplotlib axes object to draw on.
             **draw_space_kwargs: Dictionaries of keyword arguments for styling.
                 Can also handle zorder for both nodes and edges if passed.
+                    * ``figsize`` and ``dpi`` size the figure when ``ax`` is None.
                     * ``node_kwargs``: A dict passed to nx.draw_networkx_nodes.
                     * ``edge_kwargs``: A dict passed to nx.draw_networkx_edges.
 
         Returns:
             The modified axes object.
         """
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
 
         ax.set_axis_off()
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
@@ -728,6 +754,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
                 * ``node_kwargs``: A dict of properties for the node's mark_point.
                 * ``edge_kwargs``: A dict of properties for the edge's mark_rule.
                 * Other kwargs (e.g., title, width) are passed to chart.properties().
+                  Matplotlib-only names such as ``figsize`` and ``dpi`` are
+                  ignored with a warning.
 
         Returns:
             Altair chart object representing the network.
@@ -755,6 +783,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         edge_mark_kwargs.update(draw_chart_kwargs.pop("edge_kwargs", {}))
         node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
         edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
+
+        _drop_matplotlib_only_kwargs(draw_chart_kwargs)
 
         chart_props = {
             "width": chart_width,
@@ -936,7 +966,8 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart.
             **draw_chart_kwargs: Keyword arguments for styling the chart's view properties.
                 You may optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
-                n-dimensional space are projected to x/y.
+                n-dimensional space are projected to x/y. Matplotlib-only names such as
+                ``figsize`` and ``dpi`` are ignored with a warning.
 
         Returns:
             An Altair Chart object representing the space.
@@ -944,6 +975,8 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         viz_dims = draw_chart_kwargs.pop("viz_dims", None)
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
+
+        _drop_matplotlib_only_kwargs(draw_chart_kwargs)
 
         chart_props = {"width": chart_width, "height": chart_height}
         chart_props.update(draw_chart_kwargs)

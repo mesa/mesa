@@ -228,11 +228,51 @@ class TestNetworkSpaceDrawer:
         mock_edges.assert_called_once()
         mock_ax.set_axis_off.assert_called_once()
 
+    @patch("matplotlib.pyplot.subplots")
+    @patch("networkx.draw_networkx_nodes")
+    @patch("networkx.draw_networkx_edges")
+    def test_draw_matplotlib_figsize_dpi(
+        self, mock_edges, mock_nodes, mock_subplots, network_grid
+    ):
+        """figsize/dpi size the figure created when no ax is given."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = NetworkSpaceDrawer(network_grid)
+        ax = drawer.draw_matplotlib(figsize=(5, 5), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(5, 5), dpi=80)
+        mock_nodes.assert_called_once()
+        mock_edges.assert_called_once()
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, network_grid):
+        """figsize/dpi are accepted (and ignored) when an ax is given."""
+        ax = Figure().add_subplot()
+        drawer = NetworkSpaceDrawer(network_grid)
+
+        result = drawer.draw_matplotlib(ax, figsize=(5, 5), dpi=80)
+
+        assert result is ax
+        assert len(ax.collections) >= 1
+
     def test_draw_altair(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
         chart = drawer.draw_altair()
         assert isinstance(chart, alt.LayerChart)
         assert len(chart.layer) == 2
+
+    def test_draw_altair_figsize_dpi(self, network_grid):
+        """figsize/dpi warn instead of reaching chart properties."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: figsize, dpi",
+        ):
+            chart = drawer.draw_altair(figsize=(5, 5), dpi=80)
+
+        assert isinstance(chart, alt.LayerChart)
+        chart.to_dict()
 
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
@@ -427,6 +467,21 @@ class TestContinuousSpaceDrawer:
         assert result is ax
         assert ax.get_xlim() == (drawer.viz_xmin, drawer.viz_xmax)
         assert ax.get_ylim() == (drawer.viz_ymin, drawer.viz_ymax)
+
+    def test_draw_altair_figsize_dpi(self, continuous_space):
+        """figsize/dpi warn instead of reaching chart properties."""
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: figsize, dpi",
+        ):
+            chart = ContinuousSpaceDrawer(continuous_space).draw_altair(
+                figsize=(5, 5), dpi=80
+            )
+
+        assert isinstance(chart, alt.Chart)
+        spec = chart.to_dict()
+        assert spec["width"] == 450
+        assert spec["height"] == 350
 
 
 class TestVoronoiSpaceDrawer:
