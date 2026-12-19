@@ -108,6 +108,22 @@ def test_stop_skips_the_rest_of_the_current_time():
     assert ran == []
 
 
+def test_stop_from_a_time_advancing_handler():
+    """A stop announced before time moves ends the run where it stands."""
+    model = Model()
+
+    def on_advancing(signal):
+        model.stop()
+        model.stop()  # a second stop while one is pending does nothing
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+
+    model.run_for(5)
+
+    assert model.time == 0.0
+    assert model.stopped
+
+
 def test_stopped_model_stays_readable():
     """A stopped model keeps its agents and its time."""
     model = Model(rng=1)
