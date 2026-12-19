@@ -7,12 +7,13 @@ from mesa.agent import Agent, AgentSet
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
+from mesa.time import Priority
 
 
 def test_model_set_up():
     """Test Model initialization."""
     model = Model()
-    assert model.running is True
+    assert model.stopped is False
     assert model.time == 0.0
 
     model.step()
@@ -28,18 +29,96 @@ def test_model_time_increment():
         assert model.time == float(i + 1)
 
 
-def test_running():
-    """Test Model is running."""
+def test_stop_ends_the_run():
+    """A stop inside a step returns from the run and blocks any later one."""
 
     class TestModel(Model):
         def step(self):
             """Stop at step 10."""
             if self.time == 10:
-                self.running = False
+                self.stop()
 
     model = TestModel()
-    model.run_model()
+    model.run_for(20)
     assert model.time == 10.0
+    assert model.stopped
+
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.run_for(1)
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.run_until(20)
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.step()
+
+
+def test_run_ended_is_only_sent_by_stop():
+    """A run method that returns is a pause; only stop() ends the run."""
+    model = Model()
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    model.run_for(3)
+    model.run_until(5)
+    assert ended == []
+    assert model.stopped is False
+
+    model.stop()
+    assert ended == [1]
+    model.stop()
+    assert ended == [1]
+
+
+def test_stop_outside_a_run_ends_it_immediately():
+    """Stopping a model that is not running ends the run at the current time."""
+    model = Model()
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+    model.run_for(4)
+
+    model.stop()
+
+    assert model.time == 4.0
+    assert model.stopped
+    assert ended == [1]
+
+
+def test_stop_skips_the_rest_of_the_current_time():
+    """An event still due at the stopping time does not run."""
+    model = Model()
+    ran = []
+
+    def other_event():
+        ran.append(1)
+
+    model.schedule_event(model.stop, at=5, priority=Priority.HIGH)
+    model.schedule_event(other_event, at=5)
+
+    model.run_for(10)
+
+    assert model.time == 5.0
+    assert model.stopped
+    assert ran == []
+
+
+def test_stopped_model_stays_readable():
+    """A stopped model keeps its agents and its time."""
+    model = Model(rng=1)
+    Agent.create_agents(model, 3)
+
+    model.run_for(2)
+    model.stop()
+
+    assert model.time == 2.0
+    assert len(model.agents) == 3
+    assert model.agents[0].model is model
 
 
 def test_step_continues_after_exception():
