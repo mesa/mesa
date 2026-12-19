@@ -110,6 +110,35 @@ encodings created by Mesa already do this. Different tooltip keys must have
 distinct string labels: keys such as `1` and `"1"` in the same chart raise
 `ValueError` rather than silently replacing one another.
 
+### A model draws from a copy of the generator it is given
+`model.rng` is now a copy of the NumPy `Generator` passed as `rng` or in a `Scenario`, so running a model no longer advances that generator. Models given the same generator, or the same `Scenario`, now get the same draws instead of sharing one stream, and running a scenario twice gives the same results. For different streams, give each model its own seed or a generator from `generator.spawn()`.
+
+```python
+generator = np.random.default_rng(42)
+
+# Old
+Model(rng=generator).rng.random() == Model(rng=generator).rng.random()  # False
+
+# New
+Model(rng=generator).rng.random() == Model(rng=generator).rng.random()  # True
+first, second = generator.spawn(2)
+Model(rng=first).rng.random() == Model(rng=second).rng.random()  # False
+```
+
+Replications created in a loop from one generator are now all the same run, and nothing warns about it. Give each replication its own generator from `rng.spawn()`.
+
+```python
+rng = np.random.default_rng(42)
+
+# Old: ten different runs
+models = [Model(rng=rng) for _ in range(10)]
+
+# New: the loop above gives ten identical runs, so spawn one generator per run
+models = [Model(rng=child) for child in rng.spawn(10)]
+```
+
+- Ref: [PR #4772](https://github.com/mesa/mesa/pull/4772)
+
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
 Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
 
@@ -127,8 +156,9 @@ gen = EventGenerator(model, func, Schedule(interval=5.0)).start()
 
 # New
 gen = model.schedule_recurring(func, Schedule(interval=5.0))
-gen.cancel()                # final
-gen.pause(); gen.resume()   # continue later, at now + interval
+gen.pause()
+gen.resume()  # continue later, at now + interval
+gen.cancel()  # final
 ```
 
 - Ref: [Discussion #4120](https://github.com/mesa/mesa/discussions/4120)
@@ -198,7 +228,7 @@ x, y = cell.coordinate  # 5, 5: the index
 x, y = cell.position  # 5.5, 5.5: the center of the cell
 ```
 
-Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100.
+Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100. The visualization still draws orthogonal grids in cell coordinates, so a portrayal on one of those grids positions agents by `cell.coordinate`, not `cell.position`.
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
 

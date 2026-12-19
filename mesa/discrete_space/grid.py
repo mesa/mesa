@@ -116,7 +116,8 @@ class Grid(DiscreteSpace[T]):
         """
         super().__init__(capacity=capacity, random=random, cell_klass=cell_klass)
         self.torus = torus
-        self.dimensions = dimensions
+        # A copy, so changing the caller's list later doesn't resize the grid
+        self.dimensions = dimensions[:]
         self._try_random = True
         self._ndims = len(dimensions)
         self._validate_parameters()
@@ -351,7 +352,7 @@ class Grid(DiscreteSpace[T]):
             for i, (c, d) in enumerate(zip(coord, self.dimensions)):
                 if (
                     c == d
-                    and abs(position[i] - origin[i] - d * cell_size[i])
+                    and abs(position[i] - (origin[i] + d * cell_size[i]))
                     <= 1e-9 * cell_size[i]
                 ):
                     coord[i] = d - 1

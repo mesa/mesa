@@ -6,6 +6,7 @@ Core Objects: Model
 # Postpone annotation evaluation to avoid NameError from forward references (PEP 563). Remove once Python 3.14+ is required.
 from __future__ import annotations
 
+import copy
 import random
 import warnings
 from collections.abc import Callable
@@ -87,9 +88,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     }
 
     # fixme how can we declare that "agents" is observable?
-    time = (
-        Observable()
-    )  # we can now just subscribe to change events on the observable time
+    # Starts at 0.0, so setting the start time in __init__ is not a change
+    time = Observable(fallback_value=0.0)
 
     @property
     def scenario(self) -> S:
@@ -117,10 +117,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Args:
             args: arguments to pass onto super
             rng: Seed for the random number generator. Accepts any value accepted by
-                numpy.random.default_rng(). ``model.random`` is seeded from the same
-                seed sequence, so models given the same generator get identical
-                ``model.random`` streams. Ignored if a Scenario instance is passed;
-                used to instantiate the scenario when a Scenario class is passed.
+                numpy.random.default_rng(). ``model.rng`` is a copy of that
+                generator and ``model.random`` is seeded from its seed sequence,
+                so models given the same generator or Scenario get identical
+                streams, and the generator itself doesn't advance. If a Scenario instance is passed,
+                rng must be None. If a Scenario class is passed, rng is used
+                to instantiate it.
             scenario: A Scenario instance or subclass to use for this model. If a class
                 is passed it is instantiated with rng. If an instance is passed, rng
                 must not be set.
@@ -147,7 +149,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             scenario = scenario(rng=rng)  # type: ignore[assignment]
 
         self.scenario = scenario
-        self.rng: np.random.Generator = scenario.rng
+        # A copy, so running a model leaves the generator it was given untouched
+        self.rng: np.random.Generator = copy.deepcopy(scenario.rng)
         self.random = random.Random(scenario._stdlib_seed)
 
         # Store user's step method and create the default step schedule.

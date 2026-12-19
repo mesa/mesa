@@ -16,6 +16,7 @@ import pandas as pd
 from matplotlib import rcParams
 from matplotlib.cbook import normalize_kwargs
 from matplotlib.collections import LineCollection
+from matplotlib.spines import Spine
 from matplotlib.ticker import MaxNLocator
 
 import mesa
@@ -163,11 +164,11 @@ _VEGA_NAMES = {
 }
 
 
-def _altair_only_names() -> frozenset[str]:
-    """Return the names that Altair understands for grid lines and Matplotlib doesn't.
+def _altair_only_names(artist_cls: type) -> frozenset[str]:
+    """Return the names that Altair understands and a Matplotlib artist doesn't.
 
     These are Vega's mark and chart options, the chart size and Mesa's old Altair
-    grid names, without the names a Matplotlib ``LineCollection`` also accepts.
+    grid names, without the names accepted by ``artist_cls``.
     """
     names = {"chart_width", "chart_height", *_OLD_GRID_NAMES}
     for spec in (alt.MarkDef, alt.TopLevelUnitSpec):
@@ -175,14 +176,17 @@ def _altair_only_names() -> frozenset[str]:
     return frozenset(
         name
         for name in names
-        if name != "transform" and not hasattr(LineCollection, f"set_{name}")
+        if name != "transform" and not hasattr(artist_cls, f"set_{name}")
     )
 
 
-_ALTAIR_ONLY_NAMES = _altair_only_names()
+_ALTAIR_ONLY_NAMES = _altair_only_names(LineCollection)
+_ALTAIR_ONLY_SPINE_NAMES = _altair_only_names(Spine)
 
 
-def _drop_altair_only_kwargs(kwargs: dict) -> None:
+def _drop_altair_only_kwargs(
+    kwargs: dict, *, altair_only: frozenset[str] = _ALTAIR_ONLY_NAMES
+) -> None:
     """Remove the options only Altair understands from kwargs, with a warning.
 
     This lets the same arguments be used with both backends, so switching
@@ -190,8 +194,9 @@ def _drop_altair_only_kwargs(kwargs: dict) -> None:
 
     Args:
         kwargs: The options given to a Matplotlib drawer.
+        altair_only: Names unsupported by the target Matplotlib artist.
     """
-    unused = sorted(key for key in kwargs if key in _ALTAIR_ONLY_NAMES)
+    unused = sorted(key for key in kwargs if key in altair_only)
     for key in unused:
         del kwargs[key]
     if unused:
@@ -327,12 +332,12 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
         # gridline styling kwargs
         line_kwargs = {
-            "color": "gray",
+            "colors": "gray",
             "linestyle": ":",
             "linewidth": 1,
             "alpha": 1,
         }
-        line_kwargs.update(draw_space_kwargs)
+        line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -436,14 +441,14 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
                     "x:Q",
                     title=xlabel,
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], nice=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                 ),
                 x2="x2:Q",
                 y=alt.Y(
                     "y:Q",
                     title=ylabel,
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], nice=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                 ),
                 y2="y2:Q",
             )
@@ -554,7 +559,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
             "linewidth": 1,
             "alpha": 0.8,
         }
-        line_kwargs.update(draw_space_kwargs)
+        line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -612,13 +617,13 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], zero=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                     title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], zero=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                     title="",
                 ),
                 detail="edge_id:N",
@@ -741,6 +746,17 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             left_on="target",
             right_on="node",
             suffixes=("_source", "_target"),
+        )
+
+        edge_positions = edge_positions[
+            ["x_source", "y_source", "x_target", "y_target"]
+        ]
+        nodes_df["node"] = nodes_df["node"].map(
+            lambda node: (
+                node
+                if isinstance(node, str | int | float | bool) or node is None
+                else str(node)
+            )
         )
 
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
@@ -886,21 +902,31 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             ax: Matplotlib axes object to draw on.
             **draw_space_kwargs: Keyword arguments for styling the axis frame. You may
                 optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
-                n-dimensional space are projected to x/y.
+                n-dimensional space are projected to x/y. Names only Altair understands,
+                such as ``chart_width``, ``chart_height``, or ``strokeDash``, are
+                ignored with a warning.
 
         Examples:
-                linewidth=3, color="green"
+                figsize=(5, 5), linewidth=3, color="green"
 
         Returns:
             The modified axes object.
         """
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         viz_dims = draw_space_kwargs.pop("viz_dims", None)
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
 
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
 
+        _drop_altair_only_kwargs(
+            draw_space_kwargs, altair_only=_ALTAIR_ONLY_SPINE_NAMES
+        )
         border_style = "solid" if not self.space.torus else (0, (5, 10))
         spine_kwargs = {"linewidth": 1.5, "color": "black", "linestyle": border_style}
         spine_kwargs.update(draw_space_kwargs)
@@ -1001,14 +1027,20 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 ``strokeDash`` or ``opacity``, are ignored with a warning.
 
         Examples:
-                lw=2, alpha=0.5, colors='red'
+                figsize=(8, 8), lw=2, alpha=0.5, colors='red'
 
         Returns:
             The modified axes object
         """
-        _drop_altair_only_kwargs(draw_space_kwargs)
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
+
+        _drop_altair_only_kwargs(draw_space_kwargs)
 
         final_segments = self._get_unique_segments()
 
@@ -1017,8 +1049,8 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         if final_segments:
             # Define default styles for the plot
-            style_args = {"colors": "k", "linestyle": "dotted", "lw": 1}
-            style_args.update(draw_space_kwargs)
+            style_args = {"colors": "k", "linestyle": "dotted", "linewidth": 1}
+            style_args.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
             # Create the LineCollection with the final styles
             lc = LineCollection(final_segments, **style_args)

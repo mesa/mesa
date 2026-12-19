@@ -148,8 +148,11 @@ class CellAgent(Agent, HasCell, BasicMovement):
 
     def remove(self):
         """Remove the agent from the model."""
-        super().remove()
-        self.cell = None  # ensures that we are also removed from cell
+        try:
+            super().remove()
+        finally:
+            if self._removed:
+                self.cell = None
 
 
 class FixedAgent(Agent, FixedCell):
@@ -166,10 +169,12 @@ class FixedAgent(Agent, FixedCell):
         if self._removed:
             return
         cell = _require_cell(self, "remove")
-        super().remove()
-
-        cell.remove_agent(self)
-        self._mesa_cell = None
+        try:
+            super().remove()
+        finally:
+            if self._removed:
+                cell.remove_agent(self)
+                self._mesa_cell = None
 
 
 class Grid2DMovingAgent(CellAgent):

@@ -76,8 +76,9 @@ print(model0.random.random() == model1.random.random())
 # True
 ```
 
-When you pass the same NumPy `Generator` to two models, both models draw from
-that one generator through `model.rng`. Each model also has its own
+When you pass the same NumPy `Generator` to two models, each model draws from
+its own copy of it through `model.rng`, so the generator you passed doesn't
+advance and both models start with the same draws. Each model also has its own
 `model.random`, seeded from the generator's initial seed sequence. Those two
 `model.random` instances therefore start with the same draws, even if you
 advance the NumPy generator between model creations.

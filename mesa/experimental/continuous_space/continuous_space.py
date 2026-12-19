@@ -82,7 +82,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             random = Random()
         self.random = random
 
-        self.dimensions: np.array = np.asanyarray(dimensions, dtype=float)
+        self.dimensions: np.array = np.array(dimensions, dtype=float, copy=True)
         self.ndims: int = self.dimensions.shape[0]
 
         # Every dimension needs a positive width: reversed bounds make no sense, and
@@ -486,7 +486,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         if len(point) != self.ndims:
             raise ValueError(self._describe_dimension_error(len(point), "point has"))
         for value, lower, upper in zip(point, self._lower, self._upper):
-            if not lower <= value <= upper:
+            if not lower <= float(value) <= upper:
                 return False
         return True
 
@@ -510,10 +510,47 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             f"{self.ndims} {dimensions}"
         )
 
+    def _check_point(self, value: ArrayLike) -> np.ndarray:
+        """Return value as one point in the space, wrapped on a torus.
+
+        Agents and continuous locations both place agents through this, so they
+        accept and reject the same points with the same messages.
+
+        Args:
+            value: the point, with one coordinate per dimension
+
+        Returns:
+            The point as a float array, wrapped into the space on a torus.
+
+        Raises:
+            ValueError: If value isn't one point with a coordinate per dimension,
+                has a NaN or infinite coordinate, or lies outside a space that is
+                not a torus.
+        """
+        point = np.asarray(value, dtype=float)
+        if point.shape != (self.ndims,):
+            if point.ndim > 1:
+                raise ValueError(
+                    f"expected one point with {self.ndims} coordinates, "
+                    f"got an array of shape {point.shape}"
+                )
+            n_coordinates = len(point) if point.ndim else 0
+            raise ValueError(self._describe_dimension_error(n_coordinates, "point has"))
+
+        if not self.in_bounds(point):
+            # NaN and inf are never in bounds, and a torus would wrap them to NaN.
+            if not np.isfinite(point).all():
+                raise ValueError(f"point {value} has a NaN or infinite coordinate")
+            if not self.torus:
+                raise ValueError(f"point {value} is outside the bounds of the space")
+            point = self.torus_correct(point)
+        return point
+
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:
         """Wrap point into the bounds, skipping the numpy work if it is already inside."""
         for value, lower, upper in zip(point, self._lower, self._upper):
-            if value < lower or value > upper:
+            coord = float(value)
+            if coord < lower or coord > upper:
                 return self.torus_correct(point)
         return point
 

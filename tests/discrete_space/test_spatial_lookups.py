@@ -72,6 +72,17 @@ def test_grid_upper_edge_survives_rounding(n, width, origin):
         grid.find_nearest_cell([edge + 1e-6, edge])
 
 
+def test_grid_upper_edge_with_large_origin():
+    """A large origin preserves the exact upper edge but excludes the next float."""
+    grid = OrthogonalMooreGrid(
+        (10, 12), origin=(0.0, 5_000_000.0), cell_size=0.1, random=random.Random(42)
+    )
+    edge = grid.origin[1] + grid.height * grid.cell_size[1]
+    assert grid.find_nearest_cell([0.25, edge]).coordinate == (2, 11)
+    with pytest.raises(ValueError, match="outside grid bounds"):
+        grid.find_nearest_cell([0.25, math.nextafter(edge, math.inf)])
+
+
 @pytest.mark.parametrize(
     ("cell_size", "origin"),
     [(1.0, None), (2.0, None), (1 / 3, None), ((0.5, 4.0), (-10.0, 7.5))],
