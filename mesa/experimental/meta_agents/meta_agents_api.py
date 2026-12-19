@@ -365,6 +365,8 @@ class MetaAgents:
 
     def dissolve(self, entity: Hashable) -> MembershipView:
         """Remove an entity's memberships and delete it from the model when possible."""
+        if isinstance(entity, Agent) and entity.model is not self.model:
+            raise ValueError("entity belongs to a different model")
         snapshot = self._detach_entity(entity)
         if hasattr(entity, "_remove_from_model"):
             entity._remove_from_model()
