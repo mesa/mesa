@@ -236,11 +236,51 @@ class TestNetworkSpaceDrawer:
         mock_edges.assert_called_once()
         mock_ax.set_axis_off.assert_called_once()
 
+    @patch("matplotlib.pyplot.subplots")
+    @patch("networkx.draw_networkx_nodes")
+    @patch("networkx.draw_networkx_edges")
+    def test_draw_matplotlib_figsize_dpi(
+        self, mock_edges, mock_nodes, mock_subplots, network_grid
+    ):
+        """figsize/dpi size the figure created when no ax is given."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = NetworkSpaceDrawer(network_grid)
+        ax = drawer.draw_matplotlib(figsize=(5, 5), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(5, 5), dpi=80)
+        mock_nodes.assert_called_once()
+        mock_edges.assert_called_once()
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, network_grid):
+        """figsize/dpi are accepted (and ignored) when an ax is given."""
+        ax = Figure().add_subplot()
+        drawer = NetworkSpaceDrawer(network_grid)
+
+        result = drawer.draw_matplotlib(ax, figsize=(5, 5), dpi=80)
+
+        assert result is ax
+        assert len(ax.collections) >= 1
+
     def test_draw_altair(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
         chart = drawer.draw_altair()
         assert isinstance(chart, alt.LayerChart)
         assert len(chart.layer) == 2
+
+    def test_draw_altair_figsize_dpi(self, network_grid):
+        """figsize/dpi warn instead of reaching chart properties."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: dpi, figsize",
+        ):
+            chart = drawer.draw_altair(figsize=(5, 5), dpi=80)
+
+        assert isinstance(chart, alt.LayerChart)
+        chart.to_dict()
 
     def test_altair_node_labels(self):
         """Altair serializes UUID and tuple labels while preserving primitive labels."""
@@ -458,6 +498,62 @@ class TestContinuousSpaceDrawer:
         assert result is ax
         assert ax.get_xlim() == (drawer.viz_xmin, drawer.viz_xmax)
         assert ax.get_ylim() == (drawer.viz_ymin, drawer.viz_ymax)
+
+    def test_draw_altair_figsize_dpi(self, continuous_space):
+        """figsize/dpi warn instead of reaching chart properties."""
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: dpi, figsize",
+        ):
+            chart = ContinuousSpaceDrawer(continuous_space).draw_altair(
+                figsize=(5, 5), dpi=80
+            )
+
+        assert isinstance(chart, alt.Chart)
+        spec = chart.to_dict()
+        assert spec["width"] == 450
+        assert spec["height"] == 350
+
+    def test_draw_altair_ignores_matplotlib_only_options_with_warning(
+        self, continuous_space
+    ):
+        """Matplotlib-only options warn, and the chart properties still apply."""
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: "
+            "alpha, color, dpi, figsize, linestyle, lw",
+        ):
+            chart = ContinuousSpaceDrawer(continuous_space).draw_altair(
+                color="green",
+                lw=3,
+                linestyle="--",
+                alpha=0.5,
+                figsize=(5, 5),
+                dpi=80,
+                title="Space",
+                bounds="flush",
+            )
+
+        spec = chart.to_dict()  # Altair validates the properties here
+        assert spec["title"] == "Space"
+        assert spec["bounds"] == "flush"
+
+    def test_draw_altair_rejects_unknown_options(self, continuous_space):
+        """A name neither backend understands still fails, so typos do too."""
+        chart = ContinuousSpaceDrawer(continuous_space).draw_altair(unknown="Space")
+        with pytest.raises(alt.utils.schemapi.SchemaValidationError, match="unknown"):
+            chart.to_dict()
+
+    def test_matplotlib_options_render_with_altair(self, continuous_space):
+        """The options of the Matplotlib docstring example work in both backends."""
+        model = Model(rng=42)
+        model.space = continuous_space
+        renderer = SpaceRenderer(model, backend="altair").setup_structure(
+            figsize=(5, 5), linewidth=3, color="green"
+        )
+        with pytest.warns(UserWarning, match="unused with the Altair backend"):
+            renderer.render()
+            renderer.canvas.to_dict()
 
 
 class TestVoronoiSpaceDrawer:
