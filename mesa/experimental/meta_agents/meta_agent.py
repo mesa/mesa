@@ -11,7 +11,7 @@ import copyreg
 import functools
 from collections.abc import Callable, Iterable
 from types import MethodType, prepare_class
-from typing import Any, cast
+from typing import Any
 
 from mesa.agent import Agent
 
@@ -164,13 +164,7 @@ def _create_meta_agent_instance(
         _apply_meta_methods(meta_agent, meta_methods)
         return meta_agent
 
-    agent_class = cast(
-        type[MetaAgent] | None,
-        extract_class(model.agents_by_type, new_agent_class),
-    )
-    if agent_class is None:
-        agent_class = _build_meta_agent_class(new_agent_class, agent_bases)
-
+    agent_class = _build_meta_agent_class(new_agent_class, agent_bases)
     meta_agent = agent_class(
         model,
         name=new_agent_class,
