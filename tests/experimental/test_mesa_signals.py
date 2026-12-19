@@ -2587,3 +2587,53 @@ def test_signaling_list_concatenates_and_repeats_like_a_list():
             },
         )
     )
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_replaced_observable_list_no_longer_emits(batched):
+    """Mutations of an old list cannot notify or taint its owner's current list."""
+
+    class Owner(HasEmitters):
+        items = ObservableList()
+
+    owner = Owner()
+    owner.items = [1, 2]
+    previous = owner.items
+    owner.items = [3]
+    handler = Mock()
+    owner.observe("items", ALL, handler)
+
+    def mutate_previous():
+        previous.append(4)
+        previous.insert(0, 5)
+        previous[0] = 6
+        previous[1:2] = [7]
+        del previous[1]
+
+    if batched:
+        with owner.batch():
+            mutate_previous()
+            owner.items.append(8)
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.SET,
+                owner=owner,
+                additional_kwargs={"old": [3], "new": [3, 8]},
+            )
+        )
+    else:
+        mutate_previous()
+        handler.assert_not_called()
+        owner.items.append(8)
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.APPENDED,
+                owner=owner,
+                additional_kwargs={"index": 1, "new": 8},
+            )
+        )
+
+    assert list(previous) == [6, 2, 4]
+    assert list(owner.items) == [3, 8]

@@ -135,9 +135,10 @@ class SpaceRenderer:
             self.space,
             OrthogonalGrid | HexGrid | VoronoiGrid | ContinuousSpace | Network,
         ):
-            # Agent positions already come from cell.position (or agent.position),
-            # which is the physical position, so they can be used directly.
-            # HexGrid stores the hexagon centre there, the same point the drawer uses.
+            # Agent positions come from _get_agent_pos: cell.coordinate for orthogonal
+            # grids, which are drawn in cell coordinates, and cell.position (or
+            # agent.position) for the other spaces. HexGrid stores the hexagon centre
+            # there, the same point the drawer uses.
             mapped_arguments["loc"] = arguments["loc"].astype(float)
 
         return mapped_arguments
@@ -185,7 +186,7 @@ class SpaceRenderer:
             vmax: The value drawn in the last color of cmap. Defaults to the
                 highest agent color.
             colorbar: Whether to show a colorbar for the agents' colors. It is
-                only drawn when the agents' colors are numbers.
+                only drawn when at least one agent has a numeric color.
             colorbar_label: The label of the colorbar.
             **kwargs: Additional keyword arguments for the setup function.
             Checkout respective `SpaceDrawer` class on details how to pass **kwargs.

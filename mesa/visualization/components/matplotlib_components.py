@@ -96,6 +96,11 @@ def PlotMatplotlib(
         ax.set_ylabel(measure)
     elif isinstance(measure, dict):
         for m, color in measure.items():
+            if color is None:
+                raise ValueError(
+                    f"Color for measure '{m}' cannot be None; "
+                    "provide a color or use a list of measures instead."
+                )
             ax.plot(df.loc[:, m], label=m, color=color)
         ax.legend(loc="best")
     elif isinstance(measure, list | tuple):
