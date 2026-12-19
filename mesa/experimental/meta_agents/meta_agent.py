@@ -14,6 +14,7 @@ from types import MethodType, prepare_class
 from typing import Any, cast
 
 from mesa.agent import Agent
+from mesa.discrete_space.cell_agent import FixedCell
 
 
 def _unique_id_sort_key(entity: Agent) -> int:
@@ -61,9 +62,23 @@ def extract_class(agents_by_type: dict, new_agent_class: object) -> type[Agent] 
 def _apply_meta_attributes(
     meta_agent: MetaAgent,
     meta_attributes: dict[str, Any] | None,
+    *,
+    after_init: bool = False,
 ) -> None:
     """Set resolved meta-agent attributes on an instance."""
     for key, value in (meta_attributes or {}).items():
+        if (
+            after_init
+            and key == "cell"
+            and value is not None
+            and isinstance(meta_agent, FixedCell)
+            and isinstance(
+                cell_descriptor := getattr(type(meta_agent), "cell", None), property
+            )
+            and cell_descriptor.fset is FixedCell.cell.fset
+            and meta_agent._mesa_cell is value
+        ):
+            continue
         setattr(meta_agent, key, value)
 
 
@@ -177,7 +192,7 @@ def _create_meta_agent_instance(
         initial_attributes=meta_attributes,
         _membership_api=_membership_api,
     )
-    _apply_meta_attributes(meta_agent, meta_attributes)
+    _apply_meta_attributes(meta_agent, meta_attributes, after_init=True)
     _apply_meta_methods(meta_agent, meta_methods)
     return meta_agent
 
