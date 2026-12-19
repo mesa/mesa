@@ -745,7 +745,8 @@ class EventList:
 
             if not event.CANCELED:
                 # No longer on the heap, so a later cancel() must not be counted here.
-                event._owner = None
+                if event._owner is not None and event._owner() is self:
+                    event._owner = None
                 return event
 
             self._n_canceled -= 1
@@ -802,6 +803,7 @@ class EventList:
         """Clear the event list."""
         # Detach the events, so a later cancel() is not counted against this list.
         for event in self._events:
-            event._owner = None
+            if event._owner is not None and event._owner() is self:
+                event._owner = None
         self._events.clear()
         self._n_canceled = 0

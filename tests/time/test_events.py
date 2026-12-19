@@ -482,6 +482,22 @@ class TestEventListBasics:
         el.clear()
         assert len(el) == 0
 
+    @pytest.mark.parametrize("drain", [EventList.clear, EventList.pop_event])
+    def test_drain_after_transfer_preserves_ownership(self, drain):
+        """Draining the original list must leave the new owner able to cancel."""
+        staging, active = EventList(), EventList()
+        event = Event(1.0, _noop)
+        staging.add_event(event)
+        active.add_event(event)
+
+        drain(staging)
+        active.remove(event)
+
+        assert len(active) == 0
+        assert event not in active
+        with pytest.raises(IndexError):
+            active.pop_event()
+
     def test_remove_event_from_different_list(self):
         """Removing an event from another list must not cancel it."""
         queue_a = EventList()
@@ -843,6 +859,7 @@ class TestEventListCancelCount:
         el.add_event(Event(2.0, fn))
 
         assert el.pop_event() is popped
+        assert popped._owner is None
         popped.cancel()
 
         assert el._n_canceled == 0
@@ -878,6 +895,7 @@ class TestEventListCancelCount:
         stale = Event(1.0, fn)
         el.add_event(stale)
         el.clear()
+        assert stale._owner is None
 
         live = [Event(float(i), fn) for i in range(10)]
         for e in live:
