@@ -280,7 +280,14 @@ class Grid(DiscreteSpace[T]):
         cell_attrs = set(
             chain.from_iterable(c.__dict__ for c in self.cell_klass.__mro__)
         )
-        if name != "empty" and name in cell_attrs:
+        # The accessor also hides instance attributes on cells with a __dict__.
+        if name != "empty" and (
+            name in cell_attrs
+            or (
+                "__dict__" in cell_attrs
+                and any(name in cell.__dict__ for cell in self._celllist)
+            )
+        ):
             raise ValueError(
                 f"property_layer '{name}' conflicts with an existing "
                 f"{self.cell_klass.__name__} attribute."

@@ -1569,6 +1569,45 @@ def test_property_layer_rejects_cell_attribute_collision(reserved):
     assert len(list(grid.cells_with_capacity)) == 8
 
 
+@pytest.mark.parametrize("method", ["create_property_layer", "add_property_layer"])
+@pytest.mark.parametrize("sparse", [False, True])
+def test_property_layer_rejects_cell_instance_attribute_collision(method, sparse):
+    """Even one cell's instance attribute must prevent layer installation."""
+
+    class SoilCell(Cell):
+        """Store moisture on every cell or just the last one."""
+
+        def __init__(self, coordinate, **kwargs):
+            super().__init__(coordinate, **kwargs)
+            if not sparse or coordinate == (1, 1):
+                self.moisture = 8
+
+    grid = OrthogonalMooreGrid((2, 2), cell_klass=SoilCell, random=random.Random(42))
+    with pytest.raises(
+        ValueError,
+        match="property_layer 'moisture' conflicts with an existing GridCell attribute",
+    ):
+        if method == "create_property_layer":
+            grid.create_property_layer("moisture")
+        else:
+            grid.add_property_layer("moisture", np.zeros((2, 2)))
+
+    assert grid._cells[1, 1].moisture == 8
+    assert "moisture" not in grid.property_layers
+    assert "moisture" not in grid.cell_klass.property_layers
+    assert not hasattr(grid.cell_klass, "moisture")
+    assert not hasattr(grid, "moisture")
+
+
+def test_property_layer_on_slotted_cells():
+    """Cells without instance dictionaries still support property layers."""
+    grid = OrthogonalMooreGrid((2, 2), random=random.Random(42))
+    cell = grid._cells[0, 0]
+    assert not hasattr(cell, "__dict__")
+    grid.create_property_layer("moisture", default_value=8)
+    assert cell.moisture == 8
+
+
 def test_property_layer_empty_bootstrap_is_not_blocked():
     """The internal "empty" property layer created by Grid.__init__ must still work."""
     grid = OrthogonalMooreGrid((3, 3), torus=False, random=random.Random(1))
