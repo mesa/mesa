@@ -58,8 +58,39 @@ _hashable_signal = namedtuple("_HashableSignal", "instance name")
 
 _NO_FALLBACK = object()  # sentinel: no fallback value was given
 
-CURRENT_COMPUTED: ComputedState | None = None  # the current Computed that is evaluating
-PROCESSING_SIGNALS: set[_hashable_signal] = set()
+# The computations being evaluated, innermost last. Each entry is the computed
+# state, the observables it has read so far, and whether reads are recorded.
+# peek() adds an entry without a computed state, so reads made through it are not
+# recorded. Sending a signal adds an entry with the computed state and its reads
+# but without recording, so what observers read doesn't count as read by the
+# computation, while what they write is still checked against it. There is one
+# stack per process, so computed properties must not be evaluated in several
+# threads at the same time.
+_EVALUATIONS: list[tuple[ComputedState | None, set[_hashable_signal], bool]] = []
+
+
+def _record_read(instance: HasEmitters, name: str, value: Any) -> None:
+    """Record a read of ``instance.name`` by the computation being evaluated."""
+    if _EVALUATIONS:
+        computed, reads, recording = _EVALUATIONS[-1]
+        if recording:
+            computed._record_access(instance, name, value)
+            reads.add(_hashable_signal(instance, name))
+
+
+def _find_dependent_computation(
+    instance: HasEmitters, name: str
+) -> ComputedState | None:
+    """Return the computation being evaluated if it has read ``instance.name``.
+
+    Writing ``instance.name`` from within that computation would change a value
+    it depends on while it is being calculated.
+    """
+    if _EVALUATIONS:
+        computed, reads, _ = _EVALUATIONS[-1]
+        if computed is not None and _hashable_signal(instance, name) in reads:
+            return computed
+    return None
 
 
 class BaseObservable:
@@ -97,19 +128,14 @@ class BaseObservable:
 
         value = self._get_value(instance)
 
-        if CURRENT_COMPUTED is not None:
-            if isinstance(value, MutableSequence):
-                # Pass None for mutable sequences to prevent memory leaks and
-                # ensure in-place mutations bypass the `old != new` check.
-                CURRENT_COMPUTED._record_access(instance, self.public_name, None)
-            else:
-                # there is a computed dependent on this Observable, so let's add
-                # this Observable as a parent
-                CURRENT_COMPUTED._record_access(instance, self.public_name, value)
-
-            # fixme, this can be done more cleanly
-            #  problem here is that we cannot use self (i.e., the observable), we need to add the instance as well
-            PROCESSING_SIGNALS.add(_hashable_signal(instance, self.public_name))
+        if _EVALUATIONS and _EVALUATIONS[-1][2]:
+            # Record None for mutable sequences to prevent memory leaks and
+            # ensure in-place mutations bypass the `old != new` check.
+            _record_read(
+                instance,
+                self.public_name,
+                None if isinstance(value, MutableSequence) else value,
+            )
 
         return value
 
@@ -211,12 +237,11 @@ class Observable(BaseObservable):
         return getattr(instance, self.private_name, self.fallback_value)
 
     def __set__(self, instance: HasEmitters, value):  # noqa D103
-        if (
-            CURRENT_COMPUTED is not None
-            and _hashable_signal(instance, self.public_name) in PROCESSING_SIGNALS
+        if _EVALUATIONS and (
+            computed := _find_dependent_computation(instance, self.public_name)
         ):
             raise ValueError(
-                f"cyclical dependency detected: Computed({CURRENT_COMPUTED.name}) tries to change "
+                f"cyclical dependency detected: Computed({computed.name}) tries to change "
                 f"{instance.__class__.__name__}.{self.public_name} while also being dependent on it"
             )
 
@@ -238,7 +263,6 @@ class Observable(BaseObservable):
                 old=old_value,
                 new=value,
             )
-            PROCESSING_SIGNALS.clear()  # we have notified our children, so we can clear this out
 
 
 class ComputedState:
@@ -330,28 +354,23 @@ class ComputedState:
         Returns:
             The newly computed value.
         """
-        global CURRENT_COMPUTED  # noqa: PLW0603
-
-        old_computed = CURRENT_COMPUTED
-        # Save and reset PROCESSING_SIGNALS so that `self.func` accessing an
-        # Observable that is itself derived from this same ComputedState
-        # (e.g. a rate function reading the ContinuousState it drives) does
-        # not falsely trigger a cyclical-dependency error.
-        old_processing = set(PROCESSING_SIGNALS)
-        PROCESSING_SIGNALS.clear()
-
-        CURRENT_COMPUTED = self
         old_parents = self.parents
         self.parents = weakref.WeakKeyDictionary()
 
+        # This evaluation only checks writes against its own reads, so a rate
+        # function reading the ContinuousState it drives, while an outer
+        # computation is being evaluated, is not mistaken for a cycle.
+        _EVALUATIONS.append((self, set(), True))
         try:
             self.value = self.func(self.owner)
         except Exception:
             self.parents = old_parents
             raise
         finally:
-            CURRENT_COMPUTED = old_computed
-            PROCESSING_SIGNALS.update(old_processing)
+            _, reads, _ = _EVALUATIONS.pop()
+            # The outer computation depends on what this one read.
+            if _EVALUATIONS and _EVALUATIONS[-1][2]:
+                _EVALUATIONS[-1][1].update(reads)
 
         # Diffing engine: subscribe/unsubscribe as dependencies come and go.
         old_deps = {(p, attr) for p, attrs in old_parents.items() for attr in attrs}
@@ -484,10 +503,8 @@ def computed_property(
 
                 state.is_dirty = False
 
-            if CURRENT_COMPUTED is not None:
-                CURRENT_COMPUTED._record_access(
-                    self, computation_func.__name__, state.value
-                )
+            if _EVALUATIONS:
+                _record_read(self, computation_func.__name__, state.value)
 
             return state.value
 
@@ -854,6 +871,25 @@ class HasEmitters:
         """
         # we put this into a helper method, so we can emit signals with other fields
         # than the default ones in notify.
+        if _EVALUATIONS:
+            # Observers run while a computation is being evaluated. Their reads
+            # are not the computation's, but their writes are still checked.
+            computed, reads, _ = _EVALUATIONS[-1]
+            _EVALUATIONS.append((computed, reads, False))
+            try:
+                self._call_observers(signal, skip_computed=skip_computed)
+            finally:
+                _EVALUATIONS.pop()
+        else:
+            self._call_observers(signal, skip_computed=skip_computed)
+
+    def _call_observers(self, signal: Message, *, skip_computed: bool = False):
+        """Call the observers of a signal.
+
+        Args:
+            signal: the signal
+            skip_computed: don't call the computed properties that depend on it
+        """
         observable = signal.name
         signal_type = signal.signal_type
         key = (observable, signal_type)
@@ -1023,14 +1059,11 @@ class HasEmitters:
 
     def peek(self, name: str, default: Any = None) -> Any:
         """Retrieve an attribute without registering it in the dependency graph."""
-        global CURRENT_COMPUTED  # noqa: PLW0603
-        prev = CURRENT_COMPUTED
-        CURRENT_COMPUTED = None
-
+        _EVALUATIONS.append((None, set(), False))
         try:
             return getattr(self, name, default)
         finally:
-            CURRENT_COMPUTED = prev
+            _EVALUATIONS.pop()
 
 
 def descriptor_generator(

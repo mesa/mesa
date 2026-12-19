@@ -5,6 +5,7 @@ import doctest
 import enum
 import gc
 import pickle
+import weakref
 from functools import partial
 from typing import ClassVar
 from unittest.mock import Mock, patch
@@ -447,6 +448,171 @@ def test_computed_property():
     # Error should be raised when we try to evaluate the property
     with pytest.raises(ValueError, match="cyclical dependency"):
         _ = agent.c1
+
+
+def test_unrelated_notification_keeps_cycle_tracking():
+    """Notifying about one observable doesn't hide a later cycle on another (#4234)."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            value = self.a
+            if self.trigger_cycle:
+                self.b = 10  # has a subscriber, so this sends CHANGED
+                self.a = value + 1
+            return value
+
+    pair = Pair()
+    pair.a, pair.b, pair.trigger_cycle = 1, 2, True
+    handler = Mock()  # kept alive here, as subscriptions are weak references
+    pair.observe("b", ObservableSignals.CHANGED, handler)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = pair.result
+    assert core._EVALUATIONS == []
+
+    pair = Pair()
+    pair.a, pair.b, pair.trigger_cycle = 1, 2, False
+    assert pair.result == 1
+    assert core._EVALUATIONS == []
+
+
+def test_peek_inside_a_computed_property_keeps_cycle_tracking():
+    """Evaluating another property through peek() doesn't hide a later cycle (#4234)."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def helper(self):
+            return self.b
+
+        @computed_property
+        def result(self):
+            value = self.a
+            self.peek("helper")
+            if self.trigger_cycle:
+                self.a = value + 1
+            return value
+
+    pair = Pair()
+    pair.a, pair.b, pair.trigger_cycle = 1, 2, True
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = pair.result
+    assert core._EVALUATIONS == []
+
+    pair = Pair()
+    pair.a, pair.b, pair.trigger_cycle = 1, 2, False
+    assert pair.result == 1
+    assert core._EVALUATIONS == []
+
+
+def test_reading_a_computed_property_keeps_no_reference():
+    """After a read, nothing in the evaluation tracking keeps the object alive."""
+
+    class Account(HasEmitters):
+        balance = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.balance = 100
+
+        @computed_property
+        def doubled(self):
+            return self.balance * 2
+
+    account = Account()
+    assert account.doubled == 200
+    ref = weakref.ref(account)
+    del account
+    gc.collect()
+    assert ref() is None
+
+
+def test_computed_property_writes_an_observable_twice():
+    """Writing an observable twice is not a cycle, even if an observer reads it."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a
+            self.b = self.a + 1
+            return self.a
+
+    pair = Pair()
+    pair.a, pair.b = 1, 0
+    seen = []
+
+    def record_b(signal):
+        seen.append(pair.b)
+
+    pair.observe("b", ObservableSignals.CHANGED, record_b)
+
+    assert pair.result == 1
+    assert seen == [1, 2]
+    assert core._EVALUATIONS == []
+
+
+def test_reads_by_observers_are_not_the_computations():
+    """What an observer reads during an evaluation is not a dependency of it."""
+
+    class Agent(HasEmitters):
+        a = Observable()
+        b = Observable()
+        c = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a
+            self.c = self.a + 1
+            return self.a
+
+    agent = Agent()
+    agent.a, agent.b, agent.c = 1, 0, 0
+    seen = []
+
+    def read_b_and_c(signal):
+        seen.append((agent.b, agent.c))
+
+    agent.observe("b", ObservableSignals.CHANGED, read_b_and_c)
+
+    # The observer read c before the computation wrote it, which is not a cycle
+    assert agent.result == 1
+    assert seen == [(1, 0)]
+    assert dict(agent._computed_result.parents[agent]) == {"a": 1}
+    assert core._EVALUATIONS == []
+
+
+def test_observer_writing_what_the_computation_read_raises():
+    """A write by an observer is still checked against the computation's reads."""
+
+    class Loop(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a + 1
+            return self.a
+
+    loop = Loop()
+    loop.a, loop.b = 1, 0
+
+    def write_a(signal):
+        loop.a = 5
+
+    loop.observe("b", ObservableSignals.CHANGED, write_a)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = loop.result
+    assert core._EVALUATIONS == []
 
 
 def test_computed_dynamic_dependencies():
