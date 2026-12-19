@@ -88,7 +88,7 @@ class MetaAgents:
         self.model = model
         self.backend = backend or MembershipBackend()
         model.meta_agents = self
-        self.model._register_agent_removal_callback(self.deactivate)
+        self.model._register_agent_removal_callback(self._remove_entity)
 
     def _validate_agent(
         self, entity: Any, *, role: str, require_live: bool = True
@@ -136,6 +136,11 @@ class MetaAgents:
             subject=entity,
             memberships=tuple(resolved_edges),
         )
+
+    def _remove_entity(self, entity: Hashable) -> None:
+        """Remove all incident memberships for one entity without building a snapshot."""
+        self.backend.remove_agent(entity)
+        self.backend.remove_group(entity)
 
     def _detach_entity(self, entity: Hashable) -> MembershipView:
         """Remove all incident memberships for one entity."""
