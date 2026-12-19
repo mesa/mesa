@@ -620,6 +620,40 @@ def test_sugarscape_trader_stays_on_best_current_cell():
     assert trader.cell is current_cell
 
 
+def test_sugarscape_trader_moves_to_best_empty_neighbor_skipping_occupied():
+    """Traders move to the richest empty neighbor and skip richer occupied ones."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=2,
+            vision_min=1,
+            vision_max=1,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    trader, blocker = list(model.agents)
+    current_cell = trader.cell
+    neighbors = list(current_cell.neighborhood)
+    occupied_neighbor, best_empty_neighbor = neighbors[0], neighbors[1]
+
+    blocker.cell = occupied_neighbor
+
+    current_cell.sugar = 1
+    current_cell.spice = 1
+    for neighbor in neighbors:
+        neighbor.sugar = 0
+        neighbor.spice = 0
+
+    best_empty_neighbor.sugar = 5
+    best_empty_neighbor.spice = 5
+    occupied_neighbor.sugar = 20
+    occupied_neighbor.spice = 20
+
+    trader.move()
+    assert trader.cell is best_empty_neighbor
+
+
 @pytest.mark.parametrize(
     ("app_module", "model_name"),
     [
