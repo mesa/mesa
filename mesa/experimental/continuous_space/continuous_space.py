@@ -88,7 +88,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # Every dimension needs a positive width: reversed bounds make no sense, and
         # zero width breaks torus wrapping (modulo zero) whether or not torus is set.
         lower, upper = self.dimensions[:, 0], self.dimensions[:, 1]
-        if np.any(lower >= upper):
+        if not np.all(lower < upper):
             raise ValueError(
                 "each lower bound must be less than its upper bound, "
                 f"got dimensions {self.dimensions.tolist()}"

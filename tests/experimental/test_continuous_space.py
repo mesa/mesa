@@ -70,8 +70,18 @@ def test_continuous_space():
         [[5, 5], [0, 10]],
         [[0, 10], [5, 5]],
         [[0, 0], [0, 0]],
+        [[np.nan, 10], [0, 10]],
+        [[0, 10], [0, np.nan]],
     ],
-    ids=["reversed-x", "reversed-y", "zero-width-x", "zero-width-y", "zero-size"],
+    ids=[
+        "reversed-x",
+        "reversed-y",
+        "zero-width-x",
+        "zero-width-y",
+        "zero-size",
+        "nan-lower",
+        "nan-upper",
+    ],
 )
 def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
     """Each lower bound must be less than its upper bound (#4661)."""
