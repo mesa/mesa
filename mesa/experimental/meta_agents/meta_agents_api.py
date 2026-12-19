@@ -355,12 +355,7 @@ class MetaAgents:
         self, entity: Hashable, relation: RelationKey | None = None
     ) -> MembershipView:
         """Return a resolved, read-only snapshot of one entity's memberships."""
-        triplets = (
-            triplet
-            for triplet in self.backend.as_triplets()
-            if (triplet[0] == entity or triplet[1] == entity)
-            and (relation is None or triplet[2] == relation)
-        )
+        triplets = self.backend.triplets_of(entity, relation)
         return self._resolve_view(entity, triplets)
 
     def dissolve(self, entity: Hashable) -> MembershipView:

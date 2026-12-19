@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+from unittest.mock import Mock
 
 import pytest
 
@@ -760,6 +761,101 @@ def test_query_memberships_filters_by_relation():
     # No filter returns both
     view_all = meta_agents.query_memberships(agent)
     assert len(view_all) == 2
+
+
+def test_query_memberships_unions_agent_and_group_sides():
+    """An entity that is both a member and a group returns edges from both indexes."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = Agent(model)
+    inner = meta_agents.create("Inner", [agent])
+    outer = meta_agents.create("Outer", [inner], relation="leader")
+
+    view = meta_agents.query_memberships(inner)
+    assert view.as_triplets() == {
+        (agent, inner, "member"),
+        (inner, outer, "leader"),
+    }
+
+    leaders = meta_agents.query_memberships(inner, relation="leader")
+    assert leaders.as_triplets() == {(inner, outer, "leader")}
+
+    members = meta_agents.query_memberships(inner, relation="member")
+    assert members.as_triplets() == {(agent, inner, "member")}
+
+    # A pure group (never a member itself) queries through the group index.
+    assert meta_agents.query_memberships(outer).as_triplets() == {
+        (inner, outer, "leader")
+    }
+    assert meta_agents.query_memberships(outer, relation="leader").as_triplets() == {
+        (inner, outer, "leader")
+    }
+    assert (
+        meta_agents.query_memberships(outer, relation="member").as_triplets() == set()
+    )
+
+    # Reading a missing key must not create empty entries in either index.
+    unknown = Agent(model)
+    assert meta_agents.query_memberships(unknown).as_triplets() == set()
+    assert unknown not in meta_agents.backend._by_agent
+    assert unknown not in meta_agents.backend._by_group
+    meta_agents.backend.assert_invariants()
+
+    # Queries reflect memberships removed after earlier queries.
+    meta_agents.remove_member(outer, inner, relation="leader")
+    assert meta_agents.query_memberships(inner).as_triplets() == {
+        (agent, inner, "member")
+    }
+    meta_agents.backend.assert_invariants()
+
+
+def test_query_memberships_does_not_scan_all_triplets(monkeypatch):
+    """query_memberships uses the backend indexes, not a full triplet scan."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = Agent(model)
+    group = meta_agents.create("G", [agent])
+
+    fail_full_scan = Mock(
+        side_effect=AssertionError("query_memberships scanned all triplets")
+    )
+    monkeypatch.setattr(type(meta_agents.backend), "as_triplets", fail_full_scan)
+    assert meta_agents.query_memberships(agent).as_triplets() == {
+        (agent, group, "member")
+    }
+
+
+def test_query_memberships_self_membership_returned_once():
+    """An entity that is its own member appears once, though hit by both indexes."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    group = meta_agents.create("G", [])
+    meta_agents.add_member(group, group)
+
+    view = meta_agents.query_memberships(group)
+    assert view.as_triplets() == {(group, group, "member")}
+    assert len(view) == 1
+
+
+def test_query_memberships_snapshot_survives_mutation():
+    """A held MembershipView is a snapshot: later mutations don't change it."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = Agent(model)
+    group = meta_agents.create("G", [agent])
+
+    held = meta_agents.query_memberships(agent)
+    assert held.as_triplets() == {(agent, group, "member")}
+
+    meta_agents.add_member(group, agent, relation="leader")
+    meta_agents.remove_member(group, agent)
+
+    assert held.as_triplets() == {(agent, group, "member")}
+    assert len(held) == 1
+    # Fresh queries reflect the mutations.
+    assert meta_agents.query_memberships(agent).as_triplets() == {
+        (agent, group, "leader")
+    }
 
 
 # ── coverage for mesa_agent_type normalization via public create ──
