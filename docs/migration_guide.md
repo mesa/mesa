@@ -228,7 +228,7 @@ x, y = cell.coordinate  # 5, 5: the index
 x, y = cell.position  # 5.5, 5.5: the center of the cell
 ```
 
-Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100.
+Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100. The visualization still draws orthogonal grids in cell coordinates, so a portrayal on one of those grids positions agents by `cell.coordinate`, not `cell.position`.
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
 

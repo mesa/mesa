@@ -2541,3 +2541,99 @@ def test_signaling_list_sorts_and_copies_like_a_list():
         assert type(copied) is list
         assert bag.items == [3, 2, 1]
     handler.assert_called_once()
+
+
+def test_signaling_list_concatenates_and_repeats_like_a_list():
+    """SignalingList supports + and * like a list, giving plain lists."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([1, 2])
+    other = Bag([3])
+    handler = Mock()
+    bag.observe("items", ALL, handler)
+
+    for result, expected in [
+        (bag.items + [3], [1, 2, 3]),  # noqa: RUF005
+        ([0] + bag.items, [0, 1, 2]),  # noqa: RUF005
+        (bag.items + other.items, [1, 2, 3]),
+        (bag.items * 2, [1, 2, 1, 2]),
+        (2 * bag.items, [1, 2, 1, 2]),
+    ]:
+        assert type(result) is list
+        assert result == expected
+    with pytest.raises(TypeError):
+        bag.items + (3,)  # noqa: RUF005
+    handler.assert_not_called()
+
+    items = bag.items
+    bag.items *= 2
+    assert bag.items is items
+    assert bag.items == [1, 2, 1, 2]
+    handler.assert_called_once_with(
+        Message(
+            name="items",
+            signal_type=ListSignals.REPLACED,
+            owner=bag,
+            additional_kwargs={
+                "index": slice(0, 2, 1),
+                "old": [1, 2],
+                "new": [1, 2, 1, 2],
+            },
+        )
+    )
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_replaced_observable_list_no_longer_emits(batched):
+    """Mutations of an old list cannot notify or taint its owner's current list."""
+
+    class Owner(HasEmitters):
+        items = ObservableList()
+
+    owner = Owner()
+    owner.items = [1, 2]
+    previous = owner.items
+    owner.items = [3]
+    handler = Mock()
+    owner.observe("items", ALL, handler)
+
+    def mutate_previous():
+        previous.append(4)
+        previous.insert(0, 5)
+        previous[0] = 6
+        previous[1:2] = [7]
+        del previous[1]
+
+    if batched:
+        with owner.batch():
+            mutate_previous()
+            owner.items.append(8)
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.SET,
+                owner=owner,
+                additional_kwargs={"old": [3], "new": [3, 8]},
+            )
+        )
+    else:
+        mutate_previous()
+        handler.assert_not_called()
+        owner.items.append(8)
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.APPENDED,
+                owner=owner,
+                additional_kwargs={"index": 1, "new": 8},
+            )
+        )
+
+    assert list(previous) == [6, 2, 4]
+    assert list(owner.items) == [3, 8]

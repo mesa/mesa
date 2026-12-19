@@ -48,6 +48,8 @@ class ObservableList(BaseObservable):
             return
         new_list = SignalingList(value, instance, self.public_name)
         setattr(instance, self.private_name, new_list)
+        if old_list is not None:
+            old_list.owner = None
 
         ctx = instance._batch_context
         if ctx is None and not instance._has_subscribers(
@@ -56,8 +58,7 @@ class ObservableList(BaseObservable):
             return
 
         # Emit plain list snapshots, like the batched SET signal does. `value`
-        # may be a generator that SignalingList has already consumed, and the
-        # replaced SignalingList still emits signals on `instance` if mutated.
+        # may be a generator that SignalingList has already consumed.
         old_value = [] if old_list is None else list(old_list.data)
         if ctx is not None:
             ctx.capture_original_value_once(self.public_name, old_value)
@@ -84,15 +85,20 @@ class SignalingList(MutableSequence[Any]):
             name: the attribute name to which this list is assigned
 
         """
-        self.owner: HasEmitters = owner
+        self.owner: HasEmitters | None = owner
         self.name: str = name
         self.data = list(iterable)
 
     def _snapshot_if_batching(self):
         """Snapshot list state into the batch context before the first mutation."""
-        ctx = self.owner._batch_context
+        ctx = self.owner._batch_context if self.owner is not None else None
         if ctx is not None:
             ctx.capture_original_value_once(self.name, list(self.data))
+
+    def _notify(self, signal_type, **kwargs):
+        """Emit a mutation only while this list is attached to its owner."""
+        if self.owner is not None:
+            self.owner.notify(self.name, signal_type, **kwargs)
 
     def __setitem__(self, index: int | slice, value: Any) -> None:
         """Set item(s) by index or slice.
@@ -109,8 +115,7 @@ class SignalingList(MutableSequence[Any]):
             old_value = self.data[index]
             new_value = list(value)
             self.data[index] = new_value
-            self.owner.notify(
-                self.name,
+            self._notify(
                 ListSignals.REPLACED,
                 index=normalized_index,
                 old=old_value,
@@ -123,9 +128,7 @@ class SignalingList(MutableSequence[Any]):
                 raise IndexError("list assignment index out of range")
             old_value = self.data[index]
             self.data[index] = value
-            self.owner.notify(
-                self.name, ListSignals.REPLACED, index=index, old=old_value, new=value
-            )
+            self._notify(ListSignals.REPLACED, index=index, old=old_value, new=value)
 
     def __delitem__(self, index: int | slice) -> None:
         """Delete item(s) by index or slice.
@@ -146,9 +149,7 @@ class SignalingList(MutableSequence[Any]):
             old_value = self.data[index]
             normalized_index = index
         del self.data[index]
-        self.owner.notify(
-            self.name, ListSignals.REMOVED, index=normalized_index, old=old_value
-        )
+        self._notify(ListSignals.REMOVED, index=normalized_index, old=old_value)
 
     def __getitem__(self, index) -> Any:
         """Get item at index.
@@ -180,7 +181,7 @@ class SignalingList(MutableSequence[Any]):
         elif index > len(self.data):
             index = len(self.data)
         self.data.insert(index, value)
-        self.owner.notify(self.name, ListSignals.INSERTED, index=index, new=value)
+        self._notify(ListSignals.INSERTED, index=index, new=value)
 
     def append(self, value):
         """Append value to list.
@@ -192,7 +193,7 @@ class SignalingList(MutableSequence[Any]):
         self._snapshot_if_batching()
         index = len(self.data)
         self.data.append(value)
-        self.owner.notify(self.name, ListSignals.APPENDED, index=index, new=value)
+        self._notify(ListSignals.APPENDED, index=index, new=value)
 
     def sort(self, *, key=None, reverse=False):
         """Sort the list in place, as one REPLACED signal for the whole list.
@@ -211,13 +212,40 @@ class SignalingList(MutableSequence[Any]):
     # For copy.copy() too, which otherwise gives a SignalingList sharing this one's data
     __copy__ = copy
 
+    @staticmethod
+    def _as_list(other: object) -> list | None:
+        """The plain list behind another SignalingList or plain list, else None."""
+        if isinstance(other, SignalingList):
+            return other.data
+        if isinstance(other, list):
+            return other
+        return None
+
     def __eq__(self, other: object) -> bool:
         """Compare list contents with another SignalingList or plain list."""
-        if isinstance(other, SignalingList):
-            return self.data == other.data
-        if isinstance(other, list):
-            return self.data == other
-        return NotImplemented
+        other = self._as_list(other)
+        return NotImplemented if other is None else self.data == other
+
+    def __add__(self, other: object) -> list:
+        """Concatenate with another SignalingList or plain list, as a plain list."""
+        other = self._as_list(other)
+        return NotImplemented if other is None else self.data + other
+
+    def __radd__(self, other: object) -> list:
+        """Concatenate a plain list with this one, as a plain list."""
+        other = self._as_list(other)
+        return NotImplemented if other is None else other + self.data
+
+    def __mul__(self, n: int) -> list:
+        """Repeat the list n times, as a plain list."""
+        return self.data * n
+
+    __rmul__ = __mul__
+
+    def __imul__(self, n: int) -> "SignalingList":
+        """Repeat the list n times in place, as one REPLACED signal."""
+        self[:] = self.data * n
+        return self
 
     def __str__(self):
         return self.data.__str__()

@@ -405,6 +405,29 @@ class TestContinuousSpaceDrawer:
         finally:
             plt.close(renderer.canvas.figure)
 
+    @patch("matplotlib.pyplot.subplots")
+    def test_draw_matplotlib_figsize_dpi(self, mock_subplots, continuous_space):
+        """figsize/dpi size the figure created when no ax is given."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = ContinuousSpaceDrawer(continuous_space)
+        ax = drawer.draw_matplotlib(figsize=(5, 5), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(5, 5), dpi=80)
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, continuous_space):
+        """figsize/dpi are accepted (and ignored) when an ax is given."""
+        ax = Figure().add_subplot()
+        drawer = ContinuousSpaceDrawer(continuous_space)
+
+        result = drawer.draw_matplotlib(ax, figsize=(5, 5), dpi=80)
+
+        assert result is ax
+        assert ax.get_xlim() == (drawer.viz_xmin, drawer.viz_xmax)
+        assert ax.get_ylim() == (drawer.viz_ymin, drawer.viz_ymax)
+
 
 class TestVoronoiSpaceDrawer:
     """Test cases for VoronoiSpaceDrawer class."""
@@ -427,6 +450,29 @@ class TestVoronoiSpaceDrawer:
         assert mock_ax.add_collection.called
         collection = mock_ax.add_collection.call_args[0][0]
         assert isinstance(collection, LineCollection)
+
+    @patch("matplotlib.pyplot.subplots")
+    def test_draw_matplotlib_figsize_dpi(self, mock_subplots, voronoi_space):
+        """figsize/dpi size the figure created when no ax is given (#4806)."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = VoronoiSpaceDrawer(voronoi_space)
+        ax = drawer.draw_matplotlib(figsize=(10, 10), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(10, 10), dpi=80)
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, voronoi_space):
+        """figsize/dpi are accepted (and ignored) when an ax is given (#4806)."""
+        ax = Figure().add_subplot()
+        drawer = VoronoiSpaceDrawer(voronoi_space)
+
+        result = drawer.draw_matplotlib(ax, figsize=(10, 10), dpi=80)
+
+        assert result is ax
+        assert len(ax.collections) == 1
+        assert isinstance(ax.collections[0], LineCollection)
 
     def test_draw_altair(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)
