@@ -386,6 +386,8 @@ class Threshold:
         self.public_name = name
         self.time_attr = f"_{name}_projected_time"
         self.event_attr = f"_{name}_event"
+        self.recalc_count_attr = f"_{name}_recalc_count"
+        self.firing_attr = f"_{name}_firing"
 
         if "_continuous_thresholds" not in owner.__dict__:
             owner._continuous_thresholds = []
@@ -461,6 +463,8 @@ class Threshold:
 
         setattr(instance, self.time_attr, math.inf)
         setattr(instance, self.event_attr, None)
+        setattr(instance, self.recalc_count_attr, 0)
+        setattr(instance, self.firing_attr, False)
 
         # Partials of module-level functions rather than closures: deepcopy and
         # pickle copy a partial's arguments, so a copied agent's handlers act on
@@ -486,11 +490,17 @@ class Threshold:
             return self
         return getattr(instance, self.time_attr, math.inf)
 
-    def recalculate(self, instance: Agent) -> None:
+    def recalculate(self, instance: Agent, *, after_firing: bool = False) -> None:
         """Compute and cache the exact crossing time using quadratic extrapolation.
 
         Solves the intersection root using 0.5*a*t^2 + v*t + (x0 - limit) = 0.
         """
+        setattr(
+            instance,
+            self.recalc_count_attr,
+            getattr(instance, self.recalc_count_attr, 0) + 1,
+        )
+
         state = self._resolve_state(instance)
         state_dict = state._get_state(instance)
         state._refresh_rate_if_dirty(state_dict, instance)
@@ -503,35 +513,58 @@ class Threshold:
         v += a * (instance.model.time - state_dict["last_time"])
         limit = self._resolve_limit(instance)
 
+        firing = getattr(instance, self.firing_attr, False)
+        near_limit = math.isclose(
+            current_value,
+            limit,
+            rel_tol=0,
+            abs_tol=np.finfo(float).eps * abs(limit or 1.0),
+        )
+        at_limit = after_firing or (firing and near_limit)
+
         valid_times = []
 
         if a == 0.0:
             # Pure Linear Case
             if v != 0.0:
-                t = (limit - current_value) / v
+                t = 0.0 if at_limit else (limit - current_value) / v
                 if t >= 0.0:
                     valid_times.append((t, v))
         else:
             # Quadratic Case
             qa = 0.5 * a
             qb = v
-            qc = current_value - limit
-            discriminant = qb**2 - 4 * qa * qc
+            qc = 0.0 if at_limit else current_value - limit
 
-            # Allow microscopic negative discriminants due to float inaccuracies near tangent touches
-            if discriminant >= -np.finfo(float).eps:
-                disc = max(0.0, discriminant)
-                sqrt_disc = math.sqrt(disc)
+            if qc == 0.0:
+                # One root is t = 0 (at the limit now); the other is t = -2*v/a.
+                valid_times.append((0.0, qb))
+                t_other = -qb / qa
+                if t_other > 0.0:
+                    valid_times.append((t_other, -qb))
+            else:
+                discriminant = qb**2 - 4 * qa * qc
 
-                t1 = (-qb - sqrt_disc) / (2 * qa)
-                t2 = (-qb + sqrt_disc) / (2 * qa)
+                # Allow microscopic negative discriminants due to float inaccuracies near tangent touches
+                if discriminant >= -np.finfo(float).eps:
+                    disc = max(0.0, discriminant)
+                    sqrt_disc = math.sqrt(disc)
 
-                for t in (t1, t2):
-                    if t >= -np.finfo(float).eps:
-                        t_clean = max(0.0, t)
-                        # Calculate exact velocity at the moment of intersection: v(t) = v0 + a*t
-                        v_cross = qb + a * t_clean
-                        valid_times.append((t_clean, v_cross))
+                    # Use Citardauq's formula to avoid catastrophic cancellation
+                    # when |4*qa*qc| << qb^2.
+                    q = (
+                        -0.5 * (qb + sqrt_disc)
+                        if qb >= 0.0
+                        else -0.5 * (qb - sqrt_disc)
+                    )
+                    roots = (q / qa, qc / q) if q != 0.0 else (0.0,)
+
+                    for t in roots:
+                        if t >= -np.finfo(float).eps:
+                            t_clean = max(0.0, t)
+                            # Calculate exact velocity at the moment of intersection: v(t) = v0 + a*t
+                            v_cross = qb + a * t_clean
+                            valid_times.append((t_clean, v_cross))
 
         future_crossings = []
         for t, v_cross in valid_times:
@@ -543,17 +576,15 @@ class Threshold:
                 # Tangent touches bounce away rather than crossing the boundary.
                 continue
 
-            # Reject a zero-time root where the state is already sitting exactly
-            # at the limit. This occurs mid-callback when the callback changes
-            # the rate (e.g. brake() sets acceleration=-3.0 while position==limit),
-            # causing recalculate() to find t=0 as a valid root. Scheduling an
-            # event at model.time+0 would immediately re-fire the same threshold.
-            if t == 0.0 and math.isclose(
-                current_value,
-                limit,
-                rel_tol=0,
-                abs_tol=np.finfo(float).eps * abs(limit or 1.0),
-            ):
+            # Reject a zero-time root where the state is already sitting at
+            # the limit. This occurs mid-callback when the callback changes
+            # the rate (e.g. brake() sets acceleration=-3.0 while position==limit)
+            # or when rescheduling a return crossing after a non-mutating
+            # callback; scheduling at model.time+0 would immediately re-fire.
+            if t == 0.0 and (at_limit or near_limit):
+                continue
+
+            if firing and instance.model.time + t <= instance.model.time:
                 continue
 
             if not math.isfinite(t):
@@ -604,5 +635,17 @@ class Threshold:
         if instance._removed:
             return
 
+        recalc_before = getattr(instance, self.recalc_count_attr, 0)
+
         callback_method = getattr(instance, self.callback)
-        callback_method()
+        setattr(instance, self.firing_attr, True)
+        try:
+            callback_method()
+        finally:
+            setattr(instance, self.firing_attr, False)
+
+        if (
+            not instance._removed
+            and getattr(instance, self.recalc_count_attr, 0) == recalc_before
+        ):
+            self.recalculate(instance, after_firing=True)
