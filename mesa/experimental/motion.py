@@ -7,12 +7,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from mesa.agent import Agent
 from mesa.experimental.locations import ContinuousLocation
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
-
-    from mesa.agent import Agent
 
 __all__ = ["Motion"]
 
@@ -107,6 +106,80 @@ class _BoundMotion:
             return
         self._speed = speed
         self._heading = arr / speed
+
+    def _require_2d(self, operation: str) -> None:
+        ndims = self._heading.shape[0]
+        if ndims != 2:
+            raise ValueError(
+                f"{operation} is only defined for 2D motion, got {ndims}D."
+            )
+
+    @property
+    def angle(self) -> float:
+        """Heading angle in radians counterclockwise from the +x axis (2D only)."""
+        self._require_2d("angle")
+        return float(math.atan2(self._heading[1], self._heading[0]))
+
+    @angle.setter
+    def angle(self, value: float | int) -> None:
+        self._require_2d("angle")
+        radians = float(value)
+        if not math.isfinite(radians):
+            raise ValueError(f"Angle must be finite, got {value!r}.")
+        self._heading = np.array([math.cos(radians), math.sin(radians)], dtype=float)
+
+    def turn(self, angle: float | int) -> np.ndarray:
+        """Rotate the 2D heading counterclockwise by ``angle`` radians."""
+        self._require_2d("turn")
+        radians = float(angle)
+        if not math.isfinite(radians):
+            raise ValueError(f"Angle must be finite, got {angle!r}.")
+        cos_a = math.cos(radians)
+        sin_a = math.sin(radians)
+        hx, hy = float(self._heading[0]), float(self._heading[1])
+        rotated = np.array(
+            [hx * cos_a - hy * sin_a, hx * sin_a + hy * cos_a], dtype=float
+        )
+        self._heading = rotated / float(np.linalg.norm(rotated))
+        return self.heading
+
+    def face(self, target: ArrayLike | Agent) -> np.ndarray:
+        """Point heading toward ``target`` (coordinate or placed agent)."""
+        loc_name = self._location.name
+        handle = self._agent.__dict__.get(self._location._key)
+        if handle is None:
+            raise ValueError(
+                f"{type(self._agent).__name__}.{loc_name} is not placed in a space."
+            )
+
+        if isinstance(target, Agent):
+            target_pos = getattr(target, loc_name, None)
+            if target_pos is None:
+                target_pos = getattr(target, "position", None)
+            if target_pos is None:
+                raise ValueError(
+                    f"{type(target).__name__} has no position at {loc_name!r}."
+                )
+        else:
+            target_pos = target
+
+        ndims = self._heading.shape[0]
+        target_arr = np.asarray(target_pos, dtype=float)
+        if target_arr.shape != (ndims,):
+            raise ValueError(
+                f"Target must have {ndims} dimensions, got shape {target_arr.shape}."
+            )
+        if not np.isfinite(target_arr).all():
+            raise ValueError("Target must contain only finite values.")
+
+        delta = -handle.space.calculate_difference_vector(
+            target_arr, agents=[self._agent]
+        )[0]
+        norm = float(np.linalg.norm(delta))
+        if norm == 0.0:
+            return self.heading
+        self._heading = delta / norm
+        return self.heading
 
     def forward(self, distance: float | int | None = None) -> np.ndarray:
         """Move the agent along its heading by ``distance`` (defaults to ``speed``)."""
