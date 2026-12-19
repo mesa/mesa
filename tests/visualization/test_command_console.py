@@ -1,0 +1,71 @@
+"""Tests for the IPython-backed CommandConsole engine."""
+
+import mesa
+from mesa.visualization.command_console import ConsoleManager
+
+
+def test_console_multiline_block_with_blank_line():
+    """Multi-line blocks containing internal blank lines execute cleanly."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    block = "if True:\n    a = 10\n\n    b = a + 5"
+    console.execute_code(block, lambda _: None)
+    console.execute_code("", lambda _: None)
+
+    entries = console.get_entries()
+    assert len(entries) == 1
+    assert not entries[0].is_continuation
+    assert not entries[0].is_error
+    assert console.locals_dict["b"] == 15
+
+
+def test_console_warnings_are_not_errors():
+    """Warnings emitted on stderr must not mark the console entry as an error."""
+    console = ConsoleManager()
+    console.execute_code(
+        "import warnings; warnings.warn('non-fatal warning', UserWarning)",
+        lambda _: None,
+    )
+
+    entry = console.get_entries()[-1]
+    assert "non-fatal warning" in entry.output
+    assert not entry.is_error
+
+
+def test_console_ipython_introspection_and_magic():
+    """IPython object introspection (?) and line magics (%) work in the console."""
+    console = ConsoleManager()
+    console.execute_code("len?", lambda _: None)
+    doc_entry = console.get_entries()[-1]
+    assert "Return the number of items in a container" in doc_entry.output
+    assert not doc_entry.is_error
+
+    console.execute_code("%timeit -n 1 -r 1 1 + 1", lambda _: None)
+    magic_entry = console.get_entries()[-1]
+    assert not magic_entry.is_error
+
+
+def test_console_stdin_does_not_hang_on_input():
+    """Calling input() receives an immediate EOF instead of hanging."""
+    console = ConsoleManager()
+    console.execute_code("input('prompt: ')", lambda _: None)
+
+    entry = console.get_entries()[-1]
+    assert entry.is_error
+    assert "EOFError" in entry.output
+
+
+def test_console_session_isolation_nocolor_and_no_disk_history():
+    """Each ConsoleManager has an isolated shell, NoColor tracebacks, and disabled history."""
+    c1 = ConsoleManager()
+    c2 = ConsoleManager()
+
+    assert c1.console is not c2.console
+    assert c1.console.history_manager.enabled is False
+
+    c1.execute_code("secret = 99", lambda _: None)
+    c2.execute_code("secret", lambda _: None)
+
+    err_entry = c2.get_entries()[-1]
+    assert err_entry.is_error
+    assert "NameError" in err_entry.output
+    assert "\x1b[" not in err_entry.output

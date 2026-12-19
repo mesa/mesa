@@ -11,15 +11,18 @@ Notes:
     - The console maintains a history of commands and their outputs
 """
 
-import code
 import html
 import io
 import sys
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import solara
+from IPython.core.interactiveshell import InteractiveShell
+from IPython.utils.capture import capture_output
 from solara.components.input import use_change
+from traitlets.config import Config
 
 from mesa.visualization.utils import force_update
 
@@ -45,116 +48,62 @@ class ConsoleEntry:
         return f"ConsoleEntry({self.command}, {self.output}, {self.is_error}, {self.is_continuation})"
 
 
-class CaptureOutput:
-    """A context manager for capturing stdout and stderr output.
-
-    This class provides a way to capture output that would normally be printed
-    to stdout and stderr during the execution of code within its context.
-    """
-
-    def __init__(self):
-        """Initialize the CaptureOutput context manager with empty string buffers."""
-        self.stdout = io.StringIO()
-        self.stderr = io.StringIO()
-        self._old_stdout = None
-        self._old_stderr = None
-
-    def __enter__(self):
-        """Set up the context manager by redirecting stdout and stderr.
-
-        Returns:
-            self: The context manager instance
-        """
-        self._old_stdout = sys.stdout
-        self._old_stderr = sys.stderr
-        sys.stdout = self.stdout
-        sys.stderr = self.stderr
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        """Restore the original stdout and stderr when exiting the context."""
-        sys.stdout = self._old_stdout
-        sys.stderr = self._old_stderr
-
-    def get_output(self):
-        """Retrieve and clear the captured output.
-
-        Returns:
-            tuple: A pair of strings (stdout_output, stderr_output)
-        """
-        output = self.stdout.getvalue()
-        error = self.stderr.getvalue()
-        self.stdout.seek(0)
-        self.stdout.truncate(0)
-        self.stderr.seek(0)
-        self.stderr.truncate(0)
-        return output, error
+def _reject_console_exit(code=None):
+    """Raise SystemExit instead of terminating the Solara server process."""
+    raise SystemExit(code)
 
 
-class InteractiveConsole(code.InteractiveConsole):
-    """A custom interactive Python console with output capturing capabilities.
+class _MesaInteractiveShell(InteractiveShell):
+    """Per-console IPython shell isolated from the global singleton."""
 
-    This class extends code.InteractiveConsole to provide output capturing functionality
-    when executing Python code interactively.
+    def __init__(self, user_ns: dict):
+        config = Config()
+        config.HistoryManager.enabled = False
+        config.HistoryManager.hist_file = ":memory:"
+        config.InteractiveShell.colors = "nocolor"
+        config.InteractiveShell.banner1 = ""
+        config.InteractiveShell.banner2 = ""
+        super().__init__(config=config, user_ns=user_ns)
+        self.user_ns["exit"] = _reject_console_exit
+        self.user_ns["quit"] = _reject_console_exit
 
-    Args:
-        locals_dict (dict, optional): Dictionary of local variables. Defaults to None.
-    """
+    @property
+    def locals(self) -> dict:
+        """Expose the user namespace under ``locals`` for compatibility."""
+        return self.user_ns
 
-    def __init__(self, locals_dict=None):
-        """Initialize the InteractiveConsole with the provided locals dictionary."""
-        super().__init__(locals=locals_dict if locals_dict is not None else {})
-        self.capturer = CaptureOutput()
-
-    def runcode(self, code):
-        """Run code and show any exception, including the SystemExit from exit()."""
+    def run_snippet(self, code: str) -> tuple[str, bool]:
+        """Execute a complete snippet and return ``(combined_output, is_error)``."""
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO("")
         try:
-            exec(code, self.locals)  # noqa: S102
-        except BaseException:
-            self.showtraceback()
+            with capture_output() as captured, warnings.catch_warnings():
+                warnings.simplefilter("default")
+                warnings.showwarning = lambda msg, cat, fn, ln, file=None, line=None: (
+                    sys.stderr.write(warnings.formatwarning(msg, cat, fn, ln, line))
+                )
+                result = self.run_cell(code)
+        finally:
+            sys.stdin = old_stdin
 
-    def push(self, line):
-        """Push a line to the command interpreter and execute it.
-
-        This method captures the output of the executed command and returns both
-        the 'more' flag and the captured output.
-
-        Args:
-            line (str): The line of code to be executed.
-
-        Returns:
-            tuple: A tuple containing:
-                - more (bool): Flag indicating if more input is needed
-                - str: The captured output from executing the command
-        """
-        with self.capturer:
-            more = super().push(line)
-        return more, self.capturer.get_output()
+        is_error = (
+            result.error_before_exec is not None or result.error_in_exec is not None
+        )
+        return captured.stdout + captured.stderr, is_error
 
 
 class ConsoleManager:
     """A console manager for executing Python code interactively.
 
-    This class provides functionality to execute Python code in an interactive console environment,
-    maintain command history, and handle multi-line code blocks.
-
     Attributes:
         locals_dict (dict): Dictionary containing local variables available to the console
-        console (InteractiveConsole): Python's interactive console instance
+        console (_MesaInteractiveShell): Per-instance IPython shell
         buffer (list): Buffer for storing multi-line code blocks
         history (list[ConsoleEntry]): List of console entries containing commands and their outputs
-    Special Commands:
-        1. `history` : Shows the command history
-        2. `cls` : Clears the console screen
-        3. `tips` : Shows available console commands and usage tips
-    Example:
-        >>> console = ConsoleManager(model=my_model)  # doctest: +SKIP
-        >>> console.execute_code("print('hello world')", set_input_callback)  # doctest: +SKIP
     """
 
     def __init__(self, model=None, additional_imports=None):
         """Initialize the console manager with the provided model and imports."""
-        # Create locals dictionary with model and imports
         locals_dict = {}
         if model is not None:
             locals_dict["model"] = model
@@ -162,11 +111,31 @@ class ConsoleManager:
             locals_dict.update(additional_imports)
 
         self.locals_dict = locals_dict
-        self.console = InteractiveConsole(locals_dict)
-        self.buffer = []
+        self.console = _MesaInteractiveShell(user_ns=locals_dict)
+        self.buffer: list[str] = []
         self.history: list[ConsoleEntry] = []
         self.history_index = -1
         self.current_input = ""
+
+    def _check_complete(self, source: str) -> str:
+        """Return IPython's completeness status ('complete', 'incomplete', 'invalid')."""
+        status, _ = self.console.input_transformer_manager.check_complete(source)
+        return status
+
+    def _finish_buffered_block(self, full_code: str) -> None:
+        """Execute ``full_code``, refresh the UI, and collapse buffered history entries."""
+        output, is_error = self.console.run_snippet(full_code)
+        force_update()
+
+        for _ in range(len(self.buffer) - 1):
+            self.history.pop()
+
+        if self.history:
+            self.history[-1].command = full_code
+            self.history[-1].output = output
+            self.history[-1].is_error = is_error
+            self.history[-1].is_continuation = False
+        self.buffer = []
 
     def execute_code(
         self, code_line: str, set_input_text: Callable[[str], None]
@@ -174,20 +143,13 @@ class ConsoleManager:
         """Execute the provided code line and update the console history."""
         self.history_index = -1
         self.current_input = ""
-        # Custom Commands
-        # A. History
-        if not self.buffer and code_line == "history":
-            # Get the current history except the custom commands
-            cur_his = [
-                (
-                    f"Command: {entry.command}, \nOutput: {entry.output if entry.output else None}\n"
-                )
-                for entry in self.history
-                if entry.command != "[history]"
-                and entry.command != "[tips]"
-                and entry.command != ""
-            ]
 
+        if not self.buffer and code_line == "history":
+            cur_his = [
+                f"Command: {entry.command}, \nOutput: {entry.output if entry.output else None}\n"
+                for entry in self.history
+                if entry.command not in ("[history]", "[tips]", "")
+            ]
             self.history.append(
                 ConsoleEntry(
                     command="[history]",
@@ -196,17 +158,14 @@ class ConsoleManager:
                     is_continuation=False,
                 )
             )
-
             set_input_text("")
             return
 
-        # B. Clear
         if not self.buffer and code_line == "cls":
             self.clear_console()
             set_input_text("")
             return
 
-        # C. Tips
         if not self.buffer and code_line == "tips":
             self.history.append(
                 ConsoleEntry(
@@ -216,85 +175,53 @@ class ConsoleManager:
                     is_continuation=False,
                 )
             )
-
             set_input_text("")
             return
 
-        # Handle empty lines
         if not code_line.strip():
-            # If we have a buffer, complete the block
             if self.buffer:
                 full_code = "\n".join(self.buffer)
-                more, (output, error) = self.console.push("")
-                force_update()
-
-                if more:
-                    # A blank line does not finish an open expression or string.
-                    self.buffer.append("")
-                    self.history.append(ConsoleEntry(command="", is_continuation=True))
+                if self._check_complete(full_code + "\n" + code_line) == "incomplete":
+                    self.buffer.append(code_line)
+                    self.history.append(
+                        ConsoleEntry(command=code_line, is_continuation=True)
+                    )
                     set_input_text("")
                     return
-
-                # Remove the redundant commands from the history
-                for _ in range(len(self.buffer) - 1):
-                    self.history.pop()
-
-                # Completing a multi-line block
-                if self.history:
-                    self.history[-1].command = full_code
-                    self.history[-1].output = output + error
-                    self.history[-1].is_error = bool(error)
-                    self.history[-1].is_continuation = False
-                self.buffer = []
+                self._finish_buffered_block(full_code)
             else:
-                # Empty line with no buffer - just add a blank entry
                 self.history.append(ConsoleEntry(command=""))
             set_input_text("")
             return
 
-        # Execute the line
-        more, (output, error) = self.console.push(code_line)
-
-        # Force update to display any changes to the model
-        force_update()
-
-        # If this is the start of a multi-line block
-        if more:
+        candidate = "\n".join([*self.buffer, code_line])
+        if self._check_complete(candidate) == "incomplete":
             self.buffer.append(code_line)
             self.history.append(
                 ConsoleEntry(
                     command=code_line,
-                    output="",  # Don't show partial output for incomplete blocks
+                    output="",
                     is_error=False,
                     is_continuation=True,
                 )
             )
-        else:
-            # Single complete command
-            if not self.buffer:
-                # Normal single-line command
-                self.history.append(
-                    ConsoleEntry(
-                        command=code_line,
-                        output=output + error,
-                        is_error=bool(error),
-                        is_continuation=False,
-                    )
-                )
-            else:
-                # Remove the redundant commands from the history
-                for _ in range(len(self.buffer) - 1):
-                    self.history.pop()
+            set_input_text("")
+            return
 
-                # Completing a multi-line block
-                self.buffer.append(code_line)
-                full_code = "\n".join(self.buffer)
-                if self.history:
-                    self.history[-1].command = full_code
-                    self.history[-1].output = output + error
-                    self.history[-1].is_error = bool(error)
-                    self.history[-1].is_continuation = False
-                self.buffer = []
+        if not self.buffer:
+            output, is_error = self.console.run_snippet(code_line)
+            force_update()
+            self.history.append(
+                ConsoleEntry(
+                    command=code_line,
+                    output=output,
+                    is_error=is_error,
+                    is_continuation=False,
+                )
+            )
+        else:
+            full_code = "\n".join([*self.buffer, code_line])
+            self._finish_buffered_block(full_code)
 
         set_input_text("")
 
@@ -308,8 +235,7 @@ class ConsoleManager:
         self.buffer.clear()
         self.history_index = -1
         self.current_input = ""
-        # Reset the console while maintaining the locals dictionary
-        self.console = InteractiveConsole(self.locals_dict)
+        self.console = _MesaInteractiveShell(user_ns=self.locals_dict)
 
     def get_entries(self) -> list[ConsoleEntry]:
         """Get the list of console entries."""
