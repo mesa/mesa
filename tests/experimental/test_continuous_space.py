@@ -79,6 +79,24 @@ def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
         ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
 
 
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        10,
+        [0, 10],
+        [[0], [10]],
+        [[0, 10, 20], [0, 10, 20]],
+        [[[0, 10]]],
+        np.empty((0, 2)),
+    ],
+    ids=["0d", "1d", "one-column", "three-columns", "3d", "empty"],
+)
+def test_continuous_space_rejects_invalid_dimensions_shape(dimensions):
+    """Dimensions must be a non-empty 2D array of shape (n_dims, 2)."""
+    with pytest.raises(ValueError, match=r"shape \(n_dims, 2\)"):
+        ContinuousSpace(dimensions, random=Model(rng=42).random)
+
+
 def test_continuous_space_copies_dimensions():
     """Translating the input bounds for another tile leaves the first space unchanged."""
     model = Model(rng=42)
