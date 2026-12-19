@@ -288,6 +288,20 @@ def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
     assert ("legend" in color and color["legend"] is None) == isinstance(measure, str)
 
 
+@pytest.mark.parametrize("plot_component", [PlotMatplotlib, PlotAltair])
+def test_plot_component_rejects_none_dict_color(plot_component):
+    """Dict measures with a None color raise ValueError in both backends."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    with pytest.raises(ValueError, match="Color for measure 'Balance' cannot be None"):
+        plot_component.f(model, {"Debt": "red", "Balance": None})
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_solara_viz_backends(mocker, backend):
     """Validates BOTH backends using the modern API."""
