@@ -49,7 +49,9 @@ class CaptureOutput:
     """A context manager for capturing stdout and stderr output.
 
     This class provides a way to capture output that would normally be printed
-    to stdout and stderr during the execution of code within its context.
+    to stdout and stderr during the execution of code within its context. Code run
+    in it reads from an empty stdin, so ``input()`` and ``help()`` end at once
+    instead of waiting for the terminal that runs the server.
     """
 
     def __init__(self):
@@ -58,23 +60,28 @@ class CaptureOutput:
         self.stderr = io.StringIO()
         self._old_stdout = None
         self._old_stderr = None
+        self._old_stdin = None
 
     def __enter__(self):
-        """Set up the context manager by redirecting stdout and stderr.
+        """Set up the context manager by redirecting stdout, stderr and stdin.
 
         Returns:
             self: The context manager instance
         """
         self._old_stdout = sys.stdout
         self._old_stderr = sys.stderr
+        self._old_stdin = sys.stdin
         sys.stdout = self.stdout
         sys.stderr = self.stderr
+        # Nobody can type into the server's terminal from the browser
+        sys.stdin = io.StringIO()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """Restore the original stdout and stderr when exiting the context."""
+        """Restore the original stdout, stderr and stdin when exiting the context."""
         sys.stdout = self._old_stdout
         sys.stderr = self._old_stderr
+        sys.stdin = self._old_stdin
 
     def get_output(self):
         """Retrieve and clear the captured output.

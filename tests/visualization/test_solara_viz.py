@@ -1,7 +1,9 @@
 """Test Solara visualizations - Modern API."""
 
+import io
 import random
 import re
+import sys
 import time
 import unittest
 from unittest.mock import Mock
@@ -1483,6 +1485,19 @@ def test_console_exit_shows_as_an_error():
     assert not step_entry.is_error
     assert model.time == 1.0
     assert inputs == ["", ""]
+
+
+def test_console_code_reads_an_empty_stdin(monkeypatch):
+    """input() doesn't wait for the terminal that runs the server."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO("typed in the server's terminal\n"))
+    console = ConsoleManager(model=mesa.Model(rng=42))
+
+    console.execute_code("input()", lambda _: None)
+
+    entry = console.get_entries()[-1]
+    assert entry.is_error
+    assert "EOFError" in entry.output
+    assert sys.stdin.read() == "typed in the server's terminal\n"
 
 
 PLOT_COMPONENTS = {"matplotlib": PlotMatplotlib, "altair": PlotAltair}
