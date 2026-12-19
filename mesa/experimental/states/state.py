@@ -91,6 +91,8 @@ class ContinuousState(BaseObservable):
         self.private_state_name = f"_{name}_continuous_state"
         self.rate_name = f"{name}_rate"
 
+        owner._has_continuous_states = True
+
         # Guard against collisions in both the dynamic dict and memory-optimized slots
         collision = self.rate_name in owner.__dict__
         if hasattr(owner, "__slots__"):
@@ -113,7 +115,11 @@ class ContinuousState(BaseObservable):
     def _get_state(self, instance: HasEmitters) -> dict[str, Any]:
         """Retrieve or initialize the internal state tracking dictionary."""
         if not hasattr(instance, self.private_state_name):
-            time = instance.model.peek("time", 0.0)
+            # Anchor at the agent's creation, so a state that is first read after
+            # time has passed still starts from where the agent started.
+            time = getattr(instance, "_mesa_created_at", None)
+            if time is None:
+                time = instance.model.peek("time", 0.0)
 
             state: dict[str, Any] = {
                 "base_value": self.fallback_value,
