@@ -758,6 +758,7 @@ def test_json_recorder_keeps_only_the_last_window_size_snapshots(tmp_path):
     memory = DataRecorder(model, config)
 
     model.run_for(4)
+    model.stop()
 
     assert [snap["time"] for snap in recorder.data["model_data"]] == [3.0, 4.0]
     assert (
@@ -1047,6 +1048,7 @@ def test_parquet_recorder_writes_buffers_at_exit(tmp_path):
         model.data_registry.track_agents(model.agents, "agents", fields=["unique_id"])
         recorder = ParquetDataRecorder(model, {"agents": DatasetConfig()})
         model.run_for(10)
+        model.stop()
     """)
     subprocess.run([sys.executable, "-c", script], cwd=tmp_path, check=True)
 
@@ -1405,7 +1407,8 @@ def test_sql_recorder_rejects_existing_table(tmp_path):
     """SQL if_exists='fail' rejects an exactly-named existing table at construction."""
     db_path = tmp_path / "runs.sqlite"
     model = Model()
-    model.data_registry.track_model(model, "model_data", fields=["running"])
+    model.value = 1
+    model.data_registry.track_model(model, "model_data", fields=["value"])
     first = SQLDataRecorder(
         model, {"model_data": DatasetConfig()}, db_path=str(db_path)
     )
@@ -1675,7 +1678,7 @@ def test_empty_recording_has_time_column(tmp_path, recorder_class):
     [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
 )
 def test_run_ended(tmp_path, recorder_class):
-    """A run ending between scheduled collections records nothing at the end time."""
+    """Only stop() adds the final row, and only when it fits the schedule."""
     model = MockModel()
 
     # Setup kwargs based on recorder type (file paths vs memory)
@@ -1698,6 +1701,12 @@ def test_run_ended(tmp_path, recorder_class):
     assert 3.0 not in times
 
     model.run_for(1.0)
+
+    df = recorder.get_table_dataframe("model_data")
+    assert df["time"].tolist() == [0.0, 2.0]
+
+    # stopping at 4.0 lands on a scheduled collection time
+    model.stop()
 
     df = recorder.get_table_dataframe("model_data")
     times = df["time"].tolist()
@@ -1738,6 +1747,7 @@ def test_run_ended_respects_interval(tmp_path, recorder_class, stop_time, expect
     )
 
     model.run_for(stop_time)
+    model.stop()
 
     assert recorder.get_table_dataframe("model_data")["time"].tolist() == expected
 
@@ -1807,6 +1817,7 @@ def test_run_ended_respects_start_time(tmp_path, recorder_class, run_method, sto
     )
 
     getattr(model, run_method)(stop_time)
+    model.stop()
 
     data = recorder.get_table_dataframe("state")
     if stop_time < 10:
@@ -1891,6 +1902,7 @@ def test_table_dataset_rows_recorded_once(recorder_cls, tmp_path):
     """Rows of a TableDataSet are recorded once, stamped with the time they were added."""
     model = EventModel(recorder_cls, tmp_path)
     model.run_for(3)
+    model.stop()
 
     df = model.recorder.get_table_dataframe("events")
     assert len(df) == 3
@@ -1916,6 +1928,7 @@ def test_table_dataset_collect_at_recorded_time(recorder_cls, tmp_path):
     model.run_for(2)
     model.recorder.collect()
     model.run_for(1)
+    model.stop()
 
     df = model.recorder.get_table_dataframe("events")
     assert list(df["what"]) == [1, 2, 3]
@@ -1955,9 +1968,10 @@ def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
     recorder = SQLDataRecorder(model, {"agents": DatasetConfig()}, db_path=db_path)
     try:
         model.run_for(1)
+        recorder.collect()  # a snapshot at time 1
         assert recorder.get_table_dataframe("agents")["time"].tolist() == [0, 1]
         agent.remove()
-        model.run_for(1)  # overwrite the previous run-end snapshot with no agents
+        recorder.collect()  # overwrite the snapshot at time 1 with no agents
         assert recorder.get_table_dataframe("agents")["time"].tolist() == [0]
     finally:
         recorder.conn.close()
@@ -2051,6 +2065,7 @@ def test_continuous_state_recorded_at_its_own_time():
     recorder = DataRecorder(model)
     model.data_registry.track_agents(model.agents, "charge", "charge").record(recorder)
     model.run_for(3)
+    model.stop()
 
     df = recorder.get_table_dataframe("charge")
     assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
@@ -2092,10 +2107,11 @@ def test_event_scheduled_by_time_advancing_handler_is_recorded(recorder_first):
         recorder = DataRecorder(model, {"state": DatasetConfig()})
 
     model.run_for(2)
+    model.stop()
 
     df = recorder.get_table_dataframe("state")
-    # times 0 and 1 include the extra event; time 2 is the end of the run, where
-    # time doesn't advance further, so no extra event is scheduled there
+    # times 0 and 1 include the extra event; time 2 is where the run is stopped,
+    # where time doesn't advance further, so no extra event is scheduled there
     assert df["time"].tolist() == [0.0, 1.0, 2.0]
     assert df["value"].tolist() == [10, 20, 20]
 
@@ -2261,6 +2277,7 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     assert recorder.summary()["agent_data"]["rows"] == 0
 
     model.run_for(2)
+    recorder.collect()  # a snapshot at the run's end time
 
     summary = recorder.summary()["agent_data"]
 
@@ -2277,6 +2294,7 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     assert recorder.summary()["agent_data"]["rows"] == 300
 
     model.run_for(1)
+    recorder.collect()
 
     assert recorder.summary()["agent_data"]["rows"] == 400
 
