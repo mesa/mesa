@@ -925,3 +925,20 @@ def test_agent_dataset_dirty_flag():
     dataset.close()
     with pytest.raises(RuntimeError):
         dataset.set_dirty_flag()
+
+
+@pytest.mark.parametrize("fields", [None, []])
+def test_datasets_reject_missing_fields(fields):
+    """Test that an empty fields list is rejected like fields=None."""
+    model = Model()
+    Agent(model)
+    registry = DataRegistry()
+
+    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
+        registry.track_agents(model.agents, "agents", fields=fields)
+
+    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
+        registry.track_model(model, "model", fields=fields)
+
+    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
+        NumpyAgentDataSet("numpy", Agent, fields=fields)

@@ -70,7 +70,7 @@ class BaseDataSet(abc.ABC):
         """Initialize a base data set."""
         self.name = name
 
-        if fields is not None:
+        if fields:
             if isinstance(fields, str):
                 fields = [fields]
         else:
@@ -126,7 +126,7 @@ class AgentDataSet[A: Agent](BaseDataSet):
         fields: str | list[str] | None = None,
     ):
         """Init. of AgentDataSet."""
-        if fields is None:
+        if not fields:
             raise ValueError("please pass one or more fields to collect")
         elif isinstance(fields, str):
             fields = [fields]
@@ -353,7 +353,7 @@ class NumpyAgentDataSet[A: Agent]:
             ValueError: if no attributes are specified
 
         """
-        if fields is None:
+        if not fields:
             raise ValueError("please pass one or more fields to collect")
         elif isinstance(fields, str):
             fields = [fields]
