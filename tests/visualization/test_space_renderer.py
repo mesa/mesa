@@ -721,6 +721,46 @@ def test_agents_colorbar_shows_their_color_scale(backend):
     if backend == "matplotlib":
         norm = sr.backend_renderer._active_colorbars[0].mappable.norm
         assert (norm.vmin, norm.vmax) == (0, 10)
+        scatter = sr.backend_renderer.ax.collections[-1]
+        np.testing.assert_array_equal(
+            scatter.get_facecolors()[0], colormaps["viridis"](0.3)
+        )
+
+
+@pytest.mark.parametrize("limits", [{}, {"vmin": 5, "vmax": 5}])
+def test_uniform_agent_colorbar_matches_scatter(limits):
+    """A single color and tick show the shared value without changing the scatter norm."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    other = CellAgent(model)
+    other.cell = model.grid[(1, 1)]
+    wealth = 5
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            color=wealth if agent is other else 5, alpha=0.6
+        ),
+        cmap="plasma",
+        colorbar=True,
+        **limits,
+    )
+    sr.render()
+
+    (bar,) = sr.backend_renderer._active_colorbars
+    scatter = sr.backend_renderer.ax.collections[-1]
+    face = scatter.get_facecolors()[0]
+    np.testing.assert_array_equal(face, colormaps["plasma"](0.0, alpha=0.6))
+    np.testing.assert_array_equal(bar.mappable.to_rgba(5), face)
+    assert scatter.get_clim() == (5, 5)
+    assert (bar.vmin, bar.vmax) == (4.5, 5.5)
+    np.testing.assert_array_equal(bar.get_ticks(), [5])
+    assert bar.cmap.N == 1
+
+    if not limits:
+        wealth = 8
+        sr.draw_agents()
+        bar = sr.backend_renderer._active_colorbars[-1]
+        assert (bar.vmin, bar.vmax) == (5, 8)
+        assert bar.cmap.name == "plasma"
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
