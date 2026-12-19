@@ -607,6 +607,13 @@ class DiskStreamWriter:
         schema-mismatch corner case for that output — see the ``schemas``
         parameter on ``__init__``.
         """
+        # The identity columns would get tuple names next to several column
+        # levels, and the output could not be read back
+        if isinstance(frame.columns, pd.MultiIndex):
+            raise ValueError(
+                f"output {name!r} has MultiIndex columns, which DiskStore can't store"
+            )
+
         # An unnamed integer index only numbers the rows. Its values are not
         # checked, so a filtered frame keeps the same columns in every run
         index = frame.index
