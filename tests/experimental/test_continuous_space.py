@@ -1271,3 +1271,42 @@ def test_toroidal_difference_vector_empty_space():
 
     assert result.shape == (0, 2)
     assert result.dtype == np.dtype(float)
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_single_nearest_neighbor_after_removal(torus):
+    """Single-neighbor queries preserve creation-order ties after removal."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    query = ContinuousSpaceAgent(space, model, position=(5, 5))
+    removed = ContinuousSpaceAgent(space, model, position=(9, 9))
+    earlier = ContinuousSpaceAgent(space, model, position=(4, 5))
+    later = ContinuousSpaceAgent(space, model, position=(6, 5))
+
+    removed.remove()
+
+    neighbors, distances = query.get_nearest_neighbors(k=1)
+    assert neighbors == [earlier]
+    np.testing.assert_allclose(distances, [1.0])
+
+    # The closest agent should win when the tie disappears.
+    later.position = (5, 5)
+    neighbors, distances = query.get_nearest_neighbors(k=1)
+    assert neighbors == [later]
+    np.testing.assert_allclose(distances, [0.0])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_single_nearest_neighbor_nan_distance_fallback(torus):
+    """Single-neighbor queries retain the fallback for NaN distances."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=(5, 5))
+
+    neighbors, distances = space.get_k_nearest_agents((np.nan, 5), k=1)
+
+    assert neighbors == [agent]
+    assert distances.shape == (1,)
+    assert np.isnan(distances[0])
