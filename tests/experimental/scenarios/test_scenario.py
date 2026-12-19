@@ -390,14 +390,17 @@ def test_scenario_from_dataframe_unnamed_series():
 
 
 def test_scenario_from_seed_sequence_paired_replications():
-    """SeedSequence, Generator, and BitGenerator preserve paired replications."""
+    """SeedSequence, Generator, and BitGenerator are copied per Scenario and preserve pairing."""
     design = pd.DataFrame({"demand": [100, 200]})
     arr = np.array([[100], [200]])
 
-    # Direct Scenario(rng=seed) construction
+    # Direct Scenario(rng=seed) construction for SeedSequence, Generator, and BitGenerator
     direct_seed = np.random.SeedSequence(42)
     s1 = Scenario(rng=direct_seed, scenario_id=0, demand=100)
     s2 = Scenario(rng=direct_seed, scenario_id=1, demand=200)
+    assert s1.seed_sequence is not direct_seed
+    assert s2.seed_sequence is not direct_seed
+    assert s1.seed_sequence is not s2.seed_sequence
     r1 = s1.spawn_replications(2)
     r2 = s2.spawn_replications(2)
     assert [r.seed_sequence.spawn_key for r in r1] == [(0,), (1,)]
@@ -405,6 +408,31 @@ def test_scenario_from_seed_sequence_paired_replications():
     assert r1[0].rng.random() == r2[0].rng.random()
     assert r1[1].rng.random() == r2[1].rng.random()
     assert direct_seed.n_children_spawned == 0
+
+    direct_gen = np.random.Generator(np.random.Philox(42))
+    g1 = Scenario(rng=direct_gen, scenario_id=0, demand=100)
+    g2 = Scenario(rng=direct_gen, scenario_id=1, demand=200)
+    assert g1.rng is not direct_gen
+    assert g2.rng is not direct_gen
+    assert g1.rng is not g2.rng
+    gr1 = g1.spawn_replications(2)
+    gr2 = g2.spawn_replications(2)
+    assert [r.seed_sequence.spawn_key for r in gr1] == [(0,), (1,)]
+    assert [r.seed_sequence.spawn_key for r in gr2] == [(0,), (1,)]
+    assert g1.rng.random() == g2.rng.random()
+    assert direct_gen.bit_generator.seed_seq.n_children_spawned == 0
+
+    direct_bg = np.random.PCG64(42)
+    b1 = Scenario(rng=direct_bg, scenario_id=0, demand=100)
+    b2 = Scenario(rng=direct_bg, scenario_id=1, demand=200)
+    assert b1.rng.bit_generator is not direct_bg
+    assert b2.rng.bit_generator is not direct_bg
+    assert b1.rng.bit_generator is not b2.rng.bit_generator
+    br1 = b1.spawn_replications(2)
+    br2 = b2.spawn_replications(2)
+    assert [r.seed_sequence.spawn_key for r in br1] == [(0,), (1,)]
+    assert [r.seed_sequence.spawn_key for r in br2] == [(0,), (1,)]
+    assert direct_bg.seed_seq.n_children_spawned == 0
 
     seed_df = np.random.SeedSequence(42)
     runs_df = Scenario.from_dataframe(design, rng=seed_df, replications=2)
@@ -448,11 +476,14 @@ def test_scenario_from_seed_sequence_paired_replications():
     ]
     assert bg.seed_seq.n_children_spawned == 0
 
-    # Without replications, Generator remains shared as one object
+    # Without replications, each Scenario also gets an independent copy of Generator
     shared_gen = np.random.default_rng(42)
     runs_gen = Scenario.from_dataframe(design, rng=shared_gen)
-    assert runs_gen[0].rng is shared_gen
-    assert runs_gen[1].rng is shared_gen
+    assert runs_gen[0].rng is not shared_gen
+    assert runs_gen[1].rng is not shared_gen
+    assert runs_gen[0].rng is not runs_gen[1].rng
+    assert runs_gen[0].rng.random() == runs_gen[1].rng.random()
+    assert shared_gen.random() == np.random.default_rng(42).random()
 
 
 def test_rescale_basic():

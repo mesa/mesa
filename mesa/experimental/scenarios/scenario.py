@@ -139,9 +139,11 @@ class Scenario:
 
         Args:
             rng: Seed for the random number generator. Accepts any value accepted by
-                numpy.random.default_rng(). scenario.rng is always a Generator after
-                initialisation. The initial seed sequence is stored in scenario.seed_sequence
-                and used by spawn_replications() to derive child seeds.
+                numpy.random.default_rng(). A SeedSequence, BitGenerator, or Generator
+                is copied so the caller's object is neither shared nor mutated.
+                scenario.rng is always a Generator after initialisation. The initial
+                seed sequence is stored in scenario.seed_sequence and used by
+                spawn_replications() to derive child seeds.
             scenario_id: Index of the design point in the experiment matrix.
             replication_id: Index of the stochastic replication for this design point.
                             defaults to PARENT_REPLICATION_ID (-1). It is advised to use spawn_replications() to create
@@ -154,7 +156,9 @@ class Scenario:
             next(self._ids[type(self)]) if scenario_id is None else scenario_id
         )
         self.replication_id = replication_id
-        if isinstance(rng, np.random.SeedSequence):
+        if isinstance(
+            rng, (np.random.SeedSequence, np.random.BitGenerator, np.random.Generator)
+        ):
             rng = copy.deepcopy(rng)
         self.rng = np.random.default_rng(rng)
         self.seed_sequence = self.rng.bit_generator.seed_seq
@@ -332,10 +336,10 @@ class Scenario:
            experiments: Dataframe or named Series containing the parameters for the scenarios.
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
-               so with a fixed seed (e.g. an int) every design point starts from the
-               same random stream, and so does replication k of each scenario
-               (common random numbers). With None, each scenario gets fresh entropy.
-               A Generator is shared as one object by all scenarios.
+               so with a fixed seed or generator every design point starts from an
+               independent copy of the same random stream, and so does replication k
+               of each scenario (common random numbers). With None, each scenario
+               gets fresh entropy.
            replications: the number of replications to create for each scenario
 
         Returns:
@@ -359,13 +363,7 @@ class Scenario:
         scenarios = []
 
         for i, entry in enumerate(experiments.to_dict(orient="records")):
-            row_rng = (
-                copy.deepcopy(rng)
-                if replications is not None
-                and isinstance(rng, (np.random.Generator, np.random.BitGenerator))
-                else rng
-            )
-            scenario = cls(rng=row_rng, scenario_id=i, **entry)
+            scenario = cls(rng=rng, scenario_id=i, **entry)
             if replications is None:
                 scenarios.append(scenario)
             else:
@@ -390,10 +388,10 @@ class Scenario:
            parameter_names: the names of the parameters
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
-               so with a fixed seed (e.g. an int) every design point starts from the
-               same random stream, and so does replication k of each scenario
-               (common random numbers). With None, each scenario gets fresh entropy.
-               A Generator is shared as one object by all scenarios.
+               so with a fixed seed or generator every design point starts from an
+               independent copy of the same random stream, and so does replication k
+               of each scenario (common random numbers). With None, each scenario
+               gets fresh entropy.
            replications: the number of replications to create for each scenario
 
         Returns:
