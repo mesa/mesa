@@ -220,7 +220,7 @@ class Trader(CellAgent):
         neighboring_cells = [
             cell
             for cell in self.cell.get_neighborhood(self.vision, include_center=True)
-            if cell.is_empty
+            if cell.is_empty or cell is self.cell
         ]
 
         if not neighboring_cells:
