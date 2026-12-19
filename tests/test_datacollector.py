@@ -1194,6 +1194,55 @@ def test_agent_and_agenttype_reporters_mixed_types():
     assert df_type.loc[(1.0, w.unique_id), "double"] == 50
 
 
+@pytest.mark.parametrize("by_type", [False, True])
+@pytest.mark.parametrize("collect_sale", [False, True])
+def test_missing_agent_attribute_does_not_replay_reporters(by_type, collect_sale):
+    """A missing attribute reports its source without consuming another sale."""
+    model = Model()
+    agent = Agent(model)
+    agent.sales = [5]
+    reporters = {}
+    if collect_sale:
+        reporters["Sale"] = lambda a: a.sales.pop(0)
+    reporters["Price"] = "price"
+    if by_type:
+        collector = DataCollector(agenttype_reporters={Agent: reporters})
+    else:
+        collector = DataCollector(agent_reporters=reporters)
+
+    with pytest.raises(AttributeError) as exc_info:
+        collector.collect(model)
+
+    assert str(exc_info.value) == (
+        f"Agent {agent.unique_id} of type Agent has no attribute 'price' (reporter: 'Price')"
+    )
+    assert agent.sales == ([] if collect_sale else [5])
+
+
+@pytest.mark.parametrize("include_string", [False, True])
+def test_callable_agent_reporter_attribute_error(include_string):
+    """A callable's AttributeError propagates without calling it again."""
+    model = Model()
+    agent = Agent(model)
+    agent.calls = 0
+    error = AttributeError("calculation failed")
+
+    def calculate(agent):
+        agent.calls += 1
+        raise error
+
+    reporters = {"calc": calculate}
+    if include_string:
+        reporters["calls"] = "calls"
+    collector = DataCollector(agent_reporters=reporters)
+
+    with pytest.raises(AttributeError) as exc_info:
+        collector.collect(model)
+
+    assert exc_info.value is error
+    assert agent.calls == 1
+
+
 def test_agenttype_missing_attribute_and_lambda_attribute_errors():
     """Missing string attributes report context; lambda AttributeErrors pass through."""
 

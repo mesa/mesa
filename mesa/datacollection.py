@@ -302,47 +302,47 @@ class DataCollector:
     @staticmethod
     def _collect_agent_records(step, agents, reporters, attr_names):
         """Collect ``(step, unique_id, ...)`` rows for ``agents``."""
-        rep_funcs = tuple(reporters.values())
-        n_reps = len(rep_funcs)
+
+        def missing_attribute(agent, name):
+            return AttributeError(
+                f"Agent {agent.unique_id} of type {type(agent).__name__} "
+                f"has no attribute '{attr_names[name]}' (reporter: '{name}')"
+            )
+
+        items = tuple(reporters.items())
         imm = _IMMUTABLE_TYPES
         records = []
         append = records.append
-        agent = None
 
-        try:
-            if n_reps == 1:
-                rep = rep_funcs[0]
-                for agent in agents:
+        if len(items) == 1:
+            name, rep = items[0]
+            for agent in agents:
+                try:
                     value = rep(agent)
-                    append(
-                        (
-                            step,
-                            agent.unique_id,
-                            value if isinstance(value, imm) else deepcopy(value),
-                        )
+                except AttributeError as err:
+                    if name in attr_names:
+                        raise missing_attribute(agent, name) from err
+                    raise
+                append(
+                    (
+                        step,
+                        agent.unique_id,
+                        value if isinstance(value, imm) else deepcopy(value),
                     )
-            else:
-                for agent in agents:
-                    row = [step, agent.unique_id]
-                    row_append = row.append
-                    for rep in rep_funcs:
-                        value = rep(agent)
-                        row_append(value if isinstance(value, imm) else deepcopy(value))
-                    append(tuple(row))
-        except AttributeError:
-            if agent is not None and attr_names:
-                for name, rep in reporters.items():
+                )
+        else:
+            for agent in agents:
+                row = [step, agent.unique_id]
+                row_append = row.append
+                for name, rep in items:
                     try:
-                        rep(agent)
-                    except AttributeError as rep_err:
-                        attr_name = attr_names.get(name)
-                        if attr_name is not None:
-                            raise AttributeError(
-                                f"Agent {agent.unique_id} of type {type(agent).__name__} "
-                                f"has no attribute '{attr_name}' (reporter: '{name}')"
-                            ) from rep_err
+                        value = rep(agent)
+                    except AttributeError as err:
+                        if name in attr_names:
+                            raise missing_attribute(agent, name) from err
                         raise
-            raise
+                    row_append(value if isinstance(value, imm) else deepcopy(value))
+                append(tuple(row))
 
         return records
 
