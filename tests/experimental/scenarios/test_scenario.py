@@ -318,6 +318,17 @@ def test_scenario_spawn_replications():
     assert restored._stdlib_seed == child._stdlib_seed
 
 
+def test_stdlib_seed_distinguishes_colliding_seeds():
+    """Seeds sharing the first 32-bit word get different stdlib streams."""
+    first = Scenario(rng=14375)
+    second = Scenario(rng=53572)
+
+    assert first._stdlib_seed != second._stdlib_seed
+    assert (
+        Model(scenario=first).random.random() != Model(scenario=second).random.random()
+    )
+
+
 def test_scenario_from():
     """Test that scenario generation from numpy/pandas dataframe."""
     # we don't directly test from_dataframe because its called by from_numpy.

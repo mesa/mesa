@@ -8,6 +8,24 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
+### `model.random` is seeded from 128 bits
+
+`model.random` is now seeded from 128 bits derived from the scenario's `SeedSequence`, instead of its first 32 bits. With only 32 bits, two different seeds could produce the same `model.random` stream, so runs that draw from `model.random` could be identical even though `model.rng` differed. Seeded runs that use `model.random` now produce different random numbers for the same seed; re-run seeded experiments and update expected results. Models that only draw from `model.rng` are unaffected.
+
+```python
+# Old
+seed = int(seed_sequence.generate_state(1, dtype=np.uint32)[0])
+random.Random(seed)
+
+# New
+seed = int.from_bytes(
+    seed_sequence.generate_state(4, dtype=np.uint32).tobytes(), "little"
+)
+random.Random(seed)
+```
+
+- Ref: [Issue #4920](https://github.com/mesa/mesa/issues/4920)
+
 ### Grid movement directions follow the physical x/y axes
 
 `Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree
