@@ -28,6 +28,7 @@ from mesa.mesa_logging import create_module_logger, method_logger
 from mesa.time import (
     Event,
     EventGenerator,
+    EventGeneratorState,
     EventList,
     Priority,
     Schedule,
@@ -154,14 +155,17 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.random = random.Random(scenario._stdlib_seed)
 
         # Store user's step method and create the default step schedule.
-        # Uses EventGenerator to schedule _do_step every 1.0 time units.
+        # Uses EventGenerator to schedule _do_step every 1.0 time units. It is
+        # started on the first time advance rather than here, so a start time
+        # the model sets in its own __init__ anchors the first step at that
+        # time plus one instead of at 1.0.
         self._user_step = self.step
         self._default_schedule: EventGenerator = EventGenerator(
             self,
             self._user_step,
-            Schedule(interval=1.0, start=1.0),
+            Schedule(interval=1.0),
             priority=Priority.HIGH,
-        )._start()
+        )
         self.step = self._wrapped_step
 
         # setup agent registration data structures
@@ -177,6 +181,18 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     def _wrapped_step(self) -> None:
         """Advance time by one unit, processing any scheduled events."""
         self._advance_time(self.time + 1)
+
+    def _start_default_schedule(self) -> None:
+        """Start the default step schedule at the first time advance.
+
+        The schedule is created in __init__ but started here, so the first step
+        lands one unit after the time the model actually starts at. A model
+        that sets ``self.time`` in its own ``__init__`` therefore steps from
+        that clock instead of replaying every step from 1.0. A schedule that was
+        canceled before the first run stays canceled.
+        """
+        if self._default_schedule.state is EventGeneratorState.PENDING:
+            self._default_schedule._start()
 
     def _advance_time(self, until: float) -> None:
         """Advance time to the given point, processing events along the way.
@@ -196,6 +212,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
 
             return
+
+        self._start_default_schedule()
 
         event_list = self._event_list
         signal = ModelSignals.TIME_ADVANCING
