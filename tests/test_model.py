@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -345,18 +346,12 @@ def test_close_releases_events_and_agents():
     def tick():
         ran.append(model.time)
 
-    def later():
-        ran.append("late")
-
-    def heartbeat():
-        ran.append("beat")
-
     model.schedule_event(tick, at=0.5)
-    generator = model.schedule_recurring(heartbeat, Schedule(interval=1.0, start=1.0))
-    model.schedule_event(later, at=5.0)
+    generator = model.schedule_recurring(tick, Schedule(interval=1.0, start=0.5))
+    model.schedule_event(model.remove_all_agents, at=5.0)
     model.run_until(0.6)
 
-    assert ran == [0.5]
+    assert ran == [0.5, 0.5]
     assert generator.is_active
     assert not model._event_list.is_empty()
     assert len(model.agents) == 3
@@ -373,16 +368,11 @@ def test_close_twice_does_nothing():
     """A second close() is a no-op: it does not touch the model again."""
     model = Model(rng=42)
     model.close()
-    calls = []
-
-    def counting_remove_all_agents():
-        calls.append(model.time)
-
-    model.remove_all_agents = counting_remove_all_agents
+    model.remove_all_agents = Mock()
 
     model.close()
 
-    assert calls == []
+    model.remove_all_agents.assert_not_called()
     assert model._closed is True
 
 
