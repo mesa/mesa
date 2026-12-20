@@ -52,6 +52,15 @@ class DataSet(Protocol):
         ...
 
 
+def _normalize_fields(fields: str | list[str] | None) -> list[str]:
+    """Validate and normalize dataset fields to a non-empty list of names."""
+    if not fields:
+        raise ValueError("please pass one or more fields to collect")
+    if isinstance(fields, str):
+        return [fields]
+    return list(fields)
+
+
 class BaseDataSet(abc.ABC):
     """Abstract base class for data sets.
 
@@ -69,14 +78,7 @@ class BaseDataSet(abc.ABC):
     ):
         """Initialize a base data set."""
         self.name = name
-
-        if fields is not None:
-            if isinstance(fields, str):
-                fields = [fields]
-        else:
-            raise ValueError("please pass one or more fields to collect")
-
-        self._attributes = fields
+        self._attributes = _normalize_fields(fields)
         self._collector = operator.attrgetter(*self._attributes)
         self._closed = False
 
@@ -126,11 +128,7 @@ class AgentDataSet[A: Agent](BaseDataSet):
         fields: str | list[str] | None = None,
     ):
         """Init. of AgentDataSet."""
-        if fields is None:
-            raise ValueError("please pass one or more fields to collect")
-        elif isinstance(fields, str):
-            fields = [fields]
-
+        fields = _normalize_fields(fields)
         super().__init__(name, fields=["unique_id", *fields])
         self.agents = agents
 
@@ -223,11 +221,7 @@ class TableDataSet:
     def __init__(self, name, fields: str | list[str] | None = None):
         """Init."""
         self.name = name
-
-        if fields is None:
-            raise ValueError("please pass one or more fields to collect")
-
-        self.fields = fields if isinstance(fields, list) else [fields]
+        self.fields = _normalize_fields(fields)
         self.rows = []
 
     def add_row(self, row: dict[str, Any]):
@@ -353,10 +347,7 @@ class NumpyAgentDataSet[A: Agent]:
             ValueError: if no attributes are specified
 
         """
-        if fields is None:
-            raise ValueError("please pass one or more fields to collect")
-        elif isinstance(fields, str):
-            fields = [fields]
+        fields = _normalize_fields(fields)
 
         self.name = name
         self._attributes = fields
