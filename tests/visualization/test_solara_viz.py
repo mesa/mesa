@@ -2,6 +2,7 @@
 
 import random
 import re
+import threading
 import time
 import unittest
 from unittest.mock import Mock
@@ -1713,6 +1714,60 @@ def test_playback_does_not_step_after_pause(mocker):
         assert model.time == 20
     finally:
         rc.close()
+
+
+def test_pause_and_play_during_a_step_keeps_one_play_loop():
+    """Pausing and playing again while a step runs leaves one loop stepping."""
+
+    class SlowModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.gate = threading.Semaphore(0)
+            self.entered = threading.Event()
+            self.count_lock = threading.Lock()
+            self.inside = self.most_inside = 0
+            self.threads = []
+
+        def step(self):
+            with self.count_lock:
+                self.inside += 1
+                self.most_inside = max(self.most_inside, self.inside)
+                self.threads.append(threading.get_ident())
+            self.entered.set()
+            self.gate.acquire()
+            super().step()
+            with self.count_lock:
+                self.inside -= 1
+
+    model = SlowModel()
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            play_interval=solara.reactive(1),
+            render_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        assert model.entered.wait(5)
+        rc.find(vw.Btn, children=["❚❚"]).widget.click()
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        time.sleep(0.2)
+        model.gate.release(10_000)
+        time.sleep(0.2)
+        rc.find(vw.Btn, children=["❚❚"]).widget.click()
+        time.sleep(0.2)
+    finally:
+        model.gate.release(10_000)
+        rc.close()
+
+    assert model.most_inside == 1
+    assert len(set(model.threads[1:])) == 1
+    assert model.time == len(model.threads)
 
 
 @pytest.mark.parametrize(
