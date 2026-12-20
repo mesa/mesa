@@ -339,13 +339,15 @@ def test_close_releases_events_and_agents():
 
     model = Model(rng=42)
     Creature.create_agents(model, 3)
+    ran = []
 
     def tick():
-        pass
+        ran.append(model.time)
 
-    model.schedule_event(tick, at=1.0)
-    model.run_until(0.5)
+    model.schedule_event(tick, at=0.5)
+    model.run_until(0.6)
 
+    assert ran == [0.5]
     assert len(model._event_generators) > 0
     assert len(model._event_list) > 0
     assert len(model.agents) == 3
@@ -382,15 +384,11 @@ def test_closed_model_raises_at_the_call():
 
 def test_closed_model_takes_no_new_events():
     """Scheduling on a closed model fails too, rather than queueing work."""
-
-    def tick():
-        pass
-
     model = Model(rng=42)
     model.close()
 
     with pytest.raises(RuntimeError, match="closed model"):
-        model.schedule_event(tick, at=1.0)
+        model.schedule_event(model.remove_all_agents, at=1.0)
 
 
 def test_closed_model_is_collected():
