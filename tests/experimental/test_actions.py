@@ -2431,6 +2431,10 @@ class TestInvariants:
                 if state is ActionState.ACTIVE:
                     assert completions == [probe._event]
                     assert probe._event.time == probe._deadline
+                    if not probe._is_due():
+                        assert probe._deadline - model.time == pytest.approx(
+                            probe.remaining_time
+                        )
                 else:
                     assert completions == []
                     assert probe._event is None
@@ -2456,6 +2460,9 @@ class TestInvariants:
                 # 6. a removed agent left nothing running
                 if getattr(agent, "_removed", False):
                     assert state not in (ActionState.ACTIVE, ActionState.INTERRUPTED)
+                # 7. the agent tracks started actions until they end
+                tracked = agent._started_actions.get(id(probe)) is probe
+                assert tracked == (probe._attempts > 0 and state not in _FINAL)
 
     def snapshot(self, model, agents, probes=None):
         """What a call that raises ValueError must leave unchanged."""
