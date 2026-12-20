@@ -1,6 +1,7 @@
 """Utils shared by the visualization components."""
 
 import datetime
+from enum import Enum
 
 import numpy as np
 import solara
@@ -71,8 +72,9 @@ def convert_to_vega_value(value):
     """Return a value for Altair chart data: the value itself or its text.
 
     The chart is sent to the browser as JSON, so only numbers, strings, booleans,
-    datetimes and None are kept. Anything else, such as an Enum, a UUID, a date
-    or a tuple, is shown as its text.
+    datetimes and None are kept. An Enum member is shown by its name, also for an
+    ``IntEnum`` or ``StrEnum``. Anything else, such as a UUID, a date or a tuple,
+    is shown as its text.
 
     Args:
         value: A value to put in the chart's data, such as a tooltip value.
@@ -80,6 +82,8 @@ def convert_to_vega_value(value):
     Returns:
         The value, or ``str(value)``.
     """
+    if isinstance(value, Enum):
+        return value.name
     if value is None or isinstance(
         value, str | int | float | bool | np.generic | datetime.datetime
     ):

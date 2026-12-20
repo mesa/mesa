@@ -7,7 +7,7 @@ import random
 import re
 import types
 import warnings
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import ClassVar
 from unittest.mock import MagicMock
 
@@ -2176,10 +2176,13 @@ def test_altair_tooltip_types(values, expected):
 
 
 def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
-    """An Enum, a date, a tuple or another object in a tooltip is sent as its text."""
+    """An Enum by its name, and a date, a tuple or another object as its text."""
 
     class State(Enum):
         INFECTED = 1
+
+    class Risk(IntEnum):
+        LOW = 1
 
     class Herd:
         def __str__(self):
@@ -2189,6 +2192,7 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
         [
             {
                 "State": State.INFECTED,
+                "Risk": Risk.LOW,
                 "Herd": Herd(),
                 "Day": datetime.date(2026, 1, 2),
                 "Cell": (2, 3),
@@ -2198,7 +2202,8 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
     )
 
     json.dumps(chart.to_dict())
-    assert chart.data["tooltip_State"].tolist() == ["State.INFECTED"]
+    assert chart.data["tooltip_State"].tolist() == ["INFECTED"]
+    assert chart.data["tooltip_Risk"].tolist() == ["LOW"]
     assert chart.data["tooltip_Herd"].tolist() == ["herd 3"]
     assert chart.data["tooltip_Day"].tolist() == ["2026-01-02"]
     assert chart.data["tooltip_Cell"].tolist() == ["(2, 3)"]
