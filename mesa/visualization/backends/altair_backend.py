@@ -1,5 +1,4 @@
 # noqa: D100
-import datetime
 import warnings
 from collections.abc import Callable
 from dataclasses import fields
@@ -24,6 +23,7 @@ from mesa.visualization.utils import (
     _MARKER_ZOOM,
     _POINTS_TO_PIXELS,
     convert_to_vega_color,
+    convert_to_vega_value,
     get_marker_zoom,
 )
 
@@ -76,21 +76,6 @@ _SHAPE_PATHS = {
     "hexagon (rotated)": _HEXAGON2_PATH,
 }
 
-
-# Tooltip values that go to the browser as they are. Anything else, such as an
-# Enum, is shown as its text, since the chart is sent as JSON.
-_TOOLTIP_VALUE_TYPES = (
-    str,
-    int,
-    float,
-    bool,
-    np.generic,
-    np.ndarray,
-    list,
-    tuple,
-    dict,
-    datetime.date,
-)
 
 # A colormap with at most this many colors, such as tab10, keeps its own colors.
 # Larger ones, such as viridis, are sampled and blended by Vega.
@@ -446,11 +431,7 @@ class AltairBackend(AbstractRenderer):
         for i, tooltip in enumerate(arguments["tooltip"]):
             if tooltip:
                 for key, value in tooltip.items():
-                    column_data[key][i] = (
-                        value
-                        if value is None or isinstance(value, _TOOLTIP_VALUE_TYPES)
-                        else str(value)
-                    )
+                    column_data[key][i] = convert_to_vega_value(value)
 
         # Prefix the original label so post-processing can find the column.
         tooltip_fields = set()

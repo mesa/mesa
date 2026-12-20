@@ -1,5 +1,8 @@
 """Utils shared by the visualization components."""
 
+import datetime
+
+import numpy as np
 import solara
 from matplotlib.colors import to_hex
 
@@ -62,6 +65,26 @@ def convert_to_vega_color(color, keep_alpha=True):
         return to_hex(color, keep_alpha=keep_alpha)
     except ValueError:
         return color
+
+
+def convert_to_vega_value(value):
+    """Return a value for Altair chart data: the value itself or its text.
+
+    The chart is sent to the browser as JSON, so only numbers, strings, booleans,
+    datetimes and None are kept. Anything else, such as an Enum, a UUID, a date
+    or a tuple, is shown as its text.
+
+    Args:
+        value: A value to put in the chart's data, such as a tooltip value.
+
+    Returns:
+        The value, or ``str(value)``.
+    """
+    if value is None or isinstance(
+        value, str | int | float | bool | np.generic | datetime.datetime
+    ):
+        return value
+    return str(value)
 
 
 def missing_measure_message(measure, columns) -> str:
