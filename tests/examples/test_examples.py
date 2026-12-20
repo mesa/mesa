@@ -485,6 +485,35 @@ def test_epstein_max_iterations(max_iters):
     assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
 
 
+def test_epstein_deepcopy_round_trip():
+    """A copied epstein model should keep stepping the same way as the original."""
+    model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
+    for _ in range(3):
+        model.step()
+
+    copied = copy.deepcopy(model)
+
+    for _ in range(5):
+        model.step()
+        copied.step()
+
+    assert copied.time == model.time
+    assert _epstein_state(copied) == _epstein_state(model)
+
+
+def _epstein_state(model):
+    """Return the state of every epstein agent, in a fixed order."""
+    return sorted(
+        (
+            agent.unique_id,
+            type(agent).__name__,
+            str(agent.cell.coordinate),
+            str(getattr(agent, "state", "")),
+        )
+        for agent in model.agents
+    )
+
+
 @pytest.mark.parametrize("grass", [True, False])
 def test_wolf_sheep_starvation_depends_on_grass(grass):
     """Sheep should only lose energy and starve when grass is enabled."""
