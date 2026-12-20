@@ -98,6 +98,8 @@ class _ValueAgent(Agent):
         pytest.param(np.arange, id="ndarray"),
         pytest.param(lambda n: pd.Series(range(n)), id="series"),
         pytest.param(lambda n: pd.Index(range(n)), id="index"),
+        pytest.param(lambda n: pd.array(range(n)), id="pandas-array"),
+        pytest.param(lambda n: pd.Categorical(range(n)), id="categorical"),
     ],
 )
 def test_create_agents_spreads_any_sized_sequence(make_sequence):
@@ -107,7 +109,10 @@ def test_create_agents_spreads_any_sized_sequence(make_sequence):
 
     _ValueAgent.create_agents(model, n, value=make_sequence(n))
 
-    assert [agent.value for agent in model.agents] == list(range(n))
+    values = [agent.value for agent in model.agents]
+    # One element each, not the whole sequence (pandas arrays compare truthy)
+    assert all(np.ndim(value) == 0 for value in values)
+    assert values == list(range(n))
 
 
 @pytest.mark.parametrize(
@@ -117,6 +122,7 @@ def test_create_agents_spreads_any_sized_sequence(make_sequence):
         pytest.param(lambda n: collections.deque(range(n)), id="deque"),
         pytest.param(lambda n: array.array("i", range(n)), id="array"),
         pytest.param(lambda n: pd.Index(range(n)), id="index"),
+        pytest.param(lambda n: pd.array(range(n)), id="pandas-array"),
     ],
 )
 def test_create_agents_rejects_any_wrong_length_sequence(make_sequence):
@@ -125,6 +131,16 @@ def test_create_agents_rejects_any_wrong_length_sequence(make_sequence):
 
     with pytest.raises(ValueError, match="does not match the number of agents"):
         _ValueAgent.create_agents(model, 4, value=make_sequence(3))
+
+
+def test_create_agents_spreads_a_string_column():
+    """A string column's values give each agent its own string, as in pandas 3."""
+    model = Model(rng=42)
+    names = pd.array(["Ann", "Bob", "Cy"], dtype="string")
+
+    _ValueAgent.create_agents(model, 3, value=names)
+
+    assert [str(agent.value) for agent in model.agents] == ["Ann", "Bob", "Cy"]
 
 
 @pytest.mark.parametrize(
