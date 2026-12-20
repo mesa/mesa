@@ -1394,6 +1394,21 @@ def test_console_preserves_stdout_and_stderr(commands):
     assert entry.is_error
 
 
+def test_console_preserves_stdout_and_stderr_order():
+    """Preserve the order of interleaved stdout and stderr output."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+
+    console.execute_code(
+        'import sys; print("1"); print("2", file=sys.stderr); print("3")',
+        lambda _: None,
+    )
+
+    entry = console.get_entries()[-1]
+
+    assert entry.output == "1\n2\n3\n"
+    assert entry.is_error
+
+
 def test_console_multiline_completion_triggers_force_update(monkeypatch):
     """Completing a buffered multi-line block triggers a UI refresh."""
     model = mesa.Model(rng=42)

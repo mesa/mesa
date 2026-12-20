@@ -45,6 +45,20 @@ class ConsoleEntry:
         return f"ConsoleEntry({self.command}, {self.output}, {self.is_error}, {self.is_continuation})"
 
 
+class _StderrCapture(io.StringIO):
+    """Write stderr to the ordered output and the stderr-only buffer."""
+
+    def __init__(self, output):
+        """Initialize the ordered and stderr-only output buffers."""
+        super().__init__()
+        self.output = output
+
+    def write(self, text):
+        """Write text to both output buffers."""
+        self.output.write(text)
+        return super().write(text)
+
+
 class CaptureOutput:
     """A context manager for capturing stdout and stderr output.
 
@@ -55,7 +69,7 @@ class CaptureOutput:
     def __init__(self):
         """Initialize the CaptureOutput context manager with empty string buffers."""
         self.stdout = io.StringIO()
-        self.stderr = io.StringIO()
+        self.stderr = _StderrCapture(self.stdout)
         self._old_stdout = None
         self._old_stderr = None
 
@@ -80,7 +94,7 @@ class CaptureOutput:
         """Retrieve and clear the captured output.
 
         Returns:
-            tuple: A pair of strings (stdout_output, stderr_output)
+            tuple: A pair of strings (ordered_output, stderr_output)
         """
         output = self.stdout.getvalue()
         error = self.stderr.getvalue()
@@ -242,7 +256,7 @@ class ConsoleManager:
                 # Completing a multi-line block
                 if self.history:
                     self.history[-1].command = full_code
-                    self.history[-1].output = output + error
+                    self.history[-1].output = output
                     self.history[-1].is_error = bool(error)
                     self.history[-1].is_continuation = False
                 self.buffer = []
@@ -276,7 +290,7 @@ class ConsoleManager:
                 self.history.append(
                     ConsoleEntry(
                         command=code_line,
-                        output=output + error,
+                        output=output,
                         is_error=bool(error),
                         is_continuation=False,
                     )
