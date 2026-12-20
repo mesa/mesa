@@ -22,6 +22,7 @@ import sqlite3
 import warnings
 import weakref
 from collections import deque
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -36,6 +37,22 @@ if TYPE_CHECKING:
     from mesa.model import Model
 
 IfExists = Literal["replace", "fail"]
+
+# Values that cannot change after they are recorded, so they are stored as they
+# are. Everything else is copied at record time, the way the classic collector
+# does it (mesa.datacollection), because a model-level list or array would
+# otherwise be held by reference and every row would show its final value.
+_IMMUTABLE_TYPES = (type(None), str, int, float, tuple)
+
+
+def _copy_value(value: Any) -> Any:
+    """Return ``value`` itself when it cannot change later, and a copy otherwise."""
+    return value if isinstance(value, _IMMUTABLE_TYPES) else deepcopy(value)
+
+
+def _copy_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Copy the mutable values of a single row."""
+    return {key: _copy_value(value) for key, value in row.items()}
 
 
 def _check_if_exists(if_exists: str) -> IfExists:
@@ -128,7 +145,7 @@ class DataRecorder(BaseDataRecorder):
 
             case list():
                 if data:
-                    storage.blocks.append((time, data))
+                    storage.blocks.append((time, [_copy_value(row) for row in data]))
                     storage.total_rows += len(data)
                     added_bytes = len(data) * 100
 
@@ -137,7 +154,7 @@ class DataRecorder(BaseDataRecorder):
                         storage.metadata["columns"] = list(data[0].keys())
 
             case dict():
-                storage.blocks.append((time, data))
+                storage.blocks.append((time, _copy_row(data)))
                 storage.total_rows += 1
                 added_bytes = 100
 
@@ -146,7 +163,7 @@ class DataRecorder(BaseDataRecorder):
                     storage.metadata["columns"] = list(data.keys())
 
             case _:
-                storage.blocks.append((time, data))
+                storage.blocks.append((time, _copy_value(data)))
                 storage.total_rows += 1
                 added_bytes = 100
 
@@ -349,9 +366,11 @@ class JSONDataRecorder(BaseDataRecorder):
 
         match data:
             case dict():
-                self.data[dataset_name].append({"time": time, "data": data})
+                self.data[dataset_name].append({"time": time, "data": _copy_row(data)})
             case list():
-                self.data[dataset_name].append({"time": time, "data": data})
+                self.data[dataset_name].append(
+                    {"time": time, "data": [_copy_value(row) for row in data]}
+                )
             case np.ndarray():
                 snapshot = data.tolist()
                 dataset = self.registry.datasets[dataset_name]
@@ -517,10 +536,10 @@ class ParquetDataRecorder(BaseDataRecorder):
                 buffer.extend(df.to_dict("records"))
 
             case list() if data:
-                buffer.extend([{**row, "time": time} for row in data])
+                buffer.extend([{**_copy_value(row), "time": time} for row in data])
 
             case dict():
-                buffer.append({**data, "time": time})
+                buffer.append({**_copy_row(data), "time": time})
 
         # Flush to disk if buffer is full
         if len(buffer) >= self.buffer_size:
