@@ -23,6 +23,25 @@ from mesa.utils import RNGLike, SeedLike
 PARENT_REPLICATION_ID = -1
 
 
+def _to_json_native(value: Any) -> Any:
+    """Recursively convert NumPy values to JSON-native Python types.
+
+    A bit generator's ``state`` dict can hold numpy arrays (e.g. MT19937's
+    ``key``, Philox's ``counter``/``key``/``buffer``, SFC64's ``state``) and
+    numpy scalars, neither of which is JSON-serializable. ``str``, ``int``,
+    ``bool``, and ``None`` pass through unchanged.
+    """
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, dict):
+        return {k: _to_json_native(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_json_native(v) for v in value]
+    return value
+
+
 def rescale_samples(
     samples: np.ndarray,
     ranges: np.ndarray,
@@ -268,6 +287,10 @@ class Scenario:
 
         The seed sequence entropy, spawn key, and pool size allow
         reconstruction of the initial random number stream.
+        ``bit_generator_state`` records the generator's current state in
+        JSON-native form, so a generator that has already drawn numbers
+        round-trips to the same position in the stream; stores written
+        before this key existed fall back to the seed sequence start.
 
         """
         entropy = self.seed_sequence.entropy
@@ -282,6 +305,7 @@ class Scenario:
             "seed_sequence_spawn_key": tuple(self.seed_sequence.spawn_key),
             "seed_sequence_pool_size": self.seed_sequence.pool_size,
             "generator_class": self._generator_class,
+            "bit_generator_state": _to_json_native(self.rng.bit_generator.state),
         }
 
     def spawn_replications(self, n: int) -> list[Scenario]:

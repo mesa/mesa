@@ -358,6 +358,64 @@ def test_read_scenarios_manifest_rejects_unsupported_generator_class(tmp_path):
         read_scenarios_manifest(tmp_path, Scenario)
 
 
+def test_scenarios_manifest_preserves_advanced_generator_state(tmp_path):
+    """A generator that has already drawn numbers resumes at the same position."""
+    rng = np.random.default_rng(42)
+    rng.random(10)
+    scenario = Scenario(rng=rng)
+
+    entry = scenario.to_dict()
+    assert "bit_generator_state" in entry
+    # The state is JSON-native, so it serializes without a custom default.
+    json.dumps(entry)
+
+    write_scenarios_manifest(tmp_path, [scenario])
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+
+    assert [rng.random() for _ in range(5)] == [restored.rng.random() for _ in range(5)]
+
+
+@pytest.mark.parametrize(
+    "bit_generator_class",
+    ["PCG64", "PCG64DXSM", "Philox", "SFC64", "MT19937"],
+)
+def test_scenarios_manifest_round_trips_bit_generator_state(
+    tmp_path, bit_generator_class
+):
+    """Every default bit generator's advanced state survives the round trip."""
+    gen = np.random.Generator(getattr(np.random, bit_generator_class)(7))
+    gen.random(3)
+    scenario = Scenario(rng=gen)
+
+    write_scenarios_manifest(tmp_path, [scenario])
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+
+    assert [gen.random() for _ in range(5)] == [restored.rng.random() for _ in range(5)]
+
+
+def test_read_scenarios_manifest_without_bit_generator_state_restarts_from_seed(
+    tmp_path,
+):
+    """Entries without bit_generator_state (version 2 stores) start at the seed."""
+    rng = np.random.default_rng(42)
+    rng.random(10)
+    scenario = Scenario(rng=rng)
+
+    write_scenarios_manifest(tmp_path, [scenario])
+    path = tmp_path / SCENARIOS_MANIFEST
+    entries = json.loads(path.read_text())
+    for entry in entries:
+        entry.pop("bit_generator_state")
+    path.write_text(json.dumps(entries))
+
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+
+    fresh = np.random.default_rng(42)
+    assert [restored.rng.random() for _ in range(5)] == [
+        fresh.random() for _ in range(5)
+    ]
+
+
 # ============================================================
 # status.log
 # ============================================================

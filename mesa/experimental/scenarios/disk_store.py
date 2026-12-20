@@ -149,7 +149,10 @@ class DiskStore:
         instead of writing anything: every recorded scenario becomes a
         ``RunRecord``, with its status taken from the replayed log (runs the
         log never mentions default to PENDING, same as a fresh
-        ``write_scenarios`` call).
+        ``write_scenarios`` call). Stores written with format version 2 —
+        before ``bit_generator_state`` existed — are still accepted; their
+        scenarios restart from the seed sequence instead of a saved stream
+        position.
 
         This is read-back only: no session is minted, so ``self.session`` is
         ``None`` rather than reused from the manifest — reusing a prior,
@@ -173,10 +176,14 @@ class DiskStore:
             )
         store_dir = Path(store_dir)
         manifest = store_metadata.read_store_manifest(store_dir)
-        if manifest["store_format_version"] != store_metadata.STORE_FORMAT_VERSION:
+        if (
+            manifest["store_format_version"]
+            not in store_metadata.SUPPORTED_STORE_FORMAT_VERSIONS
+        ):
             raise ValueError(
-                f"store format version {manifest['store_format_version']} != "
-                f"supported {store_metadata.STORE_FORMAT_VERSION}"
+                f"store format version {manifest['store_format_version']} is not "
+                f"supported (supported versions: "
+                f"{store_metadata.SUPPORTED_STORE_FORMAT_VERSIONS})"
             )
         scenarios = store_metadata.read_scenarios_manifest(store_dir, scenario_class)
         statuses = store_metadata.read_status(store_dir)

@@ -394,6 +394,29 @@ def test_from_directory_rejects_mismatched_store_format_version(
         DiskStore.from_directory(tmp_path, Scenario)
 
 
+def test_from_directory_accepts_store_format_version_2(
+    tmp_path, scenario_list, basic_config
+):
+    """A version 2 store (no bit_generator_state) loads and restarts from seeds."""
+    store = DiskStore(tmp_path)
+    store.write_scenarios(scenario_list, basic_config)
+
+    scenarios_path = tmp_path / "scenarios.json"
+    entries = json.loads(scenarios_path.read_text())
+    for entry in entries:
+        entry.pop("bit_generator_state")
+    scenarios_path.write_text(json.dumps(entries))
+
+    manifest_path = tmp_path / "store.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["store_format_version"] = 2
+    manifest_path.write_text(json.dumps(manifest))
+
+    reloaded = DiskStore.from_directory(tmp_path, Scenario)
+
+    assert len(reloaded.read_scenarios()) == len(scenario_list)
+
+
 # ============================================================
 # Truncated file tolerance
 # ============================================================

@@ -40,7 +40,13 @@ if TYPE_CHECKING:
 
 #: Bump on any change to file layout, filename conventions, or the schema of
 #: the files below. PR 5 only records this; enforcement on resume is PR 8.
-STORE_FORMAT_VERSION = 2
+#: Version 3 adds the optional ``bit_generator_state`` key to scenarios.json.
+STORE_FORMAT_VERSION = 3
+
+#: Format versions this code can read. Version 2 stores predate
+#: ``bit_generator_state`` and are still readable; their scenarios restart
+#: from the seed sequence instead of a saved bit generator state.
+SUPPORTED_STORE_FORMAT_VERSIONS = (2, STORE_FORMAT_VERSION)
 
 STORE_MANIFEST = "store.json"
 SCENARIOS_MANIFEST = "scenarios.json"
@@ -242,8 +248,13 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
     Serializes each scenario via ``to_dict()``: user parameters plus
     ``scenario_id``, ``replication_id``, ``seed_sequence_entropy``,
     ``seed_sequence_spawn_key``, ``seed_sequence_pool_size``,
-    and ``generator_class``. Together these
+    ``generator_class``, and ``bit_generator_state``. Together these
     round-trip the SeedSequence bit-exactly.
+
+    The bit_generator_state carries the generator's current state in
+    JSON-native form, so a generator that has already drawn numbers resumes
+    at the same position on read. Stores written before this key existed
+    (format version 2) fall back to the seed sequence start.
 
     The other parameters in a scenario are cast to python native types. So e.g.,
     a np.int64 is cast to a python int.
@@ -271,7 +282,10 @@ def read_scenarios_manifest(
 
     Returns:
         Scenario instances with bit-exact SeedSequences and the original
-        generator class, in manifest order.
+        generator class, in manifest order. When the entry carries a
+        ``bit_generator_state`` the rng is restored to that saved position
+        in the stream; entries without the key (format version 2 stores)
+        restart from the seed sequence, exactly as before.
     """
     with (store_dir / SCENARIOS_MANIFEST).open() as f:
         entries = json.load(f)
@@ -284,6 +298,7 @@ def read_scenarios_manifest(
         generator_class = entry.pop("generator_class")
         scenario_id = entry.pop("scenario_id")
         replication_id = entry.pop("replication_id")
+        bit_generator_state = entry.pop("bit_generator_state", None)
 
         seed_seq = np.random.SeedSequence(
             entropy, spawn_key=spawn_key, pool_size=pool_size
@@ -299,6 +314,11 @@ def read_scenarios_manifest(
         # reconstructed scenario keeps this bit generator class rather than
         # being collapsed to PCG64.
         rng = np.random.Generator(bg_class(seed_seq))
+        if bit_generator_state is not None:
+            # Restore the saved position in the stream. Entries written by
+            # format version 2 stores carry no bit_generator_state and keep
+            # the seed sequence start, as before.
+            rng.bit_generator.state = bit_generator_state
 
         scenarios.append(
             scenario_class(
