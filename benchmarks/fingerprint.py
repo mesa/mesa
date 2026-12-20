@@ -8,6 +8,7 @@ request, on the same machine, and reports the examples whose results differ.
 """
 
 import argparse
+import enum
 import hashlib
 import importlib
 import inspect
@@ -58,12 +59,40 @@ def build(example):
 
 
 def agent_state(agent):
-    """The agent's own numbers, strings and arrays, in a fixed order."""
+    """The agent's own values that a model's behaviour shows in, in a fixed order.
+
+    Numbers (NumPy scalars by their value), strings, tuples, arrays and Enum
+    members, plus where the agent is: its cell's coordinate or its position.
+    """
     for name, value in sorted(vars(agent).items()):
-        if isinstance(value, np.ndarray):
+        if isinstance(value, enum.Enum):
+            yield name, (type(value).__name__, value.name)
+        elif isinstance(value, np.generic):
+            yield name, value.item()
+        elif isinstance(value, np.ndarray):
             yield name, value.tobytes()
         elif isinstance(value, bool | int | float | str | tuple):
             yield name, value
+    cell = getattr(agent, "cell", None)
+    if cell is not None:
+        yield "cell", cell.coordinate
+    position = getattr(agent, "position", None)
+    if position is not None:
+        yield "position", np.asarray(position).tobytes()
+
+
+def digest(model):
+    """Hash of the model's current state."""
+    hasher = hashlib.sha256()
+    hasher.update(repr((model.time, len(model.agents))).encode())
+    hasher.update(repr(model.random.getstate()).encode())
+    hasher.update(repr(model.rng.bit_generator.state).encode())
+    for agent in sorted(model.agents, key=lambda a: a.unique_id):
+        hasher.update(repr((agent.unique_id, list(agent_state(agent)))).encode())
+    datacollector = getattr(model, "datacollector", None)
+    if datacollector is not None:
+        hasher.update(datacollector.get_model_vars_dataframe().to_csv().encode())
+    return hasher.hexdigest()[:12]
 
 
 def fingerprint(example):
@@ -73,17 +102,7 @@ def fingerprint(example):
         if not model.running:
             break
         model.step()
-
-    digest = hashlib.sha256()
-    digest.update(repr((model.time, len(model.agents))).encode())
-    digest.update(repr(model.random.getstate()).encode())
-    digest.update(repr(model.rng.bit_generator.state).encode())
-    for agent in sorted(model.agents, key=lambda a: a.unique_id):
-        digest.update(repr((agent.unique_id, list(agent_state(agent)))).encode())
-    datacollector = getattr(model, "datacollector", None)
-    if datacollector is not None:
-        digest.update(datacollector.get_model_vars_dataframe().to_csv().encode())
-    return digest.hexdigest()[:12]
+    return digest(model)
 
 
 def compare(current, base_file):
@@ -91,7 +110,8 @@ def compare(current, base_file):
     if not Path(base_file).exists():
         return "No example fingerprints from main to compare with."
     base = json.loads(Path(base_file).read_text())
-    changed = [name for name in current if current[name] != base.get(name)]
+    names = list(current) + [name for name in base if name not in current]
+    changed = [name for name in names if current.get(name) != base.get(name)]
     header = f"Seeded results of the examples ({STEPS} steps, rng={SEED}): "
     if not changed:
         return header + "none changed."
