@@ -51,7 +51,7 @@ class Boid(ContinuousSpaceAgent):
         super().__init__(space, model)
         self.position = position
         self.speed = speed
-        self.direction = direction
+        self.direction = np.array(direction, dtype=float, copy=True)
         self.vision = vision
         self.separation = separation
         self.cohere_factor = cohere
