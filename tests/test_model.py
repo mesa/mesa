@@ -7,6 +7,7 @@ from mesa.agent import Agent, AgentSet
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
+from mesa.time import EventGeneratorState
 
 
 def test_model_set_up():
@@ -278,7 +279,7 @@ def test_time_advancing_is_sent_before_time_changes():
 def test_time_advancing_runs_events_scheduled_by_observers():
     """An event scheduled by an observer before the announced time runs in order."""
     model = Model()
-    model._default_schedule.pause()  # only the events scheduled here
+    model._default_schedule.cancel()  # only the events scheduled here
     order = []
 
     def observer_event():
@@ -301,7 +302,7 @@ def test_time_advancing_runs_events_scheduled_by_observers():
 def test_time_advancing_to_end_of_run():
     """Moving to the end of a run is announced, and events scheduled then still run."""
     model = Model()
-    model._default_schedule.pause()
+    model._default_schedule.cancel()
     seen, ran = [], []
 
     def late_event():
@@ -323,3 +324,126 @@ def test_time_advancing_to_end_of_run():
     seen.clear()
     model.run_until(4)  # time doesn't change, so nothing is announced
     assert seen == []
+
+
+def test_the_default_step_schedule_starts_at_the_first_run():
+    """The default step schedule is created in __init__ but started on the first run."""
+    model = Model()
+    assert model._default_schedule.state is EventGeneratorState.PENDING
+
+    model.run_for(1)
+
+    assert model._default_schedule.state is EventGeneratorState.ACTIVE
+
+
+def test_a_start_time_anchors_the_default_step_schedule():
+    """A start time set in __init__ moves the first step to that time plus one."""
+
+    class ClockModel(Model):
+        def __init__(self):
+            super().__init__()
+            self.time = 100.0
+            self.steps = []
+
+        def step(self):
+            self.steps.append(self.time)
+
+    model = ClockModel()
+    model.run_for(1)
+
+    assert model.steps == [101.0]
+    assert model.time == 101.0
+
+
+def test_a_start_time_with_run_until():
+    """A start time set in __init__ runs one step per time unit from there."""
+
+    class ClockModel(Model):
+        def __init__(self):
+            super().__init__()
+            self.time = 100.0
+            self.steps = []
+
+        def step(self):
+            self.steps.append(self.time)
+
+    model = ClockModel()
+    model.run_until(105)
+
+    assert model.steps == [101.0, 102.0, 103.0, 104.0, 105.0]
+    assert model.time == 105.0
+
+
+def test_a_plain_model_still_takes_one_step_per_time_unit():
+    """A model that never touches the clock steps at 1, 2, ... as before."""
+
+    class PlainModel(Model):
+        def __init__(self):
+            super().__init__()
+            self.steps = []
+
+        def step(self):
+            self.steps.append(self.time)
+
+    model = PlainModel()
+    model.run_for(5)
+
+    assert model.steps == [1.0, 2.0, 3.0, 4.0, 5.0]
+
+
+def test_a_step_loop_still_takes_one_step_per_call():
+    """Calling step() directly still advances one unit and runs the user step."""
+
+    class PlainModel(Model):
+        def __init__(self):
+            super().__init__()
+            self.steps = []
+
+        def step(self):
+            self.steps.append(self.time)
+
+    model = PlainModel()
+    for _ in range(3):
+        model.step()
+
+    assert model.steps == [1.0, 2.0, 3.0]
+    assert model.time == 3.0
+
+
+def test_a_start_time_with_no_time_to_advance_runs_no_steps():
+    """run_until at the start time runs nothing, where it used to replay every step."""
+
+    class ClockModel(Model):
+        def __init__(self):
+            super().__init__()
+            self.time = 100.0
+            self.steps = []
+
+        def step(self):
+            self.steps.append(self.time)
+
+    model = ClockModel()
+    model.run_until(100)
+
+    assert model.steps == []
+    assert model.time == 100.0
+
+
+def test_setting_the_clock_back_mid_run_still_runs_nothing():
+    """A clock reset after the run started does not re-anchor the schedule."""
+
+    class PlainModel(Model):
+        def __init__(self):
+            super().__init__()
+            self.steps = []
+
+        def step(self):
+            self.steps.append(self.time)
+
+    model = PlainModel()
+    model.run_for(5)
+    model.time = 0.0
+    model.run_for(5)
+
+    assert model.steps == [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert model.time == 5.0
