@@ -12,6 +12,7 @@ from mesa.experimental.data_collection.dataset import DatasetConfig
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
+from mesa.time import EventGeneratorState, Schedule
 
 
 def test_model_set_up():
@@ -344,28 +345,44 @@ def test_close_releases_events_and_agents():
     def tick():
         ran.append(model.time)
 
+    def later():
+        ran.append("late")
+
+    def heartbeat():
+        ran.append("beat")
+
     model.schedule_event(tick, at=0.5)
+    generator = model.schedule_recurring(heartbeat, Schedule(interval=1.0, start=1.0))
+    model.schedule_event(later, at=5.0)
     model.run_until(0.6)
 
     assert ran == [0.5]
-    assert len(model._event_generators) > 0
-    assert len(model._event_list) > 0
+    assert generator.is_active
+    assert not model._event_list.is_empty()
     assert len(model.agents) == 3
 
     model.close()
 
+    assert generator.state is EventGeneratorState.CANCELED
     assert len(model._event_generators) == 0
     assert model._event_list.is_empty()
     assert len(model.agents) == 0
 
 
 def test_close_twice_does_nothing():
-    """A second close() is a no-op, not an error."""
+    """A second close() is a no-op: it does not touch the model again."""
     model = Model(rng=42)
     model.close()
+    calls = []
+
+    def counting_remove_all_agents():
+        calls.append(model.time)
+
+    model.remove_all_agents = counting_remove_all_agents
 
     model.close()
 
+    assert calls == []
     assert model._closed is True
 
 
