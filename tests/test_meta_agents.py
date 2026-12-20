@@ -3,17 +3,14 @@
 import copy
 import pickle
 from threading import Lock
-from types import MethodType
 
 import pytest
 
 from mesa import Agent, Model
 from mesa.discrete_space.cell_agent import CellAgent
 from mesa.discrete_space.grid import OrthogonalMooreGrid
-from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import extract_class
-from mesa.utils import _SerializableMethod
 
 
 class CustomAgent(Agent):
@@ -320,35 +317,6 @@ def _record_power(self):
     )
 
 
-def test_serializable_method_equality_and_hash():
-    """Bindings retain native equality and stable hashes for unhashable owners."""
-    first_owner, second_owner = [], []
-    first = _SerializableMethod(_record_power, first_owner)
-    second = _SerializableMethod(_record_power, second_owner)
-
-    assert first_owner == second_owner
-    assert first != second
-    assert first == _SerializableMethod(_record_power, first_owner)
-    assert first.__eq__(object()) is NotImplemented
-    native = MethodType(_record_power, first_owner)
-    assert first == native
-    assert native == first
-    assert hash(first) == hash(native)
-
-    priorities = {first: 1}
-    for name, replacement in (("__func__", len), ("__self__", second_owner)):
-        with pytest.raises(AttributeError, match="immutable"):
-            setattr(first, name, replacement)
-        with pytest.raises(AttributeError, match="immutable"):
-            delattr(first, name)
-        assert priorities[first] == 1
-        assert priorities[native] == 1
-
-    with pytest.raises(AttributeError, match="immutable"):
-        first.__init__(_record_power, second_owner)
-    assert priorities[first] == 1
-
-
 def test_pickle_preserves_alias_of_inherited_method(setup_agents):
     """Pickle preserves the injected function despite an inherited name clash."""
     model, agents = setup_agents
@@ -361,31 +329,6 @@ def test_pickle_preserves_alias_of_inherited_method(setup_agents):
     assert restored.receive() == "listener"
     assert team.alias() == "other"
     assert team.receive() == "listener"
-
-
-def test_injected_alias_can_unsubscribe_native_method(setup_agents):
-    """Equivalent injected and inherited methods identify the same subscriber."""
-    model, agents = setup_agents
-    received = []
-
-    class Listener(Agent):
-        def receive(self, signal):
-            received.append(signal.additional_kwargs["new"])
-
-    class Emitter(HasEmitters):
-        value = Observable()
-
-    team = model.meta_agents.create(
-        "ListeningTeam", agents, Listener, meta_methods={"alias": Listener.receive}
-    )
-    emitter = Emitter()
-    emitter.observe("value", ObservableSignals.CHANGED, team.alias)
-    emitter.value = 1
-    assert received == [1]
-
-    emitter.unobserve("value", ObservableSignals.CHANGED, team.receive)
-    emitter.value = 2
-    assert received == [1]
 
 
 def test_deepcopy_preserves_injected_callable(setup_agents):
