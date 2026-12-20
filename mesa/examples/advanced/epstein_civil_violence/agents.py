@@ -13,6 +13,27 @@ class CitizenState(Enum):
 class EpsteinAgent(mesa.discrete_space.CellAgent):
     vision: int
 
+    _neighborhood_attributes = ("neighborhood", "neighbors", "empty_neighbors")
+
+    def __getstate__(self):
+        """Return the agent's state without the neighborhoods it last saw.
+
+        A neighborhood holds cells and a cell holds the agents in it, so keeping
+        the three attributes makes a copy walk agent, cell, agent, cell until it
+        runs out of recursion depth. They are rebuilt from the cell at the top
+        of every step, so they are left out and restored empty.
+        """
+        state = dict(super().__getstate__())
+        for name in self._neighborhood_attributes:
+            state.pop(name, None)
+        return state
+
+    def __setstate__(self, state):
+        """Restore the agent, with the neighborhoods empty until the next step."""
+        self.__dict__.update(state)
+        for name in self._neighborhood_attributes:
+            setattr(self, name, [])
+
     def update_neighbors(self):
         """
         Look around and see who my neighbors are
