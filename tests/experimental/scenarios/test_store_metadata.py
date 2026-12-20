@@ -13,6 +13,7 @@ import pytest
 
 from mesa.experimental.scenarios import Scenario
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
+from mesa.experimental.scenarios.scenario import _to_json_native
 from mesa.experimental.scenarios.store import RunId, Status
 from mesa.experimental.scenarios.store_metadata import (
     SCENARIOS_MANIFEST,
@@ -414,6 +415,47 @@ def test_read_scenarios_manifest_without_bit_generator_state_restarts_from_seed(
     assert [restored.rng.random() for _ in range(5)] == [
         fresh.random() for _ in range(5)
     ]
+
+
+def test_to_json_native_converts_numpy_scalars_and_sequences():
+    """The private helper recursively converts numpy values to JSON natives.
+
+    Covers the numpy-scalar and sequence branches that bit generator state
+    serialization relies on, asserting exact values rather than shapes.
+    """
+    result = _to_json_native(
+        {
+            "scalar": np.int64(7),
+            "sequence": (np.float64(2.5), "plain"),
+            "state": {
+                "key": np.array([3, 1, 2], dtype=np.uint64),
+                "counts": [np.int64(1), np.int64(2)],
+            },
+            "text": "unchanged",
+            "count": 42,
+        }
+    )
+
+    assert type(result["scalar"]) is int
+    assert result["scalar"] == 7
+
+    assert type(result["sequence"]) is list
+    assert type(result["sequence"][0]) is float
+    assert result["sequence"][0] == 2.5
+    assert result["sequence"][1] == "plain"
+    json.dumps(result["sequence"])
+
+    assert result["state"]["key"] == [3, 1, 2]
+    assert all(type(v) is int for v in result["state"]["key"])
+    assert result["state"]["counts"] == [1, 2]
+    assert all(type(v) is int for v in result["state"]["counts"])
+
+    assert type(result["text"]) is str
+    assert result["text"] == "unchanged"
+    assert result["count"] == 42
+
+    # The entire converted structure is JSON-native end to end.
+    json.dumps(result)
 
 
 # ============================================================
