@@ -611,7 +611,9 @@ class DiskStreamWriter:
         # levels, and the output could not be read back
         if isinstance(frame.columns, pd.MultiIndex):
             raise ValueError(
-                f"output {name!r} has MultiIndex columns, which DiskStore can't store"
+                f"output {name!r} has MultiIndex columns, which DiskStore can't "
+                "store. Flatten them in extract_output, for example with "
+                'df.columns = ["_".join(map(str, c)) for c in df.columns]'
             )
 
         # An unnamed integer index only numbers the rows. Its values are not

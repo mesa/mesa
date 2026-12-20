@@ -269,6 +269,10 @@ def test_frame_with_multiindex_columns_raises(tmp_path):
     with pytest.raises(ValueError, match="MultiIndex columns"):
         writer.to_reference(RunId(0, 0), {"wealth": frame})
 
+    # The flattening the error suggests can be stored
+    frame.columns = ["_".join(map(str, c)) for c in frame.columns]
+    writer.to_reference(RunId(0, 0), {"wealth": frame})
+
 
 # ============================================================
 # Session rotation
