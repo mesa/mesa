@@ -446,9 +446,9 @@ class AltairBackend(AbstractRenderer):
             inferred_type = infer_vegalite_type_for_pandas(df[field])
             if isinstance(inferred_type, tuple):
                 inferred_type = inferred_type[0]
-            # Vega-Lite treats dots and brackets as paths unless escaped.
+            # Escape Vega access-path syntax while preserving the original title.
             escaped_field = field.replace("\\", "\\\\")
-            for character in ".[]":
+            for character in ".[]'\"":
                 escaped_field = escaped_field.replace(character, f"\\{character}")
             tooltip_list.append(
                 alt.Tooltip(

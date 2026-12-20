@@ -1809,3 +1809,55 @@ def test_model_controller_does_not_step_stopped_model(reset):
         assert model.value.time == 0
     finally:
         rc.close()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize("mode", ["configured", "reconfigured", "copied"])
+def test_space_renderer_draws_configured_structure(backend, mode):
+    """Configured grid lines survive cache invalidation and renderer copying."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend=backend)
+
+    if mode != "configured":
+        renderer.render()
+    renderer.setup_structure(linewidth=2)
+    if mode == "copied":
+        renderer = copy_renderer(renderer, model)
+
+    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+    try:
+
+        def check_grid(width):
+            if backend == "matplotlib":
+                assert len(renderer.canvas.collections) == 2
+                for collection in renderer.canvas.collections:
+                    assert list(collection.get_linewidths()) == [width]
+            else:
+                spec = rc.find(VegaLite).widget.spec
+                assert spec["mark"]["type"] == "rule"
+                assert spec["mark"]["strokeWidth"] == pytest.approx(width * 100 / 72)
+
+        check_grid(2)
+        renderer.setup_structure(linewidth=3)
+        force_update()
+        check_grid(3)
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_space_renderer_without_structure_stays_empty(backend):
+    """Redrawing does not add a structure when none has been requested."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend=backend)
+    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+    try:
+        assert renderer.space_mesh is None
+        if backend == "matplotlib":
+            assert not renderer.canvas.collections
+        else:
+            assert rc.find(VegaLite).widget.spec["mark"]["type"] == "point"
+    finally:
+        rc.close()
