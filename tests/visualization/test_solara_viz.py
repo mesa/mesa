@@ -1676,6 +1676,41 @@ def test_solara_viz_draws_property_layer_configured_after_render(backend):
         rc.close()
 
 
+def test_play_button_shows_play_after_the_model_stops():
+    """A model that stops while playing leaves the play button, not pause."""
+
+    class StopsAfterThree(mesa.Model):
+        def step(self):
+            super().step()
+            self.running = self.time < 3
+
+    model = StopsAfterThree(rng=42)
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            play_interval=solara.reactive(1),
+            render_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        for _ in range(100):
+            if not model.running:
+                break
+            time.sleep(0.02)
+        time.sleep(0.1)
+        assert model.time == 3
+        play = rc.find(vw.Btn, children=["▶"]).widget
+        assert play.disabled
+        assert not rc.find(vw.Btn, children=["❚❚"]).widgets
+    finally:
+        rc.close()
+
+
 def test_playback_does_not_step_after_pause(mocker):
     """Pausing during the play interval must prevent further steps."""
     model = DummyModel()
