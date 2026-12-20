@@ -330,7 +330,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
 
         _mesa_logger.debug(
-            f"registered {agent.__class__.__name__} with agent_id {agent.unique_id}"
+            "registered %s with agent_id %s", type(agent).__name__, agent.unique_id
         )
 
     @emit("agents", ModelSignals.AGENT_REMOVED)
@@ -347,7 +347,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._agents_by_type[type(agent)].remove(agent)
         self._all_agents.remove(agent)
 
-        _mesa_logger.debug(f"deregistered agent with agent_id {agent.unique_id}")
+        _mesa_logger.debug("deregistered agent with agent_id %s", agent.unique_id)
 
     def run_model(self) -> None:
         """Run the model until the end condition is reached.
@@ -486,7 +486,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If duration or resulting target time is not finite.
         """
-        self._advance_time(self.time + duration)
+        self._run(self.time + duration)
 
     @emit("model", ModelSignals.RUN_ENDED, when="after")
     def run_until(self, end_time: float | int) -> None:
@@ -509,4 +509,19 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
             return
 
+        self._run(end_time)
+
+    def _run(self, end_time: float | int) -> None:
+        """Advance to end_time, with an INFO message before and after."""
+        start = self.time
+        _mesa_logger.info(
+            "t=%s running until t=%s", start, end_time, extra={"model_time": start}
+        )
         self._advance_time(end_time)
+        # Returning is not the end of the run: the model can be run again.
+        _mesa_logger.info(
+            "t=%s returned from running until t=%s",
+            self.time,
+            end_time,
+            extra={"model_time": self.time},
+        )

@@ -135,6 +135,13 @@ def function_logger(name):
     return real_decorator
 
 
+def _is_stderr_handler(handler: logging.Handler) -> bool:
+    """Whether log_to_stderr added this handler."""
+    return isinstance(handler, logging.StreamHandler) and isinstance(
+        handler.formatter, MESAColorFormatter
+    )
+
+
 def get_rootlogger():
     """Returns root logger used by MESA.
 
@@ -146,7 +153,13 @@ def get_rootlogger():
 
     if not _rootlogger:
         _rootlogger = logging.getLogger(LOGGER_NAME)
-        _rootlogger.handlers = []
+        # Start from Mesa's own handlers only, and keep any handler someone else
+        # attached before, such as a log panel.
+        _rootlogger.handlers = [
+            h
+            for h in _rootlogger.handlers
+            if not isinstance(h, logging.NullHandler) and not _is_stderr_handler(h)
+        ]
         _rootlogger.addHandler(logging.NullHandler())
         _rootlogger.setLevel(DEBUG)
 
@@ -175,9 +188,7 @@ def log_to_stderr(
 
     # avoid creation of multiple stream handlers for logging to console
     for entry in logger.handlers:
-        if (isinstance(entry, logging.StreamHandler)) and (
-            isinstance(entry.formatter, MESAColorFormatter)
-        ):
+        if _is_stderr_handler(entry):
             return logger
 
     formatter = MESAColorFormatter()
@@ -186,6 +197,10 @@ def log_to_stderr(
     handler.setFormatter(formatter)
     logger.addHandler(handler)
     logger.propagate = propagate
+    # The logger decides whether a record is made at all. Leaving it at DEBUG while
+    # the handler shows only INFO would build every DEBUG record and then drop it.
+    # handler.level is the level as an int, also when it was passed as "INFO".
+    logger.setLevel(handler.level or logging.DEBUG)
 
     if pass_root_logger_level:
         for _, mod_logger in _module_loggers.items():

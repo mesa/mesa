@@ -22,6 +22,7 @@ combining agent-based modeling with event scheduling.
 from __future__ import annotations
 
 import itertools
+import logging
 import math
 import warnings
 from collections.abc import Callable
@@ -31,10 +32,14 @@ from heapq import heapify, heappop, heappush, nsmallest
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
+from mesa.mesa_logging import create_module_logger
 from mesa.utils import check_time, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Model
+
+
+_mesa_logger = create_module_logger()
 
 
 def _name_of(function: Callable[..., Any]) -> str:
@@ -58,6 +63,29 @@ def _track_owner(
         return True, None, None
     # A partial of an agent's method can die while the agent is still active.
     return True, _name_of(unwrapped), ref(owner)
+
+
+def _describe(function: Callable[..., Any]) -> str:
+    """Name a callback in a log message: its function, and its agent's id if any.
+
+    Only called once DEBUG is enabled, so building the name costs nothing otherwise.
+    An event of a generator names the generator's function, not the generator.
+    """
+    unwrapped, owner = get_owner(function)
+    if isinstance(owner, EventGenerator):
+        target = owner.function() if owner.function is not None else None
+        if target is None:
+            return owner._fn_name or "a collected callable"
+        unwrapped, owner = get_owner(target)
+    name = _name_of(unwrapped)
+    unique_id = getattr(owner, "unique_id", None)
+    return name if unique_id is None else f"{name} of agent {unique_id}"
+
+
+def _log_debug(message: str, time: float, *args: Any) -> None:
+    """Log at DEBUG with the model time as ``record.model_time``."""
+    # stacklevel=2 so the record points at the caller, not at this helper
+    _mesa_logger.debug(message, time, *args, extra={"model_time": time}, stacklevel=2)
 
 
 def _is_owner_gone(agent_owned: bool, agent_ref: ReferenceType[Any] | None) -> bool:
@@ -174,13 +202,26 @@ class Event:
         """Execute this event."""
         if not self._canceled:
             fn = self.fn() if self.fn is not None else None
+            debug = _mesa_logger.isEnabledFor(logging.DEBUG)
             if fn is None:
                 # An agent that was removed is collected right away, so a dead
                 # reference to its method is expected and stays silent.
                 if not _is_owner_gone(self._agent_owned, self._agent_ref):
                     _warn_callable_collected(self._fn_name, "event")
+                elif debug:
+                    _log_debug(
+                        "t=%s dropped event %s: its agent is gone",
+                        self.time,
+                        self.unique_id,
+                    )
             elif not _is_owner_removed(fn):
+                if debug:
+                    _log_debug("t=%s executing %s", self.time, _describe(fn))
                 fn(*self.function_args, **self.function_kwargs)
+            elif debug:
+                _log_debug(
+                    "t=%s dropped %s: its agent was removed", self.time, _describe(fn)
+                )
 
     def cancel(self) -> None:
         """Cancel this event."""
@@ -188,6 +229,10 @@ class Event:
             return
 
         self._canceled = True
+        if _mesa_logger.isEnabledFor(logging.DEBUG):
+            fn = self.fn() if self.fn is not None else None
+            name = _describe(fn) if fn is not None else f"event {self.unique_id}"
+            _log_debug("t=%s canceled %s", self.time, name)
         self.fn = None
         self.function_args = []
         self.function_kwargs = {}
@@ -491,6 +536,15 @@ class EventGenerator:
         )
         self.model._event_list.add_event(self._current_event)
 
+    def _log_state(self) -> None:
+        if _mesa_logger.isEnabledFor(logging.DEBUG):
+            _log_debug(
+                "t=%s generator of %s is %s",
+                self.model.time,
+                _describe(self._execute_and_reschedule),
+                self._state.name,
+            )
+
     def _end(self, state: EventGeneratorState) -> None:
         """Move to a final state, dropping any scheduled execution."""
         if self._current_event is not None:
@@ -500,6 +554,7 @@ class EventGenerator:
         self.function_args = []
         self.function_kwargs = {}
         self.model._event_generators.discard(self)
+        self._log_state()
 
     def _start(self) -> EventGenerator:
         """Schedule the first execution. Called by the model.
@@ -528,6 +583,7 @@ class EventGenerator:
 
         self._state = EventGeneratorState.ACTIVE
         self.model._event_generators.add(self)
+        self._log_state()
         if self.schedule.start is None:
             # Default: start at next interval from now
             self._schedule_following()
@@ -548,6 +604,7 @@ class EventGenerator:
             return False
 
         self._state = EventGeneratorState.PAUSED
+        self._log_state()
         if self._current_event is not None:
             self._current_event.cancel()
             self._current_event = None
@@ -581,6 +638,7 @@ class EventGenerator:
             self._end(EventGeneratorState.FINISHED)
             return False
         self._state = EventGeneratorState.ACTIVE
+        self._log_state()
         return self._schedule_following()
 
     def cancel(self) -> bool:
