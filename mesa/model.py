@@ -137,6 +137,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.running: bool = True
         self.time: float = 0.0
         self.agent_id_counter: int = 1
+        # Set by close(); once closed the model cannot run again
+        self._closed: bool = False
 
         # Event list for event-based execution
         self._event_list: EventList = EventList()
@@ -176,6 +178,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     def _wrapped_step(self) -> None:
         """Advance time by one unit, processing any scheduled events."""
+        self._check_open()
         self._advance_time(self.time + 1)
 
     def _advance_time(self, until: float) -> None:
@@ -376,6 +379,42 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         for agent in list(self._all_agents):
             agent.remove()
 
+    def _check_open(self) -> None:
+        """Raise if the model has been closed."""
+        if self._closed:
+            raise RuntimeError(
+                "Cannot advance a closed model. close() cancels its events, "
+                "removes its agents and releases its data; build a new model "
+                "instead."
+            )
+
+    def close(self) -> None:
+        """Release the model's events and agents.
+
+        Cancels every event generator, drops the pending events and removes all
+        agents, so nothing is left to run. Calling it a second time does
+        nothing.
+
+        Datasets stay open. A recorder subscribes to the model itself and keeps
+        writing into its datasets, so closing them here would make the recorded
+        data unreadable and raise from inside a later run instead of at the
+        call. Once the model knows its recorders, close() can close them first
+        and then the datasets.
+
+        This does not end a run. ``stop()`` ends a run and sends ``RUN_ENDED``;
+        ``close()`` only releases the model.
+
+        """
+        if self._closed:
+            return
+
+        self._closed = True
+        for generator in list(self._event_generators):
+            generator.cancel()
+        self._event_generators.clear()
+        self._event_list.clear()
+        self.remove_all_agents()
+
     ### Event scheduling and time progression methods ###
     def schedule_event(
         self,
@@ -399,7 +438,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If both or neither of at/after are specified, if the scheduled
                 time is in the past or not finite, or if function is not alive at Event creation.
+            RuntimeError: If the model has been closed.
         """
+        self._check_open()
+
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
@@ -441,7 +483,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If the schedule start time is in the past, or if nothing
                 else keeps the function alive (e.g., an inline functools.partial).
+            RuntimeError: If the model has been closed.
         """
+        self._check_open()
+
         callback_ref = create_callable_reference(function)
         function = None
         function = callback_ref()
@@ -460,7 +505,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Raises:
             ValueError: If duration or resulting target time is not finite.
+            RuntimeError: If the model has been closed.
         """
+        self._check_open()
         self._advance_time(self.time + duration)
 
     @emit("model", ModelSignals.RUN_ENDED, when="after")
@@ -475,7 +522,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         If model.time is larger than end_time, the method returns directly.
 
+        Raises:
+            RuntimeError: If the model has been closed.
+
         """
+        self._check_open()
         if self.time > end_time:
             warnings.warn(
                 f"end_time {end_time} is earlier than current time {self.time}",
