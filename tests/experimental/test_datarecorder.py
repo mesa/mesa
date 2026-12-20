@@ -27,7 +27,10 @@ from mesa.experimental.data_collection import (
     SQLDataRecorder,
     TableDataSet,
 )
-from mesa.experimental.data_collection.datarecorders import NumpyJSONEncoder
+from mesa.experimental.data_collection.datarecorders import (
+    NumpyJSONEncoder,
+    _copy_value,
+)
 from mesa.model import Model
 
 
@@ -2283,3 +2286,80 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     recorder.clear("agent_data")
 
     assert recorder.summary()["agent_data"]["rows"] == 0
+
+
+def _mutables_model(recorder_cls):
+    """Return a model whose mutable fields change on every step."""
+
+    class MutableModel(Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.history = [0]
+            self.counts = {"n": 0}
+            self.nested = {"values": [0]}
+            self.arr = np.array([0.0, 0.0])
+            self.scalar = 0.0
+            self.label = "start"
+            self.recorder = recorder_cls(self)
+            for name in ("history", "counts", "nested", "arr", "scalar", "label"):
+                self.data_registry.track_model(self, name, name).record(
+                    self.recorder, configuration=DatasetConfig(start_time=0, interval=1)
+                )
+
+        def step(self):
+            self.history.append(len(self.history))
+            self.counts["n"] += 1
+            self.nested["values"].append(1)
+            self.arr[0] += 1
+            self.scalar += 1
+
+    return MutableModel()
+
+
+@pytest.mark.parametrize("recorder_cls", [DataRecorder, JSONDataRecorder])
+def test_model_level_mutables_are_recorded_by_value(recorder_cls):
+    """Each row holds the mutable field as it was at that step, not at the end."""
+    model = _mutables_model(recorder_cls)
+    model.run_for(3)
+
+    history = model.recorder.get_table_dataframe("history")["history"].tolist()
+    assert history == [[0], [0, 1], [0, 1, 2], [0, 1, 2, 3]]
+
+    counts = model.recorder.get_table_dataframe("counts")["counts"].tolist()
+    assert counts == [{"n": 0}, {"n": 1}, {"n": 2}, {"n": 3}]
+
+    nested = model.recorder.get_table_dataframe("nested")["nested"].tolist()
+    assert nested == [
+        {"values": [0]},
+        {"values": [0, 1]},
+        {"values": [0, 1, 1]},
+        {"values": [0, 1, 1, 1]},
+    ]
+
+    arrays = model.recorder.get_table_dataframe("arr")["arr"].tolist()
+    assert [array.tolist() for array in arrays] == [
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [2.0, 0.0],
+        [3.0, 0.0],
+    ]
+
+    # Immutable values are stored as they are, and still change per step where
+    # the model changes them.
+    scalars = model.recorder.get_table_dataframe("scalar")["scalar"].tolist()
+    assert scalars == [0.0, 1.0, 2.0, 3.0]
+    labels = model.recorder.get_table_dataframe("label")["label"].tolist()
+    assert labels == ["start"] * 4
+
+
+def test_immutable_values_are_not_copied():
+    """A value that cannot change later is stored as the same object."""
+    assert _copy_value("text") == "text"
+    assert _copy_value(3) == 3
+    assert _copy_value(None) is None
+    assert _copy_value((1, 2)) == (1, 2)
+
+    value = [1, 2]
+    copied = _copy_value(value)
+    assert copied == value
+    assert copied is not value
