@@ -97,6 +97,21 @@ class Agent[M: Model]:
     def remove(self) -> None:
         """Remove and delete the agent from the model.
 
+        This takes the agent out of ``model.agents``, ``model.agents_by_type`` and
+        its locations. It does not take it out of an ``AgentSet`` you keep yourself,
+        such as the one ``create_agents`` returns, or out of your own attributes and
+        lists. An ``AgentSet`` drops an agent only once nothing else holds it, so a
+        removed agent that another agent still refers to stays in it, and
+        ``do`` and ``shuffle_do`` keep calling it. Clean these up yourself, for
+        example by discarding the agent from the set in ``remove``::
+
+            def remove(self):
+                self.model.herd.discard(self)
+                super().remove()
+
+        or step ``model.agents_by_type[Cow]`` instead of a set of your own, since
+        Mesa keeps it up to date.
+
         Handlers the agent subscribed with ``observe`` are not unsubscribed. They
         keep running for as long as anything still holds the agent, so an agent
         that observes something should stop observing it when it is removed::

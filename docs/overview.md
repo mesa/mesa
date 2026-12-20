@@ -189,6 +189,8 @@ for agent in model.agents:
     print(agent.unique_id)
 ```
 
+`model.agents` and `model.agents_by_type` follow `agent.remove()`. An AgentSet you keep yourself, such as the one `create_agents` returns, does not: a removed agent that something else still refers to stays in it and is still stepped. Discard the agent from such a set when you remove it, as the `Agent.remove` docstring shows.
+
 #### AgentSet Features
 AgentSet offers several methods for efficient agent management:
 

@@ -668,9 +668,12 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         random (Random): The random number generator for this agent set.
 
     Notes:
-        The AgentSet maintains weak references to agents, which means that agents not
-        referenced elsewhere in the program may be automatically removed from the AgentSet.
-        This is the default implementation for most use cases where automatic cleanup is desired.
+        The AgentSet maintains weak references to agents, so an agent leaves it once
+        nothing else in the program refers to it. Removing an agent with
+        ``agent.remove()`` does not take it out: if another agent or a list still
+        refers to it, it stays, and if it is part of a reference cycle, it stays until
+        Python's garbage collector runs. Use ``discard`` when an agent is removed, as
+        shown in ``Agent.remove``.
 
         Performance-critical methods are optimized to work directly with weak references,
         avoiding the overhead of creating strong references during iteration.
