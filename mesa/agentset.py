@@ -99,8 +99,9 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
     A sequence of length ``n`` is treated as one value per agent. This covers
     any ``collections.abc.Sequence`` -- ``list``, ``tuple``, ``range``,
     ``collections.deque``, ``array.array`` -- as well as ``numpy.ndarray``,
-    ``pandas.Series`` and ``pandas.Index``, which are sized and ordered but do
-    not register as ``Sequence``.
+    ``pandas.Series``, ``pandas.Index`` and pandas arrays such as a
+    ``Categorical`` or the ``.values`` of a string column, which are sized and
+    ordered but do not register as ``Sequence``.
 
     Strings and bytes are sequences, but treating them element-wise is almost
     never what a caller means, so they are broadcast like any other scalar, as
@@ -135,7 +136,8 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
             not ``n``.
     """
     if isinstance(
-        value, (Sequence, np.ndarray, pd.Series, pd.Index)
+        value,
+        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
     ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
         if len(value) == n:
             _warn_if_object_shared_between_agents(value)
@@ -490,8 +492,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         uses for column assignment):
 
         - A ``collections.abc.Sequence`` (such as a list, tuple or range),
-          a NumPy array with a length, a pandas Series or a pandas Index is treated
-          as one value per agent and is assigned element-wise, in iteration order
+          a NumPy array with a length, a pandas Series, Index or array (such as
+          a ``Categorical``) is treated as one value per agent and is assigned element-wise, in iteration order
           (the same order ``get`` uses), so a ``get -> transform -> set``
           round-trip stays consistent. It must have the same length as the
           AgentSet; a length mismatch raises ``ValueError``.
