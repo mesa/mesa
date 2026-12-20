@@ -1,5 +1,8 @@
 """Tests for the IPython-backed CommandConsole engine."""
 
+import gc
+import weakref
+
 import mesa
 from mesa.visualization.command_console import ConsoleManager
 
@@ -69,3 +72,36 @@ def test_console_session_isolation_nocolor_and_no_disk_history():
     assert err_entry.is_error
     assert "NameError" in err_entry.output
     assert "\x1b[" not in err_entry.output
+
+
+def test_console_preserves_stdout_stderr_chronological_order():
+    """Interleaved stdout and stderr output appears in chronological order."""
+    console = ConsoleManager()
+    console.execute_code(
+        "import sys; print('1 out'); print('2 err', file=sys.stderr); print('3 out')",
+        lambda _: None,
+    )
+
+    entry = console.get_entries()[-1]
+    assert not entry.is_error
+    assert entry.output == "1 out\n2 err\n3 out\n"
+
+
+def test_console_shells_and_model_freed_on_cls_and_gc():
+    """IPython shells and bound models are reclaimed across cls resets and GC."""
+    shell_refs = []
+    model_refs = []
+
+    for _ in range(5):
+        model = mesa.Model(rng=42)
+        cm = ConsoleManager(model=model)
+        shell_refs.append(weakref.ref(cm.console))
+        model_refs.append(weakref.ref(model))
+        cm.execute_code("cls", lambda _: None)
+        shell_refs.append(weakref.ref(cm.console))
+        del model, cm
+
+    gc.collect()
+
+    assert sum(ref() is not None for ref in shell_refs) == 0
+    assert sum(ref() is not None for ref in model_refs) == 0

@@ -11,16 +11,18 @@ Notes:
     - The console maintains a history of commands and their outputs
 """
 
+import atexit
+import contextlib
 import html
 import io
 import sys
 import warnings
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import solara
 from IPython.core.interactiveshell import InteractiveShell
-from IPython.utils.capture import capture_output
 from solara.components.input import use_change
 from traitlets.config import Config
 
@@ -64,6 +66,7 @@ class _MesaInteractiveShell(InteractiveShell):
         config.InteractiveShell.banner1 = ""
         config.InteractiveShell.banner2 = ""
         super().__init__(config=config, user_ns=user_ns)
+        self._closed = False
         self.user_ns["exit"] = _reject_console_exit
         self.user_ns["quit"] = _reject_console_exit
 
@@ -72,12 +75,29 @@ class _MesaInteractiveShell(InteractiveShell):
         """Expose the user namespace under ``locals`` for compatibility."""
         return self.user_ns
 
+    def close(self, *, clear_ns: bool = True) -> None:
+        """Unregister global hooks and break references so the shell can be collected."""
+        if self._closed:
+            return
+        self._closed = True
+        atexit.unregister(self.atexit_operations)
+        self.atexit_operations()
+        if clear_ns:
+            self.user_ns.clear()
+        if InteractiveShell._instance is self:
+            InteractiveShell.clear_instance()
+
     def run_snippet(self, code: str) -> tuple[str, bool]:
         """Execute a complete snippet and return ``(combined_output, is_error)``."""
         old_stdin = sys.stdin
         sys.stdin = io.StringIO("")
+        output_buffer = io.StringIO()
         try:
-            with capture_output() as captured, warnings.catch_warnings():
+            with (
+                contextlib.redirect_stdout(output_buffer),
+                contextlib.redirect_stderr(output_buffer),
+                warnings.catch_warnings(),
+            ):
                 warnings.simplefilter("default")
                 warnings.showwarning = lambda msg, cat, fn, ln, file=None, line=None: (
                     sys.stderr.write(warnings.formatwarning(msg, cat, fn, ln, line))
@@ -89,7 +109,17 @@ class _MesaInteractiveShell(InteractiveShell):
         is_error = (
             result.error_before_exec is not None or result.error_in_exec is not None
         )
-        return captured.stdout + captured.stderr, is_error
+        return output_buffer.getvalue(), is_error
+
+
+def _finalize_console_manager(
+    shell_ref: weakref.ReferenceType[_MesaInteractiveShell], locals_dict: dict
+) -> None:
+    """Release shell hooks and user namespace references when ConsoleManager is collected."""
+    shell = shell_ref()
+    if shell is not None:
+        shell.close(clear_ns=True)
+    locals_dict.clear()
 
 
 class ConsoleManager:
@@ -112,6 +142,12 @@ class ConsoleManager:
 
         self.locals_dict = locals_dict
         self.console = _MesaInteractiveShell(user_ns=locals_dict)
+        self._finalizer = weakref.finalize(
+            self,
+            _finalize_console_manager,
+            weakref.ref(self.console),
+            self.locals_dict,
+        )
         self.buffer: list[str] = []
         self.history: list[ConsoleEntry] = []
         self.history_index = -1
@@ -235,7 +271,15 @@ class ConsoleManager:
         self.buffer.clear()
         self.history_index = -1
         self.current_input = ""
+        self.console.close(clear_ns=False)
         self.console = _MesaInteractiveShell(user_ns=self.locals_dict)
+        self._finalizer.detach()
+        self._finalizer = weakref.finalize(
+            self,
+            _finalize_console_manager,
+            weakref.ref(self.console),
+            self.locals_dict,
+        )
 
     def get_entries(self) -> list[ConsoleEntry]:
         """Get the list of console entries."""
