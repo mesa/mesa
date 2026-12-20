@@ -1,9 +1,14 @@
 """Tests for model.py."""
 
+import gc
+import weakref
+
 import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
+from mesa.experimental.data_collection import DataRecorder
+from mesa.experimental.data_collection.dataset import DatasetConfig
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
@@ -323,3 +328,92 @@ def test_time_advancing_to_end_of_run():
     seen.clear()
     model.run_until(4)  # time doesn't change, so nothing is announced
     assert seen == []
+
+
+def test_close_releases_events_and_agents():
+    """close() cancels the schedules, drops pending events and removes agents."""
+
+    class Creature(Agent):
+        def __init__(self, model):
+            super().__init__(model)
+
+    model = Model(rng=42)
+    Creature.create_agents(model, 3)
+
+    def tick():
+        pass
+
+    model.schedule_event(tick, at=1.0)
+    model.run_until(0.5)
+
+    assert len(model._event_generators) > 0
+    assert len(model._event_list) > 0
+    assert len(model.agents) == 3
+
+    model.close()
+
+    assert len(model._event_generators) == 0
+    assert model._event_list.is_empty()
+    assert len(model.agents) == 0
+
+
+def test_close_twice_does_nothing():
+    """A second close() is a no-op, not an error."""
+    model = Model(rng=42)
+    model.close()
+
+    model.close()
+
+    assert model._closed is True
+
+
+def test_closed_model_raises_at_the_call():
+    """Every way of advancing a closed model fails where it is called."""
+    model = Model(rng=42)
+    model.close()
+
+    with pytest.raises(RuntimeError, match="closed model"):
+        model.step()
+    with pytest.raises(RuntimeError, match="closed model"):
+        model.run_for(1)
+    with pytest.raises(RuntimeError, match="closed model"):
+        model.run_until(5)
+
+
+def test_closed_model_takes_no_new_events():
+    """Scheduling on a closed model fails too, rather than queueing work."""
+
+    def tick():
+        pass
+
+    model = Model(rng=42)
+    model.close()
+
+    with pytest.raises(RuntimeError, match="closed model"):
+        model.schedule_event(tick, at=1.0)
+
+
+def test_closed_model_is_collected():
+    """Nothing in the model keeps it alive once it is closed and dropped."""
+    model = Model(rng=42)
+    model.step()
+    ref = weakref.ref(model)
+
+    model.close()
+    del model
+    gc.collect()
+
+    assert ref() is None
+
+
+def test_close_keeps_datasets_readable():
+    """A recorder keeps writing into the datasets, so close() leaves them open."""
+    model = Model(rng=42)
+    registry = model.data_registry
+    registry.track_model(model, "stats", fields=["time"])
+    DataRecorder(model, {"stats": DatasetConfig(interval=1)})
+    model.run_until(2)
+
+    model.close()
+
+    assert registry["stats"].data == {"time": 2.0}
