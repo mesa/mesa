@@ -3,6 +3,7 @@
 import copy
 import gc
 import pickle
+import weakref
 
 import pytest
 
@@ -101,17 +102,17 @@ def test_group_classes_are_freed_with_their_models():
     forcing a new group) used to leave one class behind per group, for the
     rest of the process.
     """
-    names = {f"Team_{run}" for run in range(3)}
-    for name in names:
+    refs = []
+    for run in range(3):
         model = Model()
         MetaAgents(model)
         agents = [Agent(model) for _ in range(4)]
-        model.meta_agents.create(name, agents[:2])
-        del model, agents
+        group = model.meta_agents.create(f"Team_{run}", agents[:2])
+        refs.append(weakref.ref(type(group)))
+        del model, agents, group
     gc.collect()
 
-    alive = {o.__name__ for o in gc.get_objects() if isinstance(o, type)}
-    assert not names & alive
+    assert [ref() for ref in refs] == [None, None, None]
 
 
 def test_group_class_is_shared_while_in_use():
