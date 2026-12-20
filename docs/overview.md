@@ -189,7 +189,23 @@ for agent in model.agents:
     print(agent.unique_id)
 ```
 
-`model.agents` and `model.agents_by_type` follow `agent.remove()`. An AgentSet you keep yourself, such as the one `create_agents` returns, does not: a removed agent that something else still refers to stays in it and is still stepped. Discard the agent from such a set when you remove it, as the `Agent.remove` docstring shows.
+#### Removing agents
+Three things decide whether a removed agent is really gone:
+
+1. `agent.remove()` deregisters the agent from the model. It leaves `model.agents` and `model.agents_by_type`, and its cell or position.
+2. An AgentSet, such as the one `create_agents` returns, holds [weak references](https://docs.python.org/3/library/weakref.html) to its agents. It drops an agent only once Python has freed it.
+3. Python frees an object as soon as nothing refers to it anymore. Objects that only refer to each other, such as two agents that are each other's partner, are freed later, when the [garbage collector](https://docs.python.org/3/library/gc.html) runs.
+
+So `agent.remove()` alone is not always enough. As long as another agent's attribute, a list, a dict or anything else in your model still refers to the removed agent, it stays alive, stays in every AgentSet you keep, and `do` and `shuffle_do` keep calling it. If it is part of such a cycle, when it disappears depends on when the garbage collector runs, so the same seed can give different results. Clean up the references to an agent when you remove it, for example in its `remove` method:
+
+```python
+class Cow(Agent):
+    def remove(self):
+        if self.partner is not None:
+            self.partner.partner = None
+        self.model.herd.discard(self)
+        super().remove()
+```
 
 #### AgentSet Features
 AgentSet offers several methods for efficient agent management:
