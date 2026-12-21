@@ -143,8 +143,8 @@ def _model_git_provenance(model_class: type | None) -> dict[str, Any]:
     directory, so the recorded commit describes the user's model code —
     the code whose provenance a resumer actually cares about — not Mesa's
     installed source. Returns {} if the model isn't in a checkout, its
-    source can't be located (e.g. defined in a notebook or REPL), or git
-    is unavailable. Never raises.
+    source can't be located (e.g. defined in a notebook or REPL), the source
+    file is not tracked by Git, or git is unavailable. Never raises.
 
     This requires that git is available from the command line.
 
@@ -160,6 +160,20 @@ def _model_git_provenance(model_class: type | None) -> dict[str, Any]:
 
     repo = Path(source_file).resolve().parent
     try:
+        subprocess.run(
+            [  # noqa: S607
+                "git",
+                "--literal-pathspecs",
+                "ls-files",
+                "--error-unmatch",
+                "--",
+                str(Path(source_file).resolve()),
+            ],
+            cwd=repo,
+            capture_output=True,
+            timeout=5,
+            check=True,
+        )
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"],  # noqa: S607
             cwd=repo,
