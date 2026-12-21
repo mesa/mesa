@@ -235,6 +235,16 @@ class _BatchContext:
                 continue
 
             signal_type = signals[0].signal_type
+            if not isinstance(signal_type, SignalType):
+                # a plain string such as "changed" aggregates like its enum member
+                signal_type = next(
+                    (
+                        member
+                        for member in self.instance.observables.get(name, ())
+                        if member == signal_type
+                    ),
+                    signal_type,
+                )
             value = self._captured_values.get(name, None)
             aggregated = aggregate(signal_type, signals, value=value)
 

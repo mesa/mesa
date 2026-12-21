@@ -84,6 +84,26 @@ def test_batch_observable_basic():
     assert signal.signal_type == ObservableSignals.CHANGED
 
 
+@pytest.mark.parametrize(
+    "subscribed_as", [ObservableSignals.CHANGED, "changed"], ids=["enum", "string"]
+)
+def test_batch_aggregates_plain_string_signal_type(subscribed_as):
+    """Signals sent as the string "changed" aggregate like ObservableSignals.CHANGED."""
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", subscribed_as, handler)
+
+    with obj.batch():
+        obj.notify("value", "changed", old=10, new=20)
+        obj.notify("value", "changed", old=20, new=30)
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 30
+    assert signal.signal_type == ObservableSignals.CHANGED
+
+
 def test_batch_observable_no_net_change():
     """Change value and change back, verify no signal emitted."""
     obj = MyObj(10)
