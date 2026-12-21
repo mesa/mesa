@@ -13,6 +13,7 @@ Each of these has an entry with before-and-after code in the [migration guide](h
 - **Cell connections keyed by coordinate** (#4361): `Cell.connections` is keyed by the neighbour's coordinate in every space, so the same lookup on a grid now returns a different cell without an error. Use the new `Cell.directions` to look up a neighbour by offset. `Cell.connect` no longer takes a `key`, and `move_relative` only works on grids.
 - **Grid movement follows the x/y axes** (#4672): `Grid2DMovingAgent` and `HexGridMovingAgent` direction names now match the physical positions of cells, with x to the east and y to the north. Existing `move()` calls go somewhere else, which can change results.
 - **Random number generation** (#4772, #4940): a model draws from a copy of the NumPy `Generator` it is given, so models built from the same generator or `Scenario` get the same draws instead of sharing one stream; spawn one generator per replication. `model.random` is seeded from 128 bits instead of 32, so seeded runs that use `model.random` give different results than before.
+- **Model runs** (#4905) no longer use `model.running` or `run_model()`. A run pauses when `run_for()` or `run_until()` reaches its time limit. Call `model.stop()` to end the run permanently and record a final row if collection is due.
 - **`Cell.position` is read-only** (#4604) on every space.
 - **Integer capacities** (#4405, #4574): cell capacities must be an integer or `None`, including the result of a `VoronoiGrid` capacity function. `VoronoiGrid` also accepts NumPy centroids.
 - **`ContinuousSpaceAgent` requires a `position`** (#4393), so an agent is never in the space without a valid position.
@@ -22,9 +23,9 @@ Each of these has an entry with before-and-after code in the [migration guide](h
 The Altair backend now draws what the Matplotlib backend draws: Matplotlib markers, colors, line widths and marker sizes (#4430, #4431, #4438, #4444, #4452, #4535, #4592), outlines (#4435, #4453), color normalization (#4426, #4533), grid cell proportions and lines (#4436, #4472, #4512), and network drawing with agents (#4464). `setup_agents` gets a `colorbar` option for agents colored by a number (#4763). Many fixes cover property layers, agent portrayals, SolaraViz reset and stepping, and the command console.
 
 ### Experimental
-- **Data collection**: datasets hand recorders a `Snapshot`, a `pyarrow.RecordBatch` with `time` as its first column, so all four recorders store the same data (#4630). Recorders record just before time advances, on a new `ModelSignals.TIME_ADVANCING` signal, so a continuous state is no longer stored one step late (#4418). The `DataRegistry` decides which datasets new agents join (#4342).
+- **Data collection**: datasets hand recorders a `Snapshot`, a `pyarrow.RecordBatch` with `time` as its first column, so all four recorders store the same data (#4630). Recorders record just before time advances, on a new `ModelSignals.TIME_ADVANCING` signal, so a continuous state is no longer stored one step late (#4418). `RecordingPolicy` replaces `DatasetConfig` and sets fixed recording times, so pausing and resuming a run leaves the recording schedule intact (#4941). The `DataRegistry` decides which datasets new agents join (#4342).
 - **Signals**: classes declare the signals they send with enums in `emitted_signals` (#4719), and computed properties track their evaluation with a single stack, which fixes cycle detection (#4373).
-- **Scenarios, continuous space, states and meta-agents** get many fixes, among them reproducible replications and manifests (#4542, #4727, #4769, #4863) and stricter input checks in `ContinuousSpace` (#4498, #4665, #4891).
+- **Scenarios, continuous space, states and meta-agents** get many fixes, among them reproducible replications and manifests (#4542, #4727, #4769, #4863, #4969) and stricter input checks in `ContinuousSpace` (#4498, #4665, #4891, #4898).
 
 ### Other improvements
 - `schedule_event()` and `schedule_recurring()` pass arguments to the callback, so there is no need to keep a `functools.partial` alive (#4881). Mesa warns when a scheduled callable is garbage-collected before it runs (#4374, #4584).
@@ -44,6 +45,7 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * Share grid line arguments between Matplotlib and Altair by @RITVIKKAMASETTY in #4593
 * Make Cell.position read-only on every space by @HarshDubey23 in #4604
 * Keep a sequential run_scenarios from advancing the scenarios' rng by @AshNicolus in #4772
+* model: add stop() to end a run, remove running and run_model() by @atul-upadhyay-7 in #4905
 ### 🧪 Experimental
 * fix(data_collection): collect() overwrites a same-time snapshot instead of duplicating it by @RudraDudhat2509 in #4148
 * Skip times after end_time in data recorders by @AshNicolus in #4280
@@ -109,6 +111,12 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * Add Snapshot and move the data recorders onto it by @quaquel in #4630
 * Write a DiskStore output's index as columns by @AshNicolus in #4379
 * docs: correct RNG compatibility description for Scenario instances by @arzaanxeng in #4801
+* Fix serialization of injected meta-agent methods by @CraftierTen5 in #4468
+* fix(continuous_space): keep wrapped positions within inclusive bounds by @DipayanDasgupta in #4851
+* Scenarios: commit semantics, durability option and MPI checks for DiskStore by @quaquel in #4222
+* fix(continuous_space): validate dimensions in continuous space by @DineshThumma9 in #4898
+* Replace DatasetConfig with RecordingPolicy by @quaquel in #4941
+* Keep the position of a generator that was already drawn from in the scenarios manifest by @quaquel in #4969
 ### 🛠 Enhancements made
 * fix(discrete_space): make FixedAgent removal idempotent by @piyushhh-glitch in #4367
 * perf(discrete_space): speed up Grid.empties using the empty property layer by @DYHARDx in #4547
@@ -201,6 +209,11 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * fix(viz): fall back to lines.color in PlotAltair when prop_cycle has no colors by @DipayanDasgupta in #4852
 * Convert NumPy bool weights before random.choices in select_random by @AshNicolus in #4383
 * fix(model): validate finite time inputs in scheduling and time progression by @anshgandhi68-sys in #4400
+* fix(viz): keep Matplotlib agent colorbar accurate for uniform values by @DipayanDasgupta in #4894
+* fix(viz): share Altair structure width and height with overlaid layers by @DipayanDasgupta in #4895
+* fix(discrete_space): accept NumPy integer dimensions in Grid by @T-Priyanshu in #4947
+* fix(viz): preserve explicit Altair outlines for nonfinite agent colors by @manavredhu in #4857
+* fix(discrete_space): reject non-finite cell_size and origin in Grid by @shreyansh-prasad in #4912
 ### ⚡ Performance improvements
 * perf(discrete_space): avoid redundant empty updates in Cell add_agent and remove_agent by @DYHARDx in #4493
 * perf(agentset): optimize weighted sampling using partial selection by @arzaanxeng in #4655
@@ -237,6 +250,9 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * Fix incorrect CommandConsole usage example in SolaraViz documentation by @arzaanxeng in #4519
 * docs: clarify supported sequence types in create_agents and AgentSet.set by @arzaanxeng in #4802
 * docs(discrete_space): document property layer shadowing of cell instance attributes by @DipayanDasgupta in #4896
+* Document function_args in the overview and the simulator migration notes by @HarshDubey23 in #4951
+* docs: clarify RNG state changes in AgentSet and CellCollection by @saquib27 in #4953
+* docs(viz): note Altair's 5000-row limit for plot components by @RITVIKKAMASETTY in #4967
 ### 🔧 Maintenance
 * fix(discrete_space): preserve CellCollection mappings during selection by @arzaanxeng in #4312
 * fix(viz): keep property layers with NaN cells visible by @atul-upadhyay-7 in #4326
@@ -276,6 +292,7 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * Keep a grid's dimensions when the given list changes by @AshNicolus in #4867
 * fix(viz): prevent stepping already stopped models by @arzaanxeng in #4839
 * fix(viz): handle node keys that aren't JSON-serializable in Altair networks by @DipayanDasgupta in #4854
+* Test the action lifecycle invariants under random use by @EwoutH in #4176
 
 ## New Contributors
 * @AradhyaTiwari10 made their first contribution in #4091
@@ -298,6 +315,8 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * @inanitynoupcase made their first contribution in #4795
 * @Rohan-Dedhia made their first contribution in #4425
 * @agastya-noone made their first contribution in #4864
+* @saquib27 made their first contribution in #4953
+* @shreyansh-prasad made their first contribution in #4912
 
 **Full Changelog**: https://github.com/mesa/mesa/compare/v4.0.0a1...v4.0.0a2
 
