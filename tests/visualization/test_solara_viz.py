@@ -1698,11 +1698,10 @@ def test_play_button_shows_play_after_the_model_stops():
     _, rc = solara.render(Page(), handle_error=False)
     try:
         rc.find(vw.Btn, children=["▶"]).widget.click()
-        for _ in range(100):
-            if not model.running:
-                break
+        deadline = time.monotonic() + 30
+        while rc.find(vw.Btn, children=["❚❚"]).widgets:
+            assert time.monotonic() < deadline
             time.sleep(0.02)
-        time.sleep(0.1)
         assert model.time == 3
         play = rc.find(vw.Btn, children=["▶"]).widget
         assert play.disabled
