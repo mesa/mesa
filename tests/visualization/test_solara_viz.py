@@ -1744,8 +1744,10 @@ def test_playback_does_not_step_after_pause(mocker):
         rc.close()
 
 
-def test_pause_and_play_during_a_step_keeps_one_play_loop():
+def test_pause_and_play_during_a_step_keeps_one_play_loop(mocker):
     """Pausing and playing again while a step runs leaves one loop stepping."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
 
     class SlowModel(mesa.Model):
         def __init__(self):
