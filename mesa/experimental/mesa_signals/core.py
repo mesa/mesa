@@ -461,6 +461,10 @@ def computed_property(
     A computed property must not assign to an Observable it depends on; doing
     so raises ValueError (cyclical dependency).
 
+    Only the computation's own reads count as dependencies. A value read through
+    ``peek()``, and anything an observer reads while the computation sends a
+    signal, does not.
+
     Args:
         func: The function to be decorated.
         dependencies: Optional iterable of (observable_name, signal_type) tuples to explicitly track.

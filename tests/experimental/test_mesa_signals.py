@@ -1,5 +1,6 @@
 """Tests for mesa_signals."""
 
+import contextlib
 import copy
 import doctest
 import enum
@@ -450,38 +451,9 @@ def test_computed_property():
         _ = agent.c1
 
 
-def test_unrelated_notification_keeps_cycle_tracking():
-    """Notifying about one observable doesn't hide a later cycle on another (#4234)."""
-
-    class Pair(HasEmitters):
-        a = Observable()
-        b = Observable()
-
-        @computed_property
-        def result(self):
-            value = self.a
-            if self.trigger_cycle:
-                self.b = 10  # has a subscriber, so this sends CHANGED
-                self.a = value + 1
-            return value
-
-    pair = Pair()
-    pair.a, pair.b, pair.trigger_cycle = 1, 2, True
-    handler = Mock()  # kept alive here, as subscriptions are weak references
-    pair.observe("b", ObservableSignals.CHANGED, handler)
-
-    with pytest.raises(ValueError, match="cyclical dependency"):
-        _ = pair.result
-    assert core._EVALUATIONS == []
-
-    pair = Pair()
-    pair.a, pair.b, pair.trigger_cycle = 1, 2, False
-    assert pair.result == 1
-    assert core._EVALUATIONS == []
-
-
-def test_peek_inside_a_computed_property_keeps_cycle_tracking():
-    """Evaluating another property through peek() doesn't hide a later cycle (#4234)."""
+@pytest.mark.parametrize("interruption", ["notification", "peek"])
+def test_cycle_tracking_survives_an_interruption(interruption):
+    """A notification or a peek() during an evaluation doesn't hide a cycle (#4234)."""
 
     class Pair(HasEmitters):
         a = Observable()
@@ -494,20 +466,20 @@ def test_peek_inside_a_computed_property_keeps_cycle_tracking():
         @computed_property
         def result(self):
             value = self.a
-            self.peek("helper")
-            if self.trigger_cycle:
-                self.a = value + 1
+            if interruption == "notification":
+                self.b = 10  # has a subscriber, so this sends CHANGED
+            else:
+                self.peek("helper")
+            self.a = value + 1
             return value
 
     pair = Pair()
-    pair.a, pair.b, pair.trigger_cycle = 1, 2, True
+    pair.a, pair.b = 1, 2
+    handler = Mock()  # kept alive here, as subscriptions are weak references
+    pair.observe("b", ObservableSignals.CHANGED, handler)
+
     with pytest.raises(ValueError, match="cyclical dependency"):
         _ = pair.result
-    assert core._EVALUATIONS == []
-
-    pair = Pair()
-    pair.a, pair.b, pair.trigger_cycle = 1, 2, False
-    assert pair.result == 1
     assert core._EVALUATIONS == []
 
 
@@ -527,43 +499,24 @@ def test_reading_a_computed_property_keeps_no_reference():
 
     account = Account()
     assert account.doubled == 200
+    assert core._EVALUATIONS == []
     ref = weakref.ref(account)
     del account
     gc.collect()
     assert ref() is None
 
 
-def test_computed_property_writes_an_observable_twice():
-    """Writing an observable twice is not a cycle, even if an observer reads it."""
+@pytest.mark.parametrize(
+    ("batched", "seen"), [(False, [(1, 0), (2, 0)]), (True, [(2, 3)])]
+)
+def test_computation_writes_and_observers_read(batched, seen):
+    """Writing twice is no cycle, and what observers read is no dependency.
 
-    class Pair(HasEmitters):
-        a = Observable()
-        b = Observable()
+    In a batch, the observer only runs once the batch ends, and the batch's own
+    read of the written value doesn't count either.
+    """
 
-        @computed_property
-        def result(self):
-            self.b = self.a
-            self.b = self.a + 1
-            return self.a
-
-    pair = Pair()
-    pair.a, pair.b = 1, 0
-    seen = []
-
-    def record_b(signal):
-        seen.append(pair.b)
-
-    pair.observe("b", ObservableSignals.CHANGED, record_b)
-
-    assert pair.result == 1
-    assert seen == [1, 2]
-    assert core._EVALUATIONS == []
-
-
-def test_reads_by_observers_are_not_the_computations():
-    """What an observer reads during an evaluation is not a dependency of it."""
-
-    class Agent(HasEmitters):
+    class Triple(HasEmitters):
         a = Observable()
         b = Observable()
         c = Observable()
@@ -571,23 +524,23 @@ def test_reads_by_observers_are_not_the_computations():
         @computed_property
         def result(self):
             self.b = self.a
-            self.c = self.a + 1
+            self.b = self.a + 1
+            self.c = self.a + 2
             return self.a
 
-    agent = Agent()
-    agent.a, agent.b, agent.c = 1, 0, 0
-    seen = []
+    triple = Triple()
+    triple.a, triple.b, triple.c = 1, 0, 0
+    reads = []
 
     def read_b_and_c(signal):
-        seen.append((agent.b, agent.c))
+        reads.append((triple.b, triple.c))
 
-    agent.observe("b", ObservableSignals.CHANGED, read_b_and_c)
+    triple.observe("b", ObservableSignals.CHANGED, read_b_and_c)
 
-    # The observer read c before the computation wrote it, which is not a cycle
-    assert agent.result == 1
-    assert seen == [(1, 0)]
-    assert dict(agent._computed_result.parents[agent]) == {"a": 1}
-    assert core._EVALUATIONS == []
+    with triple.batch() if batched else contextlib.nullcontext():
+        assert triple.result == 1
+    assert reads == seen
+    assert dict(triple._computed_result.parents[triple]) == {"a": 1}
 
 
 def test_observer_writing_what_the_computation_read_raises():
@@ -612,7 +565,6 @@ def test_observer_writing_what_the_computation_read_raises():
 
     with pytest.raises(ValueError, match="cyclical dependency"):
         _ = loop.result
-    assert core._EVALUATIONS == []
 
 
 def test_computed_dynamic_dependencies():

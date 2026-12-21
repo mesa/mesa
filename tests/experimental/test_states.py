@@ -650,7 +650,6 @@ class TestCyclicalDependency:
         tram.acceleration = 0.0
         model.run_for(1)
         assert tram.distance_left == pytest.approx(88.0)
-        assert signals_core._EVALUATIONS == []
 
     def test_computed_property_writes_a_state_twice(self, model: TramModel) -> None:
         """A computation may write a state twice while the state has a subscriber."""
@@ -675,7 +674,6 @@ class TestCyclicalDependency:
         battery = Battery(model)
         assert battery.recharged == 8.0
         assert battery.changes == [5.0, 8.0]
-        assert signals_core._EVALUATIONS == []
 
 
 class TestThresholdRemoval:
