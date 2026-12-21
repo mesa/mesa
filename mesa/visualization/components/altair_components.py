@@ -116,7 +116,11 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
             colors = list(measure.values())
         else:
             # Matplotlib's colour cycle, in the order the measures are given
-            cycle = rcParams["axes.prop_cycle"].by_key()["color"]
+            cycle = (
+                rcParams["axes.prop_cycle"]
+                .by_key()
+                .get("color", [rcParams["lines.color"]])
+            )
             colors = [cycle[i % len(cycle)] for i in range(len(measures_to_plot))]
         color_args = {
             "scale": alt.Scale(

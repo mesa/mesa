@@ -20,6 +20,28 @@ This namespace contains experimental features. These are under development, and 
    :members:
 ```
 
+## Data Collection
+
+A dataset, such as a `ModelDataSet` or `AgentDataSet`, describes what can be observed, and `take_snapshot` captures it at one moment as an Arrow record batch. Recorders store these snapshots over time.
+
+Every column of a snapshot has one type, given by the schema of its dataset. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
+
+```python
+model.data_registry.track_model(model, "economy", "mean_wealth")
+# mean_wealth starts at 0, so its column becomes an int column,
+# and recording 0.5 later raises a TypeError
+```
+
+Give such a field a type in the schema, or start it with a value of the right type:
+
+```python
+model.data_registry.track_model(
+    model, "economy", "mean_wealth", schema={"mean_wealth": float}
+)
+```
+
+The error message says which column failed, where its type came from, and how to allow the values.
+
 ## Locations
 
 ```{eval-rst}
@@ -54,6 +76,8 @@ This namespace contains experimental features. These are under development, and 
 ## Signals
 
 Signals let objects react to changes in other objects. Declare an `Observable` as a class attribute of a `HasEmitters` subclass; assigning a new value to it emits a signal to every subscribed handler. `ObservableList` does the same for a list and also signals changes made in place, and `computed_property` derives a cached value from observables.
+
+Signals are not thread-safe. Computed properties and the rates of a `ContinuousState` must not be evaluated in several threads of one process at the same time, for example by stepping two models in parallel threads. Models in separate processes, or several models used in turn in one thread, are fine.
 
 A class declares the signals it sends in the class attribute `emitted_signals`, which maps an emitter name to an enum of signal types or to a set of them. A signal that is sent directly with `notify` must be declared there. A method decorated with `emit` sends a signal each time it is called and declares that signal itself. Declarations under the same name are combined, also with those of parent classes, so a subclass adds signals by declaring a new enum. Signals are compared by their value, so two enums under one name can't have members with the same value. An emitter name can't also be the name of an observable.
 

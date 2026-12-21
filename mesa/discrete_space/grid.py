@@ -217,6 +217,10 @@ class Grid(DiscreteSpace[T]):
 
             grid.sugar[:] = 0    # correct
             grid.sugar = array   # wrong — breaks cell access
+
+        Only grid and cell-class attributes are checked for collisions; a layer
+        with the same name as an attribute stored in a custom cell's
+        ``__dict__`` will shadow it until the layer is removed.
         """
         array = np.full(self.dimensions, default_value, dtype=dtype)
         self._attach_property_layer(name, array, read_only=read_only)
@@ -233,6 +237,10 @@ class Grid(DiscreteSpace[T]):
 
             grid.sugar[:] = 0    # correct
             grid.sugar = array   # wrong — breaks cell access
+
+        Only grid and cell-class attributes are checked for collisions; a layer
+        with the same name as an attribute stored in a custom cell's
+        ``__dict__`` will shadow it until the layer is removed.
         """
         if tuple(array.shape) != tuple(self.dimensions):
             raise ValueError(
