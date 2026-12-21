@@ -364,6 +364,23 @@ if model.time >= 100:
 
 - Ref: [PR #3328](https://github.com/mesa/mesa/pull/3328)
 
+### `model.running` and `Model.run_model()` replaced by `stop()`
+A run now ends only through `model.stop()`. `model.running` and `Model.run_model()` are gone: `run_for` and `run_until` return a paused model that can be run again, and `model.stopped` says whether the run has been stopped. After a stop, `run_for`, `run_until` and `step` raise `RuntimeError`, so the state and the recorded data stay as the run left them. `run_for` and `run_until` also no longer send `RUN_ENDED`, so they no longer give the recorders a final row; a model that needs one calls `stop()`, which records it when the stop lands on a scheduled collection time.
+
+```python
+# Old
+while model.running:
+    model.step()
+
+model.run_model()
+
+# New
+model.run_for(100)
+model.stop()
+```
+
+- Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
+
 ### Any sized sequence is spread across agents
 `create_agents()` and `AgentSet.set()` used to spread only `list`, `tuple`, `numpy.ndarray` and `pandas.Series`, and broadcast everything else as one shared value. Any sized, ordered sequence is now spread, which adds `range`, `collections.deque`, `array.array` and `pandas.Index`. The length check applies to all of them, so a mismatch raises instead of silently broadcasting.
 
@@ -788,7 +805,7 @@ With each update, resolve all errors and warnings, before updating to the next o
 
 #### Reserved variables
 Currently, we have reserved the following variables:
-  - Model: `agents`, `current_id`, `random`, `running`, `steps`, `time`.
+  - Model: `agents`, `current_id`, `random`, `steps`, `time`.
   - Agent: `unique_id`, `model`.
 
 Reserved names are managed by Mesa and should not be used for custom state; this does not make every listed attribute immutable.
