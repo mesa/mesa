@@ -116,7 +116,8 @@ class Grid(DiscreteSpace[T]):
         """
         super().__init__(capacity=capacity, random=random, cell_klass=cell_klass)
         self.torus = torus
-        self.dimensions = dimensions
+        # A copy, so changing the caller's list later doesn't resize the grid
+        self.dimensions = dimensions[:]
         self._try_random = True
         self._ndims = len(dimensions)
         self._validate_parameters()
@@ -216,6 +217,10 @@ class Grid(DiscreteSpace[T]):
 
             grid.sugar[:] = 0    # correct
             grid.sugar = array   # wrong — breaks cell access
+
+        Only grid and cell-class attributes are checked for collisions; a layer
+        with the same name as an attribute stored in a custom cell's
+        ``__dict__`` will shadow it until the layer is removed.
         """
         array = np.full(self.dimensions, default_value, dtype=dtype)
         self._attach_property_layer(name, array, read_only=read_only)
@@ -232,6 +237,10 @@ class Grid(DiscreteSpace[T]):
 
             grid.sugar[:] = 0    # correct
             grid.sugar = array   # wrong — breaks cell access
+
+        Only grid and cell-class attributes are checked for collisions; a layer
+        with the same name as an attribute stored in a custom cell's
+        ``__dict__`` will shadow it until the layer is removed.
         """
         if tuple(array.shape) != tuple(self.dimensions):
             raise ValueError(
@@ -312,9 +321,8 @@ class Grid(DiscreteSpace[T]):
             include_center=include_center, radius=radius
         )
         mask = np.zeros(self.dimensions, dtype=bool)
-        coords = np.array([c.coordinate for c in neighborhood])
-        if coords.size:
-            mask[tuple(coords[:, i] for i in range(coords.shape[1]))] = True
+        for c in neighborhood:
+            mask[c.coordinate] = True
         return mask
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
@@ -352,7 +360,7 @@ class Grid(DiscreteSpace[T]):
             for i, (c, d) in enumerate(zip(coord, self.dimensions)):
                 if (
                     c == d
-                    and abs(position[i] - origin[i] - d * cell_size[i])
+                    and abs(position[i] - (origin[i] + d * cell_size[i]))
                     <= 1e-9 * cell_size[i]
                 ):
                     coord[i] = d - 1
@@ -739,10 +747,21 @@ class HexGrid(Grid[T]):
         if self.torus:
             position = np.array([position[0] % extents[0], position[1] % extents[1]])
         else:
-            for i, value in enumerate(position):
+            # Cell centers start at y = 0 and, on odd rows, x = 0, so the
+            # hexagons reach half a cell width left (only if there is an odd
+            # row) and one radius below and above the layout.
+            lower = (
+                0.0 if self.dimensions[1] == 1 else -cell_sizes[0] / 2,
+                -1.0,
+            )
+            upper = (extents[0], extents[1] - cell_sizes[1] + 1.0)
+            for value, low, high, size in zip(
+                position, lower, upper, cell_sizes, strict=True
+            ):
                 # Like Grid.find_nearest_cell, a position within a
-                # billionth of a cell past the upper edge counts as on it.
-                if value < 0 or value > extents[i] + 1e-9 * cell_sizes[i]:
+                # billionth of a cell past an edge counts as on it.
+                tolerance = 1e-9 * size
+                if value < low - tolerance or value > high + tolerance:
                     raise ValueError(
                         f"Position {position.tolist()} is outside grid bounds. "
                         f"Dimensions: {self.dimensions}"

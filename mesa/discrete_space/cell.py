@@ -121,7 +121,8 @@ class Cell:
         super().__init__()
         self.coordinate = coordinate  # Logical index
         if position is not None:
-            position = np.asarray(position, dtype=float)
+            # Copied, so the caller's array stays writeable and can't move the cell
+            position = np.array(position, dtype=float)
             position.flags.writeable = False
         self._position = position  # Physical position
         self.connections: dict[Coordinate, Cell] = {}
@@ -375,6 +376,20 @@ class Cell:
         }
         state[1]["_directions"] = None  # rebuilt on first use
         return state
+
+    def __setstate__(self, state):
+        """Restore the state of the Cell.
+
+        Copying and pickling make arrays writeable again, so the position is
+        made read-only here, as it is when the cell is created.
+        """
+        dict_state, slot_state = state
+        if dict_state:
+            self.__dict__.update(dict_state)
+        for name, value in slot_state.items():
+            setattr(self, name, value)
+        if self._position is not None:
+            self._position.flags.writeable = False
 
     def _clear_cache(self) -> None:
         """Invalidate all live neighborhood caches after a topology change.

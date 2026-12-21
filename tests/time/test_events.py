@@ -548,6 +548,41 @@ class TestEventListPeekAhead:
         event_times = [e.time for e in events]
         assert event_times == sorted(times)[:5]
 
+    def test_peek_one_returns_first_without_removing(self):
+        el = EventList()
+        for t in [5.0, 1.0, 3.0]:
+            el.add_event(Event(t, _noop))
+
+        [event] = el.peek_ahead()
+        assert event.time == 1.0
+        assert len(el) == 3
+        assert el.pop_event() is event
+
+    def test_peek_drops_canceled_events_at_the_front(self):
+        el = EventList()
+        first = Event(1.0, _noop)
+        second = Event(2.0, _noop)
+        el.add_event(first)
+        el.add_event(second)
+        first.cancel()
+
+        assert el.peek_ahead() == [second]
+        # the canceled event is dropped, and the count stays consistent
+        assert el._n_canceled == 0
+        assert len(el) == 1
+        assert not el.is_empty()
+
+    def test_peek_only_canceled_raises(self):
+        el = EventList()
+        event = Event(1.0, _noop)
+        el.add_event(event)
+        event.cancel()
+
+        with pytest.raises(IndexError):
+            el.peek_ahead()
+        assert el.is_empty()
+        assert el._n_canceled == 0
+
 
 class TestEventListPop:
     def test_pop_returns_earliest(self):
@@ -1493,6 +1528,44 @@ class TestEventGeneratorPauseResume:
         # resume() schedules a new event too, so this must not double up either.
         assert calls == [1.0, 2.0, 3.0, 4.0]
 
+    def test_pause_from_interval(self, setup):
+        """Pausing in the interval leaves only the resumed schedule."""
+        model, _ = setup
+        calls = []
+
+        def dispatch():
+            calls.append(model.time)
+
+        def delay(model):
+            if model.time == 1:
+                gen.pause()
+            return 5
+
+        gen = model.schedule_recurring(dispatch, Schedule(start=1, interval=delay))
+        model.run_until(2)
+        assert gen.state is EventGeneratorState.PAUSED
+        assert gen.next_scheduled_time is None
+
+        gen.resume()
+        model.run_until(13)
+        assert calls == [1, 7, 12]
+
+    def test_cancel_from_interval(self, setup):
+        """Canceling in the interval leaves no scheduled execution."""
+        model, fn = setup
+
+        def delay(model):
+            gen.cancel()
+            return 5
+
+        gen = model.schedule_recurring(fn, Schedule(start=1, interval=delay))
+        model.run_until(2)
+        assert gen.state is EventGeneratorState.CANCELED
+        assert gen.next_scheduled_time is None
+
+        model.run_until(13)
+        fn.assert_called_once_with()
+
     def test_pause_resume_in_the_last_callback_respects_count(self, setup):
         """The count is used up before the call, so resume() finishes instead."""
         model, _ = setup
@@ -1665,6 +1738,27 @@ class TestEventGeneratorWeakref:
         assert gen.state is EventGeneratorState.CANCELED
         assert call_count[0] == 1
 
+    def test_collected_callback_cancels_generator_when_warning_raises(self):
+        model = Model()
+
+        def temp_func():
+            pass
+
+        gen = model.schedule_recurring(temp_func, Schedule(interval=1.0))
+        model.run_for(1.0)
+        del temp_func
+        gc.collect()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            with pytest.raises(RuntimeWarning, match="temp_func"):
+                model.run_for(1.0)
+
+        assert gen.state is EventGeneratorState.CANCELED
+        assert gen.is_active is False
+        assert gen.next_scheduled_time is None
+        assert gen not in model._event_generators
+
     def test_removed_agents_partial_stops_the_generator(self):
         class Sheep(Agent):
             def __init__(self, model):
@@ -1743,3 +1837,85 @@ class TestEventGeneratorWeakref:
             model.run_for(5.0)
         assert len(record) == 2
         assert model.gen.state is EventGeneratorState.CANCELED
+
+    def test_self_removing_callback_cancels_without_ghost_event(self):
+        intervals = []
+
+        class EphemeralAgent(Agent):
+            def act(self):
+                self.remove()
+
+            def next_interval(self, model):
+                intervals.append((self._removed, model.time))
+                return 1.0
+
+        model = Model(rng=42)
+        agent = EphemeralAgent(model)
+        gen = model.schedule_recurring(
+            agent.act, Schedule(interval=agent.next_interval)
+        )
+        model.run_for(1.0)
+
+        assert gen.state is EventGeneratorState.CANCELED
+        assert gen.next_scheduled_time is None
+        assert gen not in model._event_generators
+        assert intervals == [(False, 0.0)]
+
+    def test_self_removing_partial_and_paused_cancel_immediately(self):
+        calls = []
+
+        class EphemeralAgent(Agent):
+            def __init__(self, model):
+                super().__init__(model)
+                self._act = partial(self.act, "tick")
+
+            def act(self, label):
+                calls.append(label)
+                self.gen.pause()
+                self.remove()
+
+        model = Model(rng=42)
+        agent = EphemeralAgent(model)
+        agent.gen = model.schedule_recurring(agent._act, Schedule(interval=1.0))
+        model.run_for(1.0)
+
+        assert calls == ["tick"]
+        assert agent.gen.state is EventGeneratorState.CANCELED
+        assert agent.gen.next_scheduled_time is None
+        assert agent.gen not in model._event_generators
+
+    def test_self_removing_callback_at_count_limit_ends_finished(self):
+        class EphemeralAgent(Agent):
+            def act(self):
+                self.remove()
+
+        model = Model(rng=42)
+        agent = EphemeralAgent(model)
+        gen = model.schedule_recurring(agent.act, Schedule(interval=1.0, count=1))
+        model.run_for(1.0)
+
+        assert gen.state is EventGeneratorState.FINISHED
+        assert gen.execution_count == 1
+        assert gen.next_scheduled_time is None
+
+    def test_removing_other_agent_does_not_cancel_own_generator(self):
+        class RemoverAgent(Agent):
+            def __init__(self, model, target):
+                super().__init__(model)
+                self.target = target
+                self.ticks = 0
+
+            def act(self):
+                self.ticks += 1
+                if self.ticks == 1:
+                    self.target.remove()
+
+        model = Model(rng=42)
+        victim = Agent(model)
+        remover = RemoverAgent(model, victim)
+        gen = model.schedule_recurring(remover.act, Schedule(interval=1.0))
+        model.run_for(3.0)
+
+        assert remover.ticks == 3
+        assert gen.state is EventGeneratorState.ACTIVE
+        assert victim not in model.agents

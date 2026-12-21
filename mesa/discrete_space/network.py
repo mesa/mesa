@@ -74,7 +74,7 @@ class Network(DiscreteSpace[Cell]):
         # Create cells and gather KD-Tree data simultaneously
         for node_id in self.G.nodes:
             try:
-                pos = np.array(node_positions[node_id])
+                pos = node_positions[node_id]
             except KeyError as e:
                 raise SpaceException(
                     f"Node ID '{node_id}' is missing from the provided layout dictionary."

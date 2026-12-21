@@ -238,13 +238,33 @@ def test_write_and_read_scenarios_manifest_round_trips_parameters(tmp_path):
         assert restored.label == original.label
 
 
-def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path):
-    """The reconstructed scenario's rng produces the identical stream as the original."""
-    scenario = Scenario(rng=42, scenario_id=0)
+@pytest.mark.parametrize(
+    "entropy",
+    [
+        pytest.param(42, id="integer"),
+        pytest.param([123, 456], id="list"),
+        pytest.param(
+            np.random.SeedSequence(42).generate_state(4),
+            id="numpy-uint32-array",
+        ),
+        pytest.param(
+            np.array([2**40 + 1, 2**63 + 1], dtype=np.uint64),
+            id="numpy-uint64-array",
+        ),
+    ],
+)
+@pytest.mark.parametrize("pool_size", [4, 8])
+def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path, pool_size, entropy):
+    """The reconstructed scenario's rng produces the identical stream."""
+    scenario = Scenario(
+        rng=np.random.SeedSequence(entropy, pool_size=pool_size),
+        scenario_id=0,
+    )
     write_scenarios_manifest(tmp_path, [scenario])
 
     [restored] = read_scenarios_manifest(tmp_path, Scenario)
 
+    assert restored.seed_sequence.pool_size == pool_size
     assert [scenario.rng.random() for _ in range(5)] == [
         restored.rng.random() for _ in range(5)
     ]
@@ -262,6 +282,14 @@ def test_scenarios_manifest_casts_numpy_scalars_to_python_native(tmp_path):
     [restored] = read_scenarios_manifest(tmp_path, Scenario)
     assert restored.weight == 1.5
     assert restored.count == 3
+
+
+def test_scenarios_manifest_rejects_numpy_array_parameters(tmp_path):
+    """Array entropy support does not change parameter serialization."""
+    scenario = Scenario(rng=42, values=np.array([1, 2]))
+
+    with pytest.raises(TypeError, match="ndarray is not JSON-serializable"):
+        write_scenarios_manifest(tmp_path, [scenario])
 
 
 def test_write_scenarios_manifest_fails_if_already_exists(tmp_path):

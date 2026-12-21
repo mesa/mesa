@@ -242,21 +242,66 @@ def test_suppress_nesting():
     handler.assert_called_once()
 
 
-def test_batch_error_discards():
-    """Exception inside batch, verify no signals dispatched."""
+def test_batch_error_still_dispatches():
+    """Changes made before an exception in a batch are kept, so they are signaled."""
+
+    class Doubler(HasEmitters):
+        value = Observable()
+        items = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 10
+            self.items = [1]
+
+        @computed_property
+        def double(self):
+            return self.value * 2
+
+        @computed_property
+        def total(self):
+            return sum(self.items)
+
+    obj = Doubler()
+    assert (obj.double, obj.total) == (20, 1)
+    value_handler, list_handler = Mock(), Mock()
+    obj.observe("value", ObservableSignals.CHANGED, value_handler)
+    obj.observe("items", ListSignals.SET, list_handler)
+
+    with pytest.raises(ValueError, match="test error"), obj.batch():
+        obj.value = 15
+        obj.value = 20
+        obj.items.append(2)
+        raise ValueError("test error")
+
+    # One aggregated signal per name, as for a batch that exits normally
+    value_handler.assert_called_once()
+    assert value_handler.call_args[0][0].additional_kwargs == {"old": 10, "new": 20}
+    list_handler.assert_called_once()
+    assert list_handler.call_args[0][0].additional_kwargs == {
+        "old": [1],
+        "new": [1, 2],
+    }
+    # Computed properties follow the values instead of keeping stale ones
+    assert (obj.value, obj.double) == (20, 40)
+    assert (obj.items, obj.total) == ([1, 2], 3)
+
+
+def test_nested_batch_error_dispatches_at_outer_exit():
+    """An inner batch that raises merges into the outer one, which dispatches once."""
     obj = MyObj(10)
     handler = Mock()
     obj.observe("value", ObservableSignals.CHANGED, handler)
 
-    try:
-        with obj.batch():
+    with obj.batch():
+        with pytest.raises(ValueError), obj.batch():
             obj.value = 20
             raise ValueError("test error")
-    except ValueError:
-        pass
+        handler.assert_not_called()  # still inside the outer batch
+        obj.value = 30
 
-    handler.assert_not_called()
-    assert obj.value == 20  # value was still set
+    handler.assert_called_once()
+    assert handler.call_args[0][0].additional_kwargs == {"old": 10, "new": 30}
 
 
 def test_suppress_inside_batch():
@@ -290,8 +335,8 @@ def test_batch_inside_suppress():
     handler.assert_not_called()
 
 
-def test_batch_computed_staleness():
-    """Computed returns stale value during batch, correct value after flush."""
+def test_batch_computed_during_batch():
+    """Computed is current during a batch and after one that ends where it started."""
     obj = ComputedObj(10)
 
     # Access to initialize the computed
@@ -302,12 +347,71 @@ def test_batch_computed_staleness():
 
     with obj.batch():
         obj.base = 20
-        # During batch, computed may be stale
-        # (dirty notification hasn't fired yet)
+        # marked dirty right away, so this read is current
+        assert obj.doubled == 40
 
-    # After batch, computed should be updated
+    # one signal, though doubled was clean again when the batch ended
     handler.assert_called_once()
+    assert handler.call_args[0][0].additional_kwargs == {"old": 20}
     assert obj.doubled == 40
+
+    # doubled is dirty when the next batch starts. It was last computed for
+    # base == 20, so the read inside marks it clean without evaluating it.
+    obj.base = 11
+    with obj.batch():
+        obj.base = 20
+        assert obj.doubled == 40
+        obj.base = 11
+
+    assert obj.doubled == 22
+
+
+def test_batch_computed_list_after_net_zero_change():
+    """A computed over an ObservableList, first read inside a net-zero batch, is current after it."""
+
+    class Basket(ListObj):
+        @computed_property
+        def total(self):
+            return sum(self.items)
+
+    obj = Basket()
+    obj.items.append(10)
+
+    with obj.batch():
+        obj.items.append(1)
+        assert obj.total == 11
+        obj.items.pop()
+
+    assert obj.total == 10
+
+
+def test_batch_does_not_evaluate_computed():
+    """A batch doesn't evaluate a computed itself, so its inputs may pass through values it can't handle."""
+
+    class Ratio(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.a = 6
+            self.b = 3
+
+        @computed_property
+        def ratio(self):
+            return self.a / self.b
+
+    obj = Ratio()
+    assert obj.ratio == 2
+    handler = Mock()
+    obj.observe("ratio", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.b = 0  # nothing reads ratio here
+        obj.b = 2
+
+    handler.assert_called_once()
+    assert obj.ratio == 3
 
 
 def test_batch_computed_on_other_object():
@@ -326,6 +430,18 @@ def test_batch_computed_on_other_object():
     handler.assert_called_once()
     assert handler.call_args[0][0].additional_kwargs == {"old": 20}
     assert reader.doubled == 60
+
+    # A batch on source marks doubled dirty right away. reader isn't batching,
+    # so it signals as it would without the batch on source.
+    handler.reset_mock()
+    with source.batch():
+        source.value = 40
+        assert reader.doubled == 80
+        source.value = 50
+
+    olds = [call.args[0].additional_kwargs for call in handler.call_args_list]
+    assert olds == [{"old": 60}, {"old": 80}]
+    assert reader.doubled == 100
 
 
 def test_suppress_computed_staleness():

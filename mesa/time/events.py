@@ -72,6 +72,11 @@ def _is_owner_gone(agent_owned: bool, agent_ref: ReferenceType[Any] | None) -> b
     return agent is None or agent._removed
 
 
+def _is_owner_removed(function: Callable[..., Any]) -> bool:
+    """Return whether the callable is owned by an agent that was removed."""
+    return bool(getattr(get_owner(function)[1], "_removed", False))
+
+
 def _warn_callable_collected(name: str, what: str) -> None:
     """Warn that a callable was garbage-collected while it was still scheduled."""
     warnings.warn(
@@ -174,7 +179,7 @@ class Event:
                 # reference to its method is expected and stays silent.
                 if not _is_owner_gone(self._agent_owned, self._agent_ref):
                     _warn_callable_collected(self._fn_name, "event")
-            elif not getattr(get_owner(fn)[1], "_removed", False):
+            elif not _is_owner_removed(fn):
                 fn(*self.function_args, **self.function_kwargs)
 
     def cancel(self) -> None:
@@ -410,13 +415,13 @@ class EventGenerator:
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
         fn = self.function() if self.function is not None else None
-        if fn is None or getattr(get_owner(fn)[1], "_removed", False):
+        if fn is None or _is_owner_removed(fn):
             # Cancel the generator if weakref is dead or its agent was removed.
+            self._end(EventGeneratorState.CANCELED)
             # A dead callable is only worth a warning if its agent isn't gone: a
             # removed agent is collected right away, so it also shows up as dead.
             if fn is None and not _is_owner_gone(self._agent_owned, self._agent_ref):
                 _warn_callable_collected(self._fn_name, "event generator")
-            self._end(EventGeneratorState.CANCELED)
             return
 
         # Use up the count before the call, so a callback that pauses and
@@ -430,6 +435,9 @@ class EventGenerator:
             if self._count_used_up():
                 if self.is_active:
                     self._end(EventGeneratorState.FINISHED)
+            elif _is_owner_removed(fn):
+                if self.is_active:
+                    self._end(EventGeneratorState.CANCELED)
             elif (
                 self._state is EventGeneratorState.ACTIVE
                 and self._current_event is None
@@ -443,8 +451,8 @@ class EventGenerator:
         """Schedule the next execution at now + interval, not before schedule.start.
 
         Returns:
-            True if it was scheduled. False if it would pass schedule.end;
-            the generator is then FINISHED.
+            True if scheduled. False if the interval callable paused, canceled
+            or rescheduled the generator, or if passing schedule.end finished it.
 
         Raises:
             Exception: Whatever computing the interval raised; the generator
@@ -455,6 +463,11 @@ class EventGenerator:
         except Exception:
             self._end(EventGeneratorState.FAILED)
             raise
+        if (
+            self._state is not EventGeneratorState.ACTIVE
+            or self._current_event is not None
+        ):
+            return False
         if self.schedule.start is not None:
             # Only matters for a resume before the first execution.
             next_time = max(next_time, self.schedule.start)
@@ -694,7 +707,7 @@ class EventList:
             self.compact()
 
     def peek_ahead(self, n: int = 1) -> list[Event]:
-        """Look at the first n non-canceled event in the event list.
+        """Look at the first n non-canceled events in the event list.
 
         Args:
             n (int): The number of events to look ahead
@@ -706,16 +719,24 @@ class EventList:
             IndexError: If the eventlist is empty
 
         Notes:
-            this method can return a list shorted then n if the number of non-canceled events on the event list
-            is less than n.
+            This method can return a list shorter than n if the number of
+            non-canceled events on the event list is less than n. Canceled
+            events at the front of the list are dropped on the way, so looking
+            at the next event only costs O(1) on average.
 
         """
-        # look n events ahead
-        if self.is_empty():
+        events = self._events
+        while events and events[0].CANCELED:
+            heappop(events)
+            self._n_canceled -= 1
+
+        if not events:
             raise IndexError("event list is empty")
+        if n == 1:
+            return [events[0]]
 
         # Filter out canceled events and get n smallest in correct chronological order
-        return nsmallest(n, (e for e in self._events if not e.CANCELED))
+        return nsmallest(n, (e for e in events if not e.CANCELED))
 
     def pop_event(self) -> Event:
         """Pop the first element from the event list."""

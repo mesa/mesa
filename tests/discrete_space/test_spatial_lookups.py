@@ -1,5 +1,6 @@
 """Test the spatial lookups and physical positioning of different discrete spaces."""
 
+import copy
 import math
 import pickle
 import random
@@ -69,6 +70,17 @@ def test_grid_upper_edge_survives_rounding(n, width, origin):
     assert grid.find_nearest_cell([edge, edge]).coordinate == (n - 1, n - 1)
     with pytest.raises(ValueError):
         grid.find_nearest_cell([edge + 1e-6, edge])
+
+
+def test_grid_upper_edge_with_large_origin():
+    """A large origin preserves the exact upper edge but excludes the next float."""
+    grid = OrthogonalMooreGrid(
+        (10, 12), origin=(0.0, 5_000_000.0), cell_size=0.1, random=random.Random(42)
+    )
+    edge = grid.origin[1] + grid.height * grid.cell_size[1]
+    assert grid.find_nearest_cell([0.25, edge]).coordinate == (2, 11)
+    with pytest.raises(ValueError, match="outside grid bounds"):
+        grid.find_nearest_cell([0.25, math.nextafter(edge, math.inf)])
 
 
 @pytest.mark.parametrize(
@@ -143,13 +155,22 @@ def test_grid_cell_position_is_read_only():
     ],
     ids=["orthogonal", "hex", "network", "voronoi"],
 )
-def test_cell_position_cannot_be_changed(make_space):
+@pytest.mark.parametrize("method", ["original", "deepcopy", "pickle"])
+def test_cell_position_cannot_be_changed(make_space, method):
     """No space lets a cell move away from where its KD-tree has it (#4588)."""
     space = make_space()
+    # Orthogonal grids cache cell centers on first access.
+    assert not next(iter(space.all_cells)).position.flags.writeable
+    if method == "deepcopy":
+        space = copy.deepcopy(space)
+    elif method == "pickle":
+        space = pickle.loads(pickle.dumps(space))  # noqa: S301
+
     for cell in space.all_cells:
+        assert cell.position.flags.writeable is False
         before = cell.position.copy()
         with pytest.raises(ValueError):
-            cell.position += 1.0
+            cell.position[:] = before + 1.0
         with pytest.raises(AttributeError):
             cell.position = before + 1.0
         np.testing.assert_array_equal(cell.position, before)
@@ -163,6 +184,38 @@ def test_cell_given_position_is_stored_as_read_only_floats():
     np.testing.assert_array_equal(cell.position, [1.0, 2.0])
     with pytest.raises(ValueError):
         cell.position[0] = 5.0
+
+
+@pytest.mark.parametrize("method", ["copy", "deepcopy", "pickle"])
+def test_single_cell_position_stays_read_only(method):
+    """Copying or pickling a single cell keeps its position read-only."""
+    cell = Cell((0, 0), position=[1, 2])
+    if method == "copy":
+        restored = copy.copy(cell)
+    elif method == "deepcopy":
+        restored = copy.deepcopy(cell)
+    else:
+        restored = pickle.loads(pickle.dumps(cell))  # noqa: S301
+
+    assert restored.position.flags.writeable is False
+    with pytest.raises(ValueError):
+        restored.position[0] = 5.0
+    np.testing.assert_array_equal(restored.position, [1.0, 2.0])
+
+
+def test_cell_position_is_a_copy_of_the_given_array():
+    """A cell neither freezes the caller's array nor moves when the caller changes it."""
+    position = np.array([1.0, 2.0])
+    points = np.array([[0.0, 0.0], [5.0, 5.0]])
+    cell = Cell((0, 0), position=position)
+    row_cells = [Cell(i, position=point) for i, point in enumerate(points)]
+
+    position[0] = 3.0
+    points += 10.0
+
+    np.testing.assert_array_equal(cell.position, [1.0, 2.0])
+    np.testing.assert_array_equal(row_cells[0].position, [0.0, 0.0])
+    np.testing.assert_array_equal(row_cells[1].position, [5.0, 5.0])
 
 
 def test_hex_grid_lookups():
@@ -194,7 +247,7 @@ def test_hex_grid_lookups():
     # The exact upper edge still belongs to the last cell, including on
     # shifted odd rows.
     assert grid.find_nearest_cell([width_px, 1.5]).coordinate == (3, 1)
-    assert grid.find_nearest_cell([width_px, 6.0]).coordinate == (3, 3)
+    assert grid.find_nearest_cell([width_px, 5.5]).coordinate == (3, 3)
 
     # A bounded HexGrid raises outside its physical extents, like the
     # orthogonal grids, instead of returning the closest edge cell.
@@ -202,13 +255,42 @@ def test_hex_grid_lookups():
     for outside in (
         [-100.0, -100.0],
         [1000.0, 2.0],
-        [-0.1, 2.0],
-        [2.0, -0.1],
+        [-1.0, 2.0],
+        [2.0, -1.1],
         [width_px + 0.1, 2.0],
-        [2.0, height_px + 0.1],
+        [2.0, height_px],
     ):
         with pytest.raises(ValueError, match="outside grid bounds"):
             grid.find_nearest_cell(outside)
+
+    # The left edge of the shifted odd rows counts as inside, within the
+    # same tolerance as the upper edge.
+    assert grid.find_nearest_cell([-math.sqrt(3) / 2 - 1e-12, 1.5]).coordinate == (
+        0,
+        1,
+    )
+
+    # A single row has no shifted odd row, so its left edge is x = 0.
+    single_row = HexGrid((4, 1), torus=False, random=random.Random(42))
+    with pytest.raises(ValueError, match="outside grid bounds"):
+        single_row.find_nearest_cell([-0.5, 0.0])
+
+    # Positions that are not 2D are refused.
+    for wrong_shape in ([1.0], [1.0, 1.0, 1.0]):
+        with pytest.raises(ValueError):
+            grid.find_nearest_cell(wrong_shape)
+
+
+@pytest.mark.parametrize("dimensions", [(5, 5), (4, 7)])
+def test_hex_grid_finds_cell_at_points_inside_edge_cells(dimensions):
+    """Every point inside a hexagon, including the edge ones, finds that cell."""
+    grid = HexGrid(dimensions, torus=False, random=random.Random(42))
+
+    for cell in grid.all_cells:
+        for k in range(6):
+            angle = math.radians(30 + 60 * k)
+            point = cell.position + 0.95 * np.array([math.cos(angle), math.sin(angle)])
+            assert grid.find_nearest_cell(point) is cell
 
 
 @pytest.mark.parametrize("torus", [False, True])

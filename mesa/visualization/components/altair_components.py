@@ -9,7 +9,11 @@ import pandas as pd
 import solara
 from matplotlib import rcParams
 
-from mesa.visualization.utils import convert_to_vega_color, update_counter
+from mesa.visualization.utils import (
+    convert_to_vega_color,
+    missing_measure_message,
+    update_counter,
+)
 
 
 def make_altair_plot_component(
@@ -71,6 +75,12 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     else:
         measures_to_plot = list(dict.fromkeys(measure))
 
+    # A measure that the collector never created is an error, not something to
+    # plot around: a typo in a measure name has to fail loudly.
+    for m in measures_to_plot:
+        if m not in df.columns:
+            raise KeyError(missing_measure_message(m, df.columns))
+
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
         {
@@ -84,7 +94,10 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         alt.Chart(df_long)
         .mark_line()
         .encode(
-            x=alt.X("Step:Q", axis=alt.Axis(tickMinStep=1, title="Step", grid=grid)),
+            x=alt.X(
+                "Step:Q",
+                axis=alt.Axis(tickMinStep=1, format="d", title="Step", grid=grid),
+            ),
             y=alt.Y("Value:Q", axis=alt.Axis(title=y_title, grid=grid)),
             tooltip=["Step", "Measure", "Value"],
         )
@@ -94,6 +107,12 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     if len(measures_to_plot) > 0:
         if isinstance(measure, dict):
+            for m, color in measure.items():
+                if color is None:
+                    raise ValueError(
+                        f"Color for measure '{m}' cannot be None; "
+                        "provide a color or use a list of measures instead."
+                    )
             colors = list(measure.values())
         else:
             # Matplotlib's colour cycle, in the order the measures are given
