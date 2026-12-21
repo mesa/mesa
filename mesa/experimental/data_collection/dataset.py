@@ -17,6 +17,7 @@ from mesa.agentset import AbstractAgentSet
 from mesa.experimental.data_collection import BaseDataRecorder, DatasetConfig
 from mesa.experimental.data_collection.snapshot import (
     TIME_FIELD,
+    ColumnTypeError,
     Snapshot,
     to_arrow_array,
     to_arrow_schema,
@@ -48,6 +49,14 @@ class DataSet(Protocol):
     """
 
     name: str
+
+    @property
+    def schema(self) -> pa.Schema:
+        """The types of the columns of a snapshot, without ``time``.
+
+        A recorder uses it to build an empty table before the first snapshot.
+        """
+        ...
 
     def take_snapshot(self, time: float) -> Snapshot:
         """Return a snapshot of the dataset at the given time."""
@@ -88,6 +97,13 @@ class BaseDataSet(abc.ABC):
             out get their type from the first snapshot in which they have a
             value.
 
+    The first snapshot fixes the type of every field the schema leaves out,
+    also when it is taken only to look at the data. A later value that doesn't
+    fit that type raises a ``TypeError``. An int fits a float column but not
+    the other way around, so a field that starts at ``0`` and later holds
+    ``0.5`` fails. Give such a field a type in the schema, for example
+    ``schema={"wealth": float}``, or start it at ``0.0``.
+
     Attributes:
         reserved_names: column names a field can't have. ``time`` is the time
             of the snapshot, and the identity columns of a run are added when
@@ -121,10 +137,13 @@ class BaseDataSet(abc.ABC):
         if len(set(fields)) != len(fields):
             raise ValueError(f"DataSet '{name}' has fields with the same name")
         self._attributes = fields
+        # Where the type of each typed column came from, for error messages
+        self._type_origins: dict[str, str] = {}
         self._set_schema(
             to_arrow_schema(
                 [*self._key_columns, *fields], schema, fixed=self._key_columns
-            )
+            ),
+            "the schema of the dataset",
         )
         self._closed = False
 
@@ -184,7 +203,7 @@ class BaseDataSet(abc.ABC):
                 f"DataSet '{self.name}' collected columns of unequal length"
             ) from error
         if schema is not None:
-            self._set_schema(schema)
+            self._set_schema(schema, f"the snapshot at time {time}")
         return snapshot
 
     def _convert_columns(
@@ -214,10 +233,15 @@ class BaseDataSet(abc.ABC):
         for name, arrow_type in self._fields:
             try:
                 array = to_arrow_array(columns[name], arrow_type)
+            except ColumnTypeError as error:
+                raise TypeError(
+                    f"Can't store column '{name}' of DataSet '{self.name}' {when}: "
+                    f"{error}. {self._explain_type(name, error)}"
+                ) from None
             except TypeError as error:
                 raise TypeError(
-                    f"Can't record column '{name}' of DataSet '{self.name}' "
-                    f"{when}: {error}"
+                    f"Can't store column '{name}' of DataSet '{self.name}' {when}: "
+                    f"{error}"
                 ) from None
             changed = changed or array.type != arrow_type
             arrays.append(array)
@@ -228,8 +252,52 @@ class BaseDataSet(abc.ABC):
             [pa.field(name, array.type) for name, array in zip(names, arrays)]
         )
 
-    def _set_schema(self, schema: pa.Schema) -> None:
-        """Set the schema, and the schema of snapshots that follows from it."""
+    def _explain_type(self, name: str, error: ColumnTypeError) -> str:
+        """Say where the type of a column came from, and how to allow other values."""
+        origin = self._type_origins.get(name)
+        fractions = pa.types.is_integer(error.target) and pa.types.is_floating(
+            error.source
+        )
+        if name in self._key_columns:
+            return "This column always has this type."
+        if origin == "the schema of the dataset":
+            explanation = "Its type was given in the schema of the dataset."
+            if fractions:
+                explanation += (
+                    " If it should hold fractions, give it the type float instead."
+                )
+            return explanation
+        explanation = (
+            f"The schema of the dataset doesn't give it a type, so its type was "
+            f"fixed by its first value, in {origin}."
+        )
+        if fractions:
+            explanation += (
+                f" If it should hold fractions, give it a type in the schema, such as "
+                f"schema={{'{name}': float}}, or start it at 0.0 instead of 0."
+            )
+        else:
+            explanation += (
+                " A column holds values of one type, so either keep its values of "
+                "that type or give it a type in the schema of the dataset."
+            )
+        return explanation
+
+    def _set_schema(self, schema: pa.Schema, origin: str) -> None:
+        """Set the schema, and the schema of snapshots that follows from it.
+
+        Args:
+            schema: the new schema
+            origin: what fixed the type of columns that get their first type,
+                for error messages
+        """
+        old = getattr(self, "_schema", None)
+        for field in schema:
+            had_type = old is not None and not pa.types.is_null(
+                old.field(field.name).type
+            )
+            if not had_type and not pa.types.is_null(field.type):
+                self._type_origins[field.name] = origin
         self._schema = schema
         self._snapshot_schema = schema.insert(0, TIME_FIELD)
         self._fields = list(zip(schema.names, schema.types))
@@ -424,7 +492,7 @@ class TableDataSet(BaseDataSet):
             {k: (v,) for k, v in row_to_add.items()}, "in the added row"
         )
         if schema is not None:
-            self._set_schema(schema)
+            self._set_schema(schema, "an added row")
         self.rows.append(row_to_add)
 
     @property

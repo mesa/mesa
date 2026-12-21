@@ -14,7 +14,13 @@ a str) behave like their values, so they are stored as their values.
 The type of each column is fixed by the dataset's schema. A schema is either
 passed when the dataset is created or derived from the data. A column whose
 values are all missing so far has Arrow's null type, until its first real value
-fixes its type.
+fixes its type. From then on, a value that doesn't fit that type raises a
+``TypeError``, so the first snapshot taken decides the type of every column the
+schema leaves out. This holds for any snapshot, also one taken only to look at
+the data, before a recorder has started. An int can always be stored in a float
+column, but not the other way around, so a column that starts at ``0`` and later
+holds ``0.5`` fails. Give such a column a type in the schema, or start it with a
+value of the right type, such as ``0.0``.
 """
 
 from __future__ import annotations
@@ -130,6 +136,21 @@ def to_arrow_schema(
     return pa.schema(fields)
 
 
+class ColumnTypeError(TypeError):
+    """Values that don't fit the type of their column.
+
+    Attributes:
+        source: the Arrow type of the values
+        target: the Arrow type of the column
+    """
+
+    def __init__(self, source: pa.DataType, target: pa.DataType):
+        """Init."""
+        super().__init__(f"values of type {source} don't fit a column of type {target}")
+        self.source = source
+        self.target = target
+
+
 def to_arrow_array(values: Any, arrow_type: pa.DataType) -> pa.Array:
     """Return the values of one column as an Arrow array of the given type.
 
@@ -140,28 +161,51 @@ def to_arrow_array(values: Any, arrow_type: pa.DataType) -> pa.Array:
             known yet, in which case it is derived from the values
 
     Raises:
-        TypeError: if the values don't fit the type, or can't be stored at all
+        ColumnTypeError: if the values don't fit the type
+        TypeError: if the values can't be stored at all
 
     A snapshot never shares memory with the values it is built from, so a
-    NumPy or Arrow array is copied. Arrow would otherwise keep a view of an
-    int64 or float64 NumPy array, and the snapshot would change with it.
+    NumPy array, an Arrow array, or a pandas Series is copied. Arrow would
+    otherwise keep a view of its numbers, and the snapshot would change with it.
+
+    A categorical pandas Series, or an Arrow dictionary array, is stored as its
+    values, so a column of categories holds the categories themselves.
     """
     if type(values) in (list, tuple):
         array = _array_from_python(values)
     elif isinstance(values, pa.ChunkedArray | pa.Array):
         chunks = values.chunks if isinstance(values, pa.ChunkedArray) else [values]
+        # Chunks can each have their own dictionary, so decode them one by one
+        chunks = [_decode(chunk) for chunk in chunks]
+        value_type = (
+            values.type.value_type
+            if pa.types.is_dictionary(values.type)
+            else values.type
+        )
         array = _replace_nan(
-            pa.concat_arrays(chunks) if chunks else pa.array([], type=values.type)
+            pa.concat_arrays(chunks) if chunks else pa.array([], type=value_type)
         )
     elif isinstance(values, np.ndarray) and values.dtype.kind in "biuf":
         if values.ndim != 1:
             raise TypeError("each row holds one value, not an array")
         array = pa.array(values.copy(), from_pandas=values.dtype.kind == "f")
+    elif isinstance(values, np.ndarray):
+        array = _array_from_python(values.tolist())
     else:
-        if isinstance(values, np.ndarray):
-            values = values.tolist()
-        array = _array_from_python(values)
+        # Arrow can keep a view of the numbers in a pandas Series, so copy them
+        array = pa.concat_arrays([_decode(_array_from_python(values))])
     return _cast(array, arrow_type)
+
+
+def _decode(array: pa.Array) -> pa.Array:
+    """Return the values of a dictionary array, and any other array unchanged.
+
+    Arrow turns a categorical pandas Series into a dictionary array, which
+    holds codes and the categories they refer to.
+    """
+    if pa.types.is_dictionary(array.type):
+        return array.dictionary_decode()
+    return array
 
 
 def _array_from_python(values: Sequence) -> pa.Array:
@@ -241,14 +285,7 @@ def _cast(array: pa.Array, arrow_type: pa.DataType) -> pa.Array:
         or (pa.types.is_string(target) and pa.types.is_large_string(source))
     )
     if not fits:
-        message = f"values of type {source} don't fit a column of type {target}"
-        if pa.types.is_integer(target) and pa.types.is_floating(source):
-            # For example a counter that starts at 0 and later holds fractions
-            message += (
-                ". If this column should hold fractions, give it the type float "
-                "in the schema of the dataset"
-            )
-        raise TypeError(message)
+        raise ColumnTypeError(source, target)
     try:
         return array.cast(target, safe=True)
     except _ARROW_ERRORS as error:

@@ -4,6 +4,7 @@ import copy
 import pickle
 
 import numpy as np
+import pyarrow as pa
 import pytest
 
 from mesa import Agent, Model
@@ -866,3 +867,32 @@ def test_add_row_reuse_same_dict():
         dataset.add_row(row)  # should not raise any error
 
     assert len(dataset.rows) == 10
+
+
+class _ProtocolDataSet:
+    """A dataset that implements the DataSet protocol without BaseDataSet."""
+
+    name = "custom"
+
+    def take_snapshot(self, time):
+        return None
+
+    def close(self):
+        pass
+
+    def record(self, recorder, configuration=None):
+        return self
+
+
+class _ProtocolDataSetWithSchema(_ProtocolDataSet):
+    """The same dataset, with the schema a recorder needs."""
+
+    @property
+    def schema(self):
+        return pa.schema([pa.field("x", pa.float64())])
+
+
+def test_dataset_protocol_requires_a_schema():
+    """A recorder reads the schema, so the protocol includes it."""
+    assert not isinstance(_ProtocolDataSet(), DataSet)
+    assert isinstance(_ProtocolDataSetWithSchema(), DataSet)

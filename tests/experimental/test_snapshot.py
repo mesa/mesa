@@ -2,6 +2,7 @@
 
 import enum
 import math
+import re
 
 import numpy as np
 import pandas as pd
@@ -180,7 +181,11 @@ def test_column_type_is_fixed_by_its_first_value(model):
     dataset.take_snapshot(0)
     model.count = "many"
     with pytest.raises(
-        TypeError, match="Can't record column 'count' of DataSet 'stats' at time 1"
+        TypeError,
+        match=r"Can't store column 'count' of DataSet 'stats' at time 1: "
+        r"values of type string don't fit a column of type int64\. The schema of "
+        r"the dataset doesn't give it a type, so its type was fixed by its first "
+        r"value, in the snapshot at time 0",
     ):
         dataset.take_snapshot(1)
 
@@ -572,8 +577,70 @@ def test_int_column_getting_floats_suggests_a_schema(model):
     dataset = ModelDataSet("stats", model, fields="total")
     dataset.take_snapshot(0)
     model.total = 0.5
-    with pytest.raises(TypeError, match="give it the type float"):
+    with pytest.raises(
+        TypeError, match=r"schema=\{'total': float\}, or start it at 0\.0 instead of 0"
+    ):
         dataset.take_snapshot(1)
+
+
+def test_int_column_given_in_the_schema_getting_floats(model):
+    """An int column given in the schema says so, and points to float."""
+    model.total = 0
+    dataset = ModelDataSet("stats", model, fields="total", schema={"total": int})
+    model.total = 0.5
+    with pytest.raises(
+        TypeError,
+        match=re.escape(
+            "Its type was given in the schema of the dataset. If it should hold "
+            "fractions, give it the type float instead."
+        ),
+    ):
+        dataset.take_snapshot(0)
+
+
+def test_column_typed_by_an_added_row():
+    """A type fixed by an added row says so."""
+    table = TableDataSet("table", fields="count")
+    table.add_row({"count": 1})
+    with pytest.raises(TypeError, match="fixed by its first value, in an added row"):
+        table.add_row({"count": "many"})
+
+
+def test_inspecting_first_fixes_the_type_for_recording(model):
+    """A snapshot taken only to look at the data also fixes the types."""
+    model.total = 0
+    dataset = ModelDataSet("stats", model, fields="total")
+    dataset.take_snapshot(0)  # for example to show it in the UI
+    model.total = 0.5
+    with pytest.raises(TypeError, match="fixed by its first value"):
+        dataset.take_snapshot(1)
+
+    model.total = 0
+    dataset = ModelDataSet("other", model, fields="total", schema={"total": float})
+    dataset.take_snapshot(0)
+    model.total = 0.5
+    assert dataset.take_snapshot(1).column("total").to_pylist() == [0.5]
+
+
+@pytest.mark.parametrize(
+    ("series", "arrow_type"),
+    [
+        (pd.Series([1.0, 2.0]), pa.float64()),
+        (pd.Series([1, 2]), pa.int64()),
+        (pd.Series([1, None], dtype="Int64"), pa.int64()),
+        (pd.Series(["a", "b"]), pa.string()),
+    ],
+    ids=["float", "int", "nullable int", "str"],
+)
+def test_snapshot_from_a_pandas_series_doesnt_change_with_it(series, arrow_type):
+    """A snapshot built from a pandas Series is a copy of its values."""
+    expected = series.tolist()
+    expected = [None if pd.isna(value) else value for value in expected]
+    dataset = Columns("columns", {"value": series})
+    snapshot = dataset.take_snapshot(0)
+    series.iloc[0] = series.iloc[1]
+    assert snapshot.column("value").type == arrow_type
+    assert snapshot.column("value").to_pylist() == expected
 
 
 @pytest.mark.parametrize(
@@ -587,3 +654,39 @@ def test_collected_columns_must_match_the_fields(columns):
     dataset.values = columns
     with pytest.raises(ValueError, match="DataSet 'columns' collected the columns"):
         dataset.take_snapshot(0)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected", "arrow_type"),
+    [
+        (pd.Series(["a", "b", "a"], dtype="category"), ["a", "b", "a"], pa.string()),
+        (pd.Series([1.5, None, 2.5], dtype="category"), [1.5, None, 2.5], pa.float64()),
+        (
+            pa.array(["x", "y", "x"]).dictionary_encode(),
+            ["x", "y", "x"],
+            pa.string(),
+        ),
+        (
+            pa.chunked_array(
+                [
+                    pa.array(["x", "y"]).dictionary_encode(),
+                    pa.array(["z"]).dictionary_encode(),
+                ]
+            ),
+            ["x", "y", "z"],
+            pa.string(),
+        ),
+        (
+            pa.chunked_array([], type=pa.dictionary(pa.int8(), pa.string())),
+            [],
+            pa.string(),
+        ),
+    ],
+    ids=["categorical str", "categorical float", "dictionary", "chunked", "empty"],
+)
+def test_categories_are_stored_as_their_values(values, expected, arrow_type):
+    """A categorical Series or a dictionary array is stored as its values."""
+    dataset = Columns("columns", {"value": values})
+    snapshot = dataset.take_snapshot(0)
+    assert snapshot.column("value").type == arrow_type
+    assert snapshot.column("value").to_pylist() == expected
