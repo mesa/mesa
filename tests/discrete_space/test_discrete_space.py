@@ -934,6 +934,36 @@ def test_grid_validate_parameters():
         OrthogonalMooreGrid((5, 5), capacity="invalid", random=random.Random(42))
 
 
+def test_grid_accepts_numpy_integer_dimensions():
+    """Grid dimensions accept NumPy integers and are stored as plain Python ints."""
+    grid = OrthogonalMooreGrid((np.int64(3), np.int32(2)), random=random.Random(42))
+    assert grid.dimensions == [3, 2]
+    assert all(type(dim) is int for dim in grid.dimensions)
+    assert (grid.width, grid.height) == (3, 2)
+    assert len(list(grid.all_cells)) == 6
+
+    grid = OrthogonalMooreGrid(np.array([2, 2]), random=random.Random(42))
+    assert grid.dimensions == [2, 2]
+
+    grid = HexGrid((np.int64(2), np.int64(2)), random=random.Random(42))
+    assert grid.dimensions == [2, 2]
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((True, 2), random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((np.bool_(True), 2), random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((np.int64(0), 2), random=random.Random(42))
+
+
 def test_agents_property():
     """Test agents property for Discrete Spaces."""
     n = 10
