@@ -27,6 +27,7 @@ from mesa.agent import AgentSet
 from mesa.discrete_space.cell import Cell
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.exceptions import CellMissingException, CellNotEmptyException, SpaceException
+from mesa.utils import INT_TYPES
 
 T = TypeVar("T", bound=Cell)
 
@@ -49,21 +50,38 @@ class DiscreteSpace[T: Cell](ABC):
 
     """
 
+    @staticmethod
+    def _check_capacity(capacity: int | np.integer) -> int:
+        """Return capacity as a plain int, raising if it is not a valid capacity."""
+        if isinstance(capacity, bool | np.bool_) or not isinstance(capacity, INT_TYPES):
+            raise TypeError(
+                "capacity must be an integer, or None for no limit, "
+                f"got {type(capacity).__name__}."
+            )
+        if capacity < 0:
+            raise ValueError(f"capacity must not be negative, got {capacity}.")
+        return int(capacity)
+
     def __init__(
         self,
-        capacity: int | None = None,
+        capacity: int | np.integer | None = None,
         cell_klass: type[T] = Cell,
         random: Random | None = None,
     ):
         """Instantiate a DiscreteSpace.
 
         Args:
-            capacity: capacity of cells
+            capacity: the maximum number of agents in a cell, as a Python or NumPy
+                integer, or None for no limit
             cell_klass: base class for all cells
             random: random number generator
+
+        Raises:
+            TypeError: if capacity is not an integer or None
+            ValueError: if capacity is negative
         """
         super().__init__()
-        self.capacity = capacity
+        self.capacity = None if capacity is None else self._check_capacity(capacity)
         self._cells: dict[tuple[int, ...], T] = {}
         if random is None:
             warnings.warn(

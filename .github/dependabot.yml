@@ -6,3 +6,11 @@ updates:
     schedule:
       # Check for updates to GitHub Actions every week
       interval: "weekly"
+    # Wait a week before proposing a new release, so a compromised one can be caught first
+    cooldown:
+      default-days: 7
+    # One pull request per run for all action updates
+    groups:
+      github-actions:
+        patterns:
+          - "*"

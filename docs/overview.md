@@ -100,8 +100,10 @@ from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceA
 # Create a continuous space
 space = ContinuousSpace([[0, x_max], [0, y_max]], torus=True, random=model.random)
 
-# Place an agent in the space and move it to specific coordinates
-agent = ContinuousSpaceAgent(space, model)
+# Place an agent in the space at specific coordinates
+agent = ContinuousSpaceAgent(space, model, position=(x, y))
+
+# Move it
 agent.position = (new_x, new_y)
 ```
 

@@ -60,7 +60,7 @@ The workflow checks documentation with `--minAlertLevel=warning`, meaning only w
 ```
 docs/tutorials/intro.md
  15:23  warning  Use 'for example' instead of 'e.g.'.    Google.Latin
- 28:1   error    'mesa' should be 'Mesa'.                Mesa.Branding
+ 28:1   error    'mesa' should be 'Mesa'.                Mesa.mesa
 ```
 
 **Reading:**

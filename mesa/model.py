@@ -6,10 +6,11 @@ Core Objects: Model
 # Postpone annotation evaluation to avoid NameError from forward references (PEP 563). Remove once Python 3.14+ is required.
 from __future__ import annotations
 
+import copy
 import random
 import warnings
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Callable
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -31,11 +32,7 @@ from mesa.time import (
     Priority,
     Schedule,
 )
-from mesa.time.events import _create_callable_reference
-
-SeedLike = int | np.integer | Sequence[int] | np.random.SeedSequence
-RNGLike = np.random.Generator | np.random.BitGenerator
-
+from mesa.utils import RNGLike, SeedLike, check_time, create_callable_reference
 
 _mesa_logger = create_module_logger()
 
@@ -59,6 +56,25 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         rng: a seeded numpy.random.Generator
         scenario: the scenario instance containing model parameters
 
+    Signals:
+        The model sends these signals, which can be observed with ``observe``.
+
+        - ``("agents", ModelSignals.AGENT_ADDED)`` after an agent is registered.
+        - ``("agents", ModelSignals.AGENT_REMOVED)`` after an agent is removed.
+        - ``("model", ModelSignals.TIME_ADVANCING)`` when all events at the
+          current time have run and time is about to move on. The message
+          carries ``new_time``, the time the model moves to next, while
+          ``model.time`` still has its current value, so a handler reads the
+          state at the current time. The signal is not sent at the end of a
+          run, since time doesn't move on then. If an event runs at the current
+          time after the signal was sent, for example one scheduled by a
+          handler, the signal is sent again before time moves on. A handler
+          that schedules an event at the current time on every call therefore
+          keeps the model at that time forever.
+        - ``("model", ModelSignals.RUN_ENDED)`` after ``run_for`` or
+          ``run_until`` returns. Together with ``TIME_ADVANCING`` it gives the
+          state at the last time of a run.
+
     Notes:
         Model.agents returns the AgentSet containing all agents registered with the model. Changing
         the content of the AgentSet directly can result in strange behavior. If you want change the
@@ -66,10 +82,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     """
 
+    # Signals the model sends with notify() rather than through @emit
+    emitted_signals: ClassVar[dict[str, set[ModelSignals]]] = {
+        "model": {ModelSignals.TIME_ADVANCING}
+    }
+
     # fixme how can we declare that "agents" is observable?
-    time = (
-        Observable()
-    )  # we can now just subscribe to change events on the observable time
+    # Starts at 0.0, so setting the start time in __init__ is not a change
+    time = Observable(fallback_value=0.0)
 
     @property
     def scenario(self) -> S:
@@ -97,8 +117,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Args:
             args: arguments to pass onto super
             rng: Seed for the random number generator. Accepts any value accepted by
-                numpy.random.default_rng(). Ignored if a Scenario instance is passed;
-                used to instantiate the scenario when a Scenario class is passed.
+                numpy.random.default_rng(). ``model.rng`` is a copy of that
+                generator and ``model.random`` is seeded from its seed sequence,
+                so models given the same generator or Scenario get identical
+                streams, and the generator itself doesn't advance. If a Scenario instance is passed,
+                rng must be None. If a Scenario class is passed, rng is used
+                to instantiate it.
             scenario: A Scenario instance or subclass to use for this model. If a class
                 is passed it is instantiated with rng. If an instance is passed, rng
                 must not be set.
@@ -125,7 +149,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             scenario = scenario(rng=rng)  # type: ignore[assignment]
 
         self.scenario = scenario
-        self.rng: np.random.Generator = scenario.rng
+        # A copy, so running a model leaves the generator it was given untouched
+        self.rng: np.random.Generator = copy.deepcopy(scenario.rng)
         self.random = random.Random(scenario._stdlib_seed)
 
         # Store user's step method and create the default step schedule.
@@ -147,7 +172,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             [], random=self.random
         )  # an agenset with all agents
 
-        self.data_registry = DataRegistry()
+        self.data_registry = DataRegistry(model=self)
 
     def _wrapped_step(self) -> None:
         """Advance time by one unit, processing any scheduled events."""
@@ -159,7 +184,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Args:
             until: The time to advance to
 
+        Raises:
+            ValueError: If until is not a finite number.
         """
+        check_time(until, "until")
         if until < self.time:
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
@@ -168,18 +196,46 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
 
             return
+
+        event_list = self._event_list
+        signal = ModelSignals.TIME_ADVANCING
+
+        # The time we last announced as coming next. A handler of the
+        # announcement may schedule an event before that time, so after each
+        # announcement we look at the event list again.
+        announced = None
         while True:
             try:
-                event = self._event_list.pop_event()
+                event = event_list.peek_ahead()[0]
             except IndexError:
+                event = None
+            due = event is not None and event.time <= until
+            target = event.time if due else until
+
+            # self._time is where the Observable model.time keeps its value;
+            # reading it directly keeps this loop cheap
+            if (
+                target != self._time
+                and target != announced
+                and self._has_subscribers("model", signal)
+            ):
+                # Tell observers that time is about to move to target. All events
+                # at the current time have run and model.time still has its
+                # current value, so observers read the state at that time.
+                announced = target
+                self.notify("model", signal, new_time=target)
+                # a handler may have scheduled an earlier event, so look again
+                continue
+
+            if not due:
                 break
 
-            if event.time <= until:
-                self.time = float(event.time)
-                event.execute()
-            else:
-                self._event_list.add_event(event)
-                break
+            event_list.pop_event()
+            self.time = float(event.time)
+            event.execute()
+            # an event may change state that was read for the last announcement,
+            # so announce again before time moves on
+            announced = None
 
         self.time = float(until)
 
@@ -341,13 +397,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             The scheduled Event (can be used to cancel)
 
         Raises:
-            ValueError: If both or neither of at/after are specified
-            ValueError: If both or neither of at/after are specified, or if the scheduled time is in the past.
+            ValueError: If both or neither of at/after are specified, if the scheduled
+                time is in the past or not finite, or if function is not alive at Event creation.
         """
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
         time = at if at is not None else self.time + after
+
         # Enforce monotonic time progression
         if time < self.time:
             raise ValueError(
@@ -355,7 +412,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 f"Scheduled time is {time}, but current time is {self.time}"
             )
 
-        callback_ref = _create_callable_reference(function)
+        callback_ref = create_callable_reference(function)
         function = None
         function = callback_ref()
         if function is None:
@@ -385,7 +442,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             ValueError: If the schedule start time is in the past, or if nothing
                 else keeps the function alive (e.g., an inline functools.partial).
         """
-        callback_ref = _create_callable_reference(function)
+        callback_ref = create_callable_reference(function)
         function = None
         function = callback_ref()
         if function is None:
@@ -400,6 +457,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Args:
             duration: Time units to advance
+
+        Raises:
+            ValueError: If duration or resulting target time is not finite.
         """
         self._advance_time(self.time + duration)
 
@@ -409,6 +469,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Args:
             end_time: Absolute time to run until
+
+        Raises:
+            ValueError: If end_time is not finite.
 
         If model.time is larger than end_time, the method returns directly.
 

@@ -39,7 +39,7 @@ class VirusOnNetwork(Model):
         rng=None,
     ):
         super().__init__(rng=rng)
-        prob = avg_node_degree / num_nodes
+        prob = avg_node_degree / max(1, num_nodes - 1)
         graph = nx.erdos_renyi_graph(n=num_nodes, p=prob, seed=self.random)
         self.grid = Network(graph, capacity=1, random=self.random)
 
@@ -87,6 +87,10 @@ class VirusOnNetwork(Model):
             return math.inf
 
     def step(self):
+        # Only agents infected at the start of the tick spread the virus, so a
+        # new infection spreads from the next tick on, as in the NetLogo model.
+        infected = self.agents.select(lambda a: a.state is State.INFECTED)
+        infected.shuffle_do("try_to_infect_neighbors")
         self.agents.shuffle_do("step")
         # collect data
         self.datacollector.collect(self)

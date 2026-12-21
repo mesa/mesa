@@ -60,6 +60,4 @@ class VirusAgent(FixedAgent):
             self.try_remove_infection()
 
     def step(self):
-        if self.state is State.INFECTED:
-            self.try_to_infect_neighbors()
         self.check_situation()

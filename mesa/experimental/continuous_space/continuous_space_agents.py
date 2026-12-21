@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from itertools import compress
 from typing import Protocol
 
 import numpy as np
@@ -22,7 +21,7 @@ class ContinuousSpaceAgent(Agent):
 
     Attributes:
         space (ContinuousSpace): the continuous space in which the agent is located
-        position (np.ndarray): the position of the agent
+        position (np.ndarray): the position of the agent, set when the agent is created
 
     """
 
@@ -30,48 +29,41 @@ class ContinuousSpaceAgent(Agent):
 
     @property
     def position(self) -> np.ndarray:
-        """Position of the agent."""
-        return self.space.agent_positions[self._mesa_index]
+        """Position of the agent, as a copy. Assign a new position to move the agent."""
+        return self.space.agent_positions[self._mesa_index].copy()
 
     @position.setter
     def position(self, value: np.ndarray) -> None:
-        position = np.asarray(value)
+        self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
 
-        if position.shape != (self.space.ndims,):
-            raise ValueError(f"Position must have {self.space.ndims} dimensions.")
-
-        if not self.space.in_bounds(value):
-            # NaN and inf are never in bounds, and a torus would wrap them to NaN.
-            if not np.isfinite(position).all():
-                raise ValueError(f"point {value} has a NaN or infinite coordinate")
-            if self.space.torus:
-                value = self.space.torus_correct(value)
-            else:
-                raise ValueError(f"point {value} is outside the bounds of the space")
-
-        self.space.agent_positions[self._mesa_index] = value
-
-    def __init__(self, space: ContinuousSpace, model):
+    def __init__(self, space: ContinuousSpace, model, *, position: np.ndarray):
         """Initialize a continuous space agent.
 
         Args:
             space: the continuous space in which the agent is located
             model: the model to which the agent belongs
+            position: the position of the agent. It is checked before the agent
+                is created, so an invalid position raises a ValueError and leaves
+                no agent and no row in the space behind.
 
         """
+        position = space._check_point(position)
         super().__init__(model)
         self.space: ContinuousSpace = space
         self.space._add_agent(self)
-        # self.position[:] = np.nan
+        self.space.agent_positions[self._mesa_index] = position
 
     def remove(self) -> None:
         """Remove and delete the agent from the model and continuous space."""
         if self._removed:
             return
-        super().remove()
-        self.space._remove_agent(self)
-        self._mesa_index = None
-        self.space = None
+        try:
+            super().remove()
+        finally:
+            if self._removed:
+                self.space._remove_agent(self)
+                self._mesa_index = None
+                self.space = None
 
     def get_neighbors_in_radius(
         self, radius: float | int = 1
@@ -82,13 +74,14 @@ class ContinuousSpaceAgent(Agent):
             radius: radius within which to look for neighbors
 
         """
-        # the position setter keeps the position inside the space
-        agents, dists = self.space.get_agents_in_radius(
-            self.position, radius=radius, _in_bounds=True
+        # the position setter keeps the position inside the space, and the
+        # query only reads it, so it can skip the copy the getter makes
+        return self.space.get_agents_in_radius(
+            self.space.agent_positions[self._mesa_index],
+            radius=radius,
+            exclude=self,
+            _in_bounds=True,
         )
-        logical = np.asarray([agent is not self for agent in agents])
-        agents = list(compress(agents, logical))
-        return agents, dists[logical]
 
     def get_nearest_neighbors(
         self, k: int = 1
@@ -100,5 +93,8 @@ class ContinuousSpaceAgent(Agent):
 
         """
         return self.space.get_k_nearest_agents(
-            self.position, k=k, exclude=self, _in_bounds=True
+            self.space.agent_positions[self._mesa_index],
+            k=k,
+            exclude=self,
+            _in_bounds=True,
         )

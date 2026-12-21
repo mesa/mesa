@@ -4,6 +4,7 @@ import pickle
 import warnings
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
+import numpy as np
 import pandas as pd
 import pytest
 from conftest import (
@@ -82,6 +83,35 @@ def test_run_configuration(mocker):
     assert "b" not in output
 
 
+@pytest.mark.parametrize(
+    ("until", "expected"),
+    [(5, 5), (2.5, 2.5), (np.int64(5), 5), (np.uint8(5), 5), (np.float32(2.5), 2.5)],
+)
+def test_run_configuration_accepts_python_and_numpy_numbers(until, expected):
+    """Until may be a Python or numpy number, and is stored as a plain Python number."""
+    configuration = RunConfiguration(Model, until=until)
+    assert configuration.until == expected
+    assert type(configuration.until) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("until", "error"),
+    [
+        (True, TypeError),
+        (np.True_, TypeError),
+        ("10", TypeError),
+        (0, ValueError),
+        (-1.0, ValueError),
+        (np.float64("nan"), ValueError),
+        (float("inf"), ValueError),
+    ],
+)
+def test_run_configuration_rejects_invalid_until(until, error):
+    """Until must be a positive, finite number, not a boolean."""
+    with pytest.raises(error):
+        RunConfiguration(Model, until=until)
+
+
 # ============================================================
 # _safe_call
 # ============================================================
@@ -130,6 +160,26 @@ def test_safe_call_extraction_failure():
     assert failure.origin == FailureOrigin.EXTRACTING
     assert failure.exception_type == "RuntimeError"
     assert "extraction failed" in failure.message
+
+
+@pytest.mark.parametrize(
+    "output",
+    [{"gini": pd.Series([0.1, 0.2], name="gini")}, {"gini": 0.2}, 0.2, None],
+)
+def test_safe_call_output_that_is_not_a_dataframe(output):
+    """An output that is not a dict of DataFrames fails the run at extraction."""
+
+    class _Config(RunConfiguration):
+        def extract_output(self, model):
+            return output
+
+    ref, failure = _safe_call(
+        _Config(_DummyModel, until=5), Scenario(), InMemoryWriter()
+    )
+
+    assert ref is None
+    assert failure.origin == FailureOrigin.EXTRACTING
+    assert failure.exception_type == "OutcomeExtractionException"
 
 
 def test_safe_call_writer_failure(basic_config):
@@ -389,6 +439,26 @@ class _DrawConfiguration(RunConfiguration):
 
     def extract_output(self, model):
         return {"draws": pd.DataFrame({"draw": [model.rng.random()]})}
+
+
+def test_run_scenarios_twice_gives_the_same_draws(maybe_executor):
+    """A run doesn't advance the rng of the scenario it was given."""
+    config = _DrawConfiguration(Model, until=1)
+    scenarios = Scenario(rng=42, scenario_id=0).spawn_replications(2)
+
+    draws = []
+    for _ in range(2):
+        store = run_scenarios(
+            scenarios, config, executor=maybe_executor, progress=False
+        )
+        draws.append(
+            [
+                store.retrieve_output(RunId(0, i))["draws"]["draw"].tolist()
+                for i in range(2)
+            ]
+        )
+
+    assert draws[0] == draws[1]
 
 
 # ============================================================

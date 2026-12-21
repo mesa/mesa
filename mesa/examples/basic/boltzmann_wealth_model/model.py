@@ -32,7 +32,7 @@ class BoltzmannWealth(Model):
 
     Attributes:
         num_agents (int): Number of agents in the model
-        grid (MultiGrid): The space in which agents move
+        grid (OrthogonalMooreGrid): The space in which agents move
         running (bool): Whether the model should continue running
         datacollector (DataCollector): Collects and stores model data
     """

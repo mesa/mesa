@@ -36,6 +36,7 @@ import numpy as np
 
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.store import RunId, Status
+from mesa.utils import convert_numpy_scalar
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -43,8 +44,8 @@ if TYPE_CHECKING:
 
 #: Bump on any change to file layout, filename conventions, or the schema of
 #: the files below. ``DiskStore.from_directory`` refuses other versions.
-#: Version 2: every ``status.log`` line records the ``session`` that wrote it.
-STORE_FORMAT_VERSION = 2
+#: Version 3: every ``status.log`` line records the ``session`` that wrote it.
+STORE_FORMAT_VERSION = 3
 
 STORE_MANIFEST = "store.json"
 SCENARIOS_MANIFEST = "scenarios.json"
@@ -53,16 +54,13 @@ STATUS_LOG = "status.log"
 
 def _json_default(obj: object) -> Any:
     """Convert numpy scalars to JSON-native types; reject everything else."""
-    if isinstance(obj, np.integer):
-        return int(obj)
-    if isinstance(obj, np.floating):
-        return float(obj)
-    if isinstance(obj, np.bool_):
-        return bool(obj)
-    raise TypeError(
-        f"{type(obj).__name__} is not JSON-serializable; scenario parameters "
-        "must be JSON-native or numpy scalars"
-    )
+    try:
+        return convert_numpy_scalar(obj)
+    except TypeError:
+        raise TypeError(
+            f"{type(obj).__name__} is not JSON-serializable; scenario parameters "
+            "must be JSON-native or numpy scalars"
+        ) from None
 
 
 # ---------------------------------------------------------------------------
@@ -150,8 +148,8 @@ def _model_git_provenance(model_class: type | None) -> dict[str, Any]:
     directory, so the recorded commit describes the user's model code —
     the code whose provenance a resumer actually cares about — not Mesa's
     installed source. Returns {} if the model isn't in a checkout, its
-    source can't be located (e.g. defined in a notebook or REPL), or git
-    is unavailable. Never raises.
+    source can't be located (e.g. defined in a notebook or REPL), the source
+    file is not tracked by Git, or git is unavailable. Never raises.
 
     This requires that git is available from the command line.
 
@@ -167,6 +165,20 @@ def _model_git_provenance(model_class: type | None) -> dict[str, Any]:
 
     repo = Path(source_file).resolve().parent
     try:
+        subprocess.run(
+            [  # noqa: S607
+                "git",
+                "--literal-pathspecs",
+                "ls-files",
+                "--error-unmatch",
+                "--",
+                str(Path(source_file).resolve()),
+            ],
+            cwd=repo,
+            capture_output=True,
+            timeout=5,
+            check=True,
+        )
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"],  # noqa: S607
             cwd=repo,
@@ -234,7 +246,8 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
 
     Serializes each scenario via ``to_dict()``: user parameters plus
     ``scenario_id``, ``replication_id``, ``seed_sequence_entropy``,
-    ``seed_sequence_spawn_key``, and ``generator_class``. Together these
+    ``seed_sequence_spawn_key``, ``seed_sequence_pool_size``,
+    and ``generator_class``. Together these
     round-trip the SeedSequence bit-exactly.
 
     The other parameters in a scenario are cast to python native types. So e.g.,
@@ -272,11 +285,14 @@ def read_scenarios_manifest(
     for entry in entries:
         entropy = entry.pop("seed_sequence_entropy")
         spawn_key = tuple(entry.pop("seed_sequence_spawn_key"))
+        pool_size = entry.pop("seed_sequence_pool_size")
         generator_class = entry.pop("generator_class")
         scenario_id = entry.pop("scenario_id")
         replication_id = entry.pop("replication_id")
 
-        seed_seq = np.random.SeedSequence(entropy, spawn_key=spawn_key)
+        seed_seq = np.random.SeedSequence(
+            entropy, spawn_key=spawn_key, pool_size=pool_size
+        )
         try:
             bg_class = getattr(np.random, generator_class)
         except AttributeError as e:

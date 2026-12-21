@@ -43,9 +43,15 @@ from mesa.experimental.scenarios import Scenario
 from mesa.mesa_logging import create_module_logger, function_logger
 from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle
+from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider, UserParam
-from mesa.visualization.utils import force_update, update_counter
+from mesa.visualization.utils import (
+    _MARKER_ZOOM,
+    force_update,
+    get_marker_zoom,
+    update_counter,
+)
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -114,8 +120,10 @@ def SolaraViz(
             Currently supported arguments:
             - additional_imports: Dictionary of names to objects to import into the command console.
                 - Example:
-                    >>> console_kwargs = {"additional_imports": {"numpy": np}}  # doctest: +SKIP
-                    >>> SolaraViz(model, console_kwargs=console_kwargs)  # doctest: +SKIP
+                    >>> import numpy as np
+                    >>> from mesa.visualization import CommandConsole
+                    >>> console_kwargs = {"additional_imports": {"numpy": np}}
+                    >>> SolaraViz(model, components=[CommandConsole], **console_kwargs)  # doctest: +SKIP
 
     Returns:
         solara.component: A Solara component that renders the visualization interface for the model.
@@ -186,7 +194,6 @@ def SolaraViz(
                 on_value=reactive_play_interval.set,
                 min=1,
                 max=500,
-                step=10,
             )
             solara.SliderInt(
                 label="Render Interval (steps)",
@@ -194,7 +201,6 @@ def SolaraViz(
                 on_value=reactive_render_interval.set,
                 min=1,
                 max=100,
-                step=2,
             )
             if reactive_use_threads.value:
                 solara.Text("Increase play interval to avoid skipping plots")
@@ -256,6 +262,91 @@ def create_space_component(renderer: SpaceRenderer):
     return SpaceVisualizationComponent
 
 
+# Smallest plot an Altair chart is fitted to, and the change in pixels that makes
+# it worth drawing the chart again.
+_MIN_PLOT_SIZE = 50
+_PLOT_SIZE_STEP = 2
+
+
+@solara.component_vue("chart_fit.vue")
+def _ChartFit(event_measured: Callable[[dict], None]):
+    """Report the size of the card and of the chart in it, as drawn in the browser."""
+
+
+def _fit_plot_size(
+    card: tuple[float, float],
+    chart: tuple[float, float],
+    plot: tuple[int, int],
+    ratio: float | None,
+) -> tuple[int, int]:
+    """Return the plot size that fills a card without scaling the chart.
+
+    The axes and legend take the room between the plot and the chart. The plot
+    gets the rest of the card, as the largest rectangle with the given ratio of
+    width to height, or all of it without a ratio.
+
+    Args:
+        card: Width and height of the card in pixels.
+        chart: Width and height of the chart as drawn, around a plot of size plot.
+        plot: Width and height of the plot as drawn.
+        ratio: Width over height the plot must keep, or None to fill the card.
+
+    Returns:
+        The (width, height) of the plot in pixels.
+    """
+    width = max(card[0] - (chart[0] - plot[0]), _MIN_PLOT_SIZE)
+    height = max(card[1] - (chart[1] - plot[1]), _MIN_PLOT_SIZE)
+    if ratio is not None:
+        width, height = min(width, height * ratio), min(height, width / ratio)
+    return round(width), round(height)
+
+
+@solara.component
+def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
+    """Draw a space chart so that it fills its card, with cells in proportion.
+
+    The plot is given an explicit size, as the largest rectangle that fits what the
+    card leaves after the axes and legend. Nothing is scaled with CSS, which would
+    put the tooltips off their marks.
+    """
+    plot_size, set_plot_size = solara.use_state(drawer.get_chart_size())
+
+    if not isinstance(chart, alt.Chart | alt.LayerChart):
+        # A chart from post_process that is placed side by side or stacked
+        # (hconcat, vconcat) has no single plot to size, so draw it as it is.
+        solara.FigureAltair(chart, on_click=None, on_hover=None)
+        return
+
+    ratio = None
+    if drawer.keeps_aspect:
+        x_range = drawer.viz_xmax - drawer.viz_xmin
+        y_range = drawer.viz_ymax - drawer.viz_ymin
+        if x_range > 0 and y_range > 0:
+            ratio = x_range / y_range
+
+    def on_measured(sizes):
+        new_size = _fit_plot_size(sizes["card"], sizes["chart"], plot_size, ratio)
+        if max(abs(a - b) for a, b in zip(new_size, plot_size)) >= _PLOT_SIZE_STEP:
+            set_plot_size(new_size)
+
+    _ChartFit(event_measured=on_measured)
+    chart = chart.properties(width=plot_size[0], height=plot_size[1])
+    if chart.params is not alt.Undefined:
+        # Keep the markers the same size compared to a cell
+        zoom = alt.param(
+            name=_MARKER_ZOOM, value=get_marker_zoom(*plot_size, drawer.keeps_aspect)
+        ).param
+        chart.params = [
+            zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
+            for param in chart.params
+        ]
+    solara.FigureAltair(
+        chart,
+        on_click=None,
+        on_hover=None,
+    )
+
+
 @solara.component
 def SpaceRendererComponent(
     model: Model,
@@ -299,11 +390,11 @@ def SpaceRendererComponent(
         for artist in itertools.chain.from_iterable(all_artists):
             artist.remove()
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             renderer.draw_agents()
-        if renderer.property_layer_mesh:
+        if renderer.property_layer_portrayal is not None:
             renderer.draw_property_layer()
 
         if renderer.post_process:
@@ -321,23 +412,21 @@ def SpaceRendererComponent(
         agents = renderer.agent_mesh if renderer.agent_mesh else None
         props = renderer.property_layer_mesh or None
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             structure = renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             agents = renderer.draw_agents()
-        if renderer.property_layer_mesh:
+        if renderer.property_layer_portrayal is not None:
             props = renderer.draw_property_layer()
 
-        spatial_charts_list = [chart for chart in [structure, props, agents] if chart]
+        spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
 
         final_chart = None
         if spatial_charts_list:
             final_chart = (
                 spatial_charts_list[0]
                 if len(spatial_charts_list) == 1
-                else alt.layer(*spatial_charts_list).resolve_axis(
-                    x="independent", y="independent"
-                )
+                else alt.layer(*spatial_charts_list)
             )
 
         if final_chart is None:
@@ -349,9 +438,15 @@ def SpaceRendererComponent(
         if renderer.post_process:
             final_chart = renderer.post_process(final_chart)
 
-        final_chart = final_chart.configure_view(stroke="black", strokeWidth=1.5)
+        view_options = {"stroke": "black", "strokeWidth": 1.5}
+        if final_chart.config is not alt.Undefined:
+            config = final_chart.config
+            if not isinstance(config, dict):
+                config = config.to_dict()
+            view_options.update(config.get("view", {}))
 
-        solara.FigureAltair(final_chart, on_click=None, on_hover=None)
+        final_chart = final_chart.configure_view(**view_options)
+        _FittedAltairChart(final_chart, renderer.space_drawer)
         return None
 
 
@@ -453,6 +548,7 @@ def ComponentsView(
                                 lambda old: {**old, current_page_id: new_layout}
                             )
 
+                        solara.Style(_GRID_ITEM_IMAGE_CSS)
                         solara.GridDraggable(
                             items=[c(model) for c in page_components],
                             grid_layout=page_layout,
@@ -465,18 +561,22 @@ def ComponentsView(
 JupyterViz = SolaraViz
 
 
-def _get_scenario_defaults(scenario: Scenario) -> dict[str, Any]:
-    """Return defaults for a scenario instance, validating scenario type."""
+def _get_scenario_parameters(scenario: Scenario) -> dict[str, Any]:
+    """Return the parameters of a scenario instance, validating scenario type.
+
+    These are the class defaults and the parameters given when the scenario
+    was created, plus ``rng``.
+    """
     scenario_class = type(scenario)
     if not issubclass(scenario_class, Scenario):
         raise ValueError(
             "Expected model.scenario to be a subclass instance of mesa.experimental.scenarios.Scenario."
         )
 
-    defaults = getattr(scenario, "_scenario_defaults", {}).copy()
-    defaults["rng"] = None
+    parameters = dict(scenario)
+    parameters["rng"] = None
 
-    return defaults
+    return parameters
 
 
 def _build_model_init_kwargs(
@@ -490,14 +590,16 @@ def _build_model_init_kwargs(
     kwargs: dict[str, Any] = {}
     scenario_kwargs: dict[str, Any] = {}
 
-    if getattr(model, "scenario", None):
-        scenario = model.scenario
+    if getattr(model, "scenario", None) is not None:
+        scenario = model_parameters.get("scenario", model.scenario)
+        if not isinstance(scenario, Scenario):
+            scenario = model.scenario
         scenario_class = type(scenario)
-        scenario_defaults = _get_scenario_defaults(scenario)
+        scenario_parameters = _get_scenario_parameters(scenario)
         model_init_params = inspect.signature(type(model).__init__).parameters
 
         for key, value in model_parameters.items():
-            if key in scenario_defaults and key not in model_init_params:
+            if key in scenario_parameters and key not in model_init_params:
                 scenario_kwargs[key] = value
             else:
                 kwargs[key] = value
@@ -509,7 +611,13 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
-            kwargs["scenario"] = scenario_class(**scenario_kwargs)
+            # Preserve an explicitly supplied scenario unless parameters override it.
+            if "scenario" in kwargs and not scenario_kwargs and "rng" not in kwargs:
+                return kwargs
+            # A model takes its rng from the scenario when it gets one.
+            if "rng" in kwargs:
+                scenario_kwargs["rng"] = kwargs.pop("rng")
+            kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
 
@@ -537,7 +645,7 @@ def ModelController(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
     """
     playing = solara.use_reactive(False)
-    running = solara.use_reactive(True)
+    running = solara.use_reactive(model.value.running)
 
     if model_parameters is None:
         model_parameters = {}
@@ -545,18 +653,30 @@ def ModelController(
     visualization_pause_event = solara.use_memo(threading.Event, [])
 
     error_message = solara.use_reactive(None)
+    # After an error the model can only be reset, not continued: after an error
+    # in its step its state is undefined, and after a failed Reset the
+    # parameters shown are not the model's.
+    needs_reset = solara.use_reactive(False)
+
+    def show_step_error(error: Exception):
+        """Show an error from the model's step and stop playing."""
+        traceback.print_exception(error)
+        error_message.value = f"error in step: {error}"
+        needs_reset.value = True
+        # Last, because the task that plays the model is restarted by it
+        playing.value = False
 
     def step():
         try:
             while running.value and playing.value:
                 time.sleep(play_interval.value / 1000)
+                if not running.value or not playing.value:
+                    break
                 do_step()
                 if use_threads.value:
                     visualization_pause_event.set()
         except Exception as e:
-            error_message.value = f"error in step: {e}"
-            traceback.print_exc()
-            return
+            show_step_error(e)
 
     def visualization_task():
         if use_threads.value:
@@ -582,6 +702,9 @@ def ModelController(
     @function_logger(__name__)
     def do_step():
         """Advance the model by the number of steps specified by the render_interval slider."""
+        if not model.value.running:
+            running.value = False
+            return
         if playing.value:
             for _ in range(render_interval.value):
                 model.value.step()
@@ -599,25 +722,41 @@ def ModelController(
                     break
             force_update()
 
+    def on_step_click():
+        """Advance the model, and keep the page if the model raises an error."""
+        try:
+            do_step()
+        except Exception as e:
+            show_step_error(e)
+
     @function_logger(__name__)
     def do_reset():
         """Reset the model to its initial state."""
         error_message.set(None)
+        needs_reset.value = False
         playing.value = False
-        running.value = True
         visualization_pause_event.clear()
         _mesa_logger.log(
             10,
             f"creating new {type(model.value)} instance with {model_parameters.value}",
         )
-        kwargs = _build_model_init_kwargs(
-            model.value,
-            model_parameters.value,
-            add_scenario_when_empty=True,
-            require_model_accepts_scenario=True,
-        )
+        try:
+            kwargs = _build_model_init_kwargs(
+                model.value,
+                model_parameters.value,
+                add_scenario_when_empty=True,
+                require_model_accepts_scenario=True,
+            )
+            new_model = type(model.value)(**kwargs)
+        except Exception as e:
+            # for example a seed typed as text: keep the page and the current model
+            traceback.print_exception(e)
+            error_message.value = f"error in reset: {e}"
+            needs_reset.value = True
+            return
 
-        model.value = type(model.value)(**kwargs)
+        model.value = new_model
+        running.value = new_model.running
         if renderer is not None:
             renderer.value = copy_renderer(renderer.value, model.value)
             force_update()
@@ -633,13 +772,13 @@ def ModelController(
             label="▶" if not playing.value else "❚❚",
             color="primary",
             on_click=do_play_pause,
-            disabled=not running.value,
+            disabled=not running.value or needs_reset.value,
         )
         solara.Button(
             label="Step",
             color="primary",
-            on_click=do_step,
-            disabled=playing.value or not running.value,
+            on_click=on_step_click,
+            disabled=playing.value or not running.value or needs_reset.value,
         )
 
     if error_message.value:
@@ -706,8 +845,8 @@ def ModelCreator(
     Example:
         >>> model = solara.reactive(MyModel())  # doctest: +SKIP
         >>> model_params = {
-        ...     "param1": {"type": "slider", "value": 10, "min": 0, "max": 100},
-        ...     "param2": {"type": "slider", "value": 5, "min": 1, "max": 10},
+        ...     "param1": {"type": "SliderInt", "value": 10, "min": 0, "max": 100},
+        ...     "param2": {"type": "SliderInt", "value": 5, "min": 1, "max": 10},
         ... }
         >>> creator = ModelCreator(model, model_params)  # doctest: +SKIP
         >>> creator  # doctest: +SKIP
@@ -715,7 +854,6 @@ def ModelCreator(
     Notes:
         - The `model_params` argument should be a dictionary where keys are parameter names and values either fixed values
           or are dictionaries containing parameter details such as type, value, min, and max.
-        - The `seed` argument ensures reproducibility by setting the initial seed for the model's random number generator.
         - The component provides an interface for adjusting user-defined parameters and reseeding the model.
     """
     if model_parameters is None:
@@ -780,9 +918,9 @@ def _check_model_params(model_or_func, model_params):
         for param in model_parameters.values()
     )
 
-    scenario_defaults = {}
-    if model is not None and getattr(model, "scenario", None):
-        scenario_defaults = _get_scenario_defaults(model.scenario)
+    scenario_parameters = {}
+    if model is not None and getattr(model, "scenario", None) is not None:
+        scenario_parameters = _get_scenario_parameters(model.scenario)
 
     for name in model_parameters:
         if (
@@ -796,7 +934,7 @@ def _check_model_params(model_or_func, model_params):
     for name in model_params:
         if (
             name not in model_parameters
-            and name not in scenario_defaults
+            and name not in scenario_parameters
             and name not in ["rng", "seed"]
             and not has_var_keyword
         ):
@@ -869,8 +1007,12 @@ def UserInputs(user_params, on_change=None):
             )
 
         elif input_type == "InputText":
+            text_parameter = isinstance(options.get("value"), str)
 
-            def input_change_handler(value, name=name):
+            def input_change_handler(value, name=name, text_parameter=text_parameter):
+                if text_parameter:
+                    on_change(name, value)
+                    return
                 converted = value
                 with contextlib.suppress(ValueError, TypeError):
                     converted = int(value)
@@ -887,6 +1029,17 @@ def UserInputs(user_params, on_change=None):
             )
         else:
             raise ValueError(f"{input_type} is not a supported input type")
+
+
+# Space views are drawn as images at their natural size. Scale them down to fit
+# their grid card instead of letting the tab window cut off the bottom.
+_GRID_ITEM_IMAGE_CSS = """
+.vgl-item img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+"""
 
 
 def make_initial_grid_layout(num_components):
@@ -921,6 +1074,7 @@ def copy_renderer(renderer: SpaceRenderer, model: Model):
         "draw_space_kwargs",
         "draw_agent_kwargs",
         "space_mesh",
+        "_structure_enabled",
         "agent_mesh",
         "property_layer_mesh",
         "post_process_func",

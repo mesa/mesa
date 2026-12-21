@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import traceback
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from typing import TYPE_CHECKING, Any
 
@@ -19,9 +20,12 @@ from mesa.experimental.scenarios.exceptions import (
     RunStageException,
 )
 from mesa.experimental.scenarios.store import InMemoryStore, RunId
+from mesa.utils import normalize_count
 
 if TYPE_CHECKING:
     from concurrent.futures import Executor
+
+    import numpy as np
 
     from mesa.experimental.scenarios import Scenario
     from mesa.experimental.scenarios.store import Reference, Store, Writer
@@ -48,7 +52,7 @@ class RunConfiguration:
     def __init__(
         self,
         model_class: type[Model],
-        until: float | int,
+        until: float | int | np.integer | np.floating,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
         outcomes: str | list[str] | None = None,
@@ -58,7 +62,9 @@ class RunConfiguration:
 
         Args:
             model_class: the model class to instantiate
-            until: until which time to run the model
+            until: until which time to run the model, a positive and finite
+                number (Python or NumPy). For models with endogenous stopping conditions, use something like
+                sys.maxsize or a very large float.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
             outcomes: the outcomes to extract. If None, extract all outcomes.
@@ -69,10 +75,9 @@ class RunConfiguration:
 
         if not (isinstance(model_class, type) and issubclass(model_class, Model)):
             raise TypeError("model_class must be a subclass of Model")
-        if not isinstance(until, (int, float)):
-            raise TypeError("until must be an int or float")
-        if until <= 0:
-            raise ValueError("until must be positive")
+        until = normalize_count(until, "until")
+        if not 0 < until < math.inf:  # also rejects NaN
+            raise ValueError(f"until must be positive and finite, got {until}")
 
         self.model_class = model_class
         self.model_args = [] if model_args is None else model_args
@@ -133,8 +138,12 @@ class RunConfiguration:
         # columns has nothing to persist. Caught here as EXTRACTING (not later as a
         # write error) because it is a statement about what extraction produced, not
         # about writing. A columned zero-row frame is valid and passes.
+        if not isinstance(output, Mapping):
+            raise OutcomeExtractionException(
+                RunId(scenario.scenario_id, scenario.replication_id), self.outcomes
+            )
         for name, frame in output.items():
-            if frame.shape[1] == 0:
+            if not isinstance(frame, pd.DataFrame) or frame.shape[1] == 0:
                 raise OutcomeExtractionException(
                     RunId(scenario.scenario_id, scenario.replication_id), [name]
                 )
@@ -208,7 +217,11 @@ def run_scenarios(
         scenarios: an iterable of scenarios to run
             Scenarios to execute. For replications, construct these via
             ``MyScenario.from_dataframe(df, replications=n)`` — replication is
-            handled at scenario construction, not here.
+            handled at scenario construction, not here. Each scenario needs its
+            own ``(scenario_id, replication_id)``: the store keeps one record per
+            pair, so scenarios that share one lose or mix their results. Since
+            ``from_dataframe`` numbers the scenarios of each call from 0, build
+            the whole design with one call.
         config: a RunConfiguration instance
             Per-scenario execution unit. Must be picklable when using a
             distributed executor (e.g., ProcessPoolExecutor).

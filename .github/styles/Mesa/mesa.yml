@@ -1,10 +1,11 @@
-# styles/Mesa/Branding.yml
+# styles/Mesa/mesa.yml
 extends: substitution
 message: "Use '%s' instead of '%s'."
 level: error
-ignorecase: true
+ignorecase: false
 swap:
-  # mesa: Mesa
+  # Match the brand as a standalone word, not package or module identifiers.
+  '(?<![\w.-])mesa(?![\w.-])': Mesa
   # MESA: MESA
   # numpy: NumPy
   # matplotlib: Matplotlib
