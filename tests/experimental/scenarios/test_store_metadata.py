@@ -316,14 +316,88 @@ def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path, pool_size, ent
     ]
 
 
+@pytest.mark.parametrize(
+    "bit_generator",
+    [
+        np.random.PCG64,
+        np.random.PCG64DXSM,
+        np.random.Philox,
+        np.random.SFC64,
+        np.random.MT19937,
+    ],
+)
+def test_scenarios_manifest_continues_a_generator_that_was_drawn_from(
+    tmp_path, bit_generator
+):
+    """A generator used before it was passed to the scenario keeps its position."""
+    rng = np.random.Generator(bit_generator(42))
+    rng.random(10)
+    scenario = Scenario(rng=rng, scenario_id=0)
+    write_scenarios_manifest(tmp_path, [scenario])
+
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+
+    assert [scenario.rng.random() for _ in range(5)] == [
+        restored.rng.random() for _ in range(5)
+    ]
+
+
+def test_scenarios_manifest_leaves_out_the_state_of_a_fresh_generator(tmp_path):
+    """A fresh or spawned generator is described by its seed sequence alone."""
+    parent = Scenario(rng=np.random.Generator(np.random.MT19937(42)), scenario_id=0)
+    scenarios = [parent, *parent.spawn_replications(2)]
+    write_scenarios_manifest(tmp_path, scenarios)
+
+    raw = json.loads((tmp_path / SCENARIOS_MANIFEST).read_text())
+    assert all("generator_state" not in entry["rng"] for entry in raw)
+
+    restored = read_scenarios_manifest(tmp_path, Scenario)
+    for original, copy in zip(scenarios, restored):
+        assert original.rng.random() == copy.rng.random()
+
+
+def test_scenarios_manifest_keeps_parameters_named_like_metadata(tmp_path):
+    """A parameter can have the same name as Mesa's own information."""
+    scenario = Scenario(
+        rng=1, entropy=0.5, generator_class="mine", rng_seed=3, pool_size=10
+    )
+    write_scenarios_manifest(tmp_path, [scenario])
+
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+
+    assert dict(restored) == {
+        "entropy": 0.5,
+        "generator_class": "mine",
+        "rng_seed": 3,
+        "pool_size": 10,
+    }
+
+
+def test_scenarios_manifest_continues_spawning_replications(tmp_path):
+    """A reloaded scenario spawns the same further replications as the original."""
+    parent = Scenario(rng=42, scenario_id=0)
+    parent.spawn_replications(2)
+    # Advance NumPy's counter independently of Mesa's, so the two differ.
+    parent.seed_sequence.spawn(2)
+    write_scenarios_manifest(tmp_path, [parent])
+
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+    expected = parent.spawn_replications(2)
+    spawned = restored.spawn_replications(2)
+
+    assert [s.replication_id for s in spawned] == [2, 3]
+    assert [s.replication_id for s in expected] == [2, 3]
+    assert [s.rng.random() for s in spawned] == [s.rng.random() for s in expected]
+
+
 def test_scenarios_manifest_casts_numpy_scalars_to_python_native(tmp_path):
     """Numpy scalar parameters are stored as JSON-native types."""
     scenario = Scenario(rng=1, weight=np.float64(1.5), count=np.int64(3))
     write_scenarios_manifest(tmp_path, [scenario])
 
     raw = json.loads((tmp_path / SCENARIOS_MANIFEST).read_text())
-    assert type(raw[0]["weight"]) is float
-    assert type(raw[0]["count"]) is int
+    assert type(raw[0]["parameters"]["weight"]) is float
+    assert type(raw[0]["parameters"]["count"]) is int
 
     [restored] = read_scenarios_manifest(tmp_path, Scenario)
     assert restored.weight == 1.5
@@ -352,7 +426,7 @@ def test_read_scenarios_manifest_rejects_unsupported_generator_class(tmp_path):
 
     path = tmp_path / SCENARIOS_MANIFEST
     entries = json.loads(path.read_text())
-    entries[0]["generator_class"] = "NotARealBitGenerator"
+    entries[0]["rng"]["generator_class"] = "NotARealBitGenerator"
     path.write_text(json.dumps(entries))
 
     with pytest.raises(NotImplementedError):
