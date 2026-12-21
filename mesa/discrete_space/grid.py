@@ -178,8 +178,10 @@ class Grid(DiscreteSpace[T]):
                 f"cell_size and origin must be a number or have one value for each of "
                 f"the {n} dimensions."
             )
-        if not all(size > 0 for size in sizes):
-            raise ValueError("cell_size must be positive.")
+        if not all(math.isfinite(size) and size > 0 for size in sizes):
+            raise ValueError("cell_size must be finite and positive.")
+        if not all(math.isfinite(o) for o in origins):
+            raise ValueError("origin must be finite.")
         # Plain floats keep find_nearest_cell fast for the handful of values involved
         self._mapping = (origins, sizes)
         self._cell_size = np.array(sizes)
