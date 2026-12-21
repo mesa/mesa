@@ -880,7 +880,7 @@ class _ProtocolDataSet:
     def close(self):
         pass
 
-    def record(self, recorder, configuration=None):
+    def record(self, recorder, policy=None):
         return self
 
 

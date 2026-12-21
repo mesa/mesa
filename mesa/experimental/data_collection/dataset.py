@@ -14,7 +14,8 @@ import pyarrow as pa
 
 from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
-from mesa.experimental.data_collection import BaseDataRecorder, DatasetConfig
+from mesa.experimental.data_collection import BaseDataRecorder
+from mesa.experimental.data_collection.recording_policy import RecordingPolicy
 from mesa.experimental.data_collection.snapshot import (
     TIME_FIELD,
     ColumnTypeError,
@@ -67,7 +68,7 @@ class DataSet(Protocol):
         ...
 
     def record(
-        self, recorder: BaseDataRecorder, configuration: DatasetConfig | None = None
+        self, recorder: BaseDataRecorder, policy: RecordingPolicy | None = None
     ) -> DataSet:
         """Record the collected data."""
         ...
@@ -313,10 +314,10 @@ class BaseDataSet(abc.ABC):
         self._closed = True
 
     def record(
-        self, recorder: BaseDataRecorder, configuration: DatasetConfig | None = None
+        self, recorder: BaseDataRecorder, policy: RecordingPolicy | None = None
     ) -> DataSet:
         """Record the collected data."""
-        recorder.add_dataset(self, configuration=configuration)
+        recorder.add_dataset(self, policy=policy)
         return self
 
 
