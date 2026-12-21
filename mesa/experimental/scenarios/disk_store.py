@@ -79,15 +79,13 @@ from mesa.experimental.scenarios.exceptions import (
     ScenarioNotFoundException,
     ScenarioNotReadyException,
 )
-from mesa.experimental.scenarios.store import RunId, RunRecord, Status
+from mesa.experimental.scenarios.store import ID_COLUMNS, RunId, RunRecord, Status
 
 if TYPE_CHECKING:
     from mesa.experimental.scenarios.exceptions import FailureInfo
     from mesa.experimental.scenarios.runner import RunConfiguration
     from mesa.experimental.scenarios.scenario import Scenario
     from mesa.experimental.scenarios.store import Reference
-
-_ID_COLUMNS = ["scenario_id", "replication_id"]
 
 
 class DiskStore:
@@ -452,8 +450,8 @@ class DiskStore:
             (rid.scenario_id, rid.replication_id, record.status.value)
             for rid, record in self._records.items()
         ]
-        frame = pd.DataFrame(rows, columns=[*_ID_COLUMNS, "status"])
-        return frame.set_index(_ID_COLUMNS)
+        frame = pd.DataFrame(rows, columns=[*ID_COLUMNS, "status"])
+        return frame.set_index(list(ID_COLUMNS))
 
     def succeeded(self) -> dict[RunId, RunRecord]:
         """Return all succeeded runs."""
@@ -610,7 +608,7 @@ class DiskStore:
         error instead.
         """
         if not tables:
-            return pa.table({c: pa.array([], type=pa.int64()) for c in _ID_COLUMNS})
+            return pa.table({c: pa.array([], type=pa.int64()) for c in ID_COLUMNS})
 
         first = tables[0].schema
         conflict = any(not t.schema.equals(first) for t in tables[1:])
