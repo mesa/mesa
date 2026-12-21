@@ -34,12 +34,8 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import pyarrow as pa
 
-<<<<<<< HEAD
 from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
-=======
 from mesa.experimental.mesa_signals import ModelSignals
->>>>>>> upstream/main
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -450,8 +446,7 @@ class BaseDataRecorder(ABC):
     # def __del__(self):
     #     """Cleanup when recorder is destroyed."""
     #     with contextlib.suppress(ValueError, KeyError):
-<<<<<<< HEAD
-    #         self.model.unobserve("time", ObservableSignals.CHANGE, self._on_time_change)
+    #         self.model.unobserve("model", ModelSignals.TIME_ADVANCING, self._on_time_advancing)
 
 
 def _concat_snapshots(snapshots: list[Snapshot]) -> pa.Table:
@@ -470,6 +465,3 @@ def _concat_snapshots(snapshots: list[Snapshot]) -> pa.Table:
     if len(tables) == 1:
         return tables[0]
     return pa.concat_tables(tables, promote_options="default")
-=======
-    #         self.model.unobserve("model", ModelSignals.TIME_ADVANCING, self._on_time_advancing)
->>>>>>> upstream/main
