@@ -398,8 +398,16 @@ class Grid(DiscreteSpace[T]):
             connect(cell, cell_offsets)
 
     def _validate_parameters(self):
-        if not all(isinstance(dim, int) and dim > 0 for dim in self.dimensions):
+        if not all(
+            isinstance(dim, INT_TYPES)
+            and not isinstance(dim, bool | np.bool_)
+            and dim > 0
+            for dim in self.dimensions
+        ):
             raise ValueError("Dimensions must be a list of positive integers.")
+        # Store plain ints, as DiscreteSpace does for capacity, so NumPy
+        # integer dimensions behave exactly like Python ones downstream.
+        self.dimensions = [int(dim) for dim in self.dimensions]
         if not isinstance(self.torus, bool):
             raise TypeError("Torus must be a boolean.")
 
