@@ -184,6 +184,21 @@ def test_data_registry_track():
     assert len(model_dataset.data) == 1
 
 
+def test_data_registry_track_empty_fields():
+    """An empty fields list is rejected at registration, like fields=None."""
+    model = Model(rng=42)
+    Agent(model)
+    registry = DataRegistry()
+
+    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
+        registry.track_agents(model.agents, "agent_data", fields=[])
+    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
+        registry.track_model(model, "model_data", fields=[])
+
+    assert "agent_data" not in registry
+    assert "model_data" not in registry
+
+
 def test_data_registry_close_all():
     """Test DataRegistry.close() closes all datasets."""
     registry = DataRegistry()
