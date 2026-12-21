@@ -5,6 +5,7 @@ import gc
 import pickle
 import warnings
 import weakref
+from decimal import Decimal
 from random import Random
 
 import numpy as np
@@ -1874,6 +1875,36 @@ def test_select_random_weighted_fixed_width_overflow(weights):
     ]
 
     assert draws == expected
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param([Decimal("1.5"), Decimal("2.5"), Decimal("0")], id="decimal"),
+        pytest.param(
+            [Decimal("1e308"), Decimal("1e308"), Decimal("0")], id="decimal-overflow"
+        ),
+        pytest.param([Decimal("1.5"), 2, 0.5], id="mixed-decimal"),
+    ],
+)
+def test_select_random_weighted_decimal_with_replacement(weights):
+    """Decimal weights with replacement match float weights instead of raising TypeError."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(3)]
+    decimal_set = AgentSet(agents, random=Random(42))
+    float_set = AgentSet(agents, random=Random(42))
+    float_weights = [float(w) for w in weights]
+
+    decimal_draws = [
+        decimal_set.select_random(1, weights=weights, replace=True).to_list()[0]
+        for _ in range(12)
+    ]
+    float_draws = [
+        float_set.select_random(1, weights=float_weights, replace=True).to_list()[0]
+        for _ in range(12)
+    ]
+
+    assert decimal_draws == float_draws
 
 
 def test_weighted_overflow_preserves_selection():
