@@ -381,6 +381,22 @@ model.run_for(100)
 model.stop()
 ```
 
+A model that ended its own run by setting `self.running = False` now calls `self.stop()` instead. A run that is active then returns after the current event, so `model.run_for(1000)` simply ends early.
+
+```python
+# Old
+def step(self):
+    ...
+    if self.done:
+        self.running = False
+
+# New
+def step(self):
+    ...
+    if self.done:
+        self.stop()
+```
+
 - Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
 
 ### Any sized sequence is spread across agents
