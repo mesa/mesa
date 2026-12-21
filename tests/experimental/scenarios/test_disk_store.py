@@ -800,6 +800,7 @@ def test_from_directory_store_cannot_record_status(populated_disk_store):
             _run_id(scenarios[0]), FailureInfo(FailureOrigin.RUNNING, "E", "m", "")
         )
 
+
 @pytest.mark.parametrize(
     "generator_class", ["PCG64", "PCG64DXSM", "Philox", "SFC64", "MT19937"]
 )
@@ -810,7 +811,6 @@ def test_reloaded_scenario_continues_rng_stream(tmp_path, generator_class):
     must round-trip through scenarios.json.
     """
     import numpy as np
-
     from conftest import _DummyModel
 
     rng = np.random.Generator(getattr(np.random, generator_class)(42))
