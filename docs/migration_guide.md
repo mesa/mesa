@@ -347,7 +347,7 @@ model.schedule_event(model.on_event, at=10.5)
 model.run_for(50)
 ```
 
-`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs, for example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])`.
+`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
 
 - Ref: Deprecated in [PR #3277](https://github.com/mesa/mesa/pull/3277), removed in [PR #3530](https://github.com/mesa/mesa/pull/3530), tracked in [Issue #3132](https://github.com/mesa/mesa/issues/3132)
 
