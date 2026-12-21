@@ -370,6 +370,24 @@ def test_fsync_durability_syncs_the_data_and_new_directory_entries(tmp_path, moc
     assert fsync.call_count == directory_syncs + 2
 
 
+def test_failed_directory_sync_leaves_no_stream_behind(tmp_path, mocker):
+    """If syncing the directories fails, the next run opens and syncs a new file."""
+    sync = mocker.patch(
+        "mesa.experimental.scenarios.disk_writer._fsync_directory",
+        side_effect=[OSError("sync failed"), None, None],
+    )
+    mocker.patch("os.fsync")
+    writer = DiskStreamWriter(tmp_path, session="s1", durability="fsync")
+    frame = pd.DataFrame({"x": [1]})
+
+    with pytest.raises(OSError, match="sync failed"):
+        writer.to_reference(RunId(0, -1), {"results": frame})
+    assert ("s1", "results") not in disk_writer._STREAMS
+
+    writer.to_reference(RunId(1, -1), {"results": frame})
+    assert sync.call_count == 3
+
+
 def test_reopened_stream_gets_a_new_file(tmp_path):
     """A writer whose stream was closed writes on in a new file, keeping its old rows.
 

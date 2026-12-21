@@ -768,11 +768,19 @@ class DiskStreamWriter:
         Opens the stream lazily on first write, fixing the per-worker schema to
         this batch's schema. Schema stability was already checked in
         ``_check_schema`` before any write in this run began.
+
+        A write that fails can leave part of the batch in the file, after which
+        the reader can't read any later batch from it. So the stream is closed
+        and dropped, and the next run for this output opens a new file.
         """
         key = (self.session, name)
         if key not in _STREAMS:
             self._open_stream(name, batch.schema)
-        _STREAMS[key].write_batch(batch)
+        try:
+            _STREAMS[key].write_batch(batch)
+        except BaseException:
+            _evict([key])
+            raise
 
     def _open_stream(self, name: str, schema: pa.Schema) -> None:
         """Open a new IPC stream for ``name``, creating its output directory.
@@ -788,15 +796,25 @@ class DiskStreamWriter:
             path = self._file_for(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         sink = pa.OSFile(str(path), "wb")
+        try:
+            stream = pa.ipc.new_stream(sink, schema)
+            if self.durability == "fsync":
+                # make the new file's and output directory's entries durable
+                # too; syncing the file's data alone would not survive a crash
+                # if the directory entry pointing at it was never written.
+                _fsync_directory(path.parent)
+                _fsync_directory(path.parent.parent)
+        except BaseException:
+            # Not registered, so the next run opens and syncs a new file.
+            try:  # noqa: SIM105
+                sink.close()
+            except Exception:  # noqa: S110
+                pass
+            raise
+        # Registered only once fully opened.
         _SINKS[key] = sink
-        _STREAMS[key] = pa.ipc.new_stream(sink, schema)
+        _STREAMS[key] = stream
         _SCHEMAS[key] = schema
-        if self.durability == "fsync":
-            # make the new file's and output directory's entries durable too;
-            # syncing the file's data alone would not survive a crash if the
-            # directory entry pointing at it was never written.
-            _fsync_directory(path.parent)
-            _fsync_directory(path.parent.parent)
 
     def _sync_stream(self, name: str) -> None:
         """Force everything written so far to this worker's stream for ``name`` to disk."""

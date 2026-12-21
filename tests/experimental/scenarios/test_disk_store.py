@@ -722,6 +722,45 @@ def test_close_releases_the_output_streams_without_losing_data(populated_disk_st
     assert store.retrieve_output(run_0)["results"]["v"].tolist() == [1, 2, 3]
 
 
+class _FailingStream:
+    """Stands in for a stream whose write fails after writing part of a batch."""
+
+    def __init__(self, sink):
+        self.sink = sink
+
+    def write_batch(self, batch):
+        self.sink.write(b"half a batch")
+        raise OSError("disk full")
+
+    def close(self):
+        pass
+
+
+def test_a_failed_write_does_not_lose_later_runs(populated_disk_store):
+    """After a write fails part way, later runs go to a new file and read back."""
+    store, scenarios = populated_disk_store
+    run_0, run_1, run_2 = (_run_id(s) for s in scenarios[:3])
+    writer = store.writer()
+    store.mark_succeeded(
+        writer.to_reference(run_0, {"results": pd.DataFrame({"v": [1]})})
+    )
+
+    key = (store.session, "results")
+    disk_writer._STREAMS[key] = _FailingStream(disk_writer._SINKS[key])
+    with pytest.raises(OSError, match="disk full"):
+        writer.to_reference(run_1, {"results": pd.DataFrame({"v": [2]})})
+    assert key not in disk_writer._STREAMS
+
+    store.mark_succeeded(
+        writer.to_reference(run_2, {"results": pd.DataFrame({"v": [3]})})
+    )
+    store.close()
+
+    reloaded = DiskStore.from_directory(store.store_dir, Scenario)
+    assert reloaded.retrieve_output(run_0)["results"]["v"].tolist() == [1]
+    assert reloaded.retrieve_output(run_2)["results"]["v"].tolist() == [3]
+
+
 def test_context_manager_closes_the_status_log(tmp_path, scenario_list, basic_config):
     """Leaving the with-block closes the status log."""
     with DiskStore(tmp_path / "store") as store:
