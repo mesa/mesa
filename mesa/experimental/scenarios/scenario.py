@@ -275,36 +275,93 @@ class Scenario:
         return len(self.__dict__)
 
     def to_dict(self) -> dict[str, Any]:
-        """Return dict representation of the scenario.
+        """Return a dict representation of the scenario, as stored in a manifest.
 
-        The seed sequence entropy, spawn key, and pool size allow
-        reconstruction of the initial random number stream. If numbers were
-        already drawn from the generator, for example before it was passed to
-        the scenario, its current state is added as ``generator_state``, so the
-        stream can be continued from the same position. A fresh generator is
-        fully described by its seed sequence, so its state is left out.
+        The user's parameters are kept apart from Mesa's own information, so a
+        parameter can have any name. A scenario rebuilt with ``from_dict``
+        behaves exactly like this one: it gives the same random stream and
+        spawns the same further replications.
 
+        The random number generator is described by its seed sequence and bit
+        generator class. If numbers were already drawn from the generator, for
+        example before it was passed to the scenario, its current state is
+        added as well, so the stream continues from the same position. A fresh
+        generator is fully described by its seed sequence, so its state is
+        left out.
+
+        Returns:
+            A dict with ``scenario_id``, ``replication_id``,
+            ``replications_spawned``, ``parameters`` and ``rng``. All values
+            are JSON-native, except for parameters that are NumPy scalars.
         """
         entropy = self.seed_sequence.entropy
         if isinstance(entropy, np.ndarray):
             entropy = entropy.tolist()
 
-        data = {
-            **self.__dict__,
-            "scenario_id": self.scenario_id,
-            "replication_id": self.replication_id,
-            "seed_sequence_entropy": entropy,
-            "seed_sequence_spawn_key": tuple(self.seed_sequence.spawn_key),
-            "seed_sequence_pool_size": self.seed_sequence.pool_size,
+        rng = {
             "generator_class": self._generator_class,
+            "entropy": entropy,
+            "spawn_key": list(self.seed_sequence.spawn_key),
+            "pool_size": self.seed_sequence.pool_size,
+            "n_children_spawned": self.seed_sequence.n_children_spawned,
         }
-
         bit_generator = self.rng.bit_generator
         state = _to_json_native(bit_generator.state)
         fresh_state = _to_json_native(type(bit_generator)(self.seed_sequence).state)
         if state != fresh_state:
-            data["generator_state"] = state
-        return data
+            rng["generator_state"] = state
+
+        return {
+            "scenario_id": self.scenario_id,
+            "replication_id": self.replication_id,
+            "replications_spawned": self._replications_spawned,
+            "parameters": dict(self.__dict__),
+            "rng": rng,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Scenario:
+        """Rebuild a scenario from the dict that ``to_dict`` returns.
+
+        Args:
+            data: a dict as returned by ``to_dict``.
+
+        Returns:
+            A scenario that behaves exactly like the one ``data`` came from.
+
+        Raises:
+            NotImplementedError: if the bit generator class isn't one of NumPy's.
+        """
+        rng = data["rng"]
+        seed_sequence = np.random.SeedSequence(
+            rng["entropy"],
+            spawn_key=tuple(rng["spawn_key"]),
+            pool_size=rng["pool_size"],
+            n_children_spawned=rng["n_children_spawned"],
+        )
+        try:
+            bit_generator_class = getattr(np.random, rng["generator_class"])
+        except AttributeError as e:
+            # mirrors Scenario.__setstate__
+            raise NotImplementedError(
+                "only default numpy generators are currently supported"
+            ) from e
+        bit_generator = bit_generator_class(seed_sequence)
+        if "generator_state" in rng:
+            bit_generator.state = rng["generator_state"]
+
+        scenario = cls(
+            # a Generator is passed through as it is, so the bit generator
+            # class is kept rather than replaced by PCG64
+            rng=np.random.Generator(bit_generator),
+            scenario_id=data["scenario_id"],
+            replication_id=data["replication_id"],
+            **data["parameters"],
+        )
+        object.__setattr__(
+            scenario, "_replications_spawned", data["replications_spawned"]
+        )
+        return scenario
 
     def spawn_replications(self, n: int) -> list[Scenario]:
         """Spawn n replications of this scenario with deterministically derived seeds.

@@ -32,8 +32,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-import numpy as np
-
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.store import RunId, Status
 from mesa.utils import convert_numpy_scalar
@@ -46,8 +44,9 @@ if TYPE_CHECKING:
 #: the files below. ``DiskStore.from_directory`` refuses other versions.
 #: Version 3: every ``status.log`` line records the ``session`` that wrote it,
 #: and ``store.json`` records the durability mode.
-#: Version 4: a ``scenarios.json`` entry whose generator was already drawn from
-#: carries ``generator_state``, the generator's position in its stream.
+#: Version 4: a ``scenarios.json`` entry keeps the user's parameters apart from
+#: Mesa's own information, and its ``rng`` block also holds the spawn counter
+#: and, for a generator that was already drawn from, its current state.
 STORE_FORMAT_VERSION = 4
 
 STORE_MANIFEST = "store.json"
@@ -250,11 +249,10 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
         store_dir: root directory of the store.
         scenarios: scenarios to write.
 
-    Serializes each scenario via ``to_dict()``: user parameters plus
-    ``scenario_id``, ``replication_id``, ``seed_sequence_entropy``,
-    ``seed_sequence_spawn_key``, ``seed_sequence_pool_size``,
-    and ``generator_class``. Together these
-    round-trip the SeedSequence bit-exactly.
+    Serializes each scenario via ``Scenario.to_dict()``, which keeps the user's
+    parameters apart from the scenario's ids and the description of its random
+    number generator. ``read_scenarios_manifest`` rebuilds scenarios that
+    behave exactly like these.
 
     The other parameters in a scenario are cast to python native types. So e.g.,
     a np.int64 is cast to a python int.
@@ -281,51 +279,14 @@ def read_scenarios_manifest(
             matches how resume (PR 8) will invoke it.
 
     Returns:
-        Scenario instances with bit-exact SeedSequences and the original
-        generator class, in manifest order. A generator that was already drawn
-        from continues from the same position in its stream.
+        Scenario instances, in manifest order, that behave exactly like the
+        ones that were written: the same random streams, and the same further
+        replications when spawned. See ``Scenario.from_dict``.
     """
     with (store_dir / SCENARIOS_MANIFEST).open() as f:
         entries = json.load(f)
 
-    scenarios = []
-    for entry in entries:
-        entropy = entry.pop("seed_sequence_entropy")
-        spawn_key = tuple(entry.pop("seed_sequence_spawn_key"))
-        pool_size = entry.pop("seed_sequence_pool_size")
-        generator_class = entry.pop("generator_class")
-        scenario_id = entry.pop("scenario_id")
-        replication_id = entry.pop("replication_id")
-        # only present for a generator that was already drawn from
-        generator_state = entry.pop("generator_state", None)
-
-        seed_seq = np.random.SeedSequence(
-            entropy, spawn_key=spawn_key, pool_size=pool_size
-        )
-        try:
-            bg_class = getattr(np.random, generator_class)
-        except AttributeError as e:
-            # mirrors Scenario.__setstate__
-            raise NotImplementedError(
-                "only default numpy generators are currently supported"
-            ) from e
-        # default_rng passes a Generator through unchanged, so the
-        # reconstructed scenario keeps this bit generator class rather than
-        # being collapsed to PCG64.
-        bit_generator = bg_class(seed_seq)
-        if generator_state is not None:
-            bit_generator.state = generator_state
-        rng = np.random.Generator(bit_generator)
-
-        scenarios.append(
-            scenario_class(
-                rng=rng,
-                scenario_id=scenario_id,
-                replication_id=replication_id,
-                **entry,
-            )
-        )
-    return scenarios
+    return [scenario_class.from_dict(entry) for entry in entries]
 
 
 # ---------------------------------------------------------------------------
