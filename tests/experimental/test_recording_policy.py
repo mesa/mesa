@@ -1,6 +1,7 @@
 """Tests for RecordingPolicy and recording on its grid."""
 
 import dataclasses
+import math
 
 import pytest
 
@@ -25,12 +26,24 @@ from mesa.model import Model
         {"start_time": -1},
         {"start_time": 4, "end_time": 2},
         {"start_time": 4, "end_time": 4},
+        {"interval": math.inf},
+        {"interval": math.nan},
+        {"start_time": math.inf},
+        {"end_time": math.nan},
     ],
 )
 def test_policy_rejects_invalid_arguments(kwargs):
-    """Interval must be positive, start_time not negative, end_time after start_time."""
+    """Interval must be finite and positive, start_time finite and not negative.
+
+    end_time must come after start_time, and may be infinite.
+    """
     with pytest.raises(ValueError):
         RecordingPolicy(**kwargs)
+
+
+def test_policy_accepts_an_infinite_end_time():
+    """An infinite end_time means recording never stops."""
+    assert RecordingPolicy(end_time=math.inf).find_due_times(None, 0, 2) == [0, 1]
 
 
 def test_policy_cannot_be_changed():
@@ -228,3 +241,80 @@ def test_table_rows_are_recorded_once_over_several_grid_times():
     df = recorder.get_table_dataframe("events")
     assert df["what"].tolist() == [1]
     assert df["time"].tolist() == [1.0]
+
+
+class Drifter(Model):
+    """A model with an event every 0.1, whose times drift by rounding."""
+
+    def __init__(self):
+        """Initialize the model."""
+        super().__init__(rng=1)
+        self._default_schedule.pause()
+        self.value = 0
+        self.data_registry.track_model(self, "state", fields=["value"])
+        self.schedule_event(self.tick, after=0.1)
+
+    def tick(self):
+        """Count and schedule the next tick."""
+        self.value += 1
+        self.schedule_event(self.tick, after=0.1)
+
+
+def test_no_recording_time_is_missed_when_event_times_drift():
+    """Event times added up from 0.1 drift above the recording times.
+
+    Such a time still counts as the recording time it is close to, so none is
+    skipped as being in the past.
+    """
+    model = Drifter()
+    recorder = DataRecorder(model, {"state": RecordingPolicy(interval=0.1)})
+
+    model.run_until(800)
+
+    df = recorder.get_table_dataframe("state")
+    assert len(df) == 8001
+    # the last tick is due just after 800, so it hasn't run yet
+    assert df["value"].tolist()[:-1] == list(range(8000))
+
+
+def test_collect_at_a_drifted_time_replaces_the_recording_time():
+    """collect() at 0.30000000000000004 and the recording time 0.3 share a row."""
+
+    class Collector(Drifter):
+        def tick(self):
+            super().tick()
+            if self.value == 3:
+                self.recorder.collect()
+
+    model = Collector()
+    model.recorder = DataRecorder(model, {"state": RecordingPolicy(interval=0.1)})
+
+    model.run_until(0.45)
+
+    df = model.recorder.get_table_dataframe("state")
+    assert df["time"].tolist() == [0.0, 0.1, 0.2, 0.3, 0.4]
+    assert df["value"].tolist() == [0, 1, 2, 3, 4]
+
+
+def test_add_dataset_checks_the_policy_at_once():
+    """A policy given to add_dataset is checked when the dataset is added."""
+    model = Stepper()
+    recorder = DataRecorder(model)
+    state = model.data_registry.datasets["state"]
+
+    with pytest.raises(ValueError, match="interval"):
+        recorder.add_dataset(state, policy={"interval": 0})
+    with pytest.raises(TypeError, match="RecordingPolicy"):
+        recorder.add_dataset(state, policy=7)
+
+    recorder.add_dataset(state, policy={"interval": 2})
+    assert recorder.policies["state"] == RecordingPolicy(interval=2)
+
+
+def test_policies_are_read_only():
+    """Assigning to recorder.policies raises instead of silently doing nothing."""
+    model = Stepper()
+    recorder = DataRecorder(model, {"state": RecordingPolicy()})
+
+    with pytest.raises(TypeError):
+        recorder.policies["state"] = RecordingPolicy(interval=2)

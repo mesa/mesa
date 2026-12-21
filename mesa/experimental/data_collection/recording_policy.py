@@ -21,6 +21,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from mesa.utils import check_time
+
 # Tolerance for comparing times with grid times. To be replaced by the shared
 # handling of floating point time (#4145), as is the rounding of grid times.
 _TIME_TOLERANCE = 1e-9
@@ -63,6 +65,10 @@ class RecordingPolicy:
 
     def __post_init__(self):
         """Check the policy."""
+        check_time(self.interval, "interval")
+        check_time(self.start_time, "start_time")
+        if self.end_time is not None:
+            check_time(self.end_time, "end_time", allow_inf=True)
         if not self.interval > 0:
             raise ValueError(f"interval must be > 0, got {self.interval}")
         if not self.start_time >= 0:
@@ -101,9 +107,10 @@ class RecordingPolicy:
         """
         tolerance = _TIME_TOLERANCE
 
-        # the first grid index at or after current_time
+        # the first grid index at or after current_time, within the tolerance
         index = max(
-            0, math.ceil((current_time - self.start_time) / self.interval - tolerance)
+            0,
+            math.ceil((current_time - tolerance - self.start_time) / self.interval),
         )
         if last_time is not None:
             index = max(index, self._find_index(last_time) + 1)
@@ -131,6 +138,19 @@ class RecordingPolicy:
         and interval 0.1 is 0.3 rather than 0.30000000000000004.
         """
         return round(float(self.start_time + index * self.interval), 12)
+
+    def _align_time(self, time: float) -> float:
+        """Return the grid time that ``time`` is within the tolerance of, if any.
+
+        Otherwise ``time`` itself is returned. Used so that a snapshot taken by
+        ``collect()`` at, say, 0.30000000000000004 has the same time as the grid
+        time 0.3, and replaces it or is replaced by it.
+        """
+        index = max(0, self._find_index(time))
+        grid_time = self._find_time(index)
+        if abs(grid_time - time) <= _TIME_TOLERANCE:
+            return grid_time
+        return time
 
     def _find_index(self, time: float) -> int:
         """Return the index of the grid time closest to ``time``."""

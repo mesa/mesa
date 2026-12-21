@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -69,6 +70,23 @@ class _Recording:
     last_grid_time_before_pending: float | None = None
 
 
+def _to_policy(value: RecordingPolicy | dict[str, Any] | None) -> RecordingPolicy:
+    """Return a RecordingPolicy from a policy, a dict of its arguments, or None.
+
+    Raises:
+        TypeError: if ``value`` is none of these.
+    """
+    if value is None:
+        return RecordingPolicy()
+    if isinstance(value, RecordingPolicy):
+        return value
+    if isinstance(value, dict):
+        return RecordingPolicy(**value)
+    raise TypeError(
+        f"a recording policy must be a RecordingPolicy or a dict, got {value!r}"
+    )
+
+
 class BaseDataRecorder(ABC):
     """Base class for data recorders."""
 
@@ -93,12 +111,7 @@ class BaseDataRecorder(ABC):
 
         recordings: dict[str, _Recording] = {}
         for name, value in (config or {}).items():
-            policy = (
-                value
-                if isinstance(value, RecordingPolicy)
-                else RecordingPolicy(**value)
-            )
-            recordings[name] = _Recording(policy)
+            recordings[name] = _Recording(_to_policy(value))
 
         # Check every dataset before any storage is created for it.
         self._recordings: dict[str, _Recording] = {}
@@ -123,9 +136,14 @@ class BaseDataRecorder(ABC):
         self._subscribe_to_model()
 
     @property
-    def policies(self) -> dict[str, RecordingPolicy]:
-        """The recording policy of each recorded dataset, by dataset name."""
-        return {name: rec.policy for name, rec in self._recordings.items()}
+    def policies(self) -> MappingProxyType[str, RecordingPolicy]:
+        """The recording policy of each recorded dataset, by dataset name.
+
+        Read-only: a policy is set when a dataset is added to the recorder.
+        """
+        return MappingProxyType(
+            {name: rec.policy for name, rec in self._recordings.items()}
+        )
 
     def _subscribe_to_model(self) -> None:
         """Subscribe to the model for automatic collection."""
@@ -286,12 +304,12 @@ class BaseDataRecorder(ABC):
         times. If a policy later records the same time, it replaces this
         snapshot, and a second ``collect()`` at the same time also replaces it.
         """
-        current_time = self.model.time
-
         for name, recording in self._recordings.items():
             if recording.enabled:
-                snapshot = self._take_snapshot(name, current_time)
-                self._store(name, recording, current_time, snapshot)
+                # a time within rounding of a grid time gets that grid time, so
+                # the two replace each other
+                time = recording.policy._align_time(self.model.time)
+                self._store(name, recording, time, self._take_snapshot(name, time))
 
     @abstractmethod
     def clear(self, dataset_name: str | None = None) -> None:
@@ -310,14 +328,17 @@ class BaseDataRecorder(ABC):
         self._recordings[dataset_name].enabled = False
 
     def add_dataset(
-        self, dataset: DataSet, policy: RecordingPolicy | None = None
+        self,
+        dataset: DataSet,
+        policy: RecordingPolicy | dict[str, Any] | None = None,
     ) -> None:
         """Add a dataset to the collection.
 
         Args:
             dataset (DataSet): Dataset to record
-            policy (RecordingPolicy|None): When to record the dataset. Without
-                one, the dataset is recorded every time unit from time 0.
+            policy (RecordingPolicy|dict|None): When to record the dataset, as a
+                RecordingPolicy or a dict of the arguments of one. Without one,
+                the dataset is recorded every time unit from time 0.
 
         Raises:
             ValueError: if the dataset is not in this model's data registry, or
@@ -327,10 +348,7 @@ class BaseDataRecorder(ABC):
         name = dataset.name
         self._check_dataset(dataset)
 
-        if policy is None:
-            policy = RecordingPolicy()
-
-        self._recordings[name] = _Recording(policy)
+        self._recordings[name] = _Recording(_to_policy(policy))
         self._initialize_dataset_storage(name, dataset)
 
     def _check_dataset(self, dataset: DataSet) -> None:
