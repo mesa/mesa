@@ -316,6 +316,46 @@ def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path, pool_size, ent
     ]
 
 
+@pytest.mark.parametrize(
+    "bit_generator",
+    [
+        np.random.PCG64,
+        np.random.PCG64DXSM,
+        np.random.Philox,
+        np.random.SFC64,
+        np.random.MT19937,
+    ],
+)
+def test_scenarios_manifest_continues_a_generator_that_was_drawn_from(
+    tmp_path, bit_generator
+):
+    """A generator used before it was passed to the scenario keeps its position."""
+    rng = np.random.Generator(bit_generator(42))
+    rng.random(10)
+    scenario = Scenario(rng=rng, scenario_id=0)
+    write_scenarios_manifest(tmp_path, [scenario])
+
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+
+    assert [scenario.rng.random() for _ in range(5)] == [
+        restored.rng.random() for _ in range(5)
+    ]
+
+
+def test_scenarios_manifest_leaves_out_the_state_of_a_fresh_generator(tmp_path):
+    """A fresh or spawned generator is described by its seed sequence alone."""
+    parent = Scenario(rng=np.random.Generator(np.random.MT19937(42)), scenario_id=0)
+    scenarios = [parent, *parent.spawn_replications(2)]
+    write_scenarios_manifest(tmp_path, scenarios)
+
+    raw = json.loads((tmp_path / SCENARIOS_MANIFEST).read_text())
+    assert all("generator_state" not in entry for entry in raw)
+
+    restored = read_scenarios_manifest(tmp_path, Scenario)
+    for original, copy in zip(scenarios, restored):
+        assert original.rng.random() == copy.rng.random()
+
+
 def test_scenarios_manifest_casts_numpy_scalars_to_python_native(tmp_path):
     """Numpy scalar parameters are stored as JSON-native types."""
     scenario = Scenario(rng=1, weight=np.float64(1.5), count=np.int64(3))

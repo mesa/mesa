@@ -66,6 +66,17 @@ def rescale_samples(
     return samples * scale + mins
 
 
+def _to_json_native(value: Any) -> Any:
+    """Return a bit generator state with NumPy arrays and scalars as JSON-native types."""
+    if isinstance(value, dict):
+        return {key: _to_json_native(item) for key, item in value.items()}
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
 class Scenario:
     """A Scenario class for defining model parameters and experiments.
 
@@ -267,14 +278,18 @@ class Scenario:
         """Return dict representation of the scenario.
 
         The seed sequence entropy, spawn key, and pool size allow
-        reconstruction of the initial random number stream.
+        reconstruction of the initial random number stream. If numbers were
+        already drawn from the generator, for example before it was passed to
+        the scenario, its current state is added as ``generator_state``, so the
+        stream can be continued from the same position. A fresh generator is
+        fully described by its seed sequence, so its state is left out.
 
         """
         entropy = self.seed_sequence.entropy
         if isinstance(entropy, np.ndarray):
             entropy = entropy.tolist()
 
-        return {
+        data = {
             **self.__dict__,
             "scenario_id": self.scenario_id,
             "replication_id": self.replication_id,
@@ -283,6 +298,13 @@ class Scenario:
             "seed_sequence_pool_size": self.seed_sequence.pool_size,
             "generator_class": self._generator_class,
         }
+
+        bit_generator = self.rng.bit_generator
+        state = _to_json_native(bit_generator.state)
+        fresh_state = _to_json_native(type(bit_generator)(self.seed_sequence).state)
+        if state != fresh_state:
+            data["generator_state"] = state
+        return data
 
     def spawn_replications(self, n: int) -> list[Scenario]:
         """Spawn n replications of this scenario with deterministically derived seeds.
