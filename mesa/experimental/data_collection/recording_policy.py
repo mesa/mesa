@@ -42,7 +42,11 @@ class RecordingPolicy:
             times all have the same state. With True (the default) each of them
             is recorded, which gives evenly spaced data. With False only the
             first of them is recorded, and a row stands for the state from its
-            time until the time of the next row.
+            time until the time of the next row. A recording time is then only
+            recorded if an event has run since the previous recording, so a
+            pause between two runs adds no row, and neither does stopping the
+            model. A change made by hand while the model is paused is not
+            recorded until an event has run.
 
     Examples:
         Record every time unit, from time 0::

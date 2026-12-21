@@ -42,7 +42,7 @@ model.data_registry.track_model(
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `RecordingPolicy` decides when a recorder records a dataset. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded. A policy can't be changed once created, so one policy can be shared by several datasets:
+A `RecordingPolicy` decides when a recorder records a dataset. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several datasets:
 
 ```python
 weekly = RecordingPolicy(interval=7)

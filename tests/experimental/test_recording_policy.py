@@ -172,6 +172,37 @@ def test_several_grid_times_between_two_events(repeat_unchanged, expected):
     assert _rows(recorder, field="value") == expected
 
 
+@pytest.mark.parametrize("pauses", [[], [5], [5.5], [2, 5, 8]])
+def test_without_repeats_a_pause_adds_no_row(pauses):
+    """With repeat_unchanged=False, only a recording time after an event is recorded.
+
+    A pause between the events at 1 and 10 adds no row, and neither does stopping
+    the model at 12, since no event ran after 10.
+    """
+    model = Jumper([1, 10])
+    policy = RecordingPolicy(repeat_unchanged=False)
+    recorder = DataRecorder(model, {"state": policy})
+
+    for time in pauses:
+        model.run_until(time)
+    model.run_until(12)
+    model.stop()
+
+    assert _rows(recorder, field="value") == [(0.0, 0), (1.0, 1), (10.0, 2)]
+
+
+def test_without_repeats_a_change_by_hand_waits_for_an_event():
+    """A change made during a pause is recorded once an event has run."""
+    model = Jumper([1, 10])
+    recorder = DataRecorder(model, {"state": RecordingPolicy(repeat_unchanged=False)})
+
+    model.run_until(5)
+    model.value = 100
+    model.run_until(12)
+
+    assert _rows(recorder, field="value") == [(0.0, 0), (1.0, 1), (10.0, 101)]
+
+
 def test_announcing_again_takes_the_snapshots_again():
     """A handler that schedules an event before the announced time is recorded.
 

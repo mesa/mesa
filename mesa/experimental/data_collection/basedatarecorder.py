@@ -59,6 +59,10 @@ class _Recording:
         pending_from: the model time at which ``pending`` was taken.
         last_grid_time_before_pending: ``last_grid_time`` before ``pending``
             was taken, to go back to if ``pending`` is discarded.
+        events_run: the model's number of events run when the last grid time
+            was recorded, or None if none was. Used with
+            ``RecordingPolicy.repeat_unchanged=False``.
+        events_run_before_pending: ``events_run`` before ``pending`` was taken.
     """
 
     policy: RecordingPolicy
@@ -68,6 +72,8 @@ class _Recording:
     pending: list[tuple[float, Snapshot]] = field(default_factory=list)
     pending_from: float | None = None
     last_grid_time_before_pending: float | None = None
+    events_run: int | None = None
+    events_run_before_pending: int | None = None
 
 
 def _to_policy(value: RecordingPolicy | dict[str, Any] | None) -> RecordingPolicy:
@@ -181,16 +187,21 @@ class BaseDataRecorder(ABC):
                 # announced again from the same time, so the state may differ
                 recording.pending.clear()
                 recording.last_grid_time = recording.last_grid_time_before_pending
+                recording.events_run = recording.events_run_before_pending
             else:
                 self._store_pending(name, recording)
             recording.pending_from = current_time
             recording.last_grid_time_before_pending = recording.last_grid_time
+            recording.events_run_before_pending = recording.events_run
 
+            if not self._has_changed(recording):
+                continue
             for time in recording.policy.find_due_times(
                 recording.last_grid_time, current_time, new_time
             ):
                 recording.pending.append((time, self._take_snapshot(name, time)))
                 recording.last_grid_time = time
+                recording.events_run = self.model._events_run
 
     def _on_time_changed(self, signal) -> None:
         """Store the snapshots taken before time changed."""
@@ -203,7 +214,7 @@ class BaseDataRecorder(ABC):
 
         for name, recording in self._recordings.items():
             self._store_pending(name, recording)
-            if not recording.enabled:
+            if not recording.enabled or not self._has_changed(recording):
                 continue
             for time in recording.policy.find_due_times(
                 recording.last_grid_time,
@@ -213,6 +224,20 @@ class BaseDataRecorder(ABC):
             ):
                 self._store(name, recording, time, self._take_snapshot(name, time))
                 recording.last_grid_time = time
+                recording.events_run = self.model._events_run
+
+    def _has_changed(self, recording: _Recording) -> bool:
+        """Return whether the state may have changed since the last recording.
+
+        Only checked with ``repeat_unchanged=False``, where a recording time is
+        only recorded if an event has run since the previous one. Otherwise the
+        start of a run after a pause would count as a change, and add a row
+        that a run without the pause doesn't have. A change made by hand during
+        a pause is therefore not recorded until an event has run.
+        """
+        if recording.policy.repeat_unchanged or recording.events_run is None:
+            return True
+        return self.model._events_run != recording.events_run
 
     def _store_pending(self, name: str, recording: _Recording) -> None:
         """Store the pending snapshots of a dataset."""

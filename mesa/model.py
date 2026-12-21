@@ -139,6 +139,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._stopped: bool = False
         self._stop_requested: bool = False
         self._run_active: bool = False
+        # number of events run so far, so a recorder can tell whether anything
+        # happened between two recordings
+        self._events_run: int = 0
         self.time: float = 0.0
         self.agent_id_counter: int = 1
 
@@ -250,6 +253,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
                 event_list.pop_event()
                 self.time = float(event.time)
+                self._events_run += 1
                 event.execute()
                 # a stop ends the run after the event that asked for it, so
                 # nothing still due at this time runs
