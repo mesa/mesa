@@ -368,3 +368,25 @@ def test_fsync_durability_syncs_the_data_and_new_directory_entries(tmp_path, moc
 
     writer.to_reference(RunId(1, -1), {"results": frame})  # stream already open
     assert fsync.call_count == directory_syncs + 2
+
+
+def test_reopened_stream_gets_a_new_file(tmp_path):
+    """A writer whose stream was closed writes on in a new file, keeping its old rows.
+
+    Two stores writing alternately in one process close each other's streams.
+    """
+    writer_a = DiskStreamWriter(tmp_path, session="sess-a")
+    writer_b = DiskStreamWriter(tmp_path, session="sess-b")
+
+    writer_a.to_reference(RunId(0, -1), {"results": pd.DataFrame({"value": [1.0]})})
+    writer_b.to_reference(RunId(0, -1), {"results": pd.DataFrame({"value": [2.0]})})
+    writer_a.to_reference(RunId(1, -1), {"results": pd.DataFrame({"value": [3.0]})})
+    disk_writer._close_all_streams()
+
+    files = sorted((tmp_path / "outputs" / "results").glob("worker-sess-a-*.arrow"))
+    assert len(files) == 2
+    values = []
+    for path in files:
+        with pa.OSFile(str(path), "rb") as source:
+            values += pa.ipc.open_stream(source).read_all()["value"].to_pylist()
+    assert sorted(values) == [1.0, 3.0]

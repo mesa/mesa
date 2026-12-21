@@ -424,6 +424,21 @@ def test_read_status_tolerates_torn_final_line(tmp_path):
     assert RunId(2, -1) not in result
 
 
+def test_status_log_cuts_off_a_torn_tail_before_appending(tmp_path):
+    """A line appended after a torn tail is not glued onto it."""
+    append_status(tmp_path, RunId(0, -1), Status.SUCCEEDED)
+    path = tmp_path / STATUS_LOG
+    with path.open("a") as f:
+        f.write('{"scenario_id": 1, "replication_id": -1, "stat')  # torn, no newline
+
+    with pytest.warns(UserWarning, match="torn"):
+        append_status(tmp_path, RunId(2, -1), Status.SUCCEEDED)
+    append_status(tmp_path, RunId(3, -1), Status.SUCCEEDED)
+
+    result = read_status(tmp_path)
+    assert set(result) == {RunId(0, -1), RunId(2, -1), RunId(3, -1)}
+
+
 def test_read_status_corrupt_line_not_at_tail_raises(tmp_path):
     """A malformed line before the last one is corruption, not a torn tail — it raises."""
     path = tmp_path / STATUS_LOG

@@ -7,7 +7,7 @@ over the per-worker Arrow files.
 Layout::
 
     store_dir/
-    ├── store.json          # format version, sessions, provenance (written once)
+    ├── store.json          # format version, sessions, durability, provenance (written once)
     ├── scenarios.json      # authoritative, seed-complete (written once)
     ├── status.log          # append-only, root-written, torn-tail-tolerant, session-tagged
     └── outputs/
@@ -69,6 +69,7 @@ import pyarrow.ipc as pa_ipc
 from mesa.experimental.scenarios import store_metadata
 from mesa.experimental.scenarios.disk_writer import (
     DiskStreamWriter,
+    _close_session_streams,
     _validate_durability,
     _validate_schemas,
 )
@@ -105,9 +106,23 @@ class DiskStore:
     workers exit without closing their Arrow files cleanly; that is harmless,
     because reads tolerate a missing end-of-stream marker.
 
-    Call ``close()`` (or use the store as a context manager) when done, so the
-    status log is synced to disk. If you forget, a finalizer does it at garbage
-    collection or interpreter exit.
+    Durability applies differently to the two kinds of files. A worker's output
+    is flushed, or with ``durability="fsync"`` synced, before the run is
+    reported. The root's ``status.log`` is line-buffered and synced at most
+    every few seconds and on ``close()``, whatever the durability mode. So
+    after a node crash a run that finished just before can read as PENDING.
+    That is safe, because such a run is simply run again.
+
+    Use the store as a context manager, or call ``close()`` when done::
+
+        with DiskStore("results") as store:
+            run_scenarios(scenarios, config, store=store)
+
+    Closing syncs and closes the status log, and closes the output files this
+    process opened, so the directory can be moved or removed (Windows locks
+    open files). A closed store can still be read, but not written to. If you
+    forget to close, a finalizer closes the status log at garbage collection
+    or interpreter exit.
     """
 
     def __init__(
@@ -194,6 +209,7 @@ class DiskStore:
         # close() or, as a safety net, by the finalizer.
         self._status_log: store_metadata.StatusLog | None = None
         self._finalizer: weakref.finalize | None = None
+        self._closed = False
 
     # -- construction --------------------------------------------------------
 
@@ -246,11 +262,12 @@ class DiskStore:
         self = cls.__new__(cls)
         self.store_dir = store_dir
         self.on_schema_conflict = on_schema_conflict
-        self.durability = "flush"
+        self.durability = manifest["durability"]
         self.schemas = {}
         self.session = None
         self._status_log = None
         self._finalizer = None
+        self._closed = False
 
         self._records = {}
         self._commit_session = {}
@@ -279,12 +296,7 @@ class DiskStore:
         tests, where the same check needs to run without going through a
         ``DiskStore`` at all.
         """
-        if self.session is None:
-            raise RuntimeError(
-                "this DiskStore has no active session (it was loaded via "
-                "from_directory, which is read-only); resuming a sweep is "
-                "not yet supported, so writer() is unavailable"
-            )
+        self._check_writable()
         return DiskStreamWriter(
             self.store_dir,
             self.session,
@@ -319,10 +331,12 @@ class DiskStore:
         supplied separately at construction time, so recorded provenance can
         never diverge from the config that actually ran.
         """
+        self._check_writable()
         store_metadata.write_scenarios_manifest(self.store_dir, scenarios)
         store_metadata.write_store_manifest(
             self.store_dir,
             session=self.session,
+            durability=self.durability,
             provenance=store_metadata.collect_provenance(
                 model_class=config.model_class
             ),
@@ -364,11 +378,7 @@ class DiskStore:
         record = self._records.get(run_id)
         if record is None:
             raise ScenarioNotFoundException(run_id)
-        if self.session is None:
-            raise RuntimeError(
-                "this DiskStore has no active session (it was loaded via "
-                "from_directory, which is read-only); it cannot record status"
-            )
+        self._check_writable()
         self._get_status_log().append(run_id, status, failure, session=self.session)
         record.status = status
         record.failure = failure
@@ -376,6 +386,22 @@ class DiskStore:
             self._commit_session[run_id] = self.session
         else:
             self._commit_session.pop(run_id, None)
+
+    def _check_writable(self) -> None:
+        """Raise if this store can't be written to.
+
+        Raises:
+            RuntimeError: if the store was closed, or loaded with
+                ``from_directory``, which is read-only.
+        """
+        if self._closed:
+            raise RuntimeError("this DiskStore is closed and can only be read")
+        if self.session is None:
+            raise RuntimeError(
+                "this DiskStore has no active session (it was loaded via "
+                "from_directory, which is read-only); resuming a sweep is "
+                "not yet supported, so it cannot be written to"
+            )
 
     def _get_status_log(self) -> store_metadata.StatusLog:
         """Return the open status log, opening it (and its finalizer) if needed."""
@@ -387,14 +413,21 @@ class DiskStore:
         return self._status_log
 
     def close(self) -> None:
-        """Sync and close the status log. Safe to call more than once.
+        """Close the store's files. Safe to call more than once.
 
-        The store stays usable: the next status write reopens the log.
+        Syncs and closes the status log, and closes the output files this
+        process opened for this session (with the default serial executor,
+        that is all of them). The store can still be read afterwards, but
+        ``writer()`` and ``mark_*`` raise. A writer handed out before the close
+        that writes again opens new files, so no data already written is lost.
         """
         if self._finalizer is not None:
             self._finalizer()  # runs StatusLog.close once, then deactivates
         self._status_log = None
         self._finalizer = None
+        if self.session is not None:
+            _close_session_streams(self.session)
+        self._closed = True
 
     def __enter__(self) -> DiskStore:
         """Return self, for use as a context manager."""

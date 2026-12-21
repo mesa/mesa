@@ -40,6 +40,14 @@ worker's file distinct along every axis that can collide:
                  written, so a resumed sweep opens NEW files rather than
                  appending to a prior session's.
 
+The same holds within a session. A stream can be closed while its writer is
+still in use: by ``_rotate_session`` when two stores write alternately in one
+process, or by ``DiskStore.close()``. Reopening the same file would truncate
+it and lose the rows already committed there, so ``_open_stream`` mints a new
+uuid whenever the writer's current file already exists. A writer can therefore
+leave several files per output, which the reader handles like any other files
+of the session.
+
 Data is written where it is produced; only a key-only ``DiskReference`` crosses back
 to the root. That is the whole point of a worker-side writer.
 
@@ -376,6 +384,17 @@ def _close_all_streams() -> None:
 
 
 atexit.register(_close_all_streams)
+
+
+def _close_session_streams(session: str) -> None:
+    """Close this process's streams for ``session``, as ``DiskStore.close()`` does.
+
+    Only streams this process opened itself are closed (same pid check as
+    ``_close_all_streams``); in a worker process this does nothing.
+    """
+    if os.getpid() != _REGISTRY_PID:
+        return
+    _evict([key for key in _STREAMS if key[0] == session])
 
 
 @dataclass(frozen=True)
@@ -756,9 +775,17 @@ class DiskStreamWriter:
         _STREAMS[key].write_batch(batch)
 
     def _open_stream(self, name: str, schema: pa.Schema) -> None:
-        """Open a new IPC stream for ``name``, creating its output directory."""
+        """Open a new IPC stream for ``name``, creating its output directory.
+
+        If this writer's file for ``name`` already exists, its stream was
+        closed earlier and opening it again would truncate it. A new uuid gives
+        the stream a new file instead.
+        """
         key = (self.session, name)
         path = self._file_for(name)
+        if path.exists():
+            self._uuid = uuid.uuid4().hex
+            path = self._file_for(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         sink = pa.OSFile(str(path), "wb")
         _SINKS[key] = sink

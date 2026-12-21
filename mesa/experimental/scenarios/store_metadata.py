@@ -44,7 +44,8 @@ if TYPE_CHECKING:
 
 #: Bump on any change to file layout, filename conventions, or the schema of
 #: the files below. ``DiskStore.from_directory`` refuses other versions.
-#: Version 3: every ``status.log`` line records the ``session`` that wrote it.
+#: Version 3: every ``status.log`` line records the ``session`` that wrote it,
+#: and ``store.json`` records the durability mode.
 STORE_FORMAT_VERSION = 3
 
 STORE_MANIFEST = "store.json"
@@ -72,6 +73,7 @@ def write_store_manifest(
     store_dir: Path,
     *,
     session: str,
+    durability: str = "flush",
     provenance: dict[str, Any] | None = None,
 ) -> None:
     """Write ``store.json``. Fails if it already exists.
@@ -79,6 +81,7 @@ def write_store_manifest(
     Args:
         store_dir: root directory of the store.
         session: token of the creating session (first entry of the session list).
+        durability: the store's durability mode, so a reloaded store reports it.
         provenance: informational, non-gating metadata to record alongside the
             manifest. Build this via ``collect_provenance`` before calling.
 
@@ -89,6 +92,7 @@ def write_store_manifest(
     manifest = {
         "store_format_version": STORE_FORMAT_VERSION,
         "sessions": [session],
+        "durability": durability,
         "provenance": provenance or {},
     }
 
@@ -329,6 +333,20 @@ class StatusEntry(NamedTuple):
     session: str
 
 
+def _drop_torn_tail(path: Path) -> None:
+    """Cut ``path`` back to its last newline, dropping a torn final line."""
+    if not path.exists():
+        return
+    with path.open("rb+") as f:
+        content = f.read()
+        if not content or content.endswith(b"\n"):
+            return
+        warnings.warn(
+            f"dropping torn final line of {STATUS_LOG}", UserWarning, stacklevel=3
+        )
+        f.truncate(content.rfind(b"\n") + 1)
+
+
 class StatusLog:
     """Root-side, append-only handle on ``status.log``.
 
@@ -344,6 +362,10 @@ class StatusLog:
     PENDING and is simply run again. Data it wrote is ignored, because a run's
     data only counts in the session named on its SUCCEEDED line.
 
+    A kill of the root mid-append can leave a torn final line without a
+    newline. Opening the log cuts it off, so a new line is never glued onto it.
+    The run it recorded reads as PENDING, the same as ``read_status`` treats it.
+
     Not safe for concurrent writers; only the root writes the log.
     """
 
@@ -354,7 +376,9 @@ class StatusLog:
             store_dir: root directory of the store.
             sync_interval: minimum seconds between ``fsync`` calls while appending.
         """
-        self._file = (store_dir / STATUS_LOG).open("a", buffering=1)
+        path = store_dir / STATUS_LOG
+        _drop_torn_tail(path)
+        self._file = path.open("a", buffering=1)
         self._sync_interval = sync_interval
         self._last_sync = time.monotonic()
         self._dirty = False

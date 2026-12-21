@@ -21,6 +21,7 @@ from mesa.experimental.scenarios import (
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
+    disk_writer,
     run_scenarios,
     store_metadata,
 )
@@ -664,6 +665,16 @@ def test_durability_rejects_unknown_mode(tmp_path):
         DiskStore(tmp_path / "store", durability="always")
 
 
+def test_durability_is_kept_when_the_store_is_reloaded(
+    tmp_path, scenario_list, basic_config
+):
+    """store.json records the durability mode, so from_directory reports it."""
+    store = DiskStore(tmp_path / "store", durability="fsync")
+    store.write_scenarios(scenario_list, basic_config)
+
+    assert DiskStore.from_directory(store.store_dir, Scenario).durability == "fsync"
+
+
 def test_writer_inherits_the_stores_durability(tmp_path):
     """The writer handed to workers carries the store's durability mode."""
     assert DiskStore(tmp_path / "a").writer().durability == "flush"
@@ -675,8 +686,8 @@ def test_writer_inherits_the_stores_durability(tmp_path):
 # ============================================================
 
 
-def test_close_is_idempotent_and_the_store_stays_usable(populated_disk_store):
-    """close() syncs and releases the log; a later status write reopens it."""
+def test_close_is_idempotent_and_leaves_the_store_readable(populated_disk_store):
+    """close() syncs and releases the log; afterwards the store reads but can't write."""
     store, scenarios = populated_disk_store
     run_0, run_1 = _run_id(scenarios[0]), _run_id(scenarios[1])
     failure = FailureInfo(FailureOrigin.RUNNING, "E", "m", "")
@@ -687,9 +698,28 @@ def test_close_is_idempotent_and_the_store_stays_usable(populated_disk_store):
     store.close()
     assert store._status_log is None
 
-    store.mark_failed(run_1, failure)
+    assert store.check_status(run_0) == Status.FAILED
+    with pytest.raises(RuntimeError, match="closed"):
+        store.mark_failed(run_1, failure)
+    with pytest.raises(RuntimeError, match="closed"):
+        store.writer()
+    assert set(store_metadata.read_status(store.store_dir)) == {run_0}
+
+
+def test_close_releases_the_output_streams_without_losing_data(populated_disk_store):
+    """close() closes this process's streams; a writer used after it can't overwrite them."""
+    store, scenarios = populated_disk_store
+    run_0, run_1 = _run_id(scenarios[0]), _run_id(scenarios[1])
+    writer = store.writer()
+    store.mark_succeeded(
+        writer.to_reference(run_0, {"results": pd.DataFrame({"v": [1, 2, 3]})})
+    )
+
     store.close()
-    assert set(store_metadata.read_status(store.store_dir)) == {run_0, run_1}
+    assert not any(key[0] == store.session for key in disk_writer._STREAMS)
+
+    writer.to_reference(run_1, {"results": pd.DataFrame({"v": [9]})})
+    assert store.retrieve_output(run_0)["results"]["v"].tolist() == [1, 2, 3]
 
 
 def test_context_manager_closes_the_status_log(tmp_path, scenario_list, basic_config):
