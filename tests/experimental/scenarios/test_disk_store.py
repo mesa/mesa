@@ -6,12 +6,13 @@ import warnings
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.ipc
 import pytest
-from conftest import _VariableRowsModel
+from conftest import _DummyModel, _VariableRowsModel
 
 from mesa.experimental.scenarios import (
     DiskStore,
@@ -810,9 +811,6 @@ def test_reloaded_scenario_continues_rng_stream(tmp_path, generator_class):
     The bit generator's current position, not just the seed sequence,
     must round-trip through scenarios.json.
     """
-    import numpy as np
-    from conftest import _DummyModel
-
     rng = np.random.Generator(getattr(np.random, generator_class)(42))
     rng.random(10)  # advance past the initial state
     scenario = Scenario(rng=rng)
