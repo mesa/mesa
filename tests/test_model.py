@@ -1,5 +1,7 @@
 """Tests for model.py."""
 
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
 
@@ -93,10 +95,7 @@ def test_stop_outside_a_run_ends_it_immediately():
 def test_stop_skips_the_rest_of_the_current_time():
     """An event still due at the stopping time does not run."""
     model = Model()
-    ran = []
-
-    def other_event():
-        ran.append(1)
+    other_event = Mock()
 
     model.schedule_event(model.stop, at=5, priority=Priority.HIGH)
     model.schedule_event(other_event, at=5)
@@ -105,7 +104,7 @@ def test_stop_skips_the_rest_of_the_current_time():
 
     assert model.time == 5.0
     assert model.stopped
-    assert ran == []
+    other_event.assert_not_called()
 
 
 def test_stop_from_a_time_advancing_handler():

@@ -113,6 +113,16 @@ def test_schelling_model():  # noqa: D103
     assert ref() is None
 
 
+def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
+    model = Schelling(scenario=SchellingScenario(rng=42, homophily=0.0))
+
+    model.run_for(10)
+
+    assert model.stopped
+    assert model.time == 1.0
+    assert model.happy == len(model.agents)
+
+
 def test_virus_on_network():  # noqa: D103
     from mesa.examples.basic.virus_on_network import app  # noqa: PLC0415
 
