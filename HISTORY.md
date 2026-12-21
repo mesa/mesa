@@ -3,6 +3,129 @@
 ---
 title: Release History
 ---
+# 3.5.5 (2026-12-21)
+## Highlights
+Mesa 3.5.5 is a maintenance release that backports bug fixes from the Mesa 4.0 development branch to the stable 3.5.x series. It contains no breaking changes.
+
+Several fixes may change results in models that were hitting a bug. `CellCollection.agents` returns a snapshot, so agents that move while a model loops over them are each visited once (#4349), and looking up a cell in a `CellCollection` no longer changes its occupancy (#4261). On the first `collect()`, the `DataCollector` evaluates each model reporter once instead of twice, so a reporter with side effects records the right value in the first row (#4362). An agent that hashes by `unique_id` gets its id before it is stored in the model, so `do()`, `shuffle_do()` and `remove()` find it (#4198). Events keep their execution order after a model is deserialized (#4511). A `KeyError` raised by a handler of an agent's removal now reaches the caller instead of being hidden (#4782). `HexGrid.find_nearest_cell` handles torus edges (#3979) and points inside edge cells (#4629), and raises a `ValueError` for positions outside a bounded grid, like the other grids (#4580).
+
+Several examples now behave as intended, which changes their results: Virus on Network only spreads from agents infected at the start of a tick and uses the model's random generator for its graph (#4388, #4260, #4538), Wolf-Sheep sheep no longer starve when grass is disabled (#4540), Sugarscape accepts trades that reach equilibrium (#4775), Schelling no longer crashes on a full grid (#4286), and boids move at their configured speed and point the right way (#4246, #4322, #4561, #4745, #4916).
+
+Other fixes cover visualization (`post_process` on Matplotlib space re-renders #4297, Altair plots with reporters named like internal columns #4331, empty networks in Altair #4428, SolaraViz reset and pause #4526, #4688, and the command console #4360, #4448, #4553), the experimental data recorders and datasets (#3927, #4060, #4202, #4259, #4279, #4282, #4521), signals (#4263, #4309, #4353, #4381, #4725, #4736, #4818) and `ContinuousSpace` (#4102, #4633). The `DataCollector` collects agent and agent-type data faster (#4473), and cell neighbourhood caches no longer keep discarded models in memory (#4030).
+
+## What's Changed
+### 🐛 Bugs fixed
+* Fix mirrored boid markers in the boid flockers example by @EwoutH in #4246
+* BUG: preserve NOTSET level in log_to_stderr by @Anjikya08 in #4267
+* BUG: Validate result_type in AgentSet.groupby() by @Anjikya08 in #4275
+* Let SQLDataRecorder close its connection from any thread by @AshNicolus in #4282
+* fix(discrete_space): prevent CellCollection lookups from mutating cell occupancy by @arzaanxeng in #4261
+* Fix find_nearest_cell on a toroidal HexGrid near the edges by @ARYAMANN7279 in #3979
+* fix: re-apply post_process on every matplotlib space re-render by @atul-upadhyay-7 in #4297
+* fix(data): reject duplicate dataset names before construction by @atul-upadhyay-7 in #4279
+* Keep datasets open in remove_all_agents by @AshNicolus in #4202
+* fix: keep NumpyAgentDataSet storage separate per model by @0xnithinmys in #3927
+* Snapshot CellCollection.agents so moving agents aren't skipped by @RITVIKKAMASETTY in #4349
+* Fix alpha handling for Matplotlib image markers by @harsith1410 in #4215
+* Fixed generator based signal types in HasEmitters by @sohamsa7 in #4353
+* Fix inherited Observable registration when overridden by non-observable attributes by @sangitabera in #4263
+* fix(datacollection): evaluate model reporters once on the first collect() by @koustavx08 in #4362
+* fix(continuous_space): make ContinuousSpaceAgent.remove idempotent by @Dilraj07 in #4102
+* Keep the signals of an overridden @emit method observable by @AshNicolus in #4381
+* Keep reporter names from colliding with Altair plot columns by @Jenil1905 in #4331
+* Point Command Console at the new model after Reset by @ShreyanshuGhosh in #4360
+* Fix NetworkSpaceDrawer.draw_altair crash on empty networks by @DYHARDx in #4428
+* fix(viz): scale space images to fit their grid card by @atul-upadhyay-7 in #4419
+* Let SQLDataRecorder store values with their own type by @lahari936 in #4060
+* Fix HTML escaping and indentation in CommandConsole commands by @huhuixin-mm in #4448
+* fix: encode JSON data before opening the file in save_to_json by @atul-upadhyay-7 in #4259
+* fix(signals): batch() KeyError when a computed property depends on another object by @AshNicolus in #4309
+* Preserve event execution order after model deserialization by @arzaanxeng in #4511
+* fix SolaraViz reset discarding existing scenario parameters by @arzaanxeng in #4526
+* fix(data_collection): refuse a dataset that is already recorded or from another model by @atul-upadhyay-7 in #4521
+* fix(discrete_space): raise on out-of-bounds HexGrid positions by @DipayanDasgupta in #4580
+* fix(continuous_space): restore array-like compatibility in in_bounds() by @arzaanxeng in #4633
+* Fix HexGrid bounds check for points inside edge cells by @lonewarrior96 in #4629
+* fix(viz): prevent unintended simulation advancement after pausing by @arzaanxeng in #4688
+* fix(visualization): keep CommandConsole entries readable in dark theme by @ShreyanshuGhosh in #4553
+* fix(signals): preserve ObservableList identity during augmented assignment by @arzaanxeng in #4725
+* fix(viz): preserve string values in Solara text inputs by @arzaanxeng in #4729
+* fix(signals): implement content equality on SignalingList by @DineshThumma9 in #4736
+* Show the play and render intervals on their sliders as they are by @AshNicolus in #4798
+* Raise a KeyError from a removal handler instead of hiding it by @AshNicolus in #4782
+* Dispatch batched signals when the batch body raises by @HarshDubey23 in #4818
+* fix(viz): honor grid=False in Matplotlib plots with style gridlines by @DipayanDasgupta in #4828
+
+### 🛠 Enhancements
+* Set an agent's unique_id before storing it in the model by @AshNicolus in #4198
+* Drop the Altair y-axis title for several measures in the plot component by @AshNicolus in #4482
+* Accept grid and save_format with both plot component backends by @AshNicolus in #4481
+* Raise a clear error when PropertyLayerStyle has vmin greater than vmax by @RITVIKKAMASETTY in #4490
+* Show an error after clicking Step in the SolaraViz controls by @RITVIKKAMASETTY in #4597
+* Let an ObservableList sort and copy like a list by @AshNicolus in #4768
+* Let copy.copy() of an ObservableList return a plain list by @HarshDubey23 in #4808
+* Let an ObservableList concatenate and repeat like a list by @AshNicolus in #4832
+
+### ⚡ Performance improvements
+* Prevent Cell neighborhood caches from retaining discarded models by @RohitKattimani in #4030
+* perf(datacollection): speed up agent and agent-type reporting in DataCollector by @DYHARDx in #4473
+* Check ContinuousSpace bounds with plain floats instead of numpy by @RITVIKKAMASETTY in #4443
+* perf(discrete_space): reduce temporary memory in neighborhood BFS by @arzaanxeng in #4568
+* perf(agentset): check WeakKeyDictionary.data directly in AgentSet.do, shuffle_do, and map by @DYHARDx in #4643
+* perf(discrete_space): avoid redundant list allocation in select_random_agent() by @arzaanxeng in #4648
+
+### 🔍 Examples updated
+* fix: use the model rng for VirusOnNetwork graph generation by @atul-upadhyay-7 in #4260
+* Keep unhappy Schelling agents in place when the grid is full by @prathameshfuke in #4286
+* fix(examples): keep EpsteinScenario's random generator intact by @atul-upadhyay-7 in #4278
+* fix: remove stale Sugarscape visualization parameters by @atul-upadhyay-7 in #4288
+* Virus on Network: spread only from agents infected at the start of a tick by @RITVIKKAMASETTY in #4388
+* Initialize boid marker headings before the first step by @shashwatmishra18 in #4322
+* docs(sugarscape): fix README typos (#4550) by @Alberto7131 in #4551
+* fix outdated homophily documentation in the Schelling model by @arzaanxeng in #4544
+* fix incorrect Gini reporting in Boltzmann Streamlit example by @arzaanxeng in #4548
+* fix expected average node degree in VirusOnNetwork by @arzaanxeng in #4538
+* fix incorrect sheep starvation when grass is disabled by @arzaanxeng in #4540
+* fix: normalize displacement for isolated boids so they move at configured speed by @Imad2702 in #4561
+* perf(examples): build Conway Streamlit chart data in one pass by @Faraz011 in #4718
+* fix(examples): normalize boid directions in update_average_heading by @DipayanDasgupta in #4745
+* fix(examples): keep cells with 0-4 agents visible in Boltzmann Stream… by @BaselHamdy1 in #4739
+* fix Sugarscape rejecting beneficial trades that reach MRS equilibrium by @arzaanxeng in #4775
+* Point the example Readmes to what exists now by @AshNicolus in #4780
+* perf(examples): build Boltzmann Streamlit chart data in one pass by @Faraz011 in #4855
+* fix(examples): handle default Boid direction in isolated movement by @ekanshgupta2046 in #4916
+
+### 📜 Documentation improvements
+* docs: update outdated code formatter badges by @arzaanxeng in #4271
+* docs: fix Python code examples in best practices by @arzaanxeng in #4262
+* docs: note altair's 5000-row limit and the disable_max_rows fix by @atul-upadhyay-7 in #4311
+* docs: pass the model RNG to spaces in the overview snippets by @koustavx08 in #4351
+* docs: fix CellCollection docstrings by @BaselHamdy1 in #4356
+* docs: remove stale Docker instructions from README by @DipayanDasgupta in #4585
+* docs: clarify nearest-agent tie-breaking order by @arzaanxeng in #4586
+* docs: correct spatial tutorial heatmap coordinates by @arzaanxeng in #4799
+
+### 🔧 Maintenance
+* Fix CommandConsole Markdown test compatibility across Solara versions by @arzaanxeng in #4503
+* Retake viz test screenshots when a re-render replaces the image by @RITVIKKAMASETTY in #4487
+* Add tests for CellCollection warning and repr by @Roweet1604 in #4602
+
+## New Contributors
+* @koustavx08 made their first contribution in #4351
+* @harsith1410 made their first contribution in #4215
+* @BaselHamdy1 made their first contribution in #4356
+* @shashwatmishra18 made their first contribution in #4322
+* @RohitKattimani made their first contribution in #4030
+* @huhuixin-mm made their first contribution in #4448
+* @Alberto7131 made their first contribution in #4551
+* @Imad2702 made their first contribution in #4561
+* @Roweet1604 made their first contribution in #4602
+* @lonewarrior96 made their first contribution in #4629
+* @DineshThumma9 made their first contribution in #4736
+* @ekanshgupta2046 made their first contribution in #4916
+
+**Full Changelog**: https://github.com/mesa/mesa/compare/v3.5.4...v3.5.5
+
 # 3.5.4 (2026-11-25)
 ## Highlights
 Mesa 3.5.4 is a maintenance release that backports bug fixes from the Mesa 4.0 development branch to the stable 3.5.x series. It contains no breaking changes.
