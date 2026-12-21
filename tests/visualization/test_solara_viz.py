@@ -288,6 +288,48 @@ def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
     assert ("legend" in color and color["legend"] is None) == isinstance(measure, str)
 
 
+@pytest.mark.parametrize(
+    ("measure", "count"), [("Balance", 1), (["Balance", "Debt"], 2)]
+)
+def test_altair_plot_without_cycle_colors(measure, count, mocker, monkeypatch):
+    """Use Matplotlib's line color when the cycle only sets linestyles."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    monkeypatch.setattr(
+        "mesa.visualization.components.altair_components.rcParams",
+        {
+            "axes.prop_cycle": plt.cycler(linestyle=["-", "--"]),
+            "lines.color": "black",
+        },
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    color = post_process.call_args.args[0].to_dict()["encoding"]["color"]
+    assert color["scale"]["range"] == ["#000000ff"] * count
+
+
+@pytest.mark.parametrize("plot_component", [PlotMatplotlib, PlotAltair])
+def test_plot_component_rejects_none_dict_color(plot_component):
+    """Dict measures with a None color raise ValueError in both backends."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    with pytest.raises(ValueError, match="Color for measure 'Balance' cannot be None"):
+        plot_component.f(model, {"Debt": "red", "Balance": None})
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_solara_viz_backends(mocker, backend):
     """Validates BOTH backends using the modern API."""
@@ -1749,5 +1791,101 @@ def test_altair_post_process_preserves_view_configuration(view):
         expected = {"stroke": "black", "strokeWidth": 1.5, **view}
         for key, value in expected.items():
             assert actual[key] == value
+    finally:
+        rc.close()
+
+
+def test_model_controller_reset_uses_explicit_scenario():
+    """Reset uses the supplied scenario rather than the previous one."""
+
+    class TestScenario(Scenario):
+        population: int = 10
+
+    model = solara.reactive(ScenarioModel(TestScenario(rng=1, population=10)))
+    scenario = TestScenario(rng=2, population=50)
+    rc = _render_controller(model, model_parameters={"scenario": scenario})
+
+    try:
+        _button(rc, "Reset").click()
+        assert model.value.scenario is scenario
+        assert model.value.scenario.population == 50
+        assert model.value.rng.random() == ScenarioModel(scenario).rng.random()
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_model_controller_does_not_step_stopped_model(reset):
+    """Controls cannot advance a model that is already stopped."""
+
+    class StoppedModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.running = False
+
+    model = solara.reactive(StoppedModel())
+    rc = _render_controller(model)
+    try:
+        if reset:
+            _button(rc, "Reset").click()
+        step = _button(rc, "Step")
+        assert step.disabled
+        assert _button(rc, "▶").disabled
+        assert not _button(rc, "Reset").disabled
+        # Guard the model even when a queued click reaches the handler.
+        step.click()
+        assert model.value.time == 0
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize("mode", ["configured", "reconfigured", "copied"])
+def test_space_renderer_draws_configured_structure(backend, mode):
+    """Configured grid lines survive cache invalidation and renderer copying."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend=backend)
+
+    if mode != "configured":
+        renderer.render()
+    renderer.setup_structure(linewidth=2)
+    if mode == "copied":
+        renderer = copy_renderer(renderer, model)
+
+    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+    try:
+
+        def check_grid(width):
+            if backend == "matplotlib":
+                assert len(renderer.canvas.collections) == 2
+                for collection in renderer.canvas.collections:
+                    assert list(collection.get_linewidths()) == [width]
+            else:
+                spec = rc.find(VegaLite).widget.spec
+                assert spec["mark"]["type"] == "rule"
+                assert spec["mark"]["strokeWidth"] == pytest.approx(width * 100 / 72)
+
+        check_grid(2)
+        renderer.setup_structure(linewidth=3)
+        force_update()
+        check_grid(3)
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_space_renderer_without_structure_stays_empty(backend):
+    """Redrawing does not add a structure when none has been requested."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend=backend)
+    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+    try:
+        assert renderer.space_mesh is None
+        if backend == "matplotlib":
+            assert not renderer.canvas.collections
+        else:
+            assert rc.find(VegaLite).widget.spec["mark"]["type"] == "point"
     finally:
         rc.close()

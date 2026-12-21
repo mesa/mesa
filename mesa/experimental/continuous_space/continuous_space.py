@@ -88,7 +88,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # Every dimension needs a positive width: reversed bounds make no sense, and
         # zero width breaks torus wrapping (modulo zero) whether or not torus is set.
         lower, upper = self.dimensions[:, 0], self.dimensions[:, 1]
-        if np.any(lower >= upper):
+        if not np.all(lower < upper):
             raise ValueError(
                 "each lower bound must be less than its upper bound, "
                 f"got dimensions {self.dimensions.tolist()}"
@@ -422,6 +422,15 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             )
             k = n
 
+        # A single nearest agent does not require partial sorting.
+        if k == 1:
+            index = np.argmin(dists)
+            ties = np.flatnonzero(dists == dists[index])
+            if ties.size:
+                if ties.size > 1:
+                    index = min(ties, key=lambda i: agents[i].unique_id)
+                return [agents[index]], dists[[index]]
+
         # np.argpartition expects zero-based index (k-1) and returns the indices
         # of the k smallest distances.
         indices = np.argpartition(dists, k - 1)[:k]
@@ -556,6 +565,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
     def torus_correct(self, point: ArrayLike) -> np.ndarray:
         """Apply a torus correction to the point."""
-        return self.dimensions[:, 0] + np.mod(
+        wrapped = self.dimensions[:, 0] + np.mod(
             np.asanyarray(point) - self.dimensions[:, 0], self.size
         )
+        # Rounding can put a wrapped coordinate just above the upper bound.
+        return np.clip(wrapped, self.dimensions[:, 0], self.dimensions[:, 1])

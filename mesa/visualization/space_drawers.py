@@ -26,7 +26,11 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
-from mesa.visualization.utils import _POINTS_TO_PIXELS, convert_to_vega_color
+from mesa.visualization.utils import (
+    _POINTS_TO_PIXELS,
+    convert_to_vega_color,
+    convert_to_vega_value,
+)
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -203,6 +207,46 @@ def _drop_altair_only_kwargs(
         warnings.warn(
             f"The following arguments are unused with the Matplotlib backend: "
             f"{', '.join(unused)}. They only apply with the Altair backend.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
+def _drop_matplotlib_only_kwargs(kwargs: dict, artist_cls: type | None = None) -> None:
+    """Remove the options only Matplotlib understands from kwargs, with a warning.
+
+    This is the Altair-backend counterpart of ``_drop_altair_only_kwargs``,
+    for options that are passed on to ``chart.properties()``. These are the
+    figure options and, when ``artist_cls`` is given, the names accepted by
+    that artist without those that are also properties of an Altair chart.
+    Grid drawers already drop the figure options in
+    ``_pop_line_mark_kwargs``.
+
+    Args:
+        kwargs: The options given to an Altair drawer.
+        artist_cls: The Matplotlib artist that the options style (for
+            example ``Spine`` for the continuous space border), or None to
+            drop only the figure options.
+    """
+    chart_properties = (
+        alt.TopLevelUnitSpec.resolve_references()["properties"] if artist_cls else ()
+    )
+    unused = sorted(
+        key
+        for key in kwargs
+        if key in ("figsize", "dpi")
+        or (
+            artist_cls is not None
+            and hasattr(artist_cls, f"set_{key}")
+            and key not in chart_properties
+        )
+    )
+    for key in unused:
+        del kwargs[key]
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Altair backend: "
+            f"{', '.join(unused)}. They only apply with the Matplotlib backend.",
             UserWarning,
             stacklevel=3,
         )
@@ -682,14 +726,20 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             ax: Matplotlib axes object to draw on.
             **draw_space_kwargs: Dictionaries of keyword arguments for styling.
                 Can also handle zorder for both nodes and edges if passed.
+                    * ``figsize`` and ``dpi`` size the figure when ``ax`` is None.
                     * ``node_kwargs``: A dict passed to nx.draw_networkx_nodes.
                     * ``edge_kwargs``: A dict passed to nx.draw_networkx_edges.
 
         Returns:
             The modified axes object.
         """
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
 
         ax.set_axis_off()
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
@@ -728,6 +778,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
                 * ``node_kwargs``: A dict of properties for the node's mark_point.
                 * ``edge_kwargs``: A dict of properties for the edge's mark_rule.
                 * Other kwargs (e.g., title, width) are passed to chart.properties().
+                  Matplotlib-only names such as ``figsize`` and ``dpi`` are
+                  ignored with a warning.
 
         Returns:
             Altair chart object representing the network.
@@ -748,6 +800,11 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             suffixes=("_source", "_target"),
         )
 
+        edge_positions = edge_positions[
+            ["x_source", "y_source", "x_target", "y_target"]
+        ]
+        nodes_df["node"] = nodes_df["node"].map(convert_to_vega_value)
+
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
 
@@ -755,6 +812,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         edge_mark_kwargs.update(draw_chart_kwargs.pop("edge_kwargs", {}))
         node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
         edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
+
+        _drop_matplotlib_only_kwargs(draw_chart_kwargs)
 
         chart_props = {
             "width": chart_width,
@@ -896,17 +955,22 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
                 ignored with a warning.
 
         Examples:
-                linewidth=3, color="green"
+                figsize=(5, 5), linewidth=3, color="green"
 
         Returns:
             The modified axes object.
         """
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         viz_dims = draw_space_kwargs.pop("viz_dims", None)
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
 
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
 
         _drop_altair_only_kwargs(
             draw_space_kwargs, altair_only=_ALTAIR_ONLY_SPINE_NAMES
@@ -931,7 +995,8 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart.
             **draw_chart_kwargs: Keyword arguments for styling the chart's view properties.
                 You may optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
-                n-dimensional space are projected to x/y.
+                n-dimensional space are projected to x/y. Matplotlib-only names such as
+                ``figsize`` and ``dpi`` are ignored with a warning.
 
         Returns:
             An Altair Chart object representing the space.
@@ -939,6 +1004,8 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         viz_dims = draw_chart_kwargs.pop("viz_dims", None)
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
+
+        _drop_matplotlib_only_kwargs(draw_chart_kwargs, Spine)
 
         chart_props = {"width": chart_width, "height": chart_height}
         chart_props.update(draw_chart_kwargs)
@@ -1011,14 +1078,20 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 ``strokeDash`` or ``opacity``, are ignored with a warning.
 
         Examples:
-                lw=2, alpha=0.5, colors='red'
+                figsize=(8, 8), lw=2, alpha=0.5, colors='red'
 
         Returns:
             The modified axes object
         """
-        _drop_altair_only_kwargs(draw_space_kwargs)
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
+
+        _drop_altair_only_kwargs(draw_space_kwargs)
 
         final_segments = self._get_unique_segments()
 

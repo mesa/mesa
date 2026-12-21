@@ -1,10 +1,12 @@
 """Tests for mesa_signals."""
 
+import contextlib
 import copy
 import doctest
 import enum
 import gc
 import pickle
+import weakref
 from functools import partial
 from typing import ClassVar
 from unittest.mock import Mock, patch
@@ -447,6 +449,122 @@ def test_computed_property():
     # Error should be raised when we try to evaluate the property
     with pytest.raises(ValueError, match="cyclical dependency"):
         _ = agent.c1
+
+
+@pytest.mark.parametrize("interruption", ["notification", "peek"])
+def test_cycle_tracking_survives_an_interruption(interruption):
+    """A notification or a peek() during an evaluation doesn't hide a cycle (#4234)."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def helper(self):
+            return self.b
+
+        @computed_property
+        def result(self):
+            value = self.a
+            if interruption == "notification":
+                self.b = 10  # has a subscriber, so this sends CHANGED
+            else:
+                self.peek("helper")
+            self.a = value + 1
+            return value
+
+    pair = Pair()
+    pair.a, pair.b = 1, 2
+    handler = Mock()  # kept alive here, as subscriptions are weak references
+    pair.observe("b", ObservableSignals.CHANGED, handler)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = pair.result
+    assert core._EVALUATIONS == []
+
+
+def test_reading_a_computed_property_keeps_no_reference():
+    """After a read, nothing in the evaluation tracking keeps the object alive."""
+
+    class Account(HasEmitters):
+        balance = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.balance = 100
+
+        @computed_property
+        def doubled(self):
+            return self.balance * 2
+
+    account = Account()
+    assert account.doubled == 200
+    assert core._EVALUATIONS == []
+    ref = weakref.ref(account)
+    del account
+    gc.collect()
+    assert ref() is None
+
+
+@pytest.mark.parametrize(
+    ("batched", "seen"), [(False, [(1, 0), (2, 0)]), (True, [(2, 3)])]
+)
+def test_computation_writes_and_observers_read(batched, seen):
+    """Writing twice is no cycle, and what observers read is no dependency.
+
+    In a batch, the observer only runs once the batch ends, and the batch's own
+    read of the written value doesn't count either.
+    """
+
+    class Triple(HasEmitters):
+        a = Observable()
+        b = Observable()
+        c = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a
+            self.b = self.a + 1
+            self.c = self.a + 2
+            return self.a
+
+    triple = Triple()
+    triple.a, triple.b, triple.c = 1, 0, 0
+    reads = []
+
+    def read_b_and_c(signal):
+        reads.append((triple.b, triple.c))
+
+    triple.observe("b", ObservableSignals.CHANGED, read_b_and_c)
+
+    with triple.batch() if batched else contextlib.nullcontext():
+        assert triple.result == 1
+    assert reads == seen
+    assert dict(triple._computed_result.parents[triple]) == {"a": 1}
+
+
+def test_observer_writing_what_the_computation_read_raises():
+    """A write by an observer is still checked against the computation's reads."""
+
+    class Loop(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a + 1
+            return self.a
+
+    loop = Loop()
+    loop.a, loop.b = 1, 0
+
+    def write_a(signal):
+        loop.a = 5
+
+    loop.observe("b", ObservableSignals.CHANGED, write_a)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = loop.result
 
 
 def test_computed_dynamic_dependencies():
@@ -2541,3 +2659,99 @@ def test_signaling_list_sorts_and_copies_like_a_list():
         assert type(copied) is list
         assert bag.items == [3, 2, 1]
     handler.assert_called_once()
+
+
+def test_signaling_list_concatenates_and_repeats_like_a_list():
+    """SignalingList supports + and * like a list, giving plain lists."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([1, 2])
+    other = Bag([3])
+    handler = Mock()
+    bag.observe("items", ALL, handler)
+
+    for result, expected in [
+        (bag.items + [3], [1, 2, 3]),  # noqa: RUF005
+        ([0] + bag.items, [0, 1, 2]),  # noqa: RUF005
+        (bag.items + other.items, [1, 2, 3]),
+        (bag.items * 2, [1, 2, 1, 2]),
+        (2 * bag.items, [1, 2, 1, 2]),
+    ]:
+        assert type(result) is list
+        assert result == expected
+    with pytest.raises(TypeError):
+        bag.items + (3,)  # noqa: RUF005
+    handler.assert_not_called()
+
+    items = bag.items
+    bag.items *= 2
+    assert bag.items is items
+    assert bag.items == [1, 2, 1, 2]
+    handler.assert_called_once_with(
+        Message(
+            name="items",
+            signal_type=ListSignals.REPLACED,
+            owner=bag,
+            additional_kwargs={
+                "index": slice(0, 2, 1),
+                "old": [1, 2],
+                "new": [1, 2, 1, 2],
+            },
+        )
+    )
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_replaced_observable_list_no_longer_emits(batched):
+    """Mutations of an old list cannot notify or taint its owner's current list."""
+
+    class Owner(HasEmitters):
+        items = ObservableList()
+
+    owner = Owner()
+    owner.items = [1, 2]
+    previous = owner.items
+    owner.items = [3]
+    handler = Mock()
+    owner.observe("items", ALL, handler)
+
+    def mutate_previous():
+        previous.append(4)
+        previous.insert(0, 5)
+        previous[0] = 6
+        previous[1:2] = [7]
+        del previous[1]
+
+    if batched:
+        with owner.batch():
+            mutate_previous()
+            owner.items.append(8)
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.SET,
+                owner=owner,
+                additional_kwargs={"old": [3], "new": [3, 8]},
+            )
+        )
+    else:
+        mutate_previous()
+        handler.assert_not_called()
+        owner.items.append(8)
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.APPENDED,
+                owner=owner,
+                additional_kwargs={"index": 1, "new": 8},
+            )
+        )
+
+    assert list(previous) == [6, 2, 4]
+    assert list(owner.items) == [3, 8]

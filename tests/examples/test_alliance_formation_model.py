@@ -58,3 +58,12 @@ def test_alliance_model_forms_higher_level_alliances():
 
     model.step()
     assert sum(agent.level == 2 for agent in model.agents) == 1
+
+
+def test_alliance_model_step_forms_disjoint_alliances():
+    """Each agent joins at most one alliance per step in MultiLevelAllianceModel."""
+    model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=0))
+    model.step()
+
+    for agent in model.agents:
+        assert len(model.meta_agents.groups_of(agent)) <= 1

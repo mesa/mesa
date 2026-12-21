@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import warnings
 from collections import defaultdict
 from functools import partial
@@ -138,9 +139,11 @@ class Scenario:
 
         Args:
             rng: Seed for the random number generator. Accepts any value accepted by
-                numpy.random.default_rng(). scenario.rng is always a Generator after
-                initialisation. The initial seed sequence is stored in scenario.seed_sequence
-                and used by spawn_replications() to derive child seeds.
+                numpy.random.default_rng(). A SeedSequence, BitGenerator, or Generator
+                is copied so the caller's object is neither shared nor mutated.
+                scenario.rng is always a Generator after initialisation. The initial
+                seed sequence is stored in scenario.seed_sequence and used by
+                spawn_replications() to derive child seeds.
             scenario_id: Index of the design point in the experiment matrix.
             replication_id: Index of the stochastic replication for this design point.
                             defaults to PARENT_REPLICATION_ID (-1). It is advised to use spawn_replications() to create
@@ -153,6 +156,10 @@ class Scenario:
             next(self._ids[type(self)]) if scenario_id is None else scenario_id
         )
         self.replication_id = replication_id
+        if isinstance(
+            rng, (np.random.SeedSequence, np.random.BitGenerator, np.random.Generator)
+        ):
+            rng = copy.deepcopy(rng)
         self.rng = np.random.default_rng(rng)
         self.seed_sequence = self.rng.bit_generator.seed_seq
         self._generator_class = self.rng.bit_generator.__class__.__name__
@@ -241,10 +248,12 @@ class Scenario:
     def _stdlib_seed(self) -> int:
         """Derive a reproducible stdlib seed from the initial rng state.
 
-        We use SeedSequence.generate_state to create deterministically a seed value for a stdlib seed
+        We use SeedSequence.generate_state to create deterministically a seed value for a stdlib seed.
+        It takes 128 bits, so that two different seeds don't give the same stdlib stream.
 
         """
-        return int(self.seed_sequence.generate_state(1, dtype=np.uint32)[0])
+        state = self.seed_sequence.generate_state(4, dtype=np.uint32)
+        return int.from_bytes(state.tobytes(), "little")
 
     def __iter__(self):
         """Iterate over (key, value) pairs of the user specified parameters (excluding rng)."""
@@ -329,10 +338,10 @@ class Scenario:
            experiments: Dataframe or named Series containing the parameters for the scenarios.
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
-               so with a fixed seed (e.g. an int) every design point starts from the
-               same random stream, and so does replication k of each scenario
-               (common random numbers). With None, each scenario gets fresh entropy.
-               A Generator is shared as one object by all scenarios.
+               so with a fixed seed or generator every design point starts from an
+               independent copy of the same random stream, and so does replication k
+               of each scenario (common random numbers). With None, each scenario
+               gets fresh entropy.
            replications: the number of replications to create for each scenario
 
         Returns:
@@ -381,10 +390,10 @@ class Scenario:
            parameter_names: the names of the parameters
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
-               so with a fixed seed (e.g. an int) every design point starts from the
-               same random stream, and so does replication k of each scenario
-               (common random numbers). With None, each scenario gets fresh entropy.
-               A Generator is shared as one object by all scenarios.
+               so with a fixed seed or generator every design point starts from an
+               independent copy of the same random stream, and so does replication k
+               of each scenario (common random numbers). With None, each scenario
+               gets fresh entropy.
            replications: the number of replications to create for each scenario
 
         Returns:
