@@ -453,11 +453,11 @@ def test_tram_model():  # noqa: D103
 
     recorded = model.recorder.get_table_dataframe("tram_data")
     assert list(recorded.columns) == [
+        "time",
         "unique_id",
         "position",
         "speed",
         "acceleration",
-        "time",
     ]
     assert (recorded["unique_id"] == model.tram.unique_id).all()
     assert recorded["position"].iloc[-1] == pytest.approx(model.route[-1])
