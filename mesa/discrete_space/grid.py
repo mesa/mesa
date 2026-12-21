@@ -458,15 +458,15 @@ class Grid(DiscreteSpace[T]):
         # https://github.com/mesa/mesa/issues/3626 and https://github.com/mesa/mesa/issues/3999.
         random = self.random
         cells = self._celllist
+        empty_layer = self.property_layers["empty"]
 
         if self._try_random:
             # Limit attempts to avoid infinite loops on full grids
             for _ in range(self._MAX_RANDOM_PROBES):
                 cell = random.choice(cells)
-                if cell.is_empty:
+                if empty_layer[cell.coordinate]:
                     return cell
 
-        empty_layer = self.property_layers["empty"]
         empty_indices = np.flatnonzero(empty_layer)
         try:
             random_index = self.random.choice(empty_indices)

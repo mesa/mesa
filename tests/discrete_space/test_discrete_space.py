@@ -2501,6 +2501,35 @@ def test_select_random_empty_cell_fallback():
     assert not grid.property_layers["empty"][0, 0]
 
 
+def test_select_random_empty_cell_respects_empty_property_layer():
+    """Cells reserved through the empty property layer are not returned as empty.
+
+    Grid.empties reads the built-in empty property layer, and so does the
+    fallback of select_random_empty_cell, but the random probe fast path used
+    cell.is_empty (occupancy only). It could therefore return a cell that
+    grid.empties excludes once the layer was updated in place, e.g. to reserve
+    cells for obstacles.
+    """
+    grid = OrthogonalMooreGrid((4, 4), torus=False, random=random.Random(42))
+    grid.empty[:] = False
+    grid.empty[2, 3] = True
+
+    assert [cell.coordinate for cell in grid.empties] == [(2, 3)]
+    selected = grid.select_random_empty_cell()
+    assert selected.coordinate == (2, 3)
+    assert selected.empty
+
+
+def test_select_random_empty_cell_raises_when_empty_layer_has_no_free_cells():
+    """A grid whose empty layer has no True entries is full, even if cells have no agents."""
+    grid = OrthogonalMooreGrid((3, 3), torus=False, random=random.Random(42))
+    grid.empty[:] = False
+
+    assert len(grid.empties) == 0
+    with pytest.raises(SpaceException, match="completely full"):
+        grid.select_random_empty_cell()
+
+
 def test_fixed_agent_removal_state():
     """Test that a FixedAgent's cell is None after removal."""
     model = Model()
