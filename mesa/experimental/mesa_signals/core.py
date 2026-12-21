@@ -22,7 +22,15 @@ import enum
 import functools
 import weakref
 from collections import defaultdict, namedtuple
-from collections.abc import Callable, Generator, Iterable, MutableSequence, Set
+from collections.abc import (
+    Callable,
+    Generator,
+    Hashable,
+    Iterable,
+    MutableSequence,
+    Set,
+)
+from types import MethodType
 from typing import Any, ClassVar, Literal
 
 from mesa.experimental.mesa_signals.signals_util import (
@@ -433,6 +441,21 @@ class ComputedState:
         self.parents = weakref.WeakKeyDictionary(state["parents"])
 
 
+def _handler_key(handler: Callable) -> Hashable:
+    """Return the key under which a handler is subscribed.
+
+    Two bound methods of the same object and function are the same handler, as
+    are two references to one function. The key uses identities rather than the
+    weak reference itself, because hashing a reference hashes its object, which
+    fails for an object that defines __eq__ without __hash__. A subscriber is
+    held only weakly, so an identity may be reused once its object is gone;
+    observe then replaces the dead entry under that key.
+    """
+    if isinstance(handler, MethodType):
+        return id(handler.__self__), handler.__func__
+    return id(handler)
+
+
 def _marks_computed_dirty(handler: Callable | None) -> bool:
     """Return whether handler belongs to a computed property, which only marks it dirty."""
     return isinstance(getattr(handler, "__self__", None), ComputedState)
@@ -572,16 +595,15 @@ class HasEmitters:
 
     """
 
-    # we can't use a weakset here because it does not handle bound methods correctly
-    # also, a list is faster for our use case
-    subscribers: dict[
-        tuple[str, SignalType], list[weakref.ref]
-    ]  # (observable_name, signal_type) -> list of weakref subscribers
+    # (observable_name, signal_type) -> {handler key: weak reference to handler}.
+    # A dict keeps the order handlers subscribed in and makes unobserve a lookup;
+    # see _handler_key for why the key is not the weak reference itself.
+    subscribers: dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]
     observables: dict[str, frozenset[SignalType]]
 
-    _class_subscribers: ClassVar[dict[tuple[str, SignalType], list[weakref.ref]]] = (
-        defaultdict(list)
-    )
+    _class_subscribers: ClassVar[
+        dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]
+    ] = defaultdict(dict)
     # The class-level subscribers of this class and of its bases, most derived first
     _class_subscriber_chain: ClassVar[tuple[dict, ...]] = (_class_subscribers,)
     # Set by observe_class on the class it is called on, so its subclasses see it too
@@ -591,7 +613,7 @@ class HasEmitters:
         """Initialize a HasEmitters subclass."""
         super().__init_subclass__(**kwargs)
         cls.observables = dict(descriptor_generator(cls))
-        cls._class_subscribers = defaultdict(list)
+        cls._class_subscribers = defaultdict(dict)
         # A subscription on a base class also covers instances of its subclasses
         cls._class_subscriber_chain = tuple(
             klass.__dict__["_class_subscribers"]
@@ -602,7 +624,7 @@ class HasEmitters:
     def __init__(self, *args, **kwargs) -> None:
         """Initialize a HasEmitters."""
         super().__init__(*args, **kwargs)
-        self.subscribers = defaultdict(list)
+        self.subscribers = defaultdict(dict)
         self._batch_context = None
         self._suppress = False
         # Set by observe once a computed property depends on this object
@@ -631,7 +653,7 @@ class HasEmitters:
         )
         instance_state = dict(instance_state)
         instance_state["subscribers"] = {
-            key: [handler for ref in refs if (handler := ref()) is not None]
+            key: [handler for ref in refs.values() if (handler := ref()) is not None]
             for key, refs in instance_state.get("subscribers", {}).items()
         }
         return instance_state if slot_state is None else (instance_state, slot_state)
@@ -643,14 +665,14 @@ class HasEmitters:
         )
         # The handlers in the state keep the subscribers alive while this runs.
         instance_state["subscribers"] = defaultdict(
-            list,
+            dict,
             {
-                key: [
-                    create_callable_reference(
+                key: {
+                    _handler_key(handler): create_callable_reference(
                         handler, error_message=_DEAD_HANDLER_MESSAGE
                     )
                     for handler in handlers
-                ]
+                }
                 for key, handlers in instance_state.get("subscribers", {}).items()
             },
         )
@@ -684,7 +706,8 @@ class HasEmitters:
 
         The handler is called with a Message for every matching signal. It is
         held by weak reference, so it must stay alive by other means (see
-        HasEmitters).
+        HasEmitters). Subscribing the same handler again for a signal changes
+        nothing, so it is still called once per signal.
 
         Args:
             observable_name: name of the Observable to subscribe to, an iterable
@@ -721,6 +744,7 @@ class HasEmitters:
         """Shared logic to validate and unregister an observer from a dictionary."""
         names = cls._process_name(observable_name)
         target_signals = cls._process_signal_type(signal_type)
+        handler_key = _handler_key(handler)
 
         for name in names:
             current_signals = (
@@ -729,16 +753,10 @@ class HasEmitters:
 
             for st in current_signals:
                 key = (name, st)
-                if key in subs_dict:
-                    remaining = []
-                    for ref in subs_dict[key]:
-                        if (subscriber := ref()) is not None:  # noqa: SIM102
-                            if subscriber != handler:
-                                remaining.append(ref)
-
-                    if remaining:
-                        subs_dict[key] = remaining
-                    else:
+                handlers = subs_dict.get(key)
+                if handlers is not None:
+                    handlers.pop(handler_key, None)
+                    if not handlers:
                         del subs_dict[key]
 
     def unobserve(
@@ -842,7 +860,9 @@ class HasEmitters:
             # Marking a computed property dirty only clears its cached value, so
             # it is not delayed: the batch combines the signals to subscribers.
             if self._observed_by_computed:
-                for ref in tuple(self.subscribers.get((observable, signal_type), ())):
+                for ref in tuple(
+                    self.subscribers.get((observable, signal_type), {}).values()
+                ):
                     if _marks_computed_dirty(handler := ref()):
                         handler(signal)
             return
@@ -900,13 +920,15 @@ class HasEmitters:
 
         # Snapshot both levels before dispatch: changes made by any handler
         # take effect from the next signal.
-        subscriptions = [(self.subscribers, tuple(self.subscribers.get(key, ())))]
+        subscriptions = [
+            (self.subscribers, tuple(self.subscribers.get(key, {}).values()))
+        ]
         # As in _has_subscribers, the class level is only looked at once
         # observe_class was used, and a loop is faster than a generator here.
         if self._observed_by_class:
             for subs in self._class_subscriber_chain:
                 if subs and (observers := subs.get(key)):
-                    subscriptions.append((subs, tuple(observers)))
+                    subscriptions.append((subs, tuple(observers.values())))
         for subs_dict, observers in subscriptions:
             if not observers:
                 continue
@@ -922,9 +944,11 @@ class HasEmitters:
 
             # Prune the current list, not the copy, to keep those changes
             if has_dead:
-                if alive := [
-                    ref for ref in subs_dict.get(key, ()) if ref() is not None
-                ]:
+                if alive := {
+                    handler_key: ref
+                    for handler_key, ref in subs_dict.get(key, {}).items()
+                    if ref() is not None
+                }:
                     subs_dict[key] = alive
                 else:
                     subs_dict.pop(key, None)
@@ -1058,8 +1082,14 @@ class HasEmitters:
 
         if observable_name is ALL and names and not keys:
             raise ValueError(f"Signal {signal_type} not supported by any Observable")
+        # Subscribing a handler again keeps one subscription, so it is called once.
+        # An entry whose handler is gone is replaced, as its key may be reused.
+        handler_key = _handler_key(handler_ref())
         for key in keys:
-            subs_dict[key].append(handler_ref)
+            handlers = subs_dict[key]
+            existing = handlers.get(handler_key)
+            if existing is None or existing() is None:
+                handlers[handler_key] = handler_ref
 
     def peek(self, name: str, default: Any = None) -> Any:
         """Retrieve an attribute without registering it in the dependency graph."""
