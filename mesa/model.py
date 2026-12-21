@@ -28,7 +28,6 @@ from mesa.mesa_logging import create_module_logger, method_logger
 from mesa.time import (
     Event,
     EventGenerator,
-    EventGeneratorState,
     EventList,
     Priority,
     Schedule,
@@ -156,16 +155,18 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         # Store user's step method and create the default step schedule.
         # Uses EventGenerator to schedule _do_step every 1.0 time units. It is
-        # started on the first time advance rather than here, so a start time
-        # the model sets in its own __init__ anchors the first step at that
-        # time plus one instead of at 1.0.
+        # started here, so the first step is scheduled before anything the
+        # model or its agents schedule, and keeps its place among events that
+        # share a time and a priority. A start time the model sets in its own
+        # __init__ moves the first step to that time plus one, on the first run.
         self._user_step = self.step
         self._default_schedule: EventGenerator = EventGenerator(
             self,
             self._user_step,
             Schedule(interval=1.0),
             priority=Priority.HIGH,
-        )
+        )._start()
+        self._default_schedule_anchor: float | None = self.time
         self.step = self._wrapped_step
 
         # setup agent registration data structures
@@ -182,17 +183,24 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """Advance time by one unit, processing any scheduled events."""
         self._advance_time(self.time + 1)
 
-    def _start_default_schedule(self) -> None:
-        """Start the default step schedule at the first time advance.
+    def _anchor_default_schedule(self) -> None:
+        """Move the default step schedule onto a start time the model set itself.
 
-        The schedule is created in __init__ but started here, so the first step
-        lands one unit after the time the model actually starts at. A model
-        that sets ``self.time`` in its own ``__init__`` therefore steps from
-        that clock instead of replaying every step from 1.0. A schedule that was
-        canceled before the first run stays canceled.
+        The schedule is started in __init__, so the first step keeps its place
+        in the event order. A model that sets ``self.time`` in its own
+        ``__init__`` has the first step moved to one interval after that time,
+        once, on the first advance, instead of replaying every step from 1.0. A
+        schedule that was canceled or paused before the first run is left as it
+        is.
         """
-        if self._default_schedule.state is EventGeneratorState.PENDING:
-            self._default_schedule._start()
+        if self._default_schedule_anchor is None:
+            return
+        if (
+            self.time != self._default_schedule_anchor
+            and self._default_schedule.pause()
+        ):
+            self._default_schedule.resume()
+        self._default_schedule_anchor = None
 
     def _advance_time(self, until: float) -> None:
         """Advance time to the given point, processing events along the way.
@@ -213,7 +221,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
             return
 
-        self._start_default_schedule()
+        self._anchor_default_schedule()
 
         event_list = self._event_list
         signal = ModelSignals.TIME_ADVANCING

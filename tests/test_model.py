@@ -7,7 +7,7 @@ from mesa.agent import Agent, AgentSet
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
-from mesa.time import EventGeneratorState
+from mesa.time import EventGeneratorState, Priority
 
 
 def test_model_set_up():
@@ -326,14 +326,40 @@ def test_time_advancing_to_end_of_run():
     assert seen == []
 
 
-def test_the_default_step_schedule_starts_at_the_first_run():
-    """The default step schedule is created in __init__ but started on the first run."""
+def test_the_default_step_schedule_is_started_in_init():
+    """The default step schedule is scheduled in __init__, before anything else."""
     model = Model()
-    assert model._default_schedule.state is EventGeneratorState.PENDING
-
-    model.run_for(1)
 
     assert model._default_schedule.state is EventGeneratorState.ACTIVE
+    assert model._default_schedule.next_scheduled_time == 1.0
+
+
+def test_a_user_event_that_ties_the_first_step_runs_after_it():
+    """An event at the first step's time and priority runs after the step.
+
+    The default step schedule is started in __init__, so it keeps its place in
+    the event order when the model or an agent schedules an event at the same
+    time and priority before the run starts.
+    """
+
+    class Patch(Model):
+        def __init__(self, advance_first):
+            super().__init__()
+            self.order = []
+            if advance_first:
+                self.run_for(0)
+            self.schedule_event(self.refill, after=1, priority=Priority.HIGH)
+
+        def step(self):
+            self.order.append(("step", self.time))
+
+        def refill(self):
+            self.order.append(("refill", self.time))
+
+    for advance_first in (False, True):
+        model = Patch(advance_first)
+        model.run_for(1)
+        assert model.order == [("step", 1.0), ("refill", 1.0)]
 
 
 def test_a_start_time_anchors_the_default_step_schedule():
