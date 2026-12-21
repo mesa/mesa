@@ -415,10 +415,11 @@ def test_close_keeps_datasets_readable():
     """A recorder keeps writing into the datasets, so close() leaves them open."""
     model = Model(rng=42)
     registry = model.data_registry
-    registry.track_model(model, "stats", fields=["time"])
+    registry.track_model(model, "stats", fields=["agent_id_counter"])
     DataRecorder(model, {"stats": DatasetConfig(interval=1)})
+    Agent.create_agents(model, 3)
     model.run_until(2)
 
     model.close()
 
-    assert registry["stats"].data == {"time": 2.0}
+    assert registry["stats"].data == {"agent_id_counter": 4}
