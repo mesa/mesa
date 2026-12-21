@@ -281,11 +281,11 @@ def read_scenarios_manifest(
             matches how resume (PR 8) will invoke it.
 
     Returns:
-        Scenario instances with bit-exact SeedSequences and the original
-        generator class, in manifest order. When the entry carries a
-        ``bit_generator_state`` the rng is restored to that saved position
-        in the stream; entries without the key (format version 2 stores)
-        restart from the seed sequence, exactly as before.
+        Scenario instances that keep the original spawn key and the generator
+        class, in manifest order. When the entry carries a
+        ``bit_generator_state``, the rng also resumes at the saved draw
+        position; entries without the key (format version 2 stores) restart
+        from the seed sequence start, as before.
     """
     with (store_dir / SCENARIOS_MANIFEST).open() as f:
         entries = json.load(f)
