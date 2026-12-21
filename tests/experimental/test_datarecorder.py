@@ -2120,6 +2120,35 @@ def _recorder_for(kind, model, tmp_path, config=None):
             return SQLDataRecorder(model, config)
 
 
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize("stop_in_event", [False, True])
+def test_stop_before_time_advances(tmp_path, kind, stop_in_event):
+    """Discard the announced advance and record the state at the actual stop."""
+    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+
+    model = MockModel()
+    policy = RecordingPolicy(interval=0.5)
+    recorder = _recorder_for(kind, model, tmp_path, {"model_data": policy})
+
+    def finish():
+        model.model_val = 42
+        model.stop()
+
+    def on_advancing(signal):
+        if model.time == 1:
+            if stop_in_event:
+                model.schedule_event(finish, at=model.time)
+            else:
+                model.stop()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.run_until(2)
+
+    df = recorder.get_table_dataframe("model_data")
+    assert df["time"].tolist() == [0, 0.5, 1]
+    assert df["model_val"].tolist() == [0, 0, 42 if stop_in_event else 0]
+
+
 def _model_with_dataset():
     """Return a model with one tracked dataset called agents."""
     model = Model()
