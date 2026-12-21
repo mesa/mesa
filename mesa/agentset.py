@@ -138,7 +138,13 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
     if (
         isinstance(
             value,
-            (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
+            (
+                Sequence,
+                np.ndarray,
+                pd.Series,
+                pd.Index,
+                pd.api.extensions.ExtensionArray,
+            ),
         )
         and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet))
         and not (isinstance(value, np.ndarray) and value.ndim == 0)
