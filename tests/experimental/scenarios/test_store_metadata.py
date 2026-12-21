@@ -182,6 +182,51 @@ def test_collect_provenance_no_git_key_outside_any_repo(tmp_path):
 
 
 @requires_git
+@pytest.mark.parametrize("kind", ["tracked", "untracked", "ignored"])
+def test_collect_provenance_requires_tracked_model_file(tmp_path, kind):
+    """Only model files tracked by the enclosing repository get Git provenance."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args],  # noqa: S607
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+
+    git("init")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    (repo / ".gitignore").write_text(".venv/\n")
+    tracked = repo / "tracked_model.py"
+    tracked.write_text("class Foo: pass\n")
+    git("add", ".gitignore", tracked.name)
+    git("commit", "-m", "initial")
+
+    if kind == "tracked":
+        source = tracked
+    elif kind == "untracked":
+        source = repo / "untracked_model.py"
+    else:
+        source = repo / ".venv" / "ignored_model.py"
+        source.parent.mkdir()
+    if kind != "tracked":
+        source.write_text("class Foo: pass\n")
+
+    try:
+        module = _load_module(source, "provenance_model")
+        provenance = collect_provenance(model_class=module.Foo)
+    finally:
+        sys.modules.pop("provenance_model", None)
+
+    assert ("git" in provenance) == (kind == "tracked")
+
+
+@requires_git
 def test_collect_provenance_git_dirty_flag_toggles(tmp_path):
     """Dirty reflects the actual working-tree state of a hermetic, throwaway repo."""
     repo = tmp_path / "repo"

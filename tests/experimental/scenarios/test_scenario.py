@@ -318,6 +318,18 @@ def test_scenario_spawn_replications():
     assert restored._stdlib_seed == child._stdlib_seed
 
 
+def test_stdlib_seed_distinguishes_seeds_that_share_32_bits():
+    """Seeds whose first 32 bits of state match still give different streams."""
+    # 14375 and 53572 give the same first uint32 from their SeedSequence
+    first, second = Scenario(rng=14375), Scenario(rng=53572)
+    assert (
+        first.seed_sequence.generate_state(1)[0]
+        == second.seed_sequence.generate_state(1)[0]
+    )
+    assert first._stdlib_seed != second._stdlib_seed
+    assert Model(rng=14375).random.random() != Model(rng=53572).random.random()
+
+
 def test_scenario_from():
     """Test that scenario generation from numpy/pandas dataframe."""
     # we don't directly test from_dataframe because its called by from_numpy.
