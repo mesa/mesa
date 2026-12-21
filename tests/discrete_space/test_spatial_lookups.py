@@ -119,6 +119,25 @@ def test_grid_cell_size_validation():
         np.testing.assert_array_equal(grid.cell_size, [2.0, 2.0])
 
 
+@pytest.mark.parametrize(
+    ("cell_size", "origin", "match"),
+    [
+        (math.inf, None, "cell_size must be finite and positive"),
+        ((1.0, math.inf), None, "cell_size must be finite and positive"),
+        (math.nan, None, "cell_size must be finite and positive"),
+        (1.0, (math.nan, 0.0), "origin must be finite"),
+        (1.0, (math.inf, 0.0), "origin must be finite"),
+        (1.0, (0.0, -math.inf), "origin must be finite"),
+    ],
+)
+def test_grid_rejects_nonfinite_cell_size_and_origin(cell_size, origin, match):
+    """Non-finite cell_size or origin values must be rejected during construction."""
+    with pytest.raises(ValueError, match=match):
+        OrthogonalMooreGrid(
+            (3, 3), cell_size=cell_size, origin=origin, random=random.Random(42)
+        )
+
+
 def test_grids_share_coordinates():
     """A fine and a coarse grid over the same area agree on what lies where."""
     ground = OrthogonalMooreGrid((50, 50), cell_size=2.0, random=random.Random(42))

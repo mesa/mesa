@@ -347,7 +347,7 @@ model.schedule_event(model.on_event, at=10.5)
 model.run_for(50)
 ```
 
-`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one.
+`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
 
 - Ref: Deprecated in [PR #3277](https://github.com/mesa/mesa/pull/3277), removed in [PR #3530](https://github.com/mesa/mesa/pull/3530), tracked in [Issue #3132](https://github.com/mesa/mesa/issues/3132)
 
@@ -378,6 +378,39 @@ if model.time >= 100:
 ```
 
 - Ref: [PR #3328](https://github.com/mesa/mesa/pull/3328)
+
+### `model.running` and `Model.run_model()` replaced by `stop()`
+A run now ends only through `model.stop()`. `model.running` and `Model.run_model()` are gone: `run_for` and `run_until` return a paused model that can be run again, and `model.stopped` says whether the run has been stopped. After a stop, `run_for`, `run_until` and `step` raise `RuntimeError`, so the state and the recorded data stay as the run left them. `run_for` and `run_until` also no longer send `RUN_ENDED`, so they no longer give the recorders a final row; a model that needs one calls `stop()`, which records it when the stop lands on a scheduled collection time.
+
+```python
+# Old
+while model.running:
+    model.step()
+
+model.run_model()
+
+# New
+model.run_for(100)
+model.stop()
+```
+
+A model that ended its own run by setting `self.running = False` now calls `self.stop()` instead. A run that is active then returns after the current event, so `model.run_for(1000)` simply ends early.
+
+```python
+# Old
+def step(self):
+    ...
+    if self.done:
+        self.running = False
+
+# New
+def step(self):
+    ...
+    if self.done:
+        self.stop()
+```
+
+- Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
 
 ### Any sized sequence is spread across agents
 `create_agents()` and `AgentSet.set()` used to spread only `list`, `tuple`, `numpy.ndarray` and `pandas.Series`, and broadcast everything else as one shared value. Any sized, ordered sequence is now spread, which adds `range`, `collections.deque`, `array.array` and `pandas.Index`. The length check applies to all of them, so a mismatch raises instead of silently broadcasting.
@@ -418,7 +451,7 @@ config = RunConfiguration(MyModel, until=100)
 store = run_scenarios(scenarios, config)
 ```
 
-See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porting a large sweep — `Store` supports distributed execution and partial-failure handling that `batch_run` didn't have. When persisting to disk with `DiskStore`, use a `ProcessPoolExecutor` or run sequentially: thread-backed executors (`ThreadPoolExecutor`) can silently corrupt the output.
+See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porting a large sweep — `Store` supports distributed execution and partial-failure handling that `batch_run` didn't have. When persisting to disk with `DiskStore`, use a `ProcessPoolExecutor` or run sequentially: thread-backed executors (`ThreadPoolExecutor`) can silently corrupt the output. On a cluster, pass an `mpi4py.futures.MPIPoolExecutor` (launched e.g. with `mpiexec -n 8 python -m mpi4py.futures script.py`) together with a `DiskStore` whose directory is on a filesystem that every rank can reach; workers write their own output and only small references travel back to rank 0. Pairing an MPI executor with the default in-memory store works but warns, because every outcome is then pickled through MPI to rank 0. Pass `durability="fsync"` to `DiskStore` if node crashes are a concern or the filesystem is NFS-style. Use the store as a context manager (`with DiskStore("results") as store:`), or call `store.close()`, so its files are closed when the sweep is done.
 
 - Ref: [PR #3325](https://github.com/mesa/mesa/pull/3325), background in [Issue #3134](https://github.com/mesa/mesa/issues/3134)
 
@@ -803,7 +836,7 @@ With each update, resolve all errors and warnings, before updating to the next o
 
 #### Reserved variables
 Currently, we have reserved the following variables:
-  - Model: `agents`, `current_id`, `random`, `running`, `steps`, `time`.
+  - Model: `agents`, `current_id`, `random`, `steps`, `time`.
   - Agent: `unique_id`, `model`.
 
 Reserved names are managed by Mesa and should not be used for custom state; this does not make every listed attribute immutable.
