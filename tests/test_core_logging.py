@@ -161,16 +161,80 @@ def test_an_event_of_a_collected_agent_is_logged_as_dropped(debug):
     assert dropped == [f"t=1 dropped event {event.unique_id}: its agent is gone"]
 
 
-def test_cancel_is_logged_with_the_scheduled_time(debug):
-    """Cancelling logs the event once, at the time it was scheduled for."""
+def test_cancel_is_logged_at_the_time_it_happens(debug):
+    """Cancelling logs the event once, at the current time, with the time it was for."""
     model = Model(rng=1)
     walker = Walker(model)
-    event = model.schedule_event(walker.walk, at=5)
+    event = model.schedule_event(walker.walk, at=10)
+    model.run_until(2)
     event.cancel()
     event.cancel()  # a second cancel does nothing and logs nothing
-    assert [m for m in messages(debug) if "canceled" in m] == [
-        f"t=5 canceled Walker.walk of agent {walker.unique_id}"
+    records = [r for r in debug.records if "canceled" in r.getMessage()]
+    assert [r.getMessage() for r in records] == [
+        f"t=2.0 canceled Walker.walk of agent {walker.unique_id} scheduled for t=10"
     ]
+    assert [r.model_time for r in records] == [2.0]
+
+
+class Counter(Agent):
+    """An agent that counts the calls of its scheduled method."""
+
+    def __init__(self, model):
+        """Start with zero calls."""
+        super().__init__(model)
+        self.calls = 0
+
+    def count(self):
+        """Count one call."""
+        self.calls += 1
+
+
+def test_a_generator_of_a_removed_agent_logs_no_execution(debug):
+    """A recurring call skipped because its agent is gone is logged as dropped."""
+    model = Model(rng=1)
+    counter = Counter(model)
+    generator = model.schedule_recurring(counter.count, Schedule(interval=1, start=3))
+    counter.remove()
+    model.run_until(3)
+    assert counter.calls == 0
+    assert generator.execution_count == 0
+    lines = [m for m in messages(debug) if "Counter.count" in m]
+    name = f"Counter.count of agent {counter.unique_id}"
+    assert lines == [
+        f"t=0.0 generator of {name} is ACTIVE",
+        f"t=3.0 dropped {name}: its agent was removed",
+        f"t=3.0 generator of {name} is CANCELED",
+    ]
+
+
+def walk_anywhere():
+    """A plain function, which belongs to no model."""
+
+
+def test_cancel_of_a_plain_function_has_no_model_time(debug):
+    """With no model to ask, the cancel says so instead of borrowing another time."""
+    model = Model(rng=1)
+    model.run_until(2)
+    model.schedule_event(walk_anywhere, at=10).cancel()
+    records = [r for r in debug.records if "canceled" in r.getMessage()]
+    assert [r.getMessage() for r in records] == [
+        "t=None canceled walk_anywhere scheduled for t=10"
+    ]
+    assert [r.model_time for r in records] == [None]
+
+
+def test_agent_registration_is_logged_with_the_model_time(debug):
+    """Adding and removing an agent both log the time it happened."""
+    model = Model(rng=1)
+    model.run_until(3)
+    walker = Walker(model)
+    walker.remove()
+    records = [r for r in debug.records if "registered" in r.getMessage()]
+    assert [r.getMessage() for r in records] == [
+        f"t=3.0 registered Walker with agent_id {walker.unique_id}",
+        f"t=3.0 deregistered agent with agent_id {walker.unique_id}",
+    ]
+    assert [r.model_time for r in records] == [3.0, 3.0]
 
 
 def test_generator_state_changes_are_logged(debug):
@@ -249,6 +313,14 @@ def test_records_point_at_the_code_that_logged_them(debug):
     """Each record names the real call site, not the logging helper."""
     model = Clock()
     model.run_until(1)
-    record = next(r for r in debug.records if "executing" in r.getMessage())
-    assert record.funcName == "execute"
-    assert record.filename == "events.py"
+    walker = Walker(model)
+    model.schedule_event(walker.walk, at=2)
+    model.run_until(2)
+    executing = [r for r in debug.records if "executing" in r.getMessage()]
+    # the step is logged by its generator, the walk by its event
+    assert [(r.getMessage(), r.funcName) for r in executing] == [
+        ("t=1.0 executing Clock.step", "_execute_and_reschedule"),
+        ("t=2.0 executing Clock.step", "_execute_and_reschedule"),
+        (f"t=2 executing Walker.walk of agent {walker.unique_id}", "execute"),
+    ]
+    assert {r.filename for r in executing} == {"events.py"}

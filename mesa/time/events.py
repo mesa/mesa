@@ -82,7 +82,21 @@ def _describe(function: Callable[..., Any]) -> str:
     return name if unique_id is None else f"{name} of agent {unique_id}"
 
 
-def _log_debug(message: str, time: float, *args: Any) -> None:
+def _model_time(function: Callable[..., Any], events: EventList | None) -> float | None:
+    """The current time of the model whose event list holds an event, or None.
+
+    An event doesn't know its model, so this goes through the owner of its callable:
+    the model itself, or the model of its agent or generator. A plain function has
+    no owner, so its time stays unknown.
+    """
+    _, owner = get_owner(function)
+    model = getattr(owner, "model", owner)
+    if events is not None and getattr(model, "_event_list", None) is events:
+        return model.time
+    return None
+
+
+def _log_debug(message: str, time: float | None, *args: Any) -> None:
     """Log at DEBUG with the model time as ``record.model_time``."""
     # stacklevel=2 so the record points at the caller, not at this helper
     _mesa_logger.debug(message, time, *args, extra={"model_time": time}, stacklevel=2)
@@ -215,7 +229,9 @@ class Event:
                         self.unique_id,
                     )
             elif not _is_owner_removed(fn):
-                if debug:
+                # A generator's event logs the call itself, once it knows the call
+                # happens: its function may belong to an agent removed meanwhile.
+                if debug and not isinstance(get_owner(fn)[1], EventGenerator):
                     _log_debug("t=%s executing %s", self.time, _describe(fn))
                 fn(*self.function_args, **self.function_kwargs)
             elif debug:
@@ -232,7 +248,9 @@ class Event:
         if _mesa_logger.isEnabledFor(logging.DEBUG):
             fn = self.fn() if self.fn is not None else None
             name = _describe(fn) if fn is not None else f"event {self.unique_id}"
-            _log_debug("t=%s canceled %s", self.time, name)
+            events = self._owner() if self._owner is not None else None
+            now = _model_time(fn, events) if fn is not None else None
+            _log_debug("t=%s canceled %s scheduled for t=%s", now, name, self.time)
         self.fn = None
         self.function_args = []
         self.function_kwargs = {}
@@ -465,7 +483,20 @@ class EventGenerator:
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
         fn = self.function() if self.function is not None else None
+        debug = _mesa_logger.isEnabledFor(logging.DEBUG)
         if fn is None or _is_owner_removed(fn):
+            if debug and fn is not None:
+                _log_debug(
+                    "t=%s dropped %s: its agent was removed",
+                    self.model.time,
+                    _describe(fn),
+                )
+            elif debug and _is_owner_gone(self._agent_owned, self._agent_ref):
+                _log_debug(
+                    "t=%s dropped %s: its agent is gone",
+                    self.model.time,
+                    self._fn_name or "a collected callable",
+                )
             # Cancel the generator if weakref is dead or its agent was removed.
             self._end(EventGeneratorState.CANCELED)
             # A dead callable is only worth a warning if its agent isn't gone: a
@@ -474,6 +505,8 @@ class EventGenerator:
                 _warn_callable_collected(self._fn_name, "event generator")
             return
 
+        if debug:
+            _log_debug("t=%s executing %s", self.model.time, _describe(fn))
         # Use up the count before the call, so a callback that pauses and
         # resumes this generator already sees the budget spent.
         self._execution_count += 1
