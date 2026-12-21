@@ -320,6 +320,7 @@ def test_custom_dataset_is_recorded_by_every_recorder(tmp_path, recorder_class):
     )
     recorder = recorder_class(model, {"layer": DatasetConfig()}, **kwargs)
     model.run_for(2)
+    model.stop()
 
     df = recorder.get_table_dataframe("layer")
     assert list(df.columns) == ["time", "x", "y", "value"]
