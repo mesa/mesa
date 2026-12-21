@@ -34,6 +34,15 @@ def make_altair_plot_component(
 
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
+
+    Note:
+        Altair embeds the chart data in the chart specification and limits it
+        to 5000 rows by default. The plot has one row per step for each
+        measure, so a long run passes the limit, for example after about 1667
+        steps with three measures. The plot then fails with ``KeyError: 0``,
+        raised by Solara after Altair's ``MaxRowsError``. To lift the limit, call
+        ``alt.data_transformers.disable_max_rows()`` once at the start of your
+        app, before launching ``SolaraViz``.
     """
     if save_format is not None:
         warnings.warn(
@@ -63,6 +72,15 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     Returns:
         solara.FigureAltair: A component for rendering the plot.
+
+    Note:
+        Altair embeds the chart data in the chart specification and limits it
+        to 5000 rows by default. The plot has one row per step for each
+        measure, so a long run passes the limit, for example after about 1667
+        steps with three measures. The plot then fails with ``KeyError: 0``,
+        raised by Solara after Altair's ``MaxRowsError``. To lift the limit, call
+        ``alt.data_transformers.disable_max_rows()`` once at the start of your
+        app, before launching ``SolaraViz``.
     """
     update_counter.get()
     df = model.datacollector.get_model_vars_dataframe()
