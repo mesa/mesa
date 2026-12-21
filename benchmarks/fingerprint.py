@@ -82,7 +82,7 @@ def agent_state(agent):
 
 
 def digest(model):
-    """Hash of the model's current state."""
+    """Hash of the model's current state and the data it has collected."""
     hasher = hashlib.sha256()
     hasher.update(repr((model.time, len(model.agents))).encode())
     hasher.update(repr(model.random.getstate()).encode())
@@ -92,6 +92,8 @@ def digest(model):
     datacollector = getattr(model, "datacollector", None)
     if datacollector is not None:
         hasher.update(datacollector.get_model_vars_dataframe().to_csv().encode())
+        hasher.update(repr(datacollector._agent_records).encode())
+        hasher.update(repr(datacollector._agenttype_records).encode())
     return hasher.hexdigest()[:12]
 
 

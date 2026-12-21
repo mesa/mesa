@@ -103,7 +103,7 @@ The output will show:
 
 ## Seeded results of the examples
 
-`fingerprint.py` runs every core example for 30 steps with `rng=42` and stores a short hash of the result: the model's time, its agents and their own attributes, the state of `model.random` and `model.rng`, and the model data its `DataCollector` gathered, if it has one.
+`fingerprint.py` runs every core example for 30 steps with `rng=42` and stores a short hash of the result: the model's time, its agents and their own attributes, the state of `model.random` and `model.rng`, and the model and agent data its `DataCollector` gathered, if it has one.
 
 ```bash
 python fingerprint.py fingerprints_main.json            # on main
