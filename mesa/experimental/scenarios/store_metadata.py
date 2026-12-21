@@ -46,7 +46,9 @@ if TYPE_CHECKING:
 #: the files below. ``DiskStore.from_directory`` refuses other versions.
 #: Version 3: every ``status.log`` line records the ``session`` that wrote it,
 #: and ``store.json`` records the durability mode.
-STORE_FORMAT_VERSION = 3
+#: Version 4: ``scenarios.json`` entries carry ``generator_state``, the bit
+#: generator's current position, so a reloaded scenario continues the stream.
+STORE_FORMAT_VERSION = 4
 
 STORE_MANIFEST = "store.json"
 SCENARIOS_MANIFEST = "scenarios.json"
@@ -293,6 +295,8 @@ def read_scenarios_manifest(
         generator_class = entry.pop("generator_class")
         scenario_id = entry.pop("scenario_id")
         replication_id = entry.pop("replication_id")
+        # Absent in pre-version-4 manifests: fall back to the fresh stream.
+        generator_state = entry.pop("generator_state", None)
 
         seed_seq = np.random.SeedSequence(
             entropy, spawn_key=spawn_key, pool_size=pool_size
@@ -307,7 +311,10 @@ def read_scenarios_manifest(
         # default_rng passes a Generator through unchanged, so the
         # reconstructed scenario keeps this bit generator class rather than
         # being collapsed to PCG64.
-        rng = np.random.Generator(bg_class(seed_seq))
+        bit_generator = bg_class(seed_seq)
+        if generator_state is not None:
+            bit_generator.state = generator_state
+        rng = np.random.Generator(bit_generator)
 
         scenarios.append(
             scenario_class(

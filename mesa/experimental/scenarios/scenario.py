@@ -66,6 +66,17 @@ def rescale_samples(
     return samples * scale + mins
 
 
+def _jsonable_state(state: Any) -> Any:
+    """Convert a bit generator state dict to JSON-native types."""
+    if isinstance(state, dict):
+        return {key: _jsonable_state(value) for key, value in state.items()}
+    if isinstance(state, np.ndarray):
+        return state.tolist()
+    if isinstance(state, np.generic):
+        return state.item()
+    return state
+
+
 class Scenario:
     """A Scenario class for defining model parameters and experiments.
 
@@ -282,6 +293,10 @@ class Scenario:
             "seed_sequence_spawn_key": tuple(self.seed_sequence.spawn_key),
             "seed_sequence_pool_size": self.seed_sequence.pool_size,
             "generator_class": self._generator_class,
+            # The SeedSequence alone only describes the initial stream.
+            # Persist the bit generator's current state so a reloaded
+            # scenario continues where the original left off.
+            "generator_state": _jsonable_state(self.rng.bit_generator.state),
         }
 
     def spawn_replications(self, n: int) -> list[Scenario]:

@@ -799,3 +799,26 @@ def test_from_directory_store_cannot_record_status(populated_disk_store):
         reloaded.mark_failed(
             _run_id(scenarios[0]), FailureInfo(FailureOrigin.RUNNING, "E", "m", "")
         )
+
+@pytest.mark.parametrize(
+    "generator_class", ["PCG64", "PCG64DXSM", "Philox", "SFC64", "MT19937"]
+)
+def test_reloaded_scenario_continues_rng_stream(tmp_path, generator_class):
+    """A scenario reloaded from DiskStore continues the RNG stream.
+
+    The bit generator's current position, not just the seed sequence,
+    must round-trip through scenarios.json.
+    """
+    import numpy as np
+
+    from conftest import _DummyModel
+
+    rng = np.random.Generator(getattr(np.random, generator_class)(42))
+    rng.random(10)  # advance past the initial state
+    scenario = Scenario(rng=rng)
+
+    store = DiskStore(tmp_path)
+    store.write_scenarios([scenario], RunConfiguration(_DummyModel, until=6))
+    [loaded] = DiskStore.from_directory(tmp_path, Scenario).read_scenarios()
+
+    assert loaded.rng.poisson(5, 6).tolist() == scenario.rng.poisson(5, 6).tolist()
