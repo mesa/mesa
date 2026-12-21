@@ -14,10 +14,10 @@ from mesa.experimental.data_collection import (
     AgentDataSet,
     BaseDataSet,
     DataRecorder,
-    DatasetConfig,
     JSONDataRecorder,
     ModelDataSet,
     ParquetDataRecorder,
+    RecordingPolicy,
     SQLDataRecorder,
     TableDataSet,
 )
@@ -411,7 +411,7 @@ def test_table_snapshot_holds_the_rows_since_a_given_row():
 def test_table_rows_are_recorded_again_after_a_failed_store(model):
     """Rows a recorder failed to store are included in its next snapshot."""
     table = model.data_registry.create_dataset(TableDataSet, "events", fields="kind")
-    recorder = DataRecorder(model, {"events": DatasetConfig()})
+    recorder = DataRecorder(model, {"events": RecordingPolicy()})
     table.add_row({"kind": "birth"})
 
     original = recorder._store_dataset_snapshot
@@ -488,7 +488,7 @@ def test_sql_recorder_declares_column_types(tmp_path):
     Person(model, True)
     model.data_registry.track_agents(model.agents, "people", "vaccinated")
     recorder = SQLDataRecorder(
-        model, {"people": DatasetConfig()}, db_path=tmp_path / "people.db"
+        model, {"people": RecordingPolicy()}, db_path=tmp_path / "people.db"
     )
     model.run_for(1)
     columns = recorder.conn.execute('PRAGMA table_info("people")').fetchall()
@@ -506,7 +506,7 @@ def test_parquet_recorder_joins_snapshots_where_a_column_gets_its_type(tmp_path)
     model.partner = None
     model.data_registry.track_model(model, "stats", "partner")
     recorder = ParquetDataRecorder(
-        model, {"stats": DatasetConfig()}, output_dir=tmp_path
+        model, {"stats": RecordingPolicy()}, output_dir=tmp_path
     )
     recorder.buffer_size = 1
     model.run_for(1)
