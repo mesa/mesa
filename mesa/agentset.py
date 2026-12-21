@@ -668,6 +668,11 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         random (Random): The random number generator for this agent set.
 
     Notes:
+        Random operations, such as selecting random agents or shuffling, use the
+        generator stored in ``random`` and advance its state. If this generator
+        is shared with ``model.random``, these operations can affect later random
+        choices in the model, even when used only for inspection or visualization.
+
         The AgentSet maintains weak references to agents, which means that agents not
         referenced elsewhere in the program may be automatically removed from the AgentSet.
         This is the default implementation for most use cases where automatic cleanup is desired.
