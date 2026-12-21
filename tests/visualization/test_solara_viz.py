@@ -1704,8 +1704,10 @@ def test_solara_viz_draws_property_layer_configured_after_render(backend):
         rc.close()
 
 
-def test_play_button_shows_play_after_the_model_stops():
+def test_play_button_shows_play_after_the_model_stops(mocker):
     """A model that stops while playing leaves the play button, not pause."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
 
     class StopsAfterThree(mesa.Model):
         def step(self):
