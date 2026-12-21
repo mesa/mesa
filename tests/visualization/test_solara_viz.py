@@ -289,6 +289,34 @@ def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
     assert ("legend" in color and color["legend"] is None) == isinstance(measure, str)
 
 
+@pytest.mark.parametrize(
+    ("measure", "count"), [("Balance", 1), (["Balance", "Debt"], 2)]
+)
+def test_altair_plot_without_cycle_colors(measure, count, mocker, monkeypatch):
+    """Use Matplotlib's line color when the cycle only sets linestyles."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    monkeypatch.setattr(
+        "mesa.visualization.components.altair_components.rcParams",
+        {
+            "axes.prop_cycle": plt.cycler(linestyle=["-", "--"]),
+            "lines.color": "black",
+        },
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    color = post_process.call_args.args[0].to_dict()["encoding"]["color"]
+    assert color["scale"]["range"] == ["#000000ff"] * count
+
+
 @pytest.mark.parametrize("plot_component", [PlotMatplotlib, PlotAltair])
 def test_plot_component_rejects_none_dict_color(plot_component):
     """Dict measures with a None color raise ValueError in both backends."""

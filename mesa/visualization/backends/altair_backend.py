@@ -23,6 +23,7 @@ from mesa.visualization.utils import (
     _MARKER_ZOOM,
     _POINTS_TO_PIXELS,
     convert_to_vega_color,
+    convert_to_vega_value,
     get_marker_zoom,
 )
 
@@ -430,7 +431,7 @@ class AltairBackend(AbstractRenderer):
         for i, tooltip in enumerate(arguments["tooltip"]):
             if tooltip:
                 for key, value in tooltip.items():
-                    column_data[key][i] = value
+                    column_data[key][i] = convert_to_vega_value(value)
 
         # Prefix the original label so post-processing can find the column.
         tooltip_fields = set()

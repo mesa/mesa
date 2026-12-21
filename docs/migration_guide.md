@@ -192,6 +192,8 @@ except SpaceException:
 ### Cell capacity must be an integer
 The `capacity` of `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, `HexGrid`, `Network` and `VoronoiGrid` must now be a Python or NumPy integer, or `None` for no limit. A float raises a `TypeError`, and a negative capacity raises a `ValueError`. A capacity counts agents, so a fraction has no meaning, and `None` is the one way to say there is no limit.
 
+This also applies to a capacity function passed to `VoronoiGrid`, which computes each cell's capacity from its area. It must return an integer or `None`, so a function such as `lambda area: area // 10` now has to convert its result, for example `lambda area: int(area // 10)`.
+
 ```python
 # Old
 grid = OrthogonalMooreGrid((10, 10), capacity=math.inf, random=model.random)

@@ -9,16 +9,19 @@ from .datarecorders import (
 )
 from .dataset import (
     AgentDataSet,
+    BaseDataSet,
     DataRegistry,
     DataSet,
     ModelDataSet,
     NumpyAgentDataSet,
     TableDataSet,
 )
+from .snapshot import Snapshot
 
 __all__ = [
     "AgentDataSet",
     "BaseDataRecorder",
+    "BaseDataSet",
     "DataRecorder",
     "DataRegistry",
     "DataSet",
@@ -28,5 +31,6 @@ __all__ = [
     "NumpyAgentDataSet",
     "ParquetDataRecorder",
     "SQLDataRecorder",
+    "Snapshot",
     "TableDataSet",
 ]

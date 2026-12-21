@@ -193,7 +193,9 @@ class _BatchContext:
                 signal.signal_type == ObservableSignals.CHANGED
             )
             if name not in self._captured_values and not computed:
-                current_value = getattr(signal.owner, name, None)
+                # peek, so this bookkeeping read isn't a read by a computation
+                # being evaluated
+                current_value = signal.owner.peek(name)
                 try:
                     self._captured_values[name] = list(current_value)
                 except TypeError:
