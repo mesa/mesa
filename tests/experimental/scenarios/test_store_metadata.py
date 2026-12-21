@@ -377,6 +377,8 @@ def test_scenarios_manifest_continues_spawning_replications(tmp_path):
     """A reloaded scenario spawns the same further replications as the original."""
     parent = Scenario(rng=42, scenario_id=0)
     parent.spawn_replications(2)
+    # Advance NumPy's counter independently of Mesa's, so the two differ.
+    parent.seed_sequence.spawn(2)
     write_scenarios_manifest(tmp_path, [parent])
 
     [restored] = read_scenarios_manifest(tmp_path, Scenario)

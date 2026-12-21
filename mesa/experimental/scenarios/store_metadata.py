@@ -45,8 +45,9 @@ if TYPE_CHECKING:
 #: Version 3: every ``status.log`` line records the ``session`` that wrote it,
 #: and ``store.json`` records the durability mode.
 #: Version 4: a ``scenarios.json`` entry keeps the user's parameters apart from
-#: Mesa's own information, and its ``rng`` block also holds the spawn counter
-#: and, for a generator that was already drawn from, its current state.
+#: Mesa's own information, and its ``rng`` block holds the full state of the
+#: seed sequence and, for a generator that was already drawn from, its current
+#: state.
 STORE_FORMAT_VERSION = 4
 
 STORE_MANIFEST = "store.json"

@@ -282,8 +282,15 @@ class Scenario:
         behaves exactly like this one: it gives the same random stream and
         spawns the same further replications.
 
-        The random number generator is described by its seed sequence and bit
-        generator class. If numbers were already drawn from the generator, for
+        For example, to get just the parameters or rebuild the scenario::
+
+            scenario = Scenario(rng=42, density=0.8)
+            parameters = dict(scenario)  # {'density': 0.8}
+            data = scenario.to_dict()
+            restored = Scenario.from_dict(data)
+
+        The random number generator is described by the state of its seed
+        sequence and its bit generator class. If numbers were already drawn from the generator, for
         example before it was passed to the scenario, its current state is
         added as well, so the stream continues from the same position. A fresh
         generator is fully described by its seed sequence, so its state is
@@ -291,19 +298,15 @@ class Scenario:
 
         Returns:
             A dict with ``scenario_id``, ``replication_id``,
-            ``replications_spawned``, ``parameters`` and ``rng``. All values
-            are JSON-native, except for parameters that are NumPy scalars.
+            ``replications_spawned``, ``parameters`` and ``rng``. Mesa's own
+            values are JSON-native. The values in ``parameters`` are returned
+            unchanged and may need conversion before you can serialize the
+            dict to JSON.
         """
-        entropy = self.seed_sequence.entropy
-        if isinstance(entropy, np.ndarray):
-            entropy = entropy.tolist()
-
         rng = {
             "generator_class": self._generator_class,
-            "entropy": entropy,
-            "spawn_key": list(self.seed_sequence.spawn_key),
-            "pool_size": self.seed_sequence.pool_size,
-            "n_children_spawned": self.seed_sequence.n_children_spawned,
+            # entropy, spawn_key, pool_size and n_children_spawned
+            "seed_sequence": _to_json_native(self.seed_sequence.state),
         }
         bit_generator = self.rng.bit_generator
         state = _to_json_native(bit_generator.state)
@@ -333,12 +336,7 @@ class Scenario:
             NotImplementedError: if the bit generator class isn't one of NumPy's.
         """
         rng = data["rng"]
-        seed_sequence = np.random.SeedSequence(
-            rng["entropy"],
-            spawn_key=tuple(rng["spawn_key"]),
-            pool_size=rng["pool_size"],
-            n_children_spawned=rng["n_children_spawned"],
-        )
+        seed_sequence = np.random.SeedSequence(**rng["seed_sequence"])
         try:
             bit_generator_class = getattr(np.random, rng["generator_class"])
         except AttributeError as e:
