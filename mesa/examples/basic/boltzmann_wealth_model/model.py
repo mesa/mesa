@@ -73,7 +73,6 @@ class BoltzmannWealth(Model):
             self.random.choices(self.grid.all_cells.cells, k=self.num_agents),
         )
 
-        self.running = True
         self.datacollector.collect(self)
 
     def step(self):

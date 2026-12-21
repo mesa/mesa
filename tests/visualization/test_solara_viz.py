@@ -782,8 +782,8 @@ def test_interval_sliders_show_the_intervals_in_use():
         assert (value - slider.min) % slider.step == 0
 
 
-def test_step_button_stops_when_model_stops_running():
-    """Step with render_interval > 1 must not step past model.running = False."""
+def test_step_button_stops_when_model_stops():
+    """Step with render_interval > 1 must not step past model.stop()."""
 
     class StoppingModel(mesa.Model):
         def __init__(self):
@@ -793,7 +793,7 @@ def test_step_button_stops_when_model_stops_running():
         def step(self):
             self.step_calls += 1
             if self.step_calls >= 3:
-                self.running = False
+                self.stop()
 
     model = StoppingModel()
 
@@ -810,7 +810,7 @@ def test_step_button_stops_when_model_stops_running():
     rc.find(vw.Btn, children=["Step"]).widget.click()
 
     assert model.step_calls == 3
-    assert not model.running
+    assert model.stopped
 
 
 class FailingModel(mesa.Model):
@@ -1821,7 +1821,7 @@ def test_model_controller_does_not_step_stopped_model(reset):
     class StoppedModel(mesa.Model):
         def __init__(self):
             super().__init__(rng=42)
-            self.running = False
+            self.stop()
 
     model = solara.reactive(StoppedModel())
     rc = _render_controller(model)

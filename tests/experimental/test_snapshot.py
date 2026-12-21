@@ -464,6 +464,7 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     model.active = False
     model.count = None
     model.run_for(1)
+    model.stop()
 
     people = recorder.get_table_dataframe("people")
     assert pd.api.types.is_bool_dtype(people["vaccinated"])
@@ -512,6 +513,7 @@ def test_parquet_recorder_joins_snapshots_where_a_column_gets_its_type(tmp_path)
     model.run_for(1)
     model.partner = 3
     model.run_for(1)
+    model.stop()
     df = recorder.get_table_dataframe("stats")
     assert df["partner"].tolist()[1:] == [3, 3]
     assert pd.isna(df["partner"].iloc[0])
