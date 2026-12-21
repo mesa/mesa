@@ -160,6 +160,45 @@ def test_create_registers_group_on_model(setup_agents):
     assert meta_agent.attribute1 == "value1"
 
 
+def test_invalid_meta_methods_do_not_register_group(setup_agents):
+    """An invalid method leaves no group or class behind on a failed creation."""
+    model, agents = setup_agents
+    types_before = set(model.agents_by_type)
+
+    with pytest.raises(TypeError, match="must be callable"):
+        model.meta_agents.create("Team", agents, meta_methods={"record": None})
+
+    assert set(model.agents) == set(agents)
+    assert set(model.agents_by_type) == types_before
+
+    team = model.meta_agents.create("Team", agents, meta_methods={"record": Agent.step})
+    assert set(model.agents_by_type[type(team)]) == {team}
+
+
+def test_invalid_meta_methods_leave_reused_group_unchanged(setup_agents):
+    """A later invalid method must not partially update an existing group."""
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "Team",
+        agents[:1],
+        meta_attributes={"status": "original"},
+        meta_methods={"record": Agent.step},
+    )
+    original = team.record
+
+    with pytest.raises(TypeError, match="must be callable"):
+        model.meta_agents.create(
+            "Team",
+            agents,
+            meta_attributes={"status": "changed"},
+            meta_methods={"record": CustomAgent.custom_method, "bad": None},
+        )
+
+    assert team.status == "original"
+    assert team.record is original
+    assert set(model.meta_agents.members_of(team)) == {agents[0]}
+
+
 def test_evaluate_combination(setup_agents):
     """evaluate_combination returns the group and its score."""
     model, agents = setup_agents
