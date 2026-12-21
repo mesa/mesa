@@ -139,6 +139,19 @@ models = [Model(rng=child) for child in rng.spawn(10)]
 
 - Ref: [PR #4772](https://github.com/mesa/mesa/pull/4772)
 
+### `model.random` is seeded from 128 bits
+`model.random` used to be seeded from 32 bits of the model's seed, so two different seeds could give the same `model.random` stream, for example 14375 and 53572. It is now seeded from 128 bits. A model that draws from `model.random` gives different results for the same seed than in earlier versions. Draws from `model.rng` don't change.
+
+```python
+# Old
+Model(rng=14375).random.random() == Model(rng=53572).random.random()  # True
+
+# New
+Model(rng=14375).random.random() == Model(rng=53572).random.random()  # False
+```
+
+- Ref: [Issue #4920](https://github.com/mesa/mesa/issues/4920)
+
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
 Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
 
@@ -191,6 +204,8 @@ except SpaceException:
 
 ### Cell capacity must be an integer
 The `capacity` of `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, `HexGrid`, `Network` and `VoronoiGrid` must now be a Python or NumPy integer, or `None` for no limit. A float raises a `TypeError`, and a negative capacity raises a `ValueError`. A capacity counts agents, so a fraction has no meaning, and `None` is the one way to say there is no limit.
+
+This also applies to a capacity function passed to `VoronoiGrid`, which computes each cell's capacity from its area. It must return an integer or `None`, so a function such as `lambda area: area // 10` now has to convert its result, for example `lambda area: int(area // 10)`.
 
 ```python
 # Old

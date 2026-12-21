@@ -403,6 +403,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         at: float | None = None,
         after: float | None = None,
         priority: Priority = Priority.DEFAULT,
+        function_args: list[Any] | None = None,
+        function_kwargs: dict[str, Any] | None = None,
     ) -> Event:
         """Schedule a one-off event.
 
@@ -411,6 +413,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             at: Absolute time to execute (mutually exclusive with after)
             after: Relative time from now to execute (mutually exclusive with at)
             priority: Priority level for the event
+            function_args: Positional arguments for the callable
+            function_kwargs: Keyword arguments for the callable
+
+        The event holds the arguments, but only a weak reference to the callable,
+        so an event of a removed agent still does nothing.
 
         Returns:
             The scheduled Event (can be used to cancel)
@@ -437,7 +444,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if function is None:
             raise ValueError("function must be alive at Event creation.")
 
-        event = Event(time, function, priority=priority)
+        event = Event(
+            time,
+            function,
+            priority=priority,
+            function_args=function_args,
+            function_kwargs=function_kwargs,
+        )
         self._event_list.add_event(event)
         return event
 
@@ -446,6 +459,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         function: Callable,
         schedule: Schedule,
         priority: Priority = Priority.DEFAULT,
+        *,
+        function_args: list[Any] | None = None,
+        function_kwargs: dict[str, Any] | None = None,
     ) -> EventGenerator:
         """Schedule a recurring event based on a Schedule.
 
@@ -453,6 +469,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             function: The callable to execute repeatedly
             schedule: The Schedule defining when events occur
             priority: Priority level for generated events
+            function_args: Positional arguments passed to every call
+            function_kwargs: Keyword arguments passed to every call
 
         Returns:
             The EventGenerator, which can be paused, resumed or canceled.
@@ -467,7 +485,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if function is None:
             raise ValueError("function must be alive at Event creation.")
 
-        generator = EventGenerator(self, function, schedule, priority)
+        generator = EventGenerator(
+            self,
+            function,
+            schedule,
+            priority,
+            function_args=function_args,
+            function_kwargs=function_kwargs,
+        )
         return generator._start()
 
     @emit("model", ModelSignals.RUN_ENDED, when="after")

@@ -156,8 +156,9 @@ def test_remove_all_agents_keeps_datasets_open():
             self.energy = 1.0
 
     model = Model(rng=42)
+    model.count = 0
     registry = model.data_registry
-    registry.track_model(model, "stats", fields=["time"])
+    registry.track_model(model, "stats", fields=["count"])
     Creature.create_agents(model, 5)
     registry.track_agents(
         model.agents_by_type[Creature], "creatures", fields=["fitness"]
@@ -171,7 +172,7 @@ def test_remove_all_agents_keeps_datasets_open():
         Cell.create_agents(model, 5)
 
     assert len(model.agents) == 10
-    assert registry["stats"].data == {"time": 0.0}
+    assert registry["stats"].data == {"count": 0}
     assert len(registry["creatures"].data) == 5
     assert len(registry["cells"].data) == 5
 

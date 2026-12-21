@@ -26,7 +26,11 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
-from mesa.visualization.utils import _POINTS_TO_PIXELS, convert_to_vega_color
+from mesa.visualization.utils import (
+    _POINTS_TO_PIXELS,
+    convert_to_vega_color,
+    convert_to_vega_value,
+)
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -799,13 +803,7 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         edge_positions = edge_positions[
             ["x_source", "y_source", "x_target", "y_target"]
         ]
-        nodes_df["node"] = nodes_df["node"].map(
-            lambda node: (
-                node
-                if isinstance(node, str | int | float | bool) or node is None
-                else str(node)
-            )
-        )
+        nodes_df["node"] = nodes_df["node"].map(convert_to_vega_value)
 
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}

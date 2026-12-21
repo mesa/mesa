@@ -248,10 +248,12 @@ class Scenario:
     def _stdlib_seed(self) -> int:
         """Derive a reproducible stdlib seed from the initial rng state.
 
-        We use SeedSequence.generate_state to create deterministically a seed value for a stdlib seed
+        We use SeedSequence.generate_state to create deterministically a seed value for a stdlib seed.
+        It takes 128 bits, so that two different seeds don't give the same stdlib stream.
 
         """
-        return int(self.seed_sequence.generate_state(1, dtype=np.uint32)[0])
+        state = self.seed_sequence.generate_state(4, dtype=np.uint32)
+        return int.from_bytes(state.tobytes(), "little")
 
     def __iter__(self):
         """Iterate over (key, value) pairs of the user specified parameters (excluding rng)."""
