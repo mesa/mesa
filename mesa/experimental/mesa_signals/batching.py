@@ -236,6 +236,22 @@ class _BatchContext:
 
             signal_type = signals[0].signal_type
             value = self._captured_values.get(name, None)
+
+            # A plain-string signal type must be resolved to its declared enum
+            # member so that batch() aggregates it identically to the enum
+            # (backward compatibility for string-based signal types).
+            # Custom or undeclared string types are passed through unchanged.
+            if isinstance(signal_type, str):
+                declared = type(self.instance).observables.get(name)
+                if declared is not None:
+                    for member in declared:
+                        if (
+                            isinstance(member, SignalType)
+                            and member.value == signal_type
+                        ):
+                            signal_type = member
+                            break
+
             aggregated = aggregate(signal_type, signals, value=value)
 
             for signal in aggregated:
