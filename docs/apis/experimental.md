@@ -49,7 +49,9 @@ weekly = RecordingPolicy(interval=7)
 recorder = DataRecorder(model, {"economy": weekly, "wealth": weekly})
 ```
 
-The final state is recorded when the run ends, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created.
+A `DataRecorder` or `JSONDataRecorder` can keep only the last snapshots of each dataset with `window_size`. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
+
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created.
 
 ## Locations
 

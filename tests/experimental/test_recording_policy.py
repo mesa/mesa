@@ -191,6 +191,7 @@ def test_announcing_again_takes_the_snapshots_again():
     model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
 
     model.run_until(6)
+    model.stop()
 
     assert _rows(recorder, field="value") == [
         (0.0, 0),
@@ -270,11 +271,30 @@ def test_no_recording_time_is_missed_when_event_times_drift():
     recorder = DataRecorder(model, {"state": RecordingPolicy(interval=0.1)})
 
     model.run_until(800)
+    model.stop()
 
     df = recorder.get_table_dataframe("state")
     assert len(df) == 8001
     # the last tick is due just after 800, so it hasn't run yet
     assert df["value"].tolist()[:-1] == list(range(8000))
+
+
+@pytest.mark.parametrize("pauses", [[], [0.3], [0.1, 0.2, 0.3]])
+def test_pausing_at_a_drifted_time_does_not_change_the_rows(pauses):
+    """A pause at 0.3, just before the event at 0.30000000000000004, changes nothing.
+
+    The row at 0.3 holds the state after that event, as in a run without pauses.
+    """
+    model = Drifter()
+    recorder = DataRecorder(model, {"state": RecordingPolicy(interval=0.1)})
+
+    for time in pauses:
+        model.run_until(time)
+    model.run_until(0.45)
+
+    df = recorder.get_table_dataframe("state")
+    assert df["time"].tolist() == [0.0, 0.1, 0.2, 0.3, 0.4]
+    assert df["value"].tolist() == [0, 1, 2, 3, 4]
 
 
 def test_collect_at_a_drifted_time_replaces_the_recording_time():

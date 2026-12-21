@@ -186,14 +186,8 @@ class BaseDataRecorder(ABC):
             recording.pending_from = current_time
             recording.last_grid_time_before_pending = recording.last_grid_time
 
-            last_time = recording.last_grid_time
-            if last_time is not None and last_time >= current_time:
-                # The current time was already recorded, for example when a run
-                # ended there. The state may have changed since, so it is taken
-                # again and replaces that snapshot.
-                last_time = None
             for time in recording.policy.find_due_times(
-                last_time, current_time, new_time
+                recording.last_grid_time, current_time, new_time
             ):
                 recording.pending.append((time, self._take_snapshot(name, time)))
                 recording.last_grid_time = time
