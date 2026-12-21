@@ -104,6 +104,25 @@ def test_batch_aggregates_plain_string_signal_type(subscribed_as):
     assert signal.signal_type == ObservableSignals.CHANGED
 
 
+def test_batch_aggregates_plain_string_list_signal_type():
+    """List signals sent as the string "appended" aggregate into one SET signal."""
+    obj = ListObj()
+    obj.items = [1, 2, 3]
+    handler = Mock()
+    obj.observe("items", ListSignals.SET, handler)
+
+    with obj.batch():
+        for value in (4, 5):
+            obj.notify("items", "appended", index=len(obj.items), new=value)
+            obj.items.data.append(value)
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ListSignals.SET
+    assert signal.additional_kwargs["old"] == [1, 2, 3]
+    assert signal.additional_kwargs["new"] == [1, 2, 3, 4, 5]
+
+
 def test_batch_observable_no_net_change():
     """Change value and change back, verify no signal emitted."""
     obj = MyObj(10)
