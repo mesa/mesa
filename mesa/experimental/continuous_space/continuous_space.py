@@ -216,6 +216,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self._n_agents -= 1
         self.agent_positions = self._agent_positions[0 : self._n_agents]
 
+    def _across_boundary(self, point: np.ndarray, positions: np.ndarray) -> np.ndarray:
+        """Add the two boundary gaps to avoid subtracting nearly equal lengths."""
+        lower, upper = self.dimensions.T
+        return (np.minimum(point, positions) - lower) + (
+            upper - np.maximum(point, positions)
+        )
+
     def calculate_difference_vector(self, point: np.ndarray, agents=None) -> np.ndarray:
         """Calculate the difference vector between the point and all agenents.
 
@@ -247,7 +254,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         delta = positions - point
 
         if self.torus:
-            inverse_delta = delta - np.sign(delta) * self.size
+            inverse_delta = -np.sign(delta) * self._across_boundary(point, positions)
 
             # we need to use the lowest absolute value from delta and inverse delta
             delta = np.where(
@@ -313,7 +320,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 point = self._wrap_point(point)
 
             delta = np.abs(point - positions)
-            delta = np.minimum(delta, self.size - delta, out=delta)
+            np.minimum(delta, self._across_boundary(point, positions), out=delta)
 
             # + is much faster than np.sum or array.sum
             dists = delta[:, 0] ** 2

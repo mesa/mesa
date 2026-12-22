@@ -534,6 +534,35 @@ def test_continuous_space_torus_out_of_bounds_query():
         assert np.all(np.abs(vector) <= space.size / 2), point
 
 
+def test_torus_seam_radius():
+    """Both endpoints include an agent exactly at the search radius."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 1000]], torus=True, random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[0.1])
+
+    for point in ([0], [1000]):
+        distances, _ = space.calculate_distances(point)
+        np.testing.assert_array_equal(distances, [0.1])
+        agents, distances = space.get_agents_in_radius(point, radius=0.1)
+        assert agents == [agent]
+        np.testing.assert_array_equal(distances, [0.1])
+
+
+def test_torus_seam_difference_vector():
+    """Crossing the seam preserves small displacements in both directions."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 1000], [-1000, 0]], torus=True, random=model.random)
+    ContinuousSpaceAgent(space, model, position=[0.1, -0.1])
+    ContinuousSpaceAgent(space, model, position=[1000, -1000])
+
+    np.testing.assert_array_equal(
+        space.calculate_difference_vector([1000, -1000]), [[0.1, -0.1], [0, 0]]
+    )
+    np.testing.assert_array_equal(
+        space.calculate_difference_vector([0.1, -0.1]), [[0, 0], [-0.1, 0.1]]
+    )
+
+
 def test_continuous_space_torus_unsigned_query():
     """Unsigned coordinates below the lower bound wrap without underflow."""
     model = Model(rng=42)
