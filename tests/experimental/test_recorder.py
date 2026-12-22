@@ -1875,15 +1875,16 @@ def test_continuous_state_recorded_at_its_own_time():
     before time moves on. Recording on the change of time read it one time
     unit late.
     """
-    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
     from mesa.experimental.states import ContinuousState  # noqa: PLC0415
 
-    class Battery(Agent, HasEmitters):
-        charge = ContinuousState(fallback_value=100.0, rate=-1.0)
-
+    class Battery(Agent):
         def __init__(self, model):
             super().__init__(model)
-            self.charge = 100.0
+            self.energy = ContinuousState(model, 100.0, rate=-1.0)
+
+        @property
+        def charge(self):
+            return self.energy.value
 
     model = Model()
     Battery(model)
@@ -2314,35 +2315,6 @@ def test_closed_dataset_is_refused():
 
     with pytest.raises(RuntimeError, match="has been closed"):
         recorder.record(state)
-
-
-def test_state_first_read_by_the_recording_at_the_end():
-    """The final row is stored if it is the first read of a state with a threshold.
-
-    That read sets up the threshold, which can't schedule its event anymore.
-    """
-    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
-    from mesa.experimental.states import ContinuousState, Threshold  # noqa: PLC0415
-
-    class Battery(Agent, HasEmitters):
-        charge = ContinuousState(fallback_value=10.0, rate=-1.0)
-        empty = Threshold(charge, 0.0, "remove", "falling")
-
-    class Fleet(Model):
-        def deliver(self):
-            Battery(self)
-            self.stop()
-
-    model = Fleet(rng=1)
-    model.states.track_agents(model.agents, "batteries", fields=["charge"])
-    recorder = Recorder(model)
-    recorder.record(model.states["batteries"])
-    model.schedule_event(model.deliver, at=3)
-    model.run_for(10)
-
-    data = recorder.datasets["batteries"].to_pandas()
-    assert data["time"].tolist() == [3.0]
-    assert data["charge"].tolist() == [10.0]
 
 
 # ============================================================

@@ -135,9 +135,8 @@ class BaseObservable:
             fallback_value: value to use before the attribute has been
                 assigned. What that means is up to the subclass. Observable
                 returns it on read and reports it as ``old`` for the first
-                assignment; ContinuousState uses it as its initial value;
-                ObservableList ignores it, so reading an unassigned
-                ObservableList raises AttributeError.
+                assignment; ObservableList ignores it, so reading an
+                unassigned ObservableList raises AttributeError.
         """
         super().__init__()
         self.public_name: str
@@ -474,9 +473,7 @@ class ComputedState(_HasOwner):
         old_parents = self.parents
         self.parents, self.reads = weakref.WeakKeyDictionary(), []
 
-        # This evaluation only checks writes against its own reads, so a rate
-        # function reading the ContinuousState it drives, while an outer
-        # computation is being evaluated, is not mistaken for a cycle.
+        # This evaluation only checks writes against its own reads.
         _EVALUATIONS.append((self, set(), True))
         self.has_failed = True
         try:
