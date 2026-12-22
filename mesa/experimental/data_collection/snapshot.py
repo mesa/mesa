@@ -8,12 +8,9 @@ come the fields of the dataset.
 Each cell holds a number, a boolean, a string, or a missing value. Integers are
 stored as int64 and floats as float64. Members of a plain Enum are stored by
 their name. Members of an IntEnum or StrEnum (or any Enum that is also an int or
-a str) behave like their values, so they are stored as their values.
-
-Use ``None`` for a missing value in any column. NaN is a float, so it counts as
-missing in floating-point arrays. Mixing strings and NaN raises a ``TypeError``.
-If a CSV reader gives you NaN for a missing string, replace it with ``None``
-before assigning the value to an agent.
+a str) behave like their values, so they are stored as their values. Regarding missing
+values, be aware that they have different types. A NaN is a float. A None is used for
+all other types.
 
 The type of each column is fixed by the dataset's schema. A schema is either
 passed when the dataset is created or derived from the data. A column whose
