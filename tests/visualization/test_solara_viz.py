@@ -215,6 +215,7 @@ def test_altair_plot_labels_steps_as_whole_numbers(mocker):
     axis = post_process.call_args.args[0].to_dict()["encoding"]["x"]["axis"]
     assert axis["tickMinStep"] == 1
     assert axis["format"] == "d"
+    assert axis["labelExpr"] == "datum.value % 1 === 0 ? datum.label : ''"
 
 
 @pytest.mark.parametrize(
