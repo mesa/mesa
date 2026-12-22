@@ -3101,6 +3101,20 @@ def test_voronoi_leaves_the_callers_centroids_writeable() -> None:
     assert not grid.centroids_coordinates.flags.writeable
 
 
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_voronoi_centroids_remain_read_only(method) -> None:
+    """Copying or pickling a grid preserves its read-only centroids."""
+    grid = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
+    if method == "deepcopy":
+        restored = copy.deepcopy(grid)
+    else:
+        restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
+
+    assert restored.centroids_coordinates.flags.writeable is False
+    with pytest.raises(ValueError, match="read-only"):
+        restored.centroids_coordinates[0, 0] = 5.0
+
+
 def test_voronoi_cell_positions_are_read_only_arrays() -> None:
     """Cell positions are float arrays that can't be changed in place, as on grids."""
     grid = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
