@@ -1,5 +1,6 @@
 """Tests for running a model on its own thread behind a queue."""
 
+import random
 import threading
 import time
 
@@ -10,7 +11,7 @@ import pytest
 import solara
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid
+from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid, VoronoiGrid
 from mesa.experimental.data_collection import DataRecorder
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.experimental.threaded_viz import (
@@ -21,6 +22,7 @@ from mesa.experimental.threaded_viz import (
 )
 from mesa.time import Schedule
 from mesa.visualization.components import AgentPortrayalStyle
+from mesa.visualization.space_drawers import VoronoiSpaceDrawer
 
 
 class Walkers(Model):
@@ -179,6 +181,80 @@ def test_the_space_view_draws_the_network_of_that_step(start):
         wait_until(lambda: len(run._queue) == 4)
         [[(structure, _)]] = run.get_history()
         assert structure.graph.number_of_edges() == 8 + run.time
+
+
+def test_space_view_preserves_voronoi_geometry_after_cell_removal(start):
+    """A historical Voronoi snapshot keeps its geometry after later removals."""
+    points = [
+        [8.050029237453803, 8.079407897364938],
+        [5.15325561042142, 2.858013800881416],
+        [0.5393070238165643, 3.8336888078551823],
+        [4.0847320541999865, 0.45275193902445166],
+        [0.4875771072716806, 9.991761150650714],
+        [6.523691115879878, 2.3451020166982395],
+        [4.349475522251421, 9.741861932592554],
+        [8.976776081085488, 8.44231037608741],
+        [3.924046643347782, 4.9302301873174255],
+        [6.766893518310661, 0.6080271295805606],
+        [5.555961169207234, 2.714516045301015],
+        [8.796511733349222, 0.6421443731219101],
+    ]  # 12 cells
+
+    def edge_count(grid):
+        ax = VoronoiSpaceDrawer(grid).draw_matplotlib()
+        return len(ax.collections[0].get_segments())
+
+    # Derive expected geometry from the same deterministic fixture/removal order.
+    reference = VoronoiGrid(points, random=random.Random(1))
+    expected = [edge_count(reference)]
+    for _ in range(3):
+        reference.remove_cell(next(iter(reference.all_cells.cells)))
+        expected.append(edge_count(reference))
+    assert expected[0] == 57  # maintainer scenario: 12 cells -> 57 edges
+
+    class Shrinking(Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = VoronoiGrid(points, random=self.random)
+
+        def step(self):
+            cells = list(self.grid.all_cells.cells)
+            if len(cells) > 1:
+                self.grid.remove_cell(cells[0])
+
+    models = []
+
+    def make_model():
+        models.append(Shrinking())
+        return models[-1]
+
+    run = start(make_model, [SpaceView(style)], queue_size=4)
+    snapshots = []
+    for index, expected_edges in enumerate(expected):
+        run.take(wait=True)
+        wait_until(lambda: len(run._queue) == 4)
+        # Queue full: model is blocked after producing 4 snapshots ahead of this one,
+        # so at least 4 subsequent removals have already occurred on the live grid.
+        assert len(run._queue) == 4
+        assert len(list(models[0].grid.all_cells.cells)) <= len(points) - (index + 1)
+
+        [[(structure, _)]] = run.get_history()
+        snapshots.append((structure, expected_edges))
+
+        ax = structure.draw_matplotlib()
+        assert len(ax.collections[0].get_segments()) == expected_edges
+        chart = structure.draw_altair()
+        assert len(chart.data) == expected_edges * 2
+
+    # Mutating live grid polygon coordinates must not affect historical snapshots.
+    live_polygon = next(iter(models[0].grid.all_cells.cells)).properties["polygon"]
+    live_polygon[0][0] = 999999.0
+    live_polygon[0][1] = 999999.0
+    for structure, expected_edges in snapshots:
+        ax = structure.draw_matplotlib()
+        assert len(ax.collections[0].get_segments()) == expected_edges
+        chart = structure.draw_altair()
+        assert len(chart.data) == expected_edges * 2
 
 
 def test_the_space_view_keeps_what_was_shown(start):

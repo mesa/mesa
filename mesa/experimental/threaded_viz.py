@@ -43,16 +43,18 @@ Example:
 from __future__ import annotations
 
 import collections
+import copy
 import functools
 import threading
 import traceback
+import types
 from collections.abc import Callable, Collection
 from typing import Any, Protocol
 
 import solara
 from matplotlib.figure import Figure
 
-from mesa.discrete_space import Network
+from mesa.discrete_space import Network, VoronoiGrid
 from mesa.experimental.data_collection import ModelDataSet
 from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
@@ -138,6 +140,21 @@ class SpaceView:
                 # The model can change the graph, so each entry has its own copy
                 structure = NetworkSpaceDrawer(renderer.space)
                 structure.graph = structure.graph.copy()
+            elif isinstance(renderer.space, VoronoiGrid):
+                # The model can remove cells, so each entry has its own geometry
+                structure = copy.copy(renderer.space_drawer)
+                polygons = [
+                    [(float(v[0]), float(v[1])) for v in cell.properties["polygon"]]
+                    for cell in renderer.space.all_cells.cells
+                ]
+                structure.space = types.SimpleNamespace(
+                    all_cells=types.SimpleNamespace(
+                        cells=tuple(
+                            types.SimpleNamespace(properties={"polygon": polygon})
+                            for polygon in polygons
+                        )
+                    )
+                )
             return structure, renderer._map_coordinates(agents)
 
         return take
