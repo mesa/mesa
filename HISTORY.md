@@ -3,7 +3,7 @@
 ---
 title: Release History
 ---
-# 4.0.0a2 (2026-12-21)
+# 4.0.0a2 (2026-12-22)
 ## Highlights
 Mesa 4.0 alpha 2 is the third pre-release of Mesa 4.0. It makes spaces and random number generation more predictable, brings the Matplotlib and Altair visualization backends much closer together, and reworks the experimental data collection around snapshots. Fixes that were also released in Mesa 3.5.5 are not repeated here, so see its release notes as well. This is an alpha release for early testing: expect rough edges and further breaking changes before 4.0.0. Install it with `pip install -U --pre mesa`.
 
@@ -117,6 +117,10 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * fix(continuous_space): validate dimensions in continuous space by @DineshThumma9 in #4898
 * Replace DatasetConfig with RecordingPolicy by @quaquel in #4941
 * Keep the position of a generator that was already drawn from in the scenarios manifest by @quaquel in #4969
+* Fix plain-string signal aggregation in batch() by @MandarShimpi in #4958
+* Clarify missing string handling in AgentDataSet snapshots (#4943) by @7mertyavuz in #4945
+* Reject empty fields list in data collection datasets by @AdityaxDeore in #4961
+* Discard pending recorder snapshots when a run stops before time advances by @EwoutH in #4974
 ### 🛠 Enhancements made
 * fix(discrete_space): make FixedAgent removal idempotent by @piyushhh-glitch in #4367
 * perf(discrete_space): speed up Grid.empties using the empty property layer by @DYHARDx in #4547
@@ -253,6 +257,7 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * Document function_args in the overview and the simulator migration notes by @HarshDubey23 in #4951
 * docs: clarify RNG state changes in AgentSet and CellCollection by @saquib27 in #4953
 * docs(viz): note Altair's 5000-row limit for plot components by @RITVIKKAMASETTY in #4967
+* Show how to migrate model-driven stopping without adding a time limit by @EwoutH in #4975
 ### 🔧 Maintenance
 * fix(discrete_space): preserve CellCollection mappings during selection by @arzaanxeng in #4312
 * fix(viz): keep property layers with NaN cells visible by @atul-upadhyay-7 in #4326
@@ -317,6 +322,9 @@ The Altair backend now draws what the Matplotlib backend draws: Matplotlib marke
 * @agastya-noone made their first contribution in #4864
 * @saquib27 made their first contribution in #4953
 * @shreyansh-prasad made their first contribution in #4912
+* @MandarShimpi made their first contribution in #4958
+* @7mertyavuz made their first contribution in #4945
+* @AdityaxDeore made their first contribution in #4961
 
 **Full Changelog**: https://github.com/mesa/mesa/compare/v4.0.0a1...v4.0.0a2
 
