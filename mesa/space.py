@@ -3,9 +3,9 @@
 Objects used to add a spatial component to a model.
 
 .. note::
-    mesa.space now in maintenance-only mode. While these classes remain
-    fully supported, new development occurs in the discrete space module
-    (:mod:`mesa.discrete_space`) and the experimental ContinuousSpace module
+    mesa.space is in maintenance-only mode and will be removed in Mesa 4.0. The
+    grids and NetworkGrid are deprecated, use :mod:`mesa.discrete_space` instead.
+    New development of ContinuousSpace occurs in the experimental ContinuousSpace module.
 
 Classes
 -------
@@ -813,6 +813,13 @@ class _PropertyGrid(_Grid):
         Raises:
             ValueError: If a property layer's dimensions do not match the grid dimensions.
         """
+        warnings.warn(
+            "The grids in mesa.space are deprecated and will be removed in Mesa 4.0. "
+            "Use the grids in mesa.discrete_space instead. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#mesa-space-removed",
+            FutureWarning,
+            stacklevel=2,
+        )
         super().__init__(width, height, torus)
         self.properties = {}
 
@@ -1514,6 +1521,13 @@ class NetworkGrid:
         Args:
             g: a NetworkX graph instance.
         """
+        warnings.warn(
+            "mesa.space.NetworkGrid is deprecated and will be removed in Mesa 4.0. "
+            "Use mesa.discrete_space.Network instead. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#mesa-space-removed",
+            FutureWarning,
+            stacklevel=2,
+        )
         self.G = g
         for node_id in self.G.nodes:
             g.nodes[node_id]["agent"] = self.default_val()

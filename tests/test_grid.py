@@ -2,9 +2,24 @@
 
 import random
 import unittest
+import warnings
 from unittest.mock import Mock, patch
 
-from mesa.space import HexSingleGrid, MultiGrid, SingleGrid
+import networkx as nx
+import pytest
+
+from mesa.space import (
+    ContinuousSpace,
+    HexMultiGrid,
+    HexSingleGrid,
+    MultiGrid,
+    NetworkGrid,
+    SingleGrid,
+)
+
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:.*mesa.space.* deprecated:FutureWarning"
+)
 
 # Initial agent positions for testing
 #
@@ -427,11 +442,12 @@ class TestHexSingleGridTorus(TestSingleGrid):
 
 
 class TestIndexing:  # noqa: D101
-    # Create a grid where the content of each coordinate is a tuple of its coordinates
-    grid = SingleGrid(3, 5, True)
-    for _, pos in grid.coord_iter():
-        x, y = pos
-        grid._grid[x][y] = pos
+    def setup_method(self):
+        """Create a grid where the content of each coordinate is a tuple of its coordinates."""
+        self.grid = SingleGrid(3, 5, True)
+        for _, pos in self.grid.coord_iter():
+            x, y = pos
+            self.grid._grid[x][y] = pos
 
     def test_int(self):  # noqa: D102
         assert self.grid[0][0] == (0, 0)
@@ -451,6 +467,30 @@ class TestIndexing:  # noqa: D101
         assert self.grid[::-1, 0] == [(2, 0), (1, 0), (0, 0)]
         assert self.grid[1, :] == [(1, 0), (1, 1), (1, 2), (1, 3), (1, 4)]
         assert self.grid[:, :] == [(x, y) for x in range(3) for y in range(5)]
+
+
+@pytest.mark.parametrize(
+    "make_grid",
+    [
+        lambda: SingleGrid(3, 3, False),
+        lambda: MultiGrid(3, 3, False),
+        lambda: HexSingleGrid(3, 4, False),
+        lambda: HexMultiGrid(3, 4, False),
+        lambda: NetworkGrid(nx.path_graph(3)),
+    ],
+)
+def test_legacy_grids_deprecated(make_grid):
+    """Creating a legacy grid warns once, at the caller."""
+    with pytest.warns(FutureWarning, match="mesa.discrete_space") as record:
+        make_grid()
+    assert [w.filename for w in record] == [__file__]
+
+
+def test_continuous_space_not_deprecated():
+    """ContinuousSpace has no stable replacement yet, so it doesn't warn."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ContinuousSpace(10, 10, False)
 
 
 if __name__ == "__main__":

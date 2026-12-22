@@ -18,9 +18,12 @@ from mesa.visualization.components.altair_components import make_altair_space
 from mesa.visualization.components.matplotlib_components import make_mpl_space_component
 
 # the legacy space components are deprecated (#4053); these tests cover them until removal
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:.* is deprecated and will be removed in Mesa 4.0. Use SpaceRenderer:FutureWarning"
-)
+pytestmark = [
+    pytest.mark.filterwarnings(
+        "ignore:.* is deprecated and will be removed in Mesa 4.0. Use SpaceRenderer:FutureWarning"
+    ),
+    pytest.mark.filterwarnings("ignore:.*mesa.space.* deprecated:FutureWarning"),
+]
 
 
 def test_legacy_dict_portrayal_support(mocker):

@@ -59,7 +59,7 @@ class Model[A: Agent, S: Scenario](HasObservables):
 
     Attributes:
         running: A boolean indicating if the model should continue running.
-        steps: the number of times `model.step()` has been called.
+        steps: the number of times `model.step()` has been called. Deprecated, use `time` instead.
         time: the current simulation time. Automatically increments by 1.0
               with each step unless controlled by a discrete event simulator.
         random: a seeded python.random number generator.
@@ -118,7 +118,7 @@ class Model[A: Agent, S: Scenario](HasObservables):
         """
         super().__init__(*args, **kwargs)
         self.running: bool = True
-        self.steps: int = 0
+        self._steps: int = 0
         self.time: float = 0.0
         self.agent_id_counter: int = 1
 
@@ -235,9 +235,29 @@ class Model[A: Agent, S: Scenario](HasObservables):
 
     def _do_step(self) -> None:
         """Execute one step. Rescheduling is handled by the EventGenerator."""
-        self.steps += 1
-        _mesa_logger.info(f"Step {self.steps} at time {self.time}")
+        self._steps += 1
+        _mesa_logger.info(f"Step {self._steps} at time {self.time}")
         self._user_step()
+
+    @property
+    def steps(self) -> int:
+        """The number of times `model.step()` has been called.
+
+        .. deprecated:: 3.5.6
+            Use :attr:`time` instead.
+        """
+        warnings.warn(
+            "model.steps is deprecated and will be removed in Mesa 4.0. "
+            "Use model.time instead. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#model-steps-removed",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return self._steps
+
+    @steps.setter
+    def steps(self, value: int) -> None:
+        self._steps = value
 
     @property
     def agents(self) -> _HardKeyAgentSet[A]:
@@ -353,7 +373,18 @@ class Model[A: Agent, S: Scenario](HasObservables):
         """Run the model until the end condition is reached.
 
         Overload as needed.
+
+        .. deprecated:: 3.5.6
+            Use :meth:`run_for` or :meth:`run_until` instead. To run until the model sets
+            ``running`` to False, use ``while model.running: model.run_for(1)``.
         """
+        warnings.warn(
+            "Model.run_model() is deprecated and will be removed in Mesa 4.0. "
+            "Use run_for() or run_until() instead. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#model-running-and-model-run-model-replaced-by-stop",
+            FutureWarning,
+            stacklevel=2,
+        )
         while self.running:
             self.step()
 
