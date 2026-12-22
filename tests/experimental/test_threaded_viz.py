@@ -183,6 +183,30 @@ def test_the_space_view_draws_the_network_of_that_step(start):
         assert structure.graph.number_of_edges() == 8 + run.time
 
 
+def test_the_space_view_copies_a_network_only_when_it_changes():
+    """Entries share one copy of the graph until a node or an edge changes."""
+    model = Walkers()
+    model.grid = Network(nx.path_graph(5), random=model.random)
+    take = SpaceView(style).connect(model)
+    cells = model.grid
+    changes = [
+        lambda: cells.add_connection(cells[0], cells[2]),
+        lambda: cells.remove_connection(cells[0], cells[2]),
+        lambda: cells.remove_cell(cells[4]),
+    ]
+    first, _ = take()
+    assert take()[0] is first
+    seen = [first]
+    for change in changes:
+        change()
+        structure, _ = take()
+        assert structure is not seen[-1]
+        assert take()[0] is structure
+        seen.append(structure)
+    assert [s.graph.number_of_edges() for s in seen] == [4, 5, 4, 3]
+    assert [len(s.pos) for s in seen] == [5, 5, 5, 4]
+
+
 def test_space_view_preserves_voronoi_geometry_after_cell_removal(start):
     """A historical Voronoi snapshot keeps its geometry after later removals."""
     points = [

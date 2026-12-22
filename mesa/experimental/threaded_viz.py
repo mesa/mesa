@@ -28,8 +28,10 @@ A component has two halves, so that it can work on both threads:
   The function is called once all events at a time have run, not for each event.
   It can be called twice for the last time, so it shouldn't count its own calls.
 - ``draw(history)`` is called by Solara with the parts of the last ``window``
-  entries up to the one that is shown, or of all of them if ``window`` is None. It
-  can get the same part again, so it shouldn't change it.
+  entries up to the one that is shown, or of all of them if ``window`` is None. All
+  parts of a run are then kept, so they should be small. It can get the same part
+  again, so it shouldn't change it. All browser sessions draw with the same
+  component, so it shouldn't keep a chart or a widget on ``self`` either.
 
 Example:
     >>> from mesa.examples import BoltzmannWealth
@@ -127,10 +129,10 @@ class SpaceView:
     def connect(self, model):
         """Collect the position and style of every agent for each entry."""
         renderer = SpaceRenderer(model, backend="matplotlib")
-        cells = voronoi = None
+        seen = shared = None
 
         def take():
-            nonlocal cells, voronoi
+            nonlocal seen, shared
             agents = renderer.backend_renderer.collect_agent_data(
                 renderer.space,
                 self.agent_portrayal,
@@ -138,18 +140,22 @@ class SpaceView:
             )
             structure = renderer.space_drawer
             if isinstance(renderer.space, Network):
-                # The model can change the graph, so each entry has its own copy
-                structure = NetworkSpaceDrawer(renderer.space)
-                structure.graph = structure.graph.copy()
+                # The model can change the graph, so draw a copy, shared until it does
+                current = [*renderer.space.all_cells.cells, *renderer.space.G.edges]
+                if current != seen:
+                    seen = current
+                    shared = NetworkSpaceDrawer(renderer.space)
+                    shared.graph = shared.graph.copy()
+                structure = shared
             elif isinstance(renderer.space, VoronoiGrid):
                 # The model can remove cells, so draw a copy, shared until it does
                 current = list(renderer.space.all_cells.cells)
-                if current != cells:
-                    cells = current
-                    voronoi = copy.copy(renderer.space_drawer)
-                    edges = voronoi._get_unique_segments()
-                    voronoi._get_unique_segments = lambda edges=edges: edges
-                structure = voronoi
+                if current != seen:
+                    seen = current
+                    shared = copy.copy(renderer.space_drawer)
+                    edges = shared._get_unique_segments()
+                    shared._get_unique_segments = lambda edges=edges: edges
+                structure = shared
             return structure, renderer._map_coordinates(agents)
 
         return take
