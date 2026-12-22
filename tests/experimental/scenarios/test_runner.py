@@ -30,6 +30,10 @@ from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
 from mesa.experimental.scenarios.store import InMemoryStore, InMemoryWriter, RunId
 
+# Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
+# passes that warning on
+pytestmark = pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
+
 
 def test_run_configuration(mocker):
     """Tests for RunConfiguration."""
@@ -226,12 +230,15 @@ def test_run_scenarios_partial_failure(maybe_executor):
     correct RunId, not just that the sequential path records it.
     """
     scenarios = [Scenario(x=i, should_fail=(i == 1)) for i in range(3)]
-    store = run_scenarios(
-        scenarios,
-        _ConditionalConfig(_DummyModel, until=3),
-        progress=False,
-        executor=maybe_executor,
-    )
+    with pytest.warns(
+        UserWarning, match="1 of 3 runs did not succeed.*running.*RuntimeError"
+    ):
+        store = run_scenarios(
+            scenarios,
+            _ConditionalConfig(_DummyModel, until=3),
+            progress=False,
+            executor=maybe_executor,
+        )
 
     assert len(store.succeeded()) == 2
     assert len(store.failed()) == 1
@@ -271,7 +278,13 @@ def test_run_scenarios_aborts_on_broken_pool():
     would not.
     """
     scenarios = [Scenario(x=i) for i in range(4)]
-    with ProcessPoolExecutor(max_workers=2) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=2) as ex,
+        pytest.warns(
+            UserWarning,
+            match=r"4 of 4 runs.*\(aborted\): BrokenProcessPool: .*[^.]\. See store",
+        ),
+    ):
         store = run_scenarios(
             scenarios,
             RunConfiguration(_WorkerKillModel, until=3),
@@ -287,6 +300,7 @@ def test_run_scenarios_aborts_on_broken_pool():
 
     for rec in store.aborted().values():
         assert rec.failure.origin is FailureOrigin.ABORTED
+        assert rec.failure.exception_type == "BrokenProcessPool"
 
 
 def test_run_scenarios_partial_abort():
@@ -304,7 +318,10 @@ def test_run_scenarios_partial_abort():
         Scenario(x=2, should_kill=False),
         Scenario(x=3, should_kill=False),
     ]
-    with ProcessPoolExecutor(max_workers=1) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.warns(UserWarning, match="3 of 4 runs"),
+    ):
         store = run_scenarios(
             scenarios,
             RunConfiguration(_ConditionalKillModel, until=3),
@@ -339,12 +356,13 @@ def test_run_scenarios_handles_result_transport_error():
             return f
 
     scenarios = [Scenario(x=i) for i in range(2)]
-    store = run_scenarios(
-        scenarios,
-        RunConfiguration(_DummyModel, until=3),
-        executor=_TransportErrorExecutor(),
-        progress=False,
-    )
+    with pytest.warns(UserWarning, match="2 of 2 runs"):
+        store = run_scenarios(
+            scenarios,
+            RunConfiguration(_DummyModel, until=3),
+            executor=_TransportErrorExecutor(),
+            progress=False,
+        )
 
     assert len(store.failed()) == 2
     assert len(store.succeeded()) == 0
