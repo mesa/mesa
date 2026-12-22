@@ -1075,11 +1075,50 @@ class TestAgentRemoval:
             def on_cancel(self):
                 calls.append(self)
                 self.agent.remove()
+                assert self.agent in model.agents
 
         agent.start_action(RemovesAgain(agent))
         agent.remove()
 
         assert len(calls) == 1
+        assert agent not in model.agents
+
+    def test_remove_can_retry_after_cancel_hook_raises(self):
+        model, agent = make_model_and_agent()
+
+        error = RuntimeError("could not release reservation")
+        cancel_calls = []
+
+        class BrokenCleanup(Action):
+            def on_cancel(self):
+                cancel_calls.append(self)
+                raise error
+
+        suspended = agent.start_action(TrackedAction(agent))
+        assert suspended.interrupt()
+        active = agent.start_action(BrokenCleanup(agent))
+
+        with pytest.raises(RuntimeError, match="could not release reservation") as exc:
+            agent.remove()
+
+        assert exc.value is error
+
+        assert active.state is ActionState.CANCELED
+        assert suspended.state is ActionState.INTERRUPTED
+        assert agent in model.agents
+        pending = Action(agent)
+        with pytest.raises(ValueError, match="was removed"):
+            agent.start_action(pending)
+        with pytest.raises(ValueError, match="was removed"):
+            suspended.resume()
+        with pytest.raises(ValueError, match="was removed"):
+            agent.interrupt_for(pending)
+
+        agent.remove()
+
+        assert cancel_calls == [active]
+        assert suspended.canceled
+        assert suspended.state is ActionState.CANCELED
         assert agent not in model.agents
 
     def test_on_complete_may_remove_the_agent(self):
