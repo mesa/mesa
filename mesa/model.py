@@ -37,6 +37,21 @@ from mesa.utils import RNGLike, SeedLike, check_time, create_callable_reference
 _mesa_logger = create_module_logger()
 
 
+class _ModelTime(Observable):
+    """The time of a model, which can be read and observed but not assigned.
+
+    Assigning it would move the clock without the events that are scheduled, so
+    only the model itself sets it, while it runs.
+    """
+
+    def __set__(self, instance: Model, value: float) -> None:
+        """Reject the assignment."""
+        raise AttributeError(
+            f"{self.public_name} of a model can't be set, it only moves when the "
+            "model runs. Use run_for() or run_until() to advance it."
+        )
+
+
 # TODO: We can add `= Scenario` default type when Python 3.13+ is required
 class Model[A: Agent, S: Scenario](HasEmitters):
     """Base class for models in the Mesa ABM library.
@@ -51,7 +66,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     Attributes:
         stopped: Whether the run has been ended with ``stop()``.
-        time: the current simulation time.
+        time: the current simulation time. It only moves when the model runs, and can't
+            be set.
         random: a seeded python.random number generator.
         rng: a seeded numpy.random.Generator
         scenario: the scenario instance containing model parameters
@@ -90,8 +106,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     }
 
     # fixme how can we declare that "agents" is observable?
-    # Starts at 0.0, so setting the start time in __init__ is not a change
-    time = Observable(fallback_value=0.0)
+    time = _ModelTime(fallback_value=0.0)
 
     @property
     def scenario(self) -> S:
@@ -142,7 +157,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         # number of events run so far, so a recorder can tell whether anything
         # happened between two recordings
         self._events_run: int = 0
-        self.time: float = 0.0
+        self._time: float = 0.0  # the value of time, set directly to send no signal
         self.agent_id_counter: int = 1
 
         # Event list for event-based execution
@@ -255,7 +270,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                     break
 
                 event_list.pop_event()
-                self.time = float(event.time)
+                self._set_time(event.time)
                 self._events_run += 1
                 event.execute()
                 # a stop ends the run after the event that asked for it, so
@@ -272,7 +287,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             self._finish_stop()
             return
 
-        self.time = float(until)
+        self._set_time(until)
+
+    def _set_time(self, time: float) -> None:
+        """Move the clock to the given time and signal the change."""
+        # Model.time refuses assignment, so set it the way Observable does
+        Observable.__set__(Model.time, self, float(time))
 
     @property
     def agents(self) -> _HardKeyAgentSet[A]:

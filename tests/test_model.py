@@ -6,7 +6,11 @@ import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.mesa_signals import (
+    ModelSignals,
+    ObservableSignals,
+    computed_property,
+)
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
 from mesa.time import Priority
@@ -345,6 +349,40 @@ def test_creating_a_model_sends_no_time_signal():
     model.step()
 
     assert calls == [({"old": 0.0, "new": 1.0}, 1)]
+
+
+def test_model_time_cannot_be_set():
+    """Assigning model.time raises, and leaves the time as it is."""
+
+    class LateStart(Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.time = 100
+
+    with pytest.raises(AttributeError, match="can't be set"):
+        LateStart()
+
+    model = Model()
+    model.run_until(2)
+    with pytest.raises(AttributeError, match="can't be set"):
+        model.time = 0
+    with pytest.raises(AttributeError, match="can't be set"):
+        model.time += 1
+    assert model.time == 2.0
+
+
+def test_computed_property_follows_model_time():
+    """A computed property that reads model.time is updated when time moves."""
+
+    class Clock(Model):
+        @computed_property
+        def year(self):
+            return 2020 + self.time
+
+    model = Clock()
+    assert model.year == 2020.0
+    model.run_until(3)
+    assert model.year == 2023.0
 
 
 def test_time_advancing_is_sent_before_time_changes():

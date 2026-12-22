@@ -1036,7 +1036,7 @@ class TestApexRejection:
 
         # When model.time + time_to_cross overflows float64, mark as never-crosses.
         overflow_model = TramModel()
-        overflow_model.time = 1e308
+        overflow_model._set_time(1e308)
         overflow_tram = Tram(overflow_model)
         overflow_tram.speed = 1.0
         overflow_tram.brake_point = 1e308
