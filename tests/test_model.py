@@ -485,8 +485,47 @@ def test_closed_model_takes_no_new_events():
     model = Model(rng=42)
     model.close()
 
-    with pytest.raises(RuntimeError, match="closed model"):
+    with pytest.raises(
+        RuntimeError, match="Cannot schedule an event on a closed model"
+    ):
         model.schedule_event(model.remove_all_agents, at=1.0)
+
+
+def test_closed_property():
+    """``closed`` sits next to ``stopped`` and only close() sets it."""
+    model = Model(rng=42)
+
+    assert model.closed is False
+    assert model.stopped is False
+
+    model.close()
+
+    assert model.closed is True
+    assert model.stopped is False
+    with pytest.raises(AttributeError):
+        model.closed = False
+
+
+def test_close_during_a_run_raises():
+    """close() inside an event fails there instead of dropping the rest of the run."""
+    model = Model(rng=42)
+    seen = []
+
+    def finish_the_run():
+        seen.append(model.time)
+        model.close()
+
+    model.schedule_event(finish_the_run, at=2.0)
+
+    with pytest.raises(RuntimeError, match="while it is running"):
+        model.run_for(5)
+
+    assert seen == [2.0]
+    assert model.closed is False
+    assert model.time == 2.0
+
+    model.run_for(1)
+    assert model.time == 3.0
 
 
 def test_closed_model_is_collected():
