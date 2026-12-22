@@ -421,6 +421,26 @@ Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `st
 
 - Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
 
+### A running model can't be run again
+Calling `run_for()`, `run_until()` or `step()` on a model that is already running now raises a `RuntimeError`. This happens when you call them in `step()` itself, in a method of an agent, in a scheduled event, or in a handler of a signal. The two runs used to share one event list and one clock, so events could run late or not at all, and time could go backwards.
+
+To let something happen later, schedule an event instead.
+
+```python
+# Old
+class MyModel(Model):
+    def step(self):
+        self.start_treatment()
+        self.run_for(2)
+        self.end_treatment()
+
+# New
+class MyModel(Model):
+    def step(self):
+        self.start_treatment()
+        self.schedule_event(self.end_treatment, after=2)
+```
+
 ### Any sized sequence is spread across agents
 `create_agents()` and `AgentSet.set()` used to spread only `list`, `tuple`, `numpy.ndarray` and `pandas.Series`, and broadcast everything else as one shared value. Any sized, ordered sequence is now spread, which adds `range`, `collections.deque`, `array.array` and `pandas.Index`. The length check applies to all of them, so a mismatch raises instead of silently broadcasting.
 
