@@ -264,9 +264,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 announced = None
         finally:
             self._run_active = False
+            if self._stop_requested:
+                self._finish_stop()
 
-        if self._stop_requested:
-            self._finish_stop()
+        if self._stopped:
             return
 
         self.time = float(until)

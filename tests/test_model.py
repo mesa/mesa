@@ -123,6 +123,59 @@ def test_stop_from_a_time_advancing_handler():
     assert model.stopped
 
 
+def test_stop_followed_by_error_in_same_event_still_stops():
+    """A stop() before an exception in the same event finishes stopping."""
+
+    class StopThenFail(Model):
+        def step(self):
+            self.stop()
+            raise RuntimeError("boom")
+
+    model = StopThenFail()
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        model.run_for(5)
+
+    assert model.time == 1.0
+    assert model.stopped
+    assert ended == [1]
+
+    model.stop()
+    assert ended == [1]
+
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.run_for(1)
+
+
+def test_stop_followed_by_error_in_time_advancing_handler_still_stops():
+    """A stop() before an exception in a TIME_ADVANCING handler finishes stopping."""
+    model = Model()
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    def on_advancing(signal):
+        model.stop()
+        raise RuntimeError("boom")
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        model.run_for(5)
+
+    assert model.time == 0.0
+    assert model.stopped
+    assert ended == [1]
+
+
 def test_stopped_model_stays_readable():
     """A stopped model keeps its agents and its time."""
     model = Model(rng=1)
