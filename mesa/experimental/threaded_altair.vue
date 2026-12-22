@@ -10,6 +10,7 @@ module.exports = {
     created() {
         this.view = null;
         this.number = 0;
+        this.asked = 0;
         this.pending = [this.message];
     },
     async mounted() {
@@ -46,8 +47,12 @@ module.exports = {
                 return;
             }
             if (!message.everything && message.number !== this.number + 1) {
-                // An update was missed, or this element was created again
-                this.resend();
+                // An update was missed, or this element was created again. More updates
+                // can come in before the answer, so don't ask again for each of them
+                if (Date.now() - this.asked > 1000) {
+                    this.asked = Date.now();
+                    this.resend();
+                }
                 return;
             }
             this.number = message.number;
