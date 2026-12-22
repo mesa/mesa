@@ -13,6 +13,9 @@ stops taking entries, and a single step means that it takes one. For a model wit
 ``step`` method an entry is a step. For an event-driven model it is a time at which
 something happened.
 
+Stepping back shows an entry that was shown before. The model doesn't go back with it.
+Going forward again first shows the entries that were kept, and then takes new ones.
+
 A parameter that is changed during a run takes effect after the entries that are
 already in the queue. The model thread sets it as the first thing at the next time, so
 no entry shows a new value with a state that was calculated with the old one.
@@ -25,7 +28,8 @@ A component has two halves, so that it can work on both threads:
   The function is called once all events at a time have run, not for each event.
   It can be called twice for the last time, so it shouldn't count its own calls.
 - ``draw(history)`` is called by Solara with the parts of the last ``window``
-  entries that were shown, or of all of them if ``window`` is None.
+  entries up to the one that is shown, or of all of them if ``window`` is None. It
+  can get the same part again, so it shouldn't change it.
 
 Example:
     >>> from mesa.examples import BoltzmannWealth
@@ -154,7 +158,6 @@ class ModelRun:
 
     Attributes:
         error: the exception that ended the run, if any.
-        time: the model time of the last entry that was taken.
     """
 
     def __init__(
@@ -162,6 +165,7 @@ class ModelRun:
         make_model: Callable[[], Model],
         components: list[Component],
         queue_size: int = 4,
+        steps_back: int = 100,
     ):
         """Prepare a run. Nothing happens until ``start``.
 
@@ -169,15 +173,22 @@ class ModelRun:
             make_model: creates the model. It is called on the model thread.
             components: the components that need data from the model.
             queue_size: how many entries the model can be ahead of the display.
+            steps_back: how many entries before the last one are kept.
         """
         if queue_size < 1:
             raise ValueError(f"queue_size must be at least 1, got {queue_size}")
+        if steps_back < 0:
+            raise ValueError(f"steps_back can't be negative, got {steps_back}")
         self.error: Exception | None = None
-        self.time: float | None = None
         self._make_model = make_model
         self._components = components
         self._queue_size = queue_size
-        self._history = [collections.deque(maxlen=c.window) for c in components]
+        self._times: collections.deque[float] = collections.deque(maxlen=steps_back + 1)
+        self._history = [
+            collections.deque(maxlen=c.window and c.window + steps_back)
+            for c in components
+        ]
+        self._back = 0  # how far the entry that is shown is behind the last one
         # Not a queue.Queue, because closing one while a thread waits for it
         # needs Python 3.13. The condition guards everything below.
         self._changed = threading.Condition()
@@ -255,7 +266,7 @@ class ModelRun:
             return not self._closed
 
     def take(self, wait: bool = False) -> bool:
-        """Move the next entry from the queue to the history.
+        """Show the next entry, from the queue unless a later one was shown before.
 
         Args:
             wait: wait for the model if the queue is empty.
@@ -264,6 +275,9 @@ class ModelRun:
             Whether there was an entry.
         """
         with self._changed:
+            if self._back:
+                self._back -= 1
+                return True
             if wait:
                 self._changed.wait_for(
                     lambda: self._queue or self._ended or self._closed
@@ -271,26 +285,48 @@ class ModelRun:
             if not self._queue:
                 return False
             time, parts = self._queue.popleft()
-            for history, part in zip(self._history, parts):
-                # A handler of TIME_ADVANCING can stop the model, and then there
-                # are two entries for the last time
-                if time == self.time:
+            # A handler of TIME_ADVANCING can stop the model, and then there are two
+            # entries for the last time
+            replace = time == self.time
+            for history, part in zip([self._times, *self._history], [time, *parts]):
+                if replace:
                     history.pop()
                 history.append(part)
-            self.time = time
             self._changed.notify_all()
             return True
+
+    def step_back(self) -> None:
+        """Show the entry before the one that is shown, if there is one."""
+        with self._changed:
+            if self.can_step_back:
+                self._back += 1
+
+    @property
+    def can_step_back(self) -> bool:
+        """Whether an entry before the one that is shown was kept."""
+        with self._changed:
+            return self._back + 1 < len(self._times)
+
+    @property
+    def time(self) -> float | None:
+        """The model time of the entry that is shown, or None before the first."""
+        with self._changed:
+            return self._times[-1 - self._back] if self._times else None
 
     def get_history(self) -> list[list[Any]]:
         """Return the parts to draw for each component, all up to the same entry."""
         with self._changed:
-            return [list(history) for history in self._history]
+            shown = []
+            for component, history in zip(self._components, self._history):
+                parts = list(history)[: len(history) - self._back]
+                shown.append(parts[-component.window :] if component.window else parts)
+            return shown
 
     @property
     def finished(self) -> bool:
-        """Whether the model has ended and every entry has been taken."""
+        """Whether the model has ended and its last entry is shown."""
         with self._changed:
-            return self._ended and not self._queue
+            return self._ended and not self._queue and not self._back
 
 
 @solara.component
@@ -314,6 +350,7 @@ def ThreadedViz(
     live_params: Collection[str] = (),
     play_interval: int = 100,
     queue_size: int = 4,
+    steps_back: int = 100,
 ):
     """Show a model that runs on its own thread.
 
@@ -329,6 +366,8 @@ def ThreadedViz(
         play_interval: how long to wait after drawing an entry before showing the
             next, in milliseconds.
         queue_size: how many entries the model can be ahead of the display.
+        steps_back: how many entries the page can go back. Each one is kept in memory,
+            for ``SpaceView`` about 90 KB for 1,000 agents.
     """
     inputs, fixed = split_model_params(model_params or {})
     if unknown := set(live_params) - set(inputs):
@@ -342,7 +381,10 @@ def ThreadedViz(
 
     run = solara.use_memo(
         lambda: ModelRun(
-            functools.partial(make_model, **values), components, queue_size
+            functools.partial(make_model, **values),
+            components,
+            queue_size,
+            steps_back,
         ),
         [resets],
     )
@@ -352,6 +394,10 @@ def ThreadedViz(
 
     def show_next(wait=False):
         run.take(wait)
+        redraw(lambda count: count + 1)
+
+    def show_previous():
+        run.step_back()
         redraw(lambda count: count + 1)
 
     def play(cancel: threading.Event):
@@ -387,6 +433,12 @@ def ThreadedViz(
     finished = run.finished
     with solara.Row():
         solara.Button("Reset", color="primary", on_click=reset)
+        solara.Button(
+            "Back",
+            color="primary",
+            on_click=show_previous,
+            disabled=playing.value or not run.can_step_back,
+        )
         solara.Button(
             "❚❚" if playing.value else "▶",
             color="primary",

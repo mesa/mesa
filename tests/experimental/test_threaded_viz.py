@@ -157,6 +157,8 @@ def test_a_later_entry_for_the_same_time_replaces_the_first(start):
     take_all(run)
     [plot] = run.get_history()
     assert [batch["time"][0].as_py() for batch in plot] == [0, 1, 2]
+    run.step_back()
+    assert run.time == 1
 
 
 def test_the_space_view_draws_the_network_of_that_step(start):
@@ -212,7 +214,7 @@ def test_the_model_waits_when_the_queue_is_full(start, queue_size):
 
 
 def test_window_limits_the_history(start):
-    """Each component keeps the entries it draws, and no more."""
+    """Each component gets the entries it draws, and no more."""
     run = start(
         lambda: Walkers(stop_at=10),
         [LinePlot("x_sum", window=3), LinePlot("x_sum")],
@@ -337,6 +339,66 @@ def test_close_ends_a_waiting_model_thread(queue_size):
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert not run.take(wait=True)
+
+
+class Times:
+    """A component that keeps the time of each entry."""
+
+    def __init__(self, window):
+        """Create the component with the given window."""
+        self.window = window
+
+    def connect(self, model):
+        """Read the time."""
+        return lambda: model.time
+
+
+@pytest.mark.parametrize("steps_back", [0, 2, 100])
+def test_stepping_back_shows_what_was_shown_before(start, steps_back):
+    """Every component gets the same history again, in both directions."""
+    components = [Times(1), Times(3), Times(None)]
+    run = start(lambda: Walkers(stop_at=8), components, steps_back=steps_back)
+    shown = {}
+    while run.take(wait=True):
+        shown[run.time] = run.get_history()
+    assert shown[8] == [[8], [6, 7, 8], list(range(9))]
+    assert len(run._history[0]) == min(9, 1 + steps_back)  # no more is kept
+
+    first = max(0, 8 - steps_back)
+    for expected in range(7, first - 1, -1):
+        run.step_back()
+        assert (run.time, run.get_history()) == (expected, shown[expected])
+        assert not run.finished
+    assert not run.can_step_back
+    run.step_back()
+    assert run.time == first
+
+    for expected in range(first + 1, 9):
+        assert run.take()
+        assert (run.time, run.get_history()) == (expected, shown[expected])
+    assert run.finished
+    assert not run.take()
+
+
+def test_going_forward_again_continues_with_the_queue(start):
+    """No entry is skipped or shown twice, and the model waits meanwhile."""
+    run = start(Walkers, [Times(None)], queue_size=1)
+    for _ in range(4):
+        run.take(wait=True)
+    run.step_back()
+    run.step_back()
+    times = [run.time]
+    for _ in range(5):
+        run.take(wait=True)
+        times.append(run.time)
+    assert times == [1, 2, 3, 4, 5, 6]
+    assert run.get_history() == [list(range(7))]
+
+
+def test_steps_back_can_not_be_negative():
+    """Without room for the entry that is shown, nothing could be drawn."""
+    with pytest.raises(ValueError, match="steps_back can't be negative, got -1"):
+        ModelRun(Walkers, [], steps_back=-1)
 
 
 def test_queue_size_must_be_positive():
@@ -609,3 +671,34 @@ def test_live_params_need_an_input(make_page):
     """A misspelled or fixed name would otherwise do nothing."""
     with pytest.raises(ValueError, match=r"without an input: \['rat'\]"):
         make_page(Savings, model_params={"rate": RATE}, live_params=["rat"])
+
+
+def test_back_shows_the_previous_step(make_page):
+    """The model isn't touched, and playing goes on from the step that is shown."""
+    component = Sum()
+    page = make_page(lambda: Walkers(stop_at=8), components=[component])
+    assert page.button("Back").disabled
+    for expected in (1, 2, 3):
+        page.click("Step")
+        page.wait_for_time(expected)
+    first_time = list(component.drawn)
+    for expected in (2, 1):
+        page.click("Back")
+        wait_until(lambda expected=expected: page.time == expected)
+    page.click("Step")
+    wait_until(lambda: page.time == 2)
+    page.click("▶")
+    wait_until(lambda: page.time == 8 and page.button("Step").disabled)
+
+    model = Walkers()
+    expected = [model.x_sum]
+    for _ in range(8):
+        model.step()
+        expected.append(model.x_sum)
+    assert first_time == expected[:4]
+    assert component.drawn == [*expected[:4], expected[2], expected[1], *expected[2:]]
+    assert page.models[0].steps_run == 8
+
+    # Also after the end, from where it can go forward again
+    page.click("Back")
+    wait_until(lambda: page.time == 7 and not page.button("Step").disabled)
