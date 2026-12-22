@@ -50,7 +50,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         S: The scenario type used in this model
 
     Attributes:
-        running: A boolean indicating if the model should continue running.
+        stopped: Whether the run has been ended with ``stop()``.
         time: the current simulation time.
         random: a seeded python.random number generator.
         rng: a seeded numpy.random.Generator
@@ -71,9 +71,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
           handler, the signal is sent again before time moves on. A handler
           that schedules an event at the current time on every call therefore
           keeps the model at that time forever.
-        - ``("model", ModelSignals.RUN_ENDED)`` after ``run_for`` or
-          ``run_until`` returns. Together with ``TIME_ADVANCING`` it gives the
-          state at the last time of a run.
+        - ``("model", ModelSignals.RUN_ENDED)`` when ``stop()`` ends the run,
+          sent after the event that stopped it has finished. Together with
+          ``TIME_ADVANCING`` it gives the state at the last time of a run.
+          ``run_for`` and ``run_until`` do not send it: a call that returns is
+          a pause, and the run is over only once it has been stopped.
 
     Notes:
         Model.agents returns the AgentSet containing all agents registered with the model. Changing
@@ -84,7 +86,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     # Signals the model sends with notify() rather than through @emit
     emitted_signals: ClassVar[dict[str, set[ModelSignals]]] = {
-        "model": {ModelSignals.TIME_ADVANCING}
+        "model": {ModelSignals.TIME_ADVANCING, ModelSignals.RUN_ENDED}
     }
 
     # fixme how can we declare that "agents" is observable?
@@ -134,7 +136,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         """
         super().__init__(*args, **kwargs)
-        self.running: bool = True
+        self._stopped: bool = False
+        self._stop_requested: bool = False
+        self._run_active: bool = False
+        # number of events run so far, so a recorder can tell whether anything
+        # happened between two recordings
+        self._events_run: int = 0
         self.time: float = 0.0
         self.agent_id_counter: int = 1
 
@@ -178,7 +185,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.data_registry = DataRegistry(model=self)
 
     def _wrapped_step(self) -> None:
-        """Advance time by one unit, processing any scheduled events."""
+        """Advance time by one unit, processing any scheduled events.
+
+        Raises:
+            RuntimeError: If the model has been stopped.
+        """
         self._advance_time(self.time + 1)
 
     def _advance_time(self, until: float) -> None:
@@ -189,8 +200,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Raises:
             ValueError: If until is not a finite number.
+            RuntimeError: If the model has been stopped.
         """
         check_time(until, "until")
+        if self._stopped:
+            raise RuntimeError(
+                "Cannot advance a stopped model. model.stop() ends the run for "
+                "good; create a new model to run again."
+            )
         if until < self.time:
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
@@ -207,38 +224,53 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         # announcement may schedule an event before that time, so after each
         # announcement we look at the event list again.
         announced = None
-        while True:
-            try:
-                event = event_list.peek_ahead()[0]
-            except IndexError:
-                event = None
-            due = event is not None and event.time <= until
-            target = event.time if due else until
+        self._run_active = True
+        try:
+            while True:
+                if self._stop_requested:
+                    break
+                try:
+                    event = event_list.peek_ahead()[0]
+                except IndexError:
+                    event = None
+                due = event is not None and event.time <= until
+                target = event.time if due else until
 
-            # self._time is where the Observable model.time keeps its value;
-            # reading it directly keeps this loop cheap
-            if (
-                target != self._time
-                and target != announced
-                and self._has_subscribers("model", signal)
-            ):
-                # Tell observers that time is about to move to target. All events
-                # at the current time have run and model.time still has its
-                # current value, so observers read the state at that time.
-                announced = target
-                self.notify("model", signal, new_time=target)
-                # a handler may have scheduled an earlier event, so look again
-                continue
+                # self._time is where the Observable model.time keeps its value;
+                # reading it directly keeps this loop cheap
+                if (
+                    target != self._time
+                    and target != announced
+                    and self._has_subscribers("model", signal)
+                ):
+                    # Tell observers that time is about to move to target. All events
+                    # at the current time have run and model.time still has its
+                    # current value, so observers read the state at that time.
+                    announced = target
+                    self.notify("model", signal, new_time=target)
+                    # a handler may have scheduled an earlier event, so look again
+                    continue
 
-            if not due:
-                break
+                if not due:
+                    break
 
-            event_list.pop_event()
-            self.time = float(event.time)
-            event.execute()
-            # an event may change state that was read for the last announcement,
-            # so announce again before time moves on
-            announced = None
+                event_list.pop_event()
+                self.time = float(event.time)
+                self._events_run += 1
+                event.execute()
+                # a stop ends the run after the event that asked for it, so
+                # nothing still due at this time runs
+                if self._stop_requested:
+                    break
+                # an event may change state that was read for the last announcement,
+                # so announce again before time moves on
+                announced = None
+        finally:
+            self._run_active = False
+
+        if self._stop_requested:
+            self._finish_stop()
+            return
 
         self.time = float(until)
 
@@ -367,17 +399,34 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if self._agent_removal_callbacks:
             for callback in tuple(self._agent_removal_callbacks):
                 callback(agent)
-
-    def run_model(self) -> None:
-        """Run the model until the end condition is reached.
-
-        Overload as needed.
-        """
-        while self.running:
-            self.step()
-
+                
     def step(self) -> None:
         """A single step. Fill in here."""
+
+    def stop(self) -> None:
+        """End the run for good and leave the model readable.
+        After a stop, ``run_for``, ``run_until`` and ``step`` raise, so the
+        state and the recorded data stay as the run left them. A run that is
+        active when ``stop()`` is called returns after the current event, and
+        ``RUN_ENDED`` is sent then, so the recorded state is the one the run
+        ended in. Calling ``stop()`` again does nothing.
+        """
+        if self._stopped or self._stop_requested:
+            return
+        self._stop_requested = True
+        if not self._run_active:
+            self._finish_stop()
+
+    @property
+    def stopped(self) -> bool:
+        """Whether ``stop()`` has ended the run."""
+        return self._stopped
+
+    def _finish_stop(self) -> None:
+        """Mark the model stopped and tell its observers the run is over."""
+        self._stop_requested = False
+        self._stopped = True
+        self.notify("model", ModelSignals.RUN_ENDED)
 
     def remove_all_agents(self):
         """Remove all agents from the model.
@@ -495,27 +544,31 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         )
         return generator._start()
 
-    @emit("model", ModelSignals.RUN_ENDED, when="after")
     def run_for(self, duration: float | int) -> None:
         """Run the model for the specified duration.
+
+        Returning is a pause, not the end of the run: only ``stop()`` ends it.
 
         Args:
             duration: Time units to advance
 
         Raises:
             ValueError: If duration or resulting target time is not finite.
+            RuntimeError: If the model has been stopped.
         """
         self._advance_time(self.time + duration)
 
-    @emit("model", ModelSignals.RUN_ENDED, when="after")
     def run_until(self, end_time: float | int) -> None:
         """Run the model until the specified time.
+
+        Returning is a pause, not the end of the run: only ``stop()`` ends it.
 
         Args:
             end_time: Absolute time to run until
 
         Raises:
             ValueError: If end_time is not finite.
+            RuntimeError: If the model has been stopped.
 
         If model.time is larger than end_time, the method returns directly.
 

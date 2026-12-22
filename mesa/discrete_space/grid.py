@@ -178,8 +178,10 @@ class Grid(DiscreteSpace[T]):
                 f"cell_size and origin must be a number or have one value for each of "
                 f"the {n} dimensions."
             )
-        if not all(size > 0 for size in sizes):
-            raise ValueError("cell_size must be positive.")
+        if not all(math.isfinite(size) and size > 0 for size in sizes):
+            raise ValueError("cell_size must be finite and positive.")
+        if not all(math.isfinite(o) for o in origins):
+            raise ValueError("origin must be finite.")
         # Plain floats keep find_nearest_cell fast for the handful of values involved
         self._mapping = (origins, sizes)
         self._cell_size = np.array(sizes)
@@ -398,8 +400,16 @@ class Grid(DiscreteSpace[T]):
             connect(cell, cell_offsets)
 
     def _validate_parameters(self):
-        if not all(isinstance(dim, int) and dim > 0 for dim in self.dimensions):
+        if not all(
+            isinstance(dim, INT_TYPES)
+            and not isinstance(dim, bool | np.bool_)
+            and dim > 0
+            for dim in self.dimensions
+        ):
             raise ValueError("Dimensions must be a list of positive integers.")
+        # Store plain ints, as DiscreteSpace does for capacity, so NumPy
+        # integer dimensions behave exactly like Python ones downstream.
+        self.dimensions = [int(dim) for dim in self.dimensions]
         if not isinstance(self.torus, bool):
             raise TypeError("Torus must be a boolean.")
 

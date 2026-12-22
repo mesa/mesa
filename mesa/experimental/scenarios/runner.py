@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import traceback
+import warnings
 from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from typing import TYPE_CHECKING, Any
@@ -39,12 +40,13 @@ class RunConfiguration:
 
     - ``instantiate_model`` — construct a Model from a Scenario (default:
       ``model_class(*model_args, scenario=scenario, **model_kwargs)``).
-    - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute.
+    - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute, then stops the model.
       Override for alternative run control
     - ``extract_output`` — return a dict with outcome names as key and dataframes as values
 
-    Stopping is the model's responsibility. ``RunConfiguration`` only chooses
-    which run primitive to call.
+    The default ``run_model`` stops the model when it reaches ``until``, so
+    every run has an explicit end. A model that stops itself earlier keeps the
+    time it stopped at, and the stop after it does nothing.
 
     """
 
@@ -98,8 +100,9 @@ class RunConfiguration:
         )
 
     def run_model(self, model: Model) -> None:
-        """Run the model."""
+        """Run the model and stop it, so the run has an explicit end."""
         model.run_until(self.until)
+        model.stop()
 
     def extract_output(self, model: Model) -> dict[str, pd.DataFrame]:
         """Extract output from model."""
@@ -190,6 +193,18 @@ def _safe_call(
     return ref, None
 
 
+def _is_mpi_executor(executor: Executor | None) -> bool:
+    """Whether ``executor`` comes from mpi4py (e.g. ``MPIPoolExecutor``).
+
+    Keyed on the executor's class rather than on environment variables: it is
+    the executor that decides where runs execute and how outcomes travel back,
+    and checking its module avoids importing mpi4py (an optional dependency).
+    """
+    if executor is None:
+        return False
+    return type(executor).__module__.split(".")[0] == "mpi4py"
+
+
 def run_scenarios(
     scenarios: Iterable[Scenario],
     config: RunConfiguration,
@@ -221,6 +236,11 @@ def run_scenarios(
             ``DiskStore``: threads share one stream writer and can silently
             corrupt the output. Use a ``ProcessPoolExecutor`` or run
             sequentially instead.
+            On a cluster, pass an ``mpi4py.futures.MPIPoolExecutor`` and launch
+            the script under MPI, e.g. ``mpiexec -n 8 python -m mpi4py.futures
+            script.py``. Combine it with a ``DiskStore`` whose directory is on
+            a filesystem every rank can reach; workers then write their own
+            output and only small references travel to rank 0.
         store: the Storage backend to use
         progress: whether to display the progress
             Display a progress bar via ``tqdm`` if installed.
@@ -230,6 +250,16 @@ def run_scenarios(
     """
     if store is None:
         store = InMemoryStore()
+
+    if _is_mpi_executor(executor) and isinstance(store, InMemoryStore):
+        warnings.warn(
+            "Running on an MPI executor with an InMemoryStore: every outcome is "
+            "pickled through MPI back to rank 0 and held in its memory. Pass "
+            "store=DiskStore(<directory on a filesystem shared by all ranks>) "
+            "so workers write their own output instead.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     scenarios = list(scenarios)
     writer = store.writer()
