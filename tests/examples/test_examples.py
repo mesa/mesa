@@ -315,6 +315,18 @@ def test_sugarscape_g1mt():  # noqa: D103
     app.page  # noqa: B018
 
     model = SugarscapeG1mt(SugarScapeScenario(rng=42))
+    sugar_max = model.sugar_distribution.max()
+    spice_max = model.spice_distribution.max()
+    assert app.property_layer_portrayal("sugar").vmax == sugar_max
+    assert app.property_layer_portrayal("spice").vmax == spice_max
+
+    spec = app.renderer.canvas.to_dict()
+    domains = {
+        sub["encoding"]["color"]["title"]: sub["encoding"]["color"]["scale"]["domain"]
+        for sub in spec["layer"][0]["layer"]
+    }
+    assert domains == {"sugar": [0, sugar_max], "spice": [0, spice_max]}
+
     ref = weakref.ref(model)
 
     model.run_for(10)

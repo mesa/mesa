@@ -20,9 +20,9 @@ def agent_portrayal(agent):
 def property_layer_portrayal(layer):
     if layer == "sugar":
         return PropertyLayerStyle(
-            color="blue", alpha=0.8, colorbar=True, vmin=0, vmax=10
+            color="blue", alpha=0.8, colorbar=True, vmin=0, vmax=4
         )
-    return PropertyLayerStyle(color="red", alpha=0.8, colorbar=True, vmin=0, vmax=10)
+    return PropertyLayerStyle(color="red", alpha=0.8, colorbar=True, vmin=0, vmax=4)
 
 
 def post_process(chart):
