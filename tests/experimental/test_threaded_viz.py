@@ -242,6 +242,89 @@ def test_an_error_while_creating_the_model(start):
     assert isinstance(run.error, TypeError)
 
 
+class Savings(Model):
+    """Adds the rate to the total at each of the given times."""
+
+    def __init__(self, rate=1, start=0, times=range(1, 11)):
+        """Schedule the payments, and record what a model's own recorder sees."""
+        super().__init__(rng=1)
+        self._rate, self.total = rate, start
+        self.threads = set()
+        for at in times:
+            self.schedule_event(self.pay, at=at)
+        self.schedule_event(self.stop, at=at)
+        self.data_registry.track_model(self, "savings", ["rate", "total"])
+        self.recorder = DataRecorder(self, {"savings": {}})
+
+    @property
+    def rate(self):
+        """What is added each time."""
+        return self._rate
+
+    @rate.setter
+    def rate(self, rate):
+        """A higher rate also gives a bonus, which is an event of its own."""
+        self.threads.add(threading.current_thread().name)
+        self._rate = rate
+        self.schedule_event(self.pay_bonus, at=self.time)
+
+    def pay(self):
+        """Add the rate."""
+        self.total += self.rate
+
+    def pay_bonus(self):
+        """Add a fixed amount."""
+        self.total += 1000
+
+
+class RateAndTotal:
+    """A component that keeps what it got for each time."""
+
+    window = None
+
+    def connect(self, model):
+        """Read the time, the rate and the total, and keep the model."""
+        self.model = model
+        return lambda: (model.time, model.rate, model.total)
+
+
+@pytest.mark.parametrize("queue_size", [1, 4])
+@pytest.mark.parametrize("gap", [1, 0.1])
+def test_a_new_value_is_used_after_the_queued_entries(start, queue_size, gap):
+    """From the first time that wasn't calculated yet, also between whole steps."""
+    times = [round(gap * i, 1) for i in range(1, 11)]
+    component = RateAndTotal()
+    run = start(lambda: Savings(times=times), [component], queue_size=queue_size)
+    run.take(wait=True)
+    wait_until(lambda: len(run._queue) == queue_size)
+    run.set_parameter("rate", 5)
+    run.set_parameter("rate", 10)  # only the last value counts
+    take_all(run)
+
+    [history] = run.get_history()
+    expected, total = [(0, 1, 0)], 0
+    for i, at in enumerate(times, start=1):
+        total += 1 if i <= queue_size else 10
+        total += 1000 if i == queue_size + 1 else 0
+        expected.append((at, 1 if i <= queue_size else 10, total))
+    assert history == expected
+
+    # The model's own recorder, which records at whole times, saw the same
+    recorded = component.model.recorder.get_table_dataframe("savings")
+    rows = list(recorded[["time", "rate", "total"]].itertuples(index=False, name=None))
+    assert rows == [row for row in expected if row[0] % 1 == 0]
+
+
+def test_a_parameter_the_model_does_not_have(start):
+    """It ends the run with an error instead of adding an unused attribute."""
+    run = start(Savings, [RateAndTotal()], queue_size=1)
+    run.take(wait=True)
+    run.set_parameter("rat", 5)
+    take_all(run)
+    assert isinstance(run.error, AttributeError)
+    assert "'rat' can't change during a run" in str(run.error)
+
+
 @pytest.mark.parametrize("queue_size", [1, 4])
 def test_close_ends_a_waiting_model_thread(queue_size):
     """A model that waits for room doesn't stay behind after a reset."""
@@ -286,21 +369,23 @@ class Sum:
 class Page:
     """A rendered ThreadedViz, used through its buttons."""
 
-    def __init__(self, make_model=Walkers, components=None):
+    def __init__(self, make_model=Walkers, components=None, **kwargs):
         """Render the page and wait for the first entry."""
         self.models = []
 
-        def make():
-            self.models.append(make_model())
+        def make(**params):
+            self.models.append(make_model(**params))
             return self.models[-1]
 
+        page = ThreadedViz(
+            make,
+            [Sum()] if components is None else components,
+            play_interval=1,
+            **kwargs,
+        )
+        # The layout is what shows the sidebar
         _, self.rc = solara.render(
-            ThreadedViz(
-                make,
-                [Sum()] if components is None else components,
-                play_interval=1,
-            ),
-            handle_error=False,
+            solara.AppLayout(children=[page]), handle_error=False
         )
         self.wait_for_time(0)
 
@@ -323,7 +408,7 @@ class Page:
         """Return all texts on the page."""
         return [
             child
-            for html in self.rc.find(vw.Html).widgets
+            for html in self.rc.find(vw.Html, tag="span").widgets
             for child in html.children
             if isinstance(child, str)
         ]
@@ -470,3 +555,57 @@ def test_every_step_is_drawn_once(make_page):
         model.step()
         expected.append(model.x_sum)
     assert component.drawn == expected
+
+
+RATE = {"type": "SliderInt", "label": "Rate", "value": 1, "min": 1, "max": 9}
+START = {"type": "SliderInt", "label": "Start", "value": 0, "min": 0, "max": 9}
+
+
+def slide(page, label, value):
+    """Move a slider on the page."""
+    [slider] = [s for s in page.rc.find(vw.Slider).widgets if s.label == label]
+    slider.v_model = value
+
+
+def test_a_live_parameter_changes_the_running_model(make_page):
+    """On the model thread, and a new model starts with the new values."""
+    page = make_page(
+        Savings,
+        [LinePlot("total")],
+        model_params={"rate": RATE, "start": START, "times": range(1, 1000)},
+        live_params=["rate"],
+    )
+    slide(page, "Rate", 3)
+    slide(page, "Start", 7)
+    for expected in range(1, 8):  # more than the queue holds
+        page.click("Step")
+        page.wait_for_time(expected)
+    [model] = page.models
+    assert model.rate == 3
+    assert model.threads == {"mesa-model"}
+    assert not hasattr(model, "start")
+
+    page.click("Reset")
+    wait_until(lambda: len(page.models) == 2 and page.time == 0)
+    assert page.models[1].rate == 3
+    assert page.models[1].recorder.get_table_dataframe("savings")["total"][0] == 7
+
+
+def test_other_parameters_wait_for_a_reset(make_page):
+    """The running model isn't touched."""
+    page = make_page(Savings, [LinePlot("total")], model_params={"rate": RATE})
+    slide(page, "Rate", 3)
+    for expected in range(1, 8):
+        page.click("Step")
+        page.wait_for_time(expected)
+    assert page.models[0].rate == 1
+
+    page.click("Reset")
+    wait_until(lambda: len(page.models) == 2 and page.time == 0)
+    assert page.models[1].rate == 3
+
+
+def test_live_params_need_an_input(make_page):
+    """A misspelled or fixed name would otherwise do nothing."""
+    with pytest.raises(ValueError, match=r"without an input: \['rat'\]"):
+        make_page(Savings, model_params={"rate": RATE}, live_params=["rat"])

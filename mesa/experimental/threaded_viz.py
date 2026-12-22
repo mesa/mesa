@@ -13,6 +13,10 @@ stops taking entries, and a single step means that it takes one. For a model wit
 ``step`` method an entry is a step. For an event-driven model it is a time at which
 something happened.
 
+A parameter that is changed during a run takes effect after the entries that are
+already in the queue. The model thread sets it as the first thing at the next time, so
+no entry shows a new value with a state that was calculated with the old one.
+
 A component has two halves, so that it can work on both threads:
 
 - ``connect(model)`` is called once on the model thread. It returns a function
@@ -35,9 +39,10 @@ Example:
 from __future__ import annotations
 
 import collections
+import functools
 import threading
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any, Protocol
 
 import solara
@@ -46,10 +51,11 @@ from matplotlib.figure import Figure
 from mesa.discrete_space import Network
 from mesa.experimental.data_collection import ModelDataSet
 from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import MatplotlibBackend
+from mesa.visualization.solara_viz import UserInputs, split_model_params
 from mesa.visualization.space_drawers import NetworkSpaceDrawer
 
 __all__ = ["Component", "LinePlot", "ModelRun", "SpaceView", "ThreadedViz"]
@@ -176,6 +182,7 @@ class ModelRun:
         # needs Python 3.13. The condition guards everything below.
         self._changed = threading.Condition()
         self._queue: collections.deque[tuple[float, list[Any]]] = collections.deque()
+        self._new_values: dict[str, Any] = {}
         self._closed = False
         self._ended = False
 
@@ -191,6 +198,11 @@ class ModelRun:
             self._queue.clear()
             self._changed.notify_all()
 
+    def set_parameter(self, name: str, value: Any) -> None:
+        """Set an attribute of the model, after the entries already in the queue."""
+        with self._changed:
+            self._new_values[name] = value
+
     def _run(self) -> None:
         try:
             model = self._make_model()
@@ -203,6 +215,22 @@ class ModelRun:
             # The model waits in here when the queue is full. Everything at the
             # current time has run and time hasn't moved yet, so its state is complete.
             model.observe("model", ModelSignals.TIME_ADVANCING, put_entry)
+
+            def set_new_values(signal):
+                with self._changed:
+                    new_values, self._new_values = self._new_values, {}
+                for name, value in new_values.items():
+                    if not hasattr(model, name):
+                        raise AttributeError(
+                            f"{name!r} can't change during a run, because "
+                            f"{type(model).__name__} has no attribute with that name"
+                        )
+                    setattr(model, name, value)
+
+            # Time has just moved on and nothing has run yet at the new time. A
+            # handler of TIME_ADVANCING would be too early: others may still have to
+            # record the state at the old time.
+            model.observe("time", ObservableSignals.CHANGED, set_new_values)
             while not model.stopped:
                 model.step()
             put_entry()  # time doesn't move on from the last state
@@ -279,9 +307,11 @@ def _Entries(run: ModelRun, components: list[Component], time: float):
 
 @solara.component
 def ThreadedViz(
-    make_model: Callable[[], Model],
+    make_model: Callable[..., Model],
     components: list[Component],
+    model_params: dict[str, Any] | None = None,
     *,
+    live_params: Collection[str] = (),
     play_interval: int = 100,
     queue_size: int = 4,
 ):
@@ -289,18 +319,32 @@ def ThreadedViz(
 
     Args:
         make_model: creates the model, at the start and on every reset. Each
-            browser session gets its own model.
+            browser session gets its own model. It is called with the current value
+            of each of the ``model_params``.
         components: what to show.
+        model_params: parameters of the model, in the same form as for ``SolaraViz``.
+            A changed value is used from the next reset.
+        live_params: names of the inputs in ``model_params`` that also change the
+            running model. Each has to be an attribute of the model that can be set.
         play_interval: how long to wait after drawing an entry before showing the
             next, in milliseconds.
         queue_size: how many entries the model can be ahead of the display.
     """
+    inputs, fixed = split_model_params(model_params or {})
+    if unknown := set(live_params) - set(inputs):
+        raise ValueError(f"live_params without an input: {sorted(unknown)}")
+    values, set_values = solara.use_state(
+        {**fixed, **{name: options.get("value") for name, options in inputs.items()}}
+    )
     resets, set_resets = solara.use_state(0)
     playing = solara.use_reactive(False)
     _, redraw = solara.use_state(0)
 
     run = solara.use_memo(
-        lambda: ModelRun(make_model, components, queue_size), [resets]
+        lambda: ModelRun(
+            functools.partial(make_model, **values), components, queue_size
+        ),
+        [resets],
     )
     solara.use_effect(run.start, [run])
     drawn = solara.use_memo(threading.Event, [])
@@ -327,9 +371,18 @@ def ThreadedViz(
     # one, also after pausing and playing quickly.
     solara.use_thread(play, dependencies=[run, playing.value], intrusive_cancel=False)
 
+    def change(name, value):
+        set_values(lambda values: {**values, name: value})
+        if name in live_params:
+            run.set_parameter(name, value)
+
     def reset():
         playing.value = False
         set_resets(resets + 1)
+
+    if inputs:
+        with solara.Sidebar(), solara.Card("Model Parameters"):
+            UserInputs(inputs, on_change=change)
 
     finished = run.finished
     with solara.Row():
