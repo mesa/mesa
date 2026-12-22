@@ -318,6 +318,31 @@ class TestEventOrdering:
 # Event — pickling
 # ---------------------------------------------------------------------------
 class TestEventPickle:
+    @pytest.mark.parametrize(
+        "job_first", [False, True], ids=["depot-first", "job-first"]
+    )
+    def test_cancel_after_cyclic_restore(self, job_first):
+        """Cancellation updates the restored queue in either pickle order."""
+        depot = WarehouseModel()
+        depot.queue = EventList()
+        job = Event(1, depot.restock)
+        depot.queue.add_event(job)
+
+        pair = (job, depot) if job_first else (depot, job)
+        restored = pickle.loads(pickle.dumps(pair))  # noqa: S301
+        d, j = reversed(restored) if job_first else restored
+        j.cancel()
+
+        assert j not in d.queue
+        assert len(d.queue) == 0
+        assert d.queue.is_empty() is True
+
+    def test_standalone_event_has_no_owner(self):
+        """An event restored on its own has no queue."""
+        event = Event(1, _picklable_handler)
+        restored = pickle.loads(pickle.dumps(event))  # noqa: S301
+        assert restored._owner is None
+
     def test_getstate_setstate(self):
         def test_fn():
             return "test"

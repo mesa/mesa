@@ -221,9 +221,11 @@ class Event:
         """Restore state after unpickling."""
         fn = state.pop("_fn_strong")
         agent = state.pop("_agent_strong")
+        # In a cycle, EventList.__setstate__ may already have restored the owner.
+        owner = getattr(self, "_owner", None)
         self.__dict__.update(state)
         self._agent_ref = ref(agent) if agent is not None else None
-        self._owner = None
+        self._owner = owner
 
         # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
         Event._ids = itertools.count(max(next(Event._ids), self.unique_id + 1))
