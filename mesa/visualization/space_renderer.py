@@ -343,6 +343,13 @@ class SpaceRenderer:
             )
             self.draw_agent_kwargs.update(kwargs)
 
+        # setup_structure() only stores viz_dims; the drawer applies it when the
+        # structure is drawn. Apply it here too so draw_agents() projects onto
+        # the configured dimensions even when draw_structure() was not called.
+        viz_dims = self.draw_space_kwargs.get("viz_dims")
+        if viz_dims is not None and hasattr(self.space_drawer, "set_viz_dims"):
+            self.space_drawer.set_viz_dims(viz_dims)
+
         # Prepare data for agent plotting
         arguments = self.backend_renderer.collect_agent_data(
             self.space, self.agent_portrayal, default_size=self.space_drawer.s_default
