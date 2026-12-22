@@ -135,20 +135,18 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
         ValueError: If ``strict`` and ``value`` is a sequence whose length is
             not ``n``.
     """
-    if (
-        isinstance(
-            value,
-            (
-                Sequence,
-                np.ndarray,
-                pd.Series,
-                pd.Index,
-                pd.api.extensions.ExtensionArray,
-            ),
-        )
-        and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet))
-        and not (isinstance(value, np.ndarray) and value.ndim == 0)
-    ):
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        return itertools.repeat(value.item(), n)
+    if isinstance(
+        value,
+        (
+            Sequence,
+            np.ndarray,
+            pd.Series,
+            pd.Index,
+            pd.api.extensions.ExtensionArray,
+        ),
+    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
         if len(value) == n:
             _warn_if_object_shared_between_agents(value)
             return value
