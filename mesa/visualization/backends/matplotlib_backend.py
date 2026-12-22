@@ -787,7 +787,7 @@ class MatplotlibBackend(AbstractRenderer):
                 sm = ScalarMappable(norm=norm, cmap=cmap)
                 sm.set_array([])
                 label = portrayal.colorbar_label
-                cbar = plt.colorbar(
+                cbar = self.ax.get_figure().colorbar(
                     sm, ax=self.ax, label=layer_name if label is None else label
                 )
                 self._active_colorbars.append(cbar)
