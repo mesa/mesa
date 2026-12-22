@@ -261,6 +261,22 @@ def test_frame_with_identity_column_raises(tmp_path, column, in_index):
         writer.to_reference(RunId(7, 2), {"results": frame})
 
 
+@pytest.mark.parametrize("schema", [None, pa.schema([("state", pa.string())])])
+def test_chunked_text_column_is_written(tmp_path, schema):
+    """A text column in several chunks, as a DataRecorder returns it, is written."""
+    chunks = pa.chunked_array([["susceptible"], ["infected", None]])
+    frame = pa.table({"state": chunks}).to_pandas(
+        types_mapper={pa.string(): pd.ArrowDtype(pa.string())}.get
+    )
+    writer = DiskStreamWriter(
+        tmp_path, "s1", schemas=None if schema is None else {"results": schema}
+    )
+
+    batch = writer._to_batch(RunId(0, 0), "results", frame)
+
+    assert batch.column("state").to_pylist() == ["susceptible", "infected", None]
+
+
 def test_frame_with_multiindex_columns_raises(tmp_path):
     """Columns with several levels are rejected instead of stored unreadably."""
     writer = DiskStreamWriter(tmp_path, session="s1")
