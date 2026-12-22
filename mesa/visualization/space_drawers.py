@@ -5,6 +5,8 @@ orthogonal grids, hexagonal grids, networks, continuous spaces, and Voronoi grid
 It includes implementations for both Matplotlib and Altair backends.
 """
 
+import functools
+import inspect
 import warnings
 from itertools import pairwise
 
@@ -249,6 +251,162 @@ def _drop_matplotlib_only_kwargs(kwargs: dict, artist_cls: type | None = None) -
             UserWarning,
             stacklevel=3,
         )
+
+
+# Shared names for network styling, in Matplotlib's units, and the networkx
+# argument each one sets.
+_NETWORK_NODE_NAMES = {"color": "node_color", "size": "node_size", "alpha": "alpha"}
+_NETWORK_EDGE_NAMES = {
+    "color": "edge_color",
+    "linewidth": "width",
+    "linestyle": "style",
+    "alpha": "alpha",
+}
+
+
+@functools.cache
+def _drawing_args(func) -> frozenset[str]:
+    """Return the arguments a networkx drawing function takes, besides the graph."""
+    return frozenset(inspect.signature(func).parameters) - {"G", "pos", "ax"}
+
+
+def _networkx_args() -> tuple[frozenset[str], frozenset[str]]:
+    """Return the node and edge arguments that networkx's drawing functions take.
+
+    networkx is imported here, not at module level, so that the visualization
+    can be imported without it (#5079).
+    """
+    import networkx as nx  # noqa: PLC0415
+
+    return (
+        _drawing_args(nx.draw_networkx_nodes),
+        _drawing_args(nx.draw_networkx_edges),
+    )
+
+
+_VEGA_MARK_NAMES = frozenset(alt.MarkDef.resolve_references()["properties"])
+
+
+def _warn_unused(names, backend: str, other: str, stacklevel: int) -> None:
+    """Warn that the given names only apply with the other backend."""
+    if names:
+        warnings.warn(
+            f"The following arguments are unused with the {backend} backend: "
+            f"{', '.join(sorted(names))}. They only apply with the {other} backend.",
+            UserWarning,
+            stacklevel=stacklevel + 1,
+        )
+
+
+def _to_networkx_kwargs(
+    kwargs: dict, shared_names: dict[str, str], networkx_args: frozenset[str]
+) -> dict:
+    """Turn the node or edge options of a network into networkx arguments.
+
+    Shared names are renamed to the networkx argument for the same property. If
+    both are given, the networkx name wins, with a warning. Names that only
+    Altair understands are dropped with a warning.
+    """
+    kwargs = dict(kwargs)
+    duplicates = []
+    for name, networkx_name in shared_names.items():
+        if name == networkx_name or name not in kwargs:
+            continue
+        value = kwargs.pop(name)
+        if networkx_name in kwargs:
+            duplicates.append(f"{name} and {networkx_name}")
+        else:
+            kwargs[networkx_name] = value
+    if duplicates:
+        warnings.warn(
+            f"Both {'; '.join(duplicates)} were given. They set the same property, "
+            "so the Matplotlib name is used.",
+            UserWarning,
+            stacklevel=3,
+        )
+    altair_only = [
+        key
+        for key in kwargs
+        if key in _VEGA_MARK_NAMES and key not in networkx_args and key != "zorder"
+    ]
+    for key in altair_only:
+        del kwargs[key]
+    _warn_unused(altair_only, "Matplotlib", "Altair", stacklevel=3)
+    return kwargs
+
+
+def _drop_networkx_only_kwargs(
+    kwargs: dict, networkx_args: frozenset[str], shared_names: dict[str, str]
+) -> None:
+    """Remove the networkx-only names from a network's Altair mark options."""
+    unused = [
+        key
+        for key in kwargs
+        if key == "zorder"
+        or (
+            key in networkx_args
+            and key not in _VEGA_MARK_NAMES
+            and key not in shared_names
+        )
+    ]
+    for key in unused:
+        del kwargs[key]
+    _warn_unused(unused, "Altair", "Matplotlib", stacklevel=4)
+
+
+def _pop_vega_duplicates(kwargs: dict, pairs: dict[str, str]) -> None:
+    """Drop a shared name when the Vega name for the same property is also given."""
+    both = [
+        (name, vega_name)
+        for name, vega_name in pairs.items()
+        if name in kwargs and vega_name in kwargs
+    ]
+    for name, _ in both:
+        del kwargs[name]
+    if both:
+        duplicates = [f"{name} and {vega_name}" for name, vega_name in both]
+        warnings.warn(
+            f"Both {'; '.join(duplicates)} were given. They set the same property, "
+            "so the Vega name is used.",
+            UserWarning,
+            stacklevel=4,
+        )
+
+
+def _network_node_marks(kwargs: dict) -> dict:
+    """Turn a network's node options into options for an Altair point mark.
+
+    ``size`` is an area in points squared, as in Matplotlib and for agents.
+    """
+    kwargs = dict(kwargs)
+    _drop_networkx_only_kwargs(kwargs, _networkx_args()[0], _NETWORK_NODE_NAMES)
+    _pop_vega_duplicates(kwargs, {"alpha": "opacity"})
+    if "alpha" in kwargs:
+        kwargs["opacity"] = kwargs.pop("alpha")
+    if "size" in kwargs:
+        kwargs["size"] = kwargs["size"] * _POINTS_TO_PIXELS**2
+    return _with_vega_colors(kwargs)
+
+
+def _network_edge_marks(kwargs: dict) -> dict:
+    """Turn a network's edge options into options for an Altair rule mark.
+
+    ``linewidth`` is in points and ``linestyle`` takes Matplotlib's styles.
+    """
+    kwargs = dict(kwargs)
+    _drop_networkx_only_kwargs(kwargs, _networkx_args()[1], _NETWORK_EDGE_NAMES)
+    _pop_vega_duplicates(kwargs, _VEGA_NAMES)
+    linewidth = kwargs.pop("linewidth", None)
+    linestyle = kwargs.pop("linestyle", None)
+    if "alpha" in kwargs:
+        kwargs["opacity"] = kwargs.pop("alpha")
+    if linewidth is not None:
+        kwargs["strokeWidth"] = linewidth * _POINTS_TO_PIXELS
+    if linestyle is not None:
+        kwargs["strokeDash"] = _to_stroke_dash(
+            linestyle, 1 if linewidth is None else linewidth
+        )
+    return _with_vega_colors(kwargs)
 
 
 class BaseSpaceDrawer:
@@ -725,7 +883,14 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
                 Can also handle zorder for both nodes and edges if passed.
                     * ``figsize`` and ``dpi`` size the figure when ``ax`` is None.
                     * ``node_kwargs``: A dict passed to nx.draw_networkx_nodes.
+                      ``color``, ``size`` and ``alpha`` work in both backends.
                     * ``edge_kwargs``: A dict passed to nx.draw_networkx_edges.
+                      ``color``, ``linewidth``, ``linestyle`` and ``alpha`` work
+                      in both backends.
+                    * Names only Altair understands, such as ``opacity`` or
+                      ``strokeDash``, are ignored with a warning. If a shared
+                      name and the networkx name for the same property are both
+                      given, the networkx name is used, with a warning.
 
         Returns:
             The modified axes object.
@@ -747,8 +912,20 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_kwargs = {"alpha": 0.5}
         edge_kwargs = {"alpha": 0.5, "style": "--"}
 
-        node_kwargs.update(draw_space_kwargs.get("node_kwargs", {}))
-        edge_kwargs.update(draw_space_kwargs.get("edge_kwargs", {}))
+        node_kwargs.update(
+            _to_networkx_kwargs(
+                draw_space_kwargs.get("node_kwargs", {}),
+                _NETWORK_NODE_NAMES,
+                _networkx_args()[0],
+            )
+        )
+        edge_kwargs.update(
+            _to_networkx_kwargs(
+                draw_space_kwargs.get("edge_kwargs", {}),
+                _NETWORK_EDGE_NAMES,
+                _networkx_args()[1],
+            )
+        )
 
         node_zorder = node_kwargs.pop("zorder", 1)
         edge_zorder = edge_kwargs.pop("zorder", 0)
@@ -775,7 +952,15 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart
             **draw_chart_kwargs: Dictionaries for styling the chart.
                 * ``node_kwargs``: A dict of properties for the node's mark_point.
+                  ``color``, ``size`` (an area in points squared, as in
+                  Matplotlib) and ``alpha`` work in both backends.
                 * ``edge_kwargs``: A dict of properties for the edge's mark_rule.
+                  ``color``, ``linewidth`` (in points), ``linestyle`` and
+                  ``alpha`` work in both backends.
+                * Names only networkx understands, such as ``node_color`` or
+                  ``style``, are ignored with a warning. If a shared name and
+                  the Vega name for the same property are both given, the Vega
+                  name is used, with a warning.
                 * Other kwargs (e.g., title, width) are passed to chart.properties().
                   Matplotlib-only names such as ``figsize`` and ``dpi`` are
                   ignored with a warning.
@@ -807,10 +992,12 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
 
-        node_mark_kwargs.update(draw_chart_kwargs.pop("node_kwargs", {}))
-        edge_mark_kwargs.update(draw_chart_kwargs.pop("edge_kwargs", {}))
-        node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
-        edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
+        node_mark_kwargs.update(
+            _network_node_marks(draw_chart_kwargs.pop("node_kwargs", {}))
+        )
+        edge_mark_kwargs.update(
+            _network_edge_marks(draw_chart_kwargs.pop("edge_kwargs", {}))
+        )
 
         _drop_matplotlib_only_kwargs(draw_chart_kwargs)
 
