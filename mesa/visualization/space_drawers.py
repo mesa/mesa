@@ -519,21 +519,26 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         self.x_spacing = np.sqrt(3) * size
         self.y_spacing = 1.5 * size
 
-        x_max = self.space.width * self.x_spacing + (self.space.height % 2) * (
-            self.x_spacing / 2
-        )
-        y_max = self.space.height * self.y_spacing
-
         x_padding = size * np.sqrt(3) / 2
         y_padding = size
 
+        # Even-r layout shifts row 0 right by 0.5 * x_spacing, so the rightmost
+        # vertex is always width * x_spacing regardless of height parity.
+        x_min = 0.0 if self.space.height == 1 else -x_padding
+        x_max = self.space.width * self.x_spacing
+        y_min = -y_padding
+        y_max = (self.space.height - 1) * self.y_spacing + y_padding
+
+        x_margin = 0.8 * x_padding
+        y_margin = 0.5 * y_padding
+
         self.hexagons = self._get_hexmesh(size)
 
-        # Parameters for visualization limits
-        self.viz_xmin = -1.8 * x_padding
-        self.viz_xmax = x_max
-        self.viz_ymin = -1.8 * y_padding
-        self.viz_ymax = y_max
+        # Parameters for visualization limits (symmetric margins on all sides)
+        self.viz_xmin = x_min - x_margin
+        self.viz_xmax = x_max + x_margin
+        self.viz_ymin = y_min - y_margin
+        self.viz_ymax = y_max + y_margin
 
     def _get_hexmesh(self, size: float = 1.0) -> list[list[tuple[float, float]]]:
         """Generate hexagon vertices for the mesh. Returns list of list of vertex coordinates for each hexagon."""
