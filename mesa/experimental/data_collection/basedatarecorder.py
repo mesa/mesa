@@ -1,34 +1,42 @@
 """BaseDataRecorder for the Custom Data Recorders.
 
 Subclasses must implement:
+    - _initialize_dataset_storage: Prepare storage for a dataset
     - _store_dataset_snapshot: Store a single dataset snapshot
-    - _get_dataset_dataframe: Retrieve stored data as DataFrame
+    - get_table_dataframe: Retrieve stored data as DataFrame
     - clear: Clear stored data
     - summary: Return collection status summary
 
 The base class handles:
     - Observable subscription and signal handling
-    - Collection interval management
-    - Dataset configuration
+    - Recording at the times a RecordingPolicy gives
     - Enable/disable logic
+    - Asking datasets for snapshots
 
 
 Key Design Principles:
     1. ABC-based design for custom storage backends
-    2. Separation of concerns: BaseDataRecorder(owns config) vs CustomRecorder(owns storage)
+    2. Separation of concerns: RecordingPolicy (when to record), BaseDataRecorder
+       (what has been recorded) and CustomRecorder (storage)
     3. Observable-based collection
+
+A snapshot is a ``pyarrow.RecordBatch`` whose first column is ``time``. All
+recorders store the same snapshots, so their DataFrames agree.
 """
 
 from __future__ import annotations
 
-import copy
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+import pyarrow as pa
 
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.data_collection.recording_policy import RecordingPolicy
+from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
+from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -37,91 +45,52 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class DatasetConfig:
-    """Configuration for dataset collection behavior.
+class _Recording:
+    """What a recorder keeps for one recorded dataset.
 
     Attributes:
-        interval: Collection frequency in time units
-        start_time: First time to begin collection
-        end_time: Last time to collect (None = collect forever)
-        window_size: Max snapshots to keep (None = keep all, N = sliding window).
-            For a TableDataSet each snapshot holds the rows added since the
-            previous collection, so the window keeps the rows of the last N
-            collections rather than the last N rows.
-        enabled: Whether collection is active
-        _next_collection: Next scheduled collection time (internal)
-
-    Examples:
-        # Collect every step from 0 to infinity
-        DatasetConfig(interval=1, start_time=0)
-
-        # Collect every 5 steps from 100 to 500
-        DatasetConfig(interval=5, start_time=100, end_time=500)
-
-        # Collect every step, keep only last 1000 snapshots
-        DatasetConfig(interval=1, start_time=0, window_size=1000)
-
-        # Warmup phase: skip first 100 steps, collect 100-200
-        DatasetConfig(interval=1, start_time=100, end_time=200)
+        policy: when to record the dataset.
+        enabled: whether recording is switched on.
+        last_grid_time: the last grid time of the policy that was recorded.
+        last_time: the time of the last stored snapshot, whether it was
+            recorded on the policy's grid or by ``collect()``.
+        pending: snapshots taken when time was announced to advance, as
+            ``(time, snapshot)`` pairs, that are stored once time has changed.
+        pending_from: the model time at which ``pending`` was taken.
+        last_grid_time_before_pending: ``last_grid_time`` before ``pending``
+            was taken, to go back to if ``pending`` is discarded.
+        events_run: the model's number of events run when the last grid time
+            was recorded, or None if none was. Used with
+            ``RecordingPolicy.repeat_unchanged=False``.
+        events_run_before_pending: ``events_run`` before ``pending`` was taken.
     """
 
-    interval: int | float = 1
-    start_time: int | float = 0
-    end_time: int | float | None = None
-    window_size: int | None = None
+    policy: RecordingPolicy
     enabled: bool = True
-    _next_collection: int | float = 0
-    _last_collection: int | float = -1
+    last_grid_time: float | None = None
+    last_time: float | None = None
+    pending: list[tuple[float, Snapshot]] = field(default_factory=list)
+    pending_from: float | None = None
+    last_grid_time_before_pending: float | None = None
+    events_run: int | None = None
+    events_run_before_pending: int | None = None
 
-    def __post_init__(self):
-        """Validate configuration."""
-        if self.interval <= 0:
-            raise ValueError(f"interval must be > 0, got {self.interval}")
-        if self.start_time < 0:
-            raise ValueError(f"start_time must be >= 0, got {self.start_time}")
-        if self.end_time is not None and self.end_time <= self.start_time:
-            raise ValueError(
-                f"end_time ({self.end_time}) must be > start_time ({self.start_time})"
-            )
-        if self.window_size is not None and self.window_size <= 0:
-            raise ValueError(f"window_size must be > 0 or None, got {self.window_size}")
 
-        self._next_collection = self.start_time
+def _to_policy(value: RecordingPolicy | dict[str, Any] | None) -> RecordingPolicy:
+    """Return a RecordingPolicy from a policy, a dict of its arguments, or None.
 
-    def should_collect(self, current_time: float) -> bool:
-        """Check if we should collect at this time.
-
-        Args:
-            current_time: The current simulation time
-
-        Returns:
-            True if collection should happen, False otherwise
-        """
-        if not self.enabled:
-            return False
-
-        # Before start time
-        if current_time < self.start_time:
-            return False
-
-        # After end time
-        if self.end_time is not None and current_time > self.end_time:
-            return False
-
-        # Not at scheduled time
-        return not current_time < self._next_collection
-
-    def update_next_collection(self, current_time: float) -> None:
-        """Update the next collection time.
-
-        Args:
-            current_time: The current simulation time
-        """
-        self._next_collection = current_time + self.interval
-
-        # Auto-disable if we've passed end_time
-        if self.end_time is not None and self._next_collection > self.end_time:
-            self.enabled = False
+    Raises:
+        TypeError: if ``value`` is none of these.
+    """
+    if value is None:
+        return RecordingPolicy()
+    if isinstance(value, RecordingPolicy):
+        return value
+    if isinstance(value, dict):
+        return RecordingPolicy(**value)
+    raise TypeError(
+        f"a recording policy must be a RecordingPolicy or a dict, got {value!r}"
+    )
 
 
 class BaseDataRecorder(ABC):
@@ -130,14 +99,15 @@ class BaseDataRecorder(ABC):
     def __init__(
         self,
         model: Model,
-        config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
+        config: dict[str, RecordingPolicy | dict[str, Any]] | None = None,
     ):
         """Initialize the recorder.
 
         Args:
             model: The model to observe.
-            config: Config mapping dataset names to configuration.
-                    Values can be dicts or DatasetConfig objects.
+            config: Mapping of dataset names to the policy for recording them.
+                A value can be a RecordingPolicy, or a dict of the arguments of
+                one.
         """
         self.model = model
         self.registry: DataRegistry = getattr(model, "data_registry", None)
@@ -145,35 +115,13 @@ class BaseDataRecorder(ABC):
         if self.registry is None:
             raise AttributeError("Model must have a DataRegistry (model.data_registry)")
 
-        if config is None:
-            config = {}
-
-        # Parse configuration
-        self.configs: dict[str, DatasetConfig] = {}
-        parsed: dict[str, DatasetConfig] = {}
-
-        # # Load defaults from registry
-        # for name in self.registry.datasets:
-        #     self.configs[name] = DatasetConfig()
-
-        # Override with user config
-        if config:
-            for name, user_cfg in config.items():
-                if isinstance(user_cfg, DatasetConfig):
-                    # Copy to ensure unique state
-                    parsed[name] = copy.copy(user_cfg)
-                    # Note: __post_init__ was already called when user created the object
-                else:
-                    # Update default dataclass fields from dict
-                    parsed[name] = DatasetConfig(**user_cfg)
-                    # for key, value in user_cfg.items():
-                    #     if hasattr(current, key):
-                    #         setattr(current, key, value)
-                    # Re-validate
-                    # current.__post_init__()
+        recordings: dict[str, _Recording] = {}
+        for name, value in (config or {}).items():
+            recordings[name] = _Recording(_to_policy(value))
 
         # Check every dataset before any storage is created for it.
-        for name in parsed:
+        self._recordings: dict[str, _Recording] = {}
+        for name in recordings:
             dataset = self.registry.datasets.get(name)
             if dataset is None:
                 raise ValueError(
@@ -182,10 +130,10 @@ class BaseDataRecorder(ABC):
                 )
             self._check_dataset(dataset)
 
-        self.configs = parsed
+        self._recordings = recordings
 
         # Initialize storage for each dataset
-        for name in self.configs:
+        for name in self._recordings:
             self._initialize_dataset_storage(name, self.registry.datasets[name])
 
         # Append-only datasets (TableDataSet): rows recorded so far per dataset
@@ -193,104 +141,153 @@ class BaseDataRecorder(ABC):
 
         self._subscribe_to_model()
 
+    @property
+    def policies(self) -> MappingProxyType[str, RecordingPolicy]:
+        """The recording policy of each recorded dataset, by dataset name.
+
+        Read-only: a policy is set when a dataset is added to the recorder.
+        """
+        return MappingProxyType(
+            {name: rec.policy for name, rec in self._recordings.items()}
+        )
+
     def _subscribe_to_model(self) -> None:
         """Subscribe to the model for automatic collection."""
         self.model.observe(
             "model", ModelSignals.TIME_ADVANCING, self._on_time_advancing
         )
         self.model.observe("model", ModelSignals.RUN_ENDED, self._on_run_ended)
+        self.model.observe("time", ObservableSignals.CHANGED, self._on_time_changed)
 
     def _on_time_advancing(self, signal) -> None:
-        """Record due datasets just before time moves on.
+        """Take a snapshot for every grid time that time is about to pass.
 
-        All events at the current time have run and model.time still has its
-        current value, so state that is computed from model.time (such as a
-        ContinuousState) is read at the time it is recorded under.
+        model.time still has its current value and all events at that time have
+        run. No event happens before the new time, so the current state is the
+        state at every grid time from now up to the new time. A snapshot is
+        taken for each of them (or only the first, see
+        ``RecordingPolicy.repeat_unchanged``).
+
+        The snapshots are kept until time has actually changed, see
+        ``_on_time_changed``. Another handler of this signal can still schedule
+        an event at the current time or before the new time. The model then
+        announces again from the same time, and the snapshots taken here are
+        discarded and taken again.
+
+        A state computed from model.time, such as a ContinuousState, is read at
+        the current time, also for a snapshot under a later grid time.
         """
         current_time = self.model.time
+        new_time = signal.additional_kwargs["new_time"]
 
-        for name, config in self.configs.items():
-            is_overwrite = current_time == config._last_collection
-
-            if (
-                not config.enabled
-                or current_time < config._last_collection
-                or (current_time < config._next_collection and not is_overwrite)
-                or (config.end_time is not None and current_time > config.end_time)
-            ):
+        for name, recording in self._recordings.items():
+            if not recording.enabled:
                 continue
+            self._resolve_pending(name, recording)
+            recording.pending_from = current_time
+            recording.last_grid_time_before_pending = recording.last_grid_time
+            recording.events_run_before_pending = recording.events_run
 
-            self._record_dataset(name, current_time, is_overwrite)
-            config._last_collection = current_time
+            if not self._has_changed(recording):
+                continue
+            for time in recording.policy.find_due_times(
+                recording.last_grid_time, current_time, new_time
+            ):
+                recording.pending.append((time, self._take_snapshot(name, time)))
+                recording.last_grid_time = time
+                recording.events_run = self.model._events_run
 
-            # Update next collection time (may auto-disable)
-            if current_time >= config._next_collection:
-                config.update_next_collection(current_time)
+    def _on_time_changed(self, signal) -> None:
+        """Store the snapshots taken before time changed."""
+        for name, recording in self._recordings.items():
+            self._resolve_pending(name, recording)
 
     def _on_run_ended(self, signal) -> None:
-        """Capture the final state when the run finishes."""
+        """Record the final state if the time the run stopped at is a grid time."""
         current_time = self.model.time
 
-        for name, config in self.configs.items():
-            if (
-                not config.enabled
-                or current_time < config.start_time
-                or current_time < config._last_collection
-                or current_time < config._next_collection
-                or (config.end_time is not None and current_time > config.end_time)
-            ):
+        for name, recording in self._recordings.items():
+            self._resolve_pending(name, recording)
+            if not recording.enabled or not self._has_changed(recording):
                 continue
+            for time in recording.policy.find_due_times(
+                recording.last_grid_time,
+                current_time,
+                current_time,
+                include_new_time=True,
+            ):
+                self._store(name, recording, time, self._take_snapshot(name, time))
+                recording.last_grid_time = time
+                recording.events_run = self.model._events_run
 
-            is_overwrite = current_time == config._last_collection
+    def _has_changed(self, recording: _Recording) -> bool:
+        """Return whether the state may have changed since the last recording.
 
-            self._record_dataset(name, current_time, is_overwrite)
-            config._last_collection = current_time
+        Only checked with ``repeat_unchanged=False``, where a recording time is
+        only recorded if an event has run since the previous one. Otherwise the
+        start of a run after a pause would count as a change, and add a row
+        that a run without the pause doesn't have. A change made by hand during
+        a pause is therefore not recorded until an event has run.
+        """
+        if recording.policy.repeat_unchanged or recording.events_run is None:
+            return True
+        return self.model._events_run != recording.events_run
 
-    def _record_dataset(
-        self, name: str, time: int | float, is_overwrite: bool = False
-    ) -> None:
-        """Record the current data of a dataset at the given time.
+    def _resolve_pending(self, name: str, recording: _Recording) -> None:
+        """Keep pending snapshots only if the announced advance took place."""
+        if recording.pending_from == self.model.time:
+            # Time was announced again or the run ended at the same time.
+            recording.last_grid_time = recording.last_grid_time_before_pending
+            recording.events_run = recording.events_run_before_pending
+        else:
+            for time, snapshot in recording.pending:
+                self._store(name, recording, time, snapshot)
+        recording.pending.clear()
+        recording.pending_from = None
 
-        This is the single place where all collection paths (time advancing,
-        the end of a run, and manual ``collect()``) record a dataset.
+    def _take_snapshot(self, name: str, time: float) -> Snapshot:
+        """Return a snapshot of a dataset at the given time.
 
-        Args:
-            name: name of the dataset
-            time: the simulation time to record the data at
-            is_overwrite: whether this replaces what is already recorded at
-                this time. Ignored for append-only datasets: their recorded
-                rows never change, so there is nothing to replace, and an
-                overwrite would delete rows the snapshot does not include again.
+        An append-only dataset (TableDataSet) only gives the rows that are not
+        yet in a stored or pending snapshot.
         """
         dataset = self.registry.datasets[name]
         if self._is_append_only(dataset):
-            is_overwrite = False
-        data_snapshot = self._take_snapshot(name, dataset)
-        self._store_dataset_snapshot(name, time, data_snapshot, is_overwrite)
+            recorded = self._rows_recorded.get(name, 0) + sum(
+                snapshot.num_rows for _, snapshot in self._recordings[name].pending
+            )
+            return dataset.take_snapshot(time, since=recorded)
+        return dataset.take_snapshot(time)
+
+    def _store(
+        self, name: str, recording: _Recording, time: float, snapshot: Snapshot
+    ) -> None:
+        """Store a snapshot, replacing the last one if it has the same time.
+
+        Appended rows are never replaced: an append-only dataset only gives the
+        rows that are new, so replacing would lose the rows stored before.
+        """
+        append_only = self._is_append_only(self.registry.datasets[name])
+        is_overwrite = recording.last_time == time and not append_only
+        self._store_dataset_snapshot(name, time, snapshot, is_overwrite)
+        recording.last_time = time
+        if append_only:
+            # Only counted once stored, so rows a failed store didn't keep are
+            # included again in the next snapshot.
+            self._rows_recorded[name] = (
+                self._rows_recorded.get(name, 0) + snapshot.num_rows
+            )
 
     @staticmethod
     def _is_append_only(dataset: Any) -> bool:
         """Return whether rows are only ever added to the dataset.
 
-        Such a dataset (e.g., a TableDataSet) defines ``get_rows_since``. The
+        Such a dataset (e.g., a TableDataSet) defines ``get_rows_since``, and
+        its ``take_snapshot`` takes the number of rows already recorded. The
         method is looked up on the type, so only dataset classes that define
         it qualify (not, e.g., objects with dynamic attributes such as mocks).
         """
         return getattr(type(dataset), "get_rows_since", None) is not None
-
-    def _take_snapshot(self, name: str, dataset: Any) -> Any:
-        """Return the data to store for a dataset at this collection.
-
-        For an append-only dataset only the rows added since the previous
-        collection are returned, because the dataset itself is cumulative.
-        For all other datasets this is simply ``dataset.data``.
-        """
-        if not self._is_append_only(dataset):
-            return dataset.data
-
-        rows = dataset.get_rows_since(self._rows_recorded.get(name, 0))
-        self._rows_recorded[name] = self._rows_recorded.get(name, 0) + len(rows)
-        return rows
 
     @abstractmethod
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
@@ -301,15 +298,15 @@ class BaseDataRecorder(ABC):
         self,
         dataset_name: str,
         time: int | float,
-        data: Any,
+        snapshot: Snapshot,
         is_overwrite: bool = False,
     ) -> None:
-        """Store a single snapshot of data.
+        """Store a single snapshot.
 
         Args:
             dataset_name: Name of the dataset being stored.
             time: Simulation time of this snapshot.
-            data: The data to store.
+            snapshot: The snapshot to store, with ``time`` as its first column.
             is_overwrite: If True, replace the most recently stored
                 snapshot for this dataset instead of appending a new one.
                 Every concrete recorder gets this from both collection
@@ -318,33 +315,19 @@ class BaseDataRecorder(ABC):
         """
 
     def collect(self) -> None:
-        """Manually trigger collection (for manual mode or testing).
+        """Record every enabled dataset now, whatever its policy.
 
-        Normally you don't need to call this - it's handled via observables.
-        But you can call it manually if needed.
+        Normally you don't need to call this, because datasets are recorded at
+        the times their policy gives. A snapshot taken here doesn't change those
+        times. If a policy later records the same time, it replaces this
+        snapshot, and a second ``collect()`` at the same time also replaces it.
         """
-        current_time = self.model.time
-
-        for name, config in self.configs.items():
-            if not config.enabled:
-                continue
-
-            # A second collect() at the same time (e.g. two manual calls
-            # between real steps) replaces the prior snapshot for that time
-            # instead of appending a duplicate, matching _on_time_advancing.
-            # _record_dataset() ignores this for append-only datasets, since
-            # their rows never change and an overwrite would otherwise drop
-            # rows the new snapshot doesn't re-include.
-            is_overwrite = current_time == config._last_collection
-
-            self._record_dataset(name, current_time, is_overwrite)
-            config._last_collection = current_time
-
-            if (
-                current_time >= config.start_time
-                and (current_time - config.start_time) % config.interval == 0
-            ):
-                config.update_next_collection(current_time)
+        for name, recording in self._recordings.items():
+            if recording.enabled:
+                # a time within rounding of a grid time gets that grid time, so
+                # the two replace each other
+                time = recording.policy._align_time(self.model.time)
+                self._store(name, recording, time, self._take_snapshot(name, time))
 
     @abstractmethod
     def clear(self, dataset_name: str | None = None) -> None:
@@ -352,24 +335,28 @@ class BaseDataRecorder(ABC):
 
     def enable_dataset(self, dataset_name: str) -> None:
         """Enable collection for a dataset."""
-        if dataset_name not in self.configs:
+        if dataset_name not in self._recordings:
             raise KeyError(f"Dataset '{dataset_name}' not found")
-        self.configs[dataset_name].enabled = True
+        self._recordings[dataset_name].enabled = True
 
     def disable_dataset(self, dataset_name: str) -> None:
         """Disable collection for a dataset."""
-        if dataset_name not in self.configs:
+        if dataset_name not in self._recordings:
             raise KeyError(f"Dataset '{dataset_name}' not found")
-        self.configs[dataset_name].enabled = False
+        self._recordings[dataset_name].enabled = False
 
     def add_dataset(
-        self, dataset: DataSet, configuration: DatasetConfig | None = None
+        self,
+        dataset: DataSet,
+        policy: RecordingPolicy | dict[str, Any] | None = None,
     ) -> None:
         """Add a dataset to the collection.
 
         Args:
             dataset (DataSet): Dataset to record
-            configuration (DatasetConfig|None): Configuration for recording the dataset
+            policy (RecordingPolicy|dict|None): When to record the dataset, as a
+                RecordingPolicy or a dict of the arguments of one. Without one,
+                the dataset is recorded every time unit from time 0.
 
         Raises:
             ValueError: if the dataset is not in this model's data registry, or
@@ -379,10 +366,7 @@ class BaseDataRecorder(ABC):
         name = dataset.name
         self._check_dataset(dataset)
 
-        if configuration is None:
-            configuration = DatasetConfig()
-
-        self.configs[name] = copy.copy(configuration)
+        self._recordings[name] = _Recording(_to_policy(policy))
         self._initialize_dataset_storage(name, dataset)
 
     def _check_dataset(self, dataset: DataSet) -> None:
@@ -405,10 +389,15 @@ class BaseDataRecorder(ABC):
                 f"Dataset '{dataset.name}' is not in this model's data registry; "
                 "register it before recording it"
             )
+        if not callable(getattr(dataset, "take_snapshot", None)):
+            raise TypeError(
+                f"Dataset '{dataset.name}' has no take_snapshot method, so it "
+                "can't be recorded"
+            )
         check_closed = getattr(dataset, "_check_closed", None)
         if check_closed is not None:
             check_closed()
-        if dataset.name in self.configs:
+        if dataset.name in self._recordings:
             raise ValueError(f"Dataset '{dataset.name}' is already being recorded")
 
     @abstractmethod
@@ -417,7 +406,20 @@ class BaseDataRecorder(ABC):
 
     def get_all_dataframes(self) -> dict[str, pd.DataFrame]:
         """Get DataFrames for all datasets."""
-        return {name: self.get_table_dataframe(name) for name in self.configs}
+        return {name: self.get_table_dataframe(name) for name in self._recordings}
+
+    def _to_dataframe(self, name: str, snapshots: list[Snapshot]) -> pd.DataFrame:
+        """Return the stored snapshots of a dataset as one DataFrame.
+
+        A column that was missing in early snapshots has the null type there,
+        and gets the type of the later snapshots. Without snapshots, the
+        DataFrame still has the dataset's columns.
+        """
+        if not snapshots:
+            dataset = self.registry.datasets[name]
+            schema = dataset.schema.insert(0, TIME_FIELD)
+            return pa.Table.from_batches([], schema=schema).to_pandas()
+        return _concat_snapshots(snapshots).to_pandas()
 
     @abstractmethod
     def summary(self) -> dict[str, Any]:
@@ -427,3 +429,21 @@ class BaseDataRecorder(ABC):
     #     """Cleanup when recorder is destroyed."""
     #     with contextlib.suppress(ValueError, KeyError):
     #         self.model.unobserve("model", ModelSignals.TIME_ADVANCING, self._on_time_advancing)
+
+
+def _concat_snapshots(snapshots: list[Snapshot]) -> pa.Table:
+    """Join snapshots into one table.
+
+    Snapshots of one dataset only differ in type where a column changed from
+    the null type to its real type, which ``promote_options="default"`` allows.
+    """
+    groups: list[list[Snapshot]] = []
+    for snapshot in snapshots:
+        if groups and groups[-1][-1].schema == snapshot.schema:
+            groups[-1].append(snapshot)
+        else:
+            groups.append([snapshot])
+    tables = [pa.Table.from_batches(group) for group in groups]
+    if len(tables) == 1:
+        return tables[0]
+    return pa.concat_tables(tables, promote_options="default")

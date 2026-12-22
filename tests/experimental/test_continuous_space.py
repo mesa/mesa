@@ -89,6 +89,24 @@ def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
         ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
 
 
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        10,
+        [0, 10],
+        [[0], [10]],
+        [[0, 10, 20], [0, 10, 20]],
+        [[[0, 10]]],
+        np.empty((0, 2)),
+    ],
+    ids=["0d", "1d", "one-column", "three-columns", "3d", "empty"],
+)
+def test_continuous_space_rejects_invalid_dimensions_shape(dimensions):
+    """Dimensions must be a non-empty 2D array of shape (n_dims, 2)."""
+    with pytest.raises(ValueError, match=r"shape \(n_dims, 2\)"):
+        ContinuousSpace(dimensions, random=Model(rng=42).random)
+
+
 def test_continuous_space_copies_dimensions():
     """Translating the input bounds for another tile leaves the first space unchanged."""
     model = Model(rng=42)
@@ -380,6 +398,23 @@ def test_torus_wraps_float32_point_above_upper_bound():
 
     expected = space.torus_correct(point.astype(float))
     np.testing.assert_array_equal(space._wrap_point(point), expected)
+
+
+def test_torus_roundoff_keeps_position_in_bounds():
+    """Moving just below the lower bound must not wrap past the upper bound."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[-0.1, 0.2], [0, 1]], torus=True, random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[0.18, 0.5])
+
+    point = agent.position + np.array([-0.28, 0.0])
+    agent.position = point
+    assert space.in_bounds(agent.position)
+    assert space.in_bounds(agent.position[None, :])
+    np.testing.assert_array_equal(space.torus_correct(point), [0.2, 0.5])
+
+    batch = np.array([point, [0.0, 1.75]])
+    np.testing.assert_array_equal(space.torus_correct(batch), [[0.2, 0.5], [0.0, 0.75]])
+    assert np.isnan(space.torus_correct([np.nan, 0.5])[0])
 
 
 def test_in_bounds_several_points():

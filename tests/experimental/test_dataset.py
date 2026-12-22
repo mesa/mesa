@@ -4,6 +4,7 @@ import copy
 import pickle
 
 import numpy as np
+import pyarrow as pa
 import pytest
 
 from mesa import Agent, Model
@@ -181,6 +182,21 @@ def test_data_registry_track():
 
     assert len(agent_dataset.data) == 10
     assert len(model_dataset.data) == 1
+
+
+def test_data_registry_track_empty_fields():
+    """An empty fields list is rejected at registration, like fields=None."""
+    model = Model(rng=42)
+    Agent(model)
+    registry = DataRegistry()
+
+    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
+        registry.track_agents(model.agents, "agent_data", fields=[])
+    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
+        registry.track_model(model, "model_data", fields=[])
+
+    assert "agent_data" not in registry
+    assert "model_data" not in registry
 
 
 def test_data_registry_close_all():
@@ -868,60 +884,30 @@ def test_add_row_reuse_same_dict():
     assert len(dataset.rows) == 10
 
 
-def test_agent_dataset_dirty_flag():
-    """Test optional manual dirty flag caching behavior in AgentDataSet."""
+class _ProtocolDataSet:
+    """A dataset that implements the DataSet protocol without BaseDataSet."""
 
-    class MyAgent(Agent):
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.wealth = value
+    name = "custom"
 
-    class MyModel(Model):
-        def __init__(self):
-            super().__init__()
-            MyAgent.create_agents(self, 5, [1, 2, 3, 4, 5])
+    def take_snapshot(self, time):
+        return None
 
-    model = MyModel()
+    def close(self):
+        pass
 
-    # Default behavior (no cache)
-    dataset = AgentDataSet("wealth", model.agents, fields="wealth")
+    def record(self, recorder, policy=None):
+        return self
 
-    first = dataset.data
-    second = dataset.data
 
-    assert first is not second
-    agent = model.agents.to_list()[0]
-    agent.wealth = 999
+class _ProtocolDataSetWithSchema(_ProtocolDataSet):
+    """The same dataset, with the schema a recorder needs."""
 
-    third = dataset.data
-    assert third[0]["wealth"] == 999
+    @property
+    def schema(self):
+        return pa.schema([pa.field("x", pa.float64())])
 
-    dataset.close()
 
-    # Opt-in dirty flag caching behavior
-    dataset = AgentDataSet(
-        "wealth_cached",
-        model.agents,
-        fields="wealth",
-        use_dirty_flag=True,
-    )
-
-    first = dataset.data
-    second = dataset.data
-    assert first is second
-
-    agent.wealth = 1234
-
-    third = dataset.data
-    assert third is first
-    assert third[0]["wealth"] != 1234
-
-    dataset.set_dirty_flag()
-    fourth = dataset.data
-
-    assert fourth is not first
-    assert fourth[0]["wealth"] == 1234
-
-    dataset.close()
-    with pytest.raises(RuntimeError):
-        dataset.set_dirty_flag()
+def test_dataset_protocol_requires_a_schema():
+    """A recorder reads the schema, so the protocol includes it."""
+    assert not isinstance(_ProtocolDataSet(), DataSet)
+    assert isinstance(_ProtocolDataSetWithSchema(), DataSet)

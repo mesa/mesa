@@ -668,9 +668,14 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         random (Random): The random number generator for this agent set.
 
     Notes:
-        The AgentSet holds weak references to its agents, so an agent leaves it once
-        Python frees the agent. That cannot happen while anything else still holds
-        a normal reference to the agent, and ``agent.remove()`` does not change that.
+        Random operations, such as selecting random agents or shuffling, use the
+        generator stored in ``random`` and advance its state. If this generator
+        is shared with ``model.random``, these operations can affect later random
+        choices in the model, even when used only for inspection or visualization.
+
+        The AgentSet holds weak references to its agents. An agent is automatically
+        removed from the set once Python frees it, but Python cannot free an object
+        while any strong (normal) reference to it exists anywhere in the program.
 
         Performance-critical methods are optimized to work directly with weak references,
         avoiding the overhead of creating strong references during iteration.

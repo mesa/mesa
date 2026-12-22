@@ -119,8 +119,8 @@ class Event:
         RuntimeWarning is emitted instead. A callable is owned by an agent when it
         is a method of the agent itself, or a functools.partial of one. Such a
         partial can be collected while its agent is still in the model, which also
-        emits the warning. Keep it on the agent to prevent this, for example
-        ``self._graze = partial(self.graze, 2)``. A method of
+        emits the warning. To pass arguments, use ``function_args`` and
+        ``function_kwargs`` instead of a partial. A method of
         an object the agent holds (e.g. ``self.brain.decide``) is not: that object
         is collected with the agent, so the warning appears when the agent is
         removed. Scheduling a method of the agent that calls the component avoids
@@ -312,8 +312,8 @@ class EventGenerator:
     Notes:
         Event generators use a weak reference to the callable. Therefore, you cannot pass a lambda function in fn.
         A simulation event where the callable no longer exists (e.g., because the agent has been removed from the model)
-        cancels the generator silently. If you want to use functools.partial, keep the partial for as long as the generator
-        runs, for example on the agent: ``self._graze = partial(self.graze, 2)``. A local variable is not enough.
+        cancels the generator silently. To pass arguments, use ``function_args`` and ``function_kwargs`` of
+        ``model.schedule_recurring()``: the generator holds them and passes them to every call.
         If a callable that no agent owns is garbage-collected, the generator is canceled with a RuntimeWarning instead.
         The same happens if a partial of an agent's method is collected while the agent is still in the model.
         A callable is owned by an agent when it is a method of the agent itself, or a functools.partial of one. A method
@@ -334,21 +334,26 @@ class EventGenerator:
         function: Callable[..., None],
         schedule: Schedule,
         priority: Priority = Priority.DEFAULT,
+        function_args: list[Any] | None = None,
+        function_kwargs: dict[str, Any] | None = None,
     ) -> None:
         """Initialize an EventGenerator.
 
         Args:
             model: The model this generator belongs to
-            function: The callable to execute for each generated event.
-                     Use functools.partial to bind arguments.
+            function: The callable to execute for each generated event
             schedule: The Schedule defining timing
             priority: Priority level for generated events
+            function_args: Positional arguments passed to every call
+            function_kwargs: Keyword arguments passed to every call
         """
         self.model = model
         self.function = create_callable_reference(function)
         self._agent_owned, self._fn_name, self._agent_ref = _track_owner(function)
         self.schedule = schedule
         self.priority = priority
+        self.function_args = function_args if function_args else []
+        self.function_kwargs = function_kwargs if function_kwargs else {}
 
         self._state: EventGeneratorState = EventGeneratorState.PENDING
         self._current_event: Event | None = None
@@ -428,7 +433,7 @@ class EventGenerator:
         # resumes this generator already sees the budget spent.
         self._execution_count += 1
         try:
-            fn()
+            fn(*self.function_args, **self.function_kwargs)
         finally:
             # Also after an exception, so one failing call doesn't silently
             # end the generator (and with it model.step()).
@@ -458,6 +463,9 @@ class EventGenerator:
             Exception: Whatever computing the interval raised; the generator
                 is then FAILED.
         """
+        if self.schedule.end is not None and self.model.time >= self.schedule.end:
+            self._end(EventGeneratorState.FINISHED)
+            return False
         try:
             next_time = self.model.time + self._get_interval()
         except Exception:
@@ -492,6 +500,8 @@ class EventGenerator:
             self._current_event.cancel()
             self._current_event = None
         self._state = state
+        self.function_args = []
+        self.function_kwargs = {}
         self.model._event_generators.discard(self)
 
     def _start(self) -> EventGenerator:
@@ -606,6 +616,9 @@ class EventGenerator:
         # Keep strong references alive during entire method
         fn = state.pop("_fn_strong")
         agent = state.pop("_agent_strong")
+        # Generators pickled before arguments were supported have none
+        state.setdefault("function_args", [])
+        state.setdefault("function_kwargs", {})
 
         # Update state first (keeps references alive)
         self.__dict__.update(state)

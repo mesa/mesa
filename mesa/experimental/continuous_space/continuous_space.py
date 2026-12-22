@@ -83,8 +83,16 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.random = random
 
         self.dimensions: np.array = np.array(dimensions, dtype=float, copy=True)
+        if (
+            self.dimensions.ndim != 2
+            or self.dimensions.shape[0] == 0
+            or self.dimensions.shape[1] != 2
+        ):
+            raise ValueError(
+                "dimensions must be a non-empty 2D array of shape (n_dims, 2), "
+                f"got shape {self.dimensions.shape}"
+            )
         self.ndims: int = self.dimensions.shape[0]
-
         # Every dimension needs a positive width: reversed bounds make no sense, and
         # zero width breaks torus wrapping (modulo zero) whether or not torus is set.
         lower, upper = self.dimensions[:, 0], self.dimensions[:, 1]
@@ -565,6 +573,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
     def torus_correct(self, point: ArrayLike) -> np.ndarray:
         """Apply a torus correction to the point."""
-        return self.dimensions[:, 0] + np.mod(
+        wrapped = self.dimensions[:, 0] + np.mod(
             np.asanyarray(point) - self.dimensions[:, 0], self.size
         )
+        # Rounding can put a wrapped coordinate just above the upper bound.
+        return np.clip(wrapped, self.dimensions[:, 0], self.dimensions[:, 1])

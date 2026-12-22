@@ -149,6 +149,7 @@ Mesa supports event-based time progression directly on the `Model`:
 # Schedule one-off events
 model.schedule_event(some_function, at=25.0)     # At absolute time
 model.schedule_event(some_function, after=5.0)   # Relative to now
+model.schedule_event(some_function, after=5.0, function_args=[agent])  # With arguments
 
 # Cancel a scheduled event
 event = model.schedule_event(callback, at=100.0)
@@ -192,11 +193,11 @@ for agent in model.agents:
 #### Removing agents
 Three things decide whether a removed agent is really gone:
 
-1. `agent.remove()` deregisters the agent from the model. It leaves `model.agents` and `model.agents_by_type`, and its cell or position.
-2. An AgentSet, such as the one `create_agents` returns, holds [weak references](https://docs.python.org/3/library/weakref.html) to its agents. It drops an agent only once Python has freed it.
-3. Python frees an object as soon as nothing refers to it anymore. Objects that only refer to each other, such as two agents that are each other's partner, are freed later, when the [garbage collector](https://docs.python.org/3/library/gc.html) runs.
+1. **The agent itself.** `agent.remove()` deregisters the agent from the model: it leaves `model.agents`, `model.agents_by_type`, and its cell or position. It does not touch any other reference to the agent.
+2. **Weak-reference AgentSets.** An AgentSet, such as the one `create_agents` returns or `model.agents` itself, holds [weak references](https://docs.python.org/3/library/weakref.html) to its agents. It drops an agent only once Python has freed it, not when `remove()` is called.
+3. **Strong references.** Python frees an object as soon as nothing refers to it anymore. Any strong (normal) reference, whether an attribute on another agent, an entry in a list or dict, or any other variable in your model, keeps the agent alive and prevents it from leaving the weak AgentSets. Objects that only refer to each other, such as two agents that are each other's partner, are freed later when the [garbage collector](https://docs.python.org/3/library/gc.html) runs.
 
-So `agent.remove()` alone is not always enough. As long as another agent's attribute, a list, a dict or anything else in your model still refers to the removed agent, it stays alive, stays in every AgentSet you keep, and `do` and `shuffle_do` keep calling it. If it is part of such a cycle, when it disappears depends on when the garbage collector runs, so the same seed can give different results. Clean up the references to an agent when you remove it, for example in its `remove` method:
+So `agent.remove()` alone is not always enough. As long as something in your model still refers to the removed agent, it stays alive and stays in every AgentSet you created yourself. When you call `do` or `shuffle_do` on those sets, the removed agent is still called. If the agent is part of a reference cycle, when it disappears depends on when the garbage collector runs, so the same seed can give different results. Clean up the references to an agent when you remove it, for example in its `remove` method:
 
 ```python
 class Cow(Agent):

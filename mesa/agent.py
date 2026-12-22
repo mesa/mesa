@@ -97,11 +97,15 @@ class Agent[M: Model]:
     def remove(self) -> None:
         """Remove and delete the agent from the model.
 
-        This deregisters the agent from the model: it leaves ``model.agents`` and
-        ``model.agents_by_type``, and its cell or position. Any other reference to
-        the agent stays, such as another agent's attribute, a list, a dict or an
-        ``AgentSet`` you keep, and keeps the agent alive. Cleaning those up when an
-        agent is removed is part of implementing the model, for example::
+        Deregisters the agent from ``model.agents``, ``model.agents_by_type``,
+        and its cell or position. It does not touch any other reference to the
+        agent. As long as something still refers to it, whether another agent's
+        attribute, a list, a dict, or an ``AgentSet`` the modeller created,
+        Python cannot free the agent and the garbage collector cannot remove it
+        from weak-reference collections.
+
+        Cleaning up those references when an agent is removed is part of
+        implementing the model, for example::
 
             def remove(self):
                 if self.partner is not None:
