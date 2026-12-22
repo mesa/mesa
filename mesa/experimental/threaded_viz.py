@@ -242,8 +242,8 @@ class ModelRun:
                 return False
             time, parts = self._queue.popleft()
             for history, part in zip(self._history, parts):
-                # An event that is added while time is about to move on still runs
-                # at the same time, and then there is a second entry for that time
+                # A handler of TIME_ADVANCING can stop the model, and then there
+                # are two entries for the last time
                 if time == self.time:
                     history.pop()
                 history.append(part)

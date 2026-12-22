@@ -141,23 +141,22 @@ def test_an_event_driven_model_has_an_entry_for_each_time(start):
 
 
 def test_a_later_entry_for_the_same_time_replaces_the_first(start):
-    """The model can announce a time again if a handler adds an event at it."""
+    """A handler that stops the model gives a second entry for the last time."""
 
-    class Late(Arrivals):
+    class StopsInHandler(Model):
         def __init__(self):
-            super().__init__()
-            self.observe("model", ModelSignals.TIME_ADVANCING, self.add_event)
+            super().__init__(rng=1)
+            self.value = 0
+            self.observe("model", ModelSignals.TIME_ADVANCING, self.check)
 
-        def add_event(self, signal):
-            if self.waiting == 0:
-                self.schedule_event(self.arrive, at=self.time)
+        def check(self, signal):
+            if self.time == 2:
+                self.stop()
 
-    run = start(Late, [LinePlot("waiting")], queue_size=1)
+    run = start(StopsInHandler, [LinePlot("value")], queue_size=1)
     take_all(run)
     [plot] = run.get_history()
-    times = [batch["time"][0].as_py() for batch in plot]
-    assert len(times) == len(set(times))
-    assert plot[0]["waiting"][0].as_py() == 1
+    assert [batch["time"][0].as_py() for batch in plot] == [0, 1, 2]
 
 
 def test_the_space_view_draws_the_network_of_that_step(start):
