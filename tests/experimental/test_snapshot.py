@@ -664,6 +664,16 @@ def test_snapshot_from_a_pandas_series_doesnt_change_with_it(series, arrow_type)
     assert column.null_count == expected.count(None)
 
 
+def test_snapshot_from_a_concatenated_string_series():
+    """A snapshot combines all chunks of a pandas string Series."""
+    series = pd.concat([pd.Series(["a"]), pd.Series(["b"])], ignore_index=True)
+    snapshot = Columns("columns", {"value": series}).take_snapshot(0)
+
+    column = snapshot.column("value")
+    assert column.type == pa.string()
+    assert column.to_pylist() == ["a", "b"]
+
+
 def test_snapshot_replaces_nan_in_an_arrow_backed_series():
     """Arrow-backed Series distinguish NaN from an existing null."""
     values = pa.table({"value": [2.0, float("nan"), None]})
