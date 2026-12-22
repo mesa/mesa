@@ -243,7 +243,7 @@ class Model[A: Agent, S: Scenario](HasObservables):
     def steps(self) -> int:
         """The number of times `model.step()` has been called.
 
-        .. deprecated:: 3.5.6
+        .. deprecated:: 3.6.0
             Use :attr:`time` instead.
         """
         warnings.warn(
@@ -374,7 +374,7 @@ class Model[A: Agent, S: Scenario](HasObservables):
 
         Overload as needed.
 
-        .. deprecated:: 3.5.6
+        .. deprecated:: 3.6.0
             Use :meth:`run_for` or :meth:`run_until` instead. To run until the model sets
             ``running`` to False, use ``while model.running: model.run_for(1)``.
         """
