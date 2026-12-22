@@ -79,6 +79,30 @@ The final state is recorded when the run is stopped with `model.stop()`, if that
 
 ## States
 
+A `ContinuousState` starts on first assignment with rate zero. Set its numeric rate whenever the agent changes behaviour. For example, a sheep consumes energy twice as fast while running.
+
+```python
+from mesa import Agent
+from mesa.experimental.states import ContinuousState, Threshold
+
+
+class Sheep(Agent):
+    energy = ContinuousState()
+    starving = Threshold(energy, 0, "remove", "falling")
+
+    def __init__(self, model):
+        super().__init__(model)
+        self.energy = 100
+        self.energy_rate = -1
+
+    def run(self):
+        self.energy_rate = -2
+```
+
+Changing the rate preserves the current energy and updates the scheduled event. Assigning `sheep.starving = 5` changes the limit for that sheep. An infinite limit disables the threshold. For a limit that varies by agent, declare the threshold with `limit=None` and assign its limit before setting a nonzero rate.
+
+Earlier alpha releases accepted a fallback value and callable rate. Move the initial value and rate into the agent initializer and update the rate explicitly when its inputs change. Reading a threshold now returns its limit instead of the projected crossing time. For motion under acceleration, see the [tram example](https://mesa.readthedocs.io/latest/examples/experimental/tram_model.html).
+
 ```{eval-rst}
 .. automodule:: experimental.states.state
    :members:
@@ -88,7 +112,7 @@ The final state is recorded when the run is stopped with `model.stop()`, if that
 
 Signals let objects react to changes in other objects. Declare an `Observable` as a class attribute of a `HasEmitters` subclass; assigning a new value to it emits a signal to every subscribed handler. `ObservableList` does the same for a list and also signals changes made in place, and `computed_property` derives a cached value from observables.
 
-Signals are not thread-safe. Computed properties and the rates of a `ContinuousState` must not be evaluated in several threads of one process at the same time, for example by stepping two models in parallel threads. Models in separate processes, or several models used in turn in one thread, are fine.
+Signals are not thread-safe. Computed properties must not be evaluated in several threads of one process at the same time, for example by stepping two models in parallel threads. Models in separate processes, or several models used in turn in one thread, are fine.
 
 A class declares the signals it sends in the class attribute `emitted_signals`, which maps an emitter name to an enum of signal types or to a set of them. A signal that is sent directly with `notify` must be declared there. A method decorated with `emit` sends a signal each time it is called and declares that signal itself. Declarations under the same name are combined, also with those of parent classes, so a subclass adds signals by declaring a new enum. Signals are compared by their value, so two enums under one name can't have members with the same value. An emitter name can't also be the name of an observable.
 
