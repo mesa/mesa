@@ -105,20 +105,21 @@ class Agent[M: Model]:
                 self.model.unobserve("time", ObservableSignals.CHANGED, self.on_time)
                 super().remove()
         """
-        # Removing twice is a no-op; a KeyError from a removal handler still shows
-        if self in self.model.agents:
-            self.model.deregister_agent(self)
+        try:
+            if self in self.model.agents:
+                self.model.deregister_agent(self)
+        finally:
+            # A removal handler may raise after deregistration has succeeded.
+            # Finish cleanup without suppressing that exception.
+            if self not in self.model.agents:
+                registry = self.model.data_registry
+                if registry._agent_datasets:
+                    registry.remove_agent(self)
 
-        # ensures the agent is also removed from datasets
-        registry = self.model.data_registry
-        if registry._agent_datasets:
-            registry.remove_agent(self)
+                for location in self._mesa_locations:
+                    location._remove(self)
 
-        # ensures the agent also leaves the spaces of its declared locations
-        for location in self._mesa_locations:
-            location._remove(self)
-
-        self._removed = True
+                self._removed = True
 
     def step(self) -> None:
         """A single step of the agent."""
@@ -145,8 +146,8 @@ class Agent[M: Model]:
 
         Warning:
             A ``collections.abc.Sequence`` (such as a list, tuple or range),
-            a NumPy array with a length, a pandas Series or a pandas Index is
-            treated as one value per agent and must have length n; a length
+            a NumPy array with a length, a pandas Series, Index or array (such as
+            the ``.values`` of a string column) is treated as one value per agent and must have length n; a length
             mismatch raises ValueError. Strings, bytes, bytearrays,
             ``collections.UserString``, dictionaries and sets (including
             AgentSet) are broadcast instead.

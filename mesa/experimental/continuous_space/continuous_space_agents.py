@@ -57,10 +57,13 @@ class ContinuousSpaceAgent(Agent):
         """Remove and delete the agent from the model and continuous space."""
         if self._removed:
             return
-        super().remove()
-        self.space._remove_agent(self)
-        self._mesa_index = None
-        self.space = None
+        try:
+            super().remove()
+        finally:
+            if self._removed:
+                self.space._remove_agent(self)
+                self._mesa_index = None
+                self.space = None
 
     def get_neighbors_in_radius(
         self, radius: float | int = 1

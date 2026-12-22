@@ -32,7 +32,6 @@ import numpy as np
 import pandas as pd
 
 from mesa.utils import (
-    NUMPY_NUMBER_TYPES,
     fraction_to_count,
     normalize_count,
     resolve_at_most,
@@ -99,8 +98,9 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
     A sequence of length ``n`` is treated as one value per agent. This covers
     any ``collections.abc.Sequence`` -- ``list``, ``tuple``, ``range``,
     ``collections.deque``, ``array.array`` -- as well as ``numpy.ndarray``,
-    ``pandas.Series`` and ``pandas.Index``, which are sized and ordered but do
-    not register as ``Sequence``.
+    ``pandas.Series``, ``pandas.Index`` and pandas arrays such as a
+    ``Categorical`` or the ``.values`` of a string column, which are sized and
+    ordered but do not register as ``Sequence``.
 
     Strings and bytes are sequences, but treating them element-wise is almost
     never what a caller means, so they are broadcast like any other scalar, as
@@ -135,7 +135,8 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
             not ``n``.
     """
     if isinstance(
-        value, (Sequence, np.ndarray, pd.Series, pd.Index)
+        value,
+        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
     ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
         if len(value) == n:
             _warn_if_object_shared_between_agents(value)
@@ -262,8 +263,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             for agent in self:
                 if count >= at_most:
                     break
-                if (filter_func is None or filter_func(agent)) and (
-                    not agent_type or isinstance(agent, agent_type)
+                if (agent_type is None or isinstance(agent, agent_type)) and (
+                    filter_func is None or filter_func(agent)
                 ):
                     yield agent
                     count += 1
@@ -278,7 +279,6 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         n: int | float | np.integer | np.floating = 1,
         *,
         weights: str | Callable[[A], float] | Sequence[float] | None = None,
-        replace: bool = False,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
         """Select a random or weighted sample of agents from the AbstractAgentSet.
@@ -292,15 +292,18 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 - If a Callable: calls the function on each agent to compute its weight.
                 - If a Sequence: a sequence of numerical weights of the same length as the AgentSet.
                 - If None: uniform random selection. Defaults to None.
-            replace (bool, optional): Whether to sample with replacement. Defaults to False.
             inplace (bool, optional): If True, modifies the current AbstractAgentSet; otherwise, returns a new AbstractAgentSet. Defaults to False.
 
         Returns:
             AbstractAgentSet: A new or updated AbstractAgentSet containing the sampled agents.
 
         Raises:
-            ValueError: If the AgentSet is empty, n <= 0, n > len(self) when replace=False, n exceeds the number of positive weights when sampling without replacement, weights are negative, total weight <= 0, or length of weights sequence does not match the AgentSet.
+            ValueError: If the AgentSet is empty, n <= 0, n > len(self), n exceeds the number of positive weights, weights are negative, total weight <= 0, or length of weights sequence does not match the AgentSet.
             TypeError: If n or weights is of an unsupported type.
+
+        Notes:
+            - Agents are sampled without replacement, since an AgentSet holds each agent once. To draw with
+              replacement, use ``model.random.choices(agents.to_list(), weights=..., k=n)``, which returns a list.
         """
         if len(self) == 0:
             raise ValueError("Cannot sample from an empty AgentSet.")
@@ -318,9 +321,9 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                 )
             sample_size = fraction_to_count(n, len(self))
 
-        if not replace and sample_size > len(self):
+        if sample_size > len(self):
             raise ValueError(
-                f"Sample size ({sample_size}) cannot exceed AgentSet size ({len(self)}) when replace=False."
+                f"Sample size ({sample_size}) cannot exceed AgentSet size ({len(self)})."
             )
 
         if sample_size == 0:
@@ -329,61 +332,38 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         items = self.to_list()
 
         if weights is None:
-            if replace:
-                chosen = self.random.choices(items, k=sample_size)
-            else:
-                chosen = self.random.sample(items, k=sample_size)
+            chosen = self.random.sample(items, k=sample_size)
         else:
             w = _resolve_weights(items, weights)
 
-            if replace:
-                # Avoid fixed-width NumPy arithmetic in random.choices' cumulative sum.
-                w = [
-                    weight.item() if isinstance(weight, NUMPY_NUMBER_TYPES) else weight
-                    for weight in w
-                ]
-                # Scale weights only when their total overflows.
-                if not math.isfinite(sum(float(weight) for weight in w)):
-                    largest = max(w)
-                    w = [weight / largest for weight in w]
+            # Efraimidis-Spirakis (A-Res) as an exponential race in log space:
+            keys = []
+            # key = log(E) - log(wi), where E = -log(u); the smallest key wins.
+            # This avoids overflow for positive finite weights when 0 < u < 1;
+            # u == 0 is handled as +inf below.
+            for agent, wi in zip(items, w):
+                if wi > 0:
+                    u = self.random.random()
+                    key = math.log(-math.log(u)) - math.log(wi) if u > 0.0 else math.inf
+                    keys.append((key, agent))
 
-                chosen = self.random.choices(items, weights=w, k=sample_size)
+            positive_weight_count = len(keys)
+            if sample_size > positive_weight_count:
+                raise ValueError(
+                    f"Sample size ({sample_size}) cannot exceed the number of "
+                    f"agents with positive weights ({positive_weight_count})."
+                )
 
+            if (
+                sample_size == 1
+                or sample_size * _WEIGHTED_SAMPLE_SORT_RATIO <= positive_weight_count
+            ):
+                selected = heapq.nsmallest(sample_size, keys, key=lambda x: x[0])
             else:
-                # Efraimidis-Spirakis (A-Res) as an exponential race in log space:
-                keys = []
-                # key = log(E) - log(wi), where E = -log(u); the smallest key wins.
-                # This avoids overflow for positive finite weights when 0 < u < 1;
-                # u == 0 is handled as +inf below.
-                for agent, wi in zip(items, w):
-                    if wi > 0:
-                        u = self.random.random()
-                        key = (
-                            math.log(-math.log(u)) - math.log(wi)
-                            if u > 0.0
-                            else math.inf
-                        )
-                        keys.append((key, agent))
+                keys.sort(key=lambda x: x[0])
+                selected = keys[:sample_size]
 
-                positive_weight_count = len(keys)
-                if sample_size > positive_weight_count:
-                    raise ValueError(
-                        f"Sample size ({sample_size}) cannot exceed the number of "
-                        f"agents with positive weights ({positive_weight_count}) when "
-                        "replace=False."
-                    )
-
-                if (
-                    sample_size == 1
-                    or sample_size * _WEIGHTED_SAMPLE_SORT_RATIO
-                    <= positive_weight_count
-                ):
-                    selected = heapq.nsmallest(sample_size, keys, key=lambda x: x[0])
-                else:
-                    keys.sort(key=lambda x: x[0])
-                    selected = keys[:sample_size]
-
-                chosen = [agent for _, agent in selected]
+            chosen = [agent for _, agent in selected]
 
         return self._update(chosen) if inplace else self._from_iterable(chosen)
 
@@ -490,8 +470,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         uses for column assignment):
 
         - A ``collections.abc.Sequence`` (such as a list, tuple or range),
-          a NumPy array with a length, a pandas Series or a pandas Index is treated
-          as one value per agent and is assigned element-wise, in iteration order
+          a NumPy array with a length, a pandas Series, Index or array (such as
+          a ``Categorical``) is treated as one value per agent and is assigned element-wise, in iteration order
           (the same order ``get`` uses), so a ``get -> transform -> set``
           round-trip stays consistent. It must have the same length as the
           AgentSet; a length mismatch raises ``ValueError``.
@@ -666,6 +646,11 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         random (Random): The random number generator for this agent set.
 
     Notes:
+        Random operations, such as selecting random agents or shuffling, use the
+        generator stored in ``random`` and advance its state. If this generator
+        is shared with ``model.random``, these operations can affect later random
+        choices in the model, even when used only for inspection or visualization.
+
         The AgentSet maintains weak references to agents, which means that agents not
         referenced elsewhere in the program may be automatically removed from the AgentSet.
         This is the default implementation for most use cases where automatic cleanup is desired.

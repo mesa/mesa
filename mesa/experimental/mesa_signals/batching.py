@@ -193,7 +193,9 @@ class _BatchContext:
                 signal.signal_type == ObservableSignals.CHANGED
             )
             if name not in self._captured_values and not computed:
-                current_value = getattr(signal.owner, name, None)
+                # peek, so this bookkeeping read isn't a read by a computation
+                # being evaluated
+                current_value = signal.owner.peek(name)
                 try:
                     self._captured_values[name] = list(current_value)
                 except TypeError:
@@ -204,10 +206,8 @@ class _BatchContext:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.instance._batch_context = self._previous
 
-        if exc_type is not None:
-            # On exception, discard buffer
-            return False
-
+        # Dispatch even when the batch body raised: the changes it made stay,
+        # so subscribers and computed properties must still learn about them.
         if self._previous is not None:
             # Nested batch: merge buffer into parent
             for name, signals in self.buffer.items():
@@ -236,6 +236,16 @@ class _BatchContext:
 
             signal_type = signals[0].signal_type
             value = self._captured_values.get(name, None)
+
+            # A plain string is replaced by the declared member with the same
+            # value, so it is aggregated the same way. A signal type that isn't
+            # declared stays a string.
+            if not isinstance(signal_type, SignalType):
+                for member in type(self.instance).observables.get(name, ()):
+                    if member == signal_type:
+                        signal_type = member
+                        break
+
             aggregated = aggregate(signal_type, signals, value=value)
 
             for signal in aggregated:

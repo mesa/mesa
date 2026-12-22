@@ -149,6 +149,7 @@ Mesa supports event-based time progression directly on the `Model`:
 # Schedule one-off events
 model.schedule_event(some_function, at=25.0)     # At absolute time
 model.schedule_event(some_function, after=5.0)   # Relative to now
+model.schedule_event(some_function, after=5.0, function_args=[agent])  # With arguments
 
 # Cancel a scheduled event
 event = model.schedule_event(callback, at=100.0)

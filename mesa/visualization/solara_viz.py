@@ -390,11 +390,11 @@ def SpaceRendererComponent(
         for artist in itertools.chain.from_iterable(all_artists):
             artist.remove()
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             renderer.draw_agents()
-        if renderer.property_layer_mesh:
+        if renderer.property_layer_portrayal is not None:
             renderer.draw_property_layer()
 
         if renderer.post_process:
@@ -412,7 +412,7 @@ def SpaceRendererComponent(
         agents = renderer.agent_mesh if renderer.agent_mesh else None
         props = renderer.property_layer_mesh or None
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             structure = renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             agents = renderer.draw_agents()
@@ -591,7 +591,9 @@ def _build_model_init_kwargs(
     scenario_kwargs: dict[str, Any] = {}
 
     if getattr(model, "scenario", None) is not None:
-        scenario = model.scenario
+        scenario = model_parameters.get("scenario", model.scenario)
+        if not isinstance(scenario, Scenario):
+            scenario = model.scenario
         scenario_class = type(scenario)
         scenario_parameters = _get_scenario_parameters(scenario)
         model_init_params = inspect.signature(type(model).__init__).parameters
@@ -609,6 +611,9 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
+            # Preserve an explicitly supplied scenario unless parameters override it.
+            if "scenario" in kwargs and not scenario_kwargs and "rng" not in kwargs:
+                return kwargs
             # A model takes its rng from the scenario when it gets one.
             if "rng" in kwargs:
                 scenario_kwargs["rng"] = kwargs.pop("rng")
@@ -640,7 +645,7 @@ def ModelController(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
     """
     playing = solara.use_reactive(False)
-    running = solara.use_reactive(True)
+    running = solara.use_reactive(not model.value.stopped)
 
     if model_parameters is None:
         model_parameters = {}
@@ -697,10 +702,13 @@ def ModelController(
     @function_logger(__name__)
     def do_step():
         """Advance the model by the number of steps specified by the render_interval slider."""
+        if model.value.stopped:
+            running.value = False
+            return
         if playing.value:
             for _ in range(render_interval.value):
                 model.value.step()
-                running.value = model.value.running
+                running.value = not model.value.stopped
                 if not playing.value or not running.value:
                     break
             if not use_threads.value:
@@ -709,7 +717,7 @@ def ModelController(
         else:
             for _ in range(render_interval.value):
                 model.value.step()
-                running.value = model.value.running
+                running.value = not model.value.stopped
                 if not running.value:
                     break
             force_update()
@@ -727,7 +735,6 @@ def ModelController(
         error_message.set(None)
         needs_reset.value = False
         playing.value = False
-        running.value = True
         visualization_pause_event.clear()
         _mesa_logger.log(
             10,
@@ -749,6 +756,7 @@ def ModelController(
             return
 
         model.value = new_model
+        running.value = not new_model.stopped
         if renderer is not None:
             renderer.value = copy_renderer(renderer.value, model.value)
             force_update()
@@ -1066,6 +1074,7 @@ def copy_renderer(renderer: SpaceRenderer, model: Model):
         "draw_space_kwargs",
         "draw_agent_kwargs",
         "space_mesh",
+        "_structure_enabled",
         "agent_mesh",
         "property_layer_mesh",
         "post_process_func",

@@ -70,13 +70,59 @@ def test_continuous_space():
         [[5, 5], [0, 10]],
         [[0, 10], [5, 5]],
         [[0, 0], [0, 0]],
+        [[np.nan, 10], [0, 10]],
+        [[0, 10], [0, np.nan]],
     ],
-    ids=["reversed-x", "reversed-y", "zero-width-x", "zero-width-y", "zero-size"],
+    ids=[
+        "reversed-x",
+        "reversed-y",
+        "zero-width-x",
+        "zero-width-y",
+        "zero-size",
+        "nan-lower",
+        "nan-upper",
+    ],
 )
 def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
     """Each lower bound must be less than its upper bound (#4661)."""
     with pytest.raises(ValueError, match="lower bound must be less than"):
         ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        10,
+        [0, 10],
+        [[0], [10]],
+        [[0, 10, 20], [0, 10, 20]],
+        [[[0, 10]]],
+        np.empty((0, 2)),
+    ],
+    ids=["0d", "1d", "one-column", "three-columns", "3d", "empty"],
+)
+def test_continuous_space_rejects_invalid_dimensions_shape(dimensions):
+    """Dimensions must be a non-empty 2D array of shape (n_dims, 2)."""
+    with pytest.raises(ValueError, match=r"shape \(n_dims, 2\)"):
+        ContinuousSpace(dimensions, random=Model(rng=42).random)
+
+
+def test_continuous_space_copies_dimensions():
+    """Translating the input bounds for another tile leaves the first space unchanged."""
+    model = Model(rng=42)
+    dimensions = np.array([[0, 10], [0, 10]], dtype=np.float64)
+    space = ContinuousSpace(dimensions, torus=True, random=model.random)
+    ContinuousSpaceAgent(space, model, position=[1, 5])
+
+    dimensions[0] += 10
+
+    assert space.dimensions.tolist() == [[0, 10], [0, 10]]
+    assert (space.x_min, space.x_max) == (0, 10)
+    assert space.in_bounds([1, 5])
+    assert space.in_bounds([[1, 5], [9, 5]])
+    assert space.torus_correct([29, 5]).tolist() == [9, 5]
+    distances, _ = space.calculate_distances([29, 5])
+    assert distances.tolist() == [2]
 
 
 def test_continuous_agent():
@@ -323,6 +369,52 @@ def test_in_bounds_edges_and_dimensions():
     message = "point has 2 coordinates, but the space has 1 dimension$"
     with pytest.raises(ValueError, match=message):
         line.in_bounds([1.0, 2.0])
+
+
+def test_float32_bounds_match_agent_placement():
+    """Single and batched float32 points follow the same bounds as placement."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 0.1], [0, 1]], torus=False, random=model.random)
+
+    # The nearest float32 to 0.1 lies just above the upper bound.
+    outside = np.array([0.1, 0.5], dtype=np.float32)
+    assert not space.in_bounds(outside)
+    assert not space.in_bounds(outside[None, :])
+    with pytest.raises(ValueError, match="outside the bounds of the space"):
+        ContinuousSpaceAgent(space, model, position=outside)
+
+    inside = np.array([0.05, 0.5], dtype=np.float32)
+    assert space.in_bounds(inside)
+    assert space.in_bounds(inside[None, :])
+    agent = ContinuousSpaceAgent(space, model, position=inside)
+    np.testing.assert_array_equal(agent.position, inside)
+
+
+def test_torus_wraps_float32_point_above_upper_bound():
+    """A float32 point just outside the torus wraps like its float64 equivalent."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 0.1], [0, 1]], torus=True, random=model.random)
+    point = np.array([0.1, 0.5], dtype=np.float32)
+
+    expected = space.torus_correct(point.astype(float))
+    np.testing.assert_array_equal(space._wrap_point(point), expected)
+
+
+def test_torus_roundoff_keeps_position_in_bounds():
+    """Moving just below the lower bound must not wrap past the upper bound."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[-0.1, 0.2], [0, 1]], torus=True, random=model.random)
+    agent = ContinuousSpaceAgent(space, model, position=[0.18, 0.5])
+
+    point = agent.position + np.array([-0.28, 0.0])
+    agent.position = point
+    assert space.in_bounds(agent.position)
+    assert space.in_bounds(agent.position[None, :])
+    np.testing.assert_array_equal(space.torus_correct(point), [0.2, 0.5])
+
+    batch = np.array([point, [0.0, 1.75]])
+    np.testing.assert_array_equal(space.torus_correct(batch), [[0.2, 0.5], [0.0, 0.75]])
+    assert np.isnan(space.torus_correct([np.nan, 0.5])[0])
 
 
 def test_in_bounds_several_points():
@@ -1224,3 +1316,42 @@ def test_toroidal_difference_vector_empty_space():
 
     assert result.shape == (0, 2)
     assert result.dtype == np.dtype(float)
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_single_nearest_neighbor_after_removal(torus):
+    """Single-neighbor queries preserve creation-order ties after removal."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    query = ContinuousSpaceAgent(space, model, position=(5, 5))
+    removed = ContinuousSpaceAgent(space, model, position=(9, 9))
+    earlier = ContinuousSpaceAgent(space, model, position=(4, 5))
+    later = ContinuousSpaceAgent(space, model, position=(6, 5))
+
+    removed.remove()
+
+    neighbors, distances = query.get_nearest_neighbors(k=1)
+    assert neighbors == [earlier]
+    np.testing.assert_allclose(distances, [1.0])
+
+    # The closest agent should win when the tie disappears.
+    later.position = (5, 5)
+    neighbors, distances = query.get_nearest_neighbors(k=1)
+    assert neighbors == [later]
+    np.testing.assert_allclose(distances, [0.0])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_single_nearest_neighbor_nan_distance_fallback(torus):
+    """Single-neighbor queries retain the fallback for NaN distances."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+
+    agent = ContinuousSpaceAgent(space, model, position=(5, 5))
+
+    neighbors, distances = space.get_k_nearest_agents((np.nan, 5), k=1)
+
+    assert neighbors == [agent]
+    assert distances.shape == (1,)
+    assert np.isnan(distances[0])

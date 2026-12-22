@@ -100,7 +100,7 @@ class PropertyLayerStyle:
 
     User facing component to control how property layers are drawn.
     Allows specifying properties like colormap, single color, value limits
-    (vmin, vmax), transparency (alpha) and colorbar visibility.
+    (vmin, vmax), transparency (alpha), colorbar visibility and the colorbar label.
 
     Note: vmin and vmax are the lower and upper bounds for the colorbar and the data is
     normalized between these values for color/colormap rendering. If they are not
@@ -126,9 +126,11 @@ class PropertyLayerStyle:
     colorbar: bool = True
     vmin: float | None = None
     vmax: float | None = None
+    # The colorbar's label, the layer's name if None
+    colorbar_label: str | None = None
 
     def __post_init__(self):
-        """Validate the color choice and the value range."""
+        """Validate the color choice, the value range and the colorbar label."""
         if self.color is not None and self.colormap is not None:
             raise ValueError("Specify either 'color' or 'colormap', not both.")
         if self.color is None and self.colormap is None:
@@ -137,3 +139,5 @@ class PropertyLayerStyle:
             raise ValueError(
                 f"vmin ({self.vmin}) must be less than or equal to vmax ({self.vmax})"
             )
+        if self.colorbar_label is not None and not self.colorbar:
+            raise ValueError("colorbar_label needs colorbar=True")

@@ -96,6 +96,11 @@ def PlotMatplotlib(
         ax.set_ylabel(measure)
     elif isinstance(measure, dict):
         for m, color in measure.items():
+            if color is None:
+                raise ValueError(
+                    f"Color for measure '{m}' cannot be None; "
+                    "provide a color or use a list of measures instead."
+                )
             ax.plot(df.loc[:, m], label=m, color=color)
         ax.legend(loc="best")
     elif isinstance(measure, list | tuple):
@@ -106,8 +111,7 @@ def PlotMatplotlib(
     ax.set_xlabel("Step")
     # Set integer x axis
     ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
-    if grid:
-        ax.grid(True)
+    ax.grid(grid)
 
     if post_process is not None:
         post_process(ax)
