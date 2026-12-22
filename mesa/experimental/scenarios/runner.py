@@ -247,6 +247,9 @@ def run_scenarios(
 
     Returns: a Store instance
 
+    Warns:
+        UserWarning: if any run failed or was aborted. The other runs are kept.
+
     """
     if store is None:
         store = InMemoryStore()
@@ -264,6 +267,7 @@ def run_scenarios(
     scenarios = list(scenarios)
     writer = store.writer()
     store.write_scenarios(scenarios, config)
+    failures: list[FailureInfo] = []
 
     def _bar(iterable):
         if not progress:
@@ -284,6 +288,7 @@ def run_scenarios(
         else:
             run_id = RunId(scenario.scenario_id, scenario.replication_id)
             store.mark_failed(run_id, failure)
+            failures.append(failure)
 
     if executor is None:
         # Sequential: run in the loop so the bar advances per scenario.
@@ -314,15 +319,24 @@ def run_scenarios(
                     )
                 _record(scenario, result)
         except BrokenExecutor as e:
-            cause = e.__cause__ or e
+            failure = FailureInfo(
+                origin=FailureOrigin.ABORTED,
+                exception_type=type(e).__name__,
+                message=str(e),
+                traceback="".join(traceback.format_exception(e)),
+            )
             for entry in list(store.pending()):
-                store.mark_aborted(
-                    entry,
-                    FailureInfo(
-                        origin=FailureOrigin.ABORTED,
-                        exception_type=type(cause).__name__,
-                        message=str(cause),
-                        traceback="".join(traceback.format_exception(e)),
-                    ),
-                )
+                store.mark_aborted(entry, failure)
+                failures.append(failure)
+
+    if failures:
+        first = failures[0]
+        warnings.warn(
+            f"{len(failures)} of {len(scenarios)} runs did not succeed. First error "
+            f"({first.origin.value}): {first.exception_type}: "
+            f"{first.message.rstrip().removesuffix('.')}. "
+            "See store.failed() and store.aborted() for details.",
+            UserWarning,
+            stacklevel=2,
+        )
     return store

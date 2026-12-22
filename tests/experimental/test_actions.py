@@ -1120,7 +1120,7 @@ class TestAgentRemoval:
         model = Model()
         agent = agent_class(model)
         agent.watcher = Watcher()
-        agent.subscribers["key"].append(weakref.WeakMethod(agent.watcher.handler))
+        agent.subscribers["key"]["watcher"] = weakref.WeakMethod(agent.watcher.handler)
         agent.kept = agent.start_action(TrackedAction(agent))
         agent.kept.interrupt()
 
