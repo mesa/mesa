@@ -405,7 +405,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     def stop(self) -> None:
         """End the run for good and leave the model readable.
-        
+
         After a stop, ``run_for``, ``run_until`` and ``step`` raise, so the
         state and the recorded data stay as the run left them. A run that is
         active when ``stop()`` is called returns after the current event, and
