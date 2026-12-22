@@ -374,8 +374,14 @@ def run_scenarios(
                 message=str(e),
                 traceback="".join(traceback.format_exception(e)),
             )
-            for entry in list(store.pending()):
-                store.mark_aborted(entry, failure)
+            # Runs that were canceled above never started, so those stay pending
+            canceled = {
+                RunId(scenario.scenario_id, scenario.replication_id)
+                for future, scenario in futures.items()
+                if future.cancelled()
+            }
+            for run_id in store.pending().keys() - canceled:
+                store.mark_aborted(run_id, failure)
                 failures.append(failure)
 
     n_failed = sum(f.origin is not FailureOrigin.ABORTED for f in failures)

@@ -3,7 +3,12 @@
 import pickle
 import threading
 import warnings
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import (
+    BrokenExecutor,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+)
 
 import numpy as np
 import pandas as pd
@@ -373,6 +378,48 @@ def test_max_failures_in_a_process_pool():
 
     assert len(store.failed()) == e.value.n_failed
     assert len(store.failed()) + len(store.pending()) == 200
+
+
+def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
+    """Only the runs that had started are aborted if the pool breaks after the stop."""
+
+    class _StartedRun(Future):
+        """A run that can't be canceled, and whose worker dies after the attempt."""
+
+        def cancel(self):
+            self.set_exception(BrokenExecutor("worker died"))
+            return False
+
+    class _Executor:
+        """The first run fails, the second has started and the others are waiting."""
+
+        def __init__(self):
+            self.n_submitted = 0
+
+        def submit(self, fn, *args):
+            self.n_submitted += 1
+            if self.n_submitted == 2:
+                return _StartedRun()
+            future = Future()
+            if self.n_submitted == 1:
+                future.set_result(fn(*args))
+            return future
+
+    store = InMemoryStore()
+    with pytest.raises(TooManyFailuresException, match="4 runs were not started") as e:
+        run_scenarios(
+            [Scenario(x=i, should_fail=True) for i in range(6)],
+            _ConditionalConfig(_DummyModel, until=3),
+            executor=_Executor(),
+            store=store,
+            progress=False,
+            max_failures=0,
+        )
+
+    assert e.value.n_failed == 1
+    assert len(store.failed()) == 1
+    assert len(store.aborted()) == 1
+    assert len(store.pending()) == e.value.n_pending == 4
 
 
 def test_max_failures_does_not_count_aborted_runs():
