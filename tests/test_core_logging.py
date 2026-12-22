@@ -226,9 +226,8 @@ def test_one_record_per_executed_event(debug):
     assert sum("executing Walker" in m for m in messages(debug)) == 5
 
 
-def test_nothing_is_described_while_debug_is_off():
+def test_nothing_is_described_while_debug_is_off(info):
     """With DEBUG off, no message is built anywhere in a run."""
-    assert not logging.getLogger(LOGGER).isEnabledFor(logging.DEBUG)
     with mock.patch.object(events, "_describe", side_effect=AssertionError):
         model = Clock()
         walker = Walker(model)
