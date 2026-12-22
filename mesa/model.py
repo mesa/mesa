@@ -433,7 +433,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         *,
         at: float | None = None,
         after: float | None = None,
-        priority: Priority = Priority.DEFAULT,
+        priority: Priority | int = Priority.DEFAULT,
         function_args: list[Any] | None = None,
         function_kwargs: dict[str, Any] | None = None,
     ) -> Event:
@@ -489,7 +489,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self,
         function: Callable,
         schedule: Schedule,
-        priority: Priority = Priority.DEFAULT,
+        priority: Priority | int = Priority.DEFAULT,
         *,
         function_args: list[Any] | None = None,
         function_kwargs: dict[str, Any] | None = None,

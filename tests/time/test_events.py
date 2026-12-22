@@ -93,6 +93,15 @@ class TestEventCreation:
         assert event.function_args == []
         assert event.function_kwargs == {}
 
+    @pytest.mark.parametrize("priority", [1, 5, 10])
+    def test_accepts_integer_priority(self, priority):
+        event = Event(10, _noop, priority=priority)
+        assert event.priority == Priority(priority).value
+
+    def test_rejects_invalid_integer_priority(self):
+        with pytest.raises(ValueError):
+            Event(10, _noop, priority=2)
+
     def test_with_args_and_kwargs(self):
         fn = MagicMock()
         event = Event(
@@ -1002,6 +1011,39 @@ class TestEventListDuplicateAdd:
         assert len(event_list) == 1
 
 
+class TestModelSchedulingPriority:
+    @pytest.mark.parametrize("priority", [1, 5, 10])
+    def test_schedule_event_accepts_integer_priority(self, priority):
+        model = Model()
+        event = model.schedule_event(_noop, at=1, priority=priority)
+        assert event.priority == Priority(priority).value
+
+    @pytest.mark.parametrize("priority", [1, 5, 10])
+    def test_schedule_recurring_accepts_integer_priority(self, priority):
+        model = Model()
+        generator = model.schedule_recurring(
+            _noop,
+            Schedule(interval=1.0, start=1.0),
+            priority=priority,
+        )
+        assert generator.priority is Priority(priority)
+        generator.cancel()
+
+    def test_schedule_event_rejects_invalid_integer_priority(self):
+        model = Model()
+        with pytest.raises(ValueError):
+            model.schedule_event(_noop, at=1, priority=2)
+
+    def test_schedule_recurring_rejects_invalid_integer_priority(self):
+        model = Model()
+        with pytest.raises(ValueError):
+            model.schedule_recurring(
+                _noop,
+                Schedule(interval=1.0, start=1.0),
+                priority=2,
+            )
+
+
 class TestEventGeneratorInit:
     def test_defaults(self, setup):
         model, fn = setup
@@ -1018,6 +1060,17 @@ class TestEventGeneratorInit:
         model, fn = setup
         gen = EventGenerator(model, fn, Schedule(), priority=Priority.HIGH)
         assert gen.priority == Priority.HIGH
+
+    @pytest.mark.parametrize("priority", [1, 5, 10])
+    def test_accepts_integer_priority(self, setup, priority):
+        model, fn = setup
+        gen = EventGenerator(model, fn, Schedule(), priority=priority)
+        assert gen.priority is Priority(priority)
+
+    def test_rejects_invalid_integer_priority(self, setup):
+        model, fn = setup
+        with pytest.raises(ValueError):
+            EventGenerator(model, fn, Schedule(), priority=2)
 
     def test_rejects_non_callable(self):
         model = Model()

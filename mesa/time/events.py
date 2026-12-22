@@ -139,7 +139,7 @@ class Event:
         self,
         time: int | float,
         function: Callable[..., None],
-        priority: Priority = Priority.DEFAULT,
+        priority: Priority | int = Priority.DEFAULT,
         function_args: list[Any] | None = None,
         function_kwargs: dict[str, Any] | None = None,
     ) -> None:
@@ -155,6 +155,7 @@ class Event:
         super().__init__()
         check_time(time)
         self.time = time
+        priority = Priority(priority)
         self.priority = priority.value
         self._canceled = False
 
@@ -333,7 +334,7 @@ class EventGenerator:
         model: Model,
         function: Callable[..., None],
         schedule: Schedule,
-        priority: Priority = Priority.DEFAULT,
+        priority: Priority | int = Priority.DEFAULT,
         function_args: list[Any] | None = None,
         function_kwargs: dict[str, Any] | None = None,
     ) -> None:
@@ -351,7 +352,7 @@ class EventGenerator:
         self.function = create_callable_reference(function)
         self._agent_owned, self._fn_name, self._agent_ref = _track_owner(function)
         self.schedule = schedule
-        self.priority = priority
+        self.priority = Priority(priority)
         self.function_args = function_args if function_args else []
         self.function_kwargs = function_kwargs if function_kwargs else {}
 
