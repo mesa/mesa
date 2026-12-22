@@ -1083,12 +1083,17 @@ class HasEmitters:
         if observable_name is ALL and names and not keys:
             raise ValueError(f"Signal {signal_type} not supported by any Observable")
         # Subscribing a handler again keeps one subscription, so it is called once.
-        # An entry whose handler is gone is replaced, as its key may be reused.
+        # An entry whose handler is gone is replaced, as its key may be reused. It
+        # is deleted first, because a dict keeps a reassigned key in its old place,
+        # and handlers are called in the order they subscribed.
         handler_key = _handler_key(handler_ref())
         for key in keys:
             handlers = subs_dict[key]
             existing = handlers.get(handler_key)
-            if existing is None or existing() is None:
+            if existing is not None and existing() is None:
+                del handlers[handler_key]
+                existing = None
+            if existing is None:
                 handlers[handler_key] = handler_ref
 
     def peek(self, name: str, default: Any = None) -> Any:

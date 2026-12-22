@@ -2835,12 +2835,19 @@ def test_handler_of_an_unhashable_object_can_be_observed_and_unobserved():
 
 
 def test_observe_replaces_a_dead_handler_under_the_same_key():
-    """A new object can get the id of a collected one; it is still subscribed."""
+    """A new object can get the id of a collected one; it is still subscribed.
+
+    It is called after the handlers that subscribed after the dead one, since
+    handlers are called in the order they subscribed.
+    """
     emitter = CopyEmitter()
-    listener = _Listener()
+    log = []
+    listener = _Listener(log)
+    later = _Listener(log)
     emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
     key = ("value", ObservableSignals.CHANGED)
     (handler_key,) = emitter.subscribers[key]
+    emitter.observe("value", ObservableSignals.CHANGED, later.handler)
 
     # What is left under that key once a listener with this id was collected
     gone = _Listener()
@@ -2853,4 +2860,4 @@ def test_observe_replaces_a_dead_handler_under_the_same_key():
     emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
     emitter.value = 1
 
-    assert listener.calls == [(listener, 1)]
+    assert log == [(later, 1), (listener, 1)]
