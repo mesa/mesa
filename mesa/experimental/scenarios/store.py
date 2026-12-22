@@ -38,6 +38,10 @@ class RunId:
     replication_id: int
 
 
+ID_COLUMNS = tuple(field.name for field in fields(RunId))
+"""The columns that identify a run in stored outputs."""
+
+
 @dataclass
 class RunRecord:
     """All state associated with a single run."""

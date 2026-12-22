@@ -218,9 +218,8 @@ class Trader(CellAgent):
         # 1. identify all possible moves
 
         neighboring_cells = [
-            cell
-            for cell in self.cell.get_neighborhood(self.vision, include_center=True)
-            if cell.is_empty
+            *self.cell.get_neighborhood(self.vision).select(lambda cell: cell.is_empty),
+            self.cell,
         ]
 
         if not neighboring_cells:

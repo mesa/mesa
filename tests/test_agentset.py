@@ -8,6 +8,7 @@ import weakref
 from random import Random
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from mesa.agent import Agent
@@ -553,6 +554,18 @@ def test_agentset_set_element_wise():
     assert agentset.get("energy") == list(range(5))
     agentset.set("energy", (100, 200, 300, 400, 500))
     assert agentset.get("energy") == [100, 200, 300, 400, 500]
+
+    # a pandas array, such as the Categorical from pd.cut, is element-wise too
+    agentset.set("energy", [5, 15, 25, 35, 45])
+    groups = pd.cut(agentset.get("energy"), bins=[0, 20, 50], labels=["low", "high"])
+    agentset.set("group", groups)
+    assert [str(group) for group in agentset.get("group")] == [
+        "low",
+        "low",
+        "high",
+        "high",
+        "high",
+    ]
 
     # a scalar is broadcast to every agent
     agentset.set("energy", 7)
