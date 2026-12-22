@@ -535,6 +535,7 @@ def test_run_scenarios_disk_store_schema_survives_real_parallel_execution(tmp_pa
     assert list(full_output["results"]["value"]) == [0, 1, 2, 3, 4]
 
 
+@pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
 def test_run_scenarios_disk_store_without_schema_hits_corner_case(tmp_path):
     """Without an explicit schema, the same corner case is a real, reproducible failure.
 
