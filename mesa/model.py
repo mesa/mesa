@@ -399,7 +399,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if self._agent_removal_callbacks:
             for callback in tuple(self._agent_removal_callbacks):
                 callback(agent)
-                
+
     def step(self) -> None:
         """A single step. Fill in here."""
 
