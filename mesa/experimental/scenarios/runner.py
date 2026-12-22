@@ -334,7 +334,8 @@ def run_scenarios(
         first = failures[0]
         warnings.warn(
             f"{len(failures)} of {len(scenarios)} runs did not succeed. First error "
-            f"(while {first.origin.value}): {first.exception_type}: {first.message}. "
+            f"({first.origin.value}): {first.exception_type}: "
+            f"{first.message.rstrip().removesuffix('.')}. "
             "See store.failed() and store.aborted() for details.",
             UserWarning,
             stacklevel=2,

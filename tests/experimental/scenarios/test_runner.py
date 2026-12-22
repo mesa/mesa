@@ -280,7 +280,9 @@ def test_run_scenarios_aborts_on_broken_pool():
     scenarios = [Scenario(x=i) for i in range(4)]
     with (
         ProcessPoolExecutor(max_workers=2) as ex,
-        pytest.warns(UserWarning, match="4 of 4 runs"),
+        pytest.warns(
+            UserWarning, match=r"4 of 4 runs.*\(aborted\).*[^.]\. See store\.failed"
+        ),
     ):
         store = run_scenarios(
             scenarios,
