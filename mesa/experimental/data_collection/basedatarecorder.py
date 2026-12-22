@@ -366,8 +366,9 @@ class BaseDataRecorder(ABC):
         name = dataset.name
         self._check_dataset(dataset)
 
-        self._recordings[name] = _Recording(_to_policy(policy))
+        recording = _Recording(_to_policy(policy))
         self._initialize_dataset_storage(name, dataset)
+        self._recordings[name] = recording
 
     def _check_dataset(self, dataset: DataSet) -> None:
         """Refuse a dataset this recorder does not record, or already records.

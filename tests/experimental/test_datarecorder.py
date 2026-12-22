@@ -539,6 +539,72 @@ def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
 
 
 @pytest.mark.parametrize(
+    ("recorder_class", "suffix", "storage_attributes"),
+    [
+        (JSONDataRecorder, "json", ("data",)),
+        (
+            ParquetDataRecorder,
+            "parquet",
+            ("buffers", "_buffered_rows", "_has_written"),
+        ),
+        (SQLDataRecorder, "sqlite", ("metadata",)),
+    ],
+)
+def test_failed_add_dataset_preserves_existing_output(
+    tmp_path, recorder_class, suffix, storage_attributes
+):
+    """A storage collision leaves a live recorder unchanged."""
+    model = MockModel(n=1)
+    model.model_val = 10
+    dataset = model.data_registry.datasets["model_data"]
+    path = tmp_path / f"model_data.{suffix}"
+    storage_options = (
+        {"db_path": str(path)}
+        if recorder_class is SQLDataRecorder
+        else {"output_dir": tmp_path}
+    )
+
+    original = recorder_class(
+        model, {"model_data": RecordingPolicy()}, **storage_options
+    )
+    original.collect()
+    assert original.get_table_dataframe("model_data")["model_val"].tolist() == [10]
+    if recorder_class is JSONDataRecorder:
+        original.save_to_json()
+    before = path.read_bytes()
+
+    recorder = recorder_class(model, if_exists="fail", **storage_options)
+    model.model_val = 99
+    for _ in range(2):
+        with pytest.raises(ValueError, match="already exists"):
+            recorder.add_dataset(dataset)
+
+    recorder.collect()
+    assert recorder.get_all_dataframes() == {}
+    if recorder_class is JSONDataRecorder:
+        recorder.save_to_json()
+    assert path.read_bytes() == before
+    assert all(not getattr(recorder, attr) for attr in storage_attributes)
+
+    valid_dataset = model.data_registry.track_model(
+        model, "other_data", fields=["model_val"]
+    )
+    recorder.add_dataset(valid_dataset)
+    recorder.collect()
+    frames = recorder.get_all_dataframes()
+    assert set(frames) == {"other_data"}
+    assert frames["other_data"]["model_val"].tolist() == [99]
+    if recorder_class is SQLDataRecorder:
+        assert original.get_table_dataframe("model_data").to_dict("records") == [
+            {"time": 0.0, "model_val": 10}
+        ]
+    else:
+        if recorder_class is JSONDataRecorder:
+            recorder.save_to_json()
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
     "recorder_class", [JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder]
 )
 def test_recorders_reject_invalid_if_exists(tmp_path, recorder_class):
