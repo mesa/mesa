@@ -150,6 +150,22 @@ def test_none_and_nan_are_missing(model):
     assert snapshot.column("wealth").to_pylist() == [None, None, 1]
 
 
+def test_missing_string_requires_none(model):
+    """NaN is a float and cannot stand in for a missing string."""
+    first, second, third = model.agents
+    first.status = "active"
+    second.status = math.nan
+    third.status = "inactive"
+    dataset = AgentDataSet("walkers", model.agents, fields="status")
+
+    with pytest.raises(TypeError, match="column 'status' of DataSet 'walkers'"):
+        dataset.take_snapshot(0)
+
+    second.status = None
+    snapshot = dataset.take_snapshot(1)
+    assert snapshot.column("status").to_pylist() == ["active", None, "inactive"]
+
+
 def test_nan_in_numpy_and_arrow_columns_is_missing():
     """NaN from NumPy or from an Arrow array becomes a missing value."""
     values = np.array([1.0, np.nan])
