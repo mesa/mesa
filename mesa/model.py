@@ -444,7 +444,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             Datasets stay open, so a model can replace its whole population and keep
             recording. Use ``model.data_registry.close()`` to close them.
 
+        Raises:
+            RuntimeError: If called by a handler of TIME_ADVANCING.
+
         """
+        # Removing an agent can cancel events, so refuse this before any agent is
+        # removed rather than halfway
+        self._event_list._check_unlocked()
         # we need to wrap keys in a list to avoid a RunTimeError: dictionary changed size during iteration
         for agent in list(self._all_agents):
             agent.remove()

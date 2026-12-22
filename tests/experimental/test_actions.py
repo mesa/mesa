@@ -2788,6 +2788,24 @@ class TestOnIdle:
         assert agent._wake_event is None
 
 
+def test_time_advancing_handler_cannot_remove_all_agents():
+    """Removing all agents in a TIME_ADVANCING handler doesn't stop halfway."""
+    model = Model()
+    agents = [Agent(model), Agent(model), ActionAgent(model)]
+
+    def on_advancing(signal):
+        model.remove_all_agents()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(1)
+    assert list(model.agents) == agents
+
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.remove_all_agents()
+    assert len(model.agents) == 0
+
+
 @pytest.mark.parametrize(
     "call", ["start", "resume", "interrupt", "cancel", "interrupt_for", "remove"]
 )

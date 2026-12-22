@@ -351,7 +351,9 @@ class Threshold:
     starts when it is first read, and that read schedules the event of the
     threshold. If a data recorder does the first read, this raises a
     ``RuntimeError``, because no events can be scheduled while the model sends
-    ``ModelSignals.TIME_ADVANCING``.
+    ``ModelSignals.TIME_ADVANCING``. If you catch that error and run the model
+    again, the run finishes, but the threshold doesn't fire until the state, its
+    rate or the limit is changed.
     """
 
     def __init__(
