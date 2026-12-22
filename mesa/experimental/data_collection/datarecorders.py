@@ -31,13 +31,21 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from .basedatarecorder import BaseDataRecorder, DatasetConfig, _concat_snapshots
+from .basedatarecorder import BaseDataRecorder, _concat_snapshots
+from .recording_policy import RecordingPolicy
 from .snapshot import TIME_FIELD, Snapshot
 
 if TYPE_CHECKING:
     from mesa.model import Model
 
 IfExists = Literal["replace", "fail"]
+
+
+def _check_window_size(window_size: int | None) -> int | None:
+    """Return the window size, or raise if it is not a positive number or None."""
+    if window_size is not None and window_size <= 0:
+        raise ValueError(f"window_size must be > 0 or None, got {window_size}")
+    return window_size
 
 
 def _check_if_exists(if_exists: str) -> IfExists:
@@ -75,19 +83,27 @@ class DataRecorder(BaseDataRecorder):
     def __init__(
         self,
         model: Model,
-        config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
+        config: dict[str, RecordingPolicy | dict[str, Any]] | None = None,
+        window_size: int | None = None,
     ):
-        """Initialize the recorder and subscribe to model observables."""
+        """Initialize the recorder and subscribe to model observables.
+
+        Args:
+            model: The model to observe.
+            config: Mapping of dataset names to the policy for recording them.
+            window_size: The number of snapshots to keep per dataset, or None
+                to keep all of them. For a TableDataSet each snapshot holds the
+                rows added since the previous one, so the window keeps the rows
+                of the last ``window_size`` recordings.
+        """
+        self.window_size = _check_window_size(window_size)
         self.storage: dict[str, DatasetStorage] = {}
         super().__init__(model, config)
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize storage with deque for efficient windowing."""
-        config = self.configs[dataset_name]
-        maxlen = config.window_size if config.window_size else None
-
         self.storage[dataset_name] = DatasetStorage(
-            blocks=deque(maxlen=maxlen),
+            blocks=deque(),
             metadata={"initialized": True, "type": type(dataset).__name__.lower()},
         )
 
@@ -100,7 +116,6 @@ class DataRecorder(BaseDataRecorder):
     ) -> None:
         """Store a snapshot with automatic window management."""
         storage = self.storage[dataset_name]
-        config = self.configs[dataset_name]
 
         # An empty snapshot stores no block, so the last block may belong to an
         # earlier time.
@@ -108,7 +123,7 @@ class DataRecorder(BaseDataRecorder):
             self._forget(storage, storage.blocks.pop()[1])
         if snapshot.num_rows == 0:
             return
-        if config.window_size and len(storage.blocks) >= config.window_size:
+        if self.window_size and len(storage.blocks) >= self.window_size:
             self._forget(storage, storage.blocks.popleft()[1])
 
         storage.blocks.append((time, snapshot))
@@ -156,11 +171,11 @@ class DataRecorder(BaseDataRecorder):
             "memory_mb": self.estimate_memory_usage(),
             "datasets_detail": {
                 name: {
-                    "enabled": self.configs[name].enabled,
-                    "interval": self.configs[name].interval,
+                    "enabled": self._recordings[name].enabled,
+                    "interval": self._recordings[name].policy.interval,
                     "blocks": len(storage.blocks),
                     "rows": storage.total_rows,
-                    "next_collection": self.configs[name]._next_collection,
+                    "last_recorded": self._recordings[name].last_time,
                     "type": storage.metadata.get("type", "unknown"),
                 }
                 for name, storage in self.storage.items()
@@ -192,11 +207,22 @@ class JSONDataRecorder(BaseDataRecorder):
     def __init__(
         self,
         model,
-        config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
+        config: dict[str, RecordingPolicy | dict[str, Any]] | None = None,
         output_dir=".",
         if_exists: IfExists = "replace",
+        window_size: int | None = None,
     ):
-        """Initialize JSON Recorder."""
+        """Initialize JSON Recorder.
+
+        Args:
+            model: The model to observe.
+            config: Mapping of dataset names to the policy for recording them.
+            output_dir: The directory to write the files to.
+            if_exists: What to do with existing files.
+            window_size: The number of snapshots to keep per dataset, or None
+                to keep all of them.
+        """
+        self.window_size = _check_window_size(window_size)
         self.if_exists = _check_if_exists(if_exists)
         self.output_dir = pathlib.Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -204,11 +230,11 @@ class JSONDataRecorder(BaseDataRecorder):
         super().__init__(model, config)
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
-        """Initialize an empty deque, bounded by the dataset's window_size."""
+        """Initialize an empty deque, bounded by the recorder's window_size."""
         filepath = self.output_dir / f"{dataset_name}.json"
         if self.if_exists == "fail" and filepath.exists():
             raise ValueError(f"Dataset file already exists: {filepath}")
-        self.data[dataset_name] = deque(maxlen=self.configs[dataset_name].window_size)
+        self.data[dataset_name] = deque(maxlen=self.window_size)
 
     def _store_dataset_snapshot(
         self,
@@ -251,7 +277,7 @@ class JSONDataRecorder(BaseDataRecorder):
             "details": {
                 name: {
                     "snapshots": len(snapshots),
-                    "enabled": self.configs[name].enabled,
+                    "enabled": self._recordings[name].enabled,
                 }
                 for name, snapshots in self.data.items()
             },
@@ -286,7 +312,7 @@ class ParquetDataRecorder(BaseDataRecorder):
     def __init__(
         self,
         model,
-        config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
+        config: dict[str, RecordingPolicy | dict[str, Any]] | None = None,
         output_dir: str = ".",
         if_exists: IfExists = "replace",
     ):
@@ -415,11 +441,11 @@ class ParquetDataRecorder(BaseDataRecorder):
                 row_count += pq.read_metadata(filepath).num_rows
 
             summary_data[name] = {
-                "enabled": self.configs[name].enabled,
-                "interval": self.configs[name].interval,
+                "enabled": self._recordings[name].enabled,
+                "interval": self._recordings[name].policy.interval,
                 "rows": row_count,
                 "size_mb": size_mb,
-                "next_collection": self.configs[name]._next_collection,
+                "last_recorded": self._recordings[name].last_time,
             }
 
         return summary_data
@@ -482,7 +508,7 @@ class SQLDataRecorder(BaseDataRecorder):
     def __init__(
         self,
         model,
-        config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
+        config: dict[str, RecordingPolicy | dict[str, Any]] | None = None,
         db_path: str = ":memory:",
         if_exists: IfExists = "replace",
     ):
@@ -636,10 +662,10 @@ class SQLDataRecorder(BaseDataRecorder):
                 row_count = 0
 
             summary_data[name] = {
-                "enabled": self.configs[name].enabled,
-                "interval": self.configs[name].interval,
+                "enabled": self._recordings[name].enabled,
+                "interval": self._recordings[name].policy.interval,
                 "rows": row_count,
-                "next_collection": self.configs[name]._next_collection,
+                "last_recorded": self._recordings[name].last_time,
             }
 
         return summary_data

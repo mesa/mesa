@@ -11,7 +11,7 @@ from mesa import Model
 from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.basic.boltzmann_wealth_model.agents import MoneyAgent
-from mesa.experimental.data_collection import DataRecorder, DatasetConfig
+from mesa.experimental.data_collection import DataRecorder, RecordingPolicy
 from mesa.experimental.scenarios import Scenario
 
 
@@ -58,7 +58,7 @@ class BoltzmannWealth(Model):
         )
         (
             self.data_registry.track_model(self, "model_data", "gini").record(
-                self.recorder, configuration=DatasetConfig(start_time=4, interval=2)
+                self.recorder, policy=RecordingPolicy(start_time=4, interval=2)
             )
         )
 
@@ -73,7 +73,6 @@ class BoltzmannWealth(Model):
             self.random.choices(self.grid.all_cells.cells, k=self.num_agents),
         )
 
-        self.running = True
         self.datacollector.collect(self)
 
     def step(self):

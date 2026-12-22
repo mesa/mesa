@@ -2195,6 +2195,7 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
                 "Risk": Risk.LOW,
                 "Herd": Herd(),
                 "Day": datetime.date(2026, 1, 2),
+                "Duration": np.timedelta64(5, "D"),
                 "Cell": (2, 3),
                 "Age": 4,
             }
@@ -2206,6 +2207,7 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
     assert chart.data["tooltip_Risk"].tolist() == ["LOW"]
     assert chart.data["tooltip_Herd"].tolist() == ["herd 3"]
     assert chart.data["tooltip_Day"].tolist() == ["2026-01-02"]
+    assert chart.data["tooltip_Duration"].tolist() == ["5 days"]
     assert chart.data["tooltip_Cell"].tolist() == ["(2, 3)"]
     assert chart.data["tooltip_Age"].tolist() == [4]
 
@@ -2861,6 +2863,71 @@ def test_agent_color_range_matches_across_backends(colors, bounds, expected):
         _numeric_agent_renderer("altair", colors, **bounds).canvas.to_dict()
     )
     assert domain == list(expected)
+
+
+@pytest.mark.parametrize("all_outlined", [False, True])
+@pytest.mark.parametrize(
+    ("invalid", "finite_colors", "domain"),
+    [
+        (np.nan, (0.1, 0.9), [0.1, 0.9]),
+        (np.inf, (0.1, 0.9), [0.1, 0.9]),
+        (np.nan, (np.nan, np.nan), [0.0, 1.0]),
+    ],
+)
+def test_altair_nonfinite_agent_color_preserves_explicit_outline(
+    invalid, finite_colors, domain, all_outlined
+):
+    """A missing numeric fill must not hide a separately specified outline."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 1), random=model.random)
+    for i, color in enumerate((finite_colors[0], invalid, finite_colors[1], invalid)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            color=agent.color,
+            edgecolors="black"
+            if all_outlined or agent.cell.coordinate[0] == 1
+            else None,
+        ),
+        cmap="viridis",
+    )
+    chart = renderer.draw_agents()
+    data = chart.data.sort_values("x")
+    spec = chart.to_dict()
+    fill = spec["encoding"]["fill"]
+    stroke = spec["encoding"]["stroke"]
+
+    # Preserve original colors while using finite rendering placeholders
+    # only for nonfinite colors with explicit outlines.
+    np.testing.assert_array_equal(
+        data["original_color"], [finite_colors[0], invalid, finite_colors[1], invalid]
+    )
+
+    assert fill["field"] == "numeric_color"
+    assert fill["scale"]["domain"] == domain
+    assert fill["condition"]["test"] == "isString(datum.viz_fill_color)"
+    assert fill["condition"]["value"] == {"expr": "datum.viz_fill_color"}
+
+    assert "invalid" not in spec["mark"]
+    assert "transform" not in spec
+
+    assert data["numeric_color"].iloc[1] == domain[0]
+    assert data["viz_fill_color"].iloc[1] == "none"
+    assert data["viz_stroke_color"].iloc[1] == "#000000"
+
+    if all_outlined:
+        assert stroke["field"] == "viz_stroke_color"
+        assert data["numeric_color"].iloc[3] == domain[0]
+        assert data["viz_fill_color"].iloc[3] == "none"
+        assert data["viz_stroke_color"].iloc[3] == "#000000"
+    else:
+        assert stroke["field"] == "numeric_color"
+        assert stroke["condition"]["value"] == {"expr": "datum.viz_stroke_color"}
+        assert not np.isfinite(data["numeric_color"].iloc[3])
+        assert pd.isna(data["viz_stroke_color"].iloc[3])
 
 
 @pytest.mark.parametrize(

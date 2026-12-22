@@ -14,10 +14,10 @@ from mesa.experimental.data_collection import (
     AgentDataSet,
     BaseDataSet,
     DataRecorder,
-    DatasetConfig,
     JSONDataRecorder,
     ModelDataSet,
     ParquetDataRecorder,
+    RecordingPolicy,
     SQLDataRecorder,
     TableDataSet,
 )
@@ -148,6 +148,22 @@ def test_none_and_nan_are_missing(model):
     snapshot = dataset.take_snapshot(0)
     assert snapshot.column("wealth").null_count == 2
     assert snapshot.column("wealth").to_pylist() == [None, None, 1]
+
+
+def test_missing_string_requires_none(model):
+    """NaN is a float and cannot stand in for a missing string."""
+    first, second, third = model.agents
+    first.status = "active"
+    second.status = math.nan
+    third.status = "inactive"
+    dataset = AgentDataSet("walkers", model.agents, fields="status")
+
+    with pytest.raises(TypeError, match="column 'status' of DataSet 'walkers'"):
+        dataset.take_snapshot(0)
+
+    second.status = None
+    snapshot = dataset.take_snapshot(1)
+    assert snapshot.column("status").to_pylist() == ["active", None, "inactive"]
 
 
 def test_nan_in_numpy_and_arrow_columns_is_missing():
@@ -411,7 +427,7 @@ def test_table_snapshot_holds_the_rows_since_a_given_row():
 def test_table_rows_are_recorded_again_after_a_failed_store(model):
     """Rows a recorder failed to store are included in its next snapshot."""
     table = model.data_registry.create_dataset(TableDataSet, "events", fields="kind")
-    recorder = DataRecorder(model, {"events": DatasetConfig()})
+    recorder = DataRecorder(model, {"events": RecordingPolicy()})
     table.add_row({"kind": "birth"})
 
     original = recorder._store_dataset_snapshot
@@ -464,6 +480,7 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     model.active = False
     model.count = None
     model.run_for(1)
+    model.stop()
 
     people = recorder.get_table_dataframe("people")
     assert pd.api.types.is_bool_dtype(people["vaccinated"])
@@ -488,7 +505,7 @@ def test_sql_recorder_declares_column_types(tmp_path):
     Person(model, True)
     model.data_registry.track_agents(model.agents, "people", "vaccinated")
     recorder = SQLDataRecorder(
-        model, {"people": DatasetConfig()}, db_path=tmp_path / "people.db"
+        model, {"people": RecordingPolicy()}, db_path=tmp_path / "people.db"
     )
     model.run_for(1)
     columns = recorder.conn.execute('PRAGMA table_info("people")').fetchall()
@@ -506,12 +523,13 @@ def test_parquet_recorder_joins_snapshots_where_a_column_gets_its_type(tmp_path)
     model.partner = None
     model.data_registry.track_model(model, "stats", "partner")
     recorder = ParquetDataRecorder(
-        model, {"stats": DatasetConfig()}, output_dir=tmp_path
+        model, {"stats": RecordingPolicy()}, output_dir=tmp_path
     )
     recorder.buffer_size = 1
     model.run_for(1)
     model.partner = 3
     model.run_for(1)
+    model.stop()
     df = recorder.get_table_dataframe("stats")
     assert df["partner"].tolist()[1:] == [3, 3]
     assert pd.isna(df["partner"].iloc[0])
