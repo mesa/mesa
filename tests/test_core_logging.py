@@ -199,19 +199,32 @@ class Counter(Agent):
         self.calls += 1
 
 
-def test_a_generator_of_a_removed_agent_logs_no_execution(debug):
-    """A recurring call skipped because its agent is gone is logged as dropped."""
+def test_a_generator_of_a_removed_agent_is_logged_as_dropped(debug):
+    """A recurring call skipped because its agent was removed is logged as dropped."""
     model = Model(rng=1)
     counter = Counter(model)
-    generator = model.schedule_recurring(counter.count, Schedule(interval=1, start=3))
+    generator = model.schedule_recurring(counter.count, Schedule(interval=1, start=1))
+    model.run_until(1)
     counter.remove()
     model.run_until(3)
-    assert counter.calls == 0
-    assert generator.execution_count == 0
-    lines = [m for m in messages(debug) if "Counter.count" in m]
+    assert counter.calls == generator.execution_count == 1
     name = f"Counter.count of agent {counter.unique_id}"
-    assert lines == [
-        f"t=3.0 dropped {name}: its agent was removed",
+    assert [m for m in messages(debug) if "Counter.count" in m] == [
+        f"t=1.0 executing {name}",
+        f"t=2.0 dropped {name}: its agent was removed",
+    ]
+
+
+def test_a_generator_of_a_collected_agent_is_logged_as_dropped(debug):
+    """The same for an agent that was collected, and the name of its method with it."""
+    model = Model(rng=1)
+    walker = Walker(model)
+    model.schedule_recurring(walker.walk, Schedule(interval=1, start=1))
+    walker.remove()
+    del walker  # nothing holds the agent now, so its method is collected
+    model.run_until(3)
+    assert [m for m in messages(debug) if "dropped" in m] == [
+        "t=1.0 dropped a collected callable: its agent is gone"
     ]
 
 
@@ -236,6 +249,11 @@ def test_nothing_is_described_while_debug_is_off(info):
         generator = model.schedule_recurring(walker.walk, Schedule(interval=1))
         generator.pause()
         generator.resume()
+        removed = Walker(model)  # kept alive here, the one below is collected
+        for agent in (removed, Walker(model)):
+            model.schedule_event(agent.walk, at=1)
+            agent.remove()
+        del agent
         model.run_until(3)
     assert model.ticks == 3
 
