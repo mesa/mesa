@@ -278,6 +278,18 @@ class SpaceRenderer:
                 given["chart_width"] = round(given["chart_height"] * width / height)
         return {"chart_width": width, "chart_height": height, **given}
 
+    def _sync_space_drawer(self) -> None:
+        """Rebuild the space drawer if the renderer was given another space.
+
+        A reset in SolaraViz creates a new model and gives its space to this
+        renderer. The drawer holds what it computed from the old space, such as
+        the axis limits, the grid lines, the hexagons or a network's layout, so
+        it is rebuilt before anything is drawn.
+        """
+        if self.space_drawer.space is not self.space:
+            self.space_drawer = self._get_space_drawer()
+            self.backend_renderer.space_drawer = self.space_drawer
+
     def draw_structure(self, **kwargs):
         """Draw the space structure.
 
@@ -297,17 +309,7 @@ class SpaceRenderer:
             )
             self.setup_structure(**(self.draw_space_kwargs | kwargs))
 
-        # Network-specific: the space instance is replaced on every model reset.
-        # If the drawer still references the old space its layout positions belong
-        # to the previous (now stale) graph.  Rebuild before drawing edges so that
-        # the structure is always consistent with the current space.
-        if (
-            isinstance(self.space, Network)
-            and self.space_drawer.space is not self.space
-        ):
-            self.space_drawer = self._get_space_drawer()
-            self.backend_renderer.space_drawer = self.space_drawer
-
+        self._sync_space_drawer()
         self.space_mesh = self.backend_renderer.draw_structure(
             **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
         )
@@ -343,6 +345,7 @@ class SpaceRenderer:
             )
             self.draw_agent_kwargs.update(kwargs)
 
+        self._sync_space_drawer()
         # Prepare data for agent plotting
         arguments = self.backend_renderer.collect_agent_data(
             self.space, self.agent_portrayal, default_size=self.space_drawer.s_default
@@ -420,6 +423,7 @@ class SpaceRenderer:
 
             return style_callable
 
+        self._sync_space_drawer()
         property_layers = self.space.property_layers
 
         # Convert portrayal to callable if needed

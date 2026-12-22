@@ -846,3 +846,89 @@ def test_property_layer_colorbar_label(backend, label, expected):
     sr.render()
 
     assert _colorbar_labels(sr) == [expected]
+
+
+def _model_with_grid(grid_class, size):
+    """Return a model with a size x size grid with a property layer and an agent."""
+    model = mesa.Model(rng=42)
+    model.grid = grid_class((size, size), random=model.random)
+    model.grid.create_property_layer("food", default_value=1.0)
+    CellAgent(model).cell = model.grid[(size - 1, size - 1)]
+    return model
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def test_structure_follows_a_new_space_of_another_size(backend, grid_class):
+    """After a reset gives the renderer a bigger grid, that grid is drawn."""
+    renderer = SpaceRenderer(_model_with_grid(grid_class, 3), backend=backend)
+    renderer.setup_structure().render()
+
+    # What SolaraViz does on a reset: the new model's space replaces the old one
+    new_space = _model_with_grid(grid_class, 6).grid
+    renderer.space = new_space
+    renderer.draw_structure()
+
+    fresh = SpaceRenderer(_model_with_grid(grid_class, 6), backend=backend)
+    assert renderer.space_drawer.space is new_space
+    assert renderer.backend_renderer.space_drawer is renderer.space_drawer
+    assert renderer.space_drawer.get_viz_limits() == fresh.space_drawer.get_viz_limits()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_agents_follow_a_new_space_without_a_structure(backend):
+    """Agents are drawn for the new space also when no structure is drawn."""
+    renderer = SpaceRenderer(_model_with_grid(OrthogonalMooreGrid, 3), backend=backend)
+    renderer.setup_agents(lambda _: AgentPortrayalStyle()).render()
+
+    new_space = _model_with_grid(OrthogonalMooreGrid, 30).grid
+    renderer.space = new_space
+    renderer.draw_agents()
+
+    assert renderer.space_drawer.space is new_space
+    assert renderer.space_drawer.get_viz_limits() == (-0.5, 29.5, -0.5, 29.5)
+
+
+def test_hex_property_layer_follows_a_new_space():
+    """A hex property layer is drawn on the hexagons of the new grid."""
+    renderer = SpaceRenderer(_model_with_grid(HexGrid, 4), backend="matplotlib")
+    renderer.setup_property_layer(
+        lambda _: PropertyLayerStyle(colormap="viridis", vmin=0, vmax=1)
+    ).render()
+
+    renderer.space = _model_with_grid(HexGrid, 8).grid
+    renderer.canvas.cla()
+    renderer.draw_property_layer()
+
+    (hexagons,) = (
+        collection
+        for collection in renderer.canvas.collections
+        if type(collection).__name__ == "PolyCollection"
+    )
+    assert len(hexagons.get_paths()) == 64
+
+
+def test_drawer_is_kept_while_the_space_is_the_same():
+    """Drawing the same space again doesn't rebuild the drawer."""
+    renderer = SpaceRenderer(_model_with_grid(OrthogonalMooreGrid, 3))
+    drawer = renderer.space_drawer
+    renderer.setup_structure().render()
+    renderer.draw_structure()
+    assert renderer.space_drawer is drawer
+
+
+def test_network_structure_follows_a_new_network():
+    """A new network after a reset gets a drawer with its own layout."""
+    model = mesa.Model(rng=42)
+    model.grid = Network(nx.path_graph(3), random=model.random)
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_structure().render()
+
+    new_model = mesa.Model(rng=42)
+    new_model.grid = Network(nx.path_graph(6), random=new_model.random)
+    renderer.space = new_model.grid
+    renderer.draw_structure()
+
+    assert isinstance(renderer.space_drawer, NetworkSpaceDrawer)
+    assert renderer.space_drawer.space is new_model.grid
+    assert len(renderer.space_drawer.pos) == 6
