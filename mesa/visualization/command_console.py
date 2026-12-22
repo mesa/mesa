@@ -75,17 +75,18 @@ class _MesaInteractiveShell(InteractiveShell):
         """Expose the user namespace under ``locals`` for compatibility."""
         return self.user_ns
 
+    def init_sys_modules(self):
+        """Leave ``__main__`` alone, so the user's own classes can still be pickled."""
+
     def close(self, *, clear_ns: bool = True) -> None:
-        """Unregister global hooks and break references so the shell can be collected."""
+        """Let the shell be collected."""
         if self._closed:
             return
         self._closed = True
+        # Not called here, because it empties the namespace
         atexit.unregister(self.atexit_operations)
-        self.atexit_operations()
         if clear_ns:
             self.user_ns.clear()
-        if InteractiveShell._instance is self:
-            InteractiveShell.clear_instance()
 
     def run_snippet(self, code: str) -> tuple[str, bool]:
         """Execute a complete snippet and return ``(combined_output, is_error)``."""
@@ -125,15 +126,28 @@ def _finalize_console_manager(
 class ConsoleManager:
     """A console manager for executing Python code interactively.
 
+    This class provides functionality to execute Python code in an interactive console environment,
+    maintain command history, and handle multi-line code blocks.
+
     Attributes:
         locals_dict (dict): Dictionary containing local variables available to the console
         console (_MesaInteractiveShell): Per-instance IPython shell
         buffer (list): Buffer for storing multi-line code blocks
         history (list[ConsoleEntry]): List of console entries containing commands and their outputs
+
+    Special Commands:
+        1. `history` : Shows the command history
+        2. `cls` : Clears the console screen
+        3. `tips` : Shows available console commands and usage tips
+
+    Example:
+        >>> console = ConsoleManager(model=my_model)  # doctest: +SKIP
+        >>> console.execute_code("print('hello world')", set_input_callback)  # doctest: +SKIP
     """
 
     def __init__(self, model=None, additional_imports=None):
         """Initialize the console manager with the provided model and imports."""
+        # Create locals dictionary with model and imports
         locals_dict = {}
         if model is not None:
             locals_dict["model"] = model
@@ -179,8 +193,10 @@ class ConsoleManager:
         """Execute the provided code line and update the console history."""
         self.history_index = -1
         self.current_input = ""
-
+        # Custom Commands
+        # A. History
         if not self.buffer and code_line == "history":
+            # Get the current history except the custom commands
             cur_his = [
                 f"Command: {entry.command}, \nOutput: {entry.output if entry.output else None}\n"
                 for entry in self.history
@@ -197,11 +213,13 @@ class ConsoleManager:
             set_input_text("")
             return
 
+        # B. Clear
         if not self.buffer and code_line == "cls":
             self.clear_console()
             set_input_text("")
             return
 
+        # C. Tips
         if not self.buffer and code_line == "tips":
             self.history.append(
                 ConsoleEntry(
@@ -214,6 +232,7 @@ class ConsoleManager:
             set_input_text("")
             return
 
+        # Handle empty lines
         if not code_line.strip():
             if self.buffer:
                 full_code = "\n".join(self.buffer)

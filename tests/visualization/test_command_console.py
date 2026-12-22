@@ -1,6 +1,8 @@
 """Tests for the IPython-backed CommandConsole engine."""
 
 import gc
+import subprocess
+import sys
 import weakref
 
 import mesa
@@ -105,3 +107,39 @@ def test_console_shells_and_model_freed_on_cls_and_gc():
 
     assert sum(ref() is not None for ref in shell_refs) == 0
     assert sum(ref() is not None for ref in model_refs) == 0
+
+
+def test_console_cls_preserves_model_and_variables():
+    """Clearing the console with cls preserves model and user-defined variables."""
+    model = mesa.Model(rng=42)
+    console = ConsoleManager(model=model)
+    console.execute_code("x = 123", lambda _: None)
+    console.execute_code("cls", lambda _: None)
+    console.execute_code("print(model is not None, x)", lambda _: None)
+
+    entry = console.get_entries()[-1]
+    assert not entry.is_error
+    assert entry.output == "True 123\n"
+
+
+def test_console_does_not_replace_main_module():
+    """Creating a ConsoleManager must leave sys.modules['__main__'] unchanged."""
+    main_before = sys.modules["__main__"]
+    console = ConsoleManager()
+    assert sys.modules["__main__"] is main_before
+    del console
+
+
+def test_console_clean_process_exit():
+    """A script that creates a ConsoleManager and exits prints no stderr traceback."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from mesa.visualization.command_console import ConsoleManager; cm = ConsoleManager()",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stderr == ""
