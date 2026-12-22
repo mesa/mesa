@@ -288,6 +288,34 @@ def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
     assert ("legend" in color and color["legend"] is None) == isinstance(measure, str)
 
 
+@pytest.mark.parametrize(
+    ("measure", "count"), [("Balance", 1), (["Balance", "Debt"], 2)]
+)
+def test_altair_plot_without_cycle_colors(measure, count, mocker, monkeypatch):
+    """Use Matplotlib's line color when the cycle only sets linestyles."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    monkeypatch.setattr(
+        "mesa.visualization.components.altair_components.rcParams",
+        {
+            "axes.prop_cycle": plt.cycler(linestyle=["-", "--"]),
+            "lines.color": "black",
+        },
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    color = post_process.call_args.args[0].to_dict()["encoding"]["color"]
+    assert color["scale"]["range"] == ["#000000ff"] * count
+
+
 @pytest.mark.parametrize("plot_component", [PlotMatplotlib, PlotAltair])
 def test_plot_component_rejects_none_dict_color(plot_component):
     """Dict measures with a None color raise ValueError in both backends."""
@@ -754,8 +782,8 @@ def test_interval_sliders_show_the_intervals_in_use():
         assert (value - slider.min) % slider.step == 0
 
 
-def test_step_button_stops_when_model_stops_running():
-    """Step with render_interval > 1 must not step past model.running = False."""
+def test_step_button_stops_when_model_stops():
+    """Step with render_interval > 1 must not step past model.stop()."""
 
     class StoppingModel(mesa.Model):
         def __init__(self):
@@ -765,7 +793,7 @@ def test_step_button_stops_when_model_stops_running():
         def step(self):
             self.step_calls += 1
             if self.step_calls >= 3:
-                self.running = False
+                self.stop()
 
     model = StoppingModel()
 
@@ -782,7 +810,7 @@ def test_step_button_stops_when_model_stops_running():
     rc.find(vw.Btn, children=["Step"]).widget.click()
 
     assert model.step_calls == 3
-    assert not model.running
+    assert model.stopped
 
 
 class FailingModel(mesa.Model):
@@ -1793,7 +1821,7 @@ def test_model_controller_does_not_step_stopped_model(reset):
     class StoppedModel(mesa.Model):
         def __init__(self):
             super().__init__(rng=42)
-            self.running = False
+            self.stop()
 
     model = solara.reactive(StoppedModel())
     rc = _render_controller(model)

@@ -134,7 +134,6 @@ class WolfSheep(Model):
                 GrassPatch(self, countdown, scenario.grass_regrowth_time, cell)
 
         # Collect initial data
-        self.running = True
         self.datacollector.collect(self)
 
     def step(self):
