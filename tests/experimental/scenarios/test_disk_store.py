@@ -550,7 +550,10 @@ def test_run_scenarios_disk_store_without_schema_hits_corner_case(tmp_path):
     scenarios = [Scenario(n_rows=0), Scenario(n_rows=5)]
     store = DiskStore(tmp_path)
 
-    with ProcessPoolExecutor(max_workers=1) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.warns(UserWarning, match="1 of 2 runs"),
+    ):
         run_scenarios(
             scenarios,
             RunConfiguration(_VariableRowsModel, until=1),
