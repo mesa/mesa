@@ -192,8 +192,8 @@ class Event:
             return
 
         owner = self._owner() if self._owner is not None else None
-        if owner is not None:
-            owner._check_unlocked()
+        if owner is not None and owner._lock_message is not None:
+            raise RuntimeError(owner._lock_message)
 
         self._canceled = True
         self.fn = None
@@ -704,7 +704,10 @@ class EventList:
             RuntimeError: If the event list is locked.
 
         """
-        self._check_unlocked()
+        # checked inline rather than with _check_unlocked, since this runs for
+        # every scheduled event
+        if self._lock_message is not None:
+            raise RuntimeError(self._lock_message)
         if event.CANCELED:
             raise ValueError(
                 "Cannot add a canceled event to an event list. Cancellation is "
