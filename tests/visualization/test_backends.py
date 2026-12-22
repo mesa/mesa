@@ -1591,6 +1591,31 @@ def test_altair_backend_draw_property_hexgrid_fills_hexagons():
     assert "color" in layer_spec["encoding"]
 
 
+def test_altair_backend_hex_property_layer_rows_follow_the_cells():
+    """Each hexagon gives seven rows in drawing order, closed and with its value."""
+    space = HexGrid([3, 2], random=random.Random(42))
+    layer = space.create_property_layer("test", default_value=0.0)
+    layer[:] = np.arange(6).reshape(3, 2)
+    drawer = HexSpaceDrawer(space)
+    ab = AltairBackend(space_drawer=drawer)
+
+    chart = ab.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(  # noqa: E741
+            colormap="viridis", alpha=0.5, vmin=0, vmax=5
+        ),
+    )
+
+    rows = chart.data  # alt.layer moves the data of a single layer up
+    expected = [
+        {"cell": cell, "order": order, "x": x, "y": y, "value": float(value)}
+        for cell, (vertices, value) in enumerate(zip(drawer.hexagons, layer.ravel()))
+        for order, (x, y) in enumerate([*vertices, vertices[0]])
+    ]
+    assert rows.to_dict("records") == expected
+
+
 def test_altair_backend_draw_property_orthogonal_uses_rect():
     """An orthogonal grid property layer still uses the square rect path."""
     space = OrthogonalMooreGrid([3, 3], random=random.Random(42))
