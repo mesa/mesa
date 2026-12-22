@@ -82,17 +82,16 @@ class Agent[M: Model]:
 
         self.model: M = model
         self.unique_id = None
-        self.model.register_agent(self)
-
-        # Only models with agent datasets pay for the registry call
-        registry = self.model.data_registry
-        if registry._agent_datasets:
-            try:
+        try:
+            self.model.register_agent(self)
+            registry = self.model.data_registry
+            if registry._agent_datasets:
                 registry.add_agent(self)
-            except Exception:
-                # leave no half-registered agent behind
+        except Exception:
+            # AGENT_ADDED observers may raise after registration.
+            if self in self.model.agents:
                 self.model.deregister_agent(self)
-                raise
+            raise
 
     def remove(self) -> None:
         """Remove and delete the agent from the model.

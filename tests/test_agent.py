@@ -25,6 +25,39 @@ class AgentTest(Agent):
         return self.unique_id
 
 
+def test_agent_added_observer_failure_rolls_back_registration():
+    """A failed addition leaves both registries empty without reusing the ID."""
+    model = Model()
+
+    def on_added(message):
+        raise RuntimeError("addition failed")
+
+    model.observe("agents", ModelSignals.AGENT_ADDED, on_added)
+    with pytest.raises(RuntimeError, match="addition failed"):
+        Agent(model)
+
+    assert len(model.agents) == 0
+    assert len(model.agents_by_type[Agent]) == 0
+
+    model.unobserve("agents", ModelSignals.AGENT_ADDED, on_added)
+    agent = Agent(model)
+    assert agent.unique_id == 2
+    assert list(model.agents) == [agent]
+    assert list(model.agents_by_type[Agent]) == [agent]
+
+
+def test_agent_registration_failure_before_insertion(monkeypatch):
+    """Preserve the original error when registration fails before insertion."""
+    model = Model()
+
+    def fail_registration(agent):
+        raise RuntimeError("registration failed")
+
+    monkeypatch.setattr(model, "register_agent", fail_registration)
+    with pytest.raises(RuntimeError, match="registration failed"):
+        Agent(model)
+
+
 def test_agent_removal():
     """Test agent removal."""
     model = Model()
