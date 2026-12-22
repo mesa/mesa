@@ -411,7 +411,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         ``RUN_ENDED`` is sent then, so the recorded state is the one the run
         ended in. Calling ``stop()`` again does nothing.
         """
-        
         if self._stopped or self._stop_requested:
             return
         self._stop_requested = True
