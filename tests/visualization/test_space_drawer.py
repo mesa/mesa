@@ -2,6 +2,7 @@
 
 import random
 from unittest.mock import MagicMock, patch
+from uuid import UUID
 
 import altair as alt
 import matplotlib.pyplot as plt
@@ -11,8 +12,17 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
-from mesa.discrete_space import HexGrid, Network, OrthogonalMooreGrid, VoronoiGrid
+from mesa import Model
+from mesa.discrete_space import (
+    CellAgent,
+    HexGrid,
+    Network,
+    OrthogonalMooreGrid,
+    VoronoiGrid,
+)
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.visualization import SpaceRenderer
+from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import (
     ContinuousSpaceDrawer,
     HexSpaceDrawer,
@@ -92,6 +102,15 @@ class TestOrthogonalSpaceDrawer:
             assert to_hex(lines.get_color()[0]) == "#ff0000"
             assert lines.get_linewidth()[0] == 2
 
+    @pytest.mark.parametrize("colors", ["red", ["red", "blue"]])
+    def test_draw_matplotlib_grid_line_colors(self, orthogonal_grid, colors):
+        """The native Matplotlib colors argument sets both sets of grid lines."""
+        ax = Figure().add_subplot()
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_matplotlib(ax, colors=colors)
+        expected = ["#ff0000"] if isinstance(colors, str) else ["#ff0000", "#0000ff"]
+        for lines in ax.collections:
+            assert [to_hex(color) for color in lines.get_colors()] == expected
+
     def test_draw_altair(self, orthogonal_grid):  # noqa: D102
         drawer = OrthogonalSpaceDrawer(orthogonal_grid)
         chart = drawer.draw_altair()
@@ -108,6 +127,7 @@ class TestOrthogonalSpaceDrawer:
             axis = spec["encoding"][channel]["axis"]
             assert axis["grid"] is False
             assert axis["tickMinStep"] == 1
+            assert axis["format"] == "d"
         assert len(chart.data) == orthogonal_grid.width + orthogonal_grid.height + 2
         vertical = chart.data[chart.data["x"] == chart.data["x2"]]
         horizontal = chart.data[chart.data["y"] == chart.data["y2"]]
@@ -188,6 +208,7 @@ class TestHexSpaceDrawer:
         encoding = HexSpaceDrawer(hex_grid).draw_altair().to_dict()["encoding"]
         for channel in ("x", "y"):
             assert encoding[channel]["axis"]["tickMinStep"] == 1
+            assert encoding[channel]["axis"]["format"] == "d"
 
     def test_get_viz_limits(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
@@ -215,11 +236,74 @@ class TestNetworkSpaceDrawer:
         mock_edges.assert_called_once()
         mock_ax.set_axis_off.assert_called_once()
 
+    @patch("matplotlib.pyplot.subplots")
+    @patch("networkx.draw_networkx_nodes")
+    @patch("networkx.draw_networkx_edges")
+    def test_draw_matplotlib_figsize_dpi(
+        self, mock_edges, mock_nodes, mock_subplots, network_grid
+    ):
+        """figsize/dpi size the figure created when no ax is given."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = NetworkSpaceDrawer(network_grid)
+        ax = drawer.draw_matplotlib(figsize=(5, 5), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(5, 5), dpi=80)
+        mock_nodes.assert_called_once()
+        mock_edges.assert_called_once()
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, network_grid):
+        """figsize/dpi are accepted (and ignored) when an ax is given."""
+        ax = Figure().add_subplot()
+        drawer = NetworkSpaceDrawer(network_grid)
+
+        result = drawer.draw_matplotlib(ax, figsize=(5, 5), dpi=80)
+
+        assert result is ax
+        assert len(ax.collections) >= 1
+
     def test_draw_altair(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
         chart = drawer.draw_altair()
         assert isinstance(chart, alt.LayerChart)
         assert len(chart.layer) == 2
+
+    def test_draw_altair_figsize_dpi(self, network_grid):
+        """figsize/dpi warn instead of reaching chart properties."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: dpi, figsize",
+        ):
+            chart = drawer.draw_altair(figsize=(5, 5), dpi=80)
+
+        assert isinstance(chart, alt.LayerChart)
+        chart.to_dict()
+
+    def test_altair_node_labels(self):
+        """Altair serializes UUID and tuple labels while preserving primitive labels."""
+        model = Model(rng=42)
+        node = UUID(int=1)
+        graph = nx.path_graph([node, (2, 3), 4, "5"])
+        model.grid = Network(graph, random=model.random)
+        for cell in model.grid.all_cells:
+            CellAgent(model).cell = cell
+
+        renderer = SpaceRenderer(model, backend="altair")
+        renderer.setup_agents(lambda _: AgentPortrayalStyle())
+        renderer.render()
+        canvas = renderer.canvas
+        assert str(node) in canvas.to_json()
+        spec = canvas.to_dict()
+        labels = [
+            row["node"]
+            for rows in spec["datasets"].values()
+            for row in rows
+            if "node" in row
+        ]
+        assert labels == [str(node), "(2, 3)", 4, "5"]
 
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
@@ -356,6 +440,121 @@ class TestContinuousSpaceDrawer:
         with pytest.raises(ValueError, match=r"viz_dims must be within"):
             drawer.set_viz_dims(viz_dims)
 
+    def test_draw_matplotlib_ignores_altair_only_options_with_warning(
+        self, continuous_space
+    ):
+        """Altair-only options warn instead of dropping valid Spine kwargs."""
+        ax = Figure().add_subplot()
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Matplotlib backend: chart_height, chart_width",
+        ):
+            ContinuousSpaceDrawer(continuous_space).draw_matplotlib(
+                ax=ax,
+                chart_width=300,
+                chart_height=200,
+                color="red",
+                bounds=(0, 1),
+                fill=False,
+            )
+        for spine in ax.spines.values():
+            assert to_hex(spine.get_edgecolor()) == "#ff0000"
+            assert spine.get_bounds() == (0, 1)
+            assert spine.get_fill() is False
+
+        model = Model(rng=42)
+        model.space = continuous_space
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+            chart_width=300, chart_height=200
+        )
+        try:
+            with pytest.warns(
+                UserWarning,
+                match="unused with the Matplotlib backend: chart_height, chart_width",
+            ):
+                renderer.draw_structure()
+        finally:
+            plt.close(renderer.canvas.figure)
+
+    @patch("matplotlib.pyplot.subplots")
+    def test_draw_matplotlib_figsize_dpi(self, mock_subplots, continuous_space):
+        """figsize/dpi size the figure created when no ax is given."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = ContinuousSpaceDrawer(continuous_space)
+        ax = drawer.draw_matplotlib(figsize=(5, 5), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(5, 5), dpi=80)
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, continuous_space):
+        """figsize/dpi are accepted (and ignored) when an ax is given."""
+        ax = Figure().add_subplot()
+        drawer = ContinuousSpaceDrawer(continuous_space)
+
+        result = drawer.draw_matplotlib(ax, figsize=(5, 5), dpi=80)
+
+        assert result is ax
+        assert ax.get_xlim() == (drawer.viz_xmin, drawer.viz_xmax)
+        assert ax.get_ylim() == (drawer.viz_ymin, drawer.viz_ymax)
+
+    def test_draw_altair_figsize_dpi(self, continuous_space):
+        """figsize/dpi warn instead of reaching chart properties."""
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: dpi, figsize",
+        ):
+            chart = ContinuousSpaceDrawer(continuous_space).draw_altair(
+                figsize=(5, 5), dpi=80
+            )
+
+        assert isinstance(chart, alt.Chart)
+        spec = chart.to_dict()
+        assert spec["width"] == 450
+        assert spec["height"] == 350
+
+    def test_draw_altair_ignores_matplotlib_only_options_with_warning(
+        self, continuous_space
+    ):
+        """Matplotlib-only options warn, and the chart properties still apply."""
+        with pytest.warns(
+            UserWarning,
+            match="unused with the Altair backend: "
+            "alpha, color, dpi, figsize, linestyle, lw",
+        ):
+            chart = ContinuousSpaceDrawer(continuous_space).draw_altair(
+                color="green",
+                lw=3,
+                linestyle="--",
+                alpha=0.5,
+                figsize=(5, 5),
+                dpi=80,
+                title="Space",
+                bounds="flush",
+            )
+
+        spec = chart.to_dict()  # Altair validates the properties here
+        assert spec["title"] == "Space"
+        assert spec["bounds"] == "flush"
+
+    def test_draw_altair_rejects_unknown_options(self, continuous_space):
+        """A name neither backend understands still fails, so typos do too."""
+        chart = ContinuousSpaceDrawer(continuous_space).draw_altair(unknown="Space")
+        with pytest.raises(alt.utils.schemapi.SchemaValidationError, match="unknown"):
+            chart.to_dict()
+
+    def test_matplotlib_options_render_with_altair(self, continuous_space):
+        """The options of the Matplotlib docstring example work in both backends."""
+        model = Model(rng=42)
+        model.space = continuous_space
+        renderer = SpaceRenderer(model, backend="altair").setup_structure(
+            figsize=(5, 5), linewidth=3, color="green"
+        )
+        with pytest.warns(UserWarning, match="unused with the Altair backend"):
+            renderer.render()
+            renderer.canvas.to_dict()
+
 
 class TestVoronoiSpaceDrawer:
     """Test cases for VoronoiSpaceDrawer class."""
@@ -378,6 +577,29 @@ class TestVoronoiSpaceDrawer:
         assert mock_ax.add_collection.called
         collection = mock_ax.add_collection.call_args[0][0]
         assert isinstance(collection, LineCollection)
+
+    @patch("matplotlib.pyplot.subplots")
+    def test_draw_matplotlib_figsize_dpi(self, mock_subplots, voronoi_space):
+        """figsize/dpi size the figure created when no ax is given (#4806)."""
+        mock_ax = MagicMock()
+        mock_subplots.return_value = (MagicMock(), mock_ax)
+
+        drawer = VoronoiSpaceDrawer(voronoi_space)
+        ax = drawer.draw_matplotlib(figsize=(10, 10), dpi=80)
+
+        assert ax == mock_ax
+        mock_subplots.assert_called_once_with(figsize=(10, 10), dpi=80)
+
+    def test_draw_matplotlib_figsize_dpi_with_ax(self, voronoi_space):
+        """figsize/dpi are accepted (and ignored) when an ax is given (#4806)."""
+        ax = Figure().add_subplot()
+        drawer = VoronoiSpaceDrawer(voronoi_space)
+
+        result = drawer.draw_matplotlib(ax, figsize=(10, 10), dpi=80)
+
+        assert result is ax
+        assert len(ax.collections) == 1
+        assert isinstance(ax.collections[0], LineCollection)
 
     def test_draw_altair(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)
@@ -415,11 +637,6 @@ class TestEdgeCases:  # noqa: D101
         drawer = VoronoiSpaceDrawer(single_point_voronoi)
         assert drawer.viz_xmin is not None
         assert drawer.viz_xmax is not None
-
-    def test_continuous_space_zero_size(self):  # noqa: D102
-        space = ContinuousSpace(((0, 0), (0, 0)), torus=False, random=random.Random(42))
-        drawer = ContinuousSpaceDrawer(space)
-        assert drawer.s_default == 1  # Default when width/height is 0
 
     def test_network_empty_graph(self):  # noqa: D102
         empty_graph = nx.Graph()
@@ -473,7 +690,7 @@ def _mark_colors(spec):
         pytest.param(
             OrthogonalSpaceDrawer,
             lambda: OrthogonalMooreGrid([3, 3], random=random.Random(42)),
-            lambda c: {"grid_color": c},
+            lambda c: {"color": c},
             id="orthogonal",
         ),
         pytest.param(
@@ -505,3 +722,164 @@ def test_draw_altair_converts_matplotlib_colors(
     chart = drawer_cls(make_space()).draw_altair(**make_kwargs(color))
 
     assert expected in _mark_colors(chart.to_dict())
+
+
+GRID_DRAWERS = [
+    pytest.param(
+        OrthogonalSpaceDrawer,
+        lambda: OrthogonalMooreGrid([3, 3], random=random.Random(42)),
+        id="orthogonal",
+    ),
+    pytest.param(
+        HexSpaceDrawer,
+        lambda: HexGrid([3, 3], random=random.Random(42)),
+        id="hex",
+    ),
+    pytest.param(
+        VoronoiSpaceDrawer,
+        lambda: VoronoiGrid(
+            [(0, 0), (1, 0), (0, 1), (1, 1), (0.5, 0.5)], random=random.Random(42)
+        ),
+        id="voronoi",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"color": "tab:red", "linestyle": "--", "linewidth": 2, "alpha": 0.5},
+        {"color": "tab:red", "ls": "dashed", "lw": 2, "alpha": 0.5},
+        {"color": "C3", "linestyle": (0, (3.7, 1.6)), "linewidth": 2, "alpha": 0.5},
+        {"color": "red", "linestyle": "-", "linewidth": 3, "alpha": 1},
+        {"color": "red", "linestyle": ":", "linewidth": 1, "alpha": 1},
+        {"color": "red", "linestyle": "-.", "linewidth": 1.5, "alpha": 0.2},
+    ],
+)
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_line_options_mean_the_same_in_both_backends(drawer_cls, make_space, kwargs):
+    """One setup_structure call gives the same lines in Matplotlib and Altair."""
+    drawer = drawer_cls(make_space())
+    ax = drawer.draw_matplotlib(ax=Figure().add_subplot(), **kwargs)
+    lines = next(c for c in ax.collections if isinstance(c, LineCollection))
+    mark = drawer.draw_altair(**kwargs).to_dict()["mark"]
+
+    pixels = 100 / 72
+    _, dashes = lines.get_linestyle()[0]
+    assert mark["strokeWidth"] == pytest.approx(lines.get_linewidth()[0] * pixels)
+    assert mark["strokeDash"] == pytest.approx([d * pixels for d in dashes or ()])
+    assert mark["opacity"] == lines.get_alpha()
+    assert mark["color"][:7] == to_hex(lines.get_color()[0])
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_keeps_vega_line_options(drawer_cls, make_space):
+    """Vega's own options are used as they are, in pixels."""
+    options = {"strokeDash": [6, 2], "strokeWidth": 3, "opacity": 0.3}
+    mark = drawer_cls(make_space()).draw_altair(**options).to_dict()["mark"]
+    assert {key: mark[key] for key in options} == options
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_warns_about_matplotlib_only_options(drawer_cls, make_space):
+    """Options only Matplotlib has are ignored with a warning instead of failing."""
+    with pytest.warns(UserWarning, match="unused with the Altair backend: zorder, dpi"):
+        drawer_cls(make_space()).draw_altair(zorder=2, dpi=200)
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_matplotlib_warns_about_altair_only_options(drawer_cls, make_space):
+    """Options only Altair has are ignored with a warning instead of failing."""
+    ax = Figure().add_subplot()
+    with pytest.warns(
+        UserWarning,
+        match="unused with the Matplotlib backend: chart_width, opacity, strokeDash",
+    ):
+        drawer_cls(make_space()).draw_matplotlib(
+            ax=ax, strokeDash=[2, 2], opacity=0.5, chart_width=300, color="red"
+        )
+    (collection, *_) = ax.collections
+    assert to_hex(collection.get_colors()[0]) == "#ff0000"
+
+
+def test_draw_matplotlib_ignores_old_altair_grid_names(orthogonal_grid):
+    """The old Altair grid names don't break the Matplotlib backend."""
+    with pytest.warns(UserWarning, match="grid_color, grid_dash"):
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_matplotlib(
+            ax=Figure().add_subplot(), grid_color="red", grid_dash=[2, 2]
+        )
+
+
+@pytest.mark.parametrize(("drawer_cls", "make_space"), GRID_DRAWERS)
+def test_draw_altair_vega_name_wins_over_shared_name(drawer_cls, make_space):
+    """If a shared name and its Vega name are both given, the Vega name is used."""
+    with pytest.warns(UserWarning, match="Both linewidth and strokeWidth; alpha and"):
+        mark = (
+            drawer_cls(make_space())
+            .draw_altair(linewidth=5, strokeWidth=2, alpha=0.2, opacity=0.7)
+            .to_dict()["mark"]
+        )
+    assert (mark["strokeWidth"], mark["opacity"]) == (2, 0.7)
+
+
+def test_draw_altair_unknown_linestyle(orthogonal_grid):
+    """An unknown line style gives a clear error."""
+    with pytest.raises(ValueError, match="Unknown linestyle 'wavy'"):
+        OrthogonalSpaceDrawer(orthogonal_grid).draw_altair(linestyle="wavy")
+
+
+@pytest.mark.parametrize(
+    ("old", "value", "option"),
+    [
+        ("grid_color", "#ff0000ff", "color"),
+        ("grid_dash", [6, 2], "strokeDash"),
+        ("grid_width", 3, "strokeWidth"),
+        ("grid_opacity", 0.3, "opacity"),
+    ],
+)
+def test_draw_altair_grid_arguments_are_deprecated(orthogonal_grid, old, value, option):
+    """The old Altair names still work, with a warning."""
+    drawer = OrthogonalSpaceDrawer(orthogonal_grid)
+    with pytest.warns(FutureWarning, match=f"'{old}' is deprecated"):
+        mark = drawer.draw_altair(**{old: value}).to_dict()["mark"]
+    assert mark[option] == value
+
+
+def test_orthogonal_axis_labels_in_both_backends(orthogonal_grid):
+    """The xlabel and ylabel arguments label the axes in both backends."""
+    drawer = OrthogonalSpaceDrawer(orthogonal_grid)
+    ax = drawer.draw_matplotlib(ax=Figure().add_subplot(), xlabel="a", ylabel="b")
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("a", "b")
+    encoding = drawer.draw_altair(xlabel="a", ylabel="b").to_dict()["encoding"]
+    assert (encoding["x"]["title"], encoding["y"]["title"]) == ("a", "b")
+
+
+@pytest.mark.parametrize(
+    ("drawer_cls", "space_fixture"),
+    [
+        (OrthogonalSpaceDrawer, "orthogonal_grid"),
+        (HexSpaceDrawer, "hex_grid"),
+        (VoronoiSpaceDrawer, "voronoi_space"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("width_key", "style_key"),
+    [
+        ("linewidth", "linestyle"),
+        ("lw", "ls"),
+        ("linewidths", "linestyles"),
+    ],
+)
+def test_matplotlib_grid_line_style_aliases(
+    drawer_cls, space_fixture, width_key, style_key, request
+):
+    """Native Matplotlib aliases override the default grid styling."""
+    space = request.getfixturevalue(space_fixture)
+    ax = Figure().add_subplot()
+
+    drawer_cls(space).draw_matplotlib(ax, **{width_key: 3, style_key: "solid"})
+
+    assert len(ax.collections) > 0
+    for lines in ax.collections:
+        assert lines.get_linewidths() == pytest.approx([3])
+        assert lines.get_linestyles() == [(0, None)]

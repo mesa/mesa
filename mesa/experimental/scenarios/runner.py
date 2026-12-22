@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 import traceback
-from collections.abc import Iterable
+import warnings
+from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from typing import TYPE_CHECKING, Any
 
@@ -39,12 +40,13 @@ class RunConfiguration:
 
     - ``instantiate_model`` — construct a Model from a Scenario (default:
       ``model_class(*model_args, scenario=scenario, **model_kwargs)``).
-    - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute.
+    - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute, then stops the model.
       Override for alternative run control
     - ``extract_output`` — return a dict with outcome names as key and dataframes as values
 
-    Stopping is the model's responsibility. ``RunConfiguration`` only chooses
-    which run primitive to call.
+    The default ``run_model`` stops the model when it reaches ``until``, so
+    every run has an explicit end. A model that stops itself earlier keeps the
+    time it stopped at, and the stop after it does nothing.
 
     """
 
@@ -98,8 +100,9 @@ class RunConfiguration:
         )
 
     def run_model(self, model: Model) -> None:
-        """Run the model."""
+        """Run the model and stop it, so the run has an explicit end."""
         model.run_until(self.until)
+        model.stop()
 
     def extract_output(self, model: Model) -> dict[str, pd.DataFrame]:
         """Extract output from model."""
@@ -137,8 +140,12 @@ class RunConfiguration:
         # columns has nothing to persist. Caught here as EXTRACTING (not later as a
         # write error) because it is a statement about what extraction produced, not
         # about writing. A columned zero-row frame is valid and passes.
+        if not isinstance(output, Mapping):
+            raise OutcomeExtractionException(
+                RunId(scenario.scenario_id, scenario.replication_id), self.outcomes
+            )
         for name, frame in output.items():
-            if frame.shape[1] == 0:
+            if not isinstance(frame, pd.DataFrame) or frame.shape[1] == 0:
                 raise OutcomeExtractionException(
                     RunId(scenario.scenario_id, scenario.replication_id), [name]
                 )
@@ -186,6 +193,18 @@ def _safe_call(
     return ref, None
 
 
+def _is_mpi_executor(executor: Executor | None) -> bool:
+    """Whether ``executor`` comes from mpi4py (e.g. ``MPIPoolExecutor``).
+
+    Keyed on the executor's class rather than on environment variables: it is
+    the executor that decides where runs execute and how outcomes travel back,
+    and checking its module avoids importing mpi4py (an optional dependency).
+    """
+    if executor is None:
+        return False
+    return type(executor).__module__.split(".")[0] == "mpi4py"
+
+
 def run_scenarios(
     scenarios: Iterable[Scenario],
     config: RunConfiguration,
@@ -200,7 +219,11 @@ def run_scenarios(
         scenarios: an iterable of scenarios to run
             Scenarios to execute. For replications, construct these via
             ``MyScenario.from_dataframe(df, replications=n)`` — replication is
-            handled at scenario construction, not here.
+            handled at scenario construction, not here. Each scenario needs its
+            own ``(scenario_id, replication_id)``: the store keeps one record per
+            pair, so scenarios that share one lose or mix their results. Since
+            ``from_dataframe`` numbers the scenarios of each call from 0, build
+            the whole design with one call.
         config: a RunConfiguration instance
             Per-scenario execution unit. Must be picklable when using a
             distributed executor (e.g., ProcessPoolExecutor).
@@ -213,19 +236,38 @@ def run_scenarios(
             ``DiskStore``: threads share one stream writer and can silently
             corrupt the output. Use a ``ProcessPoolExecutor`` or run
             sequentially instead.
+            On a cluster, pass an ``mpi4py.futures.MPIPoolExecutor`` and launch
+            the script under MPI, e.g. ``mpiexec -n 8 python -m mpi4py.futures
+            script.py``. Combine it with a ``DiskStore`` whose directory is on
+            a filesystem every rank can reach; workers then write their own
+            output and only small references travel to rank 0.
         store: the Storage backend to use
         progress: whether to display the progress
             Display a progress bar via ``tqdm`` if installed.
 
     Returns: a Store instance
 
+    Warns:
+        UserWarning: if any run failed or was aborted. The other runs are kept.
+
     """
     if store is None:
         store = InMemoryStore()
 
+    if _is_mpi_executor(executor) and isinstance(store, InMemoryStore):
+        warnings.warn(
+            "Running on an MPI executor with an InMemoryStore: every outcome is "
+            "pickled through MPI back to rank 0 and held in its memory. Pass "
+            "store=DiskStore(<directory on a filesystem shared by all ranks>) "
+            "so workers write their own output instead.",
+            UserWarning,
+            stacklevel=2,
+        )
+
     scenarios = list(scenarios)
     writer = store.writer()
     store.write_scenarios(scenarios, config)
+    failures: list[FailureInfo] = []
 
     def _bar(iterable):
         if not progress:
@@ -246,6 +288,7 @@ def run_scenarios(
         else:
             run_id = RunId(scenario.scenario_id, scenario.replication_id)
             store.mark_failed(run_id, failure)
+            failures.append(failure)
 
     if executor is None:
         # Sequential: run in the loop so the bar advances per scenario.
@@ -276,15 +319,24 @@ def run_scenarios(
                     )
                 _record(scenario, result)
         except BrokenExecutor as e:
-            cause = e.__cause__ or e
+            failure = FailureInfo(
+                origin=FailureOrigin.ABORTED,
+                exception_type=type(e).__name__,
+                message=str(e),
+                traceback="".join(traceback.format_exception(e)),
+            )
             for entry in list(store.pending()):
-                store.mark_aborted(
-                    entry,
-                    FailureInfo(
-                        origin=FailureOrigin.ABORTED,
-                        exception_type=type(cause).__name__,
-                        message=str(cause),
-                        traceback="".join(traceback.format_exception(e)),
-                    ),
-                )
+                store.mark_aborted(entry, failure)
+                failures.append(failure)
+
+    if failures:
+        first = failures[0]
+        warnings.warn(
+            f"{len(failures)} of {len(scenarios)} runs did not succeed. First error "
+            f"({first.origin.value}): {first.exception_type}: "
+            f"{first.message.rstrip().removesuffix('.')}. "
+            "See store.failed() and store.aborted() for details.",
+            UserWarning,
+            stacklevel=2,
+        )
     return store

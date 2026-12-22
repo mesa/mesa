@@ -11,6 +11,9 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.agentset import AgentSet
+from mesa.discrete_space import CellAgent, FixedAgent, OrthogonalMooreGrid
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 
 
@@ -95,6 +98,8 @@ class _ValueAgent(Agent):
         pytest.param(np.arange, id="ndarray"),
         pytest.param(lambda n: pd.Series(range(n)), id="series"),
         pytest.param(lambda n: pd.Index(range(n)), id="index"),
+        pytest.param(lambda n: pd.array(range(n)), id="pandas-array"),
+        pytest.param(lambda n: pd.Categorical(range(n)), id="categorical"),
     ],
 )
 def test_create_agents_spreads_any_sized_sequence(make_sequence):
@@ -104,7 +109,10 @@ def test_create_agents_spreads_any_sized_sequence(make_sequence):
 
     _ValueAgent.create_agents(model, n, value=make_sequence(n))
 
-    assert [agent.value for agent in model.agents] == list(range(n))
+    values = [agent.value for agent in model.agents]
+    # One element each, not the whole sequence (pandas arrays compare truthy)
+    assert all(np.ndim(value) == 0 for value in values)
+    assert values == list(range(n))
 
 
 @pytest.mark.parametrize(
@@ -114,6 +122,7 @@ def test_create_agents_spreads_any_sized_sequence(make_sequence):
         pytest.param(lambda n: collections.deque(range(n)), id="deque"),
         pytest.param(lambda n: array.array("i", range(n)), id="array"),
         pytest.param(lambda n: pd.Index(range(n)), id="index"),
+        pytest.param(lambda n: pd.array(range(n)), id="pandas-array"),
     ],
 )
 def test_create_agents_rejects_any_wrong_length_sequence(make_sequence):
@@ -122,6 +131,16 @@ def test_create_agents_rejects_any_wrong_length_sequence(make_sequence):
 
     with pytest.raises(ValueError, match="does not match the number of agents"):
         _ValueAgent.create_agents(model, 4, value=make_sequence(3))
+
+
+def test_create_agents_spreads_a_string_column():
+    """A string column's values give each agent its own string, as in pandas 3."""
+    model = Model(rng=42)
+    names = pd.array(["Ann", "Bob", "Cy"], dtype="string")
+
+    _ValueAgent.create_agents(model, 3, value=names)
+
+    assert [str(agent.value) for agent in model.agents] == ["Ann", "Bob", "Cy"]
 
 
 @pytest.mark.parametrize(
@@ -453,6 +472,25 @@ def test_agent_repr_with_various_types():
     assert "items=[1, 2, 3]" in r
 
 
+def test_agent_remove_raises_a_keyerror_from_a_removal_handler():
+    """A KeyError in an AGENT_REMOVED handler reaches the caller."""
+    model = Model(rng=42)
+    counts = {}
+
+    def on_removed(message):
+        agent = message.additional_kwargs["args"][0]
+        counts[agent.unique_id] -= 1  # the agent was never counted
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+    agent = Agent(model)
+
+    with pytest.raises(KeyError):
+        agent.remove()
+    assert agent not in model.agents
+
+    agent.remove()  # removing again is still a no-op
+
+
 def test_agent_remove_cleans_up_datasets():
     """Test that remove() removes the agent from every dataset it belongs to."""
 
@@ -498,8 +536,21 @@ def test_agent_repr_mutual_reference():
     first.friend = second
     second.friend = first
 
-    assert repr(first) == "<Agent id=1 friend=<Agent id=2 friend=...>>"
-    assert repr(second) == "<Agent id=2 friend=<Agent id=1 friend=...>>"
+    assert repr(first) == "<Agent id=1 friend=<Agent id=2>>"
+    assert repr(second) == "<Agent id=2 friend=<Agent id=1>>"
+
+
+def test_agent_repr_agents_holding_their_neighbors():
+    """Agents inside another agent's repr are shown by id only."""
+    model = Model(rng=42)
+    agents = [Agent(model) for _ in range(6)]
+    for agent in agents:
+        agent.neighbors = [other for other in agents if other is not agent]
+
+    assert repr(agents[0]) == (
+        "<Agent id=1 neighbors=[<Agent id=2>, <Agent id=3>, <Agent id=4>, "
+        "<Agent id=5>, <Agent id=6>]>"
+    )
 
 
 def test_agent_repr_non_recursive_reference():
@@ -510,3 +561,100 @@ def test_agent_repr_non_recursive_reference():
     first.friend = second
 
     assert repr(first) == "<Agent id=1 friend=<Agent id=2>>"
+
+
+@pytest.mark.parametrize(
+    "agent_cls", [Agent, CellAgent, FixedAgent, ContinuousSpaceAgent]
+)
+def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
+    """Removal handler failures must not strand deregistered agents."""
+
+    class TestAgent(agent_cls):
+        pass
+
+    model = Model(rng=42)
+    dataset = model.data_registry.track_agents_numpy(
+        TestAgent, "tracked_agents", fields="x"
+    )
+    space = None
+
+    if agent_cls is ContinuousSpaceAgent:
+        space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
+        agent = TestAgent(space, model, position=(0.5, 0.5))
+    else:
+        agent = TestAgent(model)
+        if agent_cls is not Agent:
+            space = OrthogonalMooreGrid((2, 2), random=model.random)
+            agent.cell = space[0, 0]
+
+    def on_removed(message):
+        raise KeyError("missing cache entry")
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+
+    with pytest.raises(KeyError, match="missing cache entry"):
+        agent.remove()
+
+    assert agent not in model.agents
+    assert agent not in dataset.active_agents
+    assert agent._removed
+
+    if space is not None:
+        assert agent not in space.agents
+
+    agent.remove()
+
+
+@pytest.mark.parametrize(
+    "agent_cls", [Agent, CellAgent, FixedAgent, ContinuousSpaceAgent]
+)
+@pytest.mark.parametrize("raises", [True, False])
+def test_remove_preserves_membership_when_deregistration_fails(
+    agent_cls, monkeypatch, raises
+):
+    """An incomplete deregistration must leave the agent and its memberships intact."""
+
+    class TestAgent(agent_cls):
+        pass
+
+    model = Model(rng=42)
+    dataset = model.data_registry.track_agents_numpy(
+        TestAgent, "tracked_agents", fields="x"
+    )
+    space = None
+
+    if agent_cls is ContinuousSpaceAgent:
+        space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
+        agent = TestAgent(space, model, position=(0.5, 0.5))
+    else:
+        agent = TestAgent(model)
+        if agent_cls is not Agent:
+            space = OrthogonalMooreGrid((2, 2), random=model.random)
+            agent.cell = space[0, 0]
+
+    def fail_deregistration(_agent):
+        if raises:
+            raise KeyError("deregistration failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "deregister_agent", fail_deregistration)
+        if raises:
+            with pytest.raises(KeyError, match="deregistration failed"):
+                agent.remove()
+        else:
+            agent.remove()
+
+    assert agent in model.agents
+    assert agent in dataset.active_agents
+    assert not agent._removed
+
+    if space is not None:
+        assert agent in space.agents
+
+    agent.remove()
+
+    assert agent not in model.agents
+    assert agent not in dataset.active_agents
+
+    if space is not None:
+        assert agent not in space.agents

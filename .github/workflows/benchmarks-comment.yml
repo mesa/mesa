@@ -1,7 +1,7 @@
 name: Comment benchmark results
 
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["Performance benchmarks"]
     types:
       - completed

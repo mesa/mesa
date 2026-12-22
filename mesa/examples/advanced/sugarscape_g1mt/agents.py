@@ -145,7 +145,7 @@ class Trader(CellAgent):
         # trade criteria #2 is their mrs crossing with potential trade
         mrs_not_crossing = self.calculate_MRS(
             self_sugar, self_spice
-        ) > other.calculate_MRS(other_sugar, other_spice)
+        ) >= other.calculate_MRS(other_sugar, other_spice)
 
         if not (both_agents_better_off and mrs_not_crossing):
             return False
@@ -218,9 +218,8 @@ class Trader(CellAgent):
         # 1. identify all possible moves
 
         neighboring_cells = [
-            cell
-            for cell in self.cell.get_neighborhood(self.vision, include_center=True)
-            if cell.is_empty
+            *self.cell.get_neighborhood(self.vision).select(lambda cell: cell.is_empty),
+            self.cell,
         ]
 
         if not neighboring_cells:

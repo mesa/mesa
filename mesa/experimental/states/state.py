@@ -20,7 +20,6 @@ from mesa.experimental.mesa_signals import Observable, ObservableSignals
 from mesa.experimental.mesa_signals.core import (
     BaseObservable,
     ComputedState,
-    _hashable_signal,
 )
 
 if TYPE_CHECKING:
@@ -273,30 +272,29 @@ class ContinuousState(BaseObservable):
         self._refresh_rate_if_dirty(state, instance)
         return state["current_rate"]
 
+    def _calculate_value(self, instance: HasEmitters) -> float:
+        """Extrapolate the state to the current time without recording a read."""
+        state = self._get_state(instance)
+        self._refresh_rate_if_dirty(state, instance)
+        current_time = instance.model.peek("time", 0.0)
+        return self._extrapolate(state, current_time - state["last_time"])
+
     def __get__(self, instance: HasEmitters, owner: type | None = None) -> Any:
         """Extrapolate and return the continuous state."""
         if instance is None:
             return self
 
-        state = self._get_state(instance)
-        self._refresh_rate_if_dirty(state, instance)
-        current_time = instance.model.peek("time", 0.0)
-        dt = current_time - state["last_time"]
-        current_value = self._extrapolate(state, dt)
+        current_value = self._calculate_value(instance)
 
-        if core.CURRENT_COMPUTED is not None:
-            core.CURRENT_COMPUTED._record_access(
-                instance, self.public_name, current_value
-            )
-            core.PROCESSING_SIGNALS.add(_hashable_signal(instance, self.public_name))
+        if core._EVALUATIONS:
+            core._record_read(instance, self.public_name, current_value)
 
         return current_value
 
     def __set__(self, instance: HasEmitters, value: float) -> None:
         """Assign a new mathematical baseline to the state."""
-        if (
-            core.CURRENT_COMPUTED is not None
-            and _hashable_signal(instance, self.public_name) in core.PROCESSING_SIGNALS
+        if core._EVALUATIONS and core._find_dependent_computation(
+            instance, self.public_name
         ):
             raise ValueError("Cyclical dependency detected in ContinuousState.")
 
@@ -306,7 +304,9 @@ class ContinuousState(BaseObservable):
         has_subscribers = instance._has_subscribers(
             self.public_name, ObservableSignals.CHANGED
         )
-        old_value = self.__get__(instance) if has_subscribers else None
+        # Reading through __get__ would record a read by the computation that is
+        # writing this state, and make that computation depend on it.
+        old_value = self._calculate_value(instance) if has_subscribers else None
 
         state["base_value"] = float(value)
         state["last_time"] = current_time
@@ -323,9 +323,6 @@ class ContinuousState(BaseObservable):
                 ObservableSignals.CHANGED,
                 old=old_value,
                 new=float(value),
-            )
-            core.PROCESSING_SIGNALS.discard(
-                _hashable_signal(instance, self.public_name)
             )
 
 
@@ -385,6 +382,8 @@ class Threshold:
         """Bind the descriptor and register it to the class blueprint."""
         self.public_name = name
         self.time_attr = f"_{name}_projected_time"
+        self.rising_attr = f"_{name}_projected_rising"
+        self.fired_attr = f"_{name}_fired_at"
         self.event_attr = f"_{name}_event"
         self.recalc_count_attr = f"_{name}_recalc_count"
         self.firing_attr = f"_{name}_firing"
@@ -576,31 +575,44 @@ class Threshold:
                 # Tangent touches bounce away rather than crossing the boundary.
                 continue
 
-            # Reject a zero-time root where the state is already sitting at
-            # the limit. This occurs mid-callback when the callback changes
-            # the rate (e.g. brake() sets acceleration=-3.0 while position==limit)
-            # or when rescheduling a return crossing after a non-mutating
-            # callback; scheduling at model.time+0 would immediately re-fire.
-            if t == 0.0 and (at_limit or near_limit):
+            # A threshold fires at most once at a given time. A callback that
+            # changes the rate can find its own crossing again, due now.
+            fired_at = getattr(instance, self.fired_attr, None)
+            if fired_at == instance.model.time == instance.model.time + t:
                 continue
 
-            if firing and instance.model.time + t <= instance.model.time:
+            # Reject a zero-time root where the state is already sitting
+            # at the limit. This occurs mid-callback when the callback changes
+            # the rate (e.g. brake() sets acceleration=-3.0 while position==limit)
+            # or when rescheduling a return crossing after a non-mutating
+            # callback; scheduling an event at model.time+0 would immediately
+            # re-fire the same threshold.
+            if t == 0.0 and (at_limit or near_limit):
+                # Unless the crossing was scheduled earlier, is due now and has not
+                # fired yet (execute() resets the projected time before the callback):
+                # something else changed the rate first at this time. Keep the pending
+                # event if the state still goes through the limit the same way.
+                due_now = getattr(instance, self.time_attr) == instance.model.time
+                if due_now and (v_cross > 0) == getattr(instance, self.rising_attr):
+                    return
                 continue
 
             if not math.isfinite(t):
                 continue
 
-            future_crossings.append(t)
+            future_crossings.append((t, v_cross))
 
         if not future_crossings:
             self._never_crosses(instance)
         else:
-            time_to_cross = min(future_crossings)
+            time_to_cross, v_cross = min(future_crossings)
             projected_time = instance.model.time + time_to_cross
             if not math.isfinite(projected_time):
                 self._never_crosses(instance)
                 return
             setattr(instance, self.time_attr, projected_time)
+            # Which way the pending crossing goes, for the due-now check above.
+            setattr(instance, self.rising_attr, v_cross > 0)
 
             # Cancel any previously tracked native event for this threshold
             old_event = getattr(instance, self.event_attr, None)
@@ -636,7 +648,7 @@ class Threshold:
             return
 
         recalc_before = getattr(instance, self.recalc_count_attr, 0)
-
+        setattr(instance, self.fired_attr, instance.model.time)
         callback_method = getattr(instance, self.callback)
         setattr(instance, self.firing_attr, True)
         try:

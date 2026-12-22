@@ -13,7 +13,12 @@ import pytest
 
 import mesa.experimental.mesa_signals.core as signals_core
 from mesa import Agent, Model
-from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
+from mesa.experimental.mesa_signals import (
+    HasEmitters,
+    Observable,
+    ObservableSignals,
+    computed_property,
+)
 from mesa.experimental.mesa_signals.core import _hashable_signal
 from mesa.experimental.states import (
     ContinuousState,
@@ -340,6 +345,40 @@ class TestContinuousStateExtrapolation:
         assert pos_immediately_after == pytest.approx(pos_before)
 
 
+class Pond(Agent, HasEmitters):
+    """Warms or cools at a settable rate and records when it reaches 0 degrees."""
+
+    heating = Observable(fallback_value=0.0)
+    temperature = ContinuousState(fallback_value=0.0, rate=lambda a: a.heating)
+    freezing = Threshold(state=temperature, limit=0.0, callback="on_freezing")
+
+    def __init__(self, model: Model, temperature: float, heating: float) -> None:
+        """Start at the given temperature, changing at the given rate."""
+        super().__init__(model)
+        self.heating = heating
+        self.temperature = temperature
+        self.fired: list[float] = []
+
+    def on_freezing(self) -> None:
+        """Record the time the pond reached 0 degrees."""
+        self.fired.append(self.model.time)
+
+
+class Weather(Model):
+    """Changes the pond's heating in the step at time 10, as the pond reaches 0 degrees."""
+
+    def __init__(self, heating: float, heating_at_10: float) -> None:
+        """Create a pond that reaches 0 degrees at exactly time 10."""
+        super().__init__(rng=1)
+        self.heating_at_10 = heating_at_10
+        self.pond = Pond(self, temperature=-10.0 * heating, heating=heating)
+
+    def step(self) -> None:
+        """Change the heating at time 10, before the threshold's own event runs."""
+        if self.time == 10.0:
+            self.pond.heating = self.heating_at_10
+
+
 class TestThresholdCrossing:
     """Validates analytical intersection solving for thresholds."""
 
@@ -370,6 +409,116 @@ class TestThresholdCrossing:
         tram.brake()
         model.run_until(10.0)
         assert tram.coasting_events == []
+
+    @pytest.mark.parametrize(
+        ("direction", "heating"),
+        [("falling", -2.0), ("rising", 2.0), ("crossing", -2.0), ("crossing", 2.0)],
+    )
+    def test_crossing_due_at_a_step_fires_when_the_step_changes_the_rate(
+        self, monkeypatch: pytest.MonkeyPatch, direction: str, heating: float
+    ) -> None:
+        """A crossing due at a step time fires even though that step changes the rate."""
+        monkeypatch.setattr(Pond.__dict__["freezing"], "direction", direction)
+        model = Weather(heating=heating, heating_at_10=2.0 * heating)
+        model.run_until(15.0)
+        assert model.pond.fired == [10.0]
+
+    def test_second_threshold_due_now_fires_after_the_first_changes_the_rate(
+        self, model: TramModel
+    ) -> None:
+        """Two thresholds due together both fire when the first callback changes the rate."""
+
+        class Robot(Agent, HasEmitters):
+            power = Observable(fallback_value=0.0)
+            battery = ContinuousState(fallback_value=100.0, rate=lambda a: a.power)
+            _save = Threshold(battery, 20.0, "power_save", direction="falling")
+            _alarm = Threshold(battery, 20.0, "alarm", direction="falling")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.power = -2.0
+                self.battery = 100.0
+                self.fired: list[tuple[str, float]] = []
+
+            def power_save(self) -> None:
+                self.fired.append(("power_save", self.model.time))
+                self.power = -1.0
+
+            def alarm(self) -> None:
+                self.fired.append(("alarm", self.model.time))
+
+        robot = Robot(model)
+        model.run_until(50.0)
+        assert robot.fired == [("power_save", 40.0), ("alarm", 40.0)]
+
+    @pytest.mark.parametrize("direction", ["falling", "crossing"])
+    @pytest.mark.parametrize("heating_at_10", [0.0, 2.0])
+    def test_state_stopped_or_turned_back_on_the_limit_by_a_step_does_not_fire(
+        self, monkeypatch: pytest.MonkeyPatch, direction: str, heating_at_10: float
+    ) -> None:
+        """Stopping or turning the state back on the limit in that step still cancels the crossing."""
+        monkeypatch.setattr(Pond.__dict__["freezing"], "direction", direction)
+        model = Weather(heating=-2.0, heating_at_10=heating_at_10)
+        model.run_until(15.0)
+        assert model.pond.temperature == 5.0 * heating_at_10
+        assert model.pond.fired == []
+
+    def test_callback_changing_the_rate_then_assigning_the_limit_fires_once(
+        self, model: TramModel
+    ) -> None:
+        """A crossing put back at the same time by its own callback is not kept."""
+
+        class Heater(Agent, HasEmitters):
+            power = Observable(fallback_value=0.0)
+            temperature = ContinuousState(fallback_value=0.0, rate=lambda a: a.power)
+            _hot = Threshold(temperature, 30.0, "on_hot", direction="rising")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                # 30 / 0.43 is rounded, so the state reads 29.999999999999996 when
+                # the event fires and the doubled rate finds the crossing again
+                # at that same time.
+                self.power = 0.43
+                self.temperature = 0.0
+                self.fired: list[float] = []
+
+            def on_hot(self) -> None:
+                self.fired.append(self.model.time)
+                self.power = 2.0 * self.power
+                self.temperature = 30.0
+
+        heater = Heater(model)
+        model.run_until(80.0)
+        assert heater.fired == [30.0 / 0.43]
+        assert heater.power == 0.86
+
+    def test_callback_raising_the_rate_just_short_of_the_limit_fires_once(
+        self, model: TramModel
+    ) -> None:
+        """A threshold fires at most once at a given time."""
+
+        class Tank(Agent, HasEmitters):
+            inflow = Observable(fallback_value=0.0)
+            level = ContinuousState(fallback_value=0.0, rate=lambda a: a.inflow)
+            _full = Threshold(level, 3.0, "on_full", direction="rising")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.inflow = 0.7
+                self.level = 0.0
+                self.fired: list[float] = []
+
+            def on_full(self) -> None:
+                # The level reads a hair under 3.0 here, so the faster inflow
+                # finds the crossing again a fraction ahead, too small a
+                # fraction to move the time.
+                self.fired.append(self.model.time)
+                self.inflow = 4.0
+
+        model.run_until(10.0)
+        tank = Tank(model)
+        model.run_until(20.0)
+        assert tank.fired == [pytest.approx(10.0 + 3.0 / 0.7)]
 
     def test_tangent_touch_rejection(self, model: TramModel) -> None:
         """Ensure tangent trajectories that don't pass the boundary are rejected."""
@@ -892,13 +1041,56 @@ class TestCyclicalDependency:
         computed = type(tram).position._get_state(tram)["rate_computed"]
 
         # Stand in for being inside an evaluation that has already read position.
-        monkeypatch.setattr(signals_core, "CURRENT_COMPUTED", computed)
-        signals_core.PROCESSING_SIGNALS.add(_hashable_signal(tram, "position"))
-        try:
-            with pytest.raises(ValueError, match="Cyclical dependency"):
-                tram.position = 1.0
-        finally:
-            signals_core.PROCESSING_SIGNALS.clear()
+        monkeypatch.setattr(
+            signals_core,
+            "_EVALUATIONS",
+            [(computed, {_hashable_signal(tram, "position")}, True)],
+        )
+        with pytest.raises(ValueError, match="Cyclical dependency"):
+            tram.position = 1.0
+
+    def test_chained_states_read_inside_a_computed_property(
+        self, model: TramModel
+    ) -> None:
+        """Rates evaluated inside another computation are not mistaken for cycles."""
+
+        class Reporter(Tram):
+            @computed_property
+            def distance_left(self) -> float:
+                # reading position evaluates its rate, which reads speed, which
+                # evaluates the rate of speed
+                return 100.0 - self.position
+
+        tram = Reporter(model, initial_acceleration=1.0)
+        model.run_for(4)
+        assert tram.distance_left == pytest.approx(92.0)
+        tram.acceleration = 0.0
+        model.run_for(1)
+        assert tram.distance_left == pytest.approx(88.0)
+
+    def test_computed_property_writes_a_state_twice(self, model: TramModel) -> None:
+        """A computation may write a state twice while the state has a subscriber."""
+
+        class Battery(Agent, HasEmitters):
+            charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.changes = []
+                self.observe("charge", ObservableSignals.CHANGED, self.record_change)
+
+            def record_change(self, signal) -> None:
+                self.changes.append(signal.additional_kwargs["new"])
+
+            @computed_property
+            def recharged(self) -> float:
+                self.charge = 5.0
+                self.charge = 8.0
+                return self.charge
+
+        battery = Battery(model)
+        assert battery.recharged == 8.0
+        assert battery.changes == [5.0, 8.0]
 
 
 class TestThresholdRemoval:

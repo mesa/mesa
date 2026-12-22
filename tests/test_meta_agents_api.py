@@ -7,7 +7,9 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.agent import AgentSet
+from mesa.experimental.mesa_signals import ModelSignals
 from mesa.experimental.meta_agents import MembershipEdge, MembershipView, MetaAgents
+from mesa.experimental.meta_agents.meta_agent import _unique_id_sort_key
 
 
 def test_meta_agents_create_records_memberships():
@@ -298,12 +300,114 @@ def test_at_level_order_is_deterministic():
     meta_agents.add_member(root, agent_11)
     meta_agents.add_member(root, agent_2)
 
-    assert str(agent_11.unique_id) < str(agent_2.unique_id)
-    assert agent_2.unique_id < agent_11.unique_id
-    assert list(meta_agents.at_level(1, root=root)) == [agent_11, agent_2]
+    # Numeric unique_id order, not lexicographic ("11" < "2" as strings).
+    assert list(meta_agents.at_level(1, root=root)) == [agent_2, agent_11]
     assert list(meta_agents.at_level(1, root=root)) == list(
         meta_agents.at_level(1, root=root)
     )
+
+
+def test_queries_ignore_custom_str_and_set_hash_order():
+    """members_of, groups_of, at_level, and query_memberships sort by unique_id, not __str__."""
+
+    class ConstantStrAgent(Agent):
+        def __init__(self, model, hash_value=None):
+            if hash_value is not None:
+                self._hash_value = hash_value
+            super().__init__(model)
+
+        def __str__(self):
+            return "constant"
+
+        def __hash__(self):
+            return self._hash_value
+
+    def run_order(hashes):
+        model = Model()
+        meta_agents = MetaAgents(model)
+        members = [ConstantStrAgent(model, h) for h in hashes]
+        assert {str(m) for m in members} == {"constant"}
+        groups = [
+            meta_agents.create(
+                f"Group{i}",
+                members,
+                mesa_agent_type=ConstantStrAgent,
+                meta_attributes={"_hash_value": h},
+            )
+            for i, h in enumerate(hashes[:2])
+        ]
+        return (
+            [a.unique_id for a in meta_agents.members_of(groups[0])],
+            [g.unique_id for g in meta_agents.groups_of(members[0])],
+            [a.unique_id for a in meta_agents.at_level(1, root=groups[0])],
+            [
+                (e.agent.unique_id, e.group.unique_id, e.relation)
+                for e in meta_agents.query_memberships(groups[0])
+            ],
+            [
+                (e.agent.unique_id, e.group.unique_id, e.relation)
+                for e in meta_agents.query_memberships(members[0])
+            ],
+        )
+
+    assert run_order([1, 2, 3, 4]) == run_order([4, 3, 2, 1])
+
+
+def test_unique_id_sort_key_orders_numerically():
+    """unique_id sorting is numeric, not lexicographic (2 before 10)."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agents = [Agent(model) for _ in range(12)]
+    group = meta_agents.create("G", agents)
+
+    expected = sorted(a.unique_id for a in agents)
+    assert [a.unique_id for a in meta_agents.members_of(group)] == expected
+    assert [e.agent.unique_id for e in meta_agents.query_memberships(group)] == expected
+    assert [_unique_id_sort_key(a) for a in agents] == [a.unique_id for a in agents]
+
+
+def test_create_reuses_lowest_numeric_group_id():
+    """Reuse the lowest-numbered group even when a later group's member comes first."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agents = [Agent(model) for _ in range(8)]
+    first = meta_agents.create("Group", agents[:4])
+    meta_agents.create("Group", agents[4:])
+
+    assert meta_agents.create("Group", [agents[4], agents[0]]) is first
+
+
+def test_groups_of_and_query_memberships_sort_numerically_past_nine():
+    """groups_of/query_memberships order numerically across the 9→10 boundary.
+
+    With IDs crossing into double digits numeric and lexicographic ordering
+    differ ("10" < "2"), so a future ``key=lambda x: str(x.unique_id)``
+    regression in either call site fails here, unlike the 1-6 ID range where
+    both orderings coincide.
+    """
+
+    class ConstantStrAgent(Agent):
+        def __str__(self):
+            return "constant"
+
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = ConstantStrAgent(model)
+    groups = [
+        meta_agents.create(f"Group{i}", [agent], mesa_agent_type=ConstantStrAgent)
+        for i in range(12)
+    ]
+
+    assert {str(g) for g in groups} == {"constant"}
+    expected = sorted(g.unique_id for g in groups)
+    # Guard the guard: lexicographic order must actually differ, or this
+    # test cannot discriminate numeric from string sorting.
+    assert expected != sorted(expected, key=str)
+    assert [g.unique_id for g in meta_agents.groups_of(agent)] == expected
+
+    view = meta_agents.query_memberships(agent)
+    assert [e.agent.unique_id for e in view.memberships] == [agent.unique_id] * 12
+    assert [e.group.unique_id for e in view.memberships] == expected
 
 
 def test_at_level_default_relation_and_explicit_relation():
@@ -831,3 +935,79 @@ def test_dissolved_meta_agent_is_garbage_collected():
     del group
     gc.collect()
     assert group_ref() is None
+
+
+# ── removal cleanup under signal suppression and batching ──
+
+
+def test_removal_inside_suppress_detaches_memberships_immediately():
+    """Removal detaches memberships inside a suppress block, with no signal emitted."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    member = Agent(model)
+    other = Agent(model)
+    group = meta_agents.create("Group", [member, other])
+    member_ref = weakref.ref(member)
+
+    with model.suppress():
+        member.remove()
+
+        assert meta_agents.backend.groups_of(member) == set()
+        assert member not in meta_agents.members_of(group)
+        assert other in meta_agents.members_of(group)
+        assert group in meta_agents.groups_of(other)
+        assert member not in model.agents
+
+    assert meta_agents.backend.groups_of(member) == set()
+    assert member not in model.agents
+
+    del member
+    gc.collect()
+    assert member_ref() is None
+
+
+def test_removal_inside_batch_detaches_memberships_immediately():
+    """Removal detaches memberships inside a batch block, before signals flush."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    member = Agent(model)
+    other = Agent(model)
+    group = meta_agents.create("Group", [member, other])
+
+    with model.batch():
+        member.remove()
+
+        assert meta_agents.backend.groups_of(member) == set()
+        assert member not in meta_agents.members_of(group)
+        assert other in meta_agents.members_of(group)
+        assert group in meta_agents.groups_of(other)
+
+    assert meta_agents.backend.groups_of(member) == set()
+    assert member not in meta_agents.members_of(group)
+
+
+def test_user_agent_removed_observer_is_notified_once():
+    """A user observer still gets exactly one AGENT_REMOVED notification."""
+
+    class RemovalObserver:
+        def __init__(self, manager):
+            self.manager = manager
+            self.seen = []
+
+        def __call__(self, signal):
+            agent = signal.additional_kwargs["args"][0]
+            self.seen.append((agent, set(self.manager.backend.groups_of(agent))))
+
+    model = Model()
+    meta_agents = MetaAgents(model)
+    observer = RemovalObserver(meta_agents)
+    model.observe("agents", ModelSignals.AGENT_REMOVED, observer)
+    member = Agent(model)
+    group = meta_agents.create("Group", [member])
+
+    member.remove()
+
+    assert len(observer.seen) == 1
+    assert observer.seen[0][0] is member
+    assert observer.seen[0][1] == set()
+    assert group in model.agents
