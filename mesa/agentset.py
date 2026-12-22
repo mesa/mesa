@@ -136,16 +136,11 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
             not ``n``.
     """
     if isinstance(value, np.ndarray) and value.ndim == 0:
-        return itertools.repeat(value.item(), n)
+        # It has no length, so broadcast the NumPy scalar it holds
+        return itertools.repeat(value[()], n)
     if isinstance(
         value,
-        (
-            Sequence,
-            np.ndarray,
-            pd.Series,
-            pd.Index,
-            pd.api.extensions.ExtensionArray,
-        ),
+        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
     ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
         if len(value) == n:
             _warn_if_object_shared_between_agents(value)
