@@ -83,12 +83,20 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.random = random
 
         self.dimensions: np.array = np.array(dimensions, dtype=float, copy=True)
+        if (
+            self.dimensions.ndim != 2
+            or self.dimensions.shape[0] == 0
+            or self.dimensions.shape[1] != 2
+        ):
+            raise ValueError(
+                "dimensions must be a non-empty 2D array of shape (n_dims, 2), "
+                f"got shape {self.dimensions.shape}"
+            )
         self.ndims: int = self.dimensions.shape[0]
-
         # Every dimension needs a positive width: reversed bounds make no sense, and
         # zero width breaks torus wrapping (modulo zero) whether or not torus is set.
         lower, upper = self.dimensions[:, 0], self.dimensions[:, 1]
-        if np.any(lower >= upper):
+        if not np.all(lower < upper):
             raise ValueError(
                 "each lower bound must be less than its upper bound, "
                 f"got dimensions {self.dimensions.tolist()}"
@@ -422,6 +430,15 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             )
             k = n
 
+        # A single nearest agent does not require partial sorting.
+        if k == 1:
+            index = np.argmin(dists)
+            ties = np.flatnonzero(dists == dists[index])
+            if ties.size:
+                if ties.size > 1:
+                    index = min(ties, key=lambda i: agents[i].unique_id)
+                return [agents[index]], dists[[index]]
+
         # np.argpartition expects zero-based index (k-1) and returns the indices
         # of the k smallest distances.
         indices = np.argpartition(dists, k - 1)[:k]
@@ -556,6 +573,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
     def torus_correct(self, point: ArrayLike) -> np.ndarray:
         """Apply a torus correction to the point."""
-        return self.dimensions[:, 0] + np.mod(
-            np.asanyarray(point) - self.dimensions[:, 0], self.size
-        )
+        point = np.asanyarray(point)
+        lower, upper = self.dimensions.T
+        wrapped = lower + np.mod(point - lower, self.size)
+        # Rounding can put a wrapped coordinate just above the upper bound.
+        wrapped = np.clip(wrapped, lower, upper)
+        return np.where((point >= lower) & (point < upper), point, wrapped)

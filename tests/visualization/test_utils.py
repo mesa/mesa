@@ -1,8 +1,15 @@
 """Tests for the visualization utils."""
 
+import datetime
+
+import numpy as np
 import pytest
 
-from mesa.visualization.utils import convert_to_vega_color, get_marker_zoom
+from mesa.visualization.utils import (
+    convert_to_vega_color,
+    convert_to_vega_value,
+    get_marker_zoom,
+)
 
 
 @pytest.mark.parametrize(
@@ -25,6 +32,20 @@ from mesa.visualization.utils import convert_to_vega_color, get_marker_zoom
 def test_convert_to_vega_color(color, keep_alpha, expected):
     """Matplotlib colors become hex, "none" without alpha and unknown colors stay."""
     assert convert_to_vega_color(color, keep_alpha=keep_alpha) == expected
+
+
+def test_convert_to_vega_value_timedelta64_becomes_text():
+    """NumPy timedelta64 is converted to text; supported types still pass through."""
+    assert convert_to_vega_value(np.timedelta64(5, "D")) == "5 days"
+
+    datetime64 = np.datetime64("2024-01-01")
+    assert convert_to_vega_value(datetime64) is datetime64
+
+    integer = np.int64(7)
+    assert convert_to_vega_value(integer) is integer
+
+    python_datetime = datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.UTC)
+    assert convert_to_vega_value(python_datetime) is python_datetime
 
 
 @pytest.mark.parametrize(

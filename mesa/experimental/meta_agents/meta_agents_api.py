@@ -9,8 +9,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from mesa.agent import Agent, AgentSet
-from mesa.experimental.mesa_signals import ModelSignals
-from mesa.experimental.mesa_signals.signals_util import Message
 
 from .backend import MembershipBackend, RelationKey, Triplet
 from .meta_agent import (
@@ -90,17 +88,7 @@ class MetaAgents:
         self.model = model
         self.backend = backend or MembershipBackend()
         model.meta_agents = self
-        self.model.observe("agents", ModelSignals.AGENT_REMOVED, self._on_agent_removed)
-
-    def _on_agent_removed(self, signal: Message | Any) -> None:
-        """Deactivate memberships when a live agent leaves the model."""
-        if hasattr(signal, "additional_kwargs"):
-            args = signal.additional_kwargs.get("args")
-            agent = args[0] if args else signal.additional_kwargs.get("agent")
-        else:
-            agent = signal
-        if agent is not None:
-            self.deactivate(agent)
+        self.model._register_agent_removal_callback(self._remove_entity)
 
     def _validate_agent(
         self, entity: Any, *, role: str, require_live: bool = True
@@ -149,6 +137,11 @@ class MetaAgents:
             memberships=tuple(resolved_edges),
         )
 
+    def _remove_entity(self, entity: Hashable) -> None:
+        """Remove all incident memberships for one entity without building a snapshot."""
+        self.backend.remove_agent(entity)
+        self.backend.remove_group(entity)
+
     def _detach_entity(self, entity: Hashable) -> MembershipView:
         """Remove all incident memberships for one entity."""
         snapshot = self.query_memberships(entity)
@@ -196,7 +189,11 @@ class MetaAgents:
             meta_attributes: Attributes to set on the group. When a group is
                 reused, these are set on the existing group.
             meta_methods: Methods to bind to the group. When a group is
-                reused, these are bound to the existing group.
+                reused, these are bound to the existing group. Injected methods
+                are callable bindings exposing ``__func__`` and ``__self__``,
+                not native ``types.MethodType`` instances. This experimental
+                representation may be revisited when meta-agents are promoted
+                to the stable API.
             relation: Membership relation label for ``agents`` (default
                 ``"member"``). Ignored when ``memberships`` is given.
             memberships: Alternative to ``agents``; a list of
