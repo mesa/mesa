@@ -36,12 +36,12 @@ class ContinuousSpaceAgent(Agent):
     def position(self, value: np.ndarray) -> None:
         self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
 
-    def __init__(self, space: ContinuousSpace, model, *, position: np.ndarray):
+    def __init__(self, model, space: ContinuousSpace, *, position: np.ndarray):
         """Initialize a continuous space agent.
 
         Args:
-            space: the continuous space in which the agent is located
             model: the model to which the agent belongs
+            space: the continuous space in which the agent is located
             position: the position of the agent. It is checked before the agent
                 is created, so an invalid position raises a ValueError and leaves
                 no agent and no row in the space behind.
