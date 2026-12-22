@@ -690,14 +690,9 @@ class DiskStreamWriter:
         For a schema'd output, the batch is then built against the full
         schema (user columns + identity columns) directly rather than left to
         pyarrow's inference: this casts the frame's columns to the declared
-        types. ``RecordBatch.from_pandas`` has no ``safe`` parameter (unlike
-        ``Table.from_pandas``) — confirmed against Arrow's docs across every
-        released version, not a version-specific gap — so casting behavior on
-        a lossy conversion (e.g. float64 to a declared int32) is whatever
-        pyarrow does internally; it is not pinned or controlled by this
-        module. This is still what removes the empty-vs-populated-frame
-        schema-mismatch corner case for that output — see the ``schemas``
-        parameter on ``__init__``.
+        types, and raises if a cast would lose data. This is what removes the
+        empty-vs-populated-frame schema-mismatch corner case for that output
+        — see the ``schemas`` parameter on ``__init__``.
         """
         # The identity columns would get tuple names next to several column
         # levels, and the output could not be read back
@@ -728,8 +723,14 @@ class DiskStreamWriter:
             scenario_id=run_id.scenario_id, replication_id=run_id.replication_id
         )
         try:
-            return pa.RecordBatch.from_pandas(
+            # A text column of a recorder has one chunk per snapshot, which
+            # RecordBatch.from_pandas refuses
+            table = pa.Table.from_pandas(
                 frame, schema=self._full_schema(name), preserve_index=False
+            )
+            return pa.RecordBatch.from_arrays(
+                [column.combine_chunks() for column in table.columns],
+                schema=table.schema,
             )
         except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError) as e:
             raise ValueError(
