@@ -7,7 +7,6 @@ from unittest import mock
 import pytest
 
 from mesa import Agent, Model
-from mesa.mesa_logging import log_to_stderr
 from mesa.time import events
 from mesa.time.events import Schedule
 
@@ -127,6 +126,32 @@ def test_a_run_logs_one_info_line_at_its_start_and_one_at_its_end(debug):
     ]
 
 
+def test_stop_during_a_run_is_logged_once_before_the_run_returns(debug):
+    """The run ends after the event that called stop(), at the time of that event."""
+    model = Clock()
+    model.schedule_event(model.stop, at=2.5)
+    model.run_until(5)
+    model.stop()
+    assert messages(debug, logging.INFO) == [
+        "t=0.0 running until t=5",
+        "t=2.5 stop() ended the run",
+        "t=2.5 returned from running until t=5",
+    ]
+    assert [r.model_time for r in debug.records if r.levelno == logging.INFO] == [
+        0.0,
+        2.5,
+        2.5,
+    ]
+
+
+def test_stop_between_runs_is_logged(debug):
+    """stop() logs that it ended the run, also when no run is active."""
+    model = Clock()
+    model.run_until(1)
+    model.stop()
+    assert messages(debug, logging.INFO)[-1] == "t=1.0 stop() ended the run"
+
+
 def test_stepping_by_hand_logs_nothing_at_info(info):
     """Calling step() in a loop stays silent at INFO."""
     model = Clock()
@@ -161,21 +186,6 @@ def test_an_event_of_a_collected_agent_is_logged_as_dropped(debug):
     assert dropped == [f"t=1 dropped event {event.unique_id}: its agent is gone"]
 
 
-def test_cancel_is_logged_at_the_time_it_happens(debug):
-    """Cancelling logs the event once, at the current time, with the time it was for."""
-    model = Model(rng=1)
-    walker = Walker(model)
-    event = model.schedule_event(walker.walk, at=10)
-    model.run_until(2)
-    event.cancel()
-    event.cancel()  # a second cancel does nothing and logs nothing
-    records = [r for r in debug.records if "canceled" in r.getMessage()]
-    assert [r.getMessage() for r in records] == [
-        f"t=2.0 canceled Walker.walk of agent {walker.unique_id} scheduled for t=10"
-    ]
-    assert [r.model_time for r in records] == [2.0]
-
-
 class Counter(Agent):
     """An agent that counts the calls of its scheduled method."""
 
@@ -201,71 +211,8 @@ def test_a_generator_of_a_removed_agent_logs_no_execution(debug):
     lines = [m for m in messages(debug) if "Counter.count" in m]
     name = f"Counter.count of agent {counter.unique_id}"
     assert lines == [
-        f"t=0.0 generator of {name} is ACTIVE",
         f"t=3.0 dropped {name}: its agent was removed",
-        f"t=3.0 generator of {name} is CANCELED",
     ]
-
-
-def walk_anywhere():
-    """A plain function, which belongs to no model."""
-
-
-def test_cancel_of_a_plain_function_has_no_model_time(debug):
-    """With no model to ask, the cancel says so instead of borrowing another time."""
-    model = Model(rng=1)
-    model.run_until(2)
-    model.schedule_event(walk_anywhere, at=10).cancel()
-    records = [r for r in debug.records if "canceled" in r.getMessage()]
-    assert [r.getMessage() for r in records] == [
-        "t=None canceled walk_anywhere scheduled for t=10"
-    ]
-    assert [r.model_time for r in records] == [None]
-
-
-def test_agent_registration_is_logged_with_the_model_time(debug):
-    """Adding and removing an agent both log the time it happened."""
-    model = Model(rng=1)
-    model.run_until(3)
-    walker = Walker(model)
-    walker.remove()
-    records = [r for r in debug.records if "registered" in r.getMessage()]
-    assert [r.getMessage() for r in records] == [
-        f"t=3.0 registered Walker with agent_id {walker.unique_id}",
-        f"t=3.0 deregistered agent with agent_id {walker.unique_id}",
-    ]
-    assert [r.model_time for r in records] == [3.0, 3.0]
-
-
-def test_generator_state_changes_are_logged(debug):
-    """Every state change of a generator is logged."""
-    model = Model(rng=1)
-    walker = Walker(model)
-    generator = model.schedule_recurring(walker.walk, Schedule(interval=1, start=1))
-    model.run_until(1)
-    generator.pause()
-    generator.resume()
-    generator.cancel()
-    states = [m for m in messages(debug) if "generator of Walker" in m]
-    name = f"Walker.walk of agent {walker.unique_id}"
-    assert states == [
-        f"t=0.0 generator of {name} is ACTIVE",
-        f"t=1.0 generator of {name} is PAUSED",
-        f"t=1.0 generator of {name} is ACTIVE",
-        f"t=1.0 generator of {name} is CANCELED",
-    ]
-
-
-def test_a_generator_that_runs_out_is_logged_as_finished(debug):
-    """A generator that uses up its count is logged as FINISHED."""
-    model = Model(rng=1)
-    walker = Walker(model)
-    model.schedule_recurring(walker.walk, Schedule(interval=1, start=1, count=2))
-    model.run_until(5)
-    assert (
-        f"t=2.0 generator of Walker.walk of agent {walker.unique_id} is FINISHED"
-        in messages(debug)
-    )
 
 
 def test_one_record_per_executed_event(debug):
@@ -292,21 +239,6 @@ def test_nothing_is_described_while_debug_is_off():
         generator.resume()
         model.run_until(3)
     assert model.ticks == 3
-
-
-def test_messages_still_arrive_after_log_to_stderr(debug):
-    """log_to_stderr() turns propagation off; a handler on MESA still gets records."""
-    logger = logging.getLogger(LOGGER)
-    handlers, propagate = list(logger.handlers), logger.propagate
-    try:
-        log_to_stderr(logging.DEBUG)
-        assert logger.propagate is False
-        model = Clock()
-        model.run_until(1)
-        assert "t=1.0 executing Clock.step" in messages(debug)
-    finally:
-        logger.handlers[:] = handlers
-        logger.propagate = propagate
 
 
 def test_records_point_at_the_code_that_logged_them(debug):

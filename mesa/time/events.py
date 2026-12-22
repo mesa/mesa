@@ -69,34 +69,14 @@ def _describe(function: Callable[..., Any]) -> str:
     """Name a callback in a log message: its function, and its agent's id if any.
 
     Only called once DEBUG is enabled, so building the name costs nothing otherwise.
-    An event of a generator names the generator's function, not the generator.
     """
     unwrapped, owner = get_owner(function)
-    if isinstance(owner, EventGenerator):
-        target = owner.function() if owner.function is not None else None
-        if target is None:
-            return owner._fn_name or "a collected callable"
-        unwrapped, owner = get_owner(target)
     name = _name_of(unwrapped)
     unique_id = getattr(owner, "unique_id", None)
     return name if unique_id is None else f"{name} of agent {unique_id}"
 
 
-def _model_time(function: Callable[..., Any], events: EventList | None) -> float | None:
-    """The current time of the model whose event list holds an event, or None.
-
-    An event doesn't know its model, so this goes through the owner of its callable:
-    the model itself, or the model of its agent or generator. A plain function has
-    no owner, so its time stays unknown.
-    """
-    _, owner = get_owner(function)
-    model = getattr(owner, "model", owner)
-    if events is not None and getattr(model, "_event_list", None) is events:
-        return model.time
-    return None
-
-
-def _log_debug(message: str, time: float | None, *args: Any) -> None:
+def _log_debug(message: str, time: float, *args: Any) -> None:
     """Log at DEBUG with the model time as ``record.model_time``."""
     # stacklevel=2 so the record points at the caller, not at this helper
     _mesa_logger.debug(message, time, *args, extra={"model_time": time}, stacklevel=2)
@@ -245,12 +225,6 @@ class Event:
             return
 
         self._canceled = True
-        if _mesa_logger.isEnabledFor(logging.DEBUG):
-            fn = self.fn() if self.fn is not None else None
-            name = _describe(fn) if fn is not None else f"event {self.unique_id}"
-            events = self._owner() if self._owner is not None else None
-            now = _model_time(fn, events) if fn is not None else None
-            _log_debug("t=%s canceled %s scheduled for t=%s", now, name, self.time)
         self.fn = None
         self.function_args = []
         self.function_kwargs = {}
@@ -572,15 +546,6 @@ class EventGenerator:
         )
         self.model._event_list.add_event(self._current_event)
 
-    def _log_state(self) -> None:
-        if _mesa_logger.isEnabledFor(logging.DEBUG):
-            _log_debug(
-                "t=%s generator of %s is %s",
-                self.model.time,
-                _describe(self._execute_and_reschedule),
-                self._state.name,
-            )
-
     def _end(self, state: EventGeneratorState) -> None:
         """Move to a final state, dropping any scheduled execution."""
         if self._current_event is not None:
@@ -590,7 +555,6 @@ class EventGenerator:
         self.function_args = []
         self.function_kwargs = {}
         self.model._event_generators.discard(self)
-        self._log_state()
 
     def _start(self) -> EventGenerator:
         """Schedule the first execution. Called by the model.
@@ -619,7 +583,6 @@ class EventGenerator:
 
         self._state = EventGeneratorState.ACTIVE
         self.model._event_generators.add(self)
-        self._log_state()
         if self.schedule.start is None:
             # Default: start at next interval from now
             self._schedule_following()
@@ -640,7 +603,6 @@ class EventGenerator:
             return False
 
         self._state = EventGeneratorState.PAUSED
-        self._log_state()
         if self._current_event is not None:
             self._current_event.cancel()
             self._current_event = None
@@ -674,7 +636,6 @@ class EventGenerator:
             self._end(EventGeneratorState.FINISHED)
             return False
         self._state = EventGeneratorState.ACTIVE
-        self._log_state()
         return self._schedule_following()
 
     def cancel(self) -> bool:

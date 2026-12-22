@@ -135,13 +135,6 @@ def function_logger(name):
     return real_decorator
 
 
-def _is_stderr_handler(handler: logging.Handler) -> bool:
-    """Whether log_to_stderr added this handler."""
-    return isinstance(handler, logging.StreamHandler) and isinstance(
-        handler.formatter, MESAColorFormatter
-    )
-
-
 def get_rootlogger():
     """Returns root logger used by MESA.
 
@@ -153,13 +146,7 @@ def get_rootlogger():
 
     if not _rootlogger:
         _rootlogger = logging.getLogger(LOGGER_NAME)
-        # Start from Mesa's own handlers only, and keep any handler someone else
-        # attached before, such as a log panel.
-        _rootlogger.handlers = [
-            h
-            for h in _rootlogger.handlers
-            if not isinstance(h, logging.NullHandler) and not _is_stderr_handler(h)
-        ]
+        _rootlogger.handlers = []
         _rootlogger.addHandler(logging.NullHandler())
         _rootlogger.setLevel(DEBUG)
 
@@ -186,30 +173,19 @@ def log_to_stderr(
 
     logger = get_rootlogger()
 
-    # A second call changes the handler of the first one instead of adding another.
-    handler = next((h for h in logger.handlers if _is_stderr_handler(h)), None)
-    if handler is None:
-        handler = logging.StreamHandler()
-        handler.setFormatter(MESAColorFormatter())
-        logger.addHandler(handler)
+    # avoid creation of multiple stream handlers for logging to console
+    for entry in logger.handlers:
+        if (isinstance(entry, logging.StreamHandler)) and (
+            isinstance(entry.formatter, MESAColorFormatter)
+        ):
+            return logger
+
+    formatter = MESAColorFormatter()
+    handler = logging.StreamHandler()
     handler.setLevel(level)
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
     logger.propagate = propagate
-    # The logger decides whether a record is made at all. Leaving it at DEBUG while
-    # its handlers show only INFO would build every DEBUG record and then drop it.
-    # So it goes to the lowest level any of its handlers shows, which keeps DEBUG on
-    # for a DEBUG handler attached earlier. A handler at NOTSET shows everything.
-    # With propagate, handlers further up see the records too, so it stays at DEBUG.
-    # handler.level is the level as an int, also when it was passed as "INFO".
-    if propagate:
-        logger.setLevel(logging.DEBUG)
-    else:
-        logger.setLevel(
-            min(
-                h.level or logging.DEBUG
-                for h in logger.handlers
-                if not isinstance(h, logging.NullHandler)
-            )
-        )
 
     if pass_root_logger_level:
         for _, mod_logger in _module_loggers.items():

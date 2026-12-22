@@ -7,7 +7,6 @@ Core Objects: Model
 from __future__ import annotations
 
 import copy
-import logging
 import random
 import warnings
 from collections.abc import Callable
@@ -375,14 +374,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 random=self.random,
             )
 
-        if _mesa_logger.isEnabledFor(logging.DEBUG):
-            _mesa_logger.debug(
-                "t=%s registered %s with agent_id %s",
-                self.time,
-                type(agent).__name__,
-                agent.unique_id,
-                extra={"model_time": self.time},
-            )
+        _mesa_logger.debug(
+            f"registered {agent.__class__.__name__} with agent_id {agent.unique_id}"
+        )
 
     @emit("agents", ModelSignals.AGENT_REMOVED)
     def deregister_agent(self, agent: A):
@@ -398,13 +392,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._agents_by_type[type(agent)].remove(agent)
         self._all_agents.remove(agent)
 
-        if _mesa_logger.isEnabledFor(logging.DEBUG):
-            _mesa_logger.debug(
-                "t=%s deregistered agent with agent_id %s",
-                self.time,
-                agent.unique_id,
-                extra={"model_time": self.time},
-            )
+        _mesa_logger.debug(f"deregistered agent with agent_id {agent.unique_id}")
 
         # Run cleanup callbacks even when the AGENT_REMOVED signal is suppressed
         # or batched. Iterate a snapshot so registration during a callback does not affect this pass.
@@ -439,6 +427,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """Mark the model stopped and tell its observers the run is over."""
         self._stop_requested = False
         self._stopped = True
+        _mesa_logger.info(
+            "t=%s stop() ended the run", self.time, extra={"model_time": self.time}
+        )
         self.notify("model", ModelSignals.RUN_ENDED)
 
     def remove_all_agents(self):
@@ -603,7 +594,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             "t=%s running until t=%s", start, end_time, extra={"model_time": start}
         )
         self._advance_time(end_time)
-        # Returning is not the end of the run: the model can be run again.
+        # Returning is a pause: only stop() ends the run, and logs that itself.
         _mesa_logger.info(
             "t=%s returned from running until t=%s",
             self.time,
