@@ -426,6 +426,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """Whether ``stop()`` has ended the run."""
         return self._stopped
 
+    @property
+    def closed(self) -> bool:
+        """Whether ``close()`` has released the model."""
+        return self._closed
+
     def _finish_stop(self) -> None:
         """Mark the model stopped and tell its observers the run is over."""
         self._stop_requested = False
@@ -448,13 +453,18 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         for agent in list(self._all_agents):
             agent.remove()
 
-    def _check_open(self) -> None:
-        """Raise if the model has been closed."""
+    def _check_open(self, action: str = "advance") -> None:
+        """Raise if the model has been closed.
+
+        Args:
+            action: What the caller was about to do, used in the message.
+
+        """
         if self._closed:
             raise RuntimeError(
-                "Cannot advance a closed model. close() cancels its events, "
-                "removes its agents and releases its data; build a new model "
-                "instead."
+                f"Cannot {action} a closed model. close() cancels its events "
+                "and removes its agents; the recorded data stays readable. "
+                "Build a new model instead."
             )
 
     def close(self) -> None:
@@ -473,7 +483,17 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         This does not end a run. ``stop()`` ends a run and sends ``RUN_ENDED``;
         ``close()`` only releases the model.
 
+        Raises:
+            RuntimeError: If the model is advancing time, so closing it would
+                pull the events and agents out from under the run.
+
         """
+        if self._run_active:
+            raise RuntimeError(
+                "Cannot close a model while it is running. The run is still "
+                "using its events and agents; let it return, then close the "
+                "model."
+            )
         if self._closed:
             return
 
@@ -516,7 +536,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 time is in the past or not finite, or if function is not alive at Event creation.
             RuntimeError: If the model has been closed.
         """
-        self._check_open()
+        self._check_open("schedule an event on")
 
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
@@ -572,7 +592,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 else keeps the function alive (e.g., an inline functools.partial).
             RuntimeError: If the model has been closed.
         """
-        self._check_open()
+        self._check_open("schedule a recurring event on")
 
         callback_ref = create_callable_reference(function)
         function = None
