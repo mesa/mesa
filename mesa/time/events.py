@@ -452,6 +452,18 @@ class EventGenerator:
                 # surfaces, with the callback's as its context.
                 self._schedule_following()
 
+    def _continue_in_copy(self) -> None:
+        """Schedule the next execution if the model was copied during this one.
+
+        That normally happens once the callback has returned, but a copy doesn't
+        have the call that is running, so there it never returns.
+        """
+        if self._state is EventGeneratorState.ACTIVE and self._current_event is None:
+            if self._count_used_up():
+                self._end(EventGeneratorState.FINISHED)
+            else:
+                self._schedule_following()
+
     def _schedule_following(self) -> bool:
         """Schedule the next execution at now + interval, not before schedule.start.
 
