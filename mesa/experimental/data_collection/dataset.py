@@ -76,9 +76,10 @@ class DataSet(Protocol):
 
 def _as_list(fields: str | list[str] | None) -> list[str]:
     """Return the fields as a list, and raise if there are none."""
-    if fields is None:
+    fields = [fields] if isinstance(fields, str) else list(fields or [])
+    if not fields:
         raise ValueError("please pass one or more fields to collect")
-    return [fields] if isinstance(fields, str) else list(fields)
+    return fields
 
 
 class BaseDataSet(abc.ABC):

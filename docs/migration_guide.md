@@ -380,21 +380,7 @@ if model.time >= 100:
 - Ref: [PR #3328](https://github.com/mesa/mesa/pull/3328)
 
 ### `model.running` and `Model.run_model()` replaced by `stop()`
-A run now ends only through `model.stop()`. `model.running` and `Model.run_model()` are gone: `run_for` and `run_until` return a paused model that can be run again, and `model.stopped` says whether the run has been stopped. After a stop, `run_for`, `run_until` and `step` raise `RuntimeError`, so the state and the recorded data stay as the run left them. `run_for` and `run_until` also no longer send `RUN_ENDED`, so they no longer give the recorders a final row; a model that needs one calls `stop()`, which records it when the stop lands on a scheduled collection time.
-
-```python
-# Old
-while model.running:
-    model.step()
-
-model.run_model()
-
-# New
-model.run_for(100)
-model.stop()
-```
-
-A model that ended its own run by setting `self.running = False` now calls `self.stop()` instead. A run that is active then returns after the current event, so `model.run_for(1000)` simply ends early.
+If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Assigning to `self.running` still creates an attribute, but Mesa no longer checks it.
 
 ```python
 # Old
@@ -409,6 +395,29 @@ def step(self):
     if self.done:
         self.stop()
 ```
+
+To run until the model stops itself, replace `model.run_model()` or the old step loop with a loop that checks `model.stopped`.
+
+```python
+# Old
+while model.running:
+    model.step()
+
+# New
+while not model.stopped:
+    model.run_for(1)
+```
+
+If you also want a time limit, run for up to 100 time units and end the run even if the model hasn't stopped itself.
+
+```python
+model.run_for(100)
+model.stop()
+```
+
+Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()`, `run_until()` and `step()` raise `RuntimeError`.
+
+Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under the recording policy.
 
 - Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
 

@@ -183,13 +183,7 @@ class BaseDataRecorder(ABC):
         for name, recording in self._recordings.items():
             if not recording.enabled:
                 continue
-            if recording.pending_from == current_time:
-                # announced again from the same time, so the state may differ
-                recording.pending.clear()
-                recording.last_grid_time = recording.last_grid_time_before_pending
-                recording.events_run = recording.events_run_before_pending
-            else:
-                self._store_pending(name, recording)
+            self._resolve_pending(name, recording)
             recording.pending_from = current_time
             recording.last_grid_time_before_pending = recording.last_grid_time
             recording.events_run_before_pending = recording.events_run
@@ -206,14 +200,14 @@ class BaseDataRecorder(ABC):
     def _on_time_changed(self, signal) -> None:
         """Store the snapshots taken before time changed."""
         for name, recording in self._recordings.items():
-            self._store_pending(name, recording)
+            self._resolve_pending(name, recording)
 
     def _on_run_ended(self, signal) -> None:
         """Record the final state if the time the run stopped at is a grid time."""
         current_time = self.model.time
 
         for name, recording in self._recordings.items():
-            self._store_pending(name, recording)
+            self._resolve_pending(name, recording)
             if not recording.enabled or not self._has_changed(recording):
                 continue
             for time in recording.policy.find_due_times(
@@ -239,10 +233,15 @@ class BaseDataRecorder(ABC):
             return True
         return self.model._events_run != recording.events_run
 
-    def _store_pending(self, name: str, recording: _Recording) -> None:
-        """Store the pending snapshots of a dataset."""
-        for time, snapshot in recording.pending:
-            self._store(name, recording, time, snapshot)
+    def _resolve_pending(self, name: str, recording: _Recording) -> None:
+        """Keep pending snapshots only if the announced advance took place."""
+        if recording.pending_from == self.model.time:
+            # Time was announced again or the run ended at the same time.
+            recording.last_grid_time = recording.last_grid_time_before_pending
+            recording.events_run = recording.events_run_before_pending
+        else:
+            for time, snapshot in recording.pending:
+                self._store(name, recording, time, snapshot)
         recording.pending.clear()
         recording.pending_from = None
 
