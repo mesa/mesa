@@ -644,11 +644,12 @@ def test_inspecting_first_fixes_the_type_for_recording(model):
     ("series", "arrow_type"),
     [
         (pd.Series([1.0, 2.0]), pa.float64()),
+        (pd.Series([1.0, float("nan"), 2.0]), pa.float64()),
         (pd.Series([1, 2]), pa.int64()),
         (pd.Series([1, None], dtype="Int64"), pa.int64()),
         (pd.Series(["a", "b"]), pa.string()),
     ],
-    ids=["float", "int", "nullable int", "str"],
+    ids=["float", "float with NaN", "int", "nullable int", "str"],
 )
 def test_snapshot_from_a_pandas_series_doesnt_change_with_it(series, arrow_type):
     """A snapshot built from a pandas Series is a copy of its values."""
@@ -656,9 +657,22 @@ def test_snapshot_from_a_pandas_series_doesnt_change_with_it(series, arrow_type)
     expected = [None if pd.isna(value) else value for value in expected]
     dataset = Columns("columns", {"value": series})
     snapshot = dataset.take_snapshot(0)
-    series.iloc[0] = series.iloc[1]
-    assert snapshot.column("value").type == arrow_type
-    assert snapshot.column("value").to_pylist() == expected
+    series.iloc[:] = series.iloc[-1]
+    column = snapshot.column("value")
+    assert column.type == arrow_type
+    assert column.to_pylist() == expected
+    assert column.null_count == expected.count(None)
+
+
+def test_snapshot_replaces_nan_in_an_arrow_backed_series():
+    """Arrow-backed Series distinguish NaN from an existing null."""
+    values = pa.table({"value": [2.0, float("nan"), None]})
+    series = values.to_pandas(types_mapper=pd.ArrowDtype)["value"]
+    snapshot = Columns("columns", {"value": series}).take_snapshot(0)
+
+    column = snapshot.column("value")
+    assert column.to_pylist() == [2.0, None, None]
+    assert column.null_count == 2
 
 
 @pytest.mark.parametrize(
