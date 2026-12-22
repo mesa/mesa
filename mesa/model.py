@@ -48,7 +48,8 @@ class _ModelTime(Observable):
         """Reject the assignment."""
         raise AttributeError(
             f"{self.public_name} of a model can't be set, it only moves when the "
-            "model runs. Use run_for() or run_until() to advance it."
+            "model runs. To start at another moment, such as a year, keep that in an "
+            "attribute of your own."
         )
 
 
