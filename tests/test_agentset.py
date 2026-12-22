@@ -1895,3 +1895,69 @@ def test_agentset_select_falsey_callable(agentset_class):
     assert not eligible
     assert len(agentset.select(eligible)) == 0
     assert len(agentset.select()) == 10
+
+
+class _Wallet:
+    def __init__(self, balance):
+        self.balance = balance
+
+
+class _Trader(Agent):
+    def __init__(self, model, balance, kind):
+        super().__init__(model)
+        self.wallet = _Wallet(balance)
+        self.kind = kind
+
+
+@pytest.fixture
+def traders():
+    """Three traders that keep their balance in a wallet component."""
+    model = Model(rng=42)
+    agents = [
+        _Trader(model, balance, kind)
+        for balance, kind in ((10, "a"), (30, "b"), (50, "a"))
+    ]
+    return AgentSet(agents, random=model.random)
+
+
+def test_get_reads_dotted_names(traders):
+    """A dotted name reads the nested attribute, also in a list of names."""
+    assert traders.get("wallet.balance") == [10, 30, 50]
+    assert traders.get(["kind", "wallet.balance"]) == [["a", 10], ["b", 30], ["a", 50]]
+    with pytest.raises(AttributeError):
+        traders.get("wallet.missing")
+
+
+def test_get_default_for_a_missing_step_of_a_dotted_name(traders):
+    """With handle_missing="default", a missing step anywhere gives the default."""
+    for name in ("wallet.missing", "missing.balance"):
+        assert traders.get(name, handle_missing="default", default_value=0) == [0] * 3
+    assert traders.get(
+        ["wallet.balance", "missing.balance"], handle_missing="default"
+    ) == [[10, None], [30, None], [50, None]]
+
+
+def test_agg_and_groupby_use_dotted_names(traders):
+    """agg, groupby and GroupBy.agg read nested attributes like sort does."""
+    assert traders.agg("wallet.balance", sum) == 90
+    assert traders.agg("wallet.balance", [min, max]) == [10, 50]
+    assert sorted(traders.groupby("wallet.balance").groups) == [10, 30, 50]
+    assert traders.groupby("kind").agg("wallet.balance", sum) == {"a": 60, "b": 30}
+    assert [t.wallet.balance for t in traders.sort("wallet.balance")] == [50, 30, 10]
+
+
+def test_set_with_a_dotted_name_sets_the_nested_attribute(traders):
+    """Set changes the nested attribute instead of adding one named with a dot."""
+    traders.set("wallet.balance", 99)
+    assert traders.get("wallet.balance") == [99, 99, 99]
+    assert all("wallet.balance" not in vars(trader) for trader in traders)
+
+    traders.set("wallet.balance", [1, 2, 3])
+    assert traders.get("wallet.balance") == [1, 2, 3]
+
+
+def test_select_random_weights_from_a_dotted_name(traders):
+    """The weights can name a nested attribute; zero weights are never picked."""
+    traders.set("wallet.balance", [0, 0, 5])
+    (chosen,) = traders.select_random(1, weights="wallet.balance")
+    assert chosen.wallet.balance == 5

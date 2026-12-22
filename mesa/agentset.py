@@ -43,6 +43,22 @@ if TYPE_CHECKING:
 
 _MISSING = object()
 
+
+def _get_path(obj: Any, name: str, default: Any = _MISSING) -> Any:
+    """Return the attribute ``name`` of ``obj``, following dots as ``attrgetter`` does.
+
+    With a default, the default is returned when any attribute along the path is
+    missing.
+    """
+    if default is _MISSING:
+        return operator.attrgetter(name)(obj)
+    for part in name.split("."):
+        obj = getattr(obj, part, _MISSING)
+        if obj is _MISSING:
+            return default
+    return obj
+
+
 # Partial selection is faster for small samples; use a conservative 1% cutoff.
 _WEIGHTED_SAMPLE_SORT_RATIO = 100
 
@@ -55,7 +71,8 @@ def _resolve_weights(
 
     Args:
         agents: The sequence of agents to extract weights for.
-        weights: Agent attribute name (str), weight callable, or array-like of
+        weights: Agent attribute name (str, may be dotted such as
+            ``"wallet.balance"``), weight callable, or array-like of
             floats (list, tuple, numpy.ndarray, or pandas.Series).
 
     Returns:
@@ -66,7 +83,8 @@ def _resolve_weights(
         ValueError: If sequence length does not match, if any weight is negative, or if total sum <= 0.
     """
     if isinstance(weights, str):
-        w = [getattr(agent, weights) for agent in agents]
+        getter = operator.attrgetter(weights)
+        w = [getter(agent) for agent in agents]
     elif callable(weights):
         w = [weights(agent) for agent in agents]
     elif isinstance(weights, (Sequence, np.ndarray, pd.Series)):
@@ -373,7 +391,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         """Aggregate an attribute of all agents in the AgentSet using one or more functions.
 
         Args:
-            attribute (str): The name of the attribute to aggregate.
+            attribute (str): The name of the attribute to aggregate. A dotted name such
+                as ``"wallet.balance"`` aggregates a nested attribute.
             func (Callable | Iterable[Callable]):
                 - If Callable: A single function to apply to the attribute values (e.g., min, max, sum, np.mean)
                 - If Iterable: Multiple functions to apply to the attribute values
@@ -421,11 +440,13 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
         Args:
             attr_names (str | list[str]): The name(s) of the attribute(s) to retrieve from each agent.
+                A dotted name such as ``"wallet.balance"`` reads a nested attribute.
             handle_missing (str, optional): How to handle missing attributes. Can be:
                                             - 'error' (default): raises an AttributeError if attribute is missing.
                                             - 'default': returns the specified default_value.
             default_value (Any, optional): The default value to return if 'handle_missing' is set to 'default'
-                                           and the agent does not have the attribute.
+                                           and the agent does not have the attribute, or for a dotted
+                                           name, any attribute along the path.
 
         Returns:
             list[Any]: A list with the attribute value for each agent if attr_names is a str.
@@ -439,21 +460,21 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
         if handle_missing == "error":
             if is_single_attr:
-                return [getattr(agent, attr_names) for agent in self._agents]
+                getter = operator.attrgetter(attr_names)
+                return [getter(agent) for agent in self._agents]
             else:
-                return [
-                    [getattr(agent, attr) for attr in attr_names]
-                    for agent in self._agents
-                ]
+                getters = [operator.attrgetter(attr) for attr in attr_names]
+                return [[getter(agent) for getter in getters] for agent in self._agents]
 
         elif handle_missing == "default":
             if is_single_attr:
                 return [
-                    getattr(agent, attr_names, default_value) for agent in self._agents
+                    _get_path(agent, attr_names, default_value)
+                    for agent in self._agents
                 ]
             else:
                 return [
-                    [getattr(agent, attr, default_value) for attr in attr_names]
+                    [_get_path(agent, attr, default_value) for attr in attr_names]
                     for agent in self._agents
                 ]
 
@@ -480,7 +501,9 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
           every agent receives the same value.
 
         Args:
-            attr_name (str): The name of the attribute to set.
+            attr_name (str): The name of the attribute to set. For a dotted name such
+                as ``"wallet.balance"``, the last attribute is set on the object
+                the rest of the name gives.
             value (Any): The value(s) to assign. See above for how the shape of
                 ``value`` selects element-wise vs broadcast assignment.
 
@@ -498,10 +521,16 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             those agents and triggers a warning; give each agent its own copy if
             that is not intended.
         """
-        for agent, agent_value in zip(
-            self, _resolve_per_agent_values(value, len(self))
-        ):
-            setattr(agent, attr_name, agent_value)
+        values = _resolve_per_agent_values(value, len(self))
+        owner_path, _, attr = attr_name.rpartition(".")
+        if owner_path:
+            # A dotted name: set the last attribute on the object the rest gives
+            get_owner = operator.attrgetter(owner_path)
+            for agent, agent_value in zip(self, values):
+                setattr(get_owner(agent), attr, agent_value)
+        else:
+            for agent, agent_value in zip(self, values):
+                setattr(agent, attr_name, agent_value)
         return self
 
     def to_list(self) -> list[A]:
@@ -570,7 +599,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
                                 * if ``by`` is a callable, it will be called for each agent and the return is used
                                   for grouping
                                 * if ``by`` is a str, it should refer to an attribute on the agent and the value
-                                  of this attribute will be used for grouping
+                                  of this attribute will be used for grouping. A dotted name such as
+                                  ``"wallet.balance"`` refers to a nested attribute.
 
             result_type (str, optional): The datatype for the resulting groups {"agentset", "list"}
 
@@ -593,8 +623,9 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             for agent in self:
                 groups[by(agent)].append(agent)
         else:
+            getter = operator.attrgetter(by)
             for agent in self:
-                groups[getattr(agent, by)].append(agent)
+                groups[getter(agent)].append(agent)
 
         if result_type == "agentset":
             return GroupBy({k: self._from_iterable(v) for k, v in groups.items()})
@@ -1200,14 +1231,16 @@ class GroupBy:
         """Aggregate the values of a specific attribute across each group using the provided function.
 
         Args:
-            attr_name (str): The name of the attribute to aggregate.
+            attr_name (str): The name of the attribute to aggregate. A dotted name such
+                as ``"wallet.balance"`` aggregates a nested attribute.
             func (Callable): The function to apply (e.g., sum, min, max, mean).
 
         Returns:
             dict[Hashable, Any]: A dictionary mapping group names to the result of applying the aggregation function.
         """
+        getter = operator.attrgetter(attr_name)
         return {
-            group_name: func([getattr(agent, attr_name) for agent in group])
+            group_name: func([getter(agent) for agent in group])
             for group_name, group in self.groups.items()
         }
 
