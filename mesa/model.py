@@ -7,6 +7,7 @@ Core Objects: Model
 from __future__ import annotations
 
 import copy
+import logging
 import random
 import warnings
 from collections.abc import Callable
@@ -374,9 +375,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 random=self.random,
             )
 
-        _mesa_logger.debug(
-            f"registered {agent.__class__.__name__} with agent_id {agent.unique_id}"
-        )
+        if _mesa_logger.isEnabledFor(logging.DEBUG):
+            _mesa_logger.debug(
+                "t=%s registered %s with agent_id %s",
+                self.time,
+                type(agent).__name__,
+                agent.unique_id,
+                extra={"model_time": self.time},
+            )
 
     @emit("agents", ModelSignals.AGENT_REMOVED)
     def deregister_agent(self, agent: A):
@@ -392,7 +398,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._agents_by_type[type(agent)].remove(agent)
         self._all_agents.remove(agent)
 
-        _mesa_logger.debug(f"deregistered agent with agent_id {agent.unique_id}")
+        if _mesa_logger.isEnabledFor(logging.DEBUG):
+            _mesa_logger.debug(
+                "t=%s deregistered agent with agent_id %s",
+                self.time,
+                agent.unique_id,
+                extra={"model_time": self.time},
+            )
 
         # Run cleanup callbacks even when the AGENT_REMOVED signal is suppressed
         # or batched. Iterate a snapshot so registration during a callback does not affect this pass.
