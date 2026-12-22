@@ -38,9 +38,10 @@ _mesa_logger = create_module_logger()
 
 
 _TIME_ADVANCING_LOCK_MESSAGE = (
-    "Events can't be scheduled or canceled while TIME_ADVANCING is sent. A "
-    "handler of TIME_ADVANCING may read and record the state and may stop the "
-    "model, but may not change the events that happen before the new time."
+    "Events can't be scheduled or canceled, and the model can't be run, while "
+    "TIME_ADVANCING is sent. A handler of TIME_ADVANCING may read and record the "
+    "state and may stop the model, but may not change what happens before the "
+    "new time."
 )
 
 
@@ -75,9 +76,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
           state at the current time. The signal is not sent at the end of a
           run, since time doesn't move on then. A handler may read and record
           the state, and may call ``stop()``, which ends the run at the
-          current time. It may not schedule or cancel events, since that would
-          change what happens before ``new_time``. Doing so raises a
-          ``RuntimeError``.
+          current time. It may not schedule or cancel events or run the
+          model, since that would change what happens before ``new_time``.
+          Doing so raises a ``RuntimeError``.
         - ``("model", ModelSignals.RUN_ENDED)`` when ``stop()`` ends the run,
           sent after the event that stopped it has finished. Together with
           ``TIME_ADVANCING`` it gives the state at the last time of a run.
@@ -204,9 +205,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Raises:
             ValueError: If until is not a finite number.
-            RuntimeError: If the model has been stopped.
+            RuntimeError: If the model has been stopped, or if called by a
+                handler of TIME_ADVANCING.
         """
         check_time(until, "until")
+        # A nested run would execute the event that the outer run is about to run
+        self._event_list._check_unlocked()
         if self._stopped:
             raise RuntimeError(
                 "Cannot advance a stopped model. model.stop() ends the run for "

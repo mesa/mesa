@@ -429,6 +429,45 @@ def test_time_advancing_handler_cannot_change_the_events(change):
     assert ran == [1.0, 2.0, 3.0]
 
 
+@pytest.mark.parametrize("call", ["run_for", "run_until", "step"])
+def test_time_advancing_handler_cannot_run_the_model(call):
+    """Running the model in a TIME_ADVANCING handler raises before any event runs.
+
+    The run that sent the signal has already picked its next event, so a nested
+    run would execute that event a first time and make it skip the one after.
+    """
+    model = Model()
+    model._default_schedule.pause()  # only the events scheduled here
+    ran = []
+
+    def first():
+        ran.append(("first", model.time))
+
+    def second():
+        ran.append(("second", model.time))
+
+    model.schedule_event(first, at=0.5)
+    model.schedule_event(second, at=0.7)
+    calls = {
+        "run_for": lambda: model.run_for(0.6),
+        "run_until": lambda: model.run_until(0.6),
+        "step": model.step,
+    }
+
+    def on_advancing(signal):
+        calls[call]()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(3)
+    assert model.time == 0.0
+    assert ran == []
+
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.run_until(3)
+    assert ran == [("first", 0.5), ("second", 0.7)]
+
+
 @pytest.mark.parametrize("method", ["deepcopy", "pickle"])
 def test_copy_made_while_time_advancing_is_not_locked(method):
     """Events can be scheduled in a copy that a TIME_ADVANCING handler made."""
