@@ -1,5 +1,7 @@
 """Tests for model.py."""
 
+import copy
+import pickle
 from unittest.mock import Mock
 
 import numpy as np
@@ -425,6 +427,33 @@ def test_time_advancing_handler_cannot_change_the_events(change):
     model.schedule_event(record_time, at=1)
     model.run_until(5)
     assert ran == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_copy_made_while_time_advancing_is_not_locked(method):
+    """Events can be scheduled in a copy that a TIME_ADVANCING handler made."""
+    model = Model()
+    copies = []
+
+    def make_copy(signal):
+        # the handler itself is a local function, which can't be pickled
+        model.unobserve("model", ModelSignals.TIME_ADVANCING, make_copy)
+        if method == "deepcopy":
+            copies.append(copy.deepcopy(model))
+        else:
+            copies.append(pickle.loads(pickle.dumps(model)))  # noqa: S301
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, make_copy)
+    model.run_until(1)
+
+    ran = []
+
+    def record():
+        ran.append(copies[0].time)
+
+    copies[0].schedule_event(record, at=2)
+    copies[0].run_until(3)
+    assert ran == [2.0]
 
 
 def test_time_advancing_to_end_of_run():

@@ -675,6 +675,8 @@ class EventList:
         """Prepare state for pickling."""
         state = self.__dict__.copy()
         state["_self_ref"] = None  # Weak references cannot be pickled
+        # A copy made while TIME_ADVANCING is sent is not itself sending it
+        state.pop("_lock_message", None)
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
