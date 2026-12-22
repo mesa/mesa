@@ -49,6 +49,43 @@ def test_convert_to_vega_value_timedelta64_becomes_text():
 
 
 @pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.complex64(1 + 2j), "(1+2j)"),
+        (np.complex128(1 + 2j), "(1+2j)"),
+        (np.clongdouble(1 + 2j), "(1+2j)"),
+        (np.bytes_(b"hello"), "b'hello'"),
+        (np.void(b"\x01\x02"), "b'\\x01\\x02'"),
+        (np.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f4")])[0], "(1, 2.0)"),
+        (np.rec.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f4")])[0], "(1, 2.0)"),
+    ],
+)
+def test_convert_to_vega_value_non_json_numpy_scalars_become_text(value, expected):
+    """Non-JSON-serializable NumPy scalars are converted to text."""
+    converted = convert_to_vega_value(value)
+    assert converted == expected
+    assert isinstance(converted, str)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.bool_(True),
+        np.int64(7),
+        np.uint64(2**63),
+        np.float32(1.5),
+        np.float64(1.5),
+        np.str_("hello"),
+        np.datetime64("2024-01-01", "D"),
+        np.datetime64("NaT", "ns"),
+    ],
+)
+def test_convert_to_vega_value_supported_numpy_scalars_pass_through(value):
+    """Supported NumPy scalar types still pass through unchanged."""
+    assert convert_to_vega_value(value) is value
+
+
+@pytest.mark.parametrize(
     ("size", "keeps_aspect", "zoom"),
     [
         # Matplotlib fits a square space in its 610x448 plot area as 448x448,

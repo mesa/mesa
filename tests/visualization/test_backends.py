@@ -2196,6 +2196,13 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
                 "Herd": Herd(),
                 "Day": datetime.date(2026, 1, 2),
                 "Duration": np.timedelta64(5, "D"),
+                "Complex": np.complex128(1 + 2j),
+                "Complex64": np.complex64(1 + 2j),
+                "ComplexLong": np.clongdouble(1 + 2j),
+                "Bytes": np.bytes_(b"hello"),
+                "Void": np.void(b"\x01\x02"),
+                "Structured": np.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f4")])[0],
+                "Record": np.rec.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f4")])[0],
                 "Cell": (2, 3),
                 "Age": 4,
             }
@@ -2208,6 +2215,13 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
     assert chart.data["tooltip_Herd"].tolist() == ["herd 3"]
     assert chart.data["tooltip_Day"].tolist() == ["2026-01-02"]
     assert chart.data["tooltip_Duration"].tolist() == ["5 days"]
+    assert chart.data["tooltip_Complex"].tolist() == ["(1+2j)"]
+    assert chart.data["tooltip_Complex64"].tolist() == ["(1+2j)"]
+    assert chart.data["tooltip_ComplexLong"].tolist() == ["(1+2j)"]
+    assert chart.data["tooltip_Bytes"].tolist() == ["b'hello'"]
+    assert chart.data["tooltip_Void"].tolist() == ["b'\\x01\\x02'"]
+    assert chart.data["tooltip_Structured"].tolist() == ["(1, 2.0)"]
+    assert chart.data["tooltip_Record"].tolist() == ["(1, 2.0)"]
     assert chart.data["tooltip_Cell"].tolist() == ["(2, 3)"]
     assert chart.data["tooltip_Age"].tolist() == [4]
 

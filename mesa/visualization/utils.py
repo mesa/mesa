@@ -68,13 +68,27 @@ def convert_to_vega_color(color, keep_alpha=True):
         return color
 
 
+_VEGA_PASSTHROUGH_TYPES = (
+    str,
+    int,
+    float,
+    bool,
+    np.integer,
+    np.floating,
+    np.bool_,
+    np.datetime64,
+    datetime.datetime,
+)
+
+
 def convert_to_vega_value(value):
     """Return a value for Altair chart data: the value itself or its text.
 
-    The chart is sent to the browser as JSON, so only numbers, strings, booleans,
-    datetimes and None are kept. An Enum member is shown by its name, also for an
-    ``IntEnum`` or ``StrEnum``. Anything else, such as a UUID, a date or a tuple,
-    is shown as its text.
+    The chart is sent to the browser as JSON, so only real numbers, strings,
+    booleans, datetimes and None are kept (excluding ``np.timedelta64``). An
+    Enum member is shown by its name, also for an ``IntEnum`` or ``StrEnum``.
+    Anything else, such as a UUID, a date, a tuple, or a complex, bytes or void
+    NumPy scalar, is shown as its text.
 
     Args:
         value: A value to put in the chart's data, such as a tooltip value.
@@ -84,11 +98,10 @@ def convert_to_vega_value(value):
     """
     if isinstance(value, Enum):
         return value.name
+    # np.timedelta64 subclasses np.integer, so check it before the allow-list.
     if isinstance(value, np.timedelta64):
         return str(value)
-    if value is None or isinstance(
-        value, str | int | float | bool | np.generic | datetime.datetime
-    ):
+    if value is None or isinstance(value, _VEGA_PASSTHROUGH_TYPES):
         return value
     return str(value)
 
