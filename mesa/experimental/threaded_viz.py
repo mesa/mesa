@@ -47,7 +47,6 @@ import copy
 import functools
 import threading
 import traceback
-import types
 from collections.abc import Callable, Collection
 from typing import Any, Protocol
 
@@ -128,8 +127,10 @@ class SpaceView:
     def connect(self, model):
         """Collect the position and style of every agent for each entry."""
         renderer = SpaceRenderer(model, backend="matplotlib")
+        cells = voronoi = None
 
         def take():
+            nonlocal cells, voronoi
             agents = renderer.backend_renderer.collect_agent_data(
                 renderer.space,
                 self.agent_portrayal,
@@ -141,20 +142,14 @@ class SpaceView:
                 structure = NetworkSpaceDrawer(renderer.space)
                 structure.graph = structure.graph.copy()
             elif isinstance(renderer.space, VoronoiGrid):
-                # The model can remove cells, so each entry has its own geometry
-                structure = copy.copy(renderer.space_drawer)
-                polygons = [
-                    [(float(v[0]), float(v[1])) for v in cell.properties["polygon"]]
-                    for cell in renderer.space.all_cells.cells
-                ]
-                structure.space = types.SimpleNamespace(
-                    all_cells=types.SimpleNamespace(
-                        cells=tuple(
-                            types.SimpleNamespace(properties={"polygon": polygon})
-                            for polygon in polygons
-                        )
-                    )
-                )
+                # The model can remove cells, so draw a copy, shared until it does
+                current = list(renderer.space.all_cells.cells)
+                if current != cells:
+                    cells = current
+                    voronoi = copy.copy(renderer.space_drawer)
+                    edges = voronoi._get_unique_segments()
+                    voronoi._get_unique_segments = lambda edges=edges: edges
+                structure = voronoi
             return structure, renderer._map_coordinates(agents)
 
         return take

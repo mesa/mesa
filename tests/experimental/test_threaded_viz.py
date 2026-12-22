@@ -210,7 +210,7 @@ def test_space_view_preserves_voronoi_geometry_after_cell_removal(start):
     for _ in range(3):
         reference.remove_cell(next(iter(reference.all_cells.cells)))
         expected.append(edge_count(reference))
-    assert expected[0] == 57  # maintainer scenario: 12 cells -> 57 edges
+    assert expected[0] == 57  # the example from the discussion: 12 cells -> 57 edges
 
     class Shrinking(Model):
         def __init__(self):
