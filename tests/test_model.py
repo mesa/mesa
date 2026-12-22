@@ -9,7 +9,7 @@ from mesa.agent import Agent, AgentSet
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
-from mesa.time import Priority
+from mesa.time import EventGeneratorState, Priority, Schedule
 
 
 def test_model_set_up():
@@ -370,49 +370,76 @@ def test_time_advancing_is_sent_before_time_changes():
     assert model.time == 3.0
 
 
-def test_time_advancing_runs_events_scheduled_by_observers():
-    """An event scheduled by an observer before the announced time runs in order."""
+@pytest.mark.parametrize(
+    "change",
+    [
+        "schedule_event",
+        "cancel_event",
+        "schedule_recurring",
+        "pause_generator",
+        "resume_generator",
+        "cancel_generator",
+        "clear",
+    ],
+)
+def test_time_advancing_handler_cannot_change_the_events(change):
+    """A handler of TIME_ADVANCING can't change the events, and nothing changes."""
     model = Model()
     model._default_schedule.pause()  # only the events scheduled here
-    order = []
+    ran = []
 
-    def observer_event():
-        order.append(("observer", model.time))
+    def record_time():
+        ran.append(model.time)
 
-    def model_event():
-        order.append(("model", model.time))
+    event = model.schedule_event(record_time, at=2)
+    active = model.schedule_recurring(record_time, Schedule(interval=3, start=3))
+    paused = model.schedule_recurring(record_time, Schedule(interval=3, start=4))
+    paused.pause()
+
+    changes = {
+        "schedule_event": lambda: model.schedule_event(record_time, at=1),
+        "cancel_event": event.cancel,
+        "schedule_recurring": lambda: model.schedule_recurring(
+            record_time, Schedule(interval=1)
+        ),
+        "pause_generator": active.pause,
+        "resume_generator": paused.resume,
+        "cancel_generator": active.cancel,
+        "clear": model._event_list.clear,
+    }
 
     def on_advancing(signal):
-        if signal.additional_kwargs["new_time"] == 5.0 and not order:
-            model.schedule_event(observer_event, at=2)
+        changes[change]()
 
     model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    model.schedule_event(model_event, at=5)
-    model.run_until(10)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(5)
 
-    assert order == [("observer", 2.0), ("model", 5.0)]
+    assert model.time == 0.0
+    assert not event.CANCELED
+    assert active.state is EventGeneratorState.ACTIVE
+    assert paused.state is EventGeneratorState.PAUSED
+
+    # the event list is unlocked again, and the run continues as before
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.schedule_event(record_time, at=1)
+    model.run_until(5)
+    assert ran == [1.0, 2.0, 3.0]
 
 
 def test_time_advancing_to_end_of_run():
-    """Moving to the end of a run is announced, and events scheduled then still run."""
+    """Moving to the end of a run is announced."""
     model = Model()
     model._default_schedule.pause()
-    seen, ran = [], []
-
-    def late_event():
-        ran.append(model.time)
+    seen = []
 
     def on_advancing(signal):
-        new_time = signal.additional_kwargs["new_time"]
-        seen.append(new_time)
-        if new_time == 4.0 and not ran:
-            model.schedule_event(late_event, at=3)
+        seen.append(signal.additional_kwargs["new_time"])
 
     model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
     model.run_until(4)
 
-    assert ran == [3.0]
-    assert seen == [4.0, 3.0, 4.0]
+    assert seen == [4.0]
     assert model.time == 4.0
 
     seen.clear()
