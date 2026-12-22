@@ -423,12 +423,32 @@ def test_alliance_formation_model():  # noqa: D103
     assert ref() is None
 
 
+def test_tram_motion_between_events():
+    """Sample each phase on a 100 m segment with a speed cap of 10 m/s."""
+    scenario = TramScenario(
+        n_stations=2,
+        station_spacing=100,
+        cruise_speed=10,
+        acceleration_rate=2,
+        deceleration_rate=2,
+        rng=42,
+    )
+    model = TransitSystem(scenario=scenario)
+    for time, position, speed in [
+        (2.5, 6.25, 5),
+        (7.5, 50, 10),
+        (12.5, 93.75, 5),
+        (15, 100, 0),
+    ]:
+        model.run_until(time)
+        assert model.tram.position == pytest.approx(position)
+        assert model.tram.speed == pytest.approx(speed)
+
+
 def test_tram_model_reaches_every_stop_across_parameters():
     """The tram must stop exactly on each station for any app slider setting.
 
-    Guards two failures: a cruise speed the thresholds ignored, and a brake
-    point computed from cruise speed that falls outside a short segment, so
-    the rising threshold never fires and the tram runs away.
+    On short segments the tram must start braking before it reaches cruise speed.
     """
     for cruise_speed, acceleration, deceleration, spacing in [
         (5.0, 2.0, 3.0, 200.0),
