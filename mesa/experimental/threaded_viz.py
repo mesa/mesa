@@ -18,6 +18,8 @@ A component has two halves, so that it can work on both threads:
 - ``connect(model)`` is called once on the model thread. It returns a function
   without arguments that is called for every entry and returns the component's
   part of it. This part may not refer to anything the model still changes.
+  The function is called once all events at a time have run, not for each event.
+  It can be called twice for the last time, so it shouldn't count its own calls.
 - ``draw(history)`` is called by Solara with the parts of the last ``window``
   entries that were shown, or of all of them if ``window`` is None.
 
