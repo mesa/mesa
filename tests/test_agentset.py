@@ -575,6 +575,23 @@ def test_agentset_set_element_wise():
     agentset.set("label", "abcde")
     assert agentset.get("label") == ["abcde"] * len(agentset)
 
+    # a 0-D numpy array has no length and broadcasts the NumPy scalar it holds
+    for scalar in (np.int64(42), np.float32(0.1), np.datetime64("2024-01-01", "ns")):
+        agentset.set("energy", np.array(scalar))
+        assert all(
+            val == scalar and type(val) is type(scalar)
+            for val in agentset.get("energy")
+        )
+
+    class EnergyAgent(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    created = EnergyAgent.create_agents(model, 3, energy=np.array(9))
+    assert [a.energy for a in created] == [9, 9, 9]
+    assert not any(isinstance(a.energy, np.ndarray) for a in created)
+
     # a sequence whose length does not match raises
     with pytest.raises(ValueError, match="does not match the number of agents"):
         agentset.set("energy", [1, 2, 3])
@@ -1291,21 +1308,6 @@ def test_select_random_uniform():
     assert [a.unique_id for a in s1] == [a.unique_id for a in s2]
 
 
-def test_select_random_with_replacement():
-    """Test uniform random selection with replacement."""
-    model = Model()
-    model.random = Random(42)
-    agents = [AgentTest(model) for _ in range(3)]
-    agentset = AgentSet(agents, random=model.random)
-
-    # Sample with replacement into an AgentSet (unique agents)
-    sampled = agentset.select_random(10, replace=True)
-    assert isinstance(sampled, AgentSet)
-    assert 1 <= len(sampled) <= 3
-    # Every sampled agent must be in the original agentset
-    assert all(a in agentset for a in sampled)
-
-
 def test_select_random_fraction():
     """Test fractional sampling."""
     model = Model()
@@ -1364,10 +1366,9 @@ def test_select_random_weighted_attribute():
 
     agentset = AgentSet(agents, random=model.random)
 
-    # Draw 500 single samples with replacement
+    # Draw 500 single samples
     draws = [
-        agentset.select_random(1, weights="fitness", replace=True).to_list()[0]
-        for _ in range(500)
+        agentset.select_random(1, weights="fitness").to_list()[0] for _ in range(500)
     ]
     # Agent 3 (fitness=100) should be drawn roughly 100/103 ~ 97% of the time
     count_top = sum(1 for a in draws if a == agents[3])
@@ -1385,7 +1386,7 @@ def test_select_random_weighted_callable():
 
     agentset = AgentSet(agents, random=model.random)
 
-    sampled = agentset.select_random(2, weights=lambda a: a.energy**2, replace=True)
+    sampled = agentset.select_random(2, weights=lambda a: a.energy**2)
     assert len(sampled) == 2
     assert all(a in agentset for a in sampled)
 
@@ -1398,7 +1399,7 @@ def test_select_random_weighted_sequence():
     agentset = AgentSet(agents, random=model.random)
 
     weights = [0.1, 0.1, 0.8]
-    sampled = agentset.select_random(2, weights=weights, replace=True)
+    sampled = agentset.select_random(2, weights=weights)
     assert len(sampled) == 2
     assert all(a in agentset for a in sampled)
 
@@ -1418,7 +1419,7 @@ def test_select_random_weighted_array_like(array_type):
         pd = pytest.importorskip("pandas")
         weights = pd.Series(values)
 
-    sampled = agentset.select_random(2, weights=weights, replace=True)
+    sampled = agentset.select_random(2, weights=weights)
     assert len(sampled) == 2
     assert all(a in agentset for a in sampled)
 
@@ -1442,7 +1443,7 @@ def test_select_random_rejects_nonfinite_weights(invalid_weight):
     agentset = AgentSet(agents, random=model.random)
 
     with pytest.raises(ValueError, match="All weights must be finite"):
-        agentset.select_random(1, weights=[invalid_weight, 1.0], replace=False)
+        agentset.select_random(1, weights=[invalid_weight, 1.0])
 
 
 def test_select_random_weighted_without_replacement():
@@ -1454,7 +1455,7 @@ def test_select_random_weighted_without_replacement():
         a.weight = float(i + 1)
 
     agentset = AgentSet(agents, random=model.random)
-    sampled = agentset.select_random(3, weights="weight", replace=False)
+    sampled = agentset.select_random(3, weights="weight")
     assert len(sampled) == 3
     assert len(set(sampled)) == 3  # Distinct agents
 
@@ -1468,7 +1469,7 @@ def test_select_random_weighted_without_replacement_rejects_zero_weight_fill():
     with pytest.raises(
         ValueError, match="cannot exceed the number of agents with positive weights"
     ):
-        agentset.select_random(2, weights=[1.0, 0.0, 0.0], replace=False)
+        agentset.select_random(2, weights=[1.0, 0.0, 0.0])
 
 
 def test_select_random_weighted_without_replacement_excludes_zero_weights():
@@ -1477,7 +1478,7 @@ def test_select_random_weighted_without_replacement_excludes_zero_weights():
     agents = [AgentTest(model) for _ in range(4)]
     agentset = AgentSet(agents, random=model.random)
 
-    sampled = agentset.select_random(3, weights=[1.0, 2.0, 3.0, 0.0], replace=False)
+    sampled = agentset.select_random(3, weights=[1.0, 2.0, 3.0, 0.0])
 
     assert len(sampled) == 3
     assert agents[3] not in sampled
@@ -1499,7 +1500,7 @@ def test_select_random_weighted_without_replacement_stable_ties(
     draws = iter([draw] * 200)
     monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
 
-    sampled = agentset.select_random(sample_size, weights=weights, replace=False)
+    sampled = agentset.select_random(sample_size, weights=weights)
 
     assert list(sampled) == expected[:sample_size]
     assert next(draws, None) is None
@@ -1612,9 +1613,9 @@ def test_select_random_edge_cases_and_errors():
     with pytest.raises(TypeError, match="n must be an integer or float"):
         agentset.select_random(True)
 
-    # n > len(agentset) when replace=False
+    # n > len(agentset)
     with pytest.raises(ValueError, match="cannot exceed AgentSet size"):
-        agentset.select_random(10, replace=False)
+        agentset.select_random(10)
 
     # Negative weights
     agents[0].w = -5
@@ -1680,20 +1681,19 @@ def test_select_random_realistic_abm_evolution_scenario():
 
     # Simulate 5 generations of evolutionary reproduction
     for _ in range(5):
-        # Sample parents proportional to fitness trait
-        parents = population.select_random(
-            len(population), weights="trait", replace=True
-        )
+        # Half of the population reproduces, chosen by fitness trait
+        parents = population.select_random(0.5, weights="trait")
 
         # Offspring inherit parent trait with small mutation
         offspring_agents = []
-        for p in parents:
+        for p in [*parents, *parents]:
             child = AgentTest(model)
             mutation = model.random.uniform(-0.1, 0.3)  # slight positive bias
             child.trait = max(0.1, p.trait + mutation)
             offspring_agents.append(child)
 
         population = AgentSet(offspring_agents, random=model.random)
+        assert len(population) == 50
 
     final_mean_fitness = population.agg("trait", sum) / len(population)
 
@@ -1859,34 +1859,10 @@ def test_select_random_weighted_overflow(weights):
     selected = agentset.select_random(
         1,
         weights=weights,
-        replace=True,
     )
 
     assert len(selected) == 1
     assert selected.to_list()[0] in agents
-
-
-@pytest.mark.parametrize(
-    "weights",
-    [
-        pytest.param(np.array([100, 150, 100], dtype=np.uint8), id="uint8"),
-        pytest.param(np.full(3, 32768, dtype=np.float16), id="float16"),
-        pytest.param(np.array([False, True, True]), id="bool"),
-    ],
-)
-def test_select_random_weighted_fixed_width_overflow(weights):
-    """Fixed-width NumPy weights give the same draws as Python weights."""
-    model = Model(rng=42)
-    agents = [AgentTest(model) for _ in range(3)]
-    agentset = AgentSet(agents, random=Random(42))
-
-    expected = Random(42).choices(agents, weights=weights.tolist(), k=12)
-    draws = [
-        agentset.select_random(weights=weights, replace=True).to_list()[0]
-        for _ in expected
-    ]
-
-    assert draws == expected
 
 
 def test_weighted_overflow_preserves_selection():
@@ -1901,12 +1877,12 @@ def test_weighted_overflow_preserves_selection():
     normalized_set = AgentSet(agents, random=Random(42))
 
     large_draws = [
-        large_set.select_random(1, weights=large_weights, replace=True).to_list()[0]
+        large_set.select_random(1, weights=large_weights).to_list()[0]
         for _ in range(100)
     ]
 
     normalized_draws = [
-        normalized_set.select_random(1, weights=normalized, replace=True).to_list()[0]
+        normalized_set.select_random(1, weights=normalized).to_list()[0]
         for _ in range(100)
     ]
 
