@@ -63,6 +63,9 @@ class PdGrid(mesa.Model):
         PDAgent.create_agents(
             self, len(self.grid.all_cells.cells), cell=self.grid.all_cells.cells
         )
+        # Score the starting moves, so the first update has payoffs to compare
+        for agent in self.agents:
+            agent.score = agent.increment_score()
 
         self.datacollector = mesa.DataCollector(
             {
@@ -72,7 +75,6 @@ class PdGrid(mesa.Model):
             }
         )
 
-        self.running = True
         self.datacollector.collect(self)
 
     def step(self):

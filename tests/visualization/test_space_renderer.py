@@ -1,5 +1,6 @@
 """Test cases for the SpaceRenderer class in Mesa."""
 
+import contextlib
 import random
 from unittest.mock import MagicMock, patch
 
@@ -327,6 +328,55 @@ def test_mismatched_property_layer_dimensions_returns_none_colorbar():
     assert result == (sr.backend_renderer.ax, None)
 
 
+def test_altair_canvas_with_skipped_property_layer():
+    """Altair canvas remains valid when all property layers are skipped."""
+    model = CustomModel()
+    sr = SpaceRenderer(model, backend="altair")
+    sr.setup_property_layer(lambda _: None)
+
+    sr.render()
+    assert sr.property_layer_mesh is None
+    spec = sr.canvas.to_dict()
+    assert "layer" in spec or "mark" in spec
+
+    model.grid.property_layers["test"] = np.zeros((1, 1))
+    sr2 = SpaceRenderer(model, backend="altair")
+    sr2.setup_property_layer(lambda _: PropertyLayerStyle(color="red"))
+
+    with pytest.warns(UserWarning, match="Property Layer test dimensions"):
+        sr2.render()
+    assert sr2.property_layer_mesh is None
+    with pytest.warns(UserWarning, match="Property Layer test dimensions"):
+        spec2 = sr2.canvas.to_dict()
+    assert "layer" in spec2 or "mark" in spec2
+
+
+@pytest.mark.parametrize("initially_visible", [False, True])
+def test_altair_canvas_property_layer_visibility_recovers(initially_visible):
+    """An initially hidden or temporarily hidden property layer can reappear."""
+    model = CustomModel()
+    water = model.grid.property_layers["test"]
+    water.fill(int(initially_visible))
+
+    def property_layer_portrayal(_):
+        if water.any():
+            return PropertyLayerStyle(colormap="Blues", vmin=0, vmax=1)
+        return None
+
+    sr = (
+        SpaceRenderer(model, backend="altair")
+        .setup_property_layer(property_layer_portrayal)
+        .render()
+    )
+
+    for _ in range(4):
+        spec = sr.canvas.to_dict()
+        assert (sr.property_layer_mesh is not None) == bool(water.any())
+        if water.any():
+            assert spec["layer"][0]["layer"][0]["mark"]["type"] == "rect"
+        water.fill(0 if water.any() else 1)
+
+
 @pytest.mark.parametrize("with_agents", [False, True])
 def test_altair_canvas_with_property_layer(with_agents):
     """The Altair canvas should work when a property layer is drawn.
@@ -347,9 +397,10 @@ def test_altair_canvas_with_property_layer(with_agents):
     assert isinstance(chart, alt.LayerChart)
     chart.to_dict()  # raises if the combined chart is not a valid spec
 
-    # the grid structure, the property layer chart, then the agents on top
+    # the property layer, the grid structure, then the agents on top
     assert len(chart.layer) == (3 if with_agents else 2)
-    assert isinstance(chart.layer[1], alt.LayerChart)
+    assert isinstance(chart.layer[0], alt.LayerChart)
+    assert chart.layer[1].to_dict()["mark"]["type"] == "rule"
     if with_agents:
         assert chart.layer[2].to_dict()["mark"]["type"] == "point"
 
@@ -429,7 +480,7 @@ def test_hexgrid_property_layer_alignment(backend):
         max_idx = np.argmax(facecolors[:, 0])
         assert cells[max_idx].coordinate == (3, 0)
     else:
-        chart = sr.canvas.layer[1]
+        chart = sr.canvas.layer[0]
         data = next(iter(chart.to_dict()["datasets"].values()))
         max_idx = max(data, key=lambda row: row["value"])["cell"]
         assert cells[max_idx].coordinate == (3, 0)
@@ -514,11 +565,22 @@ def test_altair_chart_size_given_by_the_user_is_used_for_every_layer(
     assert sizes == {expected}
 
 
-def test_altair_missing_chart_side_follows_the_proportions_of_the_space():
-    """chart_width=900 on a 20x10 grid gives 900x450, not 900x225."""
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ({"chart_width": 900}, (900, 450)),
+        ({"width": 600}, (600, 300)),
+        ({"height": 300}, (600, 300)),
+        ({"width": 600, "chart_width": 600}, (600, 300)),
+    ],
+)
+def test_altair_missing_chart_side_follows_the_proportions_of_the_space(
+    given, expected
+):
+    """Both layers keep the proportions of a 20x10 grid."""
     model = _grid_model(OrthogonalMooreGrid, (20, 10))
     sr = SpaceRenderer(model, backend="altair")
-    sr.setup_structure(chart_width=900)
+    sr.setup_structure(**given)
     sr.setup_agents(lambda _: AgentPortrayalStyle())
 
     sr.render()
@@ -529,7 +591,38 @@ def test_altair_missing_chart_side_follows_the_proportions_of_the_space():
         for node in [canvas, *canvas.get("layer", [])]
         if "width" in node
     }
-    assert sizes == {(900, 450)}
+    assert sizes == {expected}
+
+
+def test_altair_conflicting_structure_widths_raise():
+    """Reject conflicting names for the same dimension."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    with pytest.raises(ValueError, match="chart_width"):
+        sr.setup_structure(width=600, chart_width=400)
+
+
+def test_altair_draw_structure_shares_width_with_agents():
+    """Deprecated draw arguments use the same sizing rules as setup."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+    with pytest.warns(PendingDeprecationWarning):
+        sr.draw_structure(width=600)
+    canvas = sr.canvas.to_dict()
+    assert (canvas["width"], canvas["height"]) == (600, 300)
+
+
+def test_altair_container_width_passes_through():
+    """Altair handles responsive widths directly."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_structure(width="container")
+    assert sr.draw_structure().width == "container"
+
+
+def test_matplotlib_structure_width_is_unchanged():
+    """Only Altair treats width as a chart dimension."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="matplotlib")
+    sr.setup_structure(width=600)
+    assert sr.draw_space_kwargs == {"width": 600}
 
 
 def test_altair_different_chart_sizes_for_structure_and_agents_raise():
@@ -637,3 +730,119 @@ def test_altair_orthogonal_grid_lines_follow_cell_edges_and_use_integer_ticks():
         axis = structure_layer["encoding"][channel]["axis"]
         assert axis["grid"] is False
         assert axis["tickMinStep"] == 1
+        assert axis["format"] == "d"
+
+
+def _colorbar_labels(sr):
+    """Labels of the colorbars drawn by either backend."""
+    if sr.backend == "matplotlib":
+        return [cbar.ax.get_ylabel() for cbar in sr.backend_renderer._active_colorbars]
+    return [
+        encoding[channel]["legend"]["title"]
+        for encoding in _layer_encodings(sr.canvas.to_dict())
+        for channel in ("fill", "color")
+        if (encoding.get(channel) or {}).get("legend")
+    ]
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_agents_colorbar_shows_their_color_scale(backend):
+    """Colorbar draws the agents' color scale, with its label, in both backends."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_agents(
+        lambda _: AgentPortrayalStyle(color=3),
+        vmin=0,
+        vmax=10,
+        colorbar=True,
+        colorbar_label="Wealth",
+    )
+    sr.render()
+
+    assert _colorbar_labels(sr) == ["Wealth"]
+    if backend == "matplotlib":
+        norm = sr.backend_renderer._active_colorbars[0].mappable.norm
+        assert (norm.vmin, norm.vmax) == (0, 10)
+        scatter = sr.backend_renderer.ax.collections[-1]
+        np.testing.assert_array_equal(
+            scatter.get_facecolors()[0], colormaps["viridis"](0.3)
+        )
+
+
+@pytest.mark.parametrize("limits", [{}, {"vmin": 5, "vmax": 5}])
+def test_uniform_agent_colorbar_matches_scatter(limits):
+    """A single color and tick show the shared value without changing the scatter norm."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    other = CellAgent(model)
+    other.cell = model.grid[(1, 1)]
+    wealth = 5
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            color=wealth if agent is other else 5, alpha=0.6
+        ),
+        cmap="plasma",
+        colorbar=True,
+        **limits,
+    )
+    sr.render()
+
+    (bar,) = sr.backend_renderer._active_colorbars
+    scatter = sr.backend_renderer.ax.collections[-1]
+    face = scatter.get_facecolors()[0]
+    np.testing.assert_array_equal(face, colormaps["plasma"](0.0, alpha=0.6))
+    np.testing.assert_array_equal(bar.mappable.to_rgba(5), face)
+    assert scatter.get_clim() == (5, 5)
+    assert (bar.vmin, bar.vmax) == (4.5, 5.5)
+    np.testing.assert_array_equal(bar.get_ticks(), [5])
+    assert bar.cmap.N == 1
+
+    if not limits:
+        wealth = 8
+        sr.draw_agents()
+        bar = sr.backend_renderer._active_colorbars[-1]
+        assert (bar.vmin, bar.vmax) == (5, 8)
+        assert bar.cmap.name == "plasma"
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(("color", "colorbar"), [(3, False), ("red", True)])
+def test_agents_colorbar_only_with_the_option_and_number_colors(
+    backend, color, colorbar
+):
+    """No colorbar unless asked for, and a warning for colors that aren't numbers."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_agents(lambda _: AgentPortrayalStyle(color=color), colorbar=colorbar)
+    expected_warning = (
+        pytest.warns(UserWarning, match="needs agent colors that are numbers")
+        if colorbar
+        else contextlib.nullcontext()
+    )
+    with expected_warning:
+        sr.render()
+        assert _colorbar_labels(sr) == []
+
+
+def test_colorbar_label_needs_colorbar():
+    """A colorbar label without a colorbar is a mistake, for agents and layers."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (5, 5)), backend="altair")
+    with pytest.raises(ValueError, match="colorbar_label"):
+        sr.setup_agents(lambda _: AgentPortrayalStyle(), colorbar_label="Wealth")
+    with pytest.raises(ValueError, match="colorbar_label"):
+        PropertyLayerStyle(colormap="viridis", colorbar=False, colorbar_label="Food")
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(("label", "expected"), [(None, "food"), ("Food", "Food")])
+def test_property_layer_colorbar_label(backend, label, expected):
+    """A property layer's colorbar shows its label, or else the layer's name."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    model.grid.create_property_layer("food", default_value=1.0)
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_property_layer(
+        lambda _: PropertyLayerStyle(colormap="viridis", colorbar_label=label)
+    )
+    sr.render()
+
+    assert _colorbar_labels(sr) == [expected]

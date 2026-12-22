@@ -10,12 +10,12 @@ The model shows an emergent price equilibrium can happen via a decentralized dyn
 
 This code generally matches the code in the Complexity Explorer Tutorial, but in `.py` instead of `.ipynb` format.
 
-### Agents:
+### Traders and resources
 
-- **Resource**:  Resource agents grow back at one unit of sugar and spice per time step up to a specified max amount and can be harvested and traded by the trader agents.
-  (if you do the interactive run, the color will be green if the resource agent has a bigger amount of sugar, or yellow if it has a bigger amount of spice)
+- **Resources**: Sugar and spice grow back by one unit per time step up to each cell's maximum.
+  The interactive view shows the sugar layer in blue and the spice layer in red.
 - **Traders**: Trader agents have the following attributes: (1) metabolism for sugar, (2) metabolism for spice, (3) vision,
-  (4) initial sugar endowment and (5) initial spice endowment. The traverse the landscape harvesting sugar and spice and
+  (4) initial sugar endowment and (5) initial spice endowment. They traverse the landscape harvesting sugar and spice and
 trading with other agents. If they run out of sugar or spice then they are removed from the model. (red circle if you do the interactive run)
 
 The trader agents traverse the landscape according to rule **M**:
@@ -31,14 +31,14 @@ The traders trade according to rule **T**:
 flowing the opposite direction.
 - The price (p) is calculated by taking the geometric mean of the agents' MRS.
 - If p > 1 then p units of spice are traded for 1 unit of sugar; if p < 1 then 1/p units of sugar for 1 unit of spice
-- The trade occurs if it will (a) make both agent better off (increases MRS) and (b) does not cause the agents' MRS to
+- The trade occurs if it will (a) make both agents better off (increases MRS) and (b) does not cause the agents' MRS to
 cross over one another otherwise *end*.
 - This process then repeats until an *end* condition is met.
 (Epstein and Axtell, 1996, p. 105)
 
 The model demonstrates several Mesa concepts and features:
- - OrthogonalMooreGrid
- - Multiple agent types (traders, sugar, spice)
+ - OrthogonalVonNeumannGrid
+ - Property layers for sugar and spice
  - Dynamically removing agents from the grid and the model when they die
  - Data Collection at the model and agent level
  - custom solara matplotlib space visualization

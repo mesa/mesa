@@ -53,7 +53,6 @@ class SugarscapeG1mt(mesa.Model):
 
         # Initiate population attributes
         self.enable_trade = self.scenario.enable_trade
-        self.running = True
 
         # initiate mesa grid class
         self.grid = OrthogonalVonNeumannGrid(
@@ -82,7 +81,7 @@ class SugarscapeG1mt(mesa.Model):
         Trader.create_agents(
             self,
             self.scenario.initial_population,
-            self.random.choices(self.grid.all_cells.cells, k=n),
+            self.random.sample(self.grid.all_cells.cells, k=n),
             sugar=self.rng.integers(
                 self.scenario.endowment_min,
                 self.scenario.endowment_max,
@@ -128,7 +127,3 @@ class SugarscapeG1mt(mesa.Model):
         if self.enable_trade:
             self.agents.shuffle_do("trade_with_neighbors")
         self.datacollector.collect(self)
-
-    def run_model(self, step_count=1000):
-        for _ in range(step_count):
-            self.step()

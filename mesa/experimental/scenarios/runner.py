@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import traceback
-from collections.abc import Iterable
+import warnings
+from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from typing import TYPE_CHECKING, Any
 
@@ -18,9 +20,12 @@ from mesa.experimental.scenarios.exceptions import (
     RunStageException,
 )
 from mesa.experimental.scenarios.store import InMemoryStore, RunId
+from mesa.utils import normalize_count
 
 if TYPE_CHECKING:
     from concurrent.futures import Executor
+
+    import numpy as np
 
     from mesa.experimental.scenarios import Scenario
     from mesa.experimental.scenarios.store import Reference, Store, Writer
@@ -35,19 +40,20 @@ class RunConfiguration:
 
     - ``instantiate_model`` — construct a Model from a Scenario (default:
       ``model_class(*model_args, scenario=scenario, **model_kwargs)``).
-    - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute.
+    - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute, then stops the model.
       Override for alternative run control
     - ``extract_output`` — return a dict with outcome names as key and dataframes as values
 
-    Stopping is the model's responsibility. ``RunConfiguration`` only chooses
-    which run primitive to call.
+    The default ``run_model`` stops the model when it reaches ``until``, so
+    every run has an explicit end. A model that stops itself earlier keeps the
+    time it stopped at, and the stop after it does nothing.
 
     """
 
     def __init__(
         self,
         model_class: type[Model],
-        until: float | int,
+        until: float | int | np.integer | np.floating,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
         outcomes: str | list[str] | None = None,
@@ -57,7 +63,9 @@ class RunConfiguration:
 
         Args:
             model_class: the model class to instantiate
-            until: until which time to run the model
+            until: until which time to run the model, a positive and finite
+                number (Python or NumPy). For models with endogenous stopping conditions, use something like
+                sys.maxsize or a very large float.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
             outcomes: the outcomes to extract. If None, extract all outcomes.
@@ -68,10 +76,9 @@ class RunConfiguration:
 
         if not (isinstance(model_class, type) and issubclass(model_class, Model)):
             raise TypeError("model_class must be a subclass of Model")
-        if not isinstance(until, (int, float)):
-            raise TypeError("until must be an int or float")
-        if until <= 0:
-            raise ValueError("until must be positive")
+        until = normalize_count(until, "until")
+        if not 0 < until < math.inf:  # also rejects NaN
+            raise ValueError(f"until must be positive and finite, got {until}")
 
         self.model_class = model_class
         self.model_args = [] if model_args is None else model_args
@@ -93,8 +100,9 @@ class RunConfiguration:
         )
 
     def run_model(self, model: Model) -> None:
-        """Run the model."""
+        """Run the model and stop it, so the run has an explicit end."""
         model.run_until(self.until)
+        model.stop()
 
     def extract_output(self, model: Model) -> dict[str, pd.DataFrame]:
         """Extract output from model."""
@@ -132,8 +140,12 @@ class RunConfiguration:
         # columns has nothing to persist. Caught here as EXTRACTING (not later as a
         # write error) because it is a statement about what extraction produced, not
         # about writing. A columned zero-row frame is valid and passes.
+        if not isinstance(output, Mapping):
+            raise OutcomeExtractionException(
+                RunId(scenario.scenario_id, scenario.replication_id), self.outcomes
+            )
         for name, frame in output.items():
-            if frame.shape[1] == 0:
+            if not isinstance(frame, pd.DataFrame) or frame.shape[1] == 0:
                 raise OutcomeExtractionException(
                     RunId(scenario.scenario_id, scenario.replication_id), [name]
                 )
@@ -181,6 +193,18 @@ def _safe_call(
     return ref, None
 
 
+def _is_mpi_executor(executor: Executor | None) -> bool:
+    """Whether ``executor`` comes from mpi4py (e.g. ``MPIPoolExecutor``).
+
+    Keyed on the executor's class rather than on environment variables: it is
+    the executor that decides where runs execute and how outcomes travel back,
+    and checking its module avoids importing mpi4py (an optional dependency).
+    """
+    if executor is None:
+        return False
+    return type(executor).__module__.split(".")[0] == "mpi4py"
+
+
 def run_scenarios(
     scenarios: Iterable[Scenario],
     config: RunConfiguration,
@@ -195,7 +219,11 @@ def run_scenarios(
         scenarios: an iterable of scenarios to run
             Scenarios to execute. For replications, construct these via
             ``MyScenario.from_dataframe(df, replications=n)`` — replication is
-            handled at scenario construction, not here.
+            handled at scenario construction, not here. Each scenario needs its
+            own ``(scenario_id, replication_id)``: the store keeps one record per
+            pair, so scenarios that share one lose or mix their results. Since
+            ``from_dataframe`` numbers the scenarios of each call from 0, build
+            the whole design with one call.
         config: a RunConfiguration instance
             Per-scenario execution unit. Must be picklable when using a
             distributed executor (e.g., ProcessPoolExecutor).
@@ -208,6 +236,11 @@ def run_scenarios(
             ``DiskStore``: threads share one stream writer and can silently
             corrupt the output. Use a ``ProcessPoolExecutor`` or run
             sequentially instead.
+            On a cluster, pass an ``mpi4py.futures.MPIPoolExecutor`` and launch
+            the script under MPI, e.g. ``mpiexec -n 8 python -m mpi4py.futures
+            script.py``. Combine it with a ``DiskStore`` whose directory is on
+            a filesystem every rank can reach; workers then write their own
+            output and only small references travel to rank 0.
         store: the Storage backend to use
         progress: whether to display the progress
             Display a progress bar via ``tqdm`` if installed.
@@ -217,6 +250,16 @@ def run_scenarios(
     """
     if store is None:
         store = InMemoryStore()
+
+    if _is_mpi_executor(executor) and isinstance(store, InMemoryStore):
+        warnings.warn(
+            "Running on an MPI executor with an InMemoryStore: every outcome is "
+            "pickled through MPI back to rank 0 and held in its memory. Pass "
+            "store=DiskStore(<directory on a filesystem shared by all ranks>) "
+            "so workers write their own output instead.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     scenarios = list(scenarios)
     writer = store.writer()

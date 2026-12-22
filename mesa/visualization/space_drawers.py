@@ -5,6 +5,7 @@ orthogonal grids, hexagonal grids, networks, continuous spaces, and Voronoi grid
 It includes implementations for both Matplotlib and Altair backends.
 """
 
+import warnings
 from itertools import pairwise
 
 import altair as alt
@@ -12,7 +13,10 @@ import matplotlib.pyplot as plt
 import networkx as nx
 import numpy as np
 import pandas as pd
+from matplotlib import rcParams
+from matplotlib.cbook import normalize_kwargs
 from matplotlib.collections import LineCollection
+from matplotlib.spines import Spine
 from matplotlib.ticker import MaxNLocator
 
 import mesa
@@ -22,11 +26,230 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
-from mesa.visualization.utils import _POINTS_TO_PIXELS
+from mesa.visualization.utils import (
+    _POINTS_TO_PIXELS,
+    convert_to_vega_color,
+    convert_to_vega_value,
+)
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
+
+
+def _with_vega_colors(mark_kwargs: dict) -> dict:
+    """Convert the Matplotlib colors among Altair mark options to colors Vega knows.
+
+    Vega doesn't know Matplotlib's names such as "tab:red" or "C3", nor tuples,
+    so they are converted as for agents.
+    """
+    return {
+        key: convert_to_vega_color(value)
+        if key in ("color", "fill", "stroke")
+        else value
+        for key, value in mark_kwargs.items()
+    }
+
+
+# Matplotlib's names for its dash patterns
+_DASH_PATTERNS = {
+    "--": "dashed",
+    "dashed": "dashed",
+    ":": "dotted",
+    "dotted": "dotted",
+    "-.": "dashdot",
+    "dashdot": "dashdot",
+}
+
+
+def _to_stroke_dash(linestyle, linewidth: float) -> list[float]:
+    """Convert a Matplotlib line style to a Vega dash pattern in pixels.
+
+    Args:
+        linestyle: A style name such as "--" or "dashed", or a tuple of an offset
+            and a sequence of dash and gap lengths. The offset is ignored.
+        linewidth: The line width in points. Matplotlib scales the pattern by it.
+
+    Returns:
+        The lengths of the dashes and gaps in pixels, empty for a solid line.
+
+    Raises:
+        ValueError: If the line style isn't known.
+    """
+    if isinstance(linestyle, str):
+        if linestyle in ("-", "solid"):
+            return []
+        if linestyle not in _DASH_PATTERNS:
+            raise ValueError(
+                f"Unknown linestyle {linestyle!r}. Use 'solid', 'dashed', 'dotted', "
+                "'dashdot' or a tuple such as (0, (6, 2))."
+            )
+        pattern = rcParams[f"lines.{_DASH_PATTERNS[linestyle]}_pattern"]
+    else:
+        _, pattern = linestyle
+    scale = linewidth if rcParams["lines.scale_dashes"] else 1
+    return [length * scale * _POINTS_TO_PIXELS for length in pattern or ()]
+
+
+def _pop_line_mark_kwargs(kwargs: dict, color, alpha: float = 1) -> dict:
+    """Take the options for grid lines out of kwargs, as Altair mark options.
+
+    ``color``, ``linestyle``, ``linewidth`` and ``alpha`` mean the same as in
+    Matplotlib, including short names such as ``lw``. Vega's own ``strokeDash``,
+    ``strokeWidth`` and ``opacity`` are used as they are. If both a shared name and
+    the Vega name for the same property are given, the Vega name wins, with a
+    warning.
+
+    Args:
+        kwargs: The options given to the drawer. The line options are removed.
+        color: The default color.
+        alpha: The default opacity.
+
+    Returns:
+        The options for an Altair line or rule mark.
+    """
+    line_options = {
+        key: kwargs.pop(key)
+        for key in list(kwargs)
+        if key != "transform" and hasattr(LineCollection, f"set_{key}")
+    }
+    if "colors" in line_options:
+        line_options.setdefault("color", line_options.pop("colors"))
+    line_options = normalize_kwargs(line_options, LineCollection)
+
+    duplicates = [
+        f"{name} and {vega_name}"
+        for name, vega_name in _VEGA_NAMES.items()
+        if name in line_options and vega_name in kwargs
+    ]
+    if duplicates:
+        warnings.warn(
+            f"Both {'; '.join(duplicates)} were given. They set the same property, "
+            "so the Vega name is used.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+    color = line_options.pop("color", color)
+    alpha = line_options.pop("alpha", alpha)
+    linewidth = line_options.pop("linewidth", 1)
+    linestyle = line_options.pop("linestyle", ":")
+
+    unused = sorted(line_options)
+    unused += [key for key in ("figsize", "dpi") if kwargs.pop(key, None) is not None]
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Altair backend: "
+            f"{', '.join(unused)}. They only apply with the Matplotlib backend.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+    mark_kwargs = {
+        "color": convert_to_vega_color(color),
+        "strokeWidth": kwargs.pop("strokeWidth", linewidth * _POINTS_TO_PIXELS),
+        "opacity": kwargs.pop("opacity", 1 if alpha is None else alpha),
+    }
+    stroke_dash = kwargs.pop("strokeDash", None)
+    if stroke_dash is None:
+        stroke_dash = _to_stroke_dash(linestyle, linewidth)
+    mark_kwargs["strokeDash"] = stroke_dash
+    return mark_kwargs
+
+
+# Mesa's old Altair names for the grid line options of the orthogonal grid
+_OLD_GRID_NAMES = ("grid_color", "grid_dash", "grid_width", "grid_opacity")
+
+# Shared names and the Vega names for the same line property
+_VEGA_NAMES = {
+    "linestyle": "strokeDash",
+    "linewidth": "strokeWidth",
+    "alpha": "opacity",
+}
+
+
+def _altair_only_names(artist_cls: type) -> frozenset[str]:
+    """Return the names that Altair understands and a Matplotlib artist doesn't.
+
+    These are Vega's mark and chart options, the chart size and Mesa's old Altair
+    grid names, without the names accepted by ``artist_cls``.
+    """
+    names = {"chart_width", "chart_height", *_OLD_GRID_NAMES}
+    for spec in (alt.MarkDef, alt.TopLevelUnitSpec):
+        names.update(spec.resolve_references()["properties"])
+    return frozenset(
+        name
+        for name in names
+        if name != "transform" and not hasattr(artist_cls, f"set_{name}")
+    )
+
+
+_ALTAIR_ONLY_NAMES = _altair_only_names(LineCollection)
+_ALTAIR_ONLY_SPINE_NAMES = _altair_only_names(Spine)
+
+
+def _drop_altair_only_kwargs(
+    kwargs: dict, *, altair_only: frozenset[str] = _ALTAIR_ONLY_NAMES
+) -> None:
+    """Remove the options only Altair understands from kwargs, with a warning.
+
+    This lets the same arguments be used with both backends, so switching
+    backends never fails.
+
+    Args:
+        kwargs: The options given to a Matplotlib drawer.
+        altair_only: Names unsupported by the target Matplotlib artist.
+    """
+    unused = sorted(key for key in kwargs if key in altair_only)
+    for key in unused:
+        del kwargs[key]
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Matplotlib backend: "
+            f"{', '.join(unused)}. They only apply with the Altair backend.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
+def _drop_matplotlib_only_kwargs(kwargs: dict, artist_cls: type | None = None) -> None:
+    """Remove the options only Matplotlib understands from kwargs, with a warning.
+
+    This is the Altair-backend counterpart of ``_drop_altair_only_kwargs``,
+    for options that are passed on to ``chart.properties()``. These are the
+    figure options and, when ``artist_cls`` is given, the names accepted by
+    that artist without those that are also properties of an Altair chart.
+    Grid drawers already drop the figure options in
+    ``_pop_line_mark_kwargs``.
+
+    Args:
+        kwargs: The options given to an Altair drawer.
+        artist_cls: The Matplotlib artist that the options style (for
+            example ``Spine`` for the continuous space border), or None to
+            drop only the figure options.
+    """
+    chart_properties = (
+        alt.TopLevelUnitSpec.resolve_references()["properties"] if artist_cls else ()
+    )
+    unused = sorted(
+        key
+        for key in kwargs
+        if key in ("figsize", "dpi")
+        or (
+            artist_cls is not None
+            and hasattr(artist_cls, f"set_{key}")
+            and key not in chart_properties
+        )
+    )
+    for key in unused:
+        del kwargs[key]
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Altair backend: "
+            f"{', '.join(unused)}. They only apply with the Matplotlib backend.",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 class BaseSpaceDrawer:
@@ -124,6 +347,12 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         Args:
             ax: Matplotlib axes object to draw on
             **draw_space_kwargs: Additional keyword arguments for styling.
+                * ``color``, ``linestyle``, ``linewidth`` and ``alpha`` style the
+                  grid lines in both backends.
+                * ``xlabel`` and ``ylabel`` label the axes in both backends.
+                * Other kwargs are passed to Matplotlib's LineCollection.
+                  Names only Altair understands, such as ``strokeDash`` or
+                  ``opacity``, are ignored with a warning.
 
         Examples:
                 drawer.draw_matplotlib(figsize=(10, 10), color="blue", linewidth=2)
@@ -139,14 +368,20 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        _drop_altair_only_kwargs(draw_space_kwargs)
+        if "xlabel" in draw_space_kwargs:
+            ax.set_xlabel(draw_space_kwargs.pop("xlabel"))
+        if "ylabel" in draw_space_kwargs:
+            ax.set_ylabel(draw_space_kwargs.pop("ylabel"))
+
         # gridline styling kwargs
         line_kwargs = {
-            "color": "gray",
+            "colors": "gray",
             "linestyle": ":",
             "linewidth": 1,
             "alpha": 1,
         }
-        line_kwargs.update(draw_space_kwargs)
+        line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -154,11 +389,19 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
-        # Draw grid lines
-        for x in np.arange(-0.5, self.space.width, 1):
-            ax.axvline(x, **line_kwargs)
-        for y in np.arange(-0.5, self.space.height, 1):
-            ax.axhline(y, **line_kwargs)
+        # Draw the grid lines along the cell edges, one collection per direction
+        ax.vlines(
+            np.arange(-0.5, self.space.width, 1),
+            self.viz_ymin,
+            self.viz_ymax,
+            **line_kwargs,
+        )
+        ax.hlines(
+            np.arange(-0.5, self.space.height, 1),
+            self.viz_xmin,
+            self.viz_xmax,
+            **line_kwargs,
+        )
 
         return ax
 
@@ -171,24 +414,39 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart. Defaults to a height that
                 keeps the cells in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
+                * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
+                  style the grid lines in both backends.
+                * ``xlabel`` and ``ylabel`` label the axes in both backends.
+                * Vega's ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity``
+                  only work with Altair.
+                * Other kwargs (e.g., title) apply to the chart.
+                * ``grid_color``, ``grid_dash``, ``grid_width`` and ``grid_opacity``
+                  are deprecated.
 
         Examples:
-                width=500, height=500, title="Grid".
+                drawer.draw_altair(color="blue", linewidth=2, title="Grid")
 
         Returns:
             Altair chart object
         """
-        # for axis and grid styling
-        axis_kwargs = {
-            "xlabel": draw_chart_kwargs.pop("xlabel", ""),
-            "ylabel": draw_chart_kwargs.pop("ylabel", ""),
-            "grid_color": draw_chart_kwargs.pop("grid_color", "gray"),
-            "grid_dash": draw_chart_kwargs.pop(
-                "grid_dash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
-            ),
-            "grid_width": draw_chart_kwargs.pop("grid_width", _POINTS_TO_PIXELS),
-            "grid_opacity": draw_chart_kwargs.pop("grid_opacity", 1),
-        }
+        xlabel = draw_chart_kwargs.pop("xlabel", "")
+        ylabel = draw_chart_kwargs.pop("ylabel", "")
+
+        for old, name, replacement in (
+            ("grid_color", "color", "color"),
+            ("grid_dash", "strokeDash", "linestyle"),
+            ("grid_width", "strokeWidth", "linewidth"),
+            ("grid_opacity", "opacity", "alpha"),
+        ):
+            if old in draw_chart_kwargs:
+                warnings.warn(
+                    f"The argument '{old}' is deprecated. Use '{replacement}', which "
+                    "works with both backends.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                draw_chart_kwargs.setdefault(name, draw_chart_kwargs.pop(old))
+        mark_kwargs = _pop_line_mark_kwargs(draw_chart_kwargs, color="gray")
 
         # for chart properties
         default_width, default_height = self.get_chart_size()
@@ -221,25 +479,20 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
 
         chart = (
             alt.Chart(source)
-            .mark_rule(
-                color=axis_kwargs["grid_color"],
-                strokeDash=axis_kwargs["grid_dash"],
-                strokeWidth=axis_kwargs["grid_width"],
-                opacity=axis_kwargs["grid_opacity"],
-            )
+            .mark_rule(**mark_kwargs)
             .encode(
                 x=alt.X(
                     "x:Q",
-                    title=axis_kwargs["xlabel"],
+                    title=xlabel,
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], nice=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                 ),
                 x2="x2:Q",
                 y=alt.Y(
                     "y:Q",
-                    title=axis_kwargs["ylabel"],
+                    title=ylabel,
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], nice=False),
-                    axis=alt.Axis(grid=False, tickMinStep=1),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                 ),
                 y2="y2:Q",
             )
@@ -324,7 +577,10 @@ class HexSpaceDrawer(BaseSpaceDrawer):
 
         Args:
             ax: Matplotlib axes object to draw on
-            **draw_space_kwargs: Additional keyword arguments for styling.
+            **draw_space_kwargs: Keyword arguments passed to Matplotlib's
+                LineCollection, such as ``color``, ``linestyle``, ``linewidth`` and
+                ``alpha``. Names only Altair understands, such as ``strokeDash`` or
+                ``opacity``, are ignored with a warning.
 
         Examples:
                 figsize=(8, 8), color="red", alpha=0.5.
@@ -340,13 +596,14 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        _drop_altair_only_kwargs(draw_space_kwargs)
         line_kwargs = {
             "color": "black",
             "linestyle": ":",
             "linewidth": 1,
             "alpha": 0.8,
         }
-        line_kwargs.update(draw_space_kwargs)
+        line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -369,20 +626,16 @@ class HexSpaceDrawer(BaseSpaceDrawer):
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
 
         Examples:
-                * Line properties like color, strokeDash, strokeWidth, opacity.
+                * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
+                  work in both backends.
+                * ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity`` only
+                  work with Altair.
                 * Other kwargs (e.g., width, title) apply to the chart.
 
         Returns:
             Altair chart object representing the hexagonal grid.
         """
-        mark_kwargs = {
-            "color": draw_chart_kwargs.pop("color", "black"),
-            "strokeDash": draw_chart_kwargs.pop(
-                "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
-            ),
-            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", _POINTS_TO_PIXELS),
-            "opacity": draw_chart_kwargs.pop("opacity", 0.8),
-        }
+        mark_kwargs = _pop_line_mark_kwargs(draw_chart_kwargs, color="black", alpha=0.8)
 
         default_width, default_height = self.get_chart_size()
         chart_props = {
@@ -408,13 +661,13 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 x=alt.X(
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], zero=False),
-                    axis=alt.Axis(grid=False),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                     title="",
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], zero=False),
-                    axis=alt.Axis(grid=False),
+                    axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
                     title="",
                 ),
                 detail="edge_id:N",
@@ -473,14 +726,20 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             ax: Matplotlib axes object to draw on.
             **draw_space_kwargs: Dictionaries of keyword arguments for styling.
                 Can also handle zorder for both nodes and edges if passed.
+                    * ``figsize`` and ``dpi`` size the figure when ``ax`` is None.
                     * ``node_kwargs``: A dict passed to nx.draw_networkx_nodes.
                     * ``edge_kwargs``: A dict passed to nx.draw_networkx_edges.
 
         Returns:
             The modified axes object.
         """
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
 
         ax.set_axis_off()
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
@@ -519,6 +778,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
                 * ``node_kwargs``: A dict of properties for the node's mark_point.
                 * ``edge_kwargs``: A dict of properties for the edge's mark_rule.
                 * Other kwargs (e.g., title, width) are passed to chart.properties().
+                  Matplotlib-only names such as ``figsize`` and ``dpi`` are
+                  ignored with a warning.
 
         Returns:
             Altair chart object representing the network.
@@ -539,11 +800,20 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             suffixes=("_source", "_target"),
         )
 
+        edge_positions = edge_positions[
+            ["x_source", "y_source", "x_target", "y_target"]
+        ]
+        nodes_df["node"] = nodes_df["node"].map(convert_to_vega_value)
+
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
 
         node_mark_kwargs.update(draw_chart_kwargs.pop("node_kwargs", {}))
         edge_mark_kwargs.update(draw_chart_kwargs.pop("edge_kwargs", {}))
+        node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
+        edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
+
+        _drop_matplotlib_only_kwargs(draw_chart_kwargs)
 
         chart_props = {
             "width": chart_width,
@@ -680,21 +950,31 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             ax: Matplotlib axes object to draw on.
             **draw_space_kwargs: Keyword arguments for styling the axis frame. You may
                 optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
-                n-dimensional space are projected to x/y.
+                n-dimensional space are projected to x/y. Names only Altair understands,
+                such as ``chart_width``, ``chart_height``, or ``strokeDash``, are
+                ignored with a warning.
 
         Examples:
-                linewidth=3, color="green"
+                figsize=(5, 5), linewidth=3, color="green"
 
         Returns:
             The modified axes object.
         """
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         viz_dims = draw_space_kwargs.pop("viz_dims", None)
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
 
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
 
+        _drop_altair_only_kwargs(
+            draw_space_kwargs, altair_only=_ALTAIR_ONLY_SPINE_NAMES
+        )
         border_style = "solid" if not self.space.torus else (0, (5, 10))
         spine_kwargs = {"linewidth": 1.5, "color": "black", "linestyle": border_style}
         spine_kwargs.update(draw_space_kwargs)
@@ -715,7 +995,8 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart.
             **draw_chart_kwargs: Keyword arguments for styling the chart's view properties.
                 You may optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
-                n-dimensional space are projected to x/y.
+                n-dimensional space are projected to x/y. Matplotlib-only names such as
+                ``figsize`` and ``dpi`` are ignored with a warning.
 
         Returns:
             An Altair Chart object representing the space.
@@ -723,6 +1004,8 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         viz_dims = draw_chart_kwargs.pop("viz_dims", None)
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
+
+        _drop_matplotlib_only_kwargs(draw_chart_kwargs, Spine)
 
         chart_props = {"width": chart_width, "height": chart_height}
         chart_props.update(draw_chart_kwargs)
@@ -790,16 +1073,25 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         Args:
             ax: Matplotlib axes object to draw on
-            **draw_space_kwargs: Keyword arguments passed to matplotlib's LineCollection.
+            **draw_space_kwargs: Keyword arguments passed to Matplotlib's
+                LineCollection. Names only Altair understands, such as
+                ``strokeDash`` or ``opacity``, are ignored with a warning.
 
         Examples:
-                lw=2, alpha=0.5, colors='red'
+                figsize=(8, 8), lw=2, alpha=0.5, colors='red'
 
         Returns:
             The modified axes object
         """
+        fig_kwargs = {
+            "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
+            "dpi": draw_space_kwargs.pop("dpi", 100),
+        }
+
         if ax is None:
-            _, ax = plt.subplots()
+            _, ax = plt.subplots(**fig_kwargs)
+
+        _drop_altair_only_kwargs(draw_space_kwargs)
 
         final_segments = self._get_unique_segments()
 
@@ -808,8 +1100,8 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         if final_segments:
             # Define default styles for the plot
-            style_args = {"colors": "k", "linestyle": "dotted", "lw": 1}
-            style_args.update(draw_space_kwargs)
+            style_args = {"colors": "k", "linestyle": "dotted", "linewidth": 1}
+            style_args.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
             # Create the LineCollection with the final styles
             lc = LineCollection(final_segments, **style_args)
@@ -826,7 +1118,10 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
 
         Examples:
-                * Line properties like color, strokeDash, strokeWidth, opacity.
+                * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
+                  work in both backends.
+                * ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity`` only
+                  work with Altair.
                 * Other kwargs (e.g., width, title) apply to the chart.
 
         Returns:
@@ -843,14 +1138,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         df = pd.DataFrame(final_data)
 
         # Define default properties for the mark
-        mark_kwargs = {
-            "color": draw_chart_kwargs.pop("color", "black"),
-            "strokeDash": draw_chart_kwargs.pop(
-                "strokeDash", [1 * _POINTS_TO_PIXELS, 1.65 * _POINTS_TO_PIXELS]
-            ),
-            "strokeWidth": draw_chart_kwargs.pop("strokeWidth", _POINTS_TO_PIXELS),
-            "opacity": draw_chart_kwargs.pop("opacity", 1.0),
-        }
+        mark_kwargs = _pop_line_mark_kwargs(draw_chart_kwargs, color="black", alpha=1.0)
 
         chart_props = {"width": chart_width, "height": chart_height}
         chart_props.update(draw_chart_kwargs)

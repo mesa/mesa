@@ -48,7 +48,10 @@ class CellCollection[T: Cell]:
         passing a random number generator. In most cases, this will be the seeded random number
         generator in the model. So, you would do `random=self.random` in a `Model` or `Agent` instance.
 
-
+        Random operations, such as selecting a random cell or agent, use the
+        generator stored in ``random`` and advance its state. If this generator
+        is shared with ``model.random``, these operations can affect later random
+        choices in the model, even when used only for inspection or visualization.
     """
 
     def __init__(
@@ -146,7 +149,7 @@ class CellCollection[T: Cell]:
         Raises:
             LookupError: If collection is empty and no default is provided.
         """
-        agents = list(self.agents)
+        agents = self.agents
 
         if not agents:
             if default is RAISES:
@@ -186,7 +189,7 @@ class CellCollection[T: Cell]:
             for cell, agents in self._cells.items():
                 if count >= at_most:
                     break
-                if not filter_func or filter_func(cell):
+                if filter_func is None or filter_func(cell):
                     yield cell, agents
                     count += 1
 

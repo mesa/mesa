@@ -50,7 +50,7 @@ class Boid(ContinuousSpaceAgent):
         """
         super().__init__(space, model, position=position)
         self.speed = speed
-        self.direction = direction
+        self.direction = np.array(direction, dtype=float, copy=True)
         self.vision = vision
         self.separation = separation
         self.cohere_factor = cohere
@@ -64,7 +64,6 @@ class Boid(ContinuousSpaceAgent):
         neighbors, distances = self.get_neighbors_in_radius(radius=self.vision)
         self.neighbors = [n for n in neighbors if n is not self]
 
-        # If no neighbors, maintain current direction
         if not neighbors:
             self.position += self.direction * self.speed
             return

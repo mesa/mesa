@@ -13,7 +13,12 @@ import pytest
 
 import mesa.experimental.mesa_signals.core as signals_core
 from mesa import Agent, Model
-from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
+from mesa.experimental.mesa_signals import (
+    HasEmitters,
+    Observable,
+    ObservableSignals,
+    computed_property,
+)
 from mesa.experimental.mesa_signals.core import _hashable_signal
 from mesa.experimental.states import (
     ContinuousState,
@@ -100,6 +105,43 @@ class Wolf(Agent, HasEmitters):
         """Record death time and remove agent from the model."""
         self.died_at = self.model.time
         self.remove()
+
+
+class Machine(Agent, HasEmitters):
+    """Burns fuel while it runs; subclasses override the watched ``fuel`` state."""
+
+    hours = ContinuousState(fallback_value=0.0, rate=1.0)
+    fuel = ContinuousState(fallback_value=12.0, rate=-1.0)
+    dry = Threshold(state=fuel, limit=0.0, callback="stop", direction="falling")
+
+    def __init__(self, model: Model, fuel: float | None = None) -> None:
+        """Initialize the Machine, assigning ``hours`` before ``fuel``.
+
+        Args:
+            model: The Mesa model instance.
+            fuel: The starting fuel level, or None to keep the fallback value.
+        """
+        super().__init__(model)
+        self.hours = 0.0
+        if fuel is not None:
+            self.fuel = fuel
+        self.stopped_at: float | None = None
+
+    def stop(self) -> None:
+        """Record the time the machine ran dry."""
+        self.stopped_at = self.model.time
+
+
+class ThirstyMachine(Machine):
+    """Burns fuel three times as fast as a Machine."""
+
+    fuel = ContinuousState(fallback_value=12.0, rate=-3.0)
+
+
+class SmallMachine(Machine):
+    """Starts with half the fuel of a Machine."""
+
+    fuel = ContinuousState(fallback_value=6.0, rate=-1.0)
 
 
 class BadRateAgent(Agent, HasEmitters):
@@ -445,6 +487,103 @@ class TestNamespaceCollision:
 
                 speed = ContinuousState(fallback_value=0.0, rate=1.0)
 
+    def test_colliding_instance_attribute_raises(self, model: TramModel) -> None:
+        """Ensure assigning `self.<name>_rate` in `__init__` is rejected."""
+
+        class Draining(Agent, HasEmitters):
+            energy = ContinuousState(fallback_value=100.0, rate=lambda a: a.energy_rate)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.energy_rate = -1.0
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+            Draining(model)
+
+    def test_colliding_assignment_with_constant_rate_raises(
+        self, model: TramModel
+    ) -> None:
+        """Ensure assigning `<name>_rate` is rejected and stores nothing."""
+        wolf = Wolf(model)
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+            wolf.energy_rate = -2.0
+
+        assert "_energy_rate" not in vars(wolf)
+        assert type(wolf).energy.get_rate(wolf) == -1.0
+
+    def test_colliding_inherited_attribute_raises(self) -> None:
+        """Ensure a `<name>_rate` attribute inherited from a base class is rejected."""
+
+        class Animal(Agent, HasEmitters):
+            energy_rate = -1.0
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+
+            class Sheep(Animal):
+                energy = ContinuousState(
+                    fallback_value=100.0, rate=lambda a: a.energy_rate
+                )
+
+    def test_overriding_a_state_in_a_subclass_is_not_a_collision(
+        self, model: TramModel
+    ) -> None:
+        """Ensure a subclass can redeclare a ContinuousState of the same name."""
+
+        class Walker(Agent, HasEmitters):
+            position = ContinuousState(fallback_value=0.0, rate=1.0)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.position = 0.0
+
+        class Runner(Walker):
+            pace = Observable(fallback_value=3.0)
+            position = ContinuousState(fallback_value=0.0, rate=lambda a: a.pace)
+
+        runner = Runner(model)
+        model.run_for(2.0)
+        assert runner.position == pytest.approx(6.0)
+
+        runner.pace = 5.0
+        model.run_for(2.0)
+        assert runner.position == pytest.approx(16.0)
+
+    def test_rate_change_is_still_signalled_as_name_rate(
+        self, model: TramModel
+    ) -> None:
+        """Ensure `<name>_rate` still names the CHANGED signal of the rate."""
+
+        class Runner(Agent, HasEmitters):
+            pace = Observable(fallback_value=3.0)
+            position = ContinuousState(fallback_value=0.0, rate=lambda a: a.pace)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.position = 0.0
+
+        assert ObservableSignals.CHANGED in set(Runner.observables["position_rate"])
+
+        runner = Runner(model)
+        received = []
+
+        def on_rate_change(message) -> None:
+            received.append((message.name, message.signal_type))
+
+        runner.observe("position_rate", ObservableSignals.CHANGED, on_rate_change)
+        runner.pace = 5.0
+
+        assert received == [("position_rate", ObservableSignals.CHANGED)]
+
 
 class TestRateResolutionFailures:
     """Validates which AttributeErrors are absorbed as init races and which propagate."""
@@ -485,13 +624,56 @@ class TestCyclicalDependency:
         computed = type(tram).position._get_state(tram)["rate_computed"]
 
         # Stand in for being inside an evaluation that has already read position.
-        monkeypatch.setattr(signals_core, "CURRENT_COMPUTED", computed)
-        signals_core.PROCESSING_SIGNALS.add(_hashable_signal(tram, "position"))
-        try:
-            with pytest.raises(ValueError, match="Cyclical dependency"):
-                tram.position = 1.0
-        finally:
-            signals_core.PROCESSING_SIGNALS.clear()
+        monkeypatch.setattr(
+            signals_core,
+            "_EVALUATIONS",
+            [(computed, {_hashable_signal(tram, "position")}, True)],
+        )
+        with pytest.raises(ValueError, match="Cyclical dependency"):
+            tram.position = 1.0
+
+    def test_chained_states_read_inside_a_computed_property(
+        self, model: TramModel
+    ) -> None:
+        """Rates evaluated inside another computation are not mistaken for cycles."""
+
+        class Reporter(Tram):
+            @computed_property
+            def distance_left(self) -> float:
+                # reading position evaluates its rate, which reads speed, which
+                # evaluates the rate of speed
+                return 100.0 - self.position
+
+        tram = Reporter(model, initial_acceleration=1.0)
+        model.run_for(4)
+        assert tram.distance_left == pytest.approx(92.0)
+        tram.acceleration = 0.0
+        model.run_for(1)
+        assert tram.distance_left == pytest.approx(88.0)
+
+    def test_computed_property_writes_a_state_twice(self, model: TramModel) -> None:
+        """A computation may write a state twice while the state has a subscriber."""
+
+        class Battery(Agent, HasEmitters):
+            charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.changes = []
+                self.observe("charge", ObservableSignals.CHANGED, self.record_change)
+
+            def record_change(self, signal) -> None:
+                self.changes.append(signal.additional_kwargs["new"])
+
+            @computed_property
+            def recharged(self) -> float:
+                self.charge = 5.0
+                self.charge = 8.0
+                return self.charge
+
+        battery = Battery(model)
+        assert battery.recharged == 8.0
+        assert battery.changes == [5.0, 8.0]
 
 
 class TestThresholdRemoval:
@@ -526,6 +708,83 @@ class TestThresholdBinding:
         Tram.__dict__["_cruise"].__set_name__(Tram, "_cruise")
 
         assert Tram._continuous_thresholds.count("_cruise") == 1
+
+    def test_inherited_threshold_uses_the_rate_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """A subclass's rate applies even when another state is assigned first."""
+        machine = ThirstyMachine(model, fuel=12.0)
+
+        assert ThirstyMachine.fuel.get_rate(machine) == -3.0
+        assert machine.dry == 4.0
+
+        model.run_until(2.0)
+        assert machine.fuel == 6.0
+
+        model.run_until(20.0)
+        assert machine.stopped_at == 4.0
+
+    def test_inherited_threshold_uses_the_fallback_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """A subclass's fallback value applies when the state is never assigned."""
+        machine = SmallMachine(model)
+
+        assert machine.fuel == 6.0
+        assert machine.dry == 6.0
+
+    def test_replacing_a_watched_state_with_something_else_raises(
+        self, model: TramModel
+    ) -> None:
+        """A subclass cannot replace a watched state with something that is not a ContinuousState."""
+
+        class Gauge(Machine):
+            fuel = Observable(fallback_value=12.0)
+
+        with pytest.raises(
+            TypeError,
+            match="Threshold 'dry' watches the ContinuousState 'fuel', but Gauge "
+            "has no ContinuousState named 'fuel'",
+        ):
+            Gauge(model)
+
+    def test_inherited_threshold_uses_the_limit_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """An inherited Threshold reads the limit Observable the subclass declares."""
+
+        class Tank(Machine):
+            reserve = Observable(fallback_value=2.0)
+            low = Threshold(
+                state=Machine.fuel, limit=reserve, callback="stop", direction="falling"
+            )
+
+        class CautiousTank(Tank):
+            reserve = Observable(fallback_value=4.0)
+
+        assert Tank(model).low == 10.0
+        assert CautiousTank(model).low == 8.0
+
+    def test_replacing_a_limit_with_something_else_raises(
+        self, model: TramModel
+    ) -> None:
+        """A subclass cannot replace a limit Observable with something that is not one."""
+
+        class Tank(Machine):
+            reserve = Observable(fallback_value=2.0)
+            low = Threshold(
+                state=Machine.fuel, limit=reserve, callback="stop", direction="falling"
+            )
+
+        class FixedTank(Tank):
+            reserve = 4.0
+
+        with pytest.raises(
+            TypeError,
+            match="Threshold 'low' takes its limit from the Observable 'reserve', "
+            "but FixedTank has no Observable named 'reserve'",
+        ):
+            FixedTank(model)
 
     def test_threshold_binding_does_not_replace_continuous_state(
         self, monkeypatch: pytest.MonkeyPatch
@@ -578,6 +837,21 @@ class TestThresholdBinding:
 
         model.run_until(100.0)
         assert agent.triggered
+
+
+class TestThresholdDirection:
+    """Validates that a Threshold only accepts the documented directions."""
+
+    @pytest.mark.parametrize("direction", ["up", "Rising", "rise", ""])
+    def test_unknown_direction_raises(self, direction: str) -> None:
+        """Ensure a misspelt direction is rejected where the Threshold is declared."""
+        level = ContinuousState(fallback_value=0.0, rate=1.0)
+
+        with pytest.raises(
+            ValueError,
+            match=f"direction must be 'rising', 'falling' or 'crossing', got {direction!r}",
+        ):
+            Threshold(state=level, limit=3.0, callback="on_full", direction=direction)
 
 
 class TestApexRejection:
