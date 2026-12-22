@@ -1355,3 +1355,18 @@ def test_single_nearest_neighbor_nan_distance_fallback(torus):
     assert neighbors == [agent]
     assert distances.shape == (1,)
     assert np.isnan(distances[0])
+
+
+def test_continuous_space_agent_create_agents():
+    """create_agents works on ContinuousSpaceAgent, with a position per agent."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    positions = model.rng.random((3, 2)) * 10
+
+    agents = ContinuousSpaceAgent.create_agents(model, 3, space, position=positions)
+
+    assert len(agents) == 3
+    for agent, position in zip(agents, positions):
+        assert agent.model is model
+        assert agent.space is space
+        np.testing.assert_array_equal(agent.position, position)
