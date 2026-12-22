@@ -514,6 +514,8 @@ def test_close_keeps_datasets_readable():
     model.close()
 
     assert registry["stats"].data == {"agent_id_counter": 4}
+
+
 def test_agent_removal_callbacks_dedupe():
     """Agent-removal callbacks run once per agent."""
     model = Model()
