@@ -8,18 +8,17 @@ import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
-from mesa.experimental.data_collection import DataRecorder
-from mesa.experimental.data_collection.dataset import DatasetConfig
+from mesa.experimental.data_collection import DataRecorder, RecordingPolicy
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
-from mesa.time import EventGeneratorState, Schedule
+from mesa.time import EventGeneratorState, Priority, Schedule
 
 
 def test_model_set_up():
     """Test Model initialization."""
     model = Model()
-    assert model.running is True
+    assert model.stopped is False
     assert model.time == 0.0
 
     model.step()
@@ -35,18 +34,109 @@ def test_model_time_increment():
         assert model.time == float(i + 1)
 
 
-def test_running():
-    """Test Model is running."""
+def test_stop_ends_the_run():
+    """A stop inside a step returns from the run and blocks any later one."""
 
     class TestModel(Model):
         def step(self):
             """Stop at step 10."""
             if self.time == 10:
-                self.running = False
+                self.stop()
 
     model = TestModel()
-    model.run_model()
+    model.run_for(20)
     assert model.time == 10.0
+    assert model.stopped
+
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.run_for(1)
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.run_until(20)
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.step()
+
+
+def test_run_ended_is_only_sent_by_stop():
+    """A run method that returns is a pause; only stop() ends the run."""
+    model = Model()
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    model.run_for(3)
+    model.run_until(5)
+    assert ended == []
+    assert model.stopped is False
+
+    model.stop()
+    assert ended == [1]
+    model.stop()
+    assert ended == [1]
+
+
+def test_stop_outside_a_run_ends_it_immediately():
+    """Stopping a model that is not running ends the run at the current time."""
+    model = Model()
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+    model.run_for(4)
+
+    model.stop()
+
+    assert model.time == 4.0
+    assert model.stopped
+    assert ended == [1]
+
+
+def test_stop_skips_the_rest_of_the_current_time():
+    """An event still due at the stopping time does not run."""
+    model = Model()
+    other_event = Mock()
+
+    model.schedule_event(model.stop, at=5, priority=Priority.HIGH)
+    model.schedule_event(other_event, at=5)
+
+    model.run_for(10)
+
+    assert model.time == 5.0
+    assert model.stopped
+    other_event.assert_not_called()
+
+
+def test_stop_from_a_time_advancing_handler():
+    """A stop announced before time moves ends the run where it stands."""
+    model = Model()
+
+    def on_advancing(signal):
+        model.stop()
+        model.stop()  # a second stop while one is pending does nothing
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+
+    model.run_for(5)
+
+    assert model.time == 0.0
+    assert model.stopped
+
+
+def test_stopped_model_stays_readable():
+    """A stopped model keeps its agents and its time."""
+    model = Model(rng=1)
+    Agent.create_agents(model, 3)
+
+    model.run_for(2)
+    model.stop()
+
+    assert model.time == 2.0
+    assert len(model.agents) == 3
+    assert model.agents[0].model is model
 
 
 def test_step_continues_after_exception():
@@ -163,8 +253,9 @@ def test_remove_all_agents_keeps_datasets_open():
             self.energy = 1.0
 
     model = Model(rng=42)
+    model.count = 0
     registry = model.data_registry
-    registry.track_model(model, "stats", fields=["time"])
+    registry.track_model(model, "stats", fields=["count"])
     Creature.create_agents(model, 5)
     registry.track_agents(
         model.agents_by_type[Creature], "creatures", fields=["fitness"]
@@ -178,7 +269,7 @@ def test_remove_all_agents_keeps_datasets_open():
         Cell.create_agents(model, 5)
 
     assert len(model.agents) == 10
-    assert registry["stats"].data == {"time": 0.0}
+    assert registry["stats"].data == {"count": 0}
     assert len(registry["creatures"].data) == 5
     assert len(registry["cells"].data) == 5
 
@@ -416,7 +507,7 @@ def test_close_keeps_datasets_readable():
     model = Model(rng=42)
     registry = model.data_registry
     registry.track_model(model, "stats", fields=["agent_id_counter"])
-    DataRecorder(model, {"stats": DatasetConfig(interval=1)})
+    DataRecorder(model, {"stats": RecordingPolicy(interval=1)})
     Agent.create_agents(model, 3)
     model.run_until(2)
 
