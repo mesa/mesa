@@ -15,6 +15,10 @@ from mesa.space import (
 )
 from tests.test_grid import MockAgent
 
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:.*mesa.space.* deprecated:FutureWarning"
+)
+
 TEST_AGENTS = [(-20, -20), (-20, -20.05), (65, 18)]
 TEST_AGENTS_GRID = [(1, 1), (10, 0), (10, 10)]
 TEST_AGENTS_NETWORK_SINGLE = [0, 1, 5]

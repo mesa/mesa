@@ -38,6 +38,10 @@ from mesa.visualization.mpl_space_drawing import (
     draw_voronoi_grid,
 )
 
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:.*mesa.space.* deprecated:FutureWarning"
+)
+
 
 def agent_portrayal(agent):
     """Simple portrayal of an agent.
