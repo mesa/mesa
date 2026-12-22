@@ -32,16 +32,16 @@ if run:
     tick = time.time()
     step = 0
     # init grid
-    df_grid = pd.DataFrame()
+    df_grid = pd.DataFrame(
+        [
+            {"x": x, "y": y, "agent_count": 0}
+            for x in range(width)
+            for y in range(height)
+        ]
+    )
     df_gini = pd.DataFrame(
         {"step": [0], "gini": [model.datacollector.model_vars["Gini"][0]]}
     )
-    for x in range(width):
-        for y in range(height):
-            df_grid = pd.concat(
-                [df_grid, pd.DataFrame({"x": [x], "y": [y], "agent_count": 0})],
-                ignore_index=True,
-            )
 
     heatmap = (
         alt.Chart(df_grid)
@@ -74,13 +74,14 @@ if run:
         model.step()
         my_bar.progress((i / num_ticks), text="Simulation progress")
         placeholder.text(f"Step = {i}")
-        for cell in model.grid.all_cells:
-            x, y = cell.coordinate
-            agent_count = len(cell.agents)
-            selected_row = df_grid[(df_grid["x"] == x) & (df_grid["y"] == y)]
-            df_grid.loc[selected_row.index, "agent_count"] = (
-                agent_count  # random.choice([1,2])
-            )
+        df_grid = pd.DataFrame(
+            {
+                "x": cell.coordinate[0],
+                "y": cell.coordinate[1],
+                "agent_count": len(cell.agents),
+            }
+            for cell in model.grid.all_cells
+        )
 
         df_gini = pd.concat(
             [

@@ -1,5 +1,6 @@
 """Tests for DiskStreamWriter, DiskReference, and disk_writer module helpers."""
 
+import os
 import pickle
 
 import pandas as pd
@@ -260,6 +261,20 @@ def test_frame_with_identity_column_raises(tmp_path, column, in_index):
         writer.to_reference(RunId(7, 2), {"results": frame})
 
 
+def test_frame_with_multiindex_columns_raises(tmp_path):
+    """Columns with several levels are rejected instead of stored unreadably."""
+    writer = DiskStreamWriter(tmp_path, session="s1")
+    agents = pd.DataFrame({"Step": [0, 0, 1, 1], "Wealth": [1, 1, 0, 2]})
+    frame = agents.groupby("Step").agg(["mean", "std"])
+
+    with pytest.raises(ValueError, match="MultiIndex columns"):
+        writer.to_reference(RunId(0, 0), {"wealth": frame})
+
+    # The flattening the error suggests can be stored
+    frame.columns = ["_".join(map(str, c)) for c in frame.columns]
+    writer.to_reference(RunId(0, 0), {"wealth": frame})
+
+
 # ============================================================
 # Session rotation
 # ============================================================
@@ -318,3 +333,78 @@ def test_disk_reference_is_picklable():
     restored = pickle.loads(pickle.dumps(ref))  # noqa: S301
     assert restored.run_id == RunId(1, 0)
     assert restored.payload is None
+
+
+# ============================================================
+# durability
+# ============================================================
+
+
+def test_writer_rejects_unknown_durability(tmp_path):
+    """Only 'flush' and 'fsync' are valid durability modes."""
+    with pytest.raises(ValueError, match="durability"):
+        DiskStreamWriter(tmp_path, session="s1", durability="always")
+
+
+def test_flush_durability_never_fsyncs(tmp_path, mocker):
+    """The default mode hands data to the OS and does not fsync."""
+    fsync = mocker.patch("os.fsync")
+    writer = DiskStreamWriter(tmp_path, session="s1")
+
+    writer.to_reference(RunId(0, -1), {"results": pd.DataFrame({"x": [1]})})
+
+    assert fsync.call_count == 0
+
+
+def test_fsync_durability_syncs_the_data_and_new_directory_entries(tmp_path, mocker):
+    """Fsync mode syncs the new file's directories once, and the data after every run."""
+    fsync = mocker.patch("os.fsync")
+    writer = DiskStreamWriter(tmp_path, session="s1", durability="fsync")
+    frame = pd.DataFrame({"x": [1]})
+    directory_syncs = 0 if os.name == "nt" else 2  # outputs/results and outputs
+
+    writer.to_reference(RunId(0, -1), {"results": frame})
+    assert fsync.call_count == directory_syncs + 1
+
+    writer.to_reference(RunId(1, -1), {"results": frame})  # stream already open
+    assert fsync.call_count == directory_syncs + 2
+
+
+def test_failed_directory_sync_leaves_no_stream_behind(tmp_path, mocker):
+    """If syncing the directories fails, the next run opens and syncs a new file."""
+    sync = mocker.patch(
+        "mesa.experimental.scenarios.disk_writer._fsync_directory",
+        side_effect=[OSError("sync failed"), None, None],
+    )
+    mocker.patch("os.fsync")
+    writer = DiskStreamWriter(tmp_path, session="s1", durability="fsync")
+    frame = pd.DataFrame({"x": [1]})
+
+    with pytest.raises(OSError, match="sync failed"):
+        writer.to_reference(RunId(0, -1), {"results": frame})
+    assert ("s1", "results") not in disk_writer._STREAMS
+
+    writer.to_reference(RunId(1, -1), {"results": frame})
+    assert sync.call_count == 3
+
+
+def test_reopened_stream_gets_a_new_file(tmp_path):
+    """A writer whose stream was closed writes on in a new file, keeping its old rows.
+
+    Two stores writing alternately in one process close each other's streams.
+    """
+    writer_a = DiskStreamWriter(tmp_path, session="sess-a")
+    writer_b = DiskStreamWriter(tmp_path, session="sess-b")
+
+    writer_a.to_reference(RunId(0, -1), {"results": pd.DataFrame({"value": [1.0]})})
+    writer_b.to_reference(RunId(0, -1), {"results": pd.DataFrame({"value": [2.0]})})
+    writer_a.to_reference(RunId(1, -1), {"results": pd.DataFrame({"value": [3.0]})})
+    disk_writer._close_all_streams()
+
+    files = sorted((tmp_path / "outputs" / "results").glob("worker-sess-a-*.arrow"))
+    assert len(files) == 2
+    values = []
+    for path in files:
+        with pa.OSFile(str(path), "rb") as source:
+            values += pa.ipc.open_stream(source).read_all()["value"].to_pylist()
+    assert sorted(values) == [1.0, 3.0]

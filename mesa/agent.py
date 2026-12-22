@@ -146,8 +146,8 @@ class Agent[M: Model]:
 
         Warning:
             A ``collections.abc.Sequence`` (such as a list, tuple or range),
-            a NumPy array with a length, a pandas Series or a pandas Index is
-            treated as one value per agent and must have length n; a length
+            a NumPy array with a length, a pandas Series, Index or array (such as
+            the ``.values`` of a string column) is treated as one value per agent and must have length n; a length
             mismatch raises ValueError. Strings, bytes, bytearrays,
             ``collections.UserString``, dictionaries and sets (including
             AgentSet) are broadcast instead.
