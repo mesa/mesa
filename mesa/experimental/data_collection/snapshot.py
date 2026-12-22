@@ -9,8 +9,10 @@ Each cell holds a number, a boolean, a string, or a missing value. Integers are
 stored as int64 and floats as float64. Members of a plain Enum are stored by
 their name. Members of an IntEnum or StrEnum (or any Enum that is also an int or
 a str) behave like their values, so they are stored as their values. Regarding missing
-values, be aware that they have different types. A NaN is a float. A None is used for
-all other types.
+values, ``None`` counts as missing in any column. NaN is a float, so it only counts as
+missing in a float column, where it is stored as a missing value, so a snapshot
+never contains NaN. In a column of strings or other non-float values, NaN raises
+a ``TypeError``, so use ``None`` there for a missing value.
 
 The type of each column is fixed by the dataset's schema. A schema is either
 passed when the dataset is created or derived from the data. A column whose
