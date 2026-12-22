@@ -658,3 +658,108 @@ def test_remove_preserves_membership_when_deregistration_fails(
 
     if space is not None:
         assert agent not in space.agents
+
+
+def test_agent_registration_is_rolled_back_when_added_observer_raises():
+    """A failed AGENT_ADDED notification must not leave an agent registered."""
+    model = Model(rng=42)
+
+    def on_added(message):
+        raise RuntimeError("observer failed")
+
+    model.observe("agents", ModelSignals.AGENT_ADDED, on_added)
+
+    with pytest.raises(RuntimeError, match="observer failed"):
+        Agent(model)
+
+    assert len(model.agents) == 0
+    assert len(model.agents_by_type[Agent]) == 0
+
+
+def test_registration_preserves_original_observer_exception():
+    """Rollback must preserve the original registration error."""
+    model = Model(rng=42)
+
+    def on_added(message):
+        raise RuntimeError("addition failed")
+
+    def on_removed(message):
+        raise KeyError("removal failed")
+
+    model.observe("agents", ModelSignals.AGENT_ADDED, on_added)
+    model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+
+    with pytest.raises(RuntimeError, match="addition failed"):
+        Agent(model)
+
+    assert len(model.agents) == 0
+
+
+def test_agent_registration_rollback_does_not_add_to_tracked_dataset():
+    """A failed AGENT_ADDED notification must not leave a dataset entry."""
+
+    class DatasetAgent(Agent):
+        pass
+
+    model = Model(rng=42)
+    dataset = model.data_registry.track_agents_numpy(
+        DatasetAgent, "tracked_agents", fields="x"
+    )
+
+    def on_added(message):
+        raise RuntimeError("observer failed")
+
+    model.observe("agents", ModelSignals.AGENT_ADDED, on_added)
+
+    with pytest.raises(RuntimeError, match="observer failed"):
+        DatasetAgent(model)
+
+    assert len(model.agents) == 0
+    assert len(model.agents_by_type[DatasetAgent]) == 0
+    assert len(dataset.active_agents) == 0
+
+
+def test_registration_rollback_completes_when_removed_observer_raises():
+    """Rollback must clean up even when an AGENT_REMOVED observer raises."""
+    model = Model(rng=42)
+    removed_agents = []
+
+    def on_added(message):
+        raise RuntimeError("addition failed")
+
+    def on_removed(message):
+        removed_agents.append(message.additional_kwargs["args"][0])
+        raise KeyError("removal failed")
+
+    model.observe("agents", ModelSignals.AGENT_ADDED, on_added)
+    model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+
+    with pytest.raises(RuntimeError, match="addition failed") as exc_info:
+        Agent(model)
+
+    assert isinstance(exc_info.value.__cause__, KeyError)
+    assert len(removed_agents) == 1
+    assert len(model.agents) == 0
+    assert len(model.agents_by_type[Agent]) == 0
+    assert removed_agents[0]._removed is True
+
+
+def test_registration_rollback_does_not_call_overridden_remove():
+    """Rollback must use base cleanup, not a subclass's remove override."""
+
+    class CustomAgent(Agent):
+        def remove(self):
+            raise AssertionError("Subclass remove must not be called")
+
+    model = Model(rng=42)
+
+    def on_added(message):
+        raise RuntimeError("observer failed")
+
+    model.observe("agents", ModelSignals.AGENT_ADDED, on_added)
+
+    with pytest.raises(RuntimeError, match="observer failed"):
+        CustomAgent(model)
+
+    assert len(model.agents) == 0
+    assert len(model.agents_by_type[CustomAgent]) == 0

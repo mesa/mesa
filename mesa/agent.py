@@ -82,7 +82,15 @@ class Agent[M: Model]:
 
         self.model: M = model
         self.unique_id = None
-        self.model.register_agent(self)
+        try:
+            self.model.register_agent(self)
+        except Exception as registration_error:
+            if self in self.model.agents:
+                try:
+                    Agent.remove(self)
+                except Exception as cleanup_error:
+                    raise registration_error from cleanup_error
+            raise
 
         # Only models with agent datasets pay for the registry call
         registry = self.model.data_registry
