@@ -281,7 +281,8 @@ def test_run_scenarios_aborts_on_broken_pool():
     with (
         ProcessPoolExecutor(max_workers=2) as ex,
         pytest.warns(
-            UserWarning, match=r"4 of 4 runs.*\(aborted\).*[^.]\. See store\.failed"
+            UserWarning,
+            match=r"4 of 4 runs.*\(aborted\): BrokenProcessPool: .*[^.]\. See store",
         ),
     ):
         store = run_scenarios(
@@ -299,6 +300,7 @@ def test_run_scenarios_aborts_on_broken_pool():
 
     for rec in store.aborted().values():
         assert rec.failure.origin is FailureOrigin.ABORTED
+        assert rec.failure.exception_type == "BrokenProcessPool"
 
 
 def test_run_scenarios_partial_abort():

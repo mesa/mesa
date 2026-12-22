@@ -319,11 +319,10 @@ def run_scenarios(
                     )
                 _record(scenario, result)
         except BrokenExecutor as e:
-            cause = e.__cause__ or e
             failure = FailureInfo(
                 origin=FailureOrigin.ABORTED,
-                exception_type=type(cause).__name__,
-                message=str(cause),
+                exception_type=type(e).__name__,
+                message=str(e),
                 traceback="".join(traceback.format_exception(e)),
             )
             for entry in list(store.pending()):
