@@ -460,6 +460,7 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Handle custom colormapping
+        missing_stroke = df["original_stroke"].isna()
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
         mixed_colors = False
         color_field = "original_color"
@@ -500,13 +501,28 @@ class AltairBackend(AbstractRenderer):
                 # allowing their placeholder values to define the scale.
                 df[color_field] = df[color_field].where(numeric_mask, color_min)
 
+            # Preserve explicit outlines when numeric colors are nonfinite.
+            nonfinite = ~np.isfinite(df[color_field])
+            if mixed_colors:
+                nonfinite &= numeric_mask
+
+            outlined_nonfinite = nonfinite & ~missing_stroke
+            if outlined_nonfinite.any():
+                if color_field == "original_color":
+                    color_field = "numeric_color"
+                    df[color_field] = df["original_color"].copy()
+
+                df.loc[outlined_nonfinite, color_field] = color_min
+                df["viz_fill_color"] = df["viz_fill_color"].astype(object)
+                df.loc[outlined_nonfinite, "viz_fill_color"] = "none"
+
             cmap = get_colormap(cmap, "agents")
             color_scale = _make_color_scale(
                 _sample_colors(cmap), color_min, color_max, binned=cmap.N <= _SAMPLES
             )
             fill_encoding = alt.Fill(f"{color_field}:Q", scale=color_scale, legend=None)
 
-            if mixed_colors:
+            if mixed_colors or outlined_nonfinite.any():
                 fill_encoding = alt.condition(
                     "isString(datum.viz_fill_color)",
                     alt.value(alt.ExprRef(expr="datum.viz_fill_color")),
@@ -519,7 +535,6 @@ class AltairBackend(AbstractRenderer):
                 title="Color",
             )
 
-        missing_stroke = df["original_stroke"].isna()
         if color_is_numeric and missing_stroke.all():
             stroke_encoding = alt.Stroke(
                 f"{color_field}:Q", scale=color_scale, legend=None

@@ -14,6 +14,7 @@ from mesa.experimental.mesa_signals import (
     aggregate,
     computed_property,
 )
+from mesa.experimental.mesa_signals.batching import _BatchContext
 from mesa.experimental.mesa_signals.signals_util import Message
 
 
@@ -868,3 +869,163 @@ def test_suppress_inside_nested_batch_snapshot():
     signal = handler.call_args[0][0]
     assert signal.additional_kwargs["old"] == [1, 2, 3]
     assert signal.additional_kwargs["new"] == [1, 2, 3, 4, 5]
+
+
+def test_batch_copies_a_list_only_before_its_first_change(mocker):
+    """The list is copied once per batch, not on every change (#4968)."""
+
+    class Market(HasEmitters):
+        orders = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.orders = [0]
+
+    market = Market()
+    handler = mocker.Mock()
+    market.observe("orders", ListSignals.SET, handler)
+    copies = mocker.spy(_BatchContext, "capture_original_value_once")
+
+    with market.batch():
+        for i in range(1, 50):
+            market.orders.append(i)
+        market.orders[0] = -1
+        del market.orders[1]
+
+    assert copies.call_count == 1
+    assert copies.call_args.args[2] == [0]
+    assert list(market.orders) == [-1, *range(2, 50)]
+    # The batch still reports the change against the list it started from
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {
+        "old": [0],
+        "new": [-1, *range(2, 50)],
+    }
+
+
+def test_batch_observable_string_signal_type():
+    """Two plain-string "changed" notifications in a batch aggregate into one."""
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", "changed", handler)
+
+    with obj.batch():
+        obj.notify("value", "changed", old=10, new=20)
+        obj.notify("value", "changed", old=20, new=30)
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ObservableSignals.CHANGED
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 30
+
+
+def test_batch_list_string_signal_type():
+    """Plain-string "set" notifications in a batch aggregate into one."""
+    obj = ListObj()
+    obj.items = [1, 2, 3]
+    handler = Mock()
+    obj.observe("items", "set", handler)  # plain-string subscription
+
+    with obj.batch():
+        obj.notify("items", "set")  # plain-string notification (first buffered signal)
+        obj.items.append(4)  # mutate so old != new at flush
+        obj.notify("items", "set")  # second plain-string notification
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ListSignals.SET
+    assert signal.additional_kwargs["old"] == [1, 2, 3]
+    assert signal.additional_kwargs["new"] == [1, 2, 3, 4]
+
+
+def test_batch_undeclared_string_signal_type_keeps_all():
+    """An undeclared plain-string signal type is not aggregated (existing behavior)."""
+
+    class CustomSignals(SignalType):
+        TICK = "tick"
+
+    class CustomObj(HasEmitters):
+        def __init__(self):
+            super().__init__()
+            self.observables["counter"] = frozenset([CustomSignals.TICK])
+
+    obj = CustomObj()
+    handler = Mock()
+    obj.observe("counter", CustomSignals.TICK, handler)
+
+    with obj.batch():
+        obj.notify("counter", CustomSignals.TICK)
+        obj.notify("counter", CustomSignals.TICK)
+        obj.notify("counter", CustomSignals.TICK)
+
+    assert handler.call_count == 3
+
+
+def test_batch_observable_enum_signal_type_unchanged():
+    """Enum-based signal types still aggregate (existing behavior preserved)."""
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.notify("value", ObservableSignals.CHANGED, old=10, new=20)
+        obj.notify("value", ObservableSignals.CHANGED, old=20, new=30)
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ObservableSignals.CHANGED
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 30
+
+
+def test_batch_string_signal_type_observable_not_in_observables():
+    """Plain-string signal for an undeclared observable does not break valid signals.
+
+    notify() during a batch does not validate the observable name, so a signal
+    for an unknown observable is buffered. _flush() resolves the signal type
+    against observables, finds nothing (declared is None), and passes the plain
+    string through unchanged. No subscriber exists for the unknown observable,
+    so nothing is dispatched. Crucially, a valid signal for a different,
+    declared observable still aggregates and dispatches normally — the invalid
+    signal does not interfere.
+    """
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.notify("nonexistent_observable", "changed", old=10, new=20)
+        obj.value = 20  # valid signal on a declared observable
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ObservableSignals.CHANGED
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 20
+
+
+def test_batch_string_signal_type_no_matching_declared_member():
+    """Plain-string signal with no matching declared member does not break valid signals.
+
+    notify() during a batch does not validate the signal type, so an
+    unrecognized plain-string signal is buffered. _flush() resolves it against
+    observables["value"], finds no matching member, and passes the plain string
+    through unchanged. No subscriber exists for the unrecognized signal, so
+    nothing is dispatched. Crucially, a valid signal for the same observable
+    still aggregates and dispatches normally — the invalid signal does not
+    interfere.
+    """
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.notify("value", "nonexistent_signal", old=10, new=20)
+        obj.value = 20  # valid signal on the same declared observable
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ObservableSignals.CHANGED
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 20

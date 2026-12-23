@@ -135,6 +135,11 @@ class VoronoiGrid(DiscreteSpace):
         self._connect_cells()
         self._build_cell_polygons()
 
+    def __setstate__(self, state: dict) -> None:
+        """Restore connections and make centroids read-only after copying or unpickling."""
+        super().__setstate__(state)
+        self.centroids_coordinates.flags.writeable = False
+
     def _rebuild_kdtree(self) -> None:
         """Rebuild the KD-Tree."""
         if self._kdtree_cells:

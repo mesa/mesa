@@ -75,7 +75,6 @@ class VirusOnNetwork(Model):
         for a in infected_nodes.agents:
             a.state = State.INFECTED
 
-        self.running = True
         self.datacollector.collect(self)
 
     def resistant_susceptible_ratio(self):

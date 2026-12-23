@@ -113,6 +113,26 @@ def test_schelling_model():  # noqa: D103
     assert ref() is None
 
 
+def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
+    model = Schelling(scenario=SchellingScenario(rng=42, homophily=0.0))
+
+    model.run_for(10)
+
+    assert model.stopped
+    assert model.time == 1.0
+    assert model.happy == len(model.agents)
+
+
+def test_schelling_homophily_slider_aligns_with_default():
+    """The Homophily slider default matches the scenario default and step grid."""
+    from mesa.examples.basic.schelling import app  # noqa: PLC0415
+
+    slider = app.model_params["homophily"]
+    assert slider.value == SchellingScenario.homophily
+    steps = (slider.value - slider.min) / slider.step
+    assert math.isclose(steps, round(steps), abs_tol=1e-9)
+
+
 def test_virus_on_network():  # noqa: D103
     from mesa.examples.basic.virus_on_network import app  # noqa: PLC0415
 
@@ -305,6 +325,18 @@ def test_sugarscape_g1mt():  # noqa: D103
     app.page  # noqa: B018
 
     model = SugarscapeG1mt(SugarScapeScenario(rng=42))
+    sugar_max = model.sugar_distribution.max()
+    spice_max = model.spice_distribution.max()
+    assert app.property_layer_portrayal("sugar").vmax == sugar_max
+    assert app.property_layer_portrayal("spice").vmax == spice_max
+
+    spec = app.renderer.canvas.to_dict()
+    domains = {
+        sub["encoding"]["color"]["title"]: sub["encoding"]["color"]["scale"]["domain"]
+        for sub in spec["layer"][0]["layer"]
+    }
+    assert domains == {"sugar": [0, sugar_max], "spice": [0, spice_max]}
+
     ref = weakref.ref(model)
 
     model.run_for(10)
@@ -478,10 +510,10 @@ def test_epstein_max_iterations(max_iters):
         scenario=EpsteinScenario(rng=42, max_iters=max_iters),
     )
 
-    model.run_model()
+    model.run_until(max_iters)
 
     assert model.time == max_iters
-    assert not model.running
+    assert model.stopped
     assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
 
 
