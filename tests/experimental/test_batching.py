@@ -14,6 +14,7 @@ from mesa.experimental.mesa_signals import (
     aggregate,
     computed_property,
 )
+from mesa.experimental.mesa_signals.batching import _BatchContext
 from mesa.experimental.mesa_signals.signals_util import Message
 
 
@@ -868,6 +869,38 @@ def test_suppress_inside_nested_batch_snapshot():
     signal = handler.call_args[0][0]
     assert signal.additional_kwargs["old"] == [1, 2, 3]
     assert signal.additional_kwargs["new"] == [1, 2, 3, 4, 5]
+
+
+def test_batch_copies_a_list_only_before_its_first_change(mocker):
+    """The list is copied once per batch, not on every change (#4968)."""
+
+    class Market(HasEmitters):
+        orders = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.orders = [0]
+
+    market = Market()
+    handler = mocker.Mock()
+    market.observe("orders", ListSignals.SET, handler)
+    copies = mocker.spy(_BatchContext, "capture_original_value_once")
+
+    with market.batch():
+        for i in range(1, 50):
+            market.orders.append(i)
+        market.orders[0] = -1
+        del market.orders[1]
+
+    assert copies.call_count == 1
+    assert copies.call_args.args[2] == [0]
+    assert list(market.orders) == [-1, *range(2, 50)]
+    # The batch still reports the change against the list it started from
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {
+        "old": [0],
+        "new": [-1, *range(2, 50)],
+    }
 
 
 def test_batch_observable_string_signal_type():
