@@ -891,13 +891,44 @@ def test_draw_altair_grid_arguments_are_deprecated(orthogonal_grid, old, value, 
     assert mark[option] == value
 
 
-def test_orthogonal_axis_labels_in_both_backends(orthogonal_grid):
+@pytest.mark.parametrize(
+    ("drawer_cls", "space_fixture"),
+    [
+        (OrthogonalSpaceDrawer, "orthogonal_grid"),
+        (HexSpaceDrawer, "hex_grid"),
+        (ContinuousSpaceDrawer, "continuous_space"),
+        (VoronoiSpaceDrawer, "voronoi_space"),
+    ],
+)
+def test_axis_labels_in_both_backends(drawer_cls, space_fixture, request):
     """The xlabel and ylabel arguments label the axes in both backends."""
-    drawer = OrthogonalSpaceDrawer(orthogonal_grid)
+    drawer = drawer_cls(request.getfixturevalue(space_fixture))
     ax = drawer.draw_matplotlib(ax=Figure().add_subplot(), xlabel="a", ylabel="b")
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("a", "b")
     encoding = drawer.draw_altair(xlabel="a", ylabel="b").to_dict()["encoding"]
     assert (encoding["x"]["title"], encoding["y"]["title"]) == ("a", "b")
+
+
+@pytest.mark.parametrize(
+    "space_fixture",
+    ["hex_grid", "continuous_space", "voronoi_space"],
+)
+def test_space_renderer_setup_structure_axis_labels(space_fixture, request):
+    """SpaceRenderer.setup_structure forwards xlabel and ylabel in both backends."""
+    model = Model(rng=42)
+    model.grid = request.getfixturevalue(space_fixture)
+
+    mpl_renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    ax = mpl_renderer.draw_structure()
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("X", "Y")
+
+    alt_renderer = SpaceRenderer(model, backend="altair").setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    encoding = alt_renderer.draw_structure().to_dict()["encoding"]
+    assert (encoding["x"]["title"], encoding["y"]["title"]) == ("X", "Y")
 
 
 @pytest.mark.parametrize(
