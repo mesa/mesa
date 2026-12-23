@@ -105,7 +105,7 @@ groups.add_member(squad, alice, relation="leader")
 team = groups.create("Team", [squad])
 ```
 
-Each of the following calls starts from the state above:
+Each of the following calls starts from the state preceding:
 
 - `groups.remove_member(squad, alice, "leader")` removes only Alice's
   leadership role. She remains a member of the squad. The call returns a
