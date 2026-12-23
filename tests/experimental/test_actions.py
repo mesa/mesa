@@ -2484,10 +2484,10 @@ class TestInvariants:
             if event.time > until:
                 model._event_list.add_event(event)
                 break
-            model.time = float(event.time)
+            model._set_time(event.time)
             event.execute()
             self.check(model, agents, finals)
-        model.time = float(until)
+        model._set_time(until)
 
     @pytest.mark.parametrize("seed", range(8))
     def test_random_lifecycle(self, seed):
