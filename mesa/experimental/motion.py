@@ -44,7 +44,7 @@ def _validate_speed(speed: float | int) -> float:
 class _BoundMotion:
     """Per-agent motion state bound to a declared ContinuousLocation."""
 
-    __slots__ = ("_agent", "_heading", "_location", "_speed")
+    __slots__ = ("_agent", "_heading", "_loc_key", "_loc_name", "_speed")
 
     def __init__(
         self,
@@ -55,7 +55,8 @@ class _BoundMotion:
         heading: np.ndarray | None,
     ) -> None:
         self._agent = agent
-        self._location = location
+        self._loc_name = location.name
+        self._loc_key = location._key
         self._speed = speed
 
         space = location._space(agent)
@@ -145,8 +146,8 @@ class _BoundMotion:
 
     def face(self, target: ArrayLike | Agent) -> np.ndarray:
         """Point heading toward ``target`` (coordinate or placed agent)."""
-        loc_name = self._location.name
-        handle = self._agent.__dict__.get(self._location._key)
+        loc_name = self._loc_name
+        handle = self._agent.__dict__.get(self._loc_key)
         if handle is None:
             raise ValueError(
                 f"{type(self._agent).__name__}.{loc_name} is not placed in a space."
@@ -186,7 +187,7 @@ class _BoundMotion:
         step_distance = self._speed if distance is None else float(distance)
         if not math.isfinite(step_distance):
             raise ValueError(f"Distance must be finite, got {distance!r}.")
-        loc_name = self._location.name
+        loc_name = self._loc_name
         pos = getattr(self._agent, loc_name)
         if pos is None:
             raise ValueError(

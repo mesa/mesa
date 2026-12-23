@@ -2,6 +2,7 @@
 
 import copy
 import math
+import pickle
 
 import numpy as np
 import pytest
@@ -284,6 +285,18 @@ def test_motion_deepcopy_isolates_copy_from_original(bounded_model):
 
     np.testing.assert_allclose(copied.motion.heading, [-0.8, 0.6], atol=1e-12)
     np.testing.assert_allclose(copied.position, [1.2, 2.6], atol=1e-12)
+
+
+def test_motion_pickle_roundtrip(torus_model):
+    """Agents with active Motion state survive pickle round-trips."""
+    agent = Mover(torus_model)
+    agent.position = [1.0, 2.0]
+    agent.motion.velocity = [3.0, 4.0]
+
+    restored = pickle.loads(pickle.dumps(agent))  # noqa: S301
+    assert restored.motion.speed == pytest.approx(5.0)
+    np.testing.assert_allclose(restored.motion.heading, [0.6, 0.8])
+    np.testing.assert_allclose(restored.position, [1.0, 2.0])
 
 
 def test_motion_boid_flocking_simulation():
