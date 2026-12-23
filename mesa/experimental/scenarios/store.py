@@ -218,7 +218,8 @@ class InMemoryStore:
             raise ScenarioAbortedException(run_id, record.failure)
         if record.status != Status.SUCCEEDED:
             raise ScenarioNotReadyException(run_id)
-        return record.output
+        # copy so callers can't mutate the stored result, matching DiskStore
+        return {name: frame.copy() for name, frame in record.output.items()}
 
     def write_scenarios(
         self, scenarios: list[Scenario], config: RunConfiguration
