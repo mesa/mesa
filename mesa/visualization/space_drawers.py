@@ -519,22 +519,15 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         self.x_spacing = np.sqrt(3) * size
         self.y_spacing = 1.5 * size
 
-        x_padding = size * np.sqrt(3) / 2
-        y_padding = size
-
-        # Even-r layout shifts row 0 right by 0.5 * x_spacing, so the rightmost
-        # vertex is always width * x_spacing regardless of height parity.
-        x_min = 0.0 if self.space.height == 1 else -x_padding
-        x_max = self.space.width * self.x_spacing
-        y_min = -y_padding
-        y_max = (self.space.height - 1) * self.y_spacing + y_padding
-
-        x_margin = 0.8 * x_padding
-        y_margin = 0.5 * y_padding
+        x_margin = 0.8 * size * np.sqrt(3) / 2
+        y_margin = 0.5 * size
 
         self.hexagons = self._get_hexmesh(size)
+        vertices = np.concatenate(self.hexagons)
+        x_min, y_min = vertices.min(axis=0)
+        x_max, y_max = vertices.max(axis=0)
 
-        # Parameters for visualization limits (symmetric margins on all sides)
+        # Parameters for visualization limits, with equal margins on opposite sides
         self.viz_xmin = x_min - x_margin
         self.viz_xmax = x_max + x_margin
         self.viz_ymin = y_min - y_margin
