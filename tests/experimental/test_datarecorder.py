@@ -691,6 +691,43 @@ def test_json_recorder_keeps_only_the_last_window_size_snapshots(tmp_path):
         assert [snap["time"] for snap in json.load(f)] == [3.0, 4.0]
 
 
+def test_json_recorder_skips_empty_snapshots_in_window(tmp_path):
+    """Empty snapshots must not be stored or evict non-empty ones when window_size is set."""
+    model = MockModel(n=2)
+    config = {"agent_data": RecordingPolicy()}
+    recorder = JSONDataRecorder(model, config, output_dir=tmp_path, window_size=2)
+    memory = DataRecorder(model, config, window_size=2)
+
+    model.run_for(2)
+    model.remove_all_agents()
+    model.run_for(1)
+    model.stop()
+
+    assert [time for time, _ in recorder.data["agent_data"]] == [0.0, 1.0]
+    assert (
+        list(recorder.get_table_dataframe("agent_data")["time"])
+        == list(memory.get_table_dataframe("agent_data")["time"])
+        == [0.0, 0.0, 1.0, 1.0]
+    )
+
+
+def test_json_recorder_overwrite_with_empty_snapshot(tmp_path):
+    """Overwriting a snapshot at the same time with an empty one removes the prior entry."""
+    model = MockModel(n=2)
+    recorder = JSONDataRecorder(
+        model, {"agent_data": RecordingPolicy()}, output_dir=tmp_path
+    )
+
+    recorder.collect()
+    assert len(recorder.data["agent_data"]) == 1
+
+    model.remove_all_agents()
+    recorder.collect()
+
+    assert len(recorder.data["agent_data"]) == 0
+    assert recorder.get_table_dataframe("agent_data").empty
+
+
 def test_json_recorder_summary():
     """Test JSONDataRecorder summary."""
     with tempfile.TemporaryDirectory() as temp_dir:

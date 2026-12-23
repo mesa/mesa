@@ -247,6 +247,8 @@ class JSONDataRecorder(BaseDataRecorder):
         snapshots = self.data[dataset_name]
         if is_overwrite and snapshots and snapshots[-1][0] == time:
             snapshots.pop()
+        if snapshot.num_rows == 0:
+            return
         snapshots.append((time, snapshot))
 
     def get_table_dataframe(self, name: str) -> pd.DataFrame:
