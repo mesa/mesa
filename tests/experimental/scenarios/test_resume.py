@@ -1,0 +1,409 @@
+"""Tests for resume_scenarios."""
+
+import json
+import math
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pytest
+from conftest import _DummyModel
+
+from mesa import Model
+from mesa.experimental.scenarios import (
+    DiskStore,
+    FailureOrigin,
+    InMemoryStore,
+    RunConfiguration,
+    Scenario,
+    ScenarioDataMissingException,
+    TooManyFailuresException,
+    resume_scenarios,
+    run_scenarios,
+    store_metadata,
+)
+from mesa.experimental.scenarios.exceptions import FailureInfo
+from mesa.experimental.scenarios.store import RunId
+
+
+class _RandomModel(Model):
+    """A model whose result depends on its random numbers."""
+
+    def __init__(self, scenario=None):
+        super().__init__(scenario=scenario)
+        self.total = 0.0
+
+    def step(self):
+        self.total += self.random.random() + self.rng.random()
+
+
+class _Config(RunConfiguration):
+    """Returns x rows, and fails or kills the worker for some scenarios.
+
+    Which ones isn't part of the description of the config, just like a bug in
+    the code isn't.
+    """
+
+    def __init__(self, *args, fail=(), kill=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self._fail = fail
+        self._kill = kill
+
+    def extract_output(self, model):
+        x = model.scenario.x
+        if x in self._fail:
+            raise ValueError("bug")
+        if x in self._kill:
+            import os  # noqa: PLC0415
+
+            os._exit(1)
+        return {"out": pd.DataFrame({"total": [model.total] * x})}
+
+
+def _config(**kwargs):
+    return _Config(_RandomModel, until=3, **kwargs)
+
+
+def _scenarios(n=8):
+    return Scenario.from_dataframe(pd.DataFrame({"x": range(n)}), rng=42)
+
+
+def _results(store):
+    return {
+        run_id: store.retrieve_output(run_id)["out"]["total"].tolist()
+        for run_id in store.succeeded()
+    }
+
+
+def _expected(n=8):
+    return _results(run_scenarios(_scenarios(n), _config(), progress=False))
+
+
+@pytest.fixture(params=["memory", "disk"])
+def new_store(request, tmp_path):
+    """Return a function that makes a store, and one that loads it again."""
+    if request.param == "memory":
+        return InMemoryStore, lambda store: store
+
+    def _reload(store):
+        store.close()
+        return DiskStore.from_directory(store.store_dir, Scenario)
+
+    return lambda: DiskStore(tmp_path / "store"), _reload
+
+
+@pytest.mark.filterwarnings("ignore:.*did not succeed")
+def test_resume_after_broken_executor(new_store, maybe_executor):
+    """The aborted runs are repeated, with the results of an unbroken sweep."""
+    make, reload = new_store
+    store = make()
+    with ProcessPoolExecutor(2) as broken:
+        run_scenarios(_scenarios(), _config(kill={5}), store=store, executor=broken)
+    assert store.aborted()
+
+    store = reload(store)
+    assert resume_scenarios(_config(), store, executor=maybe_executor) is store
+
+    assert _results(store) == _expected()
+    assert _results(reload(store)) == _expected()
+
+
+def test_resume_does_pending_runs_only(new_store):
+    """Runs that were never started are done, and finished runs are kept."""
+    make, reload = new_store
+    store = make()
+    with pytest.raises(TooManyFailuresException):
+        run_scenarios(_scenarios(), _config(fail={3}), store=store, max_failures=0)
+    store = reload(store)
+    pending = set(store.pending())
+    assert len(pending) == 4
+
+    executed = []
+
+    class _Spy(_Config):
+        def __call__(self, scenario):
+            executed.append(RunId(scenario.scenario_id, scenario.replication_id))
+            return super().__call__(scenario)
+
+    _Spy.__qualname__ = "_Config"
+    resume_scenarios(_Spy(_RandomModel, until=3), store)
+
+    assert set(executed) == pending
+    assert len(store.succeeded()) == 7
+    # an error in the model isn't repeated by default
+    (failure,) = [record.failure for record in store.failed().values()]
+    assert failure.origin is FailureOrigin.EXTRACTING
+
+
+@pytest.mark.parametrize(
+    ("retry", "repeated"),
+    [
+        (None, {"WRITING", "ABORTED"}),
+        ((), set()),
+        (FailureOrigin.RUNNING, {"RUNNING"}),
+        ({FailureOrigin.INSTANTIATING}, {"INSTANTIATING"}),
+        (FailureOrigin, {origin.name for origin in FailureOrigin}),
+    ],
+)
+def test_retry_selects_failures(new_store, retry, repeated):
+    """Only runs that failed for a reason in retry are repeated."""
+    make, reload = new_store
+    store = make()
+    scenarios = _scenarios(len(FailureOrigin))
+    store.write_scenarios(scenarios, _config())
+    for scenario, origin in zip(scenarios, FailureOrigin, strict=True):
+        run_id = RunId(scenario.scenario_id, scenario.replication_id)
+        mark = (
+            store.mark_aborted if origin is FailureOrigin.ABORTED else store.mark_failed
+        )
+        mark(run_id, FailureInfo(origin, "E", "m", ""))
+    store = reload(store)
+
+    kwargs = {} if retry is None else {"retry": retry}
+    resume_scenarios(_config(), store, **kwargs)
+
+    names = [origin.name for origin in FailureOrigin]
+    assert {names[run_id.scenario_id] for run_id in store.succeeded()} == repeated
+
+
+def test_retry_rejects_other_values(new_store):
+    """Something else than a FailureOrigin raises before the store changes."""
+    make, _ = new_store
+    store = run_scenarios(_scenarios(2), _config(), store=make())
+    with pytest.raises(ValueError, match="crash"):
+        resume_scenarios(_config(), store, retry=["crash"])
+
+
+@pytest.mark.filterwarnings("ignore:.*did not succeed")
+def test_run_marked_for_retry_stays_pending(tmp_path):
+    """A run that was going to be repeated is pending if the resume is cut short."""
+    with DiskStore(tmp_path) as store:
+        run_scenarios(_scenarios(4), _config(fail={1, 2}), store=store)
+
+    store = DiskStore.from_directory(tmp_path, Scenario)
+    with pytest.raises(TooManyFailuresException):
+        resume_scenarios(
+            _config(fail={1, 2}), store, retry=FailureOrigin, max_failures=0
+        )
+    store.close()
+
+    # no retry needed, because the second run is recorded as pending
+    store = DiskStore.from_directory(tmp_path, Scenario)
+    assert [run_id.scenario_id for run_id in store.pending()] == [2]
+    resume_scenarios(_config(), store)
+    assert [run_id.scenario_id for run_id in store.failed()] == [1]
+
+
+def test_max_failures_is_a_fraction_of_the_resumed_runs(new_store):
+    """max_failures only looks at the runs that are done now."""
+    make, reload = new_store
+    store = make()
+    with pytest.raises(TooManyFailuresException):
+        run_scenarios(_scenarios(), _config(fail={3}), store=store, max_failures=0)
+
+    with pytest.raises(TooManyFailuresException):  # 2 of the 4 runs, not of 8
+        resume_scenarios(_config(fail={5, 6}), reload(store), max_failures=0.25)
+
+
+def test_resume_finished_sweep_does_nothing(new_store):
+    """Resuming a sweep that is complete keeps all results."""
+    make, reload = new_store
+    store = reload(run_scenarios(_scenarios(), _config(), store=make()))
+    resume_scenarios(_config(), store, max_failures=0.5)
+    assert _results(store) == _expected()
+
+
+def test_resume_with_used_generator(new_store):
+    """A scenario whose own generator was used gives the same results again."""
+    make, reload = new_store
+
+    def _used():
+        rng = np.random.default_rng(1)
+        rng.random(3)
+        return [Scenario(x=2, rng=rng)]
+
+    expected = list(_results(run_scenarios(_used(), _config())).values())
+    with pytest.warns(match="did not succeed"):
+        store = run_scenarios(_used(), _config(fail={2}), store=make())
+    store = reload(store)
+    resume_scenarios(_config(), store, retry=FailureOrigin)
+    assert list(_results(store).values()) == expected
+
+
+# ============================================================
+# The config has to be the same
+# ============================================================
+
+
+@pytest.mark.parametrize(
+    ("config", "match"),
+    [
+        (_Config(_RandomModel, until=4), "until was 3 and is now 4"),
+        (_Config(_DummyModel, until=3), "model_class"),
+        (RunConfiguration(_RandomModel, until=3), "class was '_Config'"),
+        (_Config(_RandomModel, until=3, model_kwargs={"a": 1}), "model_kwargs"),
+        (_Config(_RandomModel, until=3, outcomes="out"), "outcomes"),
+    ],
+)
+def test_other_config_raises(new_store, config, match):
+    """Another config raises, and leaves the store as it was."""
+    make, reload = new_store
+    store = make()
+    with pytest.warns(match="did not succeed"):
+        run_scenarios(_scenarios(3), _config(fail={1}), store=store)
+    store = reload(store)
+    before = store.status()
+
+    with pytest.raises(ValueError, match=match):
+        resume_scenarios(config, store, retry=FailureOrigin)
+
+    pd.testing.assert_frame_equal(store.status(), before)
+    if isinstance(store, DiskStore):
+        manifest = store_metadata.read_store_manifest(store.store_dir)
+        assert len(manifest["sessions"]) == 1
+
+
+def test_describe_survives_json():
+    """The description is the same after a round trip through JSON."""
+    config = RunConfiguration(
+        _DummyModel,
+        until=np.int64(5),
+        model_args=[(1, 2), np.float64(0.5), math.nan, _DummyModel, object()],
+        model_kwargs={"n": np.int32(3), "flags": {1: True}, "array": np.zeros(2)},
+    )
+    config.extra = FailureOrigin.RUNNING
+    config._cache = object()
+
+    description = config.describe()
+
+    assert json.loads(json.dumps(description, allow_nan=False)) == description
+    assert description == {
+        "class": "RunConfiguration",
+        "model_class": {"object": "_DummyModel"},
+        "model_args": [
+            [1, 2],
+            0.5,
+            "nan",
+            {"object": "_DummyModel"},
+            {"object": "object"},
+        ],
+        "model_kwargs": {
+            "n": 3,
+            "flags": {"1": True},
+            "array": {"object": "ndarray"},
+        },
+        "until": 5,
+        "data_recorder_attr_name": "data_recorder",
+        "outcomes": None,
+        "extra": "FailureOrigin.RUNNING",
+    }
+
+
+# ============================================================
+# DiskStore
+# ============================================================
+
+
+def test_resume_adds_a_session(tmp_path):
+    """Every resume gets its own session, with its own provenance."""
+    with DiskStore(tmp_path) as store:
+        run_scenarios(_scenarios(2), _config(), store=store)
+        first = store.session
+        resume_scenarios(_config(), store)  # also without loading it again
+
+        sessions = store_metadata.read_store_manifest(tmp_path)["sessions"]
+        assert [s["id"] for s in sessions] == [first, store.session]
+        assert first != store.session
+        assert all("mesa_version" in s["provenance"] for s in sessions)
+
+
+def test_resume_warns_if_the_code_changed(tmp_path, monkeypatch):
+    """Another Mesa version or commit only gives a warning."""
+
+    def _provenance(version, commit):
+        monkeypatch.setattr(
+            store_metadata,
+            "collect_provenance",
+            lambda **_: {"mesa_version": version, "git": {"commit": commit}},
+        )
+
+    _provenance("4.0", "abc")
+    with DiskStore(tmp_path) as store:
+        run_scenarios(_scenarios(2), _config(), store=store)
+
+    _provenance("4.1", "def")
+    with (
+        pytest.warns(match="Mesa version was 4.0 .* now 4.1"),
+        pytest.warns(match="git commit of the model was abc") as record,
+        DiskStore.from_directory(tmp_path, Scenario) as store,
+    ):
+        resume_scenarios(_config(), store)
+    assert {warning.filename for warning in record} == {__file__}
+
+
+def test_lost_data_is_found_and_repeated(tmp_path):
+    """A succeeded run whose rows are gone raises on reading, and is repeated."""
+    with DiskStore(tmp_path) as store, ProcessPoolExecutor(1) as ex:
+        run_scenarios(_scenarios(), _config(), store=store, executor=ex)
+    (file,) = tmp_path.glob("outputs/out/*")
+    content = file.read_bytes()
+    file.write_bytes(content[: len(content) // 2])
+
+    store = DiskStore.from_directory(tmp_path, Scenario)
+    lost = set()
+    for run_id in store.succeeded():
+        try:
+            store.retrieve_output(run_id)
+        except ScenarioDataMissingException as e:
+            assert e.outputs == ["out"]
+            lost.add(run_id)
+    assert 0 < len(lost) < 7
+    assert set(store._find_lost_runs()) == lost
+
+    with pytest.warns(match=f"data of {len(lost)} runs"):
+        resume_scenarios(_config(), store)
+    assert _results(store) == _expected()
+
+
+def test_lost_file_is_found_and_repeated(tmp_path):
+    """The same if a whole file is gone, except for a run without any rows."""
+    with DiskStore(tmp_path) as store:
+        run_scenarios(_scenarios(3), _config(), store=store)
+    (file,) = tmp_path.glob("outputs/out/*")
+    file.write_bytes(b"")
+
+    store = DiskStore.from_directory(tmp_path, Scenario)
+    with pytest.warns(match="data of 2 runs"):
+        resume_scenarios(_config(), store)
+    assert len(store.succeeded()) == 3
+    for run_id in store.succeeded():
+        assert len(store.retrieve_output(run_id)["out"]) == run_id.scenario_id
+
+
+def test_resume_uses_the_declared_schemas(tmp_path):
+    """Schemas given to the first DiskStore also apply after a resume."""
+    schemas = {"out": pa.schema([pa.field("total", pa.float32())])}
+    with (
+        DiskStore(tmp_path, schemas=schemas) as store,
+        pytest.warns(match="did not succeed"),
+    ):
+        run_scenarios(_scenarios(3), _config(fail={1, 2}), store=store)
+
+    store = DiskStore.from_directory(tmp_path, Scenario)
+    assert store.schemas == schemas
+    resume_scenarios(_config(), store, retry=FailureOrigin)
+    for run_id in store.succeeded():
+        assert store.retrieve_output(run_id)["out"]["total"].dtype == np.float32
+
+
+def test_resume_needs_a_loaded_store(tmp_path):
+    """A new or closed DiskStore on an existing directory can't be resumed."""
+    store = DiskStore(tmp_path)
+    run_scenarios(_scenarios(2), _config(), store=store)
+    store.close()
+
+    with pytest.raises(RuntimeError, match="from_directory"):
+        resume_scenarios(_config(), store)
+    with pytest.raises(ValueError, match="from_directory"):
+        resume_scenarios(_config(), DiskStore(tmp_path))

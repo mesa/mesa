@@ -4,16 +4,18 @@ Store-agnostic; reusable by any persistent store implementation. It deals only
 with the small root-written files that describe a parameter sweep:
 
 - ``store.json``      written first, read first; carries the version number
-                      of the storage format, a list of all sessions (in
-                      case of e.g., resume after a timeout), and provenance
-                      information about which mesa version and, if available,
-                      which version of the model files.
+                      of the storage format, a description of the config,
+                      and a list of all sessions. A sweep has one session, plus
+                      one for every time it was resumed. Each session holds
+                      provenance information about which mesa version and, if
+                      available, which version of the model files was used.
 - ``scenarios.json``  the authoritative, seed-complete ensemble of scenarios.
 - ``status.log``      A log of the status of each scenario run. Append-only JSON
                       lines, root-written, replayed with tolerance for a torn
-                      final line. This log only contains ABORTED, SUCCEEDED,
-                      or FAILED. By comparing with scenarios.json, PENDING runs
-                      can easily be identified. Every line records the session
+                      final line. The last line of a run counts. A run that
+                      isn't in the log is PENDING. A PENDING line is only
+                      written when a sweep is resumed, for a run that is going
+                      to be repeated. Every line records the session
                       that produced it. A SUCCEEDED line is the *commit point*
                       of a run: the run's data counts only if it lies in the
                       files of the session named on that line.
@@ -48,7 +50,10 @@ if TYPE_CHECKING:
 #: Mesa's own information, and its ``rng`` block holds the full state of the
 #: seed sequence and, for a generator that was already drawn from, its current
 #: state.
-STORE_FORMAT_VERSION = 4
+#: Version 5: ``store.json`` holds the config, the schemas and the provenance of
+#: every session, and a SUCCEEDED line in ``status.log`` holds the number of rows
+#: the run wrote to each output.
+STORE_FORMAT_VERSION = 5
 
 STORE_MANIFEST = "store.json"
 SCENARIOS_MANIFEST = "scenarios.json"
@@ -77,15 +82,21 @@ def write_store_manifest(
     session: str,
     durability: str = "flush",
     provenance: dict[str, Any] | None = None,
+    config: dict[str, Any] | None = None,
+    schemas: dict[str, str] | None = None,
 ) -> None:
     """Write ``store.json``. Fails if it already exists.
 
     Args:
         store_dir: root directory of the store.
         session: token of the creating session (first entry of the session list).
+            Resuming the sweep adds an entry with ``add_session``.
         durability: the store's durability mode, so a reloaded store reports it.
-        provenance: informational, non-gating metadata to record alongside the
-            manifest. Build this via ``collect_provenance`` before calling.
+        provenance: informational, non-gating metadata about this session.
+            Build this via ``collect_provenance`` before calling.
+        config: ``RunConfiguration.describe()`` of the config of the sweep, which
+            does gate resuming it.
+        schemas: the schemas the user declared, already converted to strings.
 
     We dump the manifest to a string first to avoid writing partial data to the
     file if an error occurs during serialization.
@@ -93,9 +104,10 @@ def write_store_manifest(
     """
     manifest = {
         "store_format_version": STORE_FORMAT_VERSION,
-        "sessions": [session],
+        "sessions": [{"id": session, "provenance": provenance or {}}],
         "durability": durability,
-        "provenance": provenance or {},
+        "config": config or {},
+        "schemas": schemas or {},
     }
 
     content = json.dumps(
@@ -114,12 +126,15 @@ def read_store_manifest(store_dir: Path) -> dict[str, Any]:
         return json.load(f)
 
 
-def add_session(store_dir: Path, session: str) -> None:
-    """Append a session token to the manifest's ordered session list.
+def add_session(
+    store_dir: Path, session: str, provenance: dict[str, Any] | None = None
+) -> None:
+    """Append a session to the manifest's ordered session list.
 
     Args:
         store_dir: root directory of the store.
         session: session token.
+        provenance: see ``write_store_manifest``.
 
     This function is only executed from a root. Appending a session token
     means rewriting the entire file, since we cannot append to a JSON file.
@@ -130,7 +145,7 @@ def add_session(store_dir: Path, session: str) -> None:
     exactly one root process exists per session.
     """
     manifest = read_store_manifest(store_dir)
-    manifest["sessions"].append(session)
+    manifest["sessions"].append({"id": session, "provenance": provenance or {}})
     tmp = store_dir / (STORE_MANIFEST + ".tmp")
     with tmp.open("w") as f:
         json.dump(manifest, f, indent=2)
@@ -277,7 +292,7 @@ def read_scenarios_manifest(
         store_dir: root directory of the store.
         scenario_class: the concrete Scenario subclass to instantiate. JSON
             cannot carry the class safely, so the caller supplies it — this
-            matches how resume (PR 8) will invoke it.
+            matches how ``DiskStore.from_directory`` invokes it.
 
     Returns:
         Scenario instances, in manifest order, that behave exactly like the
@@ -301,6 +316,7 @@ class StatusEntry(NamedTuple):
     status: Status
     failure: FailureInfo | None
     session: str
+    rows: dict[str, int] | None = None
 
 
 def _drop_torn_tail(path: Path) -> None:
@@ -360,6 +376,7 @@ class StatusLog:
         failure: FailureInfo | None = None,
         *,
         session: str,
+        rows: dict[str, int] | None = None,
     ) -> None:
         """Append one status line.
 
@@ -369,6 +386,7 @@ class StatusLog:
             failure: failure info from the current run.
             session: the session that produced this status. For SUCCEEDED
                 this is the session whose files hold the run's data.
+            rows: for SUCCEEDED, the number of rows the run wrote to each output.
         """
         line: dict[str, Any] = {
             "scenario_id": run_id.scenario_id,
@@ -376,6 +394,8 @@ class StatusLog:
             "status": status.value,
             "session": session,
         }
+        if rows is not None:
+            line["rows"] = rows
         if failure is not None:
             line["failure"] = {
                 "origin": failure.origin.value,
@@ -429,7 +449,8 @@ def read_status(
 
     Returns:
         Mapping of RunId to its final ``StatusEntry`` (status, failure or
-        None, and the session that recorded it). Runs never marked do not
+        None, the session that recorded it, and the number of rows the run
+        wrote to each output, or None). Runs never marked do not
         appear; callers derive PENDING from the scenario manifest minus this
         mapping.
     """
@@ -467,5 +488,7 @@ def read_status(
                 message=f["message"],
                 traceback=f["traceback"],
             )
-        result[run_id] = StatusEntry(Status(entry["status"]), failure, entry["session"])
+        result[run_id] = StatusEntry(
+            Status(entry["status"]), failure, entry["session"], entry.get("rows")
+        )
     return result

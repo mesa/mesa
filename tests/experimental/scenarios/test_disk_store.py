@@ -106,8 +106,11 @@ def test_write_scenarios_records_provenance(disk_store, scenario_list, basic_con
     disk_store.write_scenarios(scenario_list, basic_config)
 
     manifest = store_metadata.read_store_manifest(disk_store.store_dir)
-    assert "mesa_version" in manifest["provenance"]
-    assert "created_at" in manifest["provenance"]
+    (session,) = manifest["sessions"]
+    assert session["id"] == disk_store.session
+    assert "mesa_version" in session["provenance"]
+    assert "created_at" in session["provenance"]
+    assert manifest["config"] == basic_config.describe()
 
 
 # ============================================================
@@ -134,7 +137,7 @@ def test_mark_succeeded_writes_through_to_status_log(populated_disk_store):
     assert store.check_status(run_id) == Status.SUCCEEDED
     logged = store_metadata.read_status(store.store_dir)
     assert logged[run_id] == store_metadata.StatusEntry(
-        Status.SUCCEEDED, None, store.session
+        Status.SUCCEEDED, None, store.session, {"results": 1}
     )
 
 
@@ -147,7 +150,7 @@ def test_mark_failed_writes_through_to_status_log(populated_disk_store):
     store.mark_failed(run_id, failure)
 
     assert store.check_status(run_id) == Status.FAILED
-    logged_status, logged_failure, logged_session = store_metadata.read_status(
+    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
         store.store_dir
     )[run_id]
     assert logged_status == Status.FAILED
@@ -164,7 +167,7 @@ def test_mark_aborted_writes_through_to_status_log(populated_disk_store):
     store.mark_aborted(run_id, failure)
 
     assert store.check_status(run_id) == Status.ABORTED
-    logged_status, logged_failure, logged_session = store_metadata.read_status(
+    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
         store.store_dir
     )[run_id]
     assert logged_status == Status.ABORTED

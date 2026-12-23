@@ -78,8 +78,7 @@ def test_write_and_read_store_manifest(tmp_path):
     assert (tmp_path / STORE_MANIFEST).exists()
     manifest = read_store_manifest(tmp_path)
     assert manifest["store_format_version"] == STORE_FORMAT_VERSION
-    assert manifest["sessions"] == ["s1"]
-    assert manifest["provenance"] == {"note": "hello"}
+    assert manifest["sessions"] == [{"id": "s1", "provenance": {"note": "hello"}}]
 
 
 def test_write_store_manifest_defaults_provenance_to_empty_dict(tmp_path):
@@ -87,7 +86,7 @@ def test_write_store_manifest_defaults_provenance_to_empty_dict(tmp_path):
     write_store_manifest(tmp_path, session="s1")
 
     manifest = read_store_manifest(tmp_path)
-    assert manifest["provenance"] == {}
+    assert manifest["sessions"] == [{"id": "s1", "provenance": {}}]
 
 
 def test_write_store_manifest_fails_if_already_exists(tmp_path):
@@ -98,7 +97,7 @@ def test_write_store_manifest_fails_if_already_exists(tmp_path):
         write_store_manifest(tmp_path, session="s2")
 
     # the original manifest is untouched
-    assert read_store_manifest(tmp_path)["sessions"] == ["s1"]
+    assert [s["id"] for s in read_store_manifest(tmp_path)["sessions"]] == ["s1"]
 
 
 def test_add_session_appends_and_preserves_rest_of_manifest(tmp_path):
@@ -106,12 +105,15 @@ def test_add_session_appends_and_preserves_rest_of_manifest(tmp_path):
     write_store_manifest(tmp_path, session="s1", provenance={"note": "hello"})
 
     add_session(tmp_path, "s2")
-    add_session(tmp_path, "s3")
+    add_session(tmp_path, "s3", {"note": "bye"})
 
     manifest = read_store_manifest(tmp_path)
-    assert manifest["sessions"] == ["s1", "s2", "s3"]
+    assert manifest["sessions"] == [
+        {"id": "s1", "provenance": {"note": "hello"}},
+        {"id": "s2", "provenance": {}},
+        {"id": "s3", "provenance": {"note": "bye"}},
+    ]
     assert manifest["store_format_version"] == STORE_FORMAT_VERSION
-    assert manifest["provenance"] == {"note": "hello"}
 
     # the atomic-rewrite temp file never lingers
     assert not (tmp_path / (STORE_MANIFEST + ".tmp")).exists()
@@ -461,7 +463,7 @@ def test_append_and_read_status_basic(tmp_path):
     result = read_status(tmp_path)
 
     assert result[run_ok] == StatusEntry(Status.SUCCEEDED, None, "s0")
-    status, recovered_failure, _ = result[run_bad]
+    status, recovered_failure, _, _ = result[run_bad]
     assert status == Status.FAILED
     assert recovered_failure == failure
 

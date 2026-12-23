@@ -234,3 +234,22 @@ class ScenarioAbortedException(MesaException):
         super().__init__(msg)
         self.run_id = run_id
         self.failure = failure
+
+
+class ScenarioDataMissingException(MesaException):
+    """Raised when (part of) the data of a succeeded run isn't on disk anymore."""
+
+    def __init__(self, run_id: RunId, outputs: list[str]):
+        """Initialize a scenario-data-missing exception.
+
+        Args:
+            run_id: the RunId of the run whose data is missing
+            outputs: names of the outputs with another number of rows than the
+                run wrote
+        """
+        super().__init__(
+            f"Run {run_id} succeeded, but its data for {', '.join(outputs)} is "
+            "missing or incomplete. Use resume_scenarios to repeat the run"
+        )
+        self.run_id = run_id
+        self.outputs = outputs
