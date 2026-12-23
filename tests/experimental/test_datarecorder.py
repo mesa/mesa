@@ -2001,15 +2001,15 @@ def test_continuous_state_recorded_at_its_own_time():
     before time moves on. Recording on the change of time read it one time
     unit late.
     """
-    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
     from mesa.experimental.states import ContinuousState  # noqa: PLC0415
 
-    class Battery(Agent, HasEmitters):
-        charge = ContinuousState(fallback_value=100.0, rate=-1.0)
+    class Battery(Agent):
+        charge = ContinuousState()
 
         def __init__(self, model):
             super().__init__(model)
             self.charge = 100.0
+            self.charge_rate = -1.0
 
     model = Model()
     Battery(model)
