@@ -1,5 +1,7 @@
 """Solara visualization related helper classes."""
 
+from mesa.utils import NUMPY_NUMBER_TYPES, convert_numpy_scalar
+
 
 class UserParam:
     """UserParam."""
@@ -47,6 +49,13 @@ class Slider(UserParam):
             step: The step between min and max for a range of possible values
             dtype: either int or float
         """
+        value, min, max, step = (
+            convert_numpy_scalar(number)
+            if isinstance(number, NUMPY_NUMBER_TYPES)
+            else number
+            for number in (value, min, max, step)
+        )
+
         self.label = label
         self.value = value
         self.min = min
