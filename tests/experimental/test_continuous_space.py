@@ -1357,13 +1357,19 @@ def test_single_nearest_neighbor_nan_distance_fallback(torus):
     assert np.isnan(distances[0])
 
 
-def test_continuous_space_agent_create_agents():
+@pytest.mark.parametrize("by_keyword", [False, True])
+def test_continuous_space_agent_create_agents(by_keyword):
     """create_agents works on ContinuousSpaceAgent, with a position per agent."""
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
     positions = model.rng.random((3, 2)) * 10
 
-    agents = ContinuousSpaceAgent.create_agents(model, 3, space, position=positions)
+    if by_keyword:
+        agents = ContinuousSpaceAgent.create_agents(
+            model, 3, space=space, position=positions
+        )
+    else:
+        agents = ContinuousSpaceAgent.create_agents(model, 3, space, position=positions)
 
     assert len(agents) == 3
     for agent, position in zip(agents, positions):
