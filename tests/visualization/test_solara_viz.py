@@ -1800,6 +1800,57 @@ def test_pause_and_play_during_a_step_keeps_one_play_loop(mocker):
     assert model.time == len(model.threads)
 
 
+@pytest.mark.parametrize("button", ["Step", "▶"])
+def test_a_step_that_waited_does_not_run_on_a_stopped_model(mocker, button):
+    """A click that waits for the running step does nothing if that stops the model."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+
+    class StopsInFirstStep(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.gate = threading.Event()
+            self.entered = threading.Event()
+
+        def step(self):
+            self.entered.set()
+            self.gate.wait(10)
+            self.stop()
+
+    model = StopsInFirstStep()
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            play_interval=solara.reactive(1),
+            render_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        assert model.entered.wait(5)
+        rc.find(vw.Btn, children=["❚❚"]).widget.click()
+        # Step waits in the click itself, so click from another thread
+        click = threading.Thread(target=rc.find(vw.Btn, children=[button]).widget.click)
+        click.start()
+        time.sleep(0.2)
+        model.gate.set()
+        click.join(5)
+        assert not click.is_alive()
+        time.sleep(0.2)
+
+        assert model.stopped
+        assert model.time == 1
+        assert not rc.find(vw.Alert).widgets
+        assert rc.find(vw.Btn, children=["Step"]).widget.disabled
+    finally:
+        model.gate.set()
+        rc.close()
+
+
 @pytest.mark.parametrize(
     ("default", "entered", "expected"),
     [
