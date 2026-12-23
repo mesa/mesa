@@ -4,9 +4,9 @@ This guide contains breaking changes between major Mesa versions and how to reso
 Non-breaking changes aren't included, for those see our [Release history](https://github.com/mesa/mesa/releases).
 
 ## Mesa 4.0.0
-Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing the underlying APIs outright: [Simulator classes](#simulator-classes-removed) for the event-scheduling approach, [`seed`](#seed-parameter-removed) for `rng`, [`model.steps`](#model-steps-removed) for `model.time`, [`batch_run`](#batch-run-removed) for `Scenario`-based sweeps, [`mesa.space`](#mesa-space-removed) for `mesa.discrete_space`, and [`PropertyLayer`](#propertylayer-and-haspropertylayers-removed) for direct grid/cell exposure. None of these emit a `DeprecationWarning` on 4.0 — code still using them fails immediately with an `ImportError`, `ModuleNotFoundError`, or `TypeError`. If you're upgrading from a 3.x release, run your test suite there first with `-W error::DeprecationWarning` and resolve every warning before moving to 4.0.
+Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-classes-removed) for the event-scheduling approach, [`seed`](#seed-parameter-removed) for `rng`, [`model.steps`](#model-steps-removed) for `model.time`, [`batch_run`](#batch-run-removed) for `Scenario`-based sweeps, [`mesa.space`](#mesa-space-removed) for `mesa.discrete_space`, and [`PropertyLayer`](#propertylayer-and-haspropertylayers-removed) for direct grid/cell exposure. Code still using them fails on 4.0, usually with an `ImportError`, `ModuleNotFoundError`, or `TypeError`. If you're upgrading from a 3.x release, run your test suite there first with `-W error::FutureWarning` and resolve every warning before moving to 4.0. In Mesa 3.5, of the APIs listed here only the Simulator classes and `seed` give that warning, so check your code for the others.
 
-Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
+Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
 ### Grid movement directions follow the physical x/y axes
 
@@ -481,7 +481,40 @@ grid = OrthogonalMooreGrid((width, height), torus=True, capacity=1, random=model
 
 Set `capacity=1` to preserve the single-agent-per-cell constraint of
 `SingleGrid`. By default, `OrthogonalMooreGrid` has unlimited cell
-capacity (`capacity=None`).
+capacity (`capacity=None`), like `MultiGrid`.
+
+Agents on a grid or network subclass `CellAgent`. Setting `cell` on a plain `Agent` doesn't raise, but doesn't place it either. An agent moves by setting its `cell`, and you ask a cell for its neighborhood:
+
+```python
+# Old
+class Walker(Agent):
+    def step(self):
+        options = self.model.grid.get_neighborhood(self.pos, moore=True)
+        self.model.grid.move_agent(self, self.random.choice(options))
+
+# New
+class Walker(CellAgent):
+    def step(self):
+        self.cell = self.cell.neighborhood.select_random_cell()
+```
+
+| Old | New |
+| --- | --- |
+| `agent.pos` | `agent.cell.coordinate` |
+| `grid.place_agent(agent, pos)`, `grid.move_agent(agent, pos)` | `agent.cell = grid[pos]` |
+| `grid.move_to_empty(agent)` | `agent.cell = grid.select_random_empty_cell()` |
+| `grid.remove_agent(agent)` | `agent.cell = None` |
+| `grid.remove_agent(agent)` and `agent.remove()` | `agent.remove()` |
+| `grid.get_neighbors(pos, moore=True, include_center=True, radius=2)` | `grid[pos].get_neighborhood(radius=2, include_center=True).agents` |
+| `grid.get_neighborhood(pos, moore=True, radius=2)` | `grid[pos].get_neighborhood(radius=2)`, which holds cells instead of coordinates |
+| `grid.get_cell_list_contents([pos])` | `grid[pos].agents` |
+| `grid.is_cell_empty(pos)` | `grid[pos].is_empty` |
+| `grid.exists_empty_cells()` | `len(grid.empties) > 0` |
+| `for content, pos in grid.coord_iter()` | `for cell in grid.all_cells`, with `cell.agents` and `cell.coordinate` |
+
+The grid class now decides who is a neighbor, instead of the `moore` argument: use `OrthogonalVonNeumannGrid` where you passed `moore=False`.
+
+`HexSingleGrid` and `HexMultiGrid` become `HexGrid`, but the neighbors change. The old grids shifted every other column, and `HexGrid` shifts every other row, so a cell with the same coordinates has different neighbors. To keep the old neighborhoods, swap x and y: create `HexGrid((height, width))` and use `grid[y, x]`.
 
 Networks migrate the same way — `NetworkGrid` becomes `discrete_space.Network`, and placing an agent becomes assigning its `cell` rather than calling a `place_agent` method:
 
@@ -498,6 +531,46 @@ from mesa.discrete_space import Network
 grid = Network(some_networkx_graph, random=model.random)
 agent.cell = grid[node_id]
 ```
+
+`ContinuousSpace` moved to `mesa.experimental.continuous_space` and is still experimental. Agents subclass `ContinuousSpaceAgent`, get their position when they are created, and move by setting it:
+
+```python
+# Old
+from mesa import Agent
+from mesa.space import ContinuousSpace
+
+class Bird(Agent):
+    def step(self):
+        space = self.model.space
+        neighbors = space.get_neighbors(self.pos, radius=5, include_center=False)
+        space.move_agent(self, (self.pos[0] + 1, self.pos[1]))
+
+space = ContinuousSpace(x_max=100, y_max=50, torus=True)
+bird = Bird(model)
+space.place_agent(bird, (10, 20))
+
+# New
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+
+class Bird(ContinuousSpaceAgent):
+    def step(self):
+        neighbors, distances = self.get_neighbors_in_radius(5)
+        self.position += (1, 0)
+
+space = ContinuousSpace([[0, 100], [0, 50]], torus=True, random=model.random)
+bird = Bird(space=space, model=model, position=(10, 20))
+```
+
+| Old | New |
+| --- | --- |
+| `space.get_neighbors(pos, radius)` | `space.get_agents_in_radius(pos, radius)`, which returns the agents and their distances |
+| `space.get_distance(a.pos, b.pos)` | `space.calculate_distances(a.position, [b])`, which returns the distances and the agents |
+| `space.get_heading(a.pos, b.pos)` | `space.calculate_difference_vector(a.position, [b])`, with one row per agent |
+| `space.remove_agent(agent)` | `agent.remove()`, which also removes the agent from the model |
+| `space.torus_adj(pos)` | `space.torus_correct(pos)` |
+| `space.out_of_bounds(pos)` | `not space.in_bounds(pos)`, where the upper bounds now count as inside |
+
+With `include_center=False`, the old space also left out other agents at exactly the same position. `get_neighbors_in_radius` only leaves out the agent itself.
 
 - Ref: [PR #3337](https://github.com/mesa/mesa/pull/3337)
 
