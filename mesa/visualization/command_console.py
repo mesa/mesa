@@ -16,12 +16,13 @@ import contextlib
 import html
 import io
 import sys
-import warnings
+import unittest.mock
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import solara
+from IPython.core import page as ipython_page
 from IPython.core.interactiveshell import InteractiveShell
 from solara.components.input import use_change
 from traitlets.config import Config
@@ -50,9 +51,13 @@ class ConsoleEntry:
         return f"ConsoleEntry({self.command}, {self.output}, {self.is_error}, {self.is_continuation})"
 
 
+class _ConsoleExitError(SystemExit):
+    """Exception raised when exit() or quit() is called inside the browser console."""
+
+
 def _reject_console_exit(code=None):
-    """Raise SystemExit instead of terminating the Solara server process."""
-    raise SystemExit(code)
+    """Raise _ConsoleExitError instead of terminating the Solara server process."""
+    raise _ConsoleExitError(code)
 
 
 class _MesaInteractiveShell(InteractiveShell):
@@ -79,6 +84,28 @@ class _MesaInteractiveShell(InteractiveShell):
         """Show results without the Out[0] in front of them."""
         super().init_displayhook()
         self.displayhook.write_output_prompt = lambda: None
+        self.displayhook.prompt_end_newline = True
+
+    def showtraceback(
+        self,
+        exc_tuple=None,
+        filename=None,
+        tb_offset=None,
+        exception_only=False,
+        running_compiled_code=False,
+    ):
+        """Show a concise message for exit()/quit() instead of IPython's internal path."""
+        etype = exc_tuple[0] if exc_tuple is not None else sys.exc_info()[0]
+        if etype is _ConsoleExitError:
+            sys.stderr.write("exit() and quit() are disabled in the browser console.\n")
+            return
+        super().showtraceback(
+            exc_tuple=exc_tuple,
+            filename=filename,
+            tb_offset=tb_offset,
+            exception_only=exception_only,
+            running_compiled_code=running_compiled_code,
+        )
 
     def init_sys_modules(self):
         """Leave ``__main__`` alone, so the user's own classes can still be pickled."""
@@ -90,6 +117,9 @@ class _MesaInteractiveShell(InteractiveShell):
         self._closed = True
         # Not called here, because it empties the namespace
         atexit.unregister(self.atexit_operations)
+        magics = self.magics_manager.registry.get("ScriptMagics")
+        if magics is not None:
+            atexit.unregister(magics.kill_bg_processes)
         if clear_ns:
             self.user_ns.clear()
 
@@ -102,12 +132,14 @@ class _MesaInteractiveShell(InteractiveShell):
             with (
                 contextlib.redirect_stdout(output_buffer),
                 contextlib.redirect_stderr(output_buffer),
-                warnings.catch_warnings(),
+                unittest.mock.patch.object(
+                    ipython_page,
+                    "page",
+                    lambda data, *args, **kwargs: print(
+                        data.get("text/plain", "") if isinstance(data, dict) else data
+                    ),
+                ),
             ):
-                warnings.simplefilter("default")
-                warnings.showwarning = lambda msg, cat, fn, ln, file=None, line=None: (
-                    sys.stderr.write(warnings.formatwarning(msg, cat, fn, ln, line))
-                )
                 result = self.run_cell(code)
         finally:
             sys.stdin = old_stdin

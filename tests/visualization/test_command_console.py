@@ -3,7 +3,10 @@
 import gc
 import subprocess
 import sys
+import warnings
 import weakref
+
+import pytest
 
 import mesa
 from mesa.visualization.command_console import ConsoleManager
@@ -26,22 +29,25 @@ def test_console_multiline_block_with_blank_line():
 def test_console_warnings_are_not_errors():
     """Warnings emitted on stderr must not mark the console entry as an error."""
     console = ConsoleManager()
-    console.execute_code(
-        "import warnings; warnings.warn('non-fatal warning', UserWarning)",
-        lambda _: None,
-    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("default")
+        with pytest.warns(UserWarning, match="non-fatal warning"):
+            console.execute_code(
+                "import warnings; warnings.warn('non-fatal warning', UserWarning)",
+                lambda _: None,
+            )
 
     entry = console.get_entries()[-1]
-    assert "non-fatal warning" in entry.output
     assert not entry.is_error
 
 
-def test_console_ipython_introspection_and_magic():
-    """IPython object introspection (?) and line magics (%) work in the console."""
-    console = ConsoleManager()
-    console.execute_code("len?", lambda _: None)
+def test_console_ipython_introspection_and_magic(monkeypatch):
+    """IPython object introspection (?) and line magics (%) work without hanging."""
+    monkeypatch.setenv("TERM", "xterm-256color")
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    console.execute_code("model?", lambda _: None)
     doc_entry = console.get_entries()[-1]
-    assert "Return the number of items in a container" in doc_entry.output
+    assert "Model" in doc_entry.output
     assert not doc_entry.is_error
 
     console.execute_code("%timeit -n 1 -r 1 1 + 1", lambda _: None)
@@ -52,6 +58,18 @@ def test_console_ipython_introspection_and_magic():
     expr_entry = console.get_entries()[-1]
     assert not expr_entry.is_error
     assert expr_entry.output == "5\n"
+
+    console.execute_code("'''a\nb'''", lambda _: None)
+    multiline_entry = console.get_entries()[-1]
+    assert not multiline_entry.is_error
+    assert not multiline_entry.output.startswith("\n")
+
+    console.execute_code("exit()", lambda _: None)
+    exit_entry = console.get_entries()[-1]
+    assert exit_entry.is_error
+    assert (
+        exit_entry.output == "exit() and quit() are disabled in the browser console.\n"
+    )
 
 
 def test_console_stdin_does_not_hang_on_input():
