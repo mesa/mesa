@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from mesa.agent import Agent
@@ -790,6 +791,26 @@ def test_parquet_recorder_append_to_existing():
 
         df = recorder.get_table_dataframe("model_data")
         assert len(df) >= 2
+
+
+@pytest.mark.parametrize("directory", ["plain", "scenario=baseline", "model_val=1"])
+def test_parquet_recorder_ignores_partition_keys_in_path(tmp_path, directory):
+    """Directory names must not add or override columns on read or rewrite."""
+    model = MockModel(n=1)
+    output_dir = tmp_path / directory
+    recorder = ParquetDataRecorder(model, {"model_data": {}}, output_dir=output_dir)
+
+    model.step()
+    recorder.collect()
+    recorder.get_table_dataframe("model_data")  # Flush both times to disk.
+
+    model.model_val = 42
+    recorder.collect()  # Replace the snapshot at time 1.
+    df = recorder.get_table_dataframe("model_data")
+
+    expected = pa.table({"time": [0.0, 1.0], "model_val": [0, 42]})
+    assert pq.read_schema(output_dir / "model_data.parquet") == expected.schema
+    pd.testing.assert_frame_equal(df, expected.to_pandas())
 
 
 def test_parquet_recorder_replaces_existing_file_on_first_write(tmp_path):
@@ -2232,3 +2253,31 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     recorder.clear("agent_data")
 
     assert recorder.summary()["agent_data"]["rows"] == 0
+
+
+def test_state_first_read_by_the_recording_at_the_end():
+    """The final row is stored if it is the first read of a state with a threshold.
+
+    That read sets up the threshold, which can't schedule its event anymore.
+    """
+    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
+    from mesa.experimental.states import ContinuousState, Threshold  # noqa: PLC0415
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+        empty = Threshold(charge, 0.0, "remove", "falling")
+
+    class Fleet(Model):
+        def deliver(self):
+            Battery(self)
+            self.stop()
+
+    model = Fleet(rng=1)
+    model.data_registry.track_agents(model.agents, "batteries", fields=["charge"])
+    recorder = DataRecorder(model, {"batteries": RecordingPolicy()})
+    model.schedule_event(model.deliver, at=3)
+    model.run_for(10)
+
+    data = recorder.get_table_dataframe("batteries")
+    assert data["time"].tolist() == [3.0]
+    assert data["charge"].tolist() == [10.0]

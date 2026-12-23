@@ -651,6 +651,8 @@ def ModelController(
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
     visualization_pause_event = solara.use_memo(threading.Event, [])
+    # The Step button and the play loop step the same model from different threads
+    step_lock = solara.use_memo(threading.Lock, [])
 
     error_message = solara.use_reactive(None)
     # After an error the model can only be reset, not continued: after an error
@@ -668,9 +670,11 @@ def ModelController(
 
     def step():
         try:
-            while running.value and playing.value:
+            # Pausing and playing again starts this task anew, so a loop that
+            # is still inside a step must stop when it gets out
+            while running.value and playing.value and play_task.is_current():
                 time.sleep(play_interval.value / 1000)
-                if not running.value or not playing.value:
+                if not (running.value and playing.value and play_task.is_current()):
                     break
                 do_step()
                 if use_threads.value:
@@ -690,7 +694,7 @@ def ModelController(
                 error_message.value = f"error in visualization: {e}"
                 traceback.print_exc()
 
-    solara.lab.use_task(
+    play_task = solara.lab.use_task(
         step, dependencies=[playing.value, running.value], prefer_threaded=True
     )
 
@@ -707,7 +711,10 @@ def ModelController(
             return
         if playing.value:
             for _ in range(render_interval.value):
-                model.value.step()
+                with step_lock:
+                    # the step we waited for may have stopped the model
+                    if not model.value.stopped:
+                        model.value.step()
                 running.value = not model.value.stopped
                 if not playing.value or not running.value:
                     break
@@ -716,7 +723,10 @@ def ModelController(
 
         else:
             for _ in range(render_interval.value):
-                model.value.step()
+                with step_lock:
+                    # the step we waited for may have stopped the model
+                    if not model.value.stopped:
+                        model.value.step()
                 running.value = not model.value.stopped
                 if not running.value:
                     break
