@@ -44,14 +44,11 @@ if TYPE_CHECKING:
 _MISSING = object()
 
 
-def _get_path(obj: Any, name: str, default: Any = _MISSING) -> Any:
+def _get_path(obj: Any, name: str, default: Any) -> Any:
     """Return the attribute ``name`` of ``obj``, following dots as ``attrgetter`` does.
 
-    With a default, the default is returned when any attribute along the path is
-    missing.
+    The default is returned when any attribute along the path is missing.
     """
-    if default is _MISSING:
-        return operator.attrgetter(name)(obj)
     for part in name.split("."):
         obj = getattr(obj, part, _MISSING)
         if obj is _MISSING:

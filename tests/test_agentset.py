@@ -1917,7 +1917,8 @@ def traders():
         _Trader(model, balance, kind)
         for balance, kind in ((10, "a"), (30, "b"), (50, "a"))
     ]
-    return AgentSet(agents, random=model.random)
+    # An AgentSet holds its agents weakly; yield keeps the model and agents alive
+    yield AgentSet(agents, random=model.random)
 
 
 def test_get_reads_dotted_names(traders):
