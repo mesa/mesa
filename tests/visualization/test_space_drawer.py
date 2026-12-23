@@ -216,6 +216,26 @@ class TestHexSpaceDrawer:
         assert len(limits) == 4
         assert all(isinstance(limit, int | float) for limit in limits)
 
+    @pytest.mark.parametrize(
+        ("width", "height"), [(1, 1), (6, 1), (6, 2), (6, 4), (6, 5)]
+    )
+    def test_symmetric_margins_around_hexagons(self, width, height):
+        """Plot limits leave equal margins on opposite sides for all heights."""
+        grid = HexGrid((width, height), random=random.Random(1))
+        drawer = HexSpaceDrawer(grid)
+        xs = [v[0] for verts in drawer.hexagons for v in verts]
+        ys = [v[1] for verts in drawer.hexagons for v in verts]
+
+        left = min(xs) - drawer.viz_xmin
+        right = drawer.viz_xmax - max(xs)
+        bottom = min(ys) - drawer.viz_ymin
+        top = drawer.viz_ymax - max(ys)
+
+        assert left == pytest.approx(right)
+        assert bottom == pytest.approx(top)
+        assert left > 0
+        assert bottom > 0
+
 
 class TestNetworkSpaceDrawer:
     """Test cases for NetworkSpaceDrawer class."""

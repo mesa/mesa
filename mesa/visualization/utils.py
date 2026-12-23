@@ -84,6 +84,8 @@ def convert_to_vega_value(value):
     """
     if isinstance(value, Enum):
         return value.name
+    if isinstance(value, np.timedelta64):
+        return str(value)
     if value is None or isinstance(
         value, str | int | float | bool | np.generic | datetime.datetime
     ):

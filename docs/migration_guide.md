@@ -379,6 +379,33 @@ if model.time >= 100:
 
 - Ref: [PR #3328](https://github.com/mesa/mesa/pull/3328)
 
+### `model.time` can't be set
+Assigning to `model.time` now raises an `AttributeError`. It moved the clock, but not the step schedule or any other scheduled event. A model that set its start time to 100 therefore first ran 100 steps at the times before that, and a model that set its time back to 0 ran no steps at all.
+
+Time now only moves when the model runs. If your model keeps its own time, for example with `self.time += 1` in `step()`, use another name for it, such as `self.hours`. If your model starts at another moment, such as a year, keep that in an attribute of your own. To start over, create a new model.
+
+A model class can't define its own `time` either, for example as a property that returns a date. This raises a `TypeError` when the class is created. Use another name instead.
+
+```python
+# Old
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.time = 2020
+
+# New
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.start_year = 2020
+
+    @property
+    def year(self):
+        return self.start_year + self.time
+```
+
+- Ref: [Issue #4879](https://github.com/mesa/mesa/issues/4879)
+
 ### `model.running` and `Model.run_model()` replaced by `stop()`
 If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Assigning to `self.running` still creates an attribute, but Mesa no longer checks it.
 

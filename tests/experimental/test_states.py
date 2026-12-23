@@ -15,6 +15,7 @@ import mesa.experimental.mesa_signals.core as signals_core
 from mesa import Agent, Model
 from mesa.experimental.mesa_signals import (
     HasEmitters,
+    ModelSignals,
     Observable,
     ObservableSignals,
     computed_property,
@@ -345,6 +346,40 @@ class TestContinuousStateExtrapolation:
         assert pos_immediately_after == pytest.approx(pos_before)
 
 
+class Pond(Agent, HasEmitters):
+    """Warms or cools at a settable rate and records when it reaches 0 degrees."""
+
+    heating = Observable(fallback_value=0.0)
+    temperature = ContinuousState(fallback_value=0.0, rate=lambda a: a.heating)
+    freezing = Threshold(state=temperature, limit=0.0, callback="on_freezing")
+
+    def __init__(self, model: Model, temperature: float, heating: float) -> None:
+        """Start at the given temperature, changing at the given rate."""
+        super().__init__(model)
+        self.heating = heating
+        self.temperature = temperature
+        self.fired: list[float] = []
+
+    def on_freezing(self) -> None:
+        """Record the time the pond reached 0 degrees."""
+        self.fired.append(self.model.time)
+
+
+class Weather(Model):
+    """Changes the pond's heating in the step at time 10, as the pond reaches 0 degrees."""
+
+    def __init__(self, heating: float, heating_at_10: float) -> None:
+        """Create a pond that reaches 0 degrees at exactly time 10."""
+        super().__init__(rng=1)
+        self.heating_at_10 = heating_at_10
+        self.pond = Pond(self, temperature=-10.0 * heating, heating=heating)
+
+    def step(self) -> None:
+        """Change the heating at time 10, before the threshold's own event runs."""
+        if self.time == 10.0:
+            self.pond.heating = self.heating_at_10
+
+
 class TestThresholdCrossing:
     """Validates analytical intersection solving for thresholds."""
 
@@ -375,6 +410,116 @@ class TestThresholdCrossing:
         tram.brake()
         model.run_until(10.0)
         assert tram.coasting_events == []
+
+    @pytest.mark.parametrize(
+        ("direction", "heating"),
+        [("falling", -2.0), ("rising", 2.0), ("crossing", -2.0), ("crossing", 2.0)],
+    )
+    def test_crossing_due_at_a_step_fires_when_the_step_changes_the_rate(
+        self, monkeypatch: pytest.MonkeyPatch, direction: str, heating: float
+    ) -> None:
+        """A crossing due at a step time fires even though that step changes the rate."""
+        monkeypatch.setattr(Pond.__dict__["freezing"], "direction", direction)
+        model = Weather(heating=heating, heating_at_10=2.0 * heating)
+        model.run_until(15.0)
+        assert model.pond.fired == [10.0]
+
+    def test_second_threshold_due_now_fires_after_the_first_changes_the_rate(
+        self, model: TramModel
+    ) -> None:
+        """Two thresholds due together both fire when the first callback changes the rate."""
+
+        class Robot(Agent, HasEmitters):
+            power = Observable(fallback_value=0.0)
+            battery = ContinuousState(fallback_value=100.0, rate=lambda a: a.power)
+            _save = Threshold(battery, 20.0, "power_save", direction="falling")
+            _alarm = Threshold(battery, 20.0, "alarm", direction="falling")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.power = -2.0
+                self.battery = 100.0
+                self.fired: list[tuple[str, float]] = []
+
+            def power_save(self) -> None:
+                self.fired.append(("power_save", self.model.time))
+                self.power = -1.0
+
+            def alarm(self) -> None:
+                self.fired.append(("alarm", self.model.time))
+
+        robot = Robot(model)
+        model.run_until(50.0)
+        assert robot.fired == [("power_save", 40.0), ("alarm", 40.0)]
+
+    @pytest.mark.parametrize("direction", ["falling", "crossing"])
+    @pytest.mark.parametrize("heating_at_10", [0.0, 2.0])
+    def test_state_stopped_or_turned_back_on_the_limit_by_a_step_does_not_fire(
+        self, monkeypatch: pytest.MonkeyPatch, direction: str, heating_at_10: float
+    ) -> None:
+        """Stopping or turning the state back on the limit in that step still cancels the crossing."""
+        monkeypatch.setattr(Pond.__dict__["freezing"], "direction", direction)
+        model = Weather(heating=-2.0, heating_at_10=heating_at_10)
+        model.run_until(15.0)
+        assert model.pond.temperature == 5.0 * heating_at_10
+        assert model.pond.fired == []
+
+    def test_callback_changing_the_rate_then_assigning_the_limit_fires_once(
+        self, model: TramModel
+    ) -> None:
+        """A crossing put back at the same time by its own callback is not kept."""
+
+        class Heater(Agent, HasEmitters):
+            power = Observable(fallback_value=0.0)
+            temperature = ContinuousState(fallback_value=0.0, rate=lambda a: a.power)
+            _hot = Threshold(temperature, 30.0, "on_hot", direction="rising")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                # 30 / 0.43 is rounded, so the state reads 29.999999999999996 when
+                # the event fires and the doubled rate finds the crossing again
+                # at that same time.
+                self.power = 0.43
+                self.temperature = 0.0
+                self.fired: list[float] = []
+
+            def on_hot(self) -> None:
+                self.fired.append(self.model.time)
+                self.power = 2.0 * self.power
+                self.temperature = 30.0
+
+        heater = Heater(model)
+        model.run_until(80.0)
+        assert heater.fired == [30.0 / 0.43]
+        assert heater.power == 0.86
+
+    def test_callback_raising_the_rate_just_short_of_the_limit_fires_once(
+        self, model: TramModel
+    ) -> None:
+        """A threshold fires at most once at a given time."""
+
+        class Tank(Agent, HasEmitters):
+            inflow = Observable(fallback_value=0.0)
+            level = ContinuousState(fallback_value=0.0, rate=lambda a: a.inflow)
+            _full = Threshold(level, 3.0, "on_full", direction="rising")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.inflow = 0.7
+                self.level = 0.0
+                self.fired: list[float] = []
+
+            def on_full(self) -> None:
+                # The level reads a hair under 3.0 here, so the faster inflow
+                # finds the crossing again a fraction ahead, too small a
+                # fraction to move the time.
+                self.fired.append(self.model.time)
+                self.inflow = 4.0
+
+        model.run_until(10.0)
+        tank = Tank(model)
+        model.run_until(20.0)
+        assert tank.fired == [pytest.approx(10.0 + 3.0 / 0.7)]
 
     def test_tangent_touch_rejection(self, model: TramModel) -> None:
         """Ensure tangent trajectories that don't pass the boundary are rejected."""
@@ -892,7 +1037,7 @@ class TestApexRejection:
 
         # When model.time + time_to_cross overflows float64, mark as never-crosses.
         overflow_model = TramModel()
-        overflow_model.time = 1e308
+        overflow_model._set_time(1e308)
         overflow_tram = Tram(overflow_model)
         overflow_tram.speed = 1.0
         overflow_tram.brake_point = 1e308
@@ -961,3 +1106,39 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+
+@pytest.mark.parametrize("cost", [-1.0, 2.0])
+def test_threshold_cannot_change_while_time_advancing(cost):
+    """A TIME_ADVANCING handler can't move or drop the event of a threshold.
+
+    With a cost of -1 the level never reaches the limit, and with a cost of 2
+    it reaches it earlier. Both would change the events.
+    """
+
+    class Tank(Agent, HasEmitters):
+        cost = Observable(fallback_value=1.0)
+        level = ContinuousState(fallback_value=10.0, rate=lambda self: -self.cost)
+        empty = Threshold(level, 0.0, "on_empty", "falling")
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.level = 10.0
+
+        def on_empty(self):
+            pass
+
+    model = Model(rng=1)
+    tank = Tank(model)
+
+    def change_cost(signal):
+        if model.time == 3:
+            tank.cost = cost
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, change_cost)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(15)
+
+    assert model.time == 3.0
+    assert tank.empty == 10.0
+    assert not tank._empty_event.CANCELED

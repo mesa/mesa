@@ -14,7 +14,7 @@ import pytest
 from mesa import Agent, Model
 from mesa.experimental.actions import Action, ActionState, HasActions
 from mesa.experimental.actions.actions import _FINAL_STATES as _FINAL
-from mesa.experimental.mesa_signals import HasEmitters
+from mesa.experimental.mesa_signals import HasEmitters, ModelSignals
 from mesa.time import Priority
 
 # --- Helpers ---
@@ -1120,7 +1120,7 @@ class TestAgentRemoval:
         model = Model()
         agent = agent_class(model)
         agent.watcher = Watcher()
-        agent.subscribers["key"].append(weakref.WeakMethod(agent.watcher.handler))
+        agent.subscribers["key"]["watcher"] = weakref.WeakMethod(agent.watcher.handler)
         agent.kept = agent.start_action(TrackedAction(agent))
         agent.kept.interrupt()
 
@@ -2484,10 +2484,10 @@ class TestInvariants:
             if event.time > until:
                 model._event_list.add_event(event)
                 break
-            model.time = float(event.time)
+            model._set_time(event.time)
             event.execute()
             self.check(model, agents, finals)
-        model.time = float(until)
+        model._set_time(until)
 
     @pytest.mark.parametrize("seed", range(8))
     def test_random_lifecycle(self, seed):
@@ -2786,3 +2786,75 @@ class TestOnIdle:
 
         assert agent.wakes == []
         assert agent._wake_event is None
+
+
+def test_time_advancing_handler_cannot_remove_all_agents():
+    """Removing all agents in a TIME_ADVANCING handler doesn't stop halfway."""
+    model = Model()
+    agents = [Agent(model), Agent(model), ActionAgent(model)]
+
+    def on_advancing(signal):
+        model.remove_all_agents()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(1)
+    assert list(model.agents) == agents
+
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.remove_all_agents()
+    assert len(model.agents) == 0
+
+
+@pytest.mark.parametrize(
+    "call", ["start", "resume", "interrupt", "cancel", "interrupt_for", "remove"]
+)
+def test_time_advancing_handler_cannot_change_actions(call):
+    """A refused lifecycle call in a TIME_ADVANCING handler changes nothing.
+
+    The action would otherwise be left halfway through a transition: a started action
+    without a completion event, for example, keeps its agent busy forever.
+    """
+    model, agent = make_model_and_agent()
+    action = TrackedAction(agent, duration=2.0)
+    other = TrackedAction(agent, duration=2.0)
+    if call != "start":
+        agent.start_action(action)
+    if call == "resume":
+        action.interrupt()
+        model.run_until(0.5)  # run the on_idle wake
+    state = action.state
+    current = agent.current_action
+
+    calls = {
+        "start": lambda: agent.start_action(action),
+        "resume": action.resume,
+        "interrupt": action.interrupt,
+        "cancel": action.cancel,
+        "interrupt_for": lambda: agent.interrupt_for(other),
+        "remove": agent.remove,
+    }
+
+    def on_advancing(signal):
+        calls[call]()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(5)
+
+    assert action.state is state
+    assert other.state is ActionState.PENDING
+    assert agent.current_action is current
+    assert agent in model.agents
+
+    # afterwards, the action can still run and complete
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    if call in ("start", "resume"):
+        calls[call]()
+    model.run_until(5)
+    assert action.completed
+    assert not agent.is_busy
+
+    # a refused removal doesn't block a later one
+    agent.remove()
+    assert agent not in model.agents
