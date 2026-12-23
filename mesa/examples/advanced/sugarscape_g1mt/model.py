@@ -171,5 +171,4 @@ class SugarscapeG1mt(mesa.Model):
         self.datacollector._agent_records[self.steps] = agent_trades
 
     def run_model(self, step_count=1000):
-        for _ in range(step_count):
-            self.step()
+        self.run_for(step_count)

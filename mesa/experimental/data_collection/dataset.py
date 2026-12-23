@@ -630,7 +630,7 @@ if __name__ == "__main__":
     # model_data = ModelDataSet("gini", model, "test", gini=model.compute_gini)
     data = []
     for _ in range(5):
-        model.step()
+        model.run_for(1)
         data.append(agent_data.data)
         # data.append(model_data.data)
     print("blaat")

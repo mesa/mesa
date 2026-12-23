@@ -52,7 +52,8 @@ class TestRunFor:
         """run_for(1) should produce the same result as step()."""
         m1, m2 = SimpleModel(n=3), SimpleModel(n=3)
         for _ in range(5):
-            m1.step()
+            with pytest.warns(FutureWarning, match="model.step"):
+                m1.step()
             m2.run_for(1)
         assert m1.steps == m2.steps == 5
         assert m1.time == m2.time == 5.0
@@ -333,7 +334,7 @@ class TestEdgeCases:
 
         model.schedule_event(fire, at=2)
         model.run_until(4)
-        model.step()
+        model.run_for(1)
 
         assert isinstance(seen[0], float)
         assert isinstance(model.time, float)

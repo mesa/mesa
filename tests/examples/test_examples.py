@@ -143,7 +143,7 @@ def test_virus_on_network_spreads_from_start_of_tick():
     for _ in range(10):
         infected = {a for a in model.agents if a.state is State.INFECTED}
         susceptible = {a for a in model.agents if a.state is State.SUSCEPTIBLE}
-        model.step()
+        model.run_for(1)
         for agent in susceptible:
             if agent.state is not State.SUSCEPTIBLE:
                 assert any(n in infected for n in agent.cell.neighborhood.agents)
@@ -275,7 +275,7 @@ def test_wolf_sheep_grass_disabled():
     """Regression test for #3597: grass=False must not raise StopIteration."""
     model = WolfSheep(scenario=WolfSheepScenario(grass=False, rng=42))
     for _ in range(10):
-        model.step()
+        model.run_for(1)
     df = model.datacollector.get_model_vars_dataframe()
     assert df.shape[0] == 11
     assert "Grass" not in df.columns

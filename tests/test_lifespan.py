@@ -43,8 +43,7 @@ class LifeTimeModel(Model):
                 FiniteLifeAgent(self.agent_lifetime, self)
 
     def run_model(self, step_count=100):  # noqa: D102
-        for _ in range(step_count):
-            self.step()
+        self.run_for(step_count)
 
 
 class FiniteLifeAgent(Agent):
