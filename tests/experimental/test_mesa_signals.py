@@ -2774,6 +2774,53 @@ def test_replaced_observable_list_no_longer_emits(batched):
     assert list(owner.items) == [3, 8]
 
 
+def test_signaling_list_atomic_reverse_and_clear():
+    """Reverse and clear emit a single atomic signal and preserve list identity."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([1, 2, 3, 4])
+    items = bag.items
+    seen_states = []
+
+    def on_signal(msg):
+        seen_states.append((msg.signal_type, msg.additional_kwargs, list(bag.items)))
+
+    bag.observe("items", ALL, on_signal)
+
+    bag.items.reverse()
+    assert bag.items is items
+    assert bag.items == [4, 3, 2, 1]
+    assert seen_states == [
+        (
+            ListSignals.REPLACED,
+            {"index": slice(0, 4, 1), "old": [1, 2, 3, 4], "new": [4, 3, 2, 1]},
+            [4, 3, 2, 1],
+        )
+    ]
+
+    seen_states.clear()
+    bag.items.clear()
+    assert bag.items is items
+    assert bag.items == []
+    assert seen_states == [
+        (
+            ListSignals.REMOVED,
+            {"index": slice(0, 4, 1), "old": [4, 3, 2, 1]},
+            [],
+        )
+    ]
+
+    seen_states.clear()
+    bag.items.clear()
+    assert seen_states == []
+
+
 class _Listener:  # noqa: PLW1641, it is meant to be unhashable
     """Records the signals it gets; defining __eq__ makes it unhashable."""
 
