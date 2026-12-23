@@ -273,7 +273,8 @@ def test_remove_all_agents_keeps_datasets_open():
     assert len(model.agents) == 10
     assert registry["stats"].data == {"count": 0}
     assert len(registry["creatures"].data) == 5
-    assert len(registry["cells"].data) == 5
+    assert len(registry["cells"]) == 5
+    assert registry["cells"].column("energy").tolist() == [1.0] * 5
 
 
 def test_agents_hashed_by_unique_id():

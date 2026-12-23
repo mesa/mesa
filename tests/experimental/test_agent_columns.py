@@ -31,7 +31,7 @@ class _Forager(Agent):
 
 
 def _table(model, agent_class):
-    return model.data_registry._tables[agent_class]
+    return model._agent_tables[agent_class]
 
 
 def test_field_order_per_model():
@@ -57,8 +57,14 @@ def test_field_order_per_model():
 
     forager_1.energy = 11.0
     forager_2.wealth = 41.0
-    assert first.data_registry["state"].data.tolist() == [[11.0, 20.0]]
-    assert second.data_registry["state"].data.tolist() == [[41.0, 30.0]]
+    state_1 = first.data_registry["state"]
+    state_2 = second.data_registry["state"]
+    assert state_1.columns == ["unique_id", "energy", "wealth"]
+    assert state_2.columns == ["unique_id", "wealth", "energy"]
+    assert state_1.column("energy").tolist() == [11.0]
+    assert state_1.column("wealth").tolist() == [20.0]
+    assert state_2.column("energy").tolist() == [30.0]
+    assert state_2.column("wealth").tolist() == [41.0]
     assert (forager_1.energy, forager_1.wealth) == (11.0, 20.0)
     assert (forager_2.energy, forager_2.wealth) == (30.0, 41.0)
 
@@ -71,11 +77,11 @@ def test_agents_created_before_the_dataset_are_included():
     late = _Forager(model, energy=9.0)
 
     assert dataset.active_agents == [*early, late]
-    assert dataset.data[:, 0].tolist() == [0.0, 1.0, 2.0, 9.0]
+    assert dataset.column("energy").tolist() == [0.0, 1.0, 2.0, 9.0]
     assert dataset.agent_ids.tolist() == [a.unique_id for a in [*early, late]]
 
     early[0].energy = 5.0
-    assert dataset.data[0, 0] == 5.0
+    assert dataset.column("energy")[0] == 5.0
 
 
 def test_subclass_agents_are_included():
@@ -109,12 +115,12 @@ def test_subclass_agents_are_included():
     bull = Bull(model, 6.0, 9.0)
 
     # each exact class has its own table in the model
-    assert set(model.data_registry._tables) == {Cow, Calf, Bull}
+    assert set(model._agent_tables) == {Cow, Calf, Bull}
     assert sorted(_table(model, Bull).columns) == ["energy", "strength"]
 
     assert cows._attributes == ["energy"]
     assert cows.active_agents == [cow, calf, bull]
-    assert cows.data[:, 0].tolist() == [4.0, 1.0, 6.0]
+    assert cows.column("energy").tolist() == [4.0, 1.0, 6.0]
     assert bulls._attributes == ["energy", "strength"]
     assert bulls.active_agents == [bull]
     assert bulls.column("strength").tolist() == [9.0]
@@ -150,10 +156,10 @@ def test_value_set_before_super_init():
     model = Model(rng=1)
     dataset = model.data_registry.track_agents_numpy(Cow, "cows", "energy")
     cow = Cow(model, 4.0)
-    assert dataset.data[:, 0].tolist() == [4.0]
+    assert dataset.column("energy").tolist() == [4.0]
     assert "energy" not in cow.__dict__
     cow.energy = 5.0
-    assert dataset.data[:, 0].tolist() == [5.0]
+    assert dataset.column("energy").tolist() == [5.0]
 
 
 def test_removed_agent_keeps_its_values():
@@ -168,13 +174,14 @@ def test_removed_agent_keeps_its_values():
 
     # swap-with-last: the last agent's row fills the gap
     assert dataset.active_agents == [last, second]
-    assert dataset.data.tolist() == [[2.0, 20.0], [1.0, 10.0]]
+    assert dataset.column("energy").tolist() == [2.0, 1.0]
+    assert dataset.column("wealth").tolist() == [20.0, 10.0]
     assert (last.energy, second.energy) == (2.0, 1.0)
 
     # the removed agent's attributes no longer touch the columns
     first.energy = 7.0
     assert first.energy == 7.0
-    assert dataset.data[:, 0].tolist() == [2.0, 1.0]
+    assert dataset.column("energy").tolist() == [2.0, 1.0]
 
     # removing twice works, as for any agent
     first.remove()
@@ -194,18 +201,18 @@ def test_remove_all_agents_and_registry_close_keep_values():
 
     # the dataset stays open and sees new agents
     survivors = [_Forager(model, 5.0, 1.0) for _ in range(2)]
-    assert dataset.data[:, 0].tolist() == [5.0, 5.0]
+    assert dataset.column("energy").tolist() == [5.0, 5.0]
 
     model.data_registry.close()
     assert [a.energy for a in survivors] == [5.0, 5.0]
     with pytest.raises(RuntimeError, match="DataSet 'foragers' has been closed"):
-        _ = dataset.data
+        dataset.column("energy")
 
     # agents still in the model keep their rows, so a dataset created after
     # closing includes them together with new agents
     late = _Forager(model, 9.0, 1.0)
     again = model.data_registry.track_agents_numpy(_Forager, "again", "energy")
-    assert again.data[:, 0].tolist() == [5.0, 5.0, 9.0]
+    assert again.column("energy").tolist() == [5.0, 5.0, 9.0]
     assert again.active_agents == [*survivors, late]
 
 
@@ -224,18 +231,19 @@ def test_copied_model_has_its_own_columns(duplicate):
     clone = duplicate(model)
     assert clone.data_registry.model is clone
     clone_dataset = clone.data_registry["foragers"]
-    assert clone_dataset.data.tolist() == [[0.0, 1.0], [1.0, 1.0], [2.0, 1.0]]
+    assert clone_dataset.column("energy").tolist() == [0.0, 1.0, 2.0]
+    assert clone_dataset.column("wealth").tolist() == [1.0, 1.0, 1.0]
 
     for agent in clone.agents:
         agent.energy = -1.0
-    assert clone_dataset.data[:, 0].tolist() == [-1.0, -1.0, -1.0]
+    assert clone_dataset.column("energy").tolist() == [-1.0, -1.0, -1.0]
     assert [a.energy for a in model.agents] == [0.0, 1.0, 2.0]
-    assert model.data_registry["foragers"].data[:, 0].tolist() == [0.0, 1.0, 2.0]
+    assert model.data_registry["foragers"].column("energy").tolist() == [0.0, 1.0, 2.0]
 
     # agents created and removed after copying use the clone's table
     _Forager(clone, 7.0)
     next(iter(clone.agents)).remove()
-    assert sorted(clone_dataset.data[:, 0].tolist()) == [-1.0, -1.0, 7.0]
+    assert sorted(clone_dataset.column("energy").tolist()) == [-1.0, -1.0, 7.0]
     assert len(model.data_registry["foragers"]) == 3
 
 
@@ -275,39 +283,76 @@ def test_float_default_is_nan_and_int_default_is_used():
     assert type(sheep.age) is int
     assert dataset.column("age").dtype == np.int64
     assert dataset.column("alive").dtype == np.bool_
-    # data combines the columns into their common dtype
-    assert dataset.dtype == np.float64
-    assert dataset.data[0, 1:].tolist() == [0.0, 1.0]
+    # each column is recorded in its own type
+    assert dataset.schema.names == ["unique_id", "energy", "age", "alive"]
+    assert [str(t) for t in dataset.schema.types] == [
+        "int64",
+        "double",
+        "int64",
+        "bool",
+    ]
 
     # an agent outside any model's table reads the default too
     assert math.isnan(Sheep.__new__(Sheep).energy)
 
 
-def test_column_is_a_live_view():
-    """Writes to column() reach the agents, and the agents' writes reach it."""
+def test_column_is_a_copy_and_set_column_writes():
+    """column() gives a copy; set_column() writes the values to the agents."""
     model = Model(rng=1)
     dataset = model.data_registry.track_agents_numpy(_Forager, "foragers")
     agents = [_Forager(model, 1.0, float(i)) for i in range(4)]
 
     wealth = dataset.column("wealth")
     wealth *= 2
+    assert [a.wealth for a in agents] == [0.0, 1.0, 2.0, 3.0]  # only the copy changed
+
+    dataset.set_column("wealth", wealth)
     assert [a.wealth for a in agents] == [0.0, 2.0, 4.0, 6.0]
 
     agents[1].wealth = 100.0
-    assert wealth[1] == 100.0
+    assert wealth[1] == 2.0
 
-    # data is a new, read-only array: writing to it is refused
-    data = dataset.data
-    with pytest.raises(ValueError, match="assignment destination is read-only"):
-        data[:] = -1.0
-    assert [a.energy for a in agents] == [1.0] * 4
+    # a single value goes to every agent
+    dataset.set_column("energy", 5.0)
+    assert [a.energy for a in agents] == [5.0] * 4
+
+    with pytest.raises(
+        ValueError,
+        match=r"'wealth' of DataSet 'foragers' takes one value or 4 values, one "
+        r"per agent; got an array of shape \(3,\)",
+    ):
+        dataset.set_column("wealth", [1.0, 2.0, 3.0])
+    assert [a.wealth for a in agents] == [0.0, 100.0, 4.0, 6.0]
 
     with pytest.raises(KeyError, match="'unknown'"):
         dataset.column("unknown")
+    with pytest.raises(KeyError, match="'unknown'"):
+        dataset.set_column("unknown", 1.0)
 
 
-def test_column_with_two_classes_raises():
-    """A live column needs all agents in the dataset to have the same class."""
+def test_array_from_column_never_reaches_the_agents():
+    """An array fetched earlier stays harmless when agents are added and removed."""
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(_Forager, "foragers", "energy")
+    agents = [_Forager(model, float(i)) for i in range(100)]
+    energy = dataset.column("energy")
+
+    agents[0].remove()  # the last row moves into the gap
+    for _ in range(2):
+        _Forager(model, 7.0)  # the table grows past its first capacity
+    assert _table(model, _Forager).capacity > 100
+
+    energy[:] = -1.0
+    assert -1.0 not in [a.energy for a in model.agents]
+
+    # the old array no longer has one value per agent, so writing it is refused
+    with pytest.raises(ValueError, match="takes one value or 101 values"):
+        dataset.set_column("energy", energy)
+    assert -1.0 not in [a.energy for a in model.agents]
+
+
+def test_column_and_set_column_with_subclasses():
+    """A dataset over a class reads and writes the agents of its subclasses too."""
 
     class Cow(Agent):
         energy = AgentColumn(float)
@@ -317,15 +362,53 @@ def test_column_with_two_classes_raises():
 
     model = Model(rng=1)
     dataset = model.data_registry.track_agents_numpy(Cow, "cows")
-    Cow(model)
-    assert len(dataset.column("energy")) == 1
-    Calf(model)
+    cow = Cow(model)
+    calf = Calf(model)
+    other_cow = Cow(model)
+
+    # the agents of one class come together, in the order of agent_ids
+    assert dataset.active_agents == [cow, other_cow, calf]
+    dataset.set_column("energy", [1.0, 2.0, 3.0])
+    assert (cow.energy, other_cow.energy, calf.energy) == (1.0, 2.0, 3.0)
+    assert dataset.column("energy").tolist() == [1.0, 2.0, 3.0]
+    assert dataset.agent_ids.tolist() == [1, 3, 2]
+
+
+def test_set_column_follows_the_rules_of_the_column():
+    """set_column() refuses values that would change, and then writes nothing."""
+
+    class Counter(Agent):
+        count = AgentColumn(int, default=0)
+        alive = AgentColumn(bool, default=True)
+        score = AgentColumn(float)
+
+    model = Model(rng=1)
+    Counter.create_agents(model, 2)
+    dataset = model.data_registry.track_agents_numpy(Counter, "counters")
+
+    dataset.set_column("count", [1.0, 2.0])  # integral floats are fine
+    assert dataset.column("count").tolist() == [1, 2]
+    assert dataset.column("count").dtype == np.int64
+
     with pytest.raises(
-        ValueError,
-        match="agents of 2 classes are in 'cows'; a live column needs a single class",
+        TypeError,
+        match="values of dtype float64 do not fit the int64 AgentColumn 'count' "
+        "without changing",
     ):
-        dataset.column("energy")
-    assert dataset.data.shape == (2, 1)
+        dataset.set_column("count", [5, 2.9])
+    assert dataset.column("count").tolist() == [1, 2]
+
+    with pytest.raises(TypeError, match="do not fit the bool AgentColumn 'alive'"):
+        dataset.set_column("alive", [1, 0])
+    dataset.set_column("alive", [False, True])
+    assert dataset.column("alive").tolist() == [False, True]
+
+    with pytest.raises(
+        TypeError, match="cannot be stored in the float64 AgentColumn 'score'"
+    ):
+        dataset.set_column("score", ["high", "low"])
+    dataset.set_column("score", [1, 2])  # ints fit a float column
+    assert dataset.column("score").tolist() == [1.0, 2.0]
 
 
 def test_class_without_columns_is_never_patched():
@@ -362,7 +445,7 @@ def test_class_without_columns_is_never_patched():
     assert "_mesa_column_row" not in cow.__dict__
     assert cow.energy == 4.0
     assert "cows" not in model.data_registry
-    assert model.data_registry._tables == {}
+    assert model._agent_tables == {}
 
 
 def test_table_grows_and_keeps_integer_ids():
@@ -374,7 +457,7 @@ def test_table_grows_and_keeps_integer_ids():
 
     assert isinstance(table, AgentTable)
     assert table.capacity >= 250
-    assert dataset.data[:, 0].tolist() == [float(i) for i in range(250)]
+    assert dataset.column("energy").tolist() == [float(i) for i in range(250)]
     assert np.issubdtype(dataset.agent_ids.dtype, np.integer)
     assert dataset.agent_ids.tolist() == [a.unique_id for a in agents]
     assert repr(table) == "AgentTable(_Forager, rows=250, columns=['energy', 'wealth'])"
@@ -493,7 +576,8 @@ def test_int_and_bool_columns_refuse_values_that_would_change():
     with pytest.raises(TypeError, match="'x' does not fit the int64 AgentColumn"):
         Counter(model, count="x")
     assert len(model.agents) == 1
-    assert dataset.data.tolist() == [[3.0, 1.0]]
+    assert dataset.column("count").tolist() == [3]
+    assert dataset.column("alive").tolist() == [True]
     Counter(model, count=5)
     assert dataset.column("count").tolist() == [3, 5]
 
@@ -544,4 +628,4 @@ def test_failed_creation_changes_neither_agent_nor_table():
     assert agent.first == 1.5
     assert agent.second == "oops"
     assert len(model.agents) == 0
-    assert len(model.data_registry._tables[Pair]) == 0
+    assert len(model._agent_tables[Pair]) == 0

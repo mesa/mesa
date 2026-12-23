@@ -17,6 +17,7 @@ import numpy as np
 
 from mesa.agent import Agent
 from mesa.agentset import _HardKeyAgentSet
+from mesa.experimental.data_collection.agent_columns import AgentTables
 from mesa.experimental.data_collection.dataset import DataRegistry
 from mesa.experimental.mesa_signals import (
     HasEmitters,
@@ -190,6 +191,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         # Employ this callback if you need to be notified of agent_removal regardless of signal state.
         self._agent_removal_callbacks: list[Callable[[A], None]] = []
+
+        # the NumPy columns of agent classes that declare AgentColumn attributes
+        self._agent_tables = AgentTables()
 
         self.data_registry = DataRegistry(model=self)
 

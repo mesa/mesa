@@ -6,14 +6,16 @@ An agent class declares which of its attributes live in a column::
         wealth = AgentColumn(int, default=1)
 
 Every model then keeps one table per agent class, with one NumPy array per
-declared attribute and one row per agent. The table belongs to the model's
-``DataRegistry``, so two models that use the same agent class never share
-storage, and agents are added to the table when they are created, whatever the
-order in which the model creates agents and datasets.
+declared attribute and one row per agent. The tables belong to the model, so
+two models that use the same agent class never share storage, and agents are
+added to the table when they are created. The tables are the state the model
+runs on: they exist whether or not the model has a dataset for them, and
+closing the data registry leaves them as they are.
 
 ``agent.wealth`` reads and writes the agent's cell in that array, and
 ``model.data_registry.track_agents_numpy(MoneyAgent, "wealth", "wealth")`` gives
-a dataset over the columns, for bulk reads and writes over all agents.
+a dataset over the columns, to record them and to read and write them for all
+agents at once.
 
 Nothing is installed on or removed from the agent class at run time: the class
 body is the single place that says which attributes are columns.
@@ -29,7 +31,7 @@ import numpy as np
 if TYPE_CHECKING:
     from mesa.agent import Agent
 
-__all__ = ["AgentColumn", "AgentTable", "declared_columns"]
+__all__ = ["AgentColumn", "AgentTable", "AgentTables", "declared_columns"]
 
 # Key in an agent's __dict__ for its row: (the table's columns, row index).
 _ROW = "_mesa_column_row"
@@ -150,6 +152,43 @@ class AgentColumn:
             f"{self.name!r} without changing; declare the column with the dtype of "
             "these values, or convert the value"
         )
+
+    def _checked_array(self, values: Any) -> np.ndarray:
+        """Return values for many agents in the column's dtype, or raise.
+
+        The rules are those for a single value: an int column takes integers
+        and floats with an integral value, a bool column only booleans.
+
+        Raises:
+            TypeError: if a value would change when stored, or can't be stored
+        """
+        array = np.asarray(values)
+        given = array.dtype.kind
+        kind = self.dtype.kind
+        if kind == "b":
+            fits = given == "b"
+        elif kind in "iu":
+            # NaN and infinity are not integral, so they are refused as well
+            fits = given in "iub" or (
+                given == "f" and bool(np.all(np.mod(array, 1) == 0))
+            )
+        else:
+            fits = True
+        if not fits:
+            raise TypeError(
+                f"values of dtype {array.dtype.name} do not fit the "
+                f"{self.dtype.name} AgentColumn {self.name!r} without changing; "
+                "declare the column with the dtype of these values, or convert "
+                "the values"
+            )
+        try:
+            # no copy when the values already have the column's dtype
+            return array.astype(self.dtype, copy=False)
+        except (TypeError, ValueError) as e:
+            raise TypeError(
+                f"values of dtype {array.dtype.name} cannot be stored in the "
+                f"{self.dtype.name} AgentColumn {self.name!r}"
+            ) from e
 
     def __repr__(self) -> str:
         """Return a string representation."""
@@ -319,3 +358,29 @@ class AgentTable:
         self.__dict__.update(state)
         for index, agent in enumerate(self.agents):
             agent.__dict__[_ROW] = (self.columns, index)
+
+
+class AgentTables(dict):
+    """The tables of one model: its ``AgentTable`` per agent class.
+
+    A model has one, and ``Agent`` adds and removes the agents whose class
+    declares columns. A table is created when the first agent of a class is.
+    """
+
+    def add(self, agent: Agent) -> None:
+        """Give a new agent a row in the table of its class.
+
+        Raises:
+            TypeError: if a value the agent already has cannot be stored
+        """
+        agent_class = type(agent)
+        table = self.get(agent_class)
+        if table is None:
+            table = self[agent_class] = AgentTable(agent_class)
+        table.add(agent)
+
+    def remove(self, agent: Agent) -> None:
+        """Remove an agent from the table of its class; it keeps its values."""
+        table = self.get(type(agent))
+        if table is not None and _ROW in agent.__dict__:
+            table.remove(agent)

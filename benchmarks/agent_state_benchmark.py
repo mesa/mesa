@@ -180,6 +180,9 @@ class Boltzmann(Model):
             rows = self.state.data
             self.snapshots.append(rows)
             wealth = np.fromiter((row["wealth"] for row in rows), float)
+        elif self.variant == "numpy" and AgentColumn is not None:
+            wealth = self.state.column("wealth")
+            self.snapshots.append((self.state.agent_ids, wealth))
         else:
             self.snapshots.append((self.state.agent_ids.copy(), self.state.data_copy))
             wealth = self.snapshots[-1][1][:, 0]
@@ -296,13 +299,12 @@ def bench_single_operations(n=1000):
             copy = "state.data"
         elif variant == "observable":
             copy = "state.data_copy"
+        elif AgentColumn is not None:
+            copy = "state.column('wealth')"
+            add = "state.set_column('wealth', state.column('wealth') + 1)"
         else:
             copy = "state.data_copy"
-            add = (
-                "wealth = state.column('wealth'); wealth += 1"
-                if AgentColumn is not None
-                else "state.data[:, 0] += 1"
-            )
+            add = "state.data[:, 0] += 1"
         rows["copy of all wealth (us)"].append(_per_call(copy, ns, 200) / 1000)
         rows["add 1 to all wealth (us)"].append(_per_call(add, ns, 200) / 1000)
         model.remove_all_agents()
