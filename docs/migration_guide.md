@@ -384,6 +384,8 @@ Assigning to `model.time` now raises an `AttributeError`. It moved the clock, bu
 
 Time now only moves when the model runs. If your model starts at another moment, such as a year, keep that in an attribute of your own. To start over, create a new model.
 
+A model class can't define its own `time` either, for example as a property that returns a date. This raises a `TypeError` when the class is created. Use another name instead.
+
 ```python
 # Old
 class MyModel(Model):

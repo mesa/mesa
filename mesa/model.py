@@ -109,6 +109,15 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     # fixme how can we declare that "agents" is observable?
     time = _ModelTime(fallback_value=0.0)
 
+    def __init_subclass__(cls, **kwargs):
+        """Refuse a model class with a time of its own, as its runs would never end."""
+        super().__init_subclass__(**kwargs)
+        if cls.time is not Model.time:
+            raise TypeError(
+                f"{cls.__name__} can't define its own time, because Mesa uses it for "
+                "the time of the model. Use another name, such as date or year."
+            )
+
     @property
     def scenario(self) -> S:
         """Return scenario instance."""

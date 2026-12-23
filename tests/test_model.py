@@ -371,6 +371,37 @@ def test_model_time_cannot_be_set():
     assert model.time == 2.0
 
 
+def test_model_class_cannot_define_its_own_time():
+    """A model class with its own time is refused, also if a parent class defines it."""
+
+    class Dated:
+        time = 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class OwnAttribute(Model):
+            time = 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class OwnProperty(Model):
+            @property
+            def time(self):
+                return 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class FromParent(Dated, Model):
+            pass
+
+    class OnlyAnnotated(Model):
+        time: float
+
+    model = OnlyAnnotated(rng=1)
+    model.run_for(2)
+    assert model.time == 2
+
+
 def test_computed_property_follows_model_time():
     """A computed property that reads model.time is updated when time moves."""
 
