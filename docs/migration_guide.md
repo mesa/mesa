@@ -442,7 +442,7 @@ model.run_for(100)
 model.stop()
 ```
 
-Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()`, `run_until()` and `step()` raise `RuntimeError`.
+Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()`, `run_until()` and `step()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
 
 Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under the recording policy.
 

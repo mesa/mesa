@@ -454,10 +454,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """End the run for good and leave the model readable.
 
         After a stop, ``run_for``, ``run_until`` and ``step`` raise, so the
-        state and the recorded data stay as the run left them. A run that is
-        active when ``stop()`` is called returns after the current event, and
-        ``RUN_ENDED`` is sent then, so the recorded state is the one the run
-        ended in. Calling ``stop()`` again does nothing.
+        state and the recorded data stay as the run left them. Scheduling an
+        event or starting an action raises as well, since it would never run. A
+        run that is active when ``stop()`` is called returns after the current
+        event, and ``RUN_ENDED`` is sent then, so the recorded state is the one
+        the run ended in. Until then the current event can still schedule events,
+        but they never run. Calling ``stop()`` again does nothing.
         """
         if self._stopped:
             return
@@ -479,6 +481,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             "t=%s stop() ended the run", self.time, extra={"model_time": self.time}
         )
         self.notify("model", ModelSignals.RUN_ENDED)
+
+    def _check_not_stopped(self) -> None:
+        """Raise if the model is stopped, so anything scheduled now would never run."""
+        if self._stopped:
+            raise RuntimeError(
+                "Cannot schedule events or start actions on a stopped model. "
+                "model.stop() ends the run for good; create a new model to run again."
+            )
 
     def remove_all_agents(self):
         """Remove all agents from the model.
@@ -532,7 +542,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If both or neither of at/after are specified, if the scheduled
                 time is in the past or not finite, or if function is not alive at Event creation.
+            RuntimeError: If the model has been stopped.
         """
+        self._check_not_stopped()
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
@@ -585,6 +597,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If the schedule start time is in the past, or if nothing
                 else keeps the function alive (e.g., an inline functools.partial).
+            RuntimeError: If the model has been stopped.
         """
         callback_ref = create_callable_reference(function)
         function = None

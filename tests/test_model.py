@@ -164,6 +164,44 @@ def test_stopped_model_stays_readable():
     assert model.agents[0].model is model
 
 
+def test_scheduling_on_a_stopped_model_raises():
+    """Nothing can be scheduled on a stopped model, because it would never run."""
+    model = Model()
+    generator = model.schedule_recurring(model.remove_all_agents, Schedule(interval=5))
+    generator.pause()
+    model.stop()
+    n_events = len(model._event_list)
+
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.schedule_event(model.remove_all_agents, after=1)
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.schedule_recurring(model.remove_all_agents, Schedule())
+    with pytest.raises(RuntimeError, match="stopped model"):
+        generator.resume()
+
+    assert len(model._event_list) == n_events
+    assert generator.is_paused
+    generator.cancel()  # cleaning up still works
+    model.remove_all_agents()
+
+
+def test_event_that_stops_the_model_can_still_schedule():
+    """The event that calls stop() finishes normally; what it schedules never runs."""
+    model = Model()
+    later = Mock()
+
+    def last_event():
+        model.stop()
+        model.schedule_event(later, after=0)
+
+    model.schedule_event(last_event, at=2)
+    model.run_for(5)
+
+    assert model.stopped
+    assert model.time == 2.0
+    later.assert_not_called()
+
+
 def test_step_continues_after_exception():
     """An exception in step() reaches the caller, and later steps still run."""
 

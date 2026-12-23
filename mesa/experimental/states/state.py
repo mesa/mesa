@@ -580,7 +580,8 @@ class Threshold:
 
             future_crossings.append((t, v_cross))
 
-        if not future_crossings:
+        # On a stopped model time doesn't advance anymore, so nothing is crossed
+        if not future_crossings or instance.model.stopped:
             self._never_crosses(instance)
         else:
             time_to_cross, v_cross = min(future_crossings)

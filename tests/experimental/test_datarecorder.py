@@ -2232,3 +2232,31 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     recorder.clear("agent_data")
 
     assert recorder.summary()["agent_data"]["rows"] == 0
+
+
+def test_state_first_read_by_the_recording_at_the_end():
+    """The final row is stored if it is the first read of a state with a threshold.
+
+    That read sets up the threshold, which can't schedule its event anymore.
+    """
+    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
+    from mesa.experimental.states import ContinuousState, Threshold  # noqa: PLC0415
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+        empty = Threshold(charge, 0.0, "remove", "falling")
+
+    class Fleet(Model):
+        def deliver(self):
+            Battery(self)
+            self.stop()
+
+    model = Fleet(rng=1)
+    model.data_registry.track_agents(model.agents, "batteries", fields=["charge"])
+    recorder = DataRecorder(model, {"batteries": RecordingPolicy()})
+    model.schedule_event(model.deliver, at=3)
+    model.run_for(10)
+
+    data = recorder.get_table_dataframe("batteries")
+    assert data["time"].tolist() == [3.0]
+    assert data["charge"].tolist() == [10.0]

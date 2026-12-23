@@ -2858,3 +2858,43 @@ def test_time_advancing_handler_cannot_change_actions(call):
     # a refused removal doesn't block a later one
     agent.remove()
     assert agent not in model.agents
+
+
+@pytest.mark.parametrize("call", ["start", "resume", "interrupt_for"])
+def test_action_cannot_start_on_a_stopped_model(call):
+    """A refused start changes nothing, so no agent is busy with a dead action."""
+    model, agent = make_model_and_agent()
+    action = TrackedAction(agent, duration=2.0)
+    if call == "resume":
+        agent.start_action(action)
+        action.interrupt()
+    state = action.state
+    model.stop()
+
+    calls = {
+        "start": lambda: agent.start_action(action),
+        "resume": action.resume,
+        "interrupt_for": lambda: agent.interrupt_for(action),
+    }
+    with pytest.raises(RuntimeError, match="stopped model"):
+        calls[call]()
+
+    assert action.state is state
+    assert not agent.is_busy
+
+
+@pytest.mark.parametrize("call", ["cancel_action", "interrupt_action", "remove"])
+def test_action_can_end_on_a_stopped_model(call):
+    """Ending an action doesn't schedule the on_idle call that would never run."""
+    model, agent = make_model_and_agent()
+    action = TrackedAction(agent, duration=5.0)
+    agent.start_action(action)
+    model.run_for(2)
+    model.stop()
+
+    getattr(agent, call)()
+
+    assert action.interrupted if call == "interrupt_action" else action.canceled
+    assert action.progress == pytest.approx(0.4)
+    assert not agent.is_busy
+    assert agent._wake_event is None
