@@ -22,7 +22,7 @@ def test_scenario():
     assert isinstance(scenario.rng, np.random.Generator)
 
     d = scenario.to_dict()
-    assert d["a"] == 1
+    assert d["parameters"]["a"] == 1
     assert d["scenario_id"] == 0
     assert d["replication_id"] is PARENT_REPLICATION_ID
 
@@ -51,18 +51,12 @@ def test_scenario():
     assert model.rng is not gen
     assert gen.random() == np.random.default_rng(42).random()
 
-    # test we can correctly rebuild seed sequence from the to_dict information.
+    # test we can correctly rebuild the scenario from the to_dict information.
     scenario = Scenario(rng=42, scenario_id=3)
-    d = scenario.to_dict()
-
-    rebuilt = np.random.SeedSequence(
-        d["seed_sequence_entropy"], spawn_key=d["seed_sequence_spawn_key"]
-    )
-    bg_cls = getattr(np.random, d["generator_class"])
-    rebuilt_rng = np.random.Generator(bg_cls(rebuilt))
+    rebuilt = Scenario.from_dict(scenario.to_dict())
 
     assert [scenario.rng.random() for _ in range(5)] == [
-        rebuilt_rng.random() for _ in range(5)
+        rebuilt.rng.random() for _ in range(5)
     ]
 
 
@@ -631,7 +625,7 @@ def test_spawn_replications_continues_ids(batch_sizes):
         assert child.rng.random() == control.rng.random()
         assert dict(child) == {"density": 0.8}
         assert len(child) == 1
-        assert "_replications_spawned" not in child.to_dict()
+        assert "_replications_spawned" not in child.to_dict()["parameters"]
     assert dict(parent) == {"density": 0.8}
     with pytest.raises(TypeError, match="frozen"):
         parent._replications_spawned = 0

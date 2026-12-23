@@ -7,6 +7,7 @@ Core Objects: Model
 from __future__ import annotations
 
 import copy
+import logging
 import random
 import warnings
 from collections.abc import Callable
@@ -179,6 +180,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             [], random=self.random
         )  # an agenset with all agents
 
+        # Employ this callback if you need to be notified of agent_removal regardless of signal state.
+        self._agent_removal_callbacks: list[Callable[[A], None]] = []
+
         self.data_registry = DataRegistry(model=self)
 
     def _wrapped_step(self) -> None:
@@ -334,6 +338,16 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """
         return self._agents_by_type
 
+    def _register_agent_removal_callback(self, callback: Callable[[A], None]) -> None:
+        """Register a callback to run whenever an agent is deregistered.
+
+        Callbacks are invoked eagerly by ``deregister_agent``, independently of
+        the suppressible ``AGENT_REMOVED`` signal. Registering the same callback
+        twice has no effect.
+        """
+        if callback not in self._agent_removal_callbacks:
+            self._agent_removal_callbacks.append(callback)
+
     @emit("agents", ModelSignals.AGENT_ADDED)
     def register_agent(self, agent: A):
         """Register the agent with the model.
@@ -361,9 +375,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 random=self.random,
             )
 
-        _mesa_logger.debug(
-            f"registered {agent.__class__.__name__} with agent_id {agent.unique_id}"
-        )
+        if _mesa_logger.isEnabledFor(logging.DEBUG):
+            _mesa_logger.debug(
+                "t=%s registered %s with agent_id %s",
+                self.time,
+                type(agent).__name__,
+                agent.unique_id,
+                extra={"model_time": self.time},
+            )
 
     @emit("agents", ModelSignals.AGENT_REMOVED)
     def deregister_agent(self, agent: A):
@@ -379,7 +398,19 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._agents_by_type[type(agent)].remove(agent)
         self._all_agents.remove(agent)
 
-        _mesa_logger.debug(f"deregistered agent with agent_id {agent.unique_id}")
+        if _mesa_logger.isEnabledFor(logging.DEBUG):
+            _mesa_logger.debug(
+                "t=%s deregistered agent with agent_id %s",
+                self.time,
+                agent.unique_id,
+                extra={"model_time": self.time},
+            )
+
+        # Run cleanup callbacks even when the AGENT_REMOVED signal is suppressed
+        # or batched. Iterate a snapshot so registration during a callback does not affect this pass.
+        if self._agent_removal_callbacks:
+            for callback in tuple(self._agent_removal_callbacks):
+                callback(agent)
 
     def step(self) -> None:
         """A single step. Fill in here."""

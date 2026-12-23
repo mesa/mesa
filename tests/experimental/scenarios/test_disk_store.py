@@ -535,6 +535,7 @@ def test_run_scenarios_disk_store_schema_survives_real_parallel_execution(tmp_pa
     assert list(full_output["results"]["value"]) == [0, 1, 2, 3, 4]
 
 
+@pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
 def test_run_scenarios_disk_store_without_schema_hits_corner_case(tmp_path):
     """Without an explicit schema, the same corner case is a real, reproducible failure.
 
@@ -550,7 +551,10 @@ def test_run_scenarios_disk_store_without_schema_hits_corner_case(tmp_path):
     scenarios = [Scenario(n_rows=0), Scenario(n_rows=5)]
     store = DiskStore(tmp_path)
 
-    with ProcessPoolExecutor(max_workers=1) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.warns(UserWarning, match="1 of 2 runs"),
+    ):
         run_scenarios(
             scenarios,
             RunConfiguration(_VariableRowsModel, until=1),
