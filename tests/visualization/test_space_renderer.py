@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from PIL import Image
 
 import mesa
 from mesa.discrete_space import (
@@ -846,3 +848,85 @@ def test_property_layer_colorbar_label(backend, label, expected):
     sr.render()
 
     assert _colorbar_labels(sr) == [expected]
+
+
+def _pixels(sr):
+    """Draw a Matplotlib renderer's figure and return its pixels."""
+    canvas = FigureCanvasAgg(sr.canvas.figure)
+    canvas.draw()
+    return np.asarray(canvas.buffer_rgba())
+
+
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+@pytest.mark.parametrize("layer_style", [{"color": "red"}, {"colormap": "viridis"}])
+def test_matplotlib_render_again_shows_current_state(grid_class, layer_style):
+    """A second render() looks like a first render() of the changed model."""
+    model = _grid_model(grid_class, (5, 5))
+    model.grid.create_property_layer("food", default_value=1.0)
+    model.grid.food[0, 0] = 5.0
+
+    def render_new():
+        return (
+            SpaceRenderer(model, backend="matplotlib")
+            .setup_agents(lambda _: AgentPortrayalStyle())
+            .setup_property_layer(
+                lambda _: PropertyLayerStyle(**layer_style, colorbar=False)
+            )
+            .render()
+        )
+
+    sr = render_new()
+    before = _pixels(sr)
+
+    model.agents[0].cell = model.grid[3, 2]
+    model.grid.food[4, 4] = 9.0
+    sr.draw_agents()  # drawn outside render(), so render() has to replace it too
+    sr.render()
+
+    after = _pixels(sr)
+    assert not np.array_equal(after, before)
+    np.testing.assert_array_equal(after, _pixels(render_new()))
+
+
+def test_matplotlib_render_again_moves_image_markers(tmp_path):
+    """A second render() draws an image marker once, at the current position."""
+    marker = str(tmp_path / "marker.png")
+    Image.new("RGB", (8, 8), "blue").save(marker)
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_agents(lambda _: AgentPortrayalStyle(marker=marker)).render()
+
+    model.agents[0].cell = model.grid[3, 2]
+    sr.render()
+
+    assert [tuple(image.xy) for image in sr.canvas.artists] == [(3, 2)]
+
+
+def test_matplotlib_render_again_replaces_colorbars():
+    """A second render() replaces the colorbars instead of adding more."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    model.grid.create_property_layer("food", default_value=1.0)
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_agents(
+        lambda _: AgentPortrayalStyle(color=3), colorbar=True, colorbar_label="Wealth"
+    )
+    sr.setup_property_layer(lambda _: PropertyLayerStyle(colormap="viridis"))
+    sr.render()
+    sr.render()
+
+    assert _colorbar_labels(sr) == ["Wealth", "food"]
+    assert len(sr.canvas.figure.axes) == 3  # the space and two colorbars
+
+
+def test_matplotlib_render_again_keeps_artists_of_the_user():
+    """render() only replaces what the renderer drew, not what a user added."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+    (line,) = sr.canvas.plot([0, 4], [0, 4])
+    sr.render()
+    text = sr.canvas.text(2, 2, "note")
+    sr.render()
+
+    assert line in sr.canvas.lines
+    assert text in sr.canvas.texts
