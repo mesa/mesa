@@ -109,7 +109,7 @@ class RecordingPolicy:
             The due grid times, in order. With ``repeat_unchanged=False``, at most
             the first of them.
         """
-        tolerance = _TIME_TOLERANCE
+        tolerance = self._tolerance
 
         # the first grid index at or after current_time, within the tolerance
         index = max(
@@ -135,6 +135,16 @@ class RecordingPolicy:
             index += 1
         return due
 
+    @property
+    def _tolerance(self) -> float:
+        """Tolerance for comparing times with grid times.
+
+        Capped at half the interval: a tolerance wider than the grid
+        spacing cannot tell neighbouring grid times apart, and would let
+        find_due_times return times past new_time for very small intervals.
+        """
+        return min(_TIME_TOLERANCE, self.interval / 2)
+
     def _find_time(self, index: int) -> float:
         """Return the grid time with the given index.
 
@@ -152,7 +162,7 @@ class RecordingPolicy:
         """
         index = max(0, self._find_index(time))
         grid_time = self._find_time(index)
-        if abs(grid_time - time) <= _TIME_TOLERANCE:
+        if abs(grid_time - time) <= self._tolerance:
             return grid_time
         return time
 

@@ -85,6 +85,26 @@ def test_find_due_times_including_the_new_time():
     assert policy.find_due_times(4, 4, 4, include_new_time=True) == []
 
 
+def test_find_due_times_with_interval_below_the_tolerance():
+    """A tolerance wider than the interval must not overshoot new_time."""
+    policy = RecordingPolicy(interval=1e-10, start_time=0.0)
+    assert policy.find_due_times(None, 0.0, 5e-10, include_new_time=True) == [
+        0.0,
+        1e-10,
+        2e-10,
+        3e-10,
+        4e-10,
+        5e-10,
+    ]
+    assert policy.find_due_times(None, 0.0, 5e-10) == [
+        0.0,
+        1e-10,
+        2e-10,
+        3e-10,
+        4e-10,
+    ]
+
+
 def test_grid_times_do_not_drift():
     """Grid times are computed, not added up, so the 1000th one is exact."""
     policy = RecordingPolicy(interval=0.1)
