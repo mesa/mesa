@@ -342,3 +342,88 @@ def test_motion_boid_flocking_simulation():
         assert np.isfinite(agent.position).all()
         assert model.space.in_bounds(agent.position)
         assert np.linalg.norm(agent.motion.heading) == pytest.approx(1.0)
+
+
+def test_motion_pursuit_model_and_removal(torus_model):
+    """Predators face() nearest prey on a torus, capture them, and skip removed prey."""
+
+    class Prey(Agent):
+        position = ContinuousLocation("space")
+        motion = Motion(position, speed=0.5)
+
+        def step(self):
+            self.motion.turn(0.1)
+            self.motion.forward()
+
+    class Predator(Agent):
+        position = ContinuousLocation("space")
+        motion = Motion(position, speed=1.5)
+
+        def step(self):
+            neighbors, distances = self.model.space.get_agents_in_radius(
+                self.position, radius=10.0, exclude=self
+            )
+            prey = [(n, d) for n, d in zip(neighbors, distances) if isinstance(n, Prey)]
+            if not prey:
+                self.motion.forward()
+                return
+            target, dist = min(prey, key=lambda pair: pair[1])
+            self.motion.face(target)
+            self.motion.forward(min(self.motion.speed, float(dist)))
+            if dist <= 1.0:
+                target.remove()
+
+    prey = Prey(torus_model)
+    prey.position = [9.5, 5.0]
+    pred = Predator(torus_model)
+    pred.position = [0.5, 5.0]
+
+    for _ in range(5):
+        torus_model.agents_by_type.get(Prey, ()).__iter__()
+        if prey in torus_model.agents:
+            prey.step()
+        pred.step()
+
+    assert prey not in torus_model.agents
+    assert torus_model.space.in_bounds(pred.position)
+
+
+def test_motion_bounded_bounce_with_cell_follower():
+    """Bounded SIR-style walkers reflect velocity at walls while updating CellLocation."""
+
+    class BounceWalker(Agent):
+        position = ContinuousLocation("space")
+        cell = CellLocation("grid", follows=position)
+        motion = Motion(position, speed=1.0)
+
+        def step(self):
+            next_pos = self.position + self.motion.velocity
+            if not self.model.space.in_bounds(next_pos):
+                vx, vy = self.motion.velocity
+                xmin, xmax = self.model.space.dimensions[0]
+                ymin, ymax = self.model.space.dimensions[1]
+                if next_pos[0] < xmin or next_pos[0] > xmax:
+                    vx = -vx
+                if next_pos[1] < ymin or next_pos[1] > ymax:
+                    vy = -vy
+                self.motion.velocity = [vx, vy]
+                if not self.model.space.in_bounds(self.position + self.motion.velocity):
+                    return
+            self.motion.forward()
+
+    model = Model(rng=42)
+    model.space = ContinuousSpace(
+        [[0.0, 5.0], [0.0, 5.0]], torus=False, random=model.random
+    )
+    model.grid = OrthogonalMooreGrid(
+        (5, 5), cell_size=1.0, torus=False, random=model.random
+    )
+
+    w = BounceWalker(model)
+    w.position = [4.6, 2.5]
+    w.motion.heading = [1.0, 0.0]
+
+    w.step()
+    assert w.motion.velocity[0] < 0.0
+    assert model.space.in_bounds(w.position)
+    assert w in w.cell.agents
