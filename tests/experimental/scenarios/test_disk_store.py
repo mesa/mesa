@@ -413,7 +413,7 @@ def test_from_directory_rejects_mismatched_store_format_version(
 # If test_store_layout only passes after changing this, the storage format has
 # changed, so raise STORE_FORMAT_VERSION (and "version" here) as well.
 STORE_LAYOUT = {
-    "version": 4,
+    "version": 5,
     "files": {
         "store.json",
         "scenarios.json",
@@ -423,8 +423,11 @@ STORE_LAYOUT = {
     "store.json": {
         "store_format_version",
         "sessions",
+        "sessions.id",
+        "sessions.provenance",
         "durability",
-        "provenance",
+        "config",
+        "schemas",
     },
     "scenarios.json": {
         "scenario_id",
@@ -452,6 +455,8 @@ STORE_LAYOUT = {
         "replication_id",
         "status",
         "session",
+        "rows",
+        "rows.results",
         "failure",
         "failure.origin",
         "failure.exception_type",
@@ -484,8 +489,11 @@ def test_store_layout(tmp_path):
         run_scenarios(scenarios, config, store=store)
 
     manifest = json.loads((tmp_path / "store.json").read_text())
+    (manifest["sessions"],) = manifest["sessions"]
     # informational only, and what it holds depends on where the model lives
-    manifest["provenance"] = None
+    manifest["sessions"]["provenance"] = None
+    # depends on the attributes of the RunConfiguration
+    manifest["config"] = None
     entries = json.loads((tmp_path / "scenarios.json").read_text())
     lines = (tmp_path / "status.log").read_text().splitlines()
     (worker_file,) = tmp_path.glob("outputs/results/*")
