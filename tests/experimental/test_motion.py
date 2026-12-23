@@ -284,3 +284,48 @@ def test_motion_deepcopy_isolates_copy_from_original(bounded_model):
 
     np.testing.assert_allclose(copied.motion.heading, [-0.8, 0.6], atol=1e-12)
     np.testing.assert_allclose(copied.position, [1.2, 2.6], atol=1e-12)
+
+
+def test_motion_boid_flocking_simulation():
+    """A Motion-based Boid model runs cleanly with finite positions and unit headings."""
+
+    class Boid(Agent):
+        position = ContinuousLocation("space")
+        motion = Motion(position, speed=1.0)
+
+        def step(self):
+            pos = self.position
+            neighbors, distances = self.model.space.get_agents_in_radius(
+                pos, radius=5.0, exclude=self
+            )
+            if neighbors:
+                delta = self.model.space.calculate_difference_vector(
+                    pos, agents=neighbors
+                )
+                cohere = delta.sum(axis=0) * 0.03
+                separate = -delta[distances < 2.0].sum(axis=0) * 0.015
+                align = (
+                    np.asarray([n.motion.heading for n in neighbors]).sum(axis=0) * 0.05
+                )
+                self.motion.heading = self.motion.heading + (
+                    cohere + separate + align
+                ) / len(neighbors)
+            self.motion.forward()
+
+    model = Model(rng=42)
+    model.space = ContinuousSpace([[0, 20], [0, 20]], torus=True, random=model.random)
+    positions = model.rng.random((20, 2)) * 20.0
+    headings = model.rng.uniform(-1, 1, size=(20, 2))
+    headings[~headings.any(axis=1)] = (1.0, 0.0)
+    for pos, heading in zip(positions, headings):
+        b = Boid(model)
+        b.position = pos
+        b.motion.heading = heading
+
+    for _ in range(20):
+        model.agents.shuffle_do("step")
+
+    for agent in model.agents:
+        assert np.isfinite(agent.position).all()
+        assert model.space.in_bounds(agent.position)
+        assert np.linalg.norm(agent.motion.heading) == pytest.approx(1.0)
