@@ -89,6 +89,57 @@ team_a = model.meta_agents.create("Team_2026_A", [alice])
 team_b = model.meta_agents.create("Team_2026_B", [dave])
 ```
 
+## Gating membership changes
+
+Suppose a team has room for two members and the last member must stay.
+Use `meta_methods` to give the team two methods that check these rules
+before changing its membership. Each returns `True` if the membership
+changed and `False` if the team declined the request.
+
+```python
+from mesa import Agent, Model
+from mesa.experimental.meta_agents import MetaAgents
+
+
+def request_join(self, agent):
+    groups = self.model.meta_agents
+    members = groups.members_of(self)
+    if agent in members or len(members) >= self.capacity:
+        return False
+    groups.add_member(self, agent)
+    return True
+
+
+def request_leave(self, agent):
+    groups = self.model.meta_agents
+    members = groups.members_of(self)
+    if agent not in members or len(members) == 1:
+        return False
+    groups.remove_member(self, agent)
+    return True
+
+
+model = Model(rng=42)
+groups = MetaAgents(model)
+alice, bob, carol = Agent(model), Agent(model), Agent(model)
+team = groups.create(
+    "Team",
+    [alice],
+    meta_attributes={"capacity": 2},
+    meta_methods={"request_join": request_join, "request_leave": request_leave},
+)
+
+print(team.request_join(bob))     # True
+print(team.request_join(carol))   # False: the team is full
+print(team.request_leave(bob))    # True
+print(team.request_leave(alice))  # False: Alice is the last member
+print(team.request_join(carol))   # True: Bob's departure freed a spot
+```
+
+Use `team.request_join()` and `team.request_leave()` wherever these rules
+apply. Calling `groups.add_member()` or `groups.remove_member()` directly
+bypasses the team's checks.
+
 ## Removing memberships and groups
 
 Alice is both a member and a leader of a squad that belongs to a team.
