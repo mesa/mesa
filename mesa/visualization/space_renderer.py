@@ -158,7 +158,7 @@ class SpaceRenderer:
         """
         if self.backend == "altair":
             for side in ("width", "height"):
-                if isinstance(kwargs.get(side), (int, float)):
+                if kwargs.get(side) is not None:
                     key = f"chart_{side}"
                     value = kwargs.pop(side)
                     if kwargs.get(key) is not None and kwargs[key] != value:
@@ -267,14 +267,20 @@ class SpaceRenderer:
             if len(values) > 1:
                 raise ValueError(
                     f"setup_structure and setup_agents got different values for "
-                    f"{key}: {sorted(values)}. They must be the same."
+                    f"{key}: {sorted(values, key=repr)}. They must be the same."
                 )
             if values:
                 given[key] = values.pop()
         if self.space_drawer.keeps_aspect:
-            if "chart_width" in given and "chart_height" not in given:
+            if (
+                isinstance(given.get("chart_width"), (int, float))
+                and "chart_height" not in given
+            ):
                 given["chart_height"] = round(given["chart_width"] * height / width)
-            elif "chart_height" in given and "chart_width" not in given:
+            elif (
+                isinstance(given.get("chart_height"), (int, float))
+                and "chart_width" not in given
+            ):
                 given["chart_width"] = round(given["chart_height"] * width / height)
         return {"chart_width": width, "chart_height": height, **given}
 

@@ -618,6 +618,20 @@ def test_altair_container_width_passes_through():
     assert sr.draw_structure().width == "container"
 
 
+@pytest.mark.parametrize("side", ["width", "height"])
+def test_altair_container_size_is_used_for_every_layer(side):
+    """A container size must not clash with the default size of other layers."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_structure(**{side: "container"})
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {node[side] for node in [canvas, *canvas.get("layer", [])] if side in node}
+    assert sizes == {"container"}
+
+
 def test_matplotlib_structure_width_is_unchanged():
     """Only Altair treats width as a chart dimension."""
     sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="matplotlib")
