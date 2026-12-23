@@ -779,7 +779,8 @@ def ModelController(
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
         solara.Button(
-            label="▶" if not playing.value else "❚❚",
+            # A model that stops by itself while playing leaves `playing` set
+            label="❚❚" if playing.value and running.value else "▶",
             color="primary",
             on_click=do_play_pause,
             disabled=not running.value or needs_reset.value,
