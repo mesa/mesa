@@ -1706,6 +1706,42 @@ def test_solara_viz_draws_property_layer_configured_after_render(backend):
         rc.close()
 
 
+def test_play_button_shows_play_after_the_model_stops(mocker):
+    """A model that stops while playing leaves the play button, not pause."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+
+    class StopsAfterThree(mesa.Model):
+        def step(self):
+            if self.time == 3:
+                self.stop()
+
+    model = StopsAfterThree(rng=42)
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            play_interval=solara.reactive(1),
+            render_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        deadline = time.monotonic() + 30
+        while rc.find(vw.Btn, children=["❚❚"]).widgets:
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        assert model.time == 3
+        play = rc.find(vw.Btn, children=["▶"]).widget
+        assert play.disabled
+        assert not rc.find(vw.Btn, children=["❚❚"]).widgets
+    finally:
+        rc.close()
+
+
 def test_playback_does_not_step_after_pause(mocker):
     """Pausing during the play interval must prevent further steps."""
     model = DummyModel()
@@ -1799,6 +1835,27 @@ def test_pause_and_play_during_a_step_keeps_one_play_loop(mocker):
     assert model.most_inside == 1
     assert len(set(model.threads[1:])) == 1
     assert model.time == len(model.threads)
+
+
+@pytest.mark.parametrize("button", ["Step", "▶"])
+def test_model_controller_advances_with_run_for(mocker, button):
+    """The controls make time pass with run_for, not by calling the model's step."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+    model = DummyModel()
+    model.step = Mock()
+    rc = _render_controller(model)
+    try:
+        _button(rc, button).click()
+        deadline = time.monotonic() + 5
+        while model.time == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if button == "▶":
+            _button(rc, "❚❚").click()
+        assert model.time > 0
+        model.step.assert_not_called()
+    finally:
+        rc.close()
 
 
 @pytest.mark.parametrize("button", ["Step", "▶"])

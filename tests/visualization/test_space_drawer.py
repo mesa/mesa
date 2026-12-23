@@ -20,7 +20,10 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
-from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.experimental.continuous_space import (
+    ContinuousSpace,
+    ContinuousSpaceAgent,
+)
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import (
@@ -574,6 +577,27 @@ class TestContinuousSpaceDrawer:
         with pytest.warns(UserWarning, match="unused with the Altair backend"):
             renderer.render()
             renderer.canvas.to_dict()
+
+    @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+    def test_draw_agents_uses_viz_dims_without_draw_structure(self, backend):  # noqa: D102
+        # See #4684: draw_agents() called without draw_structure() ignored the
+        # viz_dims passed to setup_structure().
+        model = Model(rng=42)
+        space = ContinuousSpace(
+            ((0, 10), (0, 100), (0, 1000)), torus=False, random=model.random
+        )
+        model.space = space
+        ContinuousSpaceAgent(space, model, position=(2.0, 20.0, 300.0))
+
+        renderer = SpaceRenderer(model, backend=backend)
+        renderer.setup_agents(lambda agent: AgentPortrayalStyle())
+        renderer.setup_structure(viz_dims=(1, 2))
+        renderer.draw_agents()
+
+        assert renderer.space_drawer.viz_dims == (1, 2)
+        if backend == "matplotlib":
+            offsets = renderer.agent_mesh.collections[0].get_offsets()
+            assert offsets.tolist() == [[20.0, 300.0]]
 
 
 class TestVoronoiSpaceDrawer:
