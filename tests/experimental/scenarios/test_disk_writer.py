@@ -374,7 +374,7 @@ def test_flush_durability_never_fsyncs(tmp_path, mocker):
 
 def test_fsync_durability_syncs_the_data_and_new_directory_entries(tmp_path, mocker):
     """Fsync mode syncs the new file's directories once, and the data after every run."""
-    fsync = mocker.patch("os.fsync")
+    fsync = mocker.spy(os, "fsync")
     writer = DiskStreamWriter(tmp_path, session="s1", durability="fsync")
     frame = pd.DataFrame({"x": [1]})
     directory_syncs = 0 if os.name == "nt" else 2  # outputs/results and outputs
@@ -384,6 +384,10 @@ def test_fsync_durability_syncs_the_data_and_new_directory_entries(tmp_path, moc
 
     writer.to_reference(RunId(1, -1), {"results": frame})  # stream already open
     assert fsync.call_count == directory_syncs + 2
+
+    with writer._file_for("results").open("rb") as source:
+        table = pa.ipc.open_stream(source).read_all()
+    assert table["scenario_id"].to_pylist() == [0, 1]
 
 
 def test_failed_directory_sync_leaves_no_stream_behind(tmp_path, mocker):
