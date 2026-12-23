@@ -22,6 +22,7 @@ combining agent-based modeling with event scheduling.
 from __future__ import annotations
 
 import itertools
+import logging
 import math
 import warnings
 from collections.abc import Callable
@@ -31,10 +32,14 @@ from heapq import heapify, heappop, heappush, nsmallest
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
+from mesa.mesa_logging import create_module_logger
 from mesa.utils import check_time, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Model
+
+
+_mesa_logger = create_module_logger()
 
 
 def _name_of(function: Callable[..., Any]) -> str:
@@ -58,6 +63,23 @@ def _track_owner(
         return True, None, None
     # A partial of an agent's method can die while the agent is still active.
     return True, _name_of(unwrapped), ref(owner)
+
+
+def _describe(function: Callable[..., Any]) -> str:
+    """Name a callback in a log message: its function, and its agent's id if any.
+
+    Only called once DEBUG is enabled, so building the name costs nothing otherwise.
+    """
+    unwrapped, owner = get_owner(function)
+    name = _name_of(unwrapped)
+    unique_id = getattr(owner, "unique_id", None)
+    return name if unique_id is None else f"{name} of agent {unique_id}"
+
+
+def _log_debug(message: str, time: float, *args: Any) -> None:
+    """Log at DEBUG with the model time as ``record.model_time``."""
+    # stacklevel=2 so the record points at the caller, not at this helper
+    _mesa_logger.debug(message, time, *args, extra={"model_time": time}, stacklevel=2)
 
 
 def _is_owner_gone(agent_owned: bool, agent_ref: ReferenceType[Any] | None) -> bool:
@@ -174,13 +196,28 @@ class Event:
         """Execute this event."""
         if not self._canceled:
             fn = self.fn() if self.fn is not None else None
+            debug = _mesa_logger.isEnabledFor(logging.DEBUG)
             if fn is None:
                 # An agent that was removed is collected right away, so a dead
                 # reference to its method is expected and stays silent.
                 if not _is_owner_gone(self._agent_owned, self._agent_ref):
                     _warn_callable_collected(self._fn_name, "event")
+                elif debug:
+                    _log_debug(
+                        "t=%s dropped event %s: its agent is gone",
+                        self.time,
+                        self.unique_id,
+                    )
             elif not _is_owner_removed(fn):
+                # A generator's event logs the call itself, once it knows the call
+                # happens: its function may belong to an agent removed meanwhile.
+                if debug and not isinstance(get_owner(fn)[1], EventGenerator):
+                    _log_debug("t=%s executing %s", self.time, _describe(fn))
                 fn(*self.function_args, **self.function_kwargs)
+            elif debug:
+                _log_debug(
+                    "t=%s dropped %s: its agent was removed", self.time, _describe(fn)
+                )
 
     def cancel(self) -> None:
         """Cancel this event.
@@ -426,7 +463,20 @@ class EventGenerator:
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
         fn = self.function() if self.function is not None else None
+        debug = _mesa_logger.isEnabledFor(logging.DEBUG)
         if fn is None or _is_owner_removed(fn):
+            if debug and fn is not None:
+                _log_debug(
+                    "t=%s dropped %s: its agent was removed",
+                    self.model.time,
+                    _describe(fn),
+                )
+            elif debug and _is_owner_gone(self._agent_owned, self._agent_ref):
+                _log_debug(
+                    "t=%s dropped %s: its agent is gone",
+                    self.model.time,
+                    self._fn_name or "a collected callable",
+                )
             # Cancel the generator if weakref is dead or its agent was removed.
             self._end(EventGeneratorState.CANCELED)
             # A dead callable is only worth a warning if its agent isn't gone: a
@@ -435,6 +485,8 @@ class EventGenerator:
                 _warn_callable_collected(self._fn_name, "event generator")
             return
 
+        if debug:
+            _log_debug("t=%s executing %s", self.model.time, _describe(fn))
         # Use up the count before the call, so a callback that pauses and
         # resumes this generator already sees the budget spent.
         self._execution_count += 1

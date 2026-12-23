@@ -443,6 +443,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """Mark the model stopped and tell its observers the run is over."""
         self._stop_requested = False
         self._stopped = True
+        _mesa_logger.info(
+            "t=%s stop() ended the run", self.time, extra={"model_time": self.time}
+        )
         self.notify("model", ModelSignals.RUN_ENDED)
 
     def remove_all_agents(self):
@@ -579,7 +582,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             ValueError: If duration or resulting target time is not finite.
             RuntimeError: If the model has been stopped.
         """
-        self._advance_time(self.time + duration)
+        self._run(self.time + duration)
 
     def run_until(self, end_time: float | int) -> None:
         """Run the model until the specified time.
@@ -604,4 +607,19 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
             return
 
+        self._run(end_time)
+
+    def _run(self, end_time: float | int) -> None:
+        """Advance to end_time, with an INFO message before and after."""
+        start = self.time
+        _mesa_logger.info(
+            "t=%s running until t=%s", start, end_time, extra={"model_time": start}
+        )
         self._advance_time(end_time)
+        # Returning is a pause: only stop() ends the run, and logs that itself.
+        _mesa_logger.info(
+            "t=%s returned from running until t=%s",
+            self.time,
+            end_time,
+            extra={"model_time": self.time},
+        )
