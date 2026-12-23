@@ -115,7 +115,7 @@ class Simulator:
         if self.model is not None:
             self.event_list.clear()
             self.model._simulator = None
-            self.model.time = self.start_time
+            self.model._set_time(self.start_time)
 
     def run_until(self, end_time: int | float) -> None:
         """Run the simulator until the end time.
@@ -151,7 +151,7 @@ class Simulator:
         except IndexError:
             return
 
-        self.model.time = event.time
+        self.model._set_time(event.time)
         event.execute()
 
     def run_for(self, time_delta: int | float):

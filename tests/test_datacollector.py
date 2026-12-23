@@ -730,11 +730,10 @@ class TestDataCollectorErrorHandling(unittest.TestCase):
         dc._collection_steps = []
 
         # Collect at Step 0
-        model.time = 0
         dc.collect(model)
 
         # Collect at Step 1 (update agent to ensure data changes)
-        model.time = 1
+        model.run_for(1)
         agent.wealth = 150
         dc.collect(model)
 
@@ -1192,7 +1191,7 @@ def test_agent_and_agenttype_reporters_mixed_types():
     # Mutable attributes must remain isolated from later mutations.
     w.items.append(3)
     w.wealth = 25
-    model.time = 1.0
+    model.run_for(1)
     dc._new_agent_reporter("wealth", lambda a: a.wealth + 1)
     dc._new_agenttype_reporter(Worker, "wealth", lambda a: a.wealth * 3)
     dc.collect(model)
@@ -1254,7 +1253,7 @@ def test_datacollector_pickle_with_string_agent_reporters():
 
     restored = pickle.loads(pickle.dumps(dc))  # noqa: S301
     agent.wealth = 99
-    model.time = 1.0
+    model.run_for(1)
     restored.collect(model)
 
     assert restored.get_agent_vars_dataframe()["wealth"].tolist() == [42, 99]
