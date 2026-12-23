@@ -75,6 +75,11 @@ class _MesaInteractiveShell(InteractiveShell):
         """Expose the user namespace under ``locals`` for compatibility."""
         return self.user_ns
 
+    def init_displayhook(self):
+        """Show results without the Out[0] in front of them."""
+        super().init_displayhook()
+        self.displayhook.write_output_prompt = lambda: None
+
     def init_sys_modules(self):
         """Leave ``__main__`` alone, so the user's own classes can still be pickled."""
 

@@ -48,6 +48,11 @@ def test_console_ipython_introspection_and_magic():
     magic_entry = console.get_entries()[-1]
     assert not magic_entry.is_error
 
+    console.execute_code("5", lambda _: None)
+    expr_entry = console.get_entries()[-1]
+    assert not expr_entry.is_error
+    assert expr_entry.output == "5\n"
+
 
 def test_console_stdin_does_not_hang_on_input():
     """Calling input() receives an immediate EOF instead of hanging."""
