@@ -479,6 +479,16 @@ def test_tram_model():  # noqa: D103
     assert ref() is None
 
 
+def test_epstein_defaults_show_outbursts():
+    """The default parameters should give outbursts of rebellion that die down."""
+    model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
+    model.run_for(60)
+
+    active = model.datacollector.get_model_vars_dataframe()["active"][20:]
+    assert active.max() > 40
+    assert active.min() < 10
+
+
 @pytest.mark.parametrize("max_iters", [10, 100])
 def test_epstein_max_iterations(max_iters):
     """The model should stop at the configured maximum iteration."""
