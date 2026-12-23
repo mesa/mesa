@@ -399,7 +399,24 @@ def setup_examples_pages():
         fh.write(content)
 
 
+# The notebooks link to their copy on main. Point those links at the branch or tag
+# Read the Docs is building, so that they open the version the reader is looking at.
+notebook_ref = "main"
+if os.environ.get("READTHEDOCS_VERSION_TYPE") in ("branch", "tag"):
+    notebook_ref = os.environ["READTHEDOCS_GIT_IDENTIFIER"]
+
+
+def set_notebook_ref(app, docname, source):
+    """Point the Colab and Binder links in a page at the version being built."""
+    for link in (
+        "colab.research.google.com/github/mesa/mesa/blob/{}/",
+        "mybinder.org/v2/gh/mesa/mesa/{}?",
+    ):
+        source[0] = source[0].replace(link.format("main"), link.format(notebook_ref))
+
+
 def setup(app):
+    app.connect("source-read", set_notebook_ref)
     setup_examples_pages()
 
 

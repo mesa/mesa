@@ -400,6 +400,21 @@ def test_torus_wraps_float32_point_above_upper_bound():
     np.testing.assert_array_equal(space._wrap_point(point), expected)
 
 
+@pytest.mark.parametrize(
+    ("point", "expected"),
+    [
+        ([11, 0.2], [1, 0.2]),
+        (np.array([[-1, 0.2], [3, 10], [4, 0.3]]), [[9, 0.2], [3, -10], [4, 0.3]]),
+    ],
+)
+def test_torus_preserves_interior_coordinates(point, expected):
+    """Wrapping one axis must preserve interior coordinates exactly."""
+    space = ContinuousSpace(
+        [[0, 10], [-10, 10]], torus=True, random=Model(rng=42).random
+    )
+    np.testing.assert_array_equal(space.torus_correct(point), expected)
+
+
 def test_torus_roundoff_keeps_position_in_bounds():
     """Moving just below the lower bound must not wrap past the upper bound."""
     model = Model(rng=42)

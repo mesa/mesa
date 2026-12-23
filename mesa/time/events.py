@@ -463,6 +463,9 @@ class EventGenerator:
             Exception: Whatever computing the interval raised; the generator
                 is then FAILED.
         """
+        if self.schedule.end is not None and self.model.time >= self.schedule.end:
+            self._end(EventGeneratorState.FINISHED)
+            return False
         try:
             next_time = self.model.time + self._get_interval()
         except Exception:
