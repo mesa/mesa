@@ -21,9 +21,9 @@ from mesa.experimental.data_collection import (
     BaseDataSet,
     DataRecorder,
     DataRegistry,
-    DatasetConfig,
     JSONDataRecorder,
     ParquetDataRecorder,
+    RecordingPolicy,
     SQLDataRecorder,
     TableDataSet,
 )
@@ -73,65 +73,15 @@ class CustomDataType:
         self.data = data
 
 
-def test_dataset_config_validation():
-    """Test window_size validation."""
-    # Valid window size
-    config = DatasetConfig(window_size=100)
-    assert config.window_size == 100
+def test_recorder_window_size_validation():
+    """window_size must be positive or None."""
+    model = MockModel(n=2)
+    assert DataRecorder(model, window_size=100).window_size == 100
+    assert DataRecorder(model, window_size=None).window_size is None
 
-    # None is valid
-    config = DatasetConfig(window_size=None)
-    assert config.window_size is None
-
-    # Invalid window sizes
-    with pytest.raises(ValueError):
-        DatasetConfig(window_size=0)
-
-    with pytest.raises(ValueError):
-        DatasetConfig(window_size=-10)
-
-
-def test_dataset_config_interval_validation():
-    """Test interval validation with zero and negative values."""
-    with pytest.raises(ValueError):
-        DatasetConfig(interval=0)
-
-    with pytest.raises(ValueError):
-        DatasetConfig(interval=-5)
-
-
-def test_dataset_config_time_validation():
-    """Test start_time and end_time validation."""
-    with pytest.raises(ValueError):
-        DatasetConfig(start_time=-1)
-
-    with pytest.raises(ValueError):
-        DatasetConfig(start_time=4, end_time=2)
-
-
-def test_dataset_config_should_collect_disabled():
-    """Test should_collect returns False when disabled."""
-    config = DatasetConfig(enabled=False)
-    assert not config.should_collect(0)
-    assert not config.should_collect(100)
-
-
-def test_dataset_config_should_collect_after_end_time():
-    """Test should_collect returns False after end_time."""
-    config = DatasetConfig(start_time=0, end_time=10)
-    assert config.should_collect(5)  # Within range
-    assert not config.should_collect(11)  # After end_time
-
-
-def test_dataset_config_update_next_collection_auto_disable():
-    """Test that updating next_collection auto-disables at end_time."""
-    config = DatasetConfig(interval=5, start_time=0, end_time=20)
-    assert config.enabled
-
-    # Update to time that would schedule next collection beyond end_time
-    config.update_next_collection(18)
-    assert config._next_collection == 23
-    assert not config.enabled  # Should auto-disable
+    for bad in (0, -10):
+        with pytest.raises(ValueError, match="window_size"):
+            DataRecorder(model, window_size=bad)
 
 
 def test_base_recorder_no_registry():
@@ -144,34 +94,34 @@ def test_base_recorder_no_registry():
 
 
 def test_base_recorder_config_dict_vs_dataclass():
-    """Test that config can be passed as dict or DatasetConfig."""
+    """Test that config can be passed as dict or RecordingPolicy."""
     model = MockModel(n=5)
 
     # Test with dict
     config1 = {"model_data": {"interval": 2, "start_time": 5}}
     recorder1 = DataRecorder(model, config=config1)
-    assert recorder1.configs["model_data"].interval == 2
-    assert recorder1.configs["model_data"].start_time == 5
+    assert recorder1.policies["model_data"].interval == 2
+    assert recorder1.policies["model_data"].start_time == 5
 
-    # Test with DatasetConfig object
-    config2 = {"model_data": DatasetConfig(interval=3, start_time=10)}
+    # Test with RecordingPolicy object
+    config2 = {"model_data": RecordingPolicy(interval=3, start_time=10)}
     recorder2 = DataRecorder(model, config=config2)
-    assert recorder2.configs["model_data"].interval == 3
-    assert recorder2.configs["model_data"].start_time == 10
+    assert recorder2.policies["model_data"].interval == 3
+    assert recorder2.policies["model_data"].start_time == 10
 
 
 def test_base_recorder_enable_disable_dataset():
     """Test enabling and disabling datasets."""
     model = MockModel(n=5)
-    recorder = DataRecorder(model, {"model_data": DatasetConfig()})
+    recorder = DataRecorder(model, {"model_data": RecordingPolicy()})
 
     # Disable a dataset
     recorder.disable_dataset("model_data")
-    assert not recorder.configs["model_data"].enabled
+    assert not recorder._recordings["model_data"].enabled
 
     # Enable it again
     recorder.enable_dataset("model_data")
-    assert recorder.configs["model_data"].enabled
+    assert recorder._recordings["model_data"].enabled
 
     # Test with nonexistent dataset
     with pytest.raises(KeyError):
@@ -185,7 +135,7 @@ def test_base_recorder_manual_collect():
     """Test manual collection via collect() method."""
     model = MockModel(n=5)
     recorder = DataRecorder(
-        model, {"model_data": DatasetConfig(), "agent_data": DatasetConfig()}
+        model, {"model_data": RecordingPolicy(), "agent_data": RecordingPolicy()}
     )
     recorder.clear()
 
@@ -207,7 +157,7 @@ def test_base_recorder_manual_collect_same_time_overwrites():
     manual call silently appends a duplicate row for that time.
     """
     model = MockModel(n=5)
-    recorder = DataRecorder(model, config={"agent_data": DatasetConfig()})
+    recorder = DataRecorder(model, config={"agent_data": RecordingPolicy()})
     recorder.clear()
 
     recorder.collect()
@@ -224,7 +174,7 @@ def test_base_recorder_manual_collect_same_time_overwrites():
 def test_base_recorder_manual_collect_distinct_times_append():
     """collect() calls at genuinely different times still each append."""
     model = MockModel(n=5)
-    recorder = DataRecorder(model, config={"agent_data": DatasetConfig()})
+    recorder = DataRecorder(model, config={"agent_data": RecordingPolicy()})
     recorder.clear()
 
     recorder.collect()
@@ -242,7 +192,9 @@ def test_manual_collect_before_start_time_keeps_the_schedule():
     model = Model(rng=3)
     model.value = 4
     model.data_registry.track_model(model, "state", fields=["value"])
-    recorder = DataRecorder(model, {"state": DatasetConfig(start_time=10, interval=5)})
+    recorder = DataRecorder(
+        model, {"state": RecordingPolicy(start_time=10, interval=5)}
+    )
 
     recorder.collect()
     model.run_for(12)
@@ -256,9 +208,9 @@ def test_base_recorder_get_all_dataframes():
     recorder = DataRecorder(
         model,
         {
-            "model_data": DatasetConfig(),
-            "agent_data": DatasetConfig(),
-            "numpy_data": DatasetConfig(),
+            "model_data": RecordingPolicy(),
+            "agent_data": RecordingPolicy(),
+            "numpy_data": RecordingPolicy(),
         },
     )
 
@@ -318,8 +270,9 @@ def test_custom_dataset_is_recorded_by_every_recorder(tmp_path, recorder_class):
         if recorder_class in (JSONDataRecorder, ParquetDataRecorder)
         else {}
     )
-    recorder = recorder_class(model, {"layer": DatasetConfig()}, **kwargs)
+    recorder = recorder_class(model, {"layer": RecordingPolicy()}, **kwargs)
     model.run_for(2)
+    model.stop()
 
     df = recorder.get_table_dataframe("layer")
     assert list(df.columns) == ["time", "x", "y", "value"]
@@ -346,13 +299,13 @@ def test_recorder_refuses_a_dataset_without_take_snapshot():
     dataset.name = "custom"
     model.data_registry.add_dataset(dataset)
     with pytest.raises(TypeError, match="take_snapshot"):
-        DataRecorder(model, {"custom": DatasetConfig()})
+        DataRecorder(model, {"custom": RecordingPolicy()})
 
 
 def test_data_recorder_empty_numpy_array():
     """Test storing empty numpy array."""
     model = MockModel(n=0)  # No agents
-    recorder = DataRecorder(model, {"numpy_data": DatasetConfig()})
+    recorder = DataRecorder(model, {"numpy_data": RecordingPolicy()})
     recorder.clear()
 
     # Try to collect with empty array
@@ -384,7 +337,9 @@ def test_data_recorder_empty_list():
 def test_data_recorder_window_eviction_numpy():
     """Test window eviction bookkeeping for numpy arrays."""
     model = MockModel(n=5)
-    recorder = DataRecorder(model, config={"numpy_data": DatasetConfig(window_size=2)})
+    recorder = DataRecorder(
+        model, config={"numpy_data": RecordingPolicy()}, window_size=2
+    )
     recorder.clear()
 
     # Fill window
@@ -399,7 +354,9 @@ def test_data_recorder_window_eviction_numpy():
 def test_data_recorder_window_eviction_list():
     """Test window eviction bookkeeping for list data."""
     model = MockModel(n=5)
-    recorder = DataRecorder(model, config={"agent_data": DatasetConfig(window_size=2)})
+    recorder = DataRecorder(
+        model, config={"agent_data": RecordingPolicy()}, window_size=2
+    )
     recorder.clear()
 
     # Fill window
@@ -414,7 +371,9 @@ def test_data_recorder_window_eviction_list():
 def test_data_recorder_window_eviction_dict():
     """Test window eviction bookkeeping for dict data."""
     model = MockModel(n=5)
-    recorder = DataRecorder(model, config={"model_data": DatasetConfig(window_size=2)})
+    recorder = DataRecorder(
+        model, config={"model_data": RecordingPolicy()}, window_size=2
+    )
     recorder.clear()
 
     # Fill window
@@ -452,7 +411,7 @@ def test_data_recorder_clear_single_dataset():
     """Test clearing specific dataset."""
     model = MockModel(n=5)
     recorder = DataRecorder(
-        model, {"model_data": DatasetConfig(), "agent_data": DatasetConfig()}
+        model, {"model_data": RecordingPolicy(), "agent_data": RecordingPolicy()}
     )
 
     model.step()
@@ -474,9 +433,9 @@ def test_data_recorder_clear_all_datasets():
     recorder = DataRecorder(
         model,
         {
-            "model_data": DatasetConfig(),
-            "agent_data": DatasetConfig(),
-            "numpy_data": DatasetConfig(),
+            "model_data": RecordingPolicy(),
+            "agent_data": RecordingPolicy(),
+            "numpy_data": RecordingPolicy(),
         },
     )
 
@@ -506,7 +465,7 @@ def test_data_recorder_get_table_dataframe_empty():
     recorder = DataRecorder(
         model,
         {
-            "model_data": DatasetConfig(),
+            "model_data": RecordingPolicy(),
         },
     )
     recorder.collect()
@@ -527,9 +486,9 @@ def test_json_recorder_numpy_types():
         recorder = JSONDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -552,7 +511,7 @@ def test_json_recorder_replaces_existing_file_on_first_save(tmp_path):
     filepath.write_text('[{"time": 0, "data": {"model_val": 10}}]')
 
     recorder = JSONDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, output_dir=tmp_path
+        MockModel(n=1), {"model_data": RecordingPolicy()}, output_dir=tmp_path
     )
     assert json.loads(filepath.read_text())[0]["data"]["model_val"] == 10
 
@@ -573,7 +532,7 @@ def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
     with pytest.raises(ValueError, match="already exists"):
         recorder_class(
             MockModel(n=1),
-            {"model_data": DatasetConfig()},
+            {"model_data": RecordingPolicy()},
             output_dir=tmp_path,
             if_exists="fail",
         )
@@ -592,7 +551,7 @@ def test_recorders_reject_invalid_if_exists(tmp_path, recorder_class):
     with pytest.raises(ValueError, match="if_exists"):
         recorder_class(
             MockModel(n=1),
-            {"model_data": DatasetConfig()},
+            {"model_data": RecordingPolicy()},
             if_exists="append",
             **kwargs,
         )
@@ -602,7 +561,7 @@ def test_json_recorder_numpy_dataset_keeps_agent_ids_and_field_names(tmp_path):
     """A numpy dataset is stored as named values per agent, as in the other recorders."""
     model = MockModel(n=3)
     recorder = JSONDataRecorder(
-        model, {"numpy_data": DatasetConfig()}, output_dir=tmp_path
+        model, {"numpy_data": RecordingPolicy()}, output_dir=tmp_path
     )
 
     model.step()
@@ -622,7 +581,7 @@ def test_json_recorder_numpy_dataset_ids_stay_aligned_after_removal(tmp_path):
     """Removing an agent swaps the last row in; each id must keep its own values."""
     model = MockModel(n=4)  # agent ids 1-4 hold value 0-3 (other_value is 2 * value)
     recorder = JSONDataRecorder(
-        model, {"numpy_data": DatasetConfig()}, output_dir=tmp_path
+        model, {"numpy_data": RecordingPolicy()}, output_dir=tmp_path
     )
     recorder.collect()
 
@@ -663,9 +622,9 @@ def test_json_recorder_clear():
         recorder = JSONDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -688,7 +647,7 @@ def test_json_recorder_keeps_recording_after_clear():
     with tempfile.TemporaryDirectory() as temp_dir:
         model = MockModel(n=2)
         recorder = JSONDataRecorder(
-            model, {"model_data": DatasetConfig()}, output_dir=temp_dir
+            model, {"model_data": RecordingPolicy()}, output_dir=temp_dir
         )
 
         model.step()
@@ -703,7 +662,7 @@ def test_json_recorder_clear_nonexistent_dataset():
     """Clearing an unknown dataset raises KeyError, like the other recorders."""
     with tempfile.TemporaryDirectory() as temp_dir:
         recorder = JSONDataRecorder(
-            MockModel(n=2), {"model_data": DatasetConfig()}, output_dir=temp_dir
+            MockModel(n=2), {"model_data": RecordingPolicy()}, output_dir=temp_dir
         )
 
         with pytest.raises(KeyError, match="nonexistent"):
@@ -713,11 +672,12 @@ def test_json_recorder_clear_nonexistent_dataset():
 def test_json_recorder_keeps_only_the_last_window_size_snapshots(tmp_path):
     """window_size bounds the snapshots JSONDataRecorder keeps, as in DataRecorder."""
     model = MockModel(n=2)
-    config = {"model_data": DatasetConfig(window_size=2)}
-    recorder = JSONDataRecorder(model, config, output_dir=tmp_path)
-    memory = DataRecorder(model, config)
+    config = {"model_data": RecordingPolicy()}
+    recorder = JSONDataRecorder(model, config, output_dir=tmp_path, window_size=2)
+    memory = DataRecorder(model, config, window_size=2)
 
     model.run_for(4)
+    model.stop()
 
     assert [time for time, _ in recorder.data["model_data"]] == [3.0, 4.0]
     assert (
@@ -753,9 +713,9 @@ def test_parquet_recorder_buffer_and_flush():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -788,9 +748,9 @@ def test_parquet_recorder_empty_buffer_flush():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -813,9 +773,9 @@ def test_parquet_recorder_append_to_existing():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -839,7 +799,7 @@ def test_parquet_recorder_replaces_existing_file_on_first_write(tmp_path):
     pd.DataFrame([{"time": 0, "model_val": 10}]).to_parquet(filepath)
 
     recorder = ParquetDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, output_dir=tmp_path
+        MockModel(n=1), {"model_data": RecordingPolicy()}, output_dir=tmp_path
     )
     recorder._flush_buffer("model_data")
     assert pd.read_parquet(filepath)["model_val"].tolist() == [10]
@@ -859,7 +819,7 @@ def test_parquet_recorder_hides_existing_output_until_first_write(tmp_path):
         tmp_path / "model_data.parquet"
     )
     recorder = ParquetDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, output_dir=tmp_path
+        MockModel(n=1), {"model_data": RecordingPolicy()}, output_dir=tmp_path
     )
     assert recorder.get_table_dataframe("model_data").empty
     assert recorder.summary()["model_data"]["rows"] == 0
@@ -886,9 +846,9 @@ def test_parquet_recorder_get_nonexistent_file():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -922,9 +882,9 @@ def test_parquet_recorder_summary_with_files():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -950,9 +910,9 @@ def test_parquet_recorder_summary_no_files():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -973,9 +933,9 @@ def test_parquet_recorder_cleanup_on_delete():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -997,7 +957,7 @@ def test_parquet_recorder_writes_buffers_at_exit(tmp_path):
         import sys
 
         from mesa import Agent, Model
-        from mesa.experimental.data_collection import DatasetConfig, ParquetDataRecorder
+        from mesa.experimental.data_collection import RecordingPolicy, ParquetDataRecorder
 
         # Not imported yet, as with older pandas: the write at exit must not need it
         sys.modules.pop("concurrent.futures.thread", None)
@@ -1008,8 +968,9 @@ def test_parquet_recorder_writes_buffers_at_exit(tmp_path):
         model = Model(rng=1)
         Walker.create_agents(model, 3)
         model.data_registry.track_agents(model.agents, "agents", fields=["value"])
-        recorder = ParquetDataRecorder(model, {"agents": DatasetConfig()})
+        recorder = ParquetDataRecorder(model, {"agents": RecordingPolicy()})
         model.run_for(10)
+        model.stop()
     """)
     subprocess.run([sys.executable, "-c", script], cwd=tmp_path, check=True)
 
@@ -1026,9 +987,9 @@ def test_parquet_recorder_dict_data_storage():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -1052,9 +1013,9 @@ def test_parquet_recorder_list_data_storage():
         recorder = ParquetDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             output_dir=temp_dir,
         )
@@ -1076,9 +1037,9 @@ def test_sql_recorder_store_empty_numpy():
     recorder = SQLDataRecorder(
         model,
         {
-            "model_data": DatasetConfig(),
-            "agent_data": DatasetConfig(),
-            "numpy_data": DatasetConfig(),
+            "model_data": RecordingPolicy(),
+            "agent_data": RecordingPolicy(),
+            "numpy_data": RecordingPolicy(),
         },
         db_path=":memory:",
     )
@@ -1113,9 +1074,9 @@ def test_sql_recorder_numpy_with_time_column():
     recorder = SQLDataRecorder(
         model,
         {
-            "model_data": DatasetConfig(),
-            "agent_data": DatasetConfig(),
-            "numpy_data": DatasetConfig(),
+            "model_data": RecordingPolicy(),
+            "agent_data": RecordingPolicy(),
+            "numpy_data": RecordingPolicy(),
         },
         db_path=":memory:",
     )
@@ -1151,7 +1112,7 @@ def test_sql_recorder_returns_values_with_the_type_they_were_recorded_with():
     )
     recorder = SQLDataRecorder(
         model,
-        {"model_data": DatasetConfig(), "agent_data": DatasetConfig()},
+        {"model_data": RecordingPolicy(), "agent_data": RecordingPolicy()},
         db_path=":memory:",
     )
 
@@ -1172,7 +1133,7 @@ def test_sql_recorder_numpy_agent_id_is_integer():
     """unique_id of a numpy dataset is an integer column, as in the other recorders."""
     model = MockModel(n=3)
     recorder = SQLDataRecorder(
-        model, {"numpy_data": DatasetConfig()}, db_path=":memory:"
+        model, {"numpy_data": RecordingPolicy()}, db_path=":memory:"
     )
 
     model.step()
@@ -1197,9 +1158,9 @@ def test_sql_recorder_get_empty_dataset():
     recorder = SQLDataRecorder(
         model,
         {
-            "model_data": DatasetConfig(),
-            "agent_data": DatasetConfig(),
-            "numpy_data": DatasetConfig(),
+            "model_data": RecordingPolicy(),
+            "agent_data": RecordingPolicy(),
+            "numpy_data": RecordingPolicy(),
         },
         db_path=":memory:",
     )
@@ -1229,9 +1190,9 @@ def test_sql_recorder_summary_no_tables():
     recorder = SQLDataRecorder(
         model,
         {
-            "model_data": DatasetConfig(),
-            "agent_data": DatasetConfig(),
-            "numpy_data": DatasetConfig(),
+            "model_data": RecordingPolicy(),
+            "agent_data": RecordingPolicy(),
+            "numpy_data": RecordingPolicy(),
         },
         db_path=":memory:",
     )
@@ -1279,9 +1240,9 @@ def test_sql_recorder_with_file_database():
         recorder = SQLDataRecorder(
             model,
             {
-                "model_data": DatasetConfig(),
-                "agent_data": DatasetConfig(),
-                "numpy_data": DatasetConfig(),
+                "model_data": RecordingPolicy(),
+                "agent_data": RecordingPolicy(),
+                "numpy_data": RecordingPolicy(),
             },
             db_path=db_path,
         )
@@ -1304,13 +1265,13 @@ def test_sql_recorder_replaces_existing_table_on_first_write(tmp_path):
     """The first non-empty write replaces an old table; later writes append."""
     db_path = tmp_path / "runs.sqlite"
     first = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        MockModel(n=1), {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     first._store_dataset_snapshot("model_data", 0, make_snapshot(0, model_val=[10]))
     first.conn.close()
 
     recorder = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        MockModel(n=1), {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     recorder._store_dataset_snapshot("model_data", 1, make_snapshot(1, model_val=[]))
     with closing(sqlite3.connect(db_path)) as conn:
@@ -1329,13 +1290,13 @@ def test_sql_recorder_hides_existing_output_until_first_write(tmp_path):
     """A new SQL recorder reports no rows before its first write."""
     db_path = tmp_path / "runs.sqlite"
     first = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        MockModel(n=1), {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     first._store_dataset_snapshot("model_data", 0, make_snapshot(0, model_val=[10]))
     first.conn.close()
 
     recorder = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        MockModel(n=1), {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     assert recorder.get_table_dataframe("model_data").empty
     assert recorder.summary()["model_data"]["rows"] == 0
@@ -1346,9 +1307,10 @@ def test_sql_recorder_rejects_existing_table(tmp_path):
     """SQL if_exists='fail' rejects an exactly-named existing table at construction."""
     db_path = tmp_path / "runs.sqlite"
     model = Model()
-    model.data_registry.track_model(model, "model_data", fields=["running"])
+    model.value = 1
+    model.data_registry.track_model(model, "model_data", fields=["value"])
     first = SQLDataRecorder(
-        model, {"model_data": DatasetConfig()}, db_path=str(db_path)
+        model, {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     first.collect()
     first.conn.close()
@@ -1356,7 +1318,7 @@ def test_sql_recorder_rejects_existing_table(tmp_path):
     with pytest.raises(ValueError, match="Dataset table already exists: model_data"):
         SQLDataRecorder(
             MockModel(n=1),
-            {"model_data": DatasetConfig()},
+            {"model_data": RecordingPolicy()},
             db_path=str(db_path),
             if_exists="fail",
         )
@@ -1374,7 +1336,7 @@ def test_sql_recorder_fail_mode_casing_variant_fails_on_first_write(tmp_path):
     model.value = 10
     model.data_registry.track_model(model, "Model_Data", fields=["value"])
     first = SQLDataRecorder(
-        model, {"Model_Data": DatasetConfig()}, db_path=str(db_path), if_exists="fail"
+        model, {"Model_Data": RecordingPolicy()}, db_path=str(db_path), if_exists="fail"
     )
     first.collect()
     first.conn.close()
@@ -1383,7 +1345,10 @@ def test_sql_recorder_fail_mode_casing_variant_fails_on_first_write(tmp_path):
     model2.value = 20
     model2.data_registry.track_model(model2, "model_data", fields=["value"])
     second = SQLDataRecorder(
-        model2, {"model_data": DatasetConfig()}, db_path=str(db_path), if_exists="fail"
+        model2,
+        {"model_data": RecordingPolicy()},
+        db_path=str(db_path),
+        if_exists="fail",
     )
     with pytest.raises(sqlite3.OperationalError, match="already exists"):
         second.collect()
@@ -1401,7 +1366,7 @@ def test_sql_recorder_allows_if_exists_fail_for_new_table(tmp_path):
     """SQL if_exists='fail' allows recorder creation when no table exists."""
     recorder = SQLDataRecorder(
         MockModel(n=1),
-        {"model_data": DatasetConfig()},
+        {"model_data": RecordingPolicy()},
         db_path=str(tmp_path / "runs.sqlite"),
         if_exists="fail",
     )
@@ -1414,13 +1379,13 @@ def test_sql_recorder_ignores_empty_snapshot(tmp_path):
     """Empty snapshots preserve existing SQL output until a write."""
     db_path = tmp_path / "runs.sqlite"
     first = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        MockModel(n=1), {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     first._store_dataset_snapshot("model_data", 0, make_snapshot(0, model_val=[10]))
     first.conn.close()
 
     recorder = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        MockModel(n=1), {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     recorder._store_dataset_snapshot("model_data", 1, make_snapshot(1, model_val=[]))
 
@@ -1434,13 +1399,13 @@ def test_sql_recorder_rolls_back_failed_first_write(tmp_path, monkeypatch):
     """A failed first write preserves the previous table and metadata."""
     db_path = tmp_path / "runs.sqlite"
     first = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        MockModel(n=1), {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     first._store_dataset_snapshot("model_data", 0, make_snapshot(0, model_val=[10]))
     first.conn.close()
 
     recorder = SQLDataRecorder(
-        MockModel(n=1), {"model_data": DatasetConfig()}, db_path=str(db_path)
+        MockModel(n=1), {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
 
     def fail_insert(*args, **kwargs):
@@ -1472,14 +1437,14 @@ def test_sql_recorder_reuses_path_through_public_collection(tmp_path):
 
     first_model = MockModel(n=1)
     first = SQLDataRecorder(
-        first_model, {"model_data": DatasetConfig()}, db_path=str(db_path)
+        first_model, {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     first_model.step()
     first.conn.close()
 
     second_model = MockModel(n=1)
     second = SQLDataRecorder(
-        second_model, {"model_data": DatasetConfig()}, db_path=str(db_path)
+        second_model, {"model_data": RecordingPolicy()}, db_path=str(db_path)
     )
     assert second.get_table_dataframe("model_data").empty
     second_model.step()
@@ -1494,11 +1459,12 @@ def test_recorder_with_disabled_dataset():
     model = MockModel(n=5)
 
     config = {
-        "model_data": DatasetConfig(enabled=False),
-        "agent_data": DatasetConfig(enabled=True),
+        "model_data": RecordingPolicy(),
+        "agent_data": RecordingPolicy(),
     }
 
     recorder = DataRecorder(model, config=config)
+    recorder.disable_dataset("model_data")
     recorder.clear()
 
     model.step()
@@ -1514,7 +1480,7 @@ def test_recorder_end_time_behavior():
     """Test that collection stops at end_time."""
     model = MockModel(n=5)
 
-    config = {"model_data": DatasetConfig(interval=1, start_time=0, end_time=2)}
+    config = {"model_data": RecordingPolicy(interval=1, start_time=0, end_time=2)}
 
     recorder = DataRecorder(model, config=config)
     recorder.clear()
@@ -1536,7 +1502,7 @@ def test_recorder_start_time_behavior():
     """Test that collection starts at start_time."""
     model = MockModel(n=5)
 
-    config = {"model_data": DatasetConfig(interval=1, start_time=2)}
+    config = {"model_data": RecordingPolicy(interval=1, start_time=2)}
 
     recorder = DataRecorder(model, config=config)
 
@@ -1569,7 +1535,7 @@ def test_data_recorder_overwrite_keeps_earlier_snapshot():
     model = Model()
     LeavingAgent.create_agents(model, 2, leave_at=2.5)
     model.data_registry.track_agents(model.agents, "agents", fields=["value"])
-    recorder = DataRecorder(model, {"agents": DatasetConfig()})
+    recorder = DataRecorder(model, {"agents": RecordingPolicy()})
 
     model.run_for(3)  # no agents left when the run ends at 3
     model.run_for(1)  # 3 is recorded again
@@ -1583,7 +1549,9 @@ def test_json_recorder_skips_empty_snapshots(tmp_path):
     model = Model()
     LeavingAgent.create_agents(model, 2, leave_at=0.5)
     model.data_registry.track_agents(model.agents, "agents", fields=["value"])
-    recorder = JSONDataRecorder(model, {"agents": DatasetConfig()}, output_dir=tmp_path)
+    recorder = JSONDataRecorder(
+        model, {"agents": RecordingPolicy()}, output_dir=tmp_path
+    )
 
     model.run_for(2)
 
@@ -1606,7 +1574,7 @@ def test_empty_recording_has_the_dataset_columns(tmp_path, recorder_class):
     )
     recorder = recorder_class(
         model,
-        {"model_data": DatasetConfig(start_time=10), "agent_data": DatasetConfig()},
+        {"model_data": RecordingPolicy(start_time=10), "agent_data": RecordingPolicy()},
         **kwargs,
     )
     model.remove_all_agents()
@@ -1630,7 +1598,7 @@ def test_empty_recording_has_the_dataset_columns(tmp_path, recorder_class):
     [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
 )
 def test_run_ended(tmp_path, recorder_class):
-    """A run ending between scheduled collections records nothing at the end time."""
+    """Only stop() adds the final row, and only when it fits the schedule."""
     model = MockModel()
 
     # Setup kwargs based on recorder type (file paths vs memory)
@@ -1641,7 +1609,7 @@ def test_run_ended(tmp_path, recorder_class):
         kwargs["db_path"] = ":memory:"
 
     recorder = recorder_class(
-        model, config={"model_data": DatasetConfig(interval=2)}, **kwargs
+        model, config={"model_data": RecordingPolicy(interval=2)}, **kwargs
     )
 
     model.run_for(3.0)
@@ -1655,6 +1623,12 @@ def test_run_ended(tmp_path, recorder_class):
     model.run_for(1.0)
 
     df = recorder.get_table_dataframe("model_data")
+    assert df["time"].tolist() == [0.0, 2.0]
+
+    # stopping at 4.0 lands on a scheduled collection time
+    model.stop()
+
+    df = recorder.get_table_dataframe("model_data")
     times = df["time"].tolist()
 
     assert times == [0.0, 2.0, 4.0]
@@ -1662,9 +1636,8 @@ def test_run_ended(tmp_path, recorder_class):
 
     # Check for disabled dataset
     model = MockModel()
-    recorder = DataRecorder(
-        model, config={"model_data": DatasetConfig(interval=2, enabled=False)}
-    )
+    recorder = DataRecorder(model, config={"model_data": RecordingPolicy(interval=2)})
+    recorder.disable_dataset("model_data")
     model.run_for(3.0)
     df = recorder.get_table_dataframe("model_data")
     assert df.empty
@@ -1689,10 +1662,11 @@ def test_run_ended_respects_interval(tmp_path, recorder_class, stop_time, expect
         kwargs["db_path"] = ":memory:"
 
     recorder = recorder_class(
-        model, config={"model_data": DatasetConfig(interval=5)}, **kwargs
+        model, config={"model_data": RecordingPolicy(interval=5)}, **kwargs
     )
 
     model.run_for(stop_time)
+    model.stop()
 
     assert recorder.get_table_dataframe("model_data")["time"].tolist() == expected
 
@@ -1702,7 +1676,7 @@ def test_run_ended_respects_interval(tmp_path, recorder_class, stop_time, expect
     [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
 )
 def test_run_ended_records_nothing_when_user_disables_dataset(tmp_path, recorder_class):
-    """An explicit enabled=False records nothing, run end included."""
+    """A disabled dataset records nothing, run end included."""
     model = MockModel()
 
     kwargs = {}
@@ -1713,9 +1687,10 @@ def test_run_ended_records_nothing_when_user_disables_dataset(tmp_path, recorder
 
     recorder = recorder_class(
         model,
-        config={"model_data": DatasetConfig(interval=5, end_time=13, enabled=False)},
+        config={"model_data": RecordingPolicy(interval=5, end_time=13)},
         **kwargs,
     )
+    recorder.disable_dataset("model_data")
 
     model.run_for(12)
 
@@ -1749,7 +1724,7 @@ def test_numpy_agent_dataset_keeps_integer_precision(
         if recorder_class in (JSONDataRecorder, ParquetDataRecorder)
         else {}
     )
-    recorder = recorder_class(model, {"numpy_data": DatasetConfig()}, **kwargs)
+    recorder = recorder_class(model, {"numpy_data": RecordingPolicy()}, **kwargs)
     try:
         recorder.collect()
         df = recorder.get_table_dataframe("numpy_data")
@@ -1768,7 +1743,7 @@ def test_numpy_agent_dataset_refuses_unsigned_values_beyond_int64():
         MockAgent, "numpy_data", fields="value", dtype=np.uint64
     )
     agent = MockAgent(model, 0)
-    recorder = DataRecorder(model, {"numpy_data": DatasetConfig()})
+    recorder = DataRecorder(model, {"numpy_data": RecordingPolicy()})
     try:
         agent.value = 2**63 + 1
         with pytest.raises(TypeError, match="column 'value' of DataSet 'numpy_data'"):
@@ -1797,15 +1772,16 @@ def test_run_ended_respects_start_time(tmp_path, recorder_class, run_method, sto
     if recorder_class in [JSONDataRecorder, ParquetDataRecorder]:
         kwargs["output_dir"] = tmp_path
     recorder = recorder_class(
-        model, {"state": DatasetConfig(start_time=10, interval=5)}, **kwargs
+        model, {"state": RecordingPolicy(start_time=10, interval=5)}, **kwargs
     )
 
     getattr(model, run_method)(stop_time)
+    model.stop()
 
     data = recorder.get_table_dataframe("state")
     if stop_time < 10:
         assert data.empty
-        assert recorder.configs["state"]._last_collection == -1
+        assert recorder._recordings["state"].last_time is None
     else:
         assert data["time"].tolist() == [10]
         assert data["value"].tolist() == [4]
@@ -1817,7 +1793,9 @@ def test_run_ended_before_start_can_resume(run_method):
     model = Model(rng=3)
     model.value = 4
     model.data_registry.track_model(model, "state", fields=["value"])
-    recorder = DataRecorder(model, {"state": DatasetConfig(start_time=10, interval=5)})
+    recorder = DataRecorder(
+        model, {"state": RecordingPolicy(start_time=10, interval=5)}
+    )
 
     getattr(model, run_method)(2)
     assert recorder.get_table_dataframe("state").empty
@@ -1833,7 +1811,8 @@ def test_run_ended_before_start_can_resume(run_method):
 @pytest.mark.parametrize(
     ("config", "attach_at", "expected_times"),
     [
-        ({"interval": 0.5, "end_time": 0.7}, 0, [0.0]),  # time steps over 0.5
+        # 0.5 lies between two times, so it holds the state at 0
+        ({"interval": 0.5, "end_time": 0.7}, 0, [0.0, 0.5]),
         ({"end_time": 3}, 5, []),  # recorder attached after end_time
     ],
 )
@@ -1848,7 +1827,7 @@ def test_no_snapshot_after_end_time(
     kwargs = {}
     if recorder_class in [JSONDataRecorder, ParquetDataRecorder]:
         kwargs["output_dir"] = tmp_path
-    recorder = recorder_class(model, {"state": DatasetConfig(**config)}, **kwargs)
+    recorder = recorder_class(model, {"state": RecordingPolicy(**config)}, **kwargs)
 
     model.run_until(8)
 
@@ -1885,6 +1864,7 @@ def test_table_dataset_rows_recorded_once(recorder_cls, tmp_path):
     """Rows of a TableDataSet are recorded once, stamped with the time they were added."""
     model = EventModel(recorder_cls, tmp_path)
     model.run_for(3)
+    model.stop()
 
     df = model.recorder.get_table_dataframe("events")
     assert len(df) == 3
@@ -1910,6 +1890,7 @@ def test_table_dataset_collect_at_recorded_time(recorder_cls, tmp_path):
     model.run_for(2)
     model.recorder.collect()
     model.run_for(1)
+    model.stop()
 
     df = model.recorder.get_table_dataframe("events")
     assert list(df["what"]) == [1, 2, 3]
@@ -1921,7 +1902,9 @@ def test_table_dataset_overwrite_keeps_recorded_rows(recorder_cls, tmp_path):
     """An overwrite never deletes the recorded rows of an append-only dataset."""
     model = EventModel(recorder_cls, tmp_path)
     model.run_for(2)
-    model.recorder._record_dataset("events", model.time, is_overwrite=True)
+    # a second snapshot at the same time replaces the first, except for
+    # appended rows
+    model.recorder.collect()
 
     df = model.recorder.get_table_dataframe("events")
     assert list(df["what"]) == [1, 2]
@@ -1946,12 +1929,13 @@ def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
         model.data_registry.track_agents(model.agents, "agents", fields=["value"])
     agent = TrackedAgent(model)
     db_path = tmp_path / "snapshots.db"
-    recorder = SQLDataRecorder(model, {"agents": DatasetConfig()}, db_path=db_path)
+    recorder = SQLDataRecorder(model, {"agents": RecordingPolicy()}, db_path=db_path)
     try:
         model.run_for(1)
+        recorder.collect()  # a snapshot at time 1
         assert recorder.get_table_dataframe("agents")["time"].tolist() == [0, 1]
         agent.remove()
-        model.run_for(1)  # overwrite the previous run-end snapshot with no agents
+        recorder.collect()  # overwrite the snapshot at time 1 with no agents
         assert recorder.get_table_dataframe("agents")["time"].tolist() == [0]
     finally:
         recorder.conn.close()
@@ -1982,7 +1966,7 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
         model.value = 1.0
         model.data_registry.track_model(model, "state", fields="value")
     db_path = tmp_path / "snapshots.db"
-    recorder = SQLDataRecorder(model, {"state": DatasetConfig()}, db_path=db_path)
+    recorder = SQLDataRecorder(model, {"state": RecordingPolicy()}, db_path=db_path)
     expected = [(0.0, 1.0), (1.0, 1.0)]
     try:
         model.run_for(1)
@@ -2032,6 +2016,7 @@ def test_continuous_state_recorded_at_its_own_time():
     recorder = DataRecorder(model)
     model.data_registry.track_agents(model.agents, "charge", "charge").record(recorder)
     model.run_for(3)
+    model.stop()
 
     df = recorder.get_table_dataframe("charge")
     assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
@@ -2066,17 +2051,18 @@ def test_event_scheduled_by_time_advancing_handler_is_recorded(recorder_first):
     model = Counter()
     model.data_registry.track_model(model, "state", fields=["value"])
     if recorder_first:
-        recorder = DataRecorder(model, {"state": DatasetConfig()})
+        recorder = DataRecorder(model, {"state": RecordingPolicy()})
         model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
     else:
         model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
-        recorder = DataRecorder(model, {"state": DatasetConfig()})
+        recorder = DataRecorder(model, {"state": RecordingPolicy()})
 
     model.run_for(2)
+    model.stop()
 
     df = recorder.get_table_dataframe("state")
-    # times 0 and 1 include the extra event; time 2 is the end of the run, where
-    # time doesn't advance further, so no extra event is scheduled there
+    # times 0 and 1 include the extra event; time 2 is where the run is stopped,
+    # where time doesn't advance further, so no extra event is scheduled there
     assert df["time"].tolist() == [0.0, 1.0, 2.0]
     assert df["value"].tolist() == [10, 20, 20]
 
@@ -2087,7 +2073,9 @@ def test_value_that_cannot_be_recorded_raises_at_collection(tmp_path, existing_f
     model = Model()
     model.value = 1
     model.data_registry.track_model(model, "state", fields=["value"])
-    recorder = JSONDataRecorder(model, {"state": DatasetConfig()}, output_dir=tmp_path)
+    recorder = JSONDataRecorder(
+        model, {"state": RecordingPolicy()}, output_dir=tmp_path
+    )
     model.step()
     destination = tmp_path / "state.json"
     if existing_file:
@@ -2132,6 +2120,35 @@ def _recorder_for(kind, model, tmp_path, config=None):
             return SQLDataRecorder(model, config)
 
 
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize("stop_in_event", [False, True])
+def test_stop_before_time_advances(tmp_path, kind, stop_in_event):
+    """Discard the announced advance and record the state at the actual stop."""
+    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+
+    model = MockModel()
+    policy = RecordingPolicy(interval=0.5)
+    recorder = _recorder_for(kind, model, tmp_path, {"model_data": policy})
+
+    def finish():
+        model.model_val = 42
+        model.stop()
+
+    def on_advancing(signal):
+        if model.time == 1:
+            if stop_in_event:
+                model.schedule_event(finish, at=model.time)
+            else:
+                model.stop()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.run_until(2)
+
+    df = recorder.get_table_dataframe("model_data")
+    assert df["time"].tolist() == [0, 0.5, 1]
+    assert df["model_val"].tolist() == [0, 0, 42 if stop_in_event else 0]
+
+
 def _model_with_dataset():
     """Return a model with one tracked dataset called agents."""
     model = Model()
@@ -2162,7 +2179,7 @@ def test_dataset_already_recorded_is_refused(kind, entry, tmp_path):
     model, dataset = _model_with_dataset()
     if entry == "config":
         recorder = _recorder_for(
-            kind, model, tmp_path, config={"agents": DatasetConfig()}
+            kind, model, tmp_path, config={"agents": RecordingPolicy()}
         )
     else:
         recorder = _recorder_for(kind, model, tmp_path)
@@ -2185,14 +2202,14 @@ def test_dataset_of_another_model_is_refused(kind, entry, tmp_path):
 
     if entry == "config":
         with pytest.raises(ValueError, match="not in this model's data registry"):
-            _recorder_for(kind, model, tmp_path, config={"foreign": DatasetConfig()})
+            _recorder_for(kind, model, tmp_path, config={"foreign": RecordingPolicy()})
         return
 
     recorder = _recorder_for(kind, model, tmp_path)
     with pytest.raises(ValueError, match="not in this model's data registry"):
         _record_through(recorder, foreign, entry)
 
-    assert "foreign" not in recorder.configs
+    assert "foreign" not in recorder.policies
     model.step()
 
 
@@ -2236,13 +2253,14 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     model = MockModel(n=100)
     recorder = ParquetDataRecorder(
         model,
-        {"agent_data": DatasetConfig()},
+        {"agent_data": RecordingPolicy()},
         output_dir=tmp_path,
     )
 
     assert recorder.summary()["agent_data"]["rows"] == 0
 
     model.run_for(2)
+    recorder.collect()  # a snapshot at the run's end time
 
     summary = recorder.summary()["agent_data"]
 
@@ -2259,6 +2277,7 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     assert recorder.summary()["agent_data"]["rows"] == 300
 
     model.run_for(1)
+    recorder.collect()
 
     assert recorder.summary()["agent_data"]["rows"] == 400
 

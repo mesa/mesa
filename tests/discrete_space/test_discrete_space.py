@@ -934,6 +934,36 @@ def test_grid_validate_parameters():
         OrthogonalMooreGrid((5, 5), capacity="invalid", random=random.Random(42))
 
 
+def test_grid_accepts_numpy_integer_dimensions():
+    """Grid dimensions accept NumPy integers and are stored as plain Python ints."""
+    grid = OrthogonalMooreGrid((np.int64(3), np.int32(2)), random=random.Random(42))
+    assert grid.dimensions == [3, 2]
+    assert all(type(dim) is int for dim in grid.dimensions)
+    assert (grid.width, grid.height) == (3, 2)
+    assert len(list(grid.all_cells)) == 6
+
+    grid = OrthogonalMooreGrid(np.array([2, 2]), random=random.Random(42))
+    assert grid.dimensions == [2, 2]
+
+    grid = HexGrid((np.int64(2), np.int64(2)), random=random.Random(42))
+    assert grid.dimensions == [2, 2]
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((True, 2), random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((np.bool_(True), 2), random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((np.int64(0), 2), random=random.Random(42))
+
+
 def test_agents_property():
     """Test agents property for Discrete Spaces."""
     n = 10
@@ -3069,6 +3099,20 @@ def test_voronoi_leaves_the_callers_centroids_writeable() -> None:
     centroids[0] = [99.0, 99.0]
     assert grid.centroids_coordinates[0].tolist() == _VORONOI_CENTROIDS[0]
     assert not grid.centroids_coordinates.flags.writeable
+
+
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_voronoi_centroids_remain_read_only(method) -> None:
+    """Copying or pickling a grid preserves its read-only centroids."""
+    grid = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
+    if method == "deepcopy":
+        restored = copy.deepcopy(grid)
+    else:
+        restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
+
+    assert restored.centroids_coordinates.flags.writeable is False
+    with pytest.raises(ValueError, match="read-only"):
+        restored.centroids_coordinates[0, 0] = 5.0
 
 
 def test_voronoi_cell_positions_are_read_only_arrays() -> None:

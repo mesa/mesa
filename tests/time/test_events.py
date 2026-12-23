@@ -1199,6 +1199,33 @@ class TestEventGeneratorExecution:
         assert fn.call_count == 3  # t=0, 1, 2
         assert gen.state is EventGeneratorState.FINISHED
 
+    def test_no_interval_at_end(self, setup):
+        """The final visit needs no further interval."""
+        model, fn = setup
+        visits = []
+        fn.side_effect = lambda: visits.append(model.time)
+        gaps = iter([2, 3])
+        schedule = Schedule(start=0, end=5, interval=lambda m: next(gaps))
+        gen = model.schedule_recurring(fn, schedule)
+
+        model.run_for(6)
+
+        assert visits == [0.0, 2.0, 5.0]
+        assert gen.state is EventGeneratorState.FINISHED
+        assert gen.execution_count == 3
+
+    def test_no_interval_draw_at_end(self, setup):
+        """A visit at end leaves the RNG untouched."""
+        model, fn = setup
+        schedule = Schedule(start=5, end=5, interval=lambda m: m.random.randint(1, 5))
+        model.schedule_recurring(fn, schedule)
+        state = model.random.getstate()
+
+        model.run_for(6)
+
+        fn.assert_called_once()
+        assert model.random.getstate() == state
+
     def test_first_event_after_end_does_not_fire(self, setup):
         """A generator whose first event would fall after schedule.end never fires."""
         model, fn = setup
