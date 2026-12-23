@@ -1713,8 +1713,8 @@ def test_play_button_shows_play_after_the_model_stops(mocker):
 
     class StopsAfterThree(mesa.Model):
         def step(self):
-            super().step()
-            self.running = self.time < 3
+            if self.time == 3:
+                self.stop()
 
     model = StopsAfterThree(rng=42)
 
