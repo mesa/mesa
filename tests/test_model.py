@@ -94,6 +94,28 @@ def test_stop_outside_a_run_ends_it_immediately():
     assert ended == [1]
 
 
+def test_explicit_stop_after_step_requests_stop_and_raises():
+    """A failed step must not disable an explicit stop."""
+
+    class FailingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("step failed")
+
+    model = FailingModel()
+    on_ended = Mock()
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    with pytest.raises(ValueError, match="step failed"):
+        model.run_for(10)
+
+    model.stop()
+    assert model.stopped
+    assert model.time == 1.0
+    model.stop()
+    on_ended.assert_called_once()
+
+
 def test_stop_skips_the_rest_of_the_current_time():
     """An event still due at the stopping time does not run."""
     model = Model()
