@@ -1,3 +1,4 @@
+from mesa.experimental.meta_agents.meta_agent import MetaAgent
 """Tests for the meta-agents membership manager."""
 
 import gc
@@ -1011,3 +1012,13 @@ def test_user_agent_removed_observer_is_notified_once():
     assert observer.seen[0][0] is member
     assert observer.seen[0][1] == set()
     assert group in model.agents
+
+def test_create_meta_agent_with_meta_agent_base():
+    model = Model()
+    meta_agents = MetaAgents(model)
+    a1 = Agent(model)
+    a2 = Agent(model)
+    group = meta_agents.create('Group', [a1, a2], mesa_agent_type=MetaAgent)
+    assert isinstance(group, MetaAgent)
+    assert group in model.agents
+    assert type(group).__bases__ == (MetaAgent,)
