@@ -48,6 +48,32 @@ class FailureInfo:
     traceback: str
 
 
+class TooManyFailuresException(MesaException):
+    """Raised when more runs failed than ``max_failures`` of run_scenarios allows."""
+
+    def __init__(
+        self, n_failed: int, n_scenarios: int, n_pending: int, first: FailureInfo
+    ):
+        """Initialize a too-many-failures exception.
+
+        Args:
+            n_failed: the number of runs that failed
+            n_scenarios: the number of scenarios in the sweep
+            n_pending: the number of runs that were not started
+            first: the diagnostics of the first run that failed
+        """
+        super().__init__(
+            f"{n_failed} of {n_scenarios} runs failed, which is more than "
+            f"max_failures allows, and {n_pending} runs were not started. First "
+            f"error (while {first.origin.value}): {first.exception_type}: "
+            f"{first.message}"
+        )
+        self.n_failed = n_failed
+        self.n_scenarios = n_scenarios
+        self.n_pending = n_pending
+        self.first = first
+
+
 class RunStageException(MesaException):
     """Base for failures attributable to a stage of a single run."""
 

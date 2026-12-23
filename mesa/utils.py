@@ -108,12 +108,13 @@ def fraction_to_count(fraction: float, size: int) -> int:
     return math.floor(product)
 
 
-def resolve_at_most(at_most: Any, size: int) -> int | float:
-    """Turn an ``at_most`` argument into a maximum count.
+def resolve_at_most(at_most: Any, size: int, name: str = "at_most") -> int | float:
+    """Turn an argument such as ``at_most`` into a maximum count.
 
     Args:
         at_most: a non-negative integer, a fraction in (0.0, 1.0], or infinity
         size: the number of items the fraction applies to
+        name: the name of the argument, used in the error messages
 
     Returns:
         The maximum number of items to select; infinity if there is no limit.
@@ -122,11 +123,11 @@ def resolve_at_most(at_most: Any, size: int) -> int | float:
         TypeError: If at_most is not an integer or float, or is a boolean.
         ValueError: If at_most is a negative integer, or a float not in the range (0.0, 1.0].
     """
-    at_most = normalize_count(at_most, "at_most")
+    at_most = normalize_count(at_most, name)
 
     if isinstance(at_most, int):
         if at_most < 0:
-            raise ValueError(f"Integer at_most must be non-negative, got {at_most}.")
+            raise ValueError(f"Integer {name} must be non-negative, got {at_most}.")
         return at_most
 
     if at_most == float("inf"):
@@ -134,7 +135,7 @@ def resolve_at_most(at_most: Any, size: int) -> int | float:
 
     if not (0.0 < at_most <= 1.0):  # also rejects NaN
         raise ValueError(
-            f"Fractional at_most must be in the range (0.0, 1.0], got {at_most}."
+            f"Fractional {name} must be in the range (0.0, 1.0], got {at_most}."
         )
     return fraction_to_count(at_most, size)
 

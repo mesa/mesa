@@ -1,8 +1,14 @@
 """Tests for RunConfiguration, _safe_call, and run_scenarios."""
 
 import pickle
+import threading
 import warnings
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import (
+    BrokenExecutor,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+)
 
 import numpy as np
 import pandas as pd
@@ -22,13 +28,15 @@ from mesa import Model
 from mesa.experimental.data_collection import DataRecorder
 from mesa.experimental.scenarios import (
     DiskStore,
+    InMemoryStore,
     RunConfiguration,
     Scenario,
+    TooManyFailuresException,
     run_scenarios,
 )
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
-from mesa.experimental.scenarios.store import InMemoryStore, InMemoryWriter, RunId
+from mesa.experimental.scenarios.store import InMemoryWriter, RunId
 
 # Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
 # passes that warning on
@@ -266,6 +274,185 @@ def test_run_scenarios_empty_input():
     assert len(store.pending()) == 0
     assert len(store.succeeded()) == 0
     assert len(store.failed()) == 0
+
+
+@pytest.mark.parametrize(
+    ("max_failures", "n_failed"), [(0, 1), (2, 3), (0.25, 3), (np.int64(1), 2)]
+)
+def test_max_failures_stops_the_sweep(max_failures, n_failed):
+    """The sweep stops at the first failure above the limit, and keeps the store."""
+    # runs 1, 3, 5 and 7 fail
+    scenarios = [Scenario(x=i, should_fail=i % 2 == 1) for i in range(8)]
+    store = InMemoryStore()
+    with pytest.raises(TooManyFailuresException, match=f"{n_failed} of 8 runs") as e:
+        run_scenarios(
+            scenarios,
+            _ConditionalConfig(_DummyModel, until=3),
+            store=store,
+            progress=False,
+            max_failures=max_failures,
+        )
+
+    assert e.value.n_failed == n_failed
+    assert e.value.first.exception_type == "RuntimeError"
+    assert len(store.failed()) == n_failed
+    assert len(store.succeeded()) == n_failed
+    assert len(store.pending()) == e.value.n_pending == 8 - 2 * n_failed
+
+
+@pytest.mark.parametrize("max_failures", [None, 2, 0.5, 1.0])
+def test_max_failures_that_is_not_exceeded_only_warns(maybe_executor, max_failures):
+    """As many failures as allowed don't stop the sweep."""
+    scenarios = [Scenario(x=i, should_fail=i < 2) for i in range(4)]
+    with pytest.warns(UserWarning, match="2 of 4 runs did not succeed"):
+        store = run_scenarios(
+            scenarios,
+            _ConditionalConfig(_DummyModel, until=3),
+            progress=False,
+            executor=maybe_executor,
+            max_failures=max_failures,
+        )
+
+    assert len(store.failed()) == 2
+    assert len(store.succeeded()) == 2
+
+
+def test_max_failures_finishes_started_runs_and_cancels_the_others():
+    """Runs that have started are recorded, and the others never run."""
+    three_started = threading.Barrier(3)
+    release = threading.Event()
+    executed = []
+
+    class _Config(RunConfiguration):
+        def __call__(self, scenario):
+            executed.append(scenario.x)
+            if scenario.x < 3:
+                three_started.wait(timeout=10)
+            if scenario.x == 0:
+                raise ValueError("first failure")
+            release.wait(timeout=10)
+            return super().__call__(scenario)
+
+    class _Store(InMemoryStore):
+        def mark_failed(self, run_id, failure):
+            super().mark_failed(run_id, failure)
+            # let the other runs finish only after the sweep was canceled
+            threading.Timer(0.2, release.set).start()
+
+    store = _Store()
+    with (
+        ThreadPoolExecutor(max_workers=3) as ex,
+        pytest.raises(TooManyFailuresException),
+    ):
+        run_scenarios(
+            [Scenario(x=i) for i in range(20)],
+            _Config(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+            max_failures=0,
+        )
+
+    # the thread of the failed run may have started one more run before the cancel
+    assert len(executed) in (3, 4)
+    assert len(store.failed()) == 1
+    assert len(store.succeeded()) == len(executed) - 1
+    assert len(store.pending()) == 20 - len(executed)
+
+
+def test_max_failures_in_a_process_pool():
+    """Stopping a sweep in a process pool leaves the runs that didn't start pending."""
+    store = InMemoryStore()
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.raises(TooManyFailuresException) as e,
+    ):
+        run_scenarios(
+            [Scenario(x=i, should_fail=True) for i in range(200)],
+            _ConditionalConfig(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+            max_failures=0,
+        )
+
+    assert len(store.failed()) == e.value.n_failed
+    assert len(store.failed()) + len(store.pending()) == 200
+
+
+def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
+    """Only the runs that had started are aborted if the pool breaks after the stop."""
+
+    class _StartedRun(Future):
+        """A run that can't be canceled, and whose worker dies after the attempt."""
+
+        def cancel(self):
+            self.set_exception(BrokenExecutor("worker died"))
+            return False
+
+    class _Executor:
+        """The first run fails, the second has started and the others are waiting."""
+
+        def __init__(self):
+            self.n_submitted = 0
+
+        def submit(self, fn, *args):
+            self.n_submitted += 1
+            if self.n_submitted == 2:
+                return _StartedRun()
+            future = Future()
+            if self.n_submitted == 1:
+                future.set_result(fn(*args))
+            return future
+
+    store = InMemoryStore()
+    with pytest.raises(TooManyFailuresException, match="4 runs were not started") as e:
+        run_scenarios(
+            [Scenario(x=i, should_fail=True) for i in range(6)],
+            _ConditionalConfig(_DummyModel, until=3),
+            executor=_Executor(),
+            store=store,
+            progress=False,
+            max_failures=0,
+        )
+
+    assert e.value.n_failed == 1
+    assert len(store.failed()) == 1
+    assert len(store.aborted()) == 1
+    assert len(store.pending()) == e.value.n_pending == 4
+
+
+def test_max_failures_does_not_count_aborted_runs():
+    """Runs aborted by a broken pool give a warning, not an exception."""
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.warns(UserWarning, match="4 of 4 runs"),
+    ):
+        store = run_scenarios(
+            [Scenario(x=i) for i in range(4)],
+            RunConfiguration(_WorkerKillModel, until=3),
+            executor=ex,
+            progress=False,
+            max_failures=0,
+        )
+    assert len(store.aborted()) == 4
+
+
+@pytest.mark.parametrize(
+    ("max_failures", "error"),
+    [(-1, ValueError), (0.0, ValueError), (1.5, ValueError), (True, TypeError)],
+)
+def test_invalid_max_failures_raises_before_anything_runs(max_failures, error):
+    """An invalid limit is refused by name, before the store is written to."""
+    store = InMemoryStore()
+    with pytest.raises(error, match="max_failures"):
+        run_scenarios(
+            [Scenario()],
+            RunConfiguration(_DummyModel, until=3),
+            store=store,
+            max_failures=max_failures,
+        )
+    assert len(store.pending()) == 0
 
 
 def test_run_scenarios_aborts_on_broken_pool():
