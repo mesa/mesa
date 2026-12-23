@@ -602,7 +602,7 @@ def ModelController(
         """Advance the model by the number of steps specified by the render_interval slider."""
         if playing.value:
             for _ in range(render_interval.value):
-                model.value.step()
+                model.value.run_for(1)
                 running.value = model.value.running
                 if not playing.value or not running.value:
                     break
@@ -611,7 +611,7 @@ def ModelController(
 
         else:
             for _ in range(render_interval.value):
-                model.value.step()
+                model.value.run_for(1)
                 running.value = model.value.running
                 if not running.value:
                     break

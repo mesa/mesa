@@ -16,7 +16,7 @@ def test_model_set_up():
     assert model.time == 0.0
     assert model._simulator is None
 
-    model.step()
+    model.run_for(1)
     assert model.steps == 1
     assert model.time == 1.0
 
@@ -26,7 +26,7 @@ def test_model_time_increment():
     model = Model()
 
     for i in range(5):
-        model.step()
+        model.run_for(1)
         assert model.steps == i + 1
         assert model.time == float(i + 1)
 
@@ -62,6 +62,28 @@ def test_running():
     assert model.time == 10.0
 
 
+def test_calling_step_deprecated():
+    """Calling model.step() warns at the caller and still advances the model."""
+
+    class Base(Model):
+        def step(self):
+            self.seen = self.time
+
+    class MyModel(Base):
+        def step(self):
+            super().step()
+
+    model = MyModel()
+    with pytest.warns(FutureWarning, match=r"model\.run_for\(1\)") as record:
+        model.step()
+    assert [w.filename for w in record] == [__file__]
+    assert model.time == model.seen == 1.0
+
+    # Mesa running step(), and super().step() inside it, don't warn
+    model.run_for(1)
+    assert model.time == model.seen == 2.0
+
+
 def test_step_continues_after_exception():
     """An exception in step() reaches the caller, and later steps still run."""
 
@@ -76,11 +98,11 @@ def test_step_continues_after_exception():
                 raise RuntimeError("boom")
 
     model = FailOnce()
-    model.step()
+    model.run_for(1)
     with pytest.raises(RuntimeError, match="boom"):
-        model.step()
+        model.run_for(1)
     for _ in range(3):
-        model.step()
+        model.run_for(1)
 
     assert model.steps_run == 5
     assert model.time == 5.0

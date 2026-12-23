@@ -71,7 +71,7 @@ if run:
         range=["#4292c6", "#2171b5", "#08519c", "#08306b", "#041f4a"],
     )
     for i in range(1, num_ticks + 1):
-        model.step()
+        model.run_for(1)
         my_bar.progress((i / num_ticks), text="Simulation progress")
         placeholder.text(f"Step = {i}")
         df_grid = pd.DataFrame(

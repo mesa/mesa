@@ -200,7 +200,18 @@ class Model[A: Agent, S: Scenario](HasObservables):
         self.data_registry = DataRegistry()
 
     def _wrapped_step(self) -> None:
-        """Advance time by one unit, processing any scheduled events."""
+        """Advance time by one unit, processing any scheduled events.
+
+        .. deprecated:: 3.6.0
+            Calling ``model.step()`` to advance the model. Use :meth:`run_for` instead.
+        """
+        warnings.warn(
+            "Calling model.step() to advance the model is deprecated and will be "
+            "removed in Mesa 4.0. Use model.run_for(1) instead. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#time-based-advancement-replaces-step-loops",
+            FutureWarning,
+            stacklevel=2,
+        )
         self._advance_time(self.time + 1)
 
     def _advance_time(self, until: float) -> None:
@@ -355,10 +366,14 @@ class Model[A: Agent, S: Scenario](HasObservables):
         Overload as needed.
         """
         while self.running:
-            self.step()
+            self.run_for(1)
 
     def step(self) -> None:
-        """A single step. Fill in here."""
+        """A single step. Fill in here.
+
+        Mesa runs this method every time unit. To advance the model, use
+        :meth:`run_for` or :meth:`run_until`.
+        """
 
     def reset_randomizer(self, seed: int | None = None) -> None:
         """Reset the model random number generator.
