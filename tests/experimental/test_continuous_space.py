@@ -1376,3 +1376,15 @@ def test_continuous_space_agent_create_agents(by_keyword):
         assert agent.model is model
         assert agent.space is space
         np.testing.assert_array_equal(agent.position, position)
+
+
+def test_continuous_space_agent_swapped_model_and_space():
+    """The order before Mesa 4.0, (space, model), raises and leaves no agent behind."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+
+    with pytest.raises(TypeError, match="space must be a ContinuousSpace, got Model"):
+        ContinuousSpaceAgent(space, model, position=(1.0, 2.0))
+
+    assert len(model.agents) == 0
+    assert len(space.agents) == 0

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
 from mesa.agent import Agent
 from mesa.experimental.continuous_space import ContinuousSpace
+
+if TYPE_CHECKING:
+    from mesa.model import Model
 
 
 class HasPositionProtocol(Protocol):
@@ -36,7 +39,7 @@ class ContinuousSpaceAgent(Agent):
     def position(self, value: np.ndarray) -> None:
         self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
 
-    def __init__(self, model, space: ContinuousSpace, *, position: np.ndarray):
+    def __init__(self, model: Model, space: ContinuousSpace, *, position: np.ndarray):
         """Initialize a continuous space agent.
 
         Args:
@@ -46,7 +49,16 @@ class ContinuousSpaceAgent(Agent):
                 is created, so an invalid position raises a ValueError and leaves
                 no agent and no row in the space behind.
 
+        Raises:
+            TypeError: If space is not a ContinuousSpace, for example because
+                model and space are swapped.
+
         """
+        if not isinstance(space, ContinuousSpace):
+            raise TypeError(
+                f"space must be a ContinuousSpace, got {type(space).__name__}. "
+                "The arguments are (model, space, *, position)."
+            )
         position = space._check_point(position)
         super().__init__(model)
         self.space: ContinuousSpace = space
