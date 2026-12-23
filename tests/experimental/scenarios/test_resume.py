@@ -132,7 +132,7 @@ def test_resume_does_pending_runs_only(new_store):
     assert set(executed) == pending
     assert len(store.succeeded()) == 7
     # an error in the model isn't repeated by default
-    (failure,) = [record.failure for record in store.failed().values()]
+    (failure,) = (record.failure for record in store.failed().values())
     assert failure.origin is FailureOrigin.EXTRACTING
 
 
