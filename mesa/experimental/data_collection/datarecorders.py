@@ -335,12 +335,12 @@ class ParquetDataRecorder(BaseDataRecorder):
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize buffer for dataset."""
-        self.buffers[dataset_name] = []
-        self._buffered_rows[dataset_name] = 0
-        self._has_written[dataset_name] = False
         filepath = self.output_dir / f"{dataset_name}.parquet"
         if self.if_exists == "fail" and filepath.exists():
             raise ValueError(f"Dataset file already exists: {filepath}")
+        self.buffers[dataset_name] = []
+        self._buffered_rows[dataset_name] = 0
+        self._has_written[dataset_name] = False
 
     def _store_dataset_snapshot(
         self,
@@ -526,11 +526,6 @@ class SQLDataRecorder(BaseDataRecorder):
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize SQL table metadata."""
-        self.metadata[dataset_name] = {
-            "table_created": False,
-            "columns": [],
-            "has_written": False,
-        }
         if self.if_exists == "fail":
             exists = self.conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -538,6 +533,11 @@ class SQLDataRecorder(BaseDataRecorder):
             ).fetchone()
             if exists:
                 raise ValueError(f"Dataset table already exists: {dataset_name}")
+        self.metadata[dataset_name] = {
+            "table_created": False,
+            "columns": [],
+            "has_written": False,
+        }
 
     def _store_dataset_snapshot(
         self,
