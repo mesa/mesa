@@ -137,12 +137,12 @@ class _BoundMotion:
             raise ValueError(f"Angle must be finite, got {angle!r}.")
         cos_a = math.cos(radians)
         sin_a = math.sin(radians)
-        hx, hy = float(self._heading[0]), float(self._heading[1])
-        rotated = np.array(
+        hx = self._heading[0]
+        hy = self._heading[1]
+        self._heading = np.array(
             [hx * cos_a - hy * sin_a, hx * sin_a + hy * cos_a], dtype=float
         )
-        self._heading = rotated / float(np.linalg.norm(rotated))
-        return self.heading
+        return self._heading.copy()
 
     def face(self, target: ArrayLike | Agent) -> np.ndarray:
         """Point heading toward ``target`` (coordinate or placed agent)."""
@@ -187,14 +187,14 @@ class _BoundMotion:
         step_distance = self._speed if distance is None else float(distance)
         if not math.isfinite(step_distance):
             raise ValueError(f"Distance must be finite, got {distance!r}.")
-        loc_name = self._loc_name
-        pos = getattr(self._agent, loc_name)
-        if pos is None:
+        handle = self._agent.__dict__.get(self._loc_key)
+        if handle is None:
             raise ValueError(
-                f"{type(self._agent).__name__}.{loc_name} is not placed in a space."
+                f"{type(self._agent).__name__}.{self._loc_name} is not placed in a space."
             )
-        setattr(self._agent, loc_name, pos + self._heading * step_distance)
-        return getattr(self._agent, loc_name)
+        pos = handle.space._agent_positions[handle._mesa_index]
+        setattr(self._agent, self._loc_name, pos + self._heading * step_distance)
+        return handle.space._agent_positions[handle._mesa_index].copy()
 
 
 class Motion:
