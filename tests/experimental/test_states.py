@@ -15,6 +15,7 @@ import mesa.experimental.mesa_signals.core as signals_core
 from mesa import Agent, Model
 from mesa.experimental.mesa_signals import (
     HasEmitters,
+    ModelSignals,
     Observable,
     ObservableSignals,
     computed_property,
@@ -1411,3 +1412,39 @@ class TestDeepcopy:
 
         assert ball.events == [pytest.approx(1.0), pytest.approx(9.0)]
         assert ball_copy.events == [pytest.approx(1.0), pytest.approx(9.0)]
+
+
+@pytest.mark.parametrize("cost", [-1.0, 2.0])
+def test_threshold_cannot_change_while_time_advancing(cost):
+    """A TIME_ADVANCING handler can't move or drop the event of a threshold.
+
+    With a cost of -1 the level never reaches the limit, and with a cost of 2
+    it reaches it earlier. Both would change the events.
+    """
+
+    class Tank(Agent, HasEmitters):
+        cost = Observable(fallback_value=1.0)
+        level = ContinuousState(fallback_value=10.0, rate=lambda self: -self.cost)
+        empty = Threshold(level, 0.0, "on_empty", "falling")
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.level = 10.0
+
+        def on_empty(self):
+            pass
+
+    model = Model(rng=1)
+    tank = Tank(model)
+
+    def change_cost(signal):
+        if model.time == 3:
+            tank.cost = cost
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, change_cost)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(15)
+
+    assert model.time == 3.0
+    assert tank.empty == 10.0
+    assert not tank._empty_event.CANCELED

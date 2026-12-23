@@ -195,8 +195,9 @@ def to_arrow_array(values: Any, arrow_type: pa.DataType) -> pa.Array:
     elif isinstance(values, np.ndarray):
         array = _array_from_python(values.tolist())
     else:
-        # Arrow can keep a view of the numbers in a pandas Series, so copy them
-        array = pa.concat_arrays([_decode(_array_from_python(values))])
+        # A pandas Series can hold an Arrow array, so handle the result as one.
+        # That also copies the numbers, of which Arrow can keep a view.
+        return to_arrow_array(_array_from_python(values), arrow_type)
     return _cast(array, arrow_type)
 
 
