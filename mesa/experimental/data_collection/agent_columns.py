@@ -38,59 +38,155 @@ _ROW = "_mesa_column_row"
 
 _NO_DEFAULT = object()
 
+# The kinds of NumPy dtype a column can have: the ones a dataset can record.
+_KINDS = "biufU"
+_EXAMPLE_DEFAULTS = {"b": "False", "i": "0", "u": "0", "U": "''"}
+_BOOLS = (bool, np.bool_)
+_INTS = (int, np.integer, np.bool_)
+_FLOATS = (float, np.floating)
+
+
+class _AlwaysChecked:
+    """Stands in for the exact type of a column whose every value is checked."""
+
+
+def _dtype_name(dtype: np.dtype) -> str:
+    """Return the name of a dtype for a message: U8 instead of str256."""
+    return f"U{dtype.itemsize // 4}" if dtype.kind == "U" else dtype.name
+
+
+def _as_strings(values: Any, array: np.ndarray) -> np.ndarray | None:
+    """Return values as a NumPy array of strings, or None if one is not a string.
+
+    NumPy would store ``str()`` of a str subclass, which for a ``(str, Enum)``
+    member is its name and not its characters, and pandas hands strings over
+    as objects. Both are taken as the strings they are.
+    """
+    if isinstance(values, np.ndarray) and array.dtype.kind == "U":
+        return array
+    objects = np.asarray(values, dtype=object)
+    if not all(isinstance(value, str) for value in objects.flat):
+        return None
+    strings = [str.__str__(value) for value in objects.flat]
+    return np.array(strings, dtype=str).reshape(objects.shape)
+
 
 class AgentColumn:
     """Declare an agent attribute that is stored in a NumPy column.
 
     Args:
-        dtype: NumPy dtype of the column, such as ``float``, ``int`` or ``bool``.
+        dtype: NumPy dtype of the column: a number (``float``, ``int``,
+            ``np.uint8``, ...), ``bool``, or a string with a width such as
+            ``"U16"``.
         default: value of the attribute until the agent assigns it. Defaults
             to NaN for floating point columns; other columns must give one, so
             a row never holds a value nobody wrote.
 
     Raises:
-        TypeError: if a column that is not floating point has no default.
+        TypeError: if the dtype is not one of the above, or if a column that is
+            not floating point has no default.
         ValueError: if the default cannot be stored in the column's dtype.
 
-    Reading the attribute gives a Python scalar (``float``, ``int``, ``bool``),
-    as a plain attribute would. An ``int`` column takes integers and floats
-    with an integral value (3.0); a ``bool`` column takes only booleans. Any
-    other value raises ``TypeError`` instead of being truncated (2.9 would
-    otherwise be stored as 2, and "no" as True). So does a value NumPy cannot
-    store in the column at all, such as a string in a ``float`` column.
+    Reading the attribute gives a Python scalar (``float``, ``int``, ``bool``,
+    ``str``), as a plain attribute would. An ``int`` column takes integers
+    within its range and floats with an integral value (3.0), a ``bool`` column
+    takes only booleans, and a string column takes strings up to its width.
+    Any other value raises ``TypeError`` instead of being changed (2.9 would
+    otherwise be stored as 2, 300 in a ``np.uint8`` column as 44, and "no" as
+    True). So does a value NumPy cannot store in the column at all, such as a
+    word in a ``float`` column. A ``float`` column is not checked beyond that:
+    it converts as NumPy does, so ``None`` is stored as NaN and ``"1.5"`` as
+    1.5.
 
     An agent that is not in a model's table, for example after
     ``agent.remove()``, keeps the value as a plain attribute, so it can still be
     read.
+
+    Notes:
+        A column is not an ``Observable``: writing it sends no signal, so a
+        computed property that reads it is not recomputed.
+
+        Reading or writing one agent is slower than a plain attribute. A column
+        pays off when the values of all agents are read or written at once,
+        through the dataset's ``column`` and ``set_column``.
+
+        The value read is a plain Python scalar. A member of an ``IntEnum``
+        kept in an ``int`` column comes back as an ``int``: compare it with
+        ``==``, not with ``is``. Test the NaN default of a ``float`` column
+        with ``math.isnan``.
     """
 
     def __init__(self, dtype: Any = float, *, default: Any = _NO_DEFAULT):
         """Initialize the column declaration."""
         self.dtype = np.dtype(dtype)
-        # values of this exact type are stored without a check
-        self._exact_type = {"b": bool, "i": int, "u": int}.get(self.dtype.kind)
+        kind = self.dtype.kind
+        if (
+            kind not in _KINDS
+            or not self.dtype.isnative
+            or (kind == "f" and self.dtype.itemsize > 8)
+        ):
+            raise TypeError(
+                f"an AgentColumn can't have dtype {self.dtype}, which a dataset "
+                "can't record; use bool, an integer or a float of up to 64 bits, "
+                "or a string with a width such as 'U16'"
+            )
+        # number of characters of a string column
+        self._width = self.dtype.itemsize // 4 if kind == "U" else 0
+        if kind == "U" and not self._width:
+            raise TypeError(
+                "a string AgentColumn needs a width, for example "
+                "AgentColumn('U16', default=''); NumPy would cut every value of "
+                "a plain str column down to one character"
+            )
+        # the range of an integer column
+        limits = np.iinfo(self.dtype) if kind in "iu" else None
+        self._min = limits.min if limits else 0
+        self._max = limits.max if limits else 0
+        # the same range for floats: from _low up to, not including, _high
+        self._low = np.float64(self._min)
+        self._high = np.float64(self._max + 1)
+        self._dtype_name = _dtype_name(self.dtype)
+        # the dtype as it was given, for a message and as an argument in code
+        if isinstance(dtype, type) and dtype.__module__ == "builtins":
+            given = spelled = dtype.__name__
+        else:
+            given, spelled = self._dtype_name, repr(self._dtype_name)
+        # values of this exact type are stored without a check; a string is
+        # always checked, for its length
+        self._exact_type = {"b": bool, "i": int, "u": int, "U": _AlwaysChecked}.get(
+            kind
+        )
         self.name: str | None = None
-        spelled = getattr(dtype, "__name__", repr(dtype))
         if default is _NO_DEFAULT:
-            if self.dtype.kind != "f":
+            if kind != "f":
                 raise TypeError(
-                    f"an AgentColumn of dtype {spelled} needs a default, "
-                    f"for example AgentColumn({spelled}, default=0)"
+                    f"an AgentColumn of dtype {given} needs a "
+                    f"default, for example AgentColumn({spelled}, "
+                    f"default={_EXAMPLE_DEFAULTS[kind]})"
                 )
             default = math.nan
         try:
             if self._exact_type is not None:
                 default = self._checked(default)
             default = np.array(default, dtype=self.dtype).item()
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             raise ValueError(
                 f"default {default!r} cannot be stored in an AgentColumn of "
-                f"dtype {spelled}"
+                f"dtype {given}"
             ) from e
         self.default = default
 
     def __set_name__(self, owner: type, name: str) -> None:
-        """Remember the attribute name and mark the class as having columns."""
+        """Remember the attribute name and mark the class as having columns.
+
+        Raises:
+            TypeError: if the column already belongs to another attribute
+        """
+        if self.name is not None and self.name != name:
+            raise TypeError(
+                f"one AgentColumn can't be both {self.name!r} and {name!r}; "
+                "give each attribute its own AgentColumn"
+            )
         self.name = name
         # Agent.__init__ reads this flag (inherited by subclasses) to decide
         # whether a new agent needs a row
@@ -105,6 +201,8 @@ class AgentColumn:
         if row is not None:
             columns, index = row
             return columns[self.name].item(index)
+        if self.name is None:
+            raise self._added_late()
         return state.get(self.name, self.default)
 
     def __set__(self, agent: Agent, value: Any) -> None:
@@ -121,34 +219,56 @@ class AgentColumn:
             columns, index = row
             try:
                 columns[self.name][index] = value
-            except (TypeError, ValueError) as e:
+            except (TypeError, ValueError, OverflowError) as e:
                 raise self._cannot_store(value) from e
+        elif self.name is None:
+            raise self._added_late()
         else:
             state[self.name] = value
+
+    @staticmethod
+    def _added_late() -> TypeError:
+        """Return the error for a column that was not declared in a class body."""
+        return TypeError(
+            "this AgentColumn was added to the agent class after the class was "
+            "created; declare AgentColumn attributes in the class body"
+        )
 
     def _cannot_store(self, value: Any) -> TypeError:
         """Return the error for a value NumPy cannot store in the column."""
         return TypeError(
-            f"{value!r} cannot be stored in the {self.dtype.name} AgentColumn "
+            f"{value!r} cannot be stored in the {self._dtype_name} AgentColumn "
             f"{self.name!r}"
         )
 
     def _checked(self, value: Any) -> Any:
-        """Return the value for an int or bool column, or raise if it would change.
+        """Return the value for an int, bool or string column, or raise.
+
+        An integer comes back as a Python ``int``, which NumPy refuses when it
+        is out of the column's range (it would wrap a NumPy integer around).
 
         Raises:
-            TypeError: if the value is not a boolean for a bool column, or not an
-                integer or an integral float for an int column
+            TypeError: if the value is not a boolean for a bool column, not an
+                integer or an integral float for an int column, or not a string
+                that fits for a string column
         """
-        if self.dtype.kind == "b":
-            if isinstance(value, bool | np.bool_):
+        exact = self._exact_type
+        if exact is bool:
+            if isinstance(value, _BOOLS):
                 return bool(value)
-        elif isinstance(value, int | np.integer):
-            return value
-        elif isinstance(value, float | np.floating) and float(value).is_integer():
-            return int(value)
+        elif exact is int:
+            if isinstance(value, _INTS) or (
+                isinstance(value, _FLOATS) and float(value).is_integer()
+            ):
+                return int(value)
+        elif isinstance(value, str):
+            # the characters of the string itself: str() of a (str, Enum)
+            # member is its name
+            text = str.__str__(value)
+            if len(text) <= self._width:
+                return text
         raise TypeError(
-            f"{value!r} does not fit the {self.dtype.name} AgentColumn "
+            f"{value!r} does not fit the {self._dtype_name} AgentColumn "
             f"{self.name!r} without changing; declare the column with the dtype of "
             "these values, or convert the value"
         )
@@ -157,7 +277,8 @@ class AgentColumn:
         """Return values for many agents in the column's dtype, or raise.
 
         The rules are those for a single value: an int column takes integers
-        and floats with an integral value, a bool column only booleans.
+        within its range and floats with an integral value, a bool column only
+        booleans, a string column strings up to its width.
 
         Raises:
             TypeError: if a value would change when stored, or can't be stored
@@ -165,46 +286,71 @@ class AgentColumn:
         array = np.asarray(values)
         given = array.dtype.kind
         kind = self.dtype.kind
-        if kind == "b":
-            fits = given == "b"
-        elif kind in "iu":
-            # NaN and infinity are not integral, so they are refused as well
-            fits = given in "iub" or (
-                given == "f" and bool(np.all(np.mod(array, 1) == 0))
-            )
-        else:
+        converted = None
+        if not array.size:
+            # nothing to store; NumPy makes an empty list an array of floats
             fits = True
+        elif kind == "b":
+            fits = given == "b"
+        elif kind == "f":
+            # the imaginary part of a complex number would be dropped
+            fits = given != "c"
+        elif kind == "U":
+            strings = _as_strings(values, array)
+            if strings is not None:
+                array = strings
+            fits = (
+                strings is not None and int(np.char.str_len(array).max()) <= self._width
+            )
+        elif given == "b" or (given in "iu" and np.can_cast(array.dtype, self.dtype)):
+            # every value of the given dtype is in the column's range
+            fits = True
+        elif given in "iu":
+            fits = self._min <= int(array.min()) and int(array.max()) <= self._max
+        elif given == "f":
+            # NaN and infinity fail the comparison, so they are refused as well
+            fits = bool(self._low <= array.min() and array.max() < self._high)
+            if fits:
+                # in range, so the cast is exact for every integral value
+                converted = array.astype(self.dtype)
+                fits = bool((converted == array).all())
+        else:
+            fits = False
         if not fits:
             raise TypeError(
-                f"values of dtype {array.dtype.name} do not fit the "
-                f"{self.dtype.name} AgentColumn {self.name!r} without changing; "
+                f"values of dtype {_dtype_name(array.dtype)} do not fit the "
+                f"{self._dtype_name} AgentColumn {self.name!r} without changing; "
                 "declare the column with the dtype of these values, or convert "
                 "the values"
             )
+        if converted is not None:
+            return converted
         try:
             # no copy when the values already have the column's dtype
             return array.astype(self.dtype, copy=False)
         except (TypeError, ValueError) as e:
             raise TypeError(
-                f"values of dtype {array.dtype.name} cannot be stored in the "
-                f"{self.dtype.name} AgentColumn {self.name!r}"
+                f"values of dtype {_dtype_name(array.dtype)} cannot be stored in "
+                f"the {self._dtype_name} AgentColumn {self.name!r}"
             ) from e
 
     def __repr__(self) -> str:
         """Return a string representation."""
-        return f"AgentColumn({self.dtype.name}, name={self.name!r})"
+        return f"AgentColumn({self._dtype_name}, name={self.name!r})"
 
 
 def declared_columns(agent_class: type) -> dict[str, AgentColumn]:
     """Return the columns declared on an agent class and its base classes.
 
     Columns come in declaration order, those of base classes first. A
-    subclass inherits the columns of its bases and can declare more.
+    subclass inherits the columns of its bases and can declare more. It can
+    also declare a column again to give it another default.
 
     Raises:
         TypeError: if a subclass redefines a column of a base class as
-            something else, since datasets over the base class would then miss
-            the attribute for the subclass's agents.
+            something else or with another dtype, since a dataset over the base
+            class has one type per column for all its agents; or if a column
+            was added to a class after the class was created.
     """
     try:
         return agent_class.__dict__["_mesa_declared_columns"]
@@ -216,6 +362,20 @@ def declared_columns(agent_class: type) -> dict[str, AgentColumn]:
     for klass in reversed(agent_class.__mro__):
         for name, attribute in vars(klass).items():
             if isinstance(attribute, AgentColumn):
+                if attribute.name != name:
+                    raise TypeError(
+                        f"{klass.__name__}.{name} is an AgentColumn that was "
+                        "added after the class was created; declare AgentColumn "
+                        "attributes in the class body"
+                    )
+                inherited = columns.get(name)
+                if inherited is not None and inherited.dtype != attribute.dtype:
+                    raise TypeError(
+                        f"{klass.__name__}.{name} declares the "
+                        f"{inherited._dtype_name} AgentColumn {name!r} of a base "
+                        f"class again as {attribute._dtype_name}; a subclass can "
+                        "change the default of a column, not its dtype"
+                    )
                 columns[name] = attribute
             elif name in columns:
                 raise TypeError(
@@ -312,7 +472,7 @@ class AgentTable:
         for name, value in values.items():
             try:
                 self.columns[name][index] = value
-            except (TypeError, ValueError) as e:
+            except (TypeError, ValueError, OverflowError) as e:
                 raise self.declarations[name]._cannot_store(value) from e
         for name in values:
             state.pop(name, None)
@@ -332,10 +492,13 @@ class AgentTable:
             raise ValueError(f"{agent!r} is not in this table")
         index = row[1]
         for name, array in self.columns.items():
-            state[name] = array[index].item()
+            state[name] = array.item(index)
         del state[_ROW]
 
         last = len(self.agents) - 1
+        if index > last or self.agents[index] is not agent:
+            # a copy.copy() of an agent: the row belongs to the original
+            return
         if index != last:
             moved = self.agents[last]
             for array in self.columns.values():
@@ -349,12 +512,12 @@ class AgentTable:
         """Return the live column of an attribute, one entry per agent (no copy)."""
         return self.columns[name][: len(self.agents)]
 
-    def __getstate__(self) -> dict[str, Any]:
-        """Return state for pickling and copying."""
-        return self.__dict__.copy()
-
     def __setstate__(self, state: dict[str, Any]) -> None:
-        """Restore state, re-linking every agent's row to the restored columns."""
+        """Restore state, re-linking every agent's row to the restored columns.
+
+        An agent class that leaves private attributes out of its own pickled
+        state would otherwise come back without its row.
+        """
         self.__dict__.update(state)
         for index, agent in enumerate(self.agents):
             agent.__dict__[_ROW] = (self.columns, index)

@@ -14,6 +14,7 @@ from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
 from mesa.experimental.data_collection import BaseDataRecorder
 from mesa.experimental.data_collection.agent_columns import (
+    AgentColumn,
     AgentTable,
     AgentTables,
     declared_columns,
@@ -564,7 +565,13 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
     :meth:`set_column`::
 
         wealth = dataset.column("wealth")
-        dataset.set_column("wealth", wealth * 1.02)
+        dataset.set_column("wealth", wealth + 1)
+
+    The values are in the order of :attr:`agent_ids`, which is not the order
+    of ``model.agents``: the agents of each class are together, and a removed
+    agent's place is taken by the last one of its class. Values are matched to
+    agents by position, so don't create or remove agents between reading a
+    column and writing it back.
 
     Args:
         name: Name of the dataset
@@ -576,7 +583,6 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
     Raises:
         ValueError: if a field is not declared as an ``AgentColumn`` on the
             class, or has a reserved name
-        TypeError: if values of a column's dtype can't be stored in a snapshot
 
     """
 
@@ -593,6 +599,13 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
     ):
         """Initialize the dataset."""
         declared = declared_columns(agent_type)
+        if declared and not getattr(agent_type, "_mesa_has_columns", False):
+            # its agents would get no rows, and the dataset would stay empty
+            raise TypeError(
+                f"{agent_type.__name__} declares AgentColumn attributes, but "
+                "Agent.__init_subclass__ did not run for it; a base class that "
+                "defines __init_subclass__ has to call super().__init_subclass__()"
+            )
         if fields is None:
             fields = list(declared)
             if not fields:
@@ -634,6 +647,20 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
             if issubclass(agent_class, self.agent_type) and len(table)
         ]
 
+    def _declaration(self, field: str) -> AgentColumn:
+        """Return the declaration of a field of the dataset.
+
+        Raises:
+            KeyError: if the field is not in the dataset
+        """
+        try:
+            return self._declared[field]
+        except KeyError:
+            raise KeyError(
+                f"{field!r} is not a field of DataSet {self.name!r}; its fields "
+                f"are {', '.join(map(repr, self._declared))}"
+            ) from None
+
     def _values(self, field: str, tables: list[AgentTable]) -> np.ndarray:
         """Return the values of a field; a view when the agents have one class."""
         if len(tables) == 1:
@@ -641,6 +668,15 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
         if not tables:
             return np.empty(0, dtype=self._declared[field].dtype)
         return np.concatenate([table.view(field) for table in tables])
+
+    @staticmethod
+    def _ids(tables: list[AgentTable]) -> np.ndarray:
+        """Return the unique ids; a view when the agents have one class."""
+        if len(tables) == 1:
+            return tables[0].unique_ids[: len(tables[0])]
+        if not tables:
+            return np.empty(0, dtype=np.int64)
+        return np.concatenate([t.unique_ids[: len(t)] for t in tables])
 
     def column(self, field: str) -> np.ndarray:
         """Return the values of one field as a new array, one entry per agent.
@@ -653,9 +689,11 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
             KeyError: if the field is not in the dataset
         """
         self._check_closed()
-        if field not in self._declared:
-            raise KeyError(field)
-        return self._values(field, self._tables()).copy()
+        self._declaration(field)
+        tables = self._tables()
+        values = self._values(field, tables)
+        # values of several classes are already a new array
+        return values.copy() if len(tables) == 1 else values
 
     def set_column(self, field: str, values: Any) -> None:
         """Write the values of one field for all agents.
@@ -666,20 +704,20 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
                 single value for every agent
 
         The values follow the rules of the column: an int column takes
-        integers and floats with an integral value, a bool column only
-        booleans.
+        integers within its range and floats with an integral value, a bool
+        column only booleans, a string column strings up to its width.
 
         Raises:
             KeyError: if the field is not in the dataset
             ValueError: if the number of values is not the number of agents
             TypeError: if a value can't be stored in the column
 
-        Nothing is written when an error is raised.
+        Nothing is written when an error is raised, where assigning agent by
+        agent, as ``AgentSet.set`` does, stops at the first value that is
+        refused.
         """
         self._check_closed()
-        if field not in self._declared:
-            raise KeyError(field)
-        array = self._declared[field]._checked_array(values)
+        array = self._declaration(field)._checked_array(values)
         tables = self._tables()
         count = sum(map(len, tables))
         if array.ndim and array.shape != (count,):
@@ -697,18 +735,26 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
         # One array per column, so each keeps its own dtype. Views are fine:
         # the snapshot copies them.
         tables = self._tables()
-        columns = {"unique_id": self.agent_ids}
+        columns = {"unique_id": self._ids(tables)}
         for field in self._declared:
             columns[field] = self._values(field, tables)
         return columns
 
     @property
     def agent_ids(self) -> np.ndarray:
-        """Return the unique ids of the agents, in the order of the columns' entries."""
+        """Return the unique ids of the agents, in the order of the columns' entries.
+
+        The array is a new one on every access.
+        """
         tables = self._tables()
-        if not tables:
-            return np.empty(0, dtype=np.int64)
-        return np.concatenate([t.unique_ids[: len(t)] for t in tables])
+        ids = self._ids(tables)
+        return ids.copy() if len(tables) == 1 else ids
+
+    def close(self):
+        """Close the data set. The columns stay with the model and its agents."""
+        super().close()
+        # a closed dataset that is kept must not keep the model alive
+        self._agent_tables = {}
 
     @property
     def active_agents(self) -> list[A]:
@@ -829,11 +875,18 @@ class DataRegistry:
                 columns are stored on the model
 
         """
+        for keyword in removed:
+            if keyword not in ("n", "dtype"):
+                raise TypeError(
+                    f"track_agents_numpy() got an unexpected keyword argument "
+                    f"{keyword!r}"
+                )
         if removed:
             raise TypeError(
-                f"track_agents_numpy() no longer takes {', '.join(sorted(removed))}: "
-                "declare each attribute on the agent class with its dtype, for "
-                "example `wealth = AgentColumn(int, default=1)`"
+                f"track_agents_numpy() no longer takes {' and '.join(sorted(removed))}: "
+                "the dtype is declared with each attribute on the agent class, "
+                "for example `wealth = AgentColumn(int, default=1)`, and the "
+                "tables grow as needed"
             )
         if self.model is None:
             raise ValueError(

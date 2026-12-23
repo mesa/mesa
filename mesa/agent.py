@@ -58,12 +58,17 @@ class Agent[M: Model]:
     _repr_excluded_fields: ClassVar[set[str]] = {"model", "current_action", "unique_id"}
     # Locations declared on the class, see mesa.experimental.locations
     _mesa_locations: ClassVar[tuple] = ()
-    # set to True by AgentColumn on a class that declares NumPy columns
+    # True for a class that declares NumPy columns with AgentColumn
     _mesa_has_columns: ClassVar[bool] = False
 
     def __init_subclass__(cls, **kwargs):
         """Called when Agent is subclassed, collecting its declared locations."""
         super().__init_subclass__(**kwargs)
+        # AgentColumn marks the class that declares it. Look at every base: a
+        # mixin listed after Agent would otherwise be hidden by Agent's False.
+        cls._mesa_has_columns = any(
+            vars(base).get("_mesa_has_columns", False) for base in cls.__mro__
+        )
         cls._mesa_locations = _collect_locations(cls)
         for location in cls._mesa_locations:
             location._check_declaration(cls)
@@ -114,7 +119,7 @@ class Agent[M: Model]:
             # Finish cleanup without suppressing that exception.
             if self not in self.model.agents:
                 # the agent leaves its class's columns and keeps its values
-                if "_mesa_column_row" in self.__dict__:
+                if self._mesa_has_columns and "_mesa_column_row" in self.__dict__:
                     self.model._agent_tables.remove(self)
 
                 for location in self._mesa_locations:

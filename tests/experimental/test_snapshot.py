@@ -393,14 +393,12 @@ def test_numpy_dataset_types_follow_its_dtype(model):
     dataset.close()
 
 
-def test_numpy_dataset_with_dtype_that_cannot_be_stored_raises(model):
-    """A dtype that snapshots can't store is refused when the dataset is created."""
-
-    class Particle(Agent):
-        when = AgentColumn("datetime64[s]", default=np.datetime64(0, "s"))
-
-    with pytest.raises(TypeError, match="can't be stored"):
-        model.data_registry.track_agents_numpy(Particle, "particles", ["when"])
+def test_numpy_dataset_with_dtype_that_cannot_be_stored_raises():
+    """A dtype that snapshots can't store is refused when the column is declared."""
+    with pytest.raises(
+        TypeError, match=r"an AgentColumn can't have dtype datetime64\[s\]"
+    ):
+        AgentColumn("datetime64[s]", default=np.datetime64(0, "s"))
 
 
 def test_table_row_that_does_not_fit_raises_when_added():
