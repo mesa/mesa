@@ -89,6 +89,42 @@ team_a = model.meta_agents.create("Team_2026_A", [alice])
 team_b = model.meta_agents.create("Team_2026_B", [dave])
 ```
 
+## Removing memberships and groups
+
+Alice is both a member and a leader of a squad that belongs to a team.
+
+```python
+from mesa import Agent, Model
+from mesa.experimental.meta_agents import MetaAgents
+
+model = Model(rng=42)
+groups = MetaAgents(model)
+alice = Agent(model)
+squad = groups.create("Squad", [alice])
+groups.add_member(squad, alice, relation="leader")
+team = groups.create("Team", [squad])
+```
+
+Each of the following calls starts from the state preceding:
+
+- `groups.remove_member(squad, alice, "leader")` removes only Alice's
+  leadership role. She remains a member of the squad. The call returns a
+  snapshot of Alice's remaining memberships.
+- `groups.deactivate(squad)` removes both of Alice's roles in the squad
+  and the squad's membership in the team. All three agents stay in the model.
+- `groups.dissolve(squad)` removes the same memberships and also removes
+  the squad from the model. Alice and the team stay in the model.
+- `alice.remove()` removes Alice from the model. By default, this also
+  clears her memberships. The squad stays in the team. Calling `squad.remove()`
+  instead dissolves the squad. Both `remove()` calls return `None`.
+
+Both `deactivate()` and `dissolve()` return a `MembershipView` showing the
+squad's memberships **before** removal. A snapshot does not update when
+memberships change. Use `groups.query_memberships(squad)` to see the
+current memberships.
+
+## API reference
+
 ```{eval-rst}
 .. automodule:: mesa.experimental.meta_agents
    :members:
