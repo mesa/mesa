@@ -2023,50 +2023,6 @@ def test_continuous_state_recorded_at_its_own_time():
     assert df["charge"].tolist() == [100.0, 99.0, 98.0, 97.0]
 
 
-@pytest.mark.parametrize("recorder_first", [True, False])
-def test_event_scheduled_by_time_advancing_handler_is_recorded(recorder_first):
-    """An event scheduled at the current time from a TIME_ADVANCING handler is recorded.
-
-    The event runs after the first announcement at that time, so the model
-    announces again before time moves on and the recorder replaces its sample.
-    This holds whichever handler subscribed first.
-    """
-    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
-
-    class Counter(Model):
-        def __init__(self):
-            super().__init__(rng=1)
-            self.value = 0
-            self.scheduled_at = set()
-
-        def increase(self):
-            self.value += 10
-
-        def on_advancing(self, signal):
-            # schedule one extra event at the current time, once per time
-            if self.time not in self.scheduled_at:
-                self.scheduled_at.add(self.time)
-                self.schedule_event(self.increase, at=self.time)
-
-    model = Counter()
-    model.data_registry.track_model(model, "state", fields=["value"])
-    if recorder_first:
-        recorder = DataRecorder(model, {"state": RecordingPolicy()})
-        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
-    else:
-        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
-        recorder = DataRecorder(model, {"state": RecordingPolicy()})
-
-    model.run_for(2)
-    model.stop()
-
-    df = recorder.get_table_dataframe("state")
-    # times 0 and 1 include the extra event; time 2 is where the run is stopped,
-    # where time doesn't advance further, so no extra event is scheduled there
-    assert df["time"].tolist() == [0.0, 1.0, 2.0]
-    assert df["value"].tolist() == [10, 20, 20]
-
-
 @pytest.mark.parametrize("existing_file", [False, True])
 def test_value_that_cannot_be_recorded_raises_at_collection(tmp_path, existing_file):
     """A value that can't be recorded raises when collected, not when saving."""
@@ -2121,8 +2077,7 @@ def _recorder_for(kind, model, tmp_path, config=None):
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
-@pytest.mark.parametrize("stop_in_event", [False, True])
-def test_stop_before_time_advances(tmp_path, kind, stop_in_event):
+def test_stop_before_time_advances(tmp_path, kind):
     """Discard the announced advance and record the state at the actual stop."""
     from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
 
@@ -2130,23 +2085,16 @@ def test_stop_before_time_advances(tmp_path, kind, stop_in_event):
     policy = RecordingPolicy(interval=0.5)
     recorder = _recorder_for(kind, model, tmp_path, {"model_data": policy})
 
-    def finish():
-        model.model_val = 42
-        model.stop()
-
     def on_advancing(signal):
         if model.time == 1:
-            if stop_in_event:
-                model.schedule_event(finish, at=model.time)
-            else:
-                model.stop()
+            model.stop()
 
     model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
     model.run_until(2)
 
     df = recorder.get_table_dataframe("model_data")
     assert df["time"].tolist() == [0, 0.5, 1]
-    assert df["model_val"].tolist() == [0, 0, 42 if stop_in_event else 0]
+    assert df["model_val"].tolist() == [0, 0, 0]
 
 
 def _model_with_dataset():

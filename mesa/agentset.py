@@ -134,6 +134,9 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
         ValueError: If ``strict`` and ``value`` is a sequence whose length is
             not ``n``.
     """
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        # It has no length, so broadcast the NumPy scalar it holds
+        return itertools.repeat(value[()], n)
     if isinstance(
         value,
         (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
