@@ -575,6 +575,23 @@ def test_agentset_set_element_wise():
     agentset.set("label", "abcde")
     assert agentset.get("label") == ["abcde"] * len(agentset)
 
+    # a 0-D numpy array has no length and broadcasts the NumPy scalar it holds
+    for scalar in (np.int64(42), np.float32(0.1), np.datetime64("2024-01-01", "ns")):
+        agentset.set("energy", np.array(scalar))
+        assert all(
+            val == scalar and type(val) is type(scalar)
+            for val in agentset.get("energy")
+        )
+
+    class EnergyAgent(Agent):
+        def __init__(self, model, energy):
+            super().__init__(model)
+            self.energy = energy
+
+    created = EnergyAgent.create_agents(model, 3, energy=np.array(9))
+    assert [a.energy for a in created] == [9, 9, 9]
+    assert not any(isinstance(a.energy, np.ndarray) for a in created)
+
     # a sequence whose length does not match raises
     with pytest.raises(ValueError, match="does not match the number of agents"):
         agentset.set("energy", [1, 2, 3])

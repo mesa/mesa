@@ -123,6 +123,16 @@ def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
     assert model.happy == len(model.agents)
 
 
+def test_schelling_homophily_slider_aligns_with_default():
+    """The Homophily slider default matches the scenario default and step grid."""
+    from mesa.examples.basic.schelling import app  # noqa: PLC0415
+
+    slider = app.model_params["homophily"]
+    assert slider.value == SchellingScenario.homophily
+    steps = (slider.value - slider.min) / slider.step
+    assert math.isclose(steps, round(steps), abs_tol=1e-9)
+
+
 def test_virus_on_network():  # noqa: D103
     from mesa.examples.basic.virus_on_network import app  # noqa: PLC0415
 

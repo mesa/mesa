@@ -365,7 +365,7 @@ class ParquetDataRecorder(BaseDataRecorder):
                 and not removed_from_buffer
                 and filepath.exists()
             ):
-                table = pq.read_table(filepath)
+                table = pq.read_table(filepath, partitioning=None)
                 table = table.filter(pc.not_equal(table[TIME_FIELD.name], float(time)))
                 pq.write_table(table, filepath, compression="snappy")
 
@@ -402,7 +402,7 @@ class ParquetDataRecorder(BaseDataRecorder):
         if not self._has_written[name] or not filepath.exists():
             return self._to_dataframe(name, [])
 
-        return pq.read_table(filepath).to_pandas()
+        return pq.read_table(filepath, partitioning=None).to_pandas()
 
     def clear(self, dataset_name: str | None = None) -> None:
         """Clear recorded data by deleting the Parquet file(s).
@@ -461,7 +461,8 @@ def _write_buffer(buffer: list, filepath: pathlib.Path, append: bool = True) -> 
     table = _concat_snapshots([snapshot for _, snapshot in buffer])
     if append and filepath.exists():
         table = pa.concat_tables(
-            [pq.read_table(filepath), table], promote_options="default"
+            [pq.read_table(filepath, partitioning=None), table],
+            promote_options="default",
         )
     pq.write_table(table, filepath, compression="snappy")
     buffer.clear()
