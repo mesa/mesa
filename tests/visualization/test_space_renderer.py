@@ -632,6 +632,20 @@ def test_altair_container_size_is_used_for_every_layer(side):
     assert sizes == {"container"}
 
 
+@pytest.mark.parametrize("side", ["width", "height"])
+def test_altair_container_chart_size_via_setup_agents(side):
+    """A container chart size given to setup_agents is used for every layer."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_structure()
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), **{f"chart_{side}": "container"})
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {node[side] for node in [canvas, *canvas.get("layer", [])] if side in node}
+    assert sizes == {"container"}
+
+
 def test_matplotlib_structure_width_is_unchanged():
     """Only Altair treats width as a chart dimension."""
     sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="matplotlib")
