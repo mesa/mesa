@@ -47,6 +47,37 @@ def test_model_time_with_simulator():
     # Time unchanged because simulator controls it
 
 
+def test_setting_time_warns():
+    """A model that counts its own time in model.time is told to rename it."""
+
+    class OwnClock(Model):
+        def __init__(self):
+            super().__init__()
+            self.time = 0
+
+        def step(self):
+            self.time += 1
+
+    with pytest.warns(FutureWarning, match="Mesa's own clock") as record:
+        model = OwnClock()
+    assert record[0].filename == __file__
+
+    with pytest.warns(FutureWarning, match="Mesa's own clock") as record:
+        model.step()
+    assert record[0].filename == __file__
+
+
+def test_class_with_its_own_time():
+    """A subclass can still replace time, and Mesa keeps moving it."""
+
+    class PlainTime(Model):
+        time = 8
+
+    model = PlainTime()
+    model.run_for(3)
+    assert model.time == 3.0
+
+
 def test_running():
     """Test Model is running."""
 
