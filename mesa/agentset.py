@@ -47,6 +47,13 @@ _MISSING = object()
 _WEIGHTED_SAMPLE_SORT_RATIO = 100
 
 
+def _getattr_default(obj: Any, getter: Callable[[Any], Any], default: Any) -> Any:
+    try:
+        return getter(obj)
+    except AttributeError:
+        return default
+
+
 def _resolve_weights(
     agents: Sequence[Agent],
     weights: str | Callable[[Agent], float] | Sequence[float],
@@ -66,7 +73,8 @@ def _resolve_weights(
         ValueError: If sequence length does not match, if any weight is negative, or if total sum <= 0.
     """
     if isinstance(weights, str):
-        w = [getattr(agent, weights) for agent in agents]
+        getter = operator.attrgetter(weights)
+        w = [getter(agent) for agent in agents]
     elif callable(weights):
         w = [weights(agent) for agent in agents]
     elif isinstance(weights, (Sequence, np.ndarray, pd.Series)):
@@ -442,21 +450,26 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
         if handle_missing == "error":
             if is_single_attr:
-                return [getattr(agent, attr_names) for agent in self._agents]
+                getter = operator.attrgetter(attr_names)
+                return [getter(agent) for agent in self._agents]
             else:
-                return [
-                    [getattr(agent, attr) for attr in attr_names]
-                    for agent in self._agents
-                ]
+                getters = [operator.attrgetter(attr) for attr in attr_names]
+                return [[getter(agent) for getter in getters] for agent in self._agents]
 
         elif handle_missing == "default":
             if is_single_attr:
+                getter = operator.attrgetter(attr_names)
                 return [
-                    getattr(agent, attr_names, default_value) for agent in self._agents
+                    _getattr_default(agent, getter, default_value)
+                    for agent in self._agents
                 ]
             else:
+                getters = [operator.attrgetter(attr) for attr in attr_names]
                 return [
-                    [getattr(agent, attr, default_value) for attr in attr_names]
+                    [
+                        _getattr_default(agent, getter, default_value)
+                        for getter in getters
+                    ]
                     for agent in self._agents
                 ]
 
@@ -501,10 +514,18 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             those agents and triggers a warning; give each agent its own copy if
             that is not intended.
         """
-        for agent, agent_value in zip(
-            self, _resolve_per_agent_values(value, len(self))
-        ):
-            setattr(agent, attr_name, agent_value)
+        if "." in attr_name:
+            parent_path, leaf = attr_name.rsplit(".", 1)
+            parent_getter = operator.attrgetter(parent_path)
+            for agent, agent_value in zip(
+                self, _resolve_per_agent_values(value, len(self))
+            ):
+                setattr(parent_getter(agent), leaf, agent_value)
+        else:
+            for agent, agent_value in zip(
+                self, _resolve_per_agent_values(value, len(self))
+            ):
+                setattr(agent, attr_name, agent_value)
         return self
 
     def to_list(self) -> list[A]:
@@ -596,8 +617,9 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             for agent in self:
                 groups[by(agent)].append(agent)
         else:
+            getter = operator.attrgetter(by)
             for agent in self:
-                groups[getattr(agent, by)].append(agent)
+                groups[getter(agent)].append(agent)
 
         if result_type == "agentset":
             return GroupBy({k: self._from_iterable(v) for k, v in groups.items()})
@@ -1209,8 +1231,9 @@ class GroupBy:
         Returns:
             dict[Hashable, Any]: A dictionary mapping group names to the result of applying the aggregation function.
         """
+        getter = operator.attrgetter(attr_name)
         return {
-            group_name: func([getattr(agent, attr_name) for agent in group])
+            group_name: func([getter(agent) for agent in group])
             for group_name, group in self.groups.items()
         }
 

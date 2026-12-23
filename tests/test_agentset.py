@@ -1912,3 +1912,47 @@ def test_agentset_select_falsey_callable(agentset_class):
     assert not eligible
     assert len(agentset.select(eligible)) == 0
     assert len(agentset.select()) == 10
+
+
+@pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
+def test_agentset_dotted_attribute_names(agentset_class):
+    """AgentSet methods should support dotted attribute paths consistently."""
+
+    class Wallet:
+        def __init__(self, balance, tier):
+            self.balance = balance
+            self.tier = tier
+
+    class WalletAgent(Agent):
+        def __init__(self, model, balance, tier):
+            super().__init__(model)
+            self.wallet = Wallet(balance, tier)
+
+    model = Model(rng=42)
+    agents = [
+        WalletAgent(model, 10, "a"),
+        WalletAgent(model, 20, "b"),
+        WalletAgent(model, 30, "a"),
+    ]
+    agentset = agentset_class(agents, random=model.random)
+
+    assert agentset.get("wallet.balance") == [10, 20, 30]
+    assert agentset.get(["wallet.balance", "wallet.tier"]) == [
+        [10, "a"],
+        [20, "b"],
+        [30, "a"],
+    ]
+    assert agentset.get(
+        "wallet.missing", handle_missing="default", default_value=0
+    ) == [0, 0, 0]
+    assert agentset.agg("wallet.balance", sum) == 60
+    assert agentset.groupby("wallet.tier").agg("wallet.balance", sum) == {
+        "a": 40,
+        "b": 20,
+    }
+    picked = agentset.select_random(n=2, weights="wallet.balance")
+    assert len(picked) == 2
+
+    agentset.set("wallet.balance", [1, 2, 3])
+    assert agentset.get("wallet.balance") == [1, 2, 3]
+    assert not hasattr(agents[0], "wallet.balance")
