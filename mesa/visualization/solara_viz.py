@@ -645,12 +645,14 @@ def ModelController(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
     """
     playing = solara.use_reactive(False)
-    running = solara.use_reactive(model.value.running)
+    running = solara.use_reactive(not model.value.stopped)
 
     if model_parameters is None:
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
     visualization_pause_event = solara.use_memo(threading.Event, [])
+    # The Step button and the play loop step the same model from different threads
+    step_lock = solara.use_memo(threading.Lock, [])
 
     error_message = solara.use_reactive(None)
     # After an error the model can only be reset, not continued: after an error
@@ -668,9 +670,11 @@ def ModelController(
 
     def step():
         try:
-            while running.value and playing.value:
+            # Pausing and playing again starts this task anew, so a loop that
+            # is still inside a step must stop when it gets out
+            while running.value and playing.value and play_task.is_current():
                 time.sleep(play_interval.value / 1000)
-                if not running.value or not playing.value:
+                if not (running.value and playing.value and play_task.is_current()):
                     break
                 do_step()
                 if use_threads.value:
@@ -690,7 +694,7 @@ def ModelController(
                 error_message.value = f"error in visualization: {e}"
                 traceback.print_exc()
 
-    solara.lab.use_task(
+    play_task = solara.lab.use_task(
         step, dependencies=[playing.value, running.value], prefer_threaded=True
     )
 
@@ -702,13 +706,16 @@ def ModelController(
     @function_logger(__name__)
     def do_step():
         """Advance the model by the number of steps specified by the render_interval slider."""
-        if not model.value.running:
+        if model.value.stopped:
             running.value = False
             return
         if playing.value:
             for _ in range(render_interval.value):
-                model.value.step()
-                running.value = model.value.running
+                with step_lock:
+                    # the step we waited for may have stopped the model
+                    if not model.value.stopped:
+                        model.value.run_for(1)
+                running.value = not model.value.stopped
                 if not playing.value or not running.value:
                     break
             if not use_threads.value:
@@ -716,8 +723,11 @@ def ModelController(
 
         else:
             for _ in range(render_interval.value):
-                model.value.step()
-                running.value = model.value.running
+                with step_lock:
+                    # the step we waited for may have stopped the model
+                    if not model.value.stopped:
+                        model.value.run_for(1)
+                running.value = not model.value.stopped
                 if not running.value:
                     break
             force_update()
@@ -756,7 +766,7 @@ def ModelController(
             return
 
         model.value = new_model
-        running.value = new_model.running
+        running.value = not new_model.stopped
         if renderer is not None:
             renderer.value = copy_renderer(renderer.value, model.value)
             force_update()

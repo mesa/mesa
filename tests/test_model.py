@@ -1,18 +1,27 @@
 """Tests for model.py."""
 
+import copy
+import pickle
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.mesa_signals import (
+    ModelSignals,
+    ObservableSignals,
+    computed_property,
+)
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
+from mesa.time import EventGeneratorState, Priority, Schedule
 
 
 def test_model_set_up():
     """Test Model initialization."""
     model = Model()
-    assert model.running is True
+    assert model.stopped is False
     assert model.time == 0.0
 
     model.step()
@@ -28,18 +37,169 @@ def test_model_time_increment():
         assert model.time == float(i + 1)
 
 
-def test_running():
-    """Test Model is running."""
+def test_stop_ends_the_run():
+    """A stop inside a step returns from the run and blocks any later one."""
 
     class TestModel(Model):
         def step(self):
             """Stop at step 10."""
             if self.time == 10:
-                self.running = False
+                self.stop()
 
     model = TestModel()
-    model.run_model()
+    model.run_for(20)
     assert model.time == 10.0
+    assert model.stopped
+
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.run_for(1)
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.run_until(20)
+    with pytest.raises(RuntimeError, match="stopped"):
+        model.step()
+
+
+def test_run_ended_is_only_sent_by_stop():
+    """A run method that returns is a pause; only stop() ends the run."""
+    model = Model()
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    model.run_for(3)
+    model.run_until(5)
+    assert ended == []
+    assert model.stopped is False
+
+    model.stop()
+    assert ended == [1]
+    model.stop()
+    assert ended == [1]
+
+
+def test_stop_outside_a_run_ends_it_immediately():
+    """Stopping a model that is not running ends the run at the current time."""
+    model = Model()
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+    model.run_for(4)
+
+    model.stop()
+
+    assert model.time == 4.0
+    assert model.stopped
+    assert ended == [1]
+
+
+def test_explicit_stop_after_step_requests_stop_and_raises():
+    """A failed step must not disable an explicit stop."""
+
+    class FailingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("step failed")
+
+    model = FailingModel()
+    on_ended = Mock()
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    with pytest.raises(ValueError, match="step failed"):
+        model.run_for(10)
+
+    model.stop()
+    assert model.stopped
+    assert model.time == 1.0
+    model.stop()
+    on_ended.assert_called_once()
+
+
+def test_stop_skips_the_rest_of_the_current_time():
+    """An event still due at the stopping time does not run."""
+    model = Model()
+    other_event = Mock()
+
+    model.schedule_event(model.stop, at=5, priority=Priority.HIGH)
+    model.schedule_event(other_event, at=5)
+
+    model.run_for(10)
+
+    assert model.time == 5.0
+    assert model.stopped
+    other_event.assert_not_called()
+
+
+def test_stop_from_a_time_advancing_handler():
+    """A stop announced before time moves ends the run where it stands."""
+    model = Model()
+
+    def on_advancing(signal):
+        model.stop()
+        model.stop()  # a second stop while one is pending does nothing
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+
+    model.run_for(5)
+
+    assert model.time == 0.0
+    assert model.stopped
+
+
+def test_stopped_model_stays_readable():
+    """A stopped model keeps its agents and its time."""
+    model = Model(rng=1)
+    Agent.create_agents(model, 3)
+
+    model.run_for(2)
+    model.stop()
+
+    assert model.time == 2.0
+    assert len(model.agents) == 3
+    assert model.agents[0].model is model
+
+
+def test_scheduling_on_a_stopped_model_raises():
+    """Nothing can be scheduled on a stopped model, because it would never run."""
+    model = Model()
+    generator = model.schedule_recurring(model.remove_all_agents, Schedule(interval=5))
+    generator.pause()
+    model.stop()
+    n_events = len(model._event_list)
+
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.schedule_event(model.remove_all_agents, after=1)
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.schedule_recurring(model.remove_all_agents, Schedule())
+    with pytest.raises(RuntimeError, match="stopped model"):
+        generator.resume()
+
+    assert len(model._event_list) == n_events
+    assert generator.is_paused
+    generator.cancel()  # cleaning up still works
+    model.remove_all_agents()
+
+
+def test_event_that_stops_the_model_can_still_schedule():
+    """The event that calls stop() finishes normally; what it schedules never runs."""
+    model = Model()
+    later = Mock()
+
+    def last_event():
+        model.stop()
+        model.schedule_event(later, after=0)
+
+    model.schedule_event(last_event, at=2)
+    model.run_for(5)
+
+    assert model.stopped
+    assert model.time == 2.0
+    later.assert_not_called()
 
 
 def test_step_continues_after_exception():
@@ -253,6 +413,71 @@ def test_creating_a_model_sends_no_time_signal():
     assert calls == [({"old": 0.0, "new": 1.0}, 1)]
 
 
+def test_model_time_cannot_be_set():
+    """Assigning model.time raises, and leaves the time as it is."""
+
+    class LateStart(Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.time = 100
+
+    with pytest.raises(AttributeError, match="can't be set"):
+        LateStart()
+
+    model = Model()
+    model.run_until(2)
+    with pytest.raises(AttributeError, match="can't be set"):
+        model.time = 0
+    with pytest.raises(AttributeError, match="can't be set"):
+        model.time += 1
+    assert model.time == 2.0
+
+
+def test_model_class_cannot_define_its_own_time():
+    """A model class with its own time is refused, also if a parent class defines it."""
+
+    class Dated:
+        time = 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class OwnAttribute(Model):
+            time = 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class OwnProperty(Model):
+            @property
+            def time(self):
+                return 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class FromParent(Dated, Model):
+            pass
+
+    class OnlyAnnotated(Model):
+        time: float
+
+    model = OnlyAnnotated(rng=1)
+    model.run_for(2)
+    assert model.time == 2
+
+
+def test_computed_property_follows_model_time():
+    """A computed property that reads model.time is updated when time moves."""
+
+    class Clock(Model):
+        @computed_property
+        def year(self):
+            return 2020 + self.time
+
+    model = Clock()
+    assert model.year == 2020.0
+    model.run_until(3)
+    assert model.year == 2023.0
+
+
 def test_time_advancing_is_sent_before_time_changes():
     """TIME_ADVANCING is sent once per change of time, while model.time is unchanged."""
     model = Model()
@@ -276,51 +501,160 @@ def test_time_advancing_is_sent_before_time_changes():
     assert model.time == 3.0
 
 
-def test_time_advancing_runs_events_scheduled_by_observers():
-    """An event scheduled by an observer before the announced time runs in order."""
+@pytest.mark.parametrize(
+    "change",
+    [
+        "schedule_event",
+        "cancel_event",
+        "schedule_recurring",
+        "pause_generator",
+        "resume_generator",
+        "cancel_generator",
+        "clear",
+    ],
+)
+def test_time_advancing_handler_cannot_change_the_events(change):
+    """A handler of TIME_ADVANCING can't change the events, and nothing changes."""
     model = Model()
     model._default_schedule.pause()  # only the events scheduled here
-    order = []
+    ran = []
 
-    def observer_event():
-        order.append(("observer", model.time))
+    def record_time():
+        ran.append(model.time)
 
-    def model_event():
-        order.append(("model", model.time))
+    event = model.schedule_event(record_time, at=2)
+    active = model.schedule_recurring(record_time, Schedule(interval=3, start=3))
+    paused = model.schedule_recurring(record_time, Schedule(interval=3, start=4))
+    paused.pause()
+
+    changes = {
+        "schedule_event": lambda: model.schedule_event(record_time, at=1),
+        "cancel_event": event.cancel,
+        "schedule_recurring": lambda: model.schedule_recurring(
+            record_time, Schedule(interval=1)
+        ),
+        "pause_generator": active.pause,
+        "resume_generator": paused.resume,
+        "cancel_generator": active.cancel,
+        "clear": model._event_list.clear,
+    }
 
     def on_advancing(signal):
-        if signal.additional_kwargs["new_time"] == 5.0 and not order:
-            model.schedule_event(observer_event, at=2)
+        changes[change]()
 
     model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    model.schedule_event(model_event, at=5)
-    model.run_until(10)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(5)
 
-    assert order == [("observer", 2.0), ("model", 5.0)]
+    assert model.time == 0.0
+    assert not event.CANCELED
+    assert active.state is EventGeneratorState.ACTIVE
+    assert paused.state is EventGeneratorState.PAUSED
+
+    # the event list is unlocked again, and the run continues as before
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.schedule_event(record_time, at=1)
+    model.run_until(5)
+    assert ran == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.parametrize("call", ["run_for", "run_until", "step"])
+def test_time_advancing_handler_cannot_run_the_model(call):
+    """Running the model in a TIME_ADVANCING handler raises before any event runs.
+
+    The run that sent the signal has already picked its next event, so a nested
+    run would execute that event a first time and make it skip the one after.
+    """
+    model = Model()
+    model._default_schedule.pause()  # only the events scheduled here
+    ran = []
+
+    def first():
+        ran.append(("first", model.time))
+
+    def second():
+        ran.append(("second", model.time))
+
+    model.schedule_event(first, at=0.5)
+    model.schedule_event(second, at=0.7)
+    calls = {
+        "run_for": lambda: model.run_for(0.6),
+        "run_until": lambda: model.run_until(0.6),
+        "step": model.step,
+    }
+
+    def on_advancing(signal):
+        calls[call]()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(3)
+    assert model.time == 0.0
+    assert ran == []
+
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.run_until(3)
+    assert ran == [("first", 0.5), ("second", 0.7)]
+
+
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_copy_made_while_time_advancing_is_not_locked(method):
+    """Events can be scheduled in a copy that a TIME_ADVANCING handler made."""
+    model = Model()
+    copies = []
+
+    def make_copy(signal):
+        # the handler itself is a local function, which can't be pickled
+        model.unobserve("model", ModelSignals.TIME_ADVANCING, make_copy)
+        if method == "deepcopy":
+            copies.append(copy.deepcopy(model))
+        else:
+            copies.append(pickle.loads(pickle.dumps(model)))  # noqa: S301
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, make_copy)
+    model.run_until(1)
+
+    ran = []
+
+    def record():
+        ran.append(copies[0].time)
+
+    copies[0].schedule_event(record, at=2)
+    copies[0].run_until(3)
+    assert ran == [2.0]
 
 
 def test_time_advancing_to_end_of_run():
-    """Moving to the end of a run is announced, and events scheduled then still run."""
+    """Moving to the end of a run is announced."""
     model = Model()
     model._default_schedule.pause()
-    seen, ran = [], []
-
-    def late_event():
-        ran.append(model.time)
+    seen = []
 
     def on_advancing(signal):
-        new_time = signal.additional_kwargs["new_time"]
-        seen.append(new_time)
-        if new_time == 4.0 and not ran:
-            model.schedule_event(late_event, at=3)
+        seen.append(signal.additional_kwargs["new_time"])
 
     model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
     model.run_until(4)
 
-    assert ran == [3.0]
-    assert seen == [4.0, 3.0, 4.0]
+    assert seen == [4.0]
     assert model.time == 4.0
 
     seen.clear()
     model.run_until(4)  # time doesn't change, so nothing is announced
     assert seen == []
+
+
+def test_agent_removal_callbacks_dedupe():
+    """Agent-removal callbacks run once per agent."""
+    model = Model()
+    calls = []
+
+    def callback(agent):
+        calls.append(agent)
+
+    model._register_agent_removal_callback(callback)
+    model._register_agent_removal_callback(callback)
+
+    first = Agent(model)
+    first.remove()
+    assert calls == [first]

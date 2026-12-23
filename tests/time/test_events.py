@@ -318,6 +318,31 @@ class TestEventOrdering:
 # Event — pickling
 # ---------------------------------------------------------------------------
 class TestEventPickle:
+    @pytest.mark.parametrize(
+        "job_first", [False, True], ids=["depot-first", "job-first"]
+    )
+    def test_cancel_after_cyclic_restore(self, job_first):
+        """Cancellation updates the restored queue in either pickle order."""
+        depot = WarehouseModel()
+        depot.queue = EventList()
+        job = Event(1, depot.restock)
+        depot.queue.add_event(job)
+
+        pair = (job, depot) if job_first else (depot, job)
+        restored = pickle.loads(pickle.dumps(pair))  # noqa: S301
+        d, j = reversed(restored) if job_first else restored
+        j.cancel()
+
+        assert j not in d.queue
+        assert len(d.queue) == 0
+        assert d.queue.is_empty() is True
+
+    def test_standalone_event_has_no_owner(self):
+        """An event restored on its own has no queue."""
+        event = Event(1, _picklable_handler)
+        restored = pickle.loads(pickle.dumps(event))  # noqa: S301
+        assert restored._owner is None
+
     def test_getstate_setstate(self):
         def test_fn():
             return "test"
@@ -1198,6 +1223,33 @@ class TestEventGeneratorExecution:
         model.run_for(5.0)
         assert fn.call_count == 3  # t=0, 1, 2
         assert gen.state is EventGeneratorState.FINISHED
+
+    def test_no_interval_at_end(self, setup):
+        """The final visit needs no further interval."""
+        model, fn = setup
+        visits = []
+        fn.side_effect = lambda: visits.append(model.time)
+        gaps = iter([2, 3])
+        schedule = Schedule(start=0, end=5, interval=lambda m: next(gaps))
+        gen = model.schedule_recurring(fn, schedule)
+
+        model.run_for(6)
+
+        assert visits == [0.0, 2.0, 5.0]
+        assert gen.state is EventGeneratorState.FINISHED
+        assert gen.execution_count == 3
+
+    def test_no_interval_draw_at_end(self, setup):
+        """A visit at end leaves the RNG untouched."""
+        model, fn = setup
+        schedule = Schedule(start=5, end=5, interval=lambda m: m.random.randint(1, 5))
+        model.schedule_recurring(fn, schedule)
+        state = model.random.getstate()
+
+        model.run_for(6)
+
+        fn.assert_called_once()
+        assert model.random.getstate() == state
 
     def test_first_event_after_end_does_not_fire(self, setup):
         """A generator whose first event would fall after schedule.end never fires."""

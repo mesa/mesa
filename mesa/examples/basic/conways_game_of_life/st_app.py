@@ -40,8 +40,8 @@ if run:
     st.subheader("Agent Grid")
     chart = st.altair_chart(heatmap, use_container_width=True)
     color_scale = alt.Scale(domain=[0, 1], range=["red", "yellow"])
-    for i in range(1, num_ticks + 1):
-        model.step()
+    for i in range(num_ticks):
+        model.run_for(1)
         my_bar.progress((i / num_ticks), text="Simulation progress")
         placeholder.text(f"Step = {i}")
         df_grid = pd.DataFrame(

@@ -14,10 +14,10 @@ from mesa.experimental.data_collection import (
     AgentDataSet,
     BaseDataSet,
     DataRecorder,
-    DatasetConfig,
     JSONDataRecorder,
     ModelDataSet,
     ParquetDataRecorder,
+    RecordingPolicy,
     SQLDataRecorder,
     TableDataSet,
 )
@@ -148,6 +148,22 @@ def test_none_and_nan_are_missing(model):
     snapshot = dataset.take_snapshot(0)
     assert snapshot.column("wealth").null_count == 2
     assert snapshot.column("wealth").to_pylist() == [None, None, 1]
+
+
+def test_missing_string_requires_none(model):
+    """NaN is a float and cannot stand in for a missing string."""
+    first, second, third = model.agents
+    first.status = "active"
+    second.status = math.nan
+    third.status = "inactive"
+    dataset = AgentDataSet("walkers", model.agents, fields="status")
+
+    with pytest.raises(TypeError, match="column 'status' of DataSet 'walkers'"):
+        dataset.take_snapshot(0)
+
+    second.status = None
+    snapshot = dataset.take_snapshot(1)
+    assert snapshot.column("status").to_pylist() == ["active", None, "inactive"]
 
 
 def test_nan_in_numpy_and_arrow_columns_is_missing():
@@ -411,7 +427,7 @@ def test_table_snapshot_holds_the_rows_since_a_given_row():
 def test_table_rows_are_recorded_again_after_a_failed_store(model):
     """Rows a recorder failed to store are included in its next snapshot."""
     table = model.data_registry.create_dataset(TableDataSet, "events", fields="kind")
-    recorder = DataRecorder(model, {"events": DatasetConfig()})
+    recorder = DataRecorder(model, {"events": RecordingPolicy()})
     table.add_row({"kind": "birth"})
 
     original = recorder._store_dataset_snapshot
@@ -464,6 +480,7 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     model.active = False
     model.count = None
     model.run_for(1)
+    model.stop()
 
     people = recorder.get_table_dataframe("people")
     assert pd.api.types.is_bool_dtype(people["vaccinated"])
@@ -488,7 +505,7 @@ def test_sql_recorder_declares_column_types(tmp_path):
     Person(model, True)
     model.data_registry.track_agents(model.agents, "people", "vaccinated")
     recorder = SQLDataRecorder(
-        model, {"people": DatasetConfig()}, db_path=tmp_path / "people.db"
+        model, {"people": RecordingPolicy()}, db_path=tmp_path / "people.db"
     )
     model.run_for(1)
     columns = recorder.conn.execute('PRAGMA table_info("people")').fetchall()
@@ -506,12 +523,13 @@ def test_parquet_recorder_joins_snapshots_where_a_column_gets_its_type(tmp_path)
     model.partner = None
     model.data_registry.track_model(model, "stats", "partner")
     recorder = ParquetDataRecorder(
-        model, {"stats": DatasetConfig()}, output_dir=tmp_path
+        model, {"stats": RecordingPolicy()}, output_dir=tmp_path
     )
     recorder.buffer_size = 1
     model.run_for(1)
     model.partner = 3
     model.run_for(1)
+    model.stop()
     df = recorder.get_table_dataframe("stats")
     assert df["partner"].tolist()[1:] == [3, 3]
     assert pd.isna(df["partner"].iloc[0])
@@ -626,11 +644,12 @@ def test_inspecting_first_fixes_the_type_for_recording(model):
     ("series", "arrow_type"),
     [
         (pd.Series([1.0, 2.0]), pa.float64()),
+        (pd.Series([1.0, float("nan"), 2.0]), pa.float64()),
         (pd.Series([1, 2]), pa.int64()),
         (pd.Series([1, None], dtype="Int64"), pa.int64()),
         (pd.Series(["a", "b"]), pa.string()),
     ],
-    ids=["float", "int", "nullable int", "str"],
+    ids=["float", "float with NaN", "int", "nullable int", "str"],
 )
 def test_snapshot_from_a_pandas_series_doesnt_change_with_it(series, arrow_type):
     """A snapshot built from a pandas Series is a copy of its values."""
@@ -638,9 +657,32 @@ def test_snapshot_from_a_pandas_series_doesnt_change_with_it(series, arrow_type)
     expected = [None if pd.isna(value) else value for value in expected]
     dataset = Columns("columns", {"value": series})
     snapshot = dataset.take_snapshot(0)
-    series.iloc[0] = series.iloc[1]
-    assert snapshot.column("value").type == arrow_type
-    assert snapshot.column("value").to_pylist() == expected
+    series.iloc[:] = series.iloc[-1]
+    column = snapshot.column("value")
+    assert column.type == arrow_type
+    assert column.to_pylist() == expected
+    assert column.null_count == expected.count(None)
+
+
+def test_snapshot_from_a_concatenated_string_series():
+    """A snapshot combines all chunks of a pandas string Series."""
+    series = pd.concat([pd.Series(["a"]), pd.Series(["b"])], ignore_index=True)
+    snapshot = Columns("columns", {"value": series}).take_snapshot(0)
+
+    column = snapshot.column("value")
+    assert column.type == pa.string()
+    assert column.to_pylist() == ["a", "b"]
+
+
+def test_snapshot_replaces_nan_in_an_arrow_backed_series():
+    """Arrow-backed Series distinguish NaN from an existing null."""
+    values = pa.table({"value": [2.0, float("nan"), None]})
+    series = values.to_pandas(types_mapper=pd.ArrowDtype)["value"]
+    snapshot = Columns("columns", {"value": series}).take_snapshot(0)
+
+    column = snapshot.column("value")
+    assert column.to_pylist() == [2.0, None, None]
+    assert column.null_count == 2
 
 
 @pytest.mark.parametrize(

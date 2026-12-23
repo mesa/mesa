@@ -40,7 +40,6 @@ dependencies = [
   "pandas",
   "tqdm",
   "scipy",
-  "pythran>=0.17.0 ; sys_platform == 'darwin'", # required for darwin scipy overrides in nix
   "pyarrow",
 ]
 dynamic = ["version"]

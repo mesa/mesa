@@ -8,8 +8,11 @@ come the fields of the dataset.
 Each cell holds a number, a boolean, a string, or a missing value. Integers are
 stored as int64 and floats as float64. Members of a plain Enum are stored by
 their name. Members of an IntEnum or StrEnum (or any Enum that is also an int or
-a str) behave like their values, so they are stored as their values.
-``None`` and NaN both count as missing, so a snapshot never contains NaN.
+a str) behave like their values, so they are stored as their values. Regarding missing
+values, ``None`` counts as missing in any column. NaN is a float, so it only counts as
+missing in a float column, where it is stored as a missing value, so a snapshot
+never contains NaN. In a column of strings or other non-float values, NaN raises
+a ``TypeError``, so use ``None`` there for a missing value.
 
 The type of each column is fixed by the dataset's schema. A schema is either
 passed when the dataset is created or derived from the data. A column whose
@@ -192,8 +195,9 @@ def to_arrow_array(values: Any, arrow_type: pa.DataType) -> pa.Array:
     elif isinstance(values, np.ndarray):
         array = _array_from_python(values.tolist())
     else:
-        # Arrow can keep a view of the numbers in a pandas Series, so copy them
-        array = pa.concat_arrays([_decode(_array_from_python(values))])
+        # A pandas Series can hold an Arrow array, so handle the result as one.
+        # That also copies the numbers, of which Arrow can keep a view.
+        return to_arrow_array(_array_from_python(values), arrow_type)
     return _cast(array, arrow_type)
 
 
@@ -209,7 +213,7 @@ def _decode(array: pa.Array) -> pa.Array:
 
 
 def _array_from_python(values: Sequence) -> pa.Array:
-    """Build an Arrow array from Python values, turning NaN into missing values.
+    """Build an Arrow array, then turn NaN into nulls in floating-point arrays.
 
     The type is always inferred and checked against the column afterwards,
     because Arrow truncates a float such as 1.5 when asked for an int array.
