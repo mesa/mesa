@@ -2416,11 +2416,14 @@ def test_select_random_cell_empty_safe():
     assert collection.select_random_cell() in collection
 
 
-def test_infinite_loop_on_full_grid():
+@pytest.mark.parametrize("rng", ["stdlib", "numpy"])
+def test_infinite_loop_on_full_grid(rng):
     """Test that select_random_empty_cell raises SpaceException with informative message on a full grid."""
     # 1. Create a small 2x2 model
     model = Model()
-    grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    grid = OrthogonalMooreGrid(
+        (2, 2), random=model.random if rng == "stdlib" else model.rng
+    )
 
     # 2. Fill the grid completely
     for cell in grid.all_cells:

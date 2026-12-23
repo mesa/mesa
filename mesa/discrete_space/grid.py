@@ -468,13 +468,12 @@ class Grid(DiscreteSpace[T]):
 
         empty_layer = self.property_layers["empty"]
         empty_indices = np.flatnonzero(empty_layer)
-        try:
-            random_index = self.random.choice(empty_indices)
-        except IndexError as e:
+        if empty_indices.size == 0:
             raise SpaceException(
                 f"{type(self).__name__} is completely full. No empty cells "
                 "available. Cannot select a random empty cell."
-            ) from e
+            )
+        random_index = self.random.choice(empty_indices)
         return self._cells[np.unravel_index(random_index, empty_layer.shape)]
 
     @property
