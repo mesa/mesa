@@ -1802,6 +1802,27 @@ def test_pause_and_play_during_a_step_keeps_one_play_loop(mocker):
 
 
 @pytest.mark.parametrize("button", ["Step", "▶"])
+def test_model_controller_advances_with_run_for(mocker, button):
+    """The controls make time pass with run_for, not by calling the model's step."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+    model = DummyModel()
+    model.step = Mock()
+    rc = _render_controller(model)
+    try:
+        _button(rc, button).click()
+        deadline = time.monotonic() + 5
+        while model.time == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if button == "▶":
+            _button(rc, "❚❚").click()
+        assert model.time > 0
+        model.step.assert_not_called()
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("button", ["Step", "▶"])
 def test_a_step_that_waited_does_not_run_on_a_stopped_model(mocker, button):
     """A click that waits for the running step does nothing if that stops the model."""
     # the play loop redraws from its own thread, which could redraw other tests

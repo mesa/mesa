@@ -714,7 +714,7 @@ def ModelController(
                 with step_lock:
                     # the step we waited for may have stopped the model
                     if not model.value.stopped:
-                        model.value.step()
+                        model.value.run_for(1)
                 running.value = not model.value.stopped
                 if not playing.value or not running.value:
                     break
@@ -726,7 +726,7 @@ def ModelController(
                 with step_lock:
                     # the step we waited for may have stopped the model
                     if not model.value.stopped:
-                        model.value.step()
+                        model.value.run_for(1)
                 running.value = not model.value.stopped
                 if not running.value:
                     break
