@@ -10,7 +10,7 @@ def agent_portrayal(agent):
     return AgentPortrayalStyle(
         x=agent.cell.coordinate[0],
         y=agent.cell.coordinate[1],
-        color="red",
+        color="black",
         marker="o",
         size=10,
         zorder=1,
