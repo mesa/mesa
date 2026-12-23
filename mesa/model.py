@@ -250,9 +250,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
                 RuntimeWarning,
-                stacklevel=2,
+                stacklevel=3,  # the line that calls run_for or run_until
             )
-
             return
 
         event_list = self._event_list
@@ -620,15 +619,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             ValueError: If end_time is not finite.
             RuntimeError: If the model has been stopped, or is already running.
 
-        If model.time is larger than end_time, the method returns directly.
+        If model.time is larger than end_time, the method warns and returns directly.
 
         """
-        if self.time > end_time:
-            warnings.warn(
-                f"end_time {end_time} is earlier than current time {self.time}",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-            return
-
         self._advance_time(end_time)

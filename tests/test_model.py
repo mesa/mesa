@@ -429,6 +429,30 @@ def test_time_advancing_handler_cannot_change_the_events(change):
     assert ran == [1.0, 2.0, 3.0]
 
 
+def test_running_model_refuses_an_earlier_time_too():
+    """An event can't run the model to an earlier time, however it asks for that."""
+    model = Model()
+    refused = []
+
+    def run_back():
+        with pytest.raises(RuntimeError, match="already running"):
+            model.run_until(0.5)
+        with pytest.raises(RuntimeError, match="already running"):
+            model.run_for(-1)
+        refused.append(model.time)
+
+    model.schedule_event(run_back, at=1.5)
+    model.run_until(3)
+    assert refused == [1.5]
+
+    # between runs it is a warning, which points to the line that made the call
+    for run_back_later in (lambda: model.run_until(1), lambda: model.run_for(-1)):
+        with pytest.warns(RuntimeWarning, match="earlier than current time") as caught:
+            run_back_later()
+        assert caught[0].filename == __file__
+    assert model.time == 3
+
+
 @pytest.mark.parametrize("call", ["run_for", "run_until", "step"])
 @pytest.mark.parametrize(
     "caller", ["event", "time advancing", "time changed", "end of run"]
