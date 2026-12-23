@@ -183,19 +183,25 @@ class Event:
                 fn(*self.function_args, **self.function_kwargs)
 
     def cancel(self) -> None:
-        """Cancel this event."""
+        """Cancel this event.
+
+        Raises:
+            RuntimeError: If the event is in an event list that is locked.
+        """
         if self._canceled:
             return
+
+        owner = self._owner() if self._owner is not None else None
+        if owner is not None and owner._lock_message is not None:
+            raise RuntimeError(owner._lock_message)
 
         self._canceled = True
         self.fn = None
         self.function_args = []
         self.function_kwargs = {}
 
-        if self._owner is not None:
-            owner = self._owner()
-            if owner is not None:
-                owner._on_cancellation()
+        if owner is not None:
+            owner._on_cancellation()
 
     def __lt__(self, other: Event) -> bool:
         """Define a total ordering for events to be used by the heapq."""
@@ -529,6 +535,7 @@ class EventGenerator:
                 f"Start time is {self.schedule.start}, current time is {self.model.time}"
             )
 
+        self.model._event_list._check_unlocked()
         self._state = EventGeneratorState.ACTIVE
         self.model._event_generators.add(self)
         if self.schedule.start is None:
@@ -549,6 +556,7 @@ class EventGenerator:
         """
         if self._state is not EventGeneratorState.ACTIVE:
             return False
+        self.model._event_list._check_unlocked()
 
         self._state = EventGeneratorState.PAUSED
         if self._current_event is not None:
@@ -580,6 +588,7 @@ class EventGenerator:
                 f"Cannot resume a generator in {self._state.name} state; only "
                 f"a PAUSED generator can be resumed."
             )
+        self.model._event_list._check_unlocked()
         if self._count_used_up():
             self._end(EventGeneratorState.FINISHED)
             return False
@@ -598,6 +607,7 @@ class EventGenerator:
             EventGeneratorState.FAILED,
         ):
             return False
+        self.model._event_list._check_unlocked()
         self._end(EventGeneratorState.CANCELED)
         return True
 
@@ -652,6 +662,10 @@ class EventList:
 
     COMPACTION_RATIO: float = 0.25
 
+    # While set, adding, canceling or clearing events raises a RuntimeError with
+    # this message. The model sets it while it sends TIME_ADVANCING.
+    _lock_message: str | None = None
+
     def __init__(self):
         """Initialize an event list."""
         self._events: list[Event] = []
@@ -664,6 +678,8 @@ class EventList:
         """Prepare state for pickling."""
         state = self.__dict__.copy()
         state["_self_ref"] = None  # Weak references cannot be pickled
+        # A copy made while TIME_ADVANCING is sent is not itself sending it
+        state.pop("_lock_message", None)
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -690,8 +706,13 @@ class EventList:
                 would then occupy several heap slots while ``cancel()`` only
                 counts it once, so the canceled total, ``len()`` and
                 ``is_empty()`` would all drift apart.
+            RuntimeError: If the event list is locked.
 
         """
+        # checked inline rather than with _check_unlocked, since this runs for
+        # every scheduled event
+        if self._lock_message is not None:
+            raise RuntimeError(self._lock_message)
         if event.CANCELED:
             raise ValueError(
                 "Cannot add a canceled event to an event list. Cancellation is "
@@ -706,6 +727,11 @@ class EventList:
 
         event._owner = self._self_ref
         heappush(self._events, event)
+
+    def _check_unlocked(self) -> None:
+        """Raise if the event list is locked."""
+        if self._lock_message is not None:
+            raise RuntimeError(self._lock_message)
 
     def _on_cancellation(self) -> None:
         """Record a canceled event, compacting the heap once they dominate it.
@@ -812,7 +838,12 @@ class EventList:
             event.cancel()
 
     def clear(self) -> None:
-        """Clear the event list."""
+        """Clear the event list.
+
+        Raises:
+            RuntimeError: If the event list is locked.
+        """
+        self._check_unlocked()
         # Detach the events, so a later cancel() is not counted against this list.
         for event in self._events:
             event._owner = None
