@@ -38,6 +38,14 @@ from mesa.utils import RNGLike, SeedLike, check_time, create_callable_reference
 _mesa_logger = create_module_logger()
 
 
+_TIME_ADVANCING_LOCK_MESSAGE = (
+    "Events can't be scheduled or canceled, and the model can't be run, while "
+    "TIME_ADVANCING is sent. A handler of TIME_ADVANCING may read and record the "
+    "state and may stop the model, but may not change what happens before the "
+    "new time."
+)
+
+
 # TODO: We can add `= Scenario` default type when Python 3.13+ is required
 class Model[A: Agent, S: Scenario](HasEmitters):
     """Base class for models in the Mesa ABM library.
@@ -67,11 +75,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
           carries ``new_time``, the time the model moves to next, while
           ``model.time`` still has its current value, so a handler reads the
           state at the current time. The signal is not sent at the end of a
-          run, since time doesn't move on then. If an event runs at the current
-          time after the signal was sent, for example one scheduled by a
-          handler, the signal is sent again before time moves on. A handler
-          that schedules an event at the current time on every call therefore
-          keeps the model at that time forever.
+          run, since time doesn't move on then. A handler may read and record
+          the state, and may call ``stop()``, which ends the run at the
+          current time. It may not schedule or cancel events or run the
+          model, since that would change what happens before ``new_time``.
+          Doing so raises a ``RuntimeError``.
         - ``("model", ModelSignals.RUN_ENDED)`` when ``stop()`` ends the run,
           sent after the event that stopped it has finished. Together with
           ``TIME_ADVANCING`` it gives the state at the last time of a run.
@@ -201,9 +209,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Raises:
             ValueError: If until is not a finite number.
-            RuntimeError: If the model has been stopped.
+            RuntimeError: If the model has been stopped, or if called by a
+                handler of TIME_ADVANCING.
         """
         check_time(until, "until")
+        # A nested run would execute the event that the outer run is about to run
+        self._event_list._check_unlocked()
         if self._stopped:
             raise RuntimeError(
                 "Cannot advance a stopped model. model.stop() ends the run for "
@@ -221,10 +232,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         event_list = self._event_list
         signal = ModelSignals.TIME_ADVANCING
 
-        # The time we last announced as coming next. A handler of the
-        # announcement may schedule an event before that time, so after each
-        # announcement we look at the event list again.
-        announced = None
         self._run_active = True
         try:
             while True:
@@ -239,18 +246,18 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
                 # self._time is where the Observable model.time keeps its value;
                 # reading it directly keeps this loop cheap
-                if (
-                    target != self._time
-                    and target != announced
-                    and self._has_subscribers("model", signal)
-                ):
+                if target != self._time and self._has_subscribers("model", signal):
                     # Tell observers that time is about to move to target. All events
                     # at the current time have run and model.time still has its
-                    # current value, so observers read the state at that time.
-                    announced = target
-                    self.notify("model", signal, new_time=target)
-                    # a handler may have scheduled an earlier event, so look again
-                    continue
+                    # current value, so observers read the state at that time. The
+                    # event list is locked meanwhile, so target stays correct.
+                    event_list._lock_message = _TIME_ADVANCING_LOCK_MESSAGE
+                    try:
+                        self.notify("model", signal, new_time=target)
+                    finally:
+                        event_list._lock_message = None
+                    if self._stop_requested:
+                        break
 
                 if not due:
                     break
@@ -263,9 +270,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 # nothing still due at this time runs
                 if self._stop_requested:
                     break
-                # an event may change state that was read for the last announcement,
-                # so announce again before time moves on
-                announced = None
         finally:
             self._run_active = False
 
@@ -452,7 +456,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             Datasets stay open, so a model can replace its whole population and keep
             recording. Use ``model.data_registry.close()`` to close them.
 
+        Raises:
+            RuntimeError: If called by a handler of TIME_ADVANCING.
+
         """
+        # Removing an agent can cancel events, so refuse this before any agent is
+        # removed rather than halfway
+        self._event_list._check_unlocked()
         # we need to wrap keys in a list to avoid a RunTimeError: dictionary changed size during iteration
         for agent in list(self._all_agents):
             agent.remove()

@@ -975,7 +975,13 @@ class HasActions:
             self._guarded_in = previous
 
     def _check_lifecycle_call(self) -> None:
-        """Raise RuntimeError if lifecycle calls are refused right now."""
+        """Raise RuntimeError if lifecycle calls are refused right now.
+
+        Lifecycle calls schedule or cancel events, which a handler of
+        TIME_ADVANCING may not do. Checking that here refuses the call before
+        anything has changed, rather than halfway through a transition.
+        """
+        self.model._event_list._check_unlocked()
         if self._guarded_in is not None:
             raise RuntimeError(
                 f"Can't start, interrupt, resume or cancel actions of agent "
