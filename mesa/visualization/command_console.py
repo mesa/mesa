@@ -74,6 +74,8 @@ class _MesaInteractiveShell(InteractiveShell):
         self._closed = False
         self.user_ns["exit"] = _reject_console_exit
         self.user_ns["quit"] = _reject_console_exit
+        self.builtin_trap.auto_builtins["exit"] = _reject_console_exit
+        self.builtin_trap.auto_builtins["quit"] = _reject_console_exit
 
     @property
     def locals(self) -> dict:
@@ -143,6 +145,9 @@ class _MesaInteractiveShell(InteractiveShell):
                 result = self.run_cell(code)
         finally:
             sys.stdin = old_stdin
+
+        if isinstance(result.error_in_exec, _ConsoleExitError):
+            return "exit() and quit() are disabled in the browser console.\n", True
 
         is_error = (
             result.error_before_exec is not None or result.error_in_exec is not None
