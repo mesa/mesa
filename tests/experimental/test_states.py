@@ -1142,3 +1142,32 @@ def test_threshold_cannot_change_while_time_advancing(cost):
     assert model.time == 3.0
     assert tank.empty == 10.0
     assert not tank._empty_event.CANCELED
+
+
+def test_threshold_schedules_nothing_on_a_stopped_model():
+    """States can be read and set on a stopped model, but no crossing is scheduled."""
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+        empty = Threshold(charge, 0.0, "on_empty", "falling")
+
+        def on_empty(self):
+            pass
+
+    model = Model(rng=1)
+    used = Battery(model)
+    assert used.charge == 10.0
+    assert used.empty == 10.0
+    model.run_for(3)
+    model.stop()
+
+    # the first read of a state sets up its threshold
+    unused = Battery(model)
+    assert unused.charge == 10.0
+    assert unused.empty == math.inf
+
+    assert used.charge == 7.0
+    used.charge = 5.0
+    assert used.charge == 5.0
+    assert used.empty == math.inf
+    assert used._empty_event is None

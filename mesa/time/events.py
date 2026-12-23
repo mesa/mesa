@@ -522,6 +522,7 @@ class EventGenerator:
         Raises:
             ValueError: If the generator was already started, or if
                 schedule.start is in the past.
+            RuntimeError: If the model has been stopped.
         """
         if self._state is not EventGeneratorState.PENDING:
             raise ValueError(
@@ -536,6 +537,7 @@ class EventGenerator:
             )
 
         self.model._event_list._check_unlocked()
+        self.model._check_not_stopped()
         self._state = EventGeneratorState.ACTIVE
         self.model._event_generators.add(self)
         if self.schedule.start is None:
@@ -578,6 +580,7 @@ class EventGenerator:
         Raises:
             ValueError: If the generator is in a final state, or wasn't
                 started by the model.
+            RuntimeError: If the model has been stopped.
             Exception: Whatever a callable interval raised, or ValueError if
                 it returned an invalid interval; the generator is then FAILED.
         """
@@ -589,6 +592,7 @@ class EventGenerator:
                 f"a PAUSED generator can be resumed."
             )
         self.model._event_list._check_unlocked()
+        self.model._check_not_stopped()
         if self._count_used_up():
             self._end(EventGeneratorState.FINISHED)
             return False
