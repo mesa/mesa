@@ -560,6 +560,9 @@ class SpaceRenderer:
 
         Args:
             func (Callable | None): Function to apply post-processing to the canvas.
-                Should accept the canvas object as its first argument.
+                With the Matplotlib backend, the callable receives an Axes
+                object and modifies it in place; its return value is ignored.
+                With the Altair backend, the callable receives a chart and
+                must return the resulting chart.
         """
         self.post_process_func = func

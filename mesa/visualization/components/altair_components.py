@@ -27,8 +27,8 @@ def make_altair_plot_component(
 
     Args:
         measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
-        post_process: Optional callable that receives an Altair Chart and
-            returns the resulting chart.
+        post_process: Optional callable that receives an Altair chart.
+            The callable must return the resulting chart.
         page: Page number where the plot should be displayed.
         grid: Bool to draw grid or not.
         save_format: Unused with the Altair backend, it only applies with Matplotlib.
@@ -67,8 +67,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         model (mesa.Model): The model instance.
         measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
             If a dict is given, keys are measure names and values are colors.
-        post_process: Optional callable that receives an Altair Chart and
-            returns the resulting chart.
+        post_process: Optional callable that receives an Altair chart.
+            The callable must return the resulting chart.
         grid: Bool to draw grid or not.
 
     Returns:
