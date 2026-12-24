@@ -1029,3 +1029,169 @@ def test_batch_string_signal_type_no_matching_declared_member():
     assert signal.signal_type == ObservableSignals.CHANGED
     assert signal.additional_kwargs["old"] == 10
     assert signal.additional_kwargs["new"] == 20
+
+
+def test_batch_flush_handler_write_preserves_order():
+    """Writes made by a handler during batch flush are delivered after the batch."""
+    obj = MultiObj(x=0, y=0)
+    seen_y = []
+
+    def on_x(msg):
+        obj.y = 99
+
+    def on_y(msg):
+        seen_y.append((msg.additional_kwargs["old"], msg.additional_kwargs["new"]))
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("y", ObservableSignals.CHANGED, on_y)
+
+    with obj.batch():
+        obj.x = 1
+        obj.y = 2
+
+    assert obj.y == 99
+    assert seen_y == [(0, 2), (2, 99)]
+
+
+def test_batch_flush_handler_list_mutation_does_not_corrupt_snapshot():
+    """List mutations in a flush handler do not leak into the batch SET snapshot."""
+
+    class MixedObj(HasEmitters):
+        x = Observable()
+        items = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.x = 0
+            self.items = [1]
+
+    obj = MixedObj()
+    events = []
+
+    def on_x(msg):
+        obj.items.append(99)
+
+    def on_items(msg):
+        events.append((msg.signal_type, dict(msg.additional_kwargs)))
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("items", ListSignals.SET, on_items)
+    obj.observe("items", ListSignals.APPENDED, on_items)
+
+    with obj.batch():
+        obj.x = 1
+        obj.items.append(2)
+
+    assert list(obj.items) == [1, 2, 99]
+    assert events == [
+        (ListSignals.SET, {"old": [1], "new": [1, 2]}),
+        (ListSignals.APPENDED, {"index": 2, "new": 99}),
+    ]
+
+
+def test_batch_flush_handler_nested_batch_preserves_order():
+    """A handler opening its own batch during flush delivers after the outer batch."""
+    obj = MultiObj(x=0, y=0)
+    seen_y = []
+
+    def on_x(msg):
+        with obj.batch():
+            obj.y = 50
+            obj.y = 99
+
+    def on_y(msg):
+        seen_y.append((msg.additional_kwargs["old"], msg.additional_kwargs["new"]))
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("y", ObservableSignals.CHANGED, on_y)
+
+    with obj.batch():
+        obj.x = 1
+        obj.y = 2
+
+    assert seen_y == [(0, 2), (2, 99)]
+
+
+def test_batch_flush_handler_write_updates_computed_immediately():
+    """A handler writing an observable during flush invalidates computed properties right away."""
+
+    class TriggerComputedObj(ComputedObj):
+        trigger = Observable()
+
+        def __init__(self):
+            super().__init__(val=0)
+            self.trigger = 0
+
+    obj = TriggerComputedObj()
+    seen_base = []
+    seen_doubled_in_handler = []
+
+    # Prime the computed property cache before the batch
+    assert obj.doubled == 0
+
+    def on_trigger(msg):
+        obj.base = 99
+        seen_doubled_in_handler.append(obj.doubled)
+
+    def on_base(msg):
+        seen_base.append((msg.additional_kwargs["old"], msg.additional_kwargs["new"]))
+
+    obj.observe("trigger", ObservableSignals.CHANGED, on_trigger)
+    obj.observe("base", ObservableSignals.CHANGED, on_base)
+
+    with obj.batch():
+        obj.trigger = 1
+        obj.base = 2
+
+    assert seen_doubled_in_handler == [198]
+    assert seen_base == [(0, 2), (2, 99)]
+
+
+def test_batch_flush_handler_exception_resets_flush_state():
+    """An exception in a flush handler does not leave the emitter stuck queueing."""
+    obj = MultiObj(x=0, y=0)
+    seen_y = []
+
+    def on_x(msg):
+        obj.y = 99
+        raise RuntimeError("handler boom")
+
+    def on_y(msg):
+        seen_y.append((msg.additional_kwargs["old"], msg.additional_kwargs["new"]))
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("y", ObservableSignals.CHANGED, on_y)
+
+    with pytest.raises(RuntimeError, match="handler boom"), obj.batch():
+        obj.x = 1
+        obj.y = 2
+
+    # Subsequent writes must dispatch normally
+    seen_y.clear()
+    obj.y = 100
+    assert seen_y == [(99, 100)]
+
+
+def test_batch_flush_handler_cycle_raises_recursion_error():
+    """Mutually triggering handlers during flush fail with RecursionError and recover."""
+    obj = MultiObj(x=0, y=0)
+
+    def on_x(msg):
+        obj.y += 1
+
+    def on_y(msg):
+        obj.x += 1
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("y", ObservableSignals.CHANGED, on_y)
+
+    with pytest.raises(RecursionError), obj.batch():
+        obj.x = 1
+
+    # Unsubscribe cycle and confirm normal dispatch still works
+    obj.unobserve("x", ObservableSignals.CHANGED, on_x)
+    obj.unobserve("y", ObservableSignals.CHANGED, on_y)
+    handler = Mock()
+    obj.observe("y", ObservableSignals.CHANGED, handler)
+    obj.y = obj.y + 1
+    handler.assert_called_once()

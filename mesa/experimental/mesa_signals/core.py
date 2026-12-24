@@ -626,6 +626,7 @@ class HasEmitters:
         super().__init__(*args, **kwargs)
         self.subscribers = defaultdict(dict)
         self._batch_context = None
+        self._flush_queue: list[Message] | None = None
         self._suppress = False
         # Set by observe once a computed property depends on this object
         self._observed_by_computed = False
@@ -656,6 +657,7 @@ class HasEmitters:
             key: [handler for ref in refs.values() if (handler := ref()) is not None]
             for key, refs in instance_state.get("subscribers", {}).items()
         }
+        instance_state["_flush_queue"] = None
         return instance_state if slot_state is None else (instance_state, slot_state)
 
     def __setstate__(self, state) -> None:
@@ -832,6 +834,17 @@ class HasEmitters:
         """
         cls._clear_all_subscriptions(cls._class_subscribers, name)
 
+    def _notify_computed(
+        self,
+        observable: str,
+        signal_type: str | SignalType,
+        signal: Message,
+    ) -> None:
+        """Mark dependent computed properties dirty without calling regular observers."""
+        for ref in tuple(self.subscribers.get((observable, signal_type), {}).values()):
+            if _marks_computed_dirty(handler := ref()):
+                handler(signal)
+
     def notify(
         self,
         observable: str,
@@ -860,11 +873,7 @@ class HasEmitters:
             # Marking a computed property dirty only clears its cached value, so
             # it is not delayed: the batch combines the signals to subscribers.
             if self._observed_by_computed:
-                for ref in tuple(
-                    self.subscribers.get((observable, signal_type), {}).values()
-                ):
-                    if _marks_computed_dirty(handler := ref()):
-                        handler(signal)
+                self._notify_computed(observable, signal_type, signal)
             return
 
         # because we are using a list of subscribers
@@ -878,6 +887,12 @@ class HasEmitters:
             signal_type=signal_type,
             additional_kwargs=kwargs,
         )
+
+        if self._flush_queue is not None:
+            self._flush_queue.append(signal)
+            if self._observed_by_computed:
+                self._notify_computed(observable, signal_type, signal)
+            return
 
         self._mesa_notify(signal)
 

@@ -31,6 +31,7 @@ Notes:
 from __future__ import annotations
 
 import functools
+import sys
 from typing import TYPE_CHECKING, Any
 
 from .signal_types import ListSignals, ObservableSignals
@@ -228,8 +229,9 @@ class _BatchContext:
 
         return False
 
-    def _flush(self):
-        """Aggregate buffered signals and dispatch them."""
+    def _aggregate_buffer(self) -> list[Message]:
+        """Aggregate all buffered signals before any subscriber runs."""
+        pending: list[Message] = []
         for name, signals in self.buffer.items():
             if not signals:
                 continue
@@ -246,11 +248,38 @@ class _BatchContext:
                         signal_type = member
                         break
 
-            aggregated = aggregate(signal_type, signals, value=value)
+            pending.extend(aggregate(signal_type, signals, value=value))
+        return pending
 
-            for signal in aggregated:
-                if self.instance._has_subscribers(signal.name, signal.signal_type):
-                    self.instance._mesa_notify(signal, skip_computed=True)
+    def _flush(self):
+        """Aggregate buffered signals and dispatch them in wave order."""
+        pending = self._aggregate_buffer()
+        if not pending:
+            return
+
+        # If a handler opens its own batch while an outer flush is already
+        # running, append its signals to the next wave so ordering is preserved.
+        if self.instance._flush_queue is not None:
+            self.instance._flush_queue.extend(pending)
+            return
+
+        max_waves = sys.getrecursionlimit()
+        waves = 0
+        try:
+            while pending:
+                waves += 1
+                if waves > max_waves:
+                    raise RecursionError(
+                        "Maximum signal dispatch depth exceeded while flushing batch"
+                    )
+                next_wave: list[Message] = []
+                self.instance._flush_queue = next_wave
+                for signal in pending:
+                    if self.instance._has_subscribers(signal.name, signal.signal_type):
+                        self.instance._mesa_notify(signal, skip_computed=True)
+                pending = next_wave
+        finally:
+            self.instance._flush_queue = None
 
     def capture_original_value_once(self, name, value):
         """Store the original value of an observable while batching.
