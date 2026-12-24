@@ -297,13 +297,12 @@ class SpaceRenderer:
             )
             self.setup_structure(**(self.draw_space_kwargs | kwargs))
 
-        # Network-specific: the space instance is replaced on every model reset.
-        # If the drawer still references the old space its layout positions belong
-        # to the previous (now stale) graph.  Rebuild before drawing edges so that
-        # the structure is always consistent with the current space.
-        if (
-            isinstance(self.space, Network)
-            and self.space_drawer.space is not self.space
+        # Network-specific: the drawer keeps the positions of the nodes, so make a new
+        # one if the model was reset and has another space, or if nodes were added or
+        # removed.
+        if isinstance(self.space, Network) and (
+            self.space_drawer.space is not self.space
+            or self.space_drawer.pos.keys() != self.space._cells.keys()
         ):
             self.space_drawer = self._get_space_drawer()
             self.backend_renderer.space_drawer = self.space_drawer

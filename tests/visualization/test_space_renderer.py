@@ -10,9 +10,11 @@ import numpy as np
 import pytest
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
+from matplotlib.collections import PathCollection
 
 import mesa
 from mesa.discrete_space import (
+    Cell,
     CellAgent,
     HexGrid,
     Network,
@@ -650,6 +652,31 @@ def _layer_encodings(spec):
         if "encoding" in layer:
             yield layer["encoding"]
         yield from _layer_encodings(layer)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_changed_network_is_drawn_as_it_is_now(backend):
+    """A network is drawn with the nodes that were added, and without removed ones."""
+    model = mesa.Model(rng=42)
+    network = model.grid = Network(nx.path_graph(4), random=model.random)
+    renderer = SpaceRenderer(model, backend=backend)
+    renderer.draw_structure()
+
+    new_cell = Cell(4, position=(2, 2), random=model.random)
+    network.add_cell(new_cell)
+    network.add_connection(new_cell, network[0])
+    network.remove_cell(network[3])
+    drawn = renderer.draw_structure()
+
+    if backend == "matplotlib":
+        nodes = [c for c in drawn.collections if isinstance(c, PathCollection)][-1]
+        positions = nodes.get_offsets()
+    else:
+        datasets = drawn.to_dict()["datasets"].values()
+        nodes = next(rows for rows in datasets if "node" in rows[0])
+        positions = [(row["x"], row["y"]) for row in nodes]
+    expected = [cell.position for cell in network.all_cells]
+    np.testing.assert_allclose(positions, expected)
 
 
 def test_altair_network_with_agents_has_no_axes():
