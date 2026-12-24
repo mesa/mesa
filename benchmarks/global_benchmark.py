@@ -52,15 +52,31 @@ def run_model(model_class, steps, scenario):
 def count_calls(model_class, steps, scenario):
     """Count the function calls of a run.
 
-    Times differ between two runs of the same code. The number of calls doesn't, so
-    a difference between two versions of Mesa always comes from the code.
+    Times differ between two runs of the same code, but the number of calls doesn't.
+    So if it differs between two versions of Mesa, the code does something else. That
+    doesn't have to be slower: new random draws, for example, give a different model.
+    The same number doesn't mean the same speed either, because the time inside NumPy
+    isn't visible in it.
+
+    Args:
+        model_class: a model class
+        steps: number of steps to run the model
+        scenario: Scenario instance with model parameters
 
     Returns:
         number of calls during the startup and during the run
     """
     startup, run = cProfile.Profile(), cProfile.Profile()
+
+    # As in run_model, so that cleaning up an earlier model isn't counted
+    gc.collect()
+    gc.disable()
     model = startup.runcall(model_class, scenario=scenario)
     run.runcall(model.run_for, steps)
+    gc.enable()
+    model.remove_all_agents()
+    gc.collect()
+
     return tuple(
         sum(entry.callcount for entry in profile.getstats())
         for profile in (startup, run)

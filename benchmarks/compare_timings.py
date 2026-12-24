@@ -53,11 +53,15 @@ def performance_emoji(lower, upper):
         return "🔵"  # Emoji for insignificant change
 
 
-def calls_summary(calls_1, calls_2):
+def calls_summary(results_1, results_2):
     """Describe the change in the number of function calls."""
-    if calls_1 == calls_2:
-        return "same"
-    return f"{100 * (calls_2 - calls_1) / calls_1:+.2f}%"
+    # Older versions of global_benchmark.py only save the times
+    if len(results_1) < 3 or len(results_2) < 3:
+        return "n/a"
+    return ", ".join(
+        "same" if calls_1 == calls_2 else f"{100 * (calls_2 / calls_1 - 1):+.2f}%"
+        for calls_1, calls_2 in zip(results_1[2], results_2[2])
+    )
 
 
 # Iterate over the models and sizes, perform analysis, and populate the DataFrame
@@ -86,8 +90,6 @@ for model, size in timings_1:
         f"{run_emoji} {run_change:+.1f}% [{run_lower:+.1f}%, {run_upper:+.1f}%]"
     )
 
-    calls = zip(timings_1[(model, size)][2], timings_2[(model, size)][2])
-
     # Append results to DataFrame
     row = pd.DataFrame(
         {
@@ -95,7 +97,9 @@ for model, size in timings_1:
             "Size": [size],
             "Init time [95% CI]": [init_summary],
             "Run time [95% CI]": [run_summary],
-            "Calls (init, run)": [", ".join(calls_summary(*pair) for pair in calls)],
+            "Calls (init, run)": [
+                calls_summary(timings_1[(model, size)], timings_2[(model, size)])
+            ],
         }
     )
 
@@ -106,3 +110,10 @@ markdown_representation = results_df.to_markdown(index=False, tablefmt="github")
 
 # Display the markdown representation
 print(markdown_representation)
+print(
+    "\n**Calls** is the change in the number of function calls. Two runs of the same code "
+    "make exactly as many calls, so this shows small changes that the times can't. It "
+    "doesn't measure speed: slower NumPy code makes the same number of calls. And if a PR "
+    "changes the random draws, the benchmark runs a different model, so the number can "
+    "change a lot without the code being slower."
+)
