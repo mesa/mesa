@@ -1,5 +1,9 @@
 """Solara visualization related helper classes."""
 
+import numpy as np
+
+from mesa.utils import NUMPY_NUMBER_TYPES, convert_numpy_scalar
+
 
 class UserParam:
     """UserParam."""
@@ -14,39 +18,48 @@ class UserParam:
 
 
 class Slider(UserParam):
-    """A number-based slider input with settable increment.
+    """A number-based slider with settable increment.
+
+    Accepts Python and NumPy integers and floating-point numbers.
 
     Example:
     slider_option = Slider("My Slider", value=123, min=10, max=200, step=0.1)
 
     Args:
         label: The displayed label in the UI
-        value: The initial value of the slider
-        min: The minimum possible value of the slider
-        max: The maximum possible value of the slider
-        step: The step between min and max for a range of possible values
+        value: Initial value (Python or NumPy integer or floating-point number)
+        min: Minimum value (Python or NumPy integer or floating-point number)
+        max: Maximum value (Python or NumPy integer or floating-point number)
+        step: Step size (Python or NumPy integer or floating-point number)
         dtype: either int or float
     """
 
     def __init__(
         self,
-        label="",
-        value=None,
-        min=None,
-        max=None,
-        step=1,
-        dtype=None,
+        label: str = "",
+        value: int | float | np.integer | np.floating | None = None,
+        min: int | float | np.integer | np.floating | None = None,
+        max: int | float | np.integer | np.floating | None = None,
+        step: int | float | np.integer | np.floating = 1,
+        dtype: type[int] | type[float] | None = None,
     ):
-        """Initializes a slider.
+        """Initializes a slider accepting Python and NumPy numeric values.
 
         Args:
             label: The displayed label in the UI
-            value: The initial value of the slider
-            min: The minimum possible value of the slider
-            max: The maximum possible value of the slider
-            step: The step between min and max for a range of possible values
+            value: Initial value (Python or NumPy integer or floating-point number)
+            min: Minimum value (Python or NumPy integer or floating-point number)
+            max: Maximum value (Python or NumPy integer or floating-point number)
+            step: Step size (Python or NumPy integer or floating-point number)
             dtype: either int or float
         """
+        value, min, max, step = (
+            convert_numpy_scalar(number)
+            if isinstance(number, NUMPY_NUMBER_TYPES)
+            else number
+            for number in (value, min, max, step)
+        )
+
         self.label = label
         self.value = value
         self.min = min
