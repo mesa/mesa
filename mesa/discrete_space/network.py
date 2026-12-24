@@ -12,6 +12,7 @@ Useful for modeling systems like social networks, transportation systems,
 or any environment where connectivity matters more than physical location.
 """
 
+import warnings
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from random import Random
 from typing import Any
@@ -71,7 +72,7 @@ class _CellsByNodeId(Mapping):
         try:
             return self._cells[node_id]
         except KeyError as e:
-            raise CellMissingException(node_id) from e
+            raise CellMissingException(node_id=node_id) from e
 
     def __iter__(self) -> Iterator[Hashable]:
         return iter(self._cells)
@@ -174,7 +175,7 @@ class Network(DiscreteSpace[NetworkCell]):
 
     def __getitem__(self, key: int) -> NetworkCell:  # noqa: D105
         try:
-            return super().__getitem__(key)
+            cell = super().__getitem__(key)
         except CellMissingException as e:
             if key in self._cells_by_node_id:
                 e.add_note(
@@ -182,6 +183,18 @@ class Network(DiscreteSpace[NetworkCell]):
                     "get its cell."
                 )
             raise
+        # TODO: remove in Mesa 4.1. Before Mesa 4, this looked up a cell by its node.
+        # With integer nodes that aren't 0 to n - 1 in order, the same code now
+        # returns another cell, and nothing else tells the user.
+        if cell.node_id != key and key in self._cells_by_node_id:
+            warnings.warn(
+                f"network[{key!r}] is the cell of node {cell.node_id!r}, because "
+                "cells are looked up by their coordinate since Mesa 4. Use "
+                f"by_node_id[{key!r}] for the cell of node {key!r}.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return cell
 
     def _rebuild_kdtree(self) -> None:
         """Rebuild the KD-Tree."""

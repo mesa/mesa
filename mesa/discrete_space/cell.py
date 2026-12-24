@@ -70,6 +70,11 @@ class Cell:
         self._empty = value
 
     @property
+    def _node_id(self):
+        """The node of a cell in a network, to name it in an error, else None."""
+        return getattr(self, "node_id", None)
+
+    @property
     def position(self) -> np.ndarray:
         """Get the physical position of the cell.
 
@@ -156,7 +161,7 @@ class Cell:
 
         """
         if self.capacity is not None and len(self._agents) >= self.capacity:
-            raise CellFullException(self.coordinate)
+            raise CellFullException(self.coordinate, self._node_id)
 
         self._agents.append(agent)
         # Only a change between empty and occupied updates the empty layer
@@ -173,7 +178,7 @@ class Cell:
         try:
             self._agents.remove(agent)
         except ValueError as e:
-            raise AgentMissingException(agent, self.coordinate) from e
+            raise AgentMissingException(agent, self.coordinate, self._node_id) from e
 
         if not self._agents:
             self.empty = True

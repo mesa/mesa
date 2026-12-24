@@ -4,6 +4,7 @@ import copy
 import gc
 import pickle
 import random
+import warnings
 import weakref
 
 import networkx as nx
@@ -22,9 +23,16 @@ from mesa.discrete_space import (
     VoronoiCell,
     VoronoiGrid,
 )
-from mesa.exceptions import CellMissingException, SpaceException
+from mesa.exceptions import (
+    AgentMissingException,
+    CellFullException,
+    CellMissingException,
+    CellNotEmptyException,
+    ConnectionMissingException,
+    SpaceException,
+)
 
-NODES = ["a", 7, ("b", 1), 0]
+NODES = ["a", 7, ("b", 1), 9]
 
 
 def _network(graph_class=nx.Graph, **kwargs):
@@ -391,11 +399,54 @@ def test_by_node_id_is_a_read_only_mapping():
     assert network.by_node_id.get("z") is None
     with pytest.raises(TypeError):
         network.by_node_id["z"] = network[0]
-    for missing in (lambda: network.by_node_id["z"], lambda: network[99]):
-        with pytest.raises(CellMissingException, match=r"^Cell at coordinate \w+ does"):
+    for missing, name in (
+        (lambda: network.by_node_id["z"], "of node 'z'"),
+        (lambda: network[99], "at coordinate 99"),
+    ):
+        with pytest.raises(CellMissingException) as exc_info:
             missing()
+        assert str(exc_info.value) == f"The cell {name} does not exist."
         with pytest.raises(KeyError):
             missing()
+
+
+def test_warns_if_a_coordinate_is_also_another_node():
+    """Code from before Mesa 4 can otherwise get another cell without noticing."""
+    graph = nx.Graph([("a", 7), (7, 0)])
+    network = Network(graph, random=random.Random(42))
+    with pytest.warns(UserWarning, match=r"network\[0\] is the cell of node 'a'") as w:
+        assert network[0].node_id == "a"
+    assert w[0].filename == __file__
+
+    ordered = Network(nx.path_graph(4), random=random.Random(42))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert network[1].node_id == 7  # 1 is not a node
+        network.get_neighborhood_mask(0)
+        assert [ordered[i].node_id for i in range(4)] == [0, 1, 2, 3]
+
+
+def test_errors_name_the_node():
+    """In a network, an error names the node of a cell and not its coordinate."""
+    model = Model(rng=42)
+    network = _network(capacity=1)
+    cell, other = network.by_node_id["a"], network.by_node_id[9]
+    first, second = CellAgent(model), CellAgent(model)
+    first.cell = cell
+    with pytest.raises(CellFullException, match="The cell of node 'a' is full"):
+        second.cell = cell
+    with pytest.raises(CellNotEmptyException, match="The cell of node 'a' is not"):
+        network.remove_cell(cell)
+    with pytest.raises(AgentMissingException, match="not in the cell of node 'a'"):
+        cell.remove_agent(second)
+    with pytest.raises(
+        ConnectionMissingException,
+        match="cell of node 'a' is not connected to the cell of node 9",
+    ):
+        cell.disconnect(other)
+    network.remove_cell(other)
+    with pytest.raises(CellMissingException, match="The cell of node 9 does not"):
+        network.remove_cell(other)
 
 
 @pytest.mark.parametrize("graph_class", [nx.Graph, nx.DiGraph])
@@ -414,7 +465,7 @@ def test_network_changes_follow_node_ids(graph_class):
     assert not network.G.has_edge("a", "new")
 
     network.remove_cell(network.by_node_id[7])
-    assert set(network.G) == set(network.by_node_id) == {"a", ("b", 1), 0, "new"}
+    assert set(network.G) == set(network.by_node_id) == {"a", ("b", 1), 9, "new"}
     assert not network.by_node_id["a"].connections
 
     for restored in _copies(network):

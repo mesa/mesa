@@ -896,17 +896,17 @@ def test_cell_missing_exception():
     grid = OrthogonalMooreGrid((10, 10), torus=False, random=random.Random(42))
 
     with pytest.raises(
-        CellMissingException, match=r"Cell at coordinate \(100, 100\) does not exist"
+        CellMissingException, match=r"cell at coordinate \(100, 100\) does not exist"
     ):
         _ = grid[(100, 100)]
 
     with pytest.raises(
-        CellMissingException, match=r"Cell at coordinate \(5, 15\) does not exist"
+        CellMissingException, match=r"cell at coordinate \(5, 15\) does not exist"
     ):
         _ = grid[(5, 15)]
 
     with pytest.raises(
-        CellMissingException, match=r"Cell at coordinate \(-1, 0\) does not exist"
+        CellMissingException, match=r"cell at coordinate \(-1, 0\) does not exist"
     ):
         _ = grid[(-1, 0)]
 

@@ -286,7 +286,7 @@ cell = network[0]  # the cell of the first node in the graph
 
 Use the node to look something up in the graph, so `G.nodes[cell.coordinate]` becomes `G.nodes[cell.node_id]`.
 
-Check this carefully if your nodes are integers. `network[5]` then still works, but it can be another cell than before, without an error. Only if the nodes are 0 to n - 1, in that order, is nothing different.
+Check this carefully if your nodes are integers. `network[5]` then still works, but it can be another cell than before. Mesa warns if that number is also the node of another cell. Only if the nodes are 0 to n - 1, in that order, is nothing different.
 
 - Ref: [Issue #4319](https://github.com/mesa/mesa/issues/4319)
 

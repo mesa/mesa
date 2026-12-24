@@ -14,6 +14,8 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from mesa.exceptions import CellMissingException
+
 
 def _new_cell(base):
     """Allocate a cell without running its constructor, to restore it."""
@@ -49,6 +51,7 @@ class PropertyLayersMixin:
     # replace an attribute of the cell class.
     _built_in_layers: ClassVar[frozenset[str]] = frozenset()
 
+    _cells: dict[Any, Any]
     cell_klass: type
     property_layers: dict[str, np.ndarray]
     # Tracked separately, so it survives pickling and deepcopy
@@ -169,7 +172,11 @@ class PropertyLayersMixin:
         self, coordinate: Any, include_center: bool = True, radius: int = 1
     ) -> np.ndarray:
         """Return a boolean mask, shaped like a property layer, for a neighborhood."""
-        neighborhood = self[coordinate].get_neighborhood(
+        try:
+            center = self._cells[coordinate]
+        except KeyError as e:
+            raise CellMissingException(coordinate) from e
+        neighborhood = center.get_neighborhood(
             include_center=include_center, radius=radius
         )
         mask = np.zeros(self._layer_shape, dtype=bool)

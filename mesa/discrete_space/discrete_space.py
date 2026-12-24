@@ -262,9 +262,11 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
     def _validate_cell_removal(self, cell: T) -> None:
         """Ensure a cell belongs to this space and is empty before removal."""
         if self._cells.get(cell.coordinate) is not cell:
-            raise CellMissingException(cell.coordinate)
+            raise CellMissingException(cell.coordinate, cell._node_id)
         if not cell.is_empty:
-            raise CellNotEmptyException(cell.coordinate, len(cell.agents))
+            raise CellNotEmptyException(
+                cell.coordinate, len(cell.agents), cell._node_id
+            )
         self._check_no_layers()
 
     def add_connection(self, cell1: T, cell2: T):
