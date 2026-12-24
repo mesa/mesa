@@ -457,6 +457,8 @@ class SpaceRenderer:
     def render(self, agent_portrayal=None, property_layer_portrayal=None, **kwargs):
         """Render the complete space with structure, agents, and property layers.
 
+        Calling it again shows the current state of the model. The space is drawn again, so axis limits set by the user are reset.
+
         Args:
             agent_portrayal: (Deprecated) Function for agent portrayal. Use setup_agents() instead.
             property_layer_portrayal: (Deprecated) Function for property layer portrayal. Use setup_property_layer() instead.
@@ -490,6 +492,12 @@ class SpaceRenderer:
 
             # Update with any remaining kwargs (now that the dangerous ones are removed)
             self.draw_space_kwargs.update(kwargs)
+
+        if self.backend == "matplotlib":
+            # Artists keep the data they were drawn with, so draw everything again.
+            # Altair charts are already rebuilt from the model by canvas.
+            self.backend_renderer.clear()
+            self.space_mesh = self.agent_mesh = self.property_layer_mesh = None
 
         if self.space_mesh is None:
             self.draw_structure()
