@@ -2683,6 +2683,33 @@ def test_removed_agent_stops_reacting_without_garbage_collector(uses):
     assert reactions == [2]
 
 
+@pytest.mark.parametrize("batched", [False, True])
+def test_handler_removes_agent_before_its_computed_property_is_marked(batched):
+    """An agent can be freed between its handler and its computed property."""
+
+    class Citizen(Agent, HasEmitters):
+        def __init__(self, model):
+            super().__init__(model)
+            model.observe("legitimacy", ObservableSignals.CHANGED, self.leave)
+            assert self.grievance == 0
+
+        @computed_property
+        def grievance(self):
+            return 1 - self.model.legitimacy
+
+        def leave(self, signal):
+            self.remove()
+
+    class Country(Model):
+        legitimacy = Observable(fallback_value=1)
+
+    model = Country(rng=42)
+    Citizen.create_agents(model, 2)
+    with model.batch() if batched else contextlib.nullcontext():
+        model.legitimacy = 0.5
+    assert len(model.agents) == 0
+
+
 def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
     """A dirty computed property whose parents are unchanged is not recomputed."""
     calls = []

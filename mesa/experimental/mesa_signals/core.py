@@ -353,9 +353,10 @@ class ComputedState(_HasOwner):
                     self.dependencies.append((obs_name, ALL))
 
     def _set_dirty(self, signal):
-        if not self.is_dirty:
+        # A handler that ran just before may have removed the owner
+        if not self.is_dirty and (owner := self.owner) is not None:
             self.is_dirty = True
-            self.owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
+            owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
 
     def _set_dirty_from_explicit_dependency(self, signal):
         # There is no recorded value to compare for an explicit dependency, so its
