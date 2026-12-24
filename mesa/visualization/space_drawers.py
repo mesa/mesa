@@ -10,7 +10,6 @@ from itertools import pairwise
 
 import altair as alt
 import matplotlib.pyplot as plt
-import networkx as nx
 import numpy as np
 import pandas as pd
 from matplotlib import rcParams
@@ -731,6 +730,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         Returns:
             The modified axes object.
         """
+        import networkx as nx  # noqa: PLC0415
+
         fig_kwargs = {
             "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
             "dpi": draw_space_kwargs.pop("dpi", 100),

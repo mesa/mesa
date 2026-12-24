@@ -1,6 +1,8 @@
 """Test space drawer classes for various grid types."""
 
 import random
+import subprocess
+import sys
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
@@ -587,7 +589,7 @@ class TestContinuousSpaceDrawer:
             ((0, 10), (0, 100), (0, 1000)), torus=False, random=model.random
         )
         model.space = space
-        ContinuousSpaceAgent(space, model, position=(2.0, 20.0, 300.0))
+        ContinuousSpaceAgent(model, space, position=(2.0, 20.0, 300.0))
 
         renderer = SpaceRenderer(model, backend=backend)
         renderer.setup_agents(lambda agent: AgentPortrayalStyle())
@@ -927,3 +929,17 @@ def test_matplotlib_grid_line_style_aliases(
     for lines in ax.collections:
         assert lines.get_linewidths() == pytest.approx([3])
         assert lines.get_linestyles() == [(0, None)]
+
+
+def test_visualization_imports_without_networkx():
+    """The viz extra does not install networkx, so importing the viz must not need it."""
+    code = (
+        "import sys\n"
+        "sys.modules['networkx'] = None  # simulate networkx not being installed\n"
+        "from mesa.visualization import SolaraViz  # noqa: F401\n"
+        "from mesa.visualization.space_drawers import NetworkSpaceDrawer  # noqa: F401\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr

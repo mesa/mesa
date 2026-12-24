@@ -11,6 +11,7 @@ import altair as alt
 import ipyvue
 import ipyvuetify as vw
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import pytest
 import solara
@@ -429,6 +430,26 @@ def test_slider():
     assert not slider_int.is_float_slider
     slider_dtype_float = Slider("Homophily", 3, 0, 8, 1, dtype=float)
     assert slider_dtype_float.is_float_slider
+
+
+def test_slider_numpy_float_types():
+    """Test that NumPy floating-point scalars are detected as float sliders."""
+    for dtype in (np.float16, np.float32, np.float64):
+        slider = Slider(
+            "Rate",
+            dtype(0.5),
+            dtype(0),
+            dtype(1),
+            dtype(0.25),
+        )
+        assert slider.is_float_slider, dtype.__name__
+
+
+def test_slider_numpy_integer_types():
+    """Test that NumPy integer scalars are detected as integer sliders."""
+    slider = Slider("Number", np.int64(5), np.int64(1), np.int64(10), np.int64(1))
+    assert not slider.is_float_slider
+    assert type(slider.value) is int
 
 
 def test_model_param_checks():
