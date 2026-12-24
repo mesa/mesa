@@ -7,8 +7,8 @@ MESA uses several example base models for benchmarking performance (BoltzmannWea
 ## Available Files
 
 - `configurations.py`: Contains model configurations for benchmarking
-- `global_benchmark.py`: Main script for running benchmarks
-- `compare_timings.py`: Tool to compare results between benchmark runs
+- `compare_timings.py`: Runs the benchmarks of two versions in turns, and compares them
+- `global_benchmark.py`: Runs the benchmarks of one version
 - `fingerprint.py`: Checks whether a change alters the seeded results of the examples
 
 ## How to Use
@@ -25,45 +25,24 @@ The `configurations.py` file defines which models to benchmark and their paramet
   - `steps`: Number of model steps to run
   - `parameters`: Model-specific parameters
 
-### 2. Running Benchmarks
+### 2. Comparing Two Versions
 
-To run the benchmarks:
+Each version needs its own folder. With `git worktree` you can put main next to your branch:
 
 ```bash
 pip install tabulate # if you don't have it yet
-python global_benchmark.py
+git worktree add ../mesa-main main
+python benchmarks/compare_timings.py ../mesa-main .
 ```
 
-This will:
-- Run all models defined in `configurations.py` with their respective configurations
-- Measure initialization time and run time for each model
-- Save results to a pickle file named `timings_X.pickle` (where X is an incremental number)
-- Display a summary of results in the terminal
+Each version runs in five processes, which take turns. One process can be a few percent faster or slower than the next one for all of its runs, so the difference between two processes says little. The five differences together show how much a result can be off.
 
-For meta-agents branch comparisons, run the benchmark once on the `meta-agents` baseline branch, switch to your feature branch, and run it again before comparing the two pickle files.
-
-
->**Noteworthy :** the pickle file created by the benchmark is not under git control. So you can run the benchmark on the master branch first, switch to your development branch, and run the benchmarks again.
+To see how much the times vary on your computer, compare a folder with itself.
 
 #### What's being measured:
 
 - **Initialization time**: How long it takes to create model instances
 - **Run time**: How long it takes to run the model for the specified number of steps
-
-### 3. Comparing Results
-
-After running benchmarks at different times (e.g., before and after code changes), you can compare the results:
-
-1. Rename your benchmark files to distinguish them (e.g., `timings_before.pickle` and `timings_after.pickle`)
-2. Edit `compare_timings.py` to use your file names:
-   ```python
-   filename1 = "timings_1" # Or the name of your 1st timings file
-   filename2 = "timings_2" # Or the name of your 2nd timings file
-   ```
-3. Run the comparison:
-   ```bash
-   python compare_timings.py
-   ```
 
 The output will show:
 - Percentage changes in initialization and run times
@@ -72,34 +51,18 @@ The output will show:
   - 🟢 Faster performance (>3% improvement)
   - 🔴 Slower performance (>3% regression)
   - 🔵 Insignificant change (within ±3%)
+- The change in the number of function calls
 
 > Some care is required in the interpretation since it only shows percentage changes and not the absolute changes. The init times in general are tiny so slower performance here is not necessarily as much of an issue.
 
+### 3. Timing One Version
 
-## Example Workflow
+```bash
+cd benchmarks
+python global_benchmark.py
+```
 
-1. Run benchmarks on your current Mesa version:
-   ```bash
-   python global_benchmark.py
-   # Results saved as timings_1.pickle
-   ```
-
-2. Make code changes (add a feature in mesa, optimize a method, etc.) **OR** switch to development branch - you can do that without duplicating your pickle file in the new branch as it is not under git control
-
-
-3. Run benchmarks again:
-   ```bash
-   python global_benchmark.py
-   # Results saved as timings_2.pickle
-   ```
-
-4. Compare results:
-   ```bash
-   python compare_timings.py
-   # Shows performance change table
-   ```
-
-5. Use the results to validate your optimizations or identify regressions
+This prints the average times of each benchmark. All times are saved in `timings.pickle`, which isn't under git control.
 
 ## Seeded results of the examples
 
@@ -111,4 +74,3 @@ python fingerprint.py fingerprints_pr.json --compare fingerprints_main.json  # o
 ```
 
 The benchmark workflow runs it on main and on the pull request, on the same machine, and adds the examples whose results differ to its comment. No hashes are stored in the repository, so there's nothing to update when a change is meant to alter results. A change in an example's results is not wrong in itself, but it should be intended, and a change to a stable API's results needs a note in the migration guide.
-
