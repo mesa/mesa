@@ -2079,22 +2079,37 @@ class Caller(Agent):
         super().__init__(model)
         self.calls = []
         self.callback = partial(self.call, self.unique_id)
+        self.helper = Helper(self)
 
     def call(self, number):
         self.calls.append((self.model.time, number))
 
 
+class Helper:
+    """An object an agent uses, which keeps a partial of its own method."""
+
+    def __init__(self, agent):
+        """Create the helper and its callback."""
+        self.agent = agent
+        self.callback = partial(self.call, agent.unique_id)
+
+    def call(self, number):
+        self.agent.call(number)
+
+
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize("recurring", [False, True])
 @pytest.mark.parametrize("how", ["deepcopy", "pickle"])
-def test_partials_still_run_in_a_copy_of_the_model(how, recurring):
-    """A partial that an agent holds also runs in a copy, for the copied agent."""
+@pytest.mark.parametrize("by_helper", [False, True])
+def test_partials_still_run_in_a_copy_of_the_model(by_helper, how, recurring):
+    """A partial that an agent or its helper holds also runs in a copy, for the copy."""
     model = Model()
     for agent in Caller.create_agents(model, 3):
+        callback = agent.helper.callback if by_helper else agent.callback
         if recurring:
-            model.schedule_recurring(agent.callback, Schedule(interval=2, start=1))
+            model.schedule_recurring(callback, Schedule(interval=2, start=1))
         else:
-            model.schedule_event(agent.callback, at=1)
+            model.schedule_event(callback, at=1)
 
     copied = _copy_model(model, how)
     copied.run_until(4)
