@@ -51,8 +51,12 @@ class ConsoleEntry:
         return f"ConsoleEntry({self.command}, {self.output}, {self.is_error}, {self.is_continuation})"
 
 
-class _ConsoleExitError(SystemExit):
-    """Exception raised when exit() or quit() is called inside the browser console."""
+class _ConsoleExitError(Exception):
+    """Raised by exit() and quit(), which can't end the server from the console."""
+
+    def _render_traceback_(self):
+        """Let IPython show only this message, without a traceback."""
+        return ["SystemExit: exit() and quit() are disabled in the browser console."]
 
 
 def _reject_console_exit(code=None):
@@ -87,29 +91,6 @@ class _MesaInteractiveShell(InteractiveShell):
         super().init_displayhook()
         self.displayhook.write_output_prompt = lambda: None
         self.displayhook.prompt_end_newline = True
-
-    def showtraceback(
-        self,
-        exc_tuple=None,
-        filename=None,
-        tb_offset=None,
-        exception_only=False,
-        running_compiled_code=False,
-    ):
-        """Show a concise message for exit()/quit() instead of IPython's internal path."""
-        etype = exc_tuple[0] if exc_tuple is not None else sys.exc_info()[0]
-        if etype is _ConsoleExitError:
-            sys.stderr.write(
-                "SystemExit: exit() and quit() are disabled in the browser console.\n"
-            )
-            return
-        super().showtraceback(
-            exc_tuple=exc_tuple,
-            filename=filename,
-            tb_offset=tb_offset,
-            exception_only=exception_only,
-            running_compiled_code=running_compiled_code,
-        )
 
     def init_sys_modules(self):
         """Leave ``__main__`` alone, so the user's own classes can still be pickled."""
@@ -147,12 +128,6 @@ class _MesaInteractiveShell(InteractiveShell):
                 result = self.run_cell(code)
         finally:
             sys.stdin = old_stdin
-
-        if isinstance(result.error_in_exec, _ConsoleExitError):
-            return (
-                "SystemExit: exit() and quit() are disabled in the browser console.\n",
-                True,
-            )
 
         is_error = (
             result.error_before_exec is not None or result.error_in_exec is not None

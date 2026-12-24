@@ -64,12 +64,12 @@ def test_console_ipython_introspection_and_magic(monkeypatch):
     assert not multiline_entry.is_error
     assert not multiline_entry.output.startswith("\n")
 
-    console.execute_code("exit()", lambda _: None)
+    console.execute_code("print('before'); exit()", lambda _: None)
     exit_entry = console.get_entries()[-1]
     assert exit_entry.is_error
     assert (
         exit_entry.output
-        == "SystemExit: exit() and quit() are disabled in the browser console.\n"
+        == "before\nSystemExit: exit() and quit() are disabled in the browser console.\n"
     )
 
 
