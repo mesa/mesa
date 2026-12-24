@@ -13,7 +13,12 @@ import solara
 from mesa import Model
 from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid, VoronoiGrid
 from mesa.experimental.data_collection import DataRecorder
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.mesa_signals import (
+    ModelSignals,
+    Observable,
+    ObservableSignals,
+    computed_property,
+)
 from mesa.experimental.threaded_viz import (
     LinePlot,
     ModelRun,
@@ -415,6 +420,55 @@ def test_a_new_value_is_used_after_the_queued_entries(start, queue_size, gap):
     recorded = component.model.recorder.get_table_dataframe("savings")
     rows = list(recorded[["time", "rate", "total"]].itertuples(index=False, name=None))
     assert rows == [row for row in expected if row[0] % 1 == 0]
+
+
+class Clock(Model):
+    """Reacts to time and to its rate, instead of using events."""
+
+    rate = Observable()
+
+    @computed_property
+    def minutes(self):
+        """The time in minutes."""
+        return self.time * 60
+
+    def __init__(self):
+        """Subscribe before the run does."""
+        super().__init__(rng=1)
+        self.rate = 1
+        self.at_time, self.at_rate = [], []
+        assert self.minutes == 0  # so that it depends on time from here on
+        self.observe("time", ObservableSignals.CHANGED, self.on_time)
+        self.observe("rate", ObservableSignals.CHANGED, self.on_rate)
+
+    def on_time(self, signal):
+        """Remember the rate at each time."""
+        self.at_time.append((self.time, self.rate))
+
+    def on_rate(self, signal):
+        """Remember what the computed property was when the rate changed."""
+        self.at_rate.append((self.time, self.minutes))
+
+
+def test_the_models_own_time_handlers_use_a_new_value(start):
+    """And a handler of the parameter reads computed properties at the new time."""
+    models = []
+
+    def make_model():
+        models.append(Clock())
+        return models[-1]
+
+    run = start(make_model, [], queue_size=1)
+    run.take(wait=True)
+    run.set_parameter("rate", 5)
+    while run.time < 3:
+        run.take(wait=True)
+    # The entry for time 1 can be in the queue before the new value is set
+    [model] = models
+    [(changed_at, minutes)] = model.at_rate
+    assert changed_at in (1, 2)
+    assert minutes == changed_at * 60
+    assert model.at_time[:3] == [(t, 5 if t >= changed_at else 1) for t in (1, 2, 3)]
 
 
 def test_a_parameter_the_model_does_not_have(start):

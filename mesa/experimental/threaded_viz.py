@@ -17,8 +17,8 @@ Stepping back shows an entry that was shown before. The model doesn't go back wi
 Going forward again first shows the entries that were kept, and then takes new ones.
 
 A parameter that is changed during a run takes effect after the entries that are
-already in the queue. The model thread sets it as the first thing at the next time, so
-no entry shows a new value with a state that was calculated with the old one.
+already in the queue. The model thread sets it at the next time, before the model's own
+handlers of ``time`` and all events at that time, so they already use the new value.
 
 A component has two halves, so that it can work on both threads:
 
@@ -59,6 +59,7 @@ from mesa.discrete_space import Network, VoronoiGrid
 from mesa.experimental.data_collection import ModelDataSet
 from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.mesa_signals.core import _marks_computed_dirty
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import MatplotlibBackend
@@ -259,7 +260,17 @@ class ModelRun:
             # Time has just moved on and nothing has run yet at the new time. A
             # handler of TIME_ADVANCING would be too early: others may still have to
             # record the state at the old time.
-            model.observe("time", ObservableSignals.CHANGED, set_new_values)
+            key = ("time", ObservableSignals.CHANGED)
+            handlers = model.subscribers.pop(key, {})
+            # Goes before the model's own handlers, so they use the new values too.
+            # Only computed properties first have to know that time has changed.
+            model.subscribers[key] = {
+                handler_key: ref
+                for handler_key, ref in handlers.items()
+                if _marks_computed_dirty(ref())
+            }
+            model.observe(*key, set_new_values)
+            model.subscribers[key].update(handlers)
             while not model.stopped:
                 model.run_for(1)
             put_entry()  # time doesn't move on from the last state
