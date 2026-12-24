@@ -121,6 +121,16 @@ class SpaceRenderer:
             "Supported types are OrthogonalGrid, HexGrid, ContinuousSpace, VoronoiGrid, and Network."
         )
 
+    def _update_network_drawer(self):
+        """Make a new drawer for a network.
+
+        The drawer reads the positions of the nodes when it's made, and nodes can be
+        added, removed or replaced during a run.
+        """
+        if isinstance(self.space, Network):
+            self.space_drawer = self._get_space_drawer()
+            self.backend_renderer.space_drawer = self.space_drawer
+
     def _map_coordinates(self, arguments):
         """Map agent coordinates to appropriate space coordinates.
 
@@ -297,16 +307,7 @@ class SpaceRenderer:
             )
             self.setup_structure(**(self.draw_space_kwargs | kwargs))
 
-        # Network-specific: the drawer keeps the positions of the nodes, so make a new
-        # one if the model was reset and has another space, or if nodes were added or
-        # removed.
-        if isinstance(self.space, Network) and (
-            self.space_drawer.space is not self.space
-            or self.space_drawer.pos.keys() != self.space._cells.keys()
-        ):
-            self.space_drawer = self._get_space_drawer()
-            self.backend_renderer.space_drawer = self.space_drawer
-
+        self._update_network_drawer()
         self.space_mesh = self.backend_renderer.draw_structure(
             **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
         )
@@ -341,6 +342,8 @@ class SpaceRenderer:
                 stacklevel=2,
             )
             self.draw_agent_kwargs.update(kwargs)
+
+        self._update_network_drawer()
 
         # setup_structure() only stores viz_dims; the drawer applies it when the
         # structure is drawn. Apply it here too so draw_agents() projects onto

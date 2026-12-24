@@ -654,18 +654,28 @@ def _layer_encodings(spec):
         yield from _layer_encodings(layer)
 
 
+def _add_and_remove_a_node(network):
+    new_cell = Cell(4, position=(2, 2), random=network.random)
+    network.add_cell(new_cell)
+    network.add_connection(new_cell, network[0])
+    network.remove_cell(network[3])
+
+
+def _replace_a_node(network):
+    network.remove_cell(network[3])
+    network.add_cell(Cell(3, position=(9, 9), random=network.random))
+
+
+@pytest.mark.parametrize("change", [_add_and_remove_a_node, _replace_a_node])
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_changed_network_is_drawn_as_it_is_now(backend):
-    """A network is drawn with the nodes that were added, and without removed ones."""
+def test_changed_network_is_drawn_as_it_is_now(backend, change):
+    """A network is drawn with its current nodes, at their current positions."""
     model = mesa.Model(rng=42)
     network = model.grid = Network(nx.path_graph(4), random=model.random)
     renderer = SpaceRenderer(model, backend=backend)
     renderer.draw_structure()
 
-    new_cell = Cell(4, position=(2, 2), random=model.random)
-    network.add_cell(new_cell)
-    network.add_connection(new_cell, network[0])
-    network.remove_cell(network[3])
+    change(network)
     drawn = renderer.draw_structure()
 
     if backend == "matplotlib":
@@ -677,6 +687,24 @@ def test_changed_network_is_drawn_as_it_is_now(backend):
         positions = [(row["x"], row["y"]) for row in nodes]
     expected = [cell.position for cell in network.all_cells]
     np.testing.assert_allclose(positions, expected)
+
+
+def test_altair_frame_fits_new_nodes_when_only_agents_are_drawn():
+    """The frame also follows the network if its structure isn't drawn."""
+    model = mesa.Model(rng=42)
+    network = model.grid = Network(nx.path_graph(4), random=model.random)
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_agents(lambda _: AgentPortrayalStyle())
+    renderer.draw_agents()
+
+    new_cell = Cell(4, position=(9, 9), random=model.random)
+    network.add_cell(new_cell)
+    CellAgent(model).cell = new_cell
+
+    encoding = renderer.draw_agents().to_dict()["encoding"]
+    for axis in ("x", "y"):
+        low, high = encoding[axis]["scale"]["domain"]
+        assert low < 9 < high
 
 
 def test_altair_network_with_agents_has_no_axes():
