@@ -58,7 +58,6 @@ class Cell:
         "capacity",
         "connections",
         "coordinate",  # Logical index
-        "properties",
         "random",
     ]
 
@@ -111,9 +110,6 @@ class Cell:
         ] = []  # TODO:: change to AgentSet or weakrefs? (neither is very performant, )
         self._empty: bool = True  # a freshly created cell holds no agents
         self.capacity: int | None = capacity
-        self.properties: dict[
-            Coordinate, object
-        ] = {}  # fixme still used by voronoi mesh
         self.random = random
         self._neighborhood_cache: dict[tuple[int, bool], CellCollection[Cell]] = {}
         self._neighborhood_radius1: CellCollection[Cell] | None = None

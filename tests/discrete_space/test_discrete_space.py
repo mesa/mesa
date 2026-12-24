@@ -29,6 +29,7 @@ from mesa.discrete_space import (
     NetworkCell,
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
+    VoronoiCell,
     VoronoiGrid,
 )
 from mesa.discrete_space.cell_agent import BasicMovement, HasCell
@@ -772,7 +773,7 @@ def test_voronoigrid_far_from_origin():
     assert cell.coordinate == 0
 
     # Polygons are translated back to the original coordinate system
-    vertices = np.concatenate([cell.properties["polygon"] for cell in grid.all_cells])
+    vertices = np.concatenate([cell.polygon for cell in grid.all_cells])
     assert vertices.min(axis=0) == pytest.approx([offset[0], offset[1] + 1])
     assert vertices.max(axis=0) == pytest.approx([offset[0] + 1.1, offset[1] + 3])
 
@@ -782,15 +783,13 @@ def test_voronoigrid_bounds():
     lattice = [[x, y] for x in range(3) for y in range(3)]
 
     grid = VoronoiGrid(lattice, random=random.Random(42))
-    areas = [cell.properties["area"] for cell in grid.all_cells]
+    areas = [cell.area for cell in grid.all_cells]
     assert areas == pytest.approx([0.25, 0.5, 0.25, 0.5, 1, 0.5, 0.25, 0.5, 0.25])
 
     grid = VoronoiGrid(
         lattice, random=random.Random(42), bounds=[[-0.5, 2.5], [-0.5, 2.5]]
     )
-    assert [cell.properties["area"] for cell in grid.all_cells] == pytest.approx(
-        [1] * 9
-    )
+    assert [cell.area for cell in grid.all_cells] == pytest.approx([1] * 9)
 
     with pytest.raises(ValueError, match="contain every centroid"):
         VoronoiGrid(lattice, random=random.Random(42), bounds=[[0, 1], [0, 2]])
@@ -806,7 +805,7 @@ def test_voronoigrid_copies_bounds():
     bounds[:, 1] = 4
 
     np.testing.assert_array_equal(grid.bounds, [[0, 2], [0, 2]])
-    area = sum(cell.properties["area"] for cell in grid.all_cells)
+    area = sum(cell.area for cell in grid.all_cells)
     assert area == pytest.approx(4)
     assert area / np.prod(np.ptp(grid.bounds, axis=1)) == pytest.approx(1)
 
@@ -817,7 +816,7 @@ def test_voronoigrid_cells_tile_bounds():
     points = [[rng.uniform(0, 100), rng.uniform(0, 100)] for _ in range(100)]
     grid = VoronoiGrid(points, random=random.Random(42), bounds=[[0, 100], [0, 100]])
 
-    areas = [cell.properties["area"] for cell in grid.all_cells]
+    areas = [cell.area for cell in grid.all_cells]
     assert sum(areas) == pytest.approx(10_000)
 
 
@@ -863,8 +862,8 @@ def test_voronoigrid_area_precision_far_from_origin():
             random=random.Random(42),
         )
         for i in range(60):
-            a_far = far._cells[i].properties["area"]
-            a_near = near._cells[i].properties["area"]
+            a_far = far._cells[i].area
+            a_near = near._cells[i].area
             assert abs(a_far - a_near) / a_near < 1e-6
 
 
@@ -3060,9 +3059,7 @@ def test_voronoi_accepts_any_sequence_of_points(centroids) -> None:
     grid = VoronoiGrid(centroids, random=random.Random(42))
     for i, cell in grid._cells.items():
         assert sorted(cell.connections) == sorted(reference._cells[i].connections)
-        assert cell.properties["area"] == pytest.approx(
-            reference._cells[i].properties["area"]
-        )
+        assert cell.area == pytest.approx(reference._cells[i].area)
 
 
 def test_voronoi_leaves_the_callers_centroids_writeable() -> None:
@@ -3151,7 +3148,7 @@ def test_voronoi_callable_capacity_never_reaches_cell_init() -> None:
     """A cell class only ever receives an int or None as capacity (#4101)."""
     passed_capacities = []
 
-    class RecordingCell(Cell):
+    class RecordingCell(VoronoiCell):
         def __init__(self, coordinate, position=None, capacity=None, random=None):
             passed_capacities.append(capacity)
             super().__init__(
@@ -3167,7 +3164,7 @@ def test_voronoi_callable_capacity_never_reaches_cell_init() -> None:
     assert len(passed_capacities) == len(_VORONOI_CENTROIDS)
     assert all(c is None or isinstance(c, int) for c in passed_capacities)
     for cell in grid._cells.values():
-        assert cell.capacity == round_float(cell.properties["area"])
+        assert cell.capacity == round_float(cell.area)
 
 
 def test_cell_neighborhood_self_loop_bug_3885():

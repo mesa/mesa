@@ -16,6 +16,7 @@ from mesa.discrete_space import (
     Network,
     NetworkCell,
     OrthogonalMooreGrid,
+    VoronoiCell,
     VoronoiGrid,
 )
 
@@ -199,7 +200,7 @@ def test_cell_position_cannot_be_changed(make_space, method):
 
 def test_cell_given_position_is_stored_as_read_only_floats():
     """A position passed to a cell is a float array that can't be changed in place."""
-    cell = Cell((0, 0), position=[1, 2])
+    cell = VoronoiCell((0, 0), position=[1, 2])
     assert cell.position.dtype == np.float64
     np.testing.assert_array_equal(cell.position, [1.0, 2.0])
     with pytest.raises(ValueError):
@@ -209,7 +210,7 @@ def test_cell_given_position_is_stored_as_read_only_floats():
 @pytest.mark.parametrize("method", ["copy", "deepcopy", "pickle"])
 def test_single_cell_position_stays_read_only(method):
     """Copying or pickling a single cell keeps its position read-only."""
-    cell = Cell((0, 0), position=[1, 2])
+    cell = VoronoiCell((0, 0), position=[1, 2])
     if method == "copy":
         restored = copy.copy(cell)
     elif method == "deepcopy":
@@ -395,7 +396,9 @@ def test_voronoi_lazy_rebuild_deferred_until_query():
     with patch.object(
         grid, "_rebuild_kdtree", wraps=grid._rebuild_kdtree
     ) as rebuild_spy:
-        new_cell = Cell(position=np.array([100.0, 100.0]), random=random.Random(42))
+        new_cell = VoronoiCell(
+            position=np.array([100.0, 100.0]), random=random.Random(42)
+        )
         grid.add_cell(new_cell)
 
         assert grid._kdtree_dirty is True
@@ -415,8 +418,10 @@ def test_voronoi_lazy_rebuild_batches_mutations_to_single_rebuild():
     with patch.object(
         grid, "_rebuild_kdtree", wraps=grid._rebuild_kdtree
     ) as rebuild_spy:
-        cell_a = Cell(position=np.array([100.0, 100.0]), random=random.Random(42))
-        cell_b = Cell(
+        cell_a = VoronoiCell(
+            position=np.array([100.0, 100.0]), random=random.Random(42)
+        )
+        cell_b = VoronoiCell(
             position=np.array([200.0, 200.0]),
             random=random.Random(42),
         )
@@ -453,7 +458,7 @@ def test_voronoi_non_spatial_cell_mutation_does_not_dirty_kdtree():
     with patch.object(
         grid, "_rebuild_kdtree", wraps=grid._rebuild_kdtree
     ) as rebuild_spy:
-        non_spatial = Cell(position=None, random=random.Random(42))
+        non_spatial = VoronoiCell(position=None, random=random.Random(42))
         grid.add_cell(non_spatial)
         grid.remove_cell(non_spatial)
 

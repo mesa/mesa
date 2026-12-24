@@ -104,9 +104,7 @@ def test_voronoi_renderer_limits_contain_cell_polygons(points, bounds, backend):
     model.grid = grid
     renderer = SpaceRenderer(model, backend=backend)
 
-    polygons = np.concatenate(
-        [np.asarray(cell.properties["polygon"]) for cell in grid.all_cells]
-    )
+    polygons = np.concatenate([np.asarray(cell.polygon) for cell in grid.all_cells])
     x_min, x_max = grid.bounds[0]
     y_min, y_max = grid.bounds[1]
     x_padding = (x_max - x_min) / 20

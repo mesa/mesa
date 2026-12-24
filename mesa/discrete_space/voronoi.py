@@ -44,15 +44,56 @@ def _clip(polygon: list, p: Sequence, q: Sequence) -> list:
     return clipped
 
 
-class VoronoiGrid(DiscreteSpace):
+class VoronoiCell(Cell):
+    """A cell in a Voronoi grid.
+
+    Subclass this for a cell class of your own, and pass it to the grid as
+    ``cell_klass``.
+
+    Attributes:
+        polygon (list[np.ndarray] | None): the vertices of the region of the cell,
+            clipped to the bounds of the grid
+        area (float | None): the area of that polygon
+
+    Notes:
+        The grid sets the polygon and the area when it is made. They are None for a
+        cell that is added later.
+    """
+
+    __slots__ = ["area", "polygon"]
+
+    def __init__(
+        self,
+        coordinate: int | None = None,
+        position: np.ndarray | None = None,
+        capacity: int | None = None,
+        random: Random | None = None,
+    ) -> None:
+        """Initialise the cell.
+
+        Args:
+            coordinate: coordinate of the cell. Leave it out for a cell you pass to
+                ``add_cell``, because the grid gives the cell its coordinate.
+            position: the centroid of the cell
+            capacity: the capacity of the cell. If None, the capacity is infinite
+            random: the random number generator to use
+        """
+        super().__init__(coordinate, position, capacity, random)
+        self.polygon: list[np.ndarray] | None = None
+        self.area: float | None = None
+
+
+class VoronoiGrid(DiscreteSpace[VoronoiCell]):
     """Voronoi meshed GridSpace."""
+
+    _cell_base = VoronoiCell
 
     def __init__(
         self,
         centroids_coordinates: ArrayLike,
         capacity: int | Callable | None = None,
         random: Random | None = None,
-        cell_klass: type[Cell] = Cell,
+        cell_klass: type[VoronoiCell] = VoronoiCell,
         bounds: ArrayLike | None = None,
     ) -> None:
         """A Voronoi Tessellation Grid.
@@ -68,7 +109,8 @@ class VoronoiGrid(DiscreteSpace):
                 callable computing the capacity of a cell from its polygon area. The
                 callable returns an integer, or None for no limit.
             random (Random): random number generator
-            cell_klass (type[Cell]): type of cell class
+            cell_klass (type[VoronoiCell]): the class to use for the cells, VoronoiCell or a
+                subclass of it
             bounds: ``[[x_min, x_max], [y_min, y_max]]``, the area the cell polygons
                 are clipped to. Defaults to the bounding box of the centroids.
 
@@ -114,7 +156,7 @@ class VoronoiGrid(DiscreteSpace):
 
         # Build KD-tree for fast nearest-centroid lookup
         self._kdtree = KDTree(self.centroids_coordinates)
-        self._kdtree_cells: list[Cell] = list(self._cells.values())
+        self._kdtree_cells: list[VoronoiCell] = list(self._cells.values())
         self._kdtree_dirty = False
 
         centroids = self.centroids_coordinates
@@ -149,7 +191,7 @@ class VoronoiGrid(DiscreteSpace):
             self._kdtree = None
         self._kdtree_dirty = False
 
-    def find_nearest_cell(self, position: np.ndarray) -> Cell:
+    def find_nearest_cell(self, position: np.ndarray) -> VoronoiCell:
         """Find the Voronoi cell nearest to the given position.
 
         Note:
@@ -179,14 +221,14 @@ class VoronoiGrid(DiscreteSpace):
 
         return self._kdtree_cells[index]
 
-    def add_cell(self, cell: Cell):
+    def add_cell(self, cell: VoronoiCell):
         """Add a cell to the space."""
         super().add_cell(cell)
         if cell._position is not None:
             self._kdtree_cells.append(cell)
             self._kdtree_dirty = True
 
-    def remove_cell(self, cell: Cell):
+    def remove_cell(self, cell: VoronoiCell):
         """Remove a cell from the space."""
         super().remove_cell(cell)
         if cell._position is not None and cell in self._kdtree_cells:
@@ -285,8 +327,8 @@ class VoronoiGrid(DiscreteSpace):
         for i, cell in self._cells.items():
             polygon = polygons[i]
             polygon_area = self._compute_polygon_area(polygon)
-            cell.properties["polygon"] = list(np.array(polygon) + self._offset)
-            cell.properties["area"] = polygon_area
+            cell.polygon = list(np.array(polygon) + self._offset)
+            cell.area = polygon_area
 
             if self.capacity_function is not None:
                 # The capacity of this cell is derived from its area

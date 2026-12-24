@@ -19,6 +19,7 @@ from mesa.discrete_space import (
     Network,
     NetworkCell,
     OrthogonalMooreGrid,
+    VoronoiCell,
     VoronoiGrid,
 )
 from mesa.exceptions import CellMissingException, SpaceException
@@ -182,7 +183,7 @@ def test_empty_is_a_normal_attribute_outside_grids(kind):
 def _new_cell(space):
     if isinstance(space, Network):
         return NetworkCell("new", position=(5.0, 5.0))
-    return Cell(position=(5.0, 5.0))
+    return VoronoiCell(position=(5.0, 5.0))
 
 
 @pytest.mark.parametrize("kind", CHANGING)
@@ -267,8 +268,8 @@ def test_add_cell_refuses_a_chosen_coordinate():
     """The space gives the coordinate, so one that differs raises."""
     space = _voronoi()
     with pytest.raises(ValueError, match="Leave the coordinate out"):
-        space.add_cell(Cell(99, position=(1, 1)))
-    space.add_cell(Cell(5, position=(1, 1)))
+        space.add_cell(VoronoiCell(99, position=(1, 1)))
+    space.add_cell(VoronoiCell(5, position=(1, 1)))
     assert space[5].coordinate == 5
 
 
@@ -277,7 +278,7 @@ def test_add_cell_refuses_a_chosen_coordinate():
     [
         (lambda: OrthogonalMooreGrid((2, 2), cell_klass=Cell), "GridCell"),
         (lambda: _network(cell_klass=GridCell), "NetworkCell"),
-        (lambda: _voronoi(cell_klass=int), "Cell"),
+        (lambda: _voronoi(cell_klass=Cell), "VoronoiCell"),
     ],
 )
 @pytest.mark.filterwarnings("ignore:Random number generator")
@@ -285,6 +286,20 @@ def test_cell_class_has_to_fit_the_space(make, match):
     """Another kind of cell class raises when the space is made."""
     with pytest.raises(TypeError, match=f"based on {match}"):
         make()
+
+
+def test_voronoi_cells_have_a_polygon_and_an_area():
+    """They are set by the grid, survive a copy, and are None for a new cell."""
+    grid = _voronoi()
+    assert sum(cell.area for cell in grid) == pytest.approx(16)
+    added = VoronoiCell(position=(1.0, 1.0))
+    grid.add_cell(added)
+    for other in (grid, *_copies(grid)):
+        for cell, original in zip(other, grid, strict=True):
+            assert cell.area == original.area
+        np.testing.assert_array_equal(other[4].polygon, grid[4].polygon)
+        assert other[5].polygon is None
+        assert other[5].area is None
 
 
 # ============================================================

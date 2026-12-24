@@ -31,7 +31,7 @@ from mesa.discrete_space.grid import (
     OrthogonalVonNeumannGrid,
 )
 from mesa.discrete_space.network import Network, NetworkCell
-from mesa.discrete_space.voronoi import VoronoiGrid
+from mesa.discrete_space.voronoi import VoronoiCell, VoronoiGrid
 
 __all__ = [
     "Cell",
@@ -48,5 +48,6 @@ __all__ = [
     "NetworkCell",
     "OrthogonalMooreGrid",
     "OrthogonalVonNeumannGrid",
+    "VoronoiCell",
     "VoronoiGrid",
 ]

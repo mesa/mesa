@@ -286,7 +286,10 @@ cell = network[0]  # the cell of the first node in the graph
 
 Check this carefully if your nodes are integers. `network[5]` then still works, but it can be another cell than before, without an error. Only if the nodes are 0 to n - 1, in that order, is nothing different.
 
-The cells of a network are now of the class `NetworkCell`, and those of a grid of the class `GridCell`. A cell class of your own has to be a subclass of one of these. Any other class raises a `TypeError`. The cells of a `VoronoiGrid` are still based on `Cell`.
+- Ref: [Issue #4319](https://github.com/mesa/mesa/issues/4319)
+
+### Every discrete space has its own cell class
+The cells of a grid are now of the class `GridCell`, those of a network of the class `NetworkCell`, and those of a Voronoi grid of the class `VoronoiCell`. `Cell` holds what they have in common. A cell class of your own has to be a subclass of the one for your space. Any other class raises a `TypeError`.
 
 ```python
 # Old
@@ -298,6 +301,19 @@ network = Network(graph, cell_klass=Station, random=model.random)
 class Station(NetworkCell): ...
 
 network = Network(graph, cell_klass=Station, random=model.random)
+```
+
+`Cell.properties` is removed. Only `VoronoiGrid` used it, and its cells now have the attributes `polygon` and `area`. If you kept values of your own in `properties`, use a property layer, or a cell class with an extra attribute.
+
+```python
+# Old
+area = cell.properties["area"]
+cell.properties["temperature"] = 20
+
+# New
+area = cell.area
+grid.create_property_layer("temperature")
+cell.temperature = 20
 ```
 
 `add_cell` of a `Network` and a `VoronoiGrid` now gives the cell its coordinate, which is the next integer. It raises if the cell is of another class or is already in a space, or if the network already has a cell for that node.
@@ -313,7 +329,7 @@ network.add_cell(NetworkCell("new", position=(0.5, 1.0)))
 - Ref: [Issue #4319](https://github.com/mesa/mesa/issues/4319)
 
 ### `VoronoiGrid` uses scipy and clips cells to bounds
-`VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.properties["polygon"]` instead.
+`VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.polygon` instead.
 
 ```python
 # Old
