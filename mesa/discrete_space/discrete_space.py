@@ -134,7 +134,8 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         if len(self._cells) != self._n_coordinates:
             raise SpaceException(
                 "A space can't have property layers after cells were removed from "
-                "it. See https://github.com/mesa/mesa/issues/4319."
+                "it. Leave them out when you make the space, if you can. See "
+                "https://github.com/mesa/mesa/issues/4319."
             )
         return (self._n_coordinates,)
 
@@ -208,15 +209,13 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Raise if the cell can't be added to this space."""
         base = self.cell_klass.__bases__[0]
         if type(cell) is self.cell_klass:
-            # Only a cell that was removed from this space can be added again
-            if self._cells.get(cell.coordinate) is cell:
-                raise ValueError(f"{cell} is already in this space.")
-        elif type(cell) is not base:
+            raise ValueError(f"{cell} is already in this space.")
+        if type(cell) is not base:
             raise TypeError(
                 f"The cells of this space are of class {base.__name__}. Got a "
                 f"{type(cell).__name__} of another class, or of another space."
             )
-        elif cell.coordinate not in (None, self._n_coordinates):
+        if cell.coordinate not in (None, self._n_coordinates):
             raise ValueError(
                 f"The space gives a new cell its coordinate, which is "
                 f"{self._n_coordinates}, but the cell already has coordinate "
@@ -225,6 +224,9 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
 
     def remove_cell(self, cell: T):
         """Remove a cell from the space.
+
+        The cell loses its coordinate and its connections. It can be added again, to
+        this or to another space, and then gets a new coordinate.
 
         Note:
             Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
@@ -248,6 +250,14 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         for neighbor in neighbors.cells:
             neighbor.disconnect(cell)
             cell.disconnect(neighbor)
+        self._release_cell(cell)
+
+    def _release_cell(self, cell: T) -> None:
+        """Make a removed cell a loose cell again, which can be added to a space."""
+        cell.connections.clear()  # a cell can still be connected to itself
+        cell._clear_cache()
+        cell.coordinate = None
+        cell.__class__ = self.cell_klass.__bases__[0]
 
     def _validate_cell_removal(self, cell: T) -> None:
         """Ensure a cell belongs to this space and is empty before removal."""

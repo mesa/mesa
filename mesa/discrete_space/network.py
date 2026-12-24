@@ -290,8 +290,7 @@ class Network(DiscreteSpace[NetworkCell]):
         for predecessor in list(self.G.predecessors(node)):
             if predecessor != node:
                 self._cells_by_node_id[predecessor].disconnect(cell)
-        cell.connections.clear()
-        cell._clear_cache()
+        self._release_cell(cell)
 
     def add_connection(self, cell1: NetworkCell, cell2: NetworkCell):
         """Add a connection between the two cells.

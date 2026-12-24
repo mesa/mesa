@@ -248,6 +248,56 @@ def test_coordinates_are_not_reused(kind):
 
 
 @pytest.mark.parametrize("kind", CHANGING)
+def test_connect_needs_a_cell_in_a_space(kind):
+    """A cell without a coordinate can't be connected, and nothing changes."""
+    space = SPACES[kind]()
+    cell = _new_cell(space)
+    connections = dict(space[0].connections)
+    edges = list(space.G.edges) if isinstance(space, Network) else None
+    for pair in ((cell, space[0]), (space[0], cell)):
+        with pytest.raises(ValueError, match="before you connect it"):
+            space.add_connection(*pair)
+    assert space[0].connections == connections
+    assert cell.connections == {}
+    if edges is not None:
+        assert list(space.G.edges) == edges
+
+    space.add_cell(cell)
+    space.add_connection(cell, space[0])
+    assert space[0] in cell.neighborhood
+
+
+@pytest.mark.parametrize("kind", CHANGING)
+def test_removed_cell_can_be_added_anywhere(kind):
+    """Also in a copy of the model, where the space has another cell class."""
+    model = Model(rng=42)
+    model.space = SPACES[kind]()
+    model.removed = space_cell = model.space[1]
+    # a self-loop is not one of the neighbors
+    model.space.add_connection(space_cell, space_cell)
+    model.space.remove_cell(space_cell)
+    assert space_cell.coordinate is None
+    assert space_cell.connections == {}
+
+    copied = copy.deepcopy(model)
+    restored = pickle.loads(pickle.dumps(model))  # noqa: S301
+    for other in (copied, restored, model):
+        n = other.space._n_coordinates
+        other.space.add_cell(other.removed)
+        assert other.space[n] is other.removed
+        assert type(other.removed) is other.space.cell_klass
+        with pytest.raises(ValueError, match="already in this space"):
+            other.space.add_cell(other.removed)
+
+    model.space.remove_cell(space_cell)
+    another = SPACES[kind]()
+    if isinstance(another, Network):
+        another.remove_cell(another.by_node_id[space_cell.node_id])
+    another.add_cell(space_cell)
+    assert space_cell in another.all_cells
+
+
+@pytest.mark.parametrize("kind", CHANGING)
 def test_add_cell_refuses_other_cells(kind):
     """A cell of another class or space, or one that is already in it, raises."""
     space = SPACES[kind]()
