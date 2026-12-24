@@ -644,6 +644,7 @@ class HasEmitters:
         super().__init__(*args, **kwargs)
         self.subscribers = defaultdict(dict)
         self._batch_context = None
+        self._unsent: dict[str, list[Message]] = {}
         self._suppress = False
         # Set by observe once a computed property depends on this object
         self._observed_by_computed = False
@@ -674,6 +675,7 @@ class HasEmitters:
             key: [handler for ref in refs.values() if (handler := ref()) is not None]
             for key, refs in instance_state.get("subscribers", {}).items()
         }
+        instance_state["_unsent"] = {}
         return instance_state if slot_state is None else (instance_state, slot_state)
 
     def __setstate__(self, state) -> None:
@@ -885,6 +887,9 @@ class HasEmitters:
                         handler(signal)
             return
 
+        if self._unsent:
+            self._send_batched(observable)
+
         # because we are using a list of subscribers
         # we should update this list to subscribers that are still alive
         if not self._has_subscribers(observable, signal_type):
@@ -898,6 +903,12 @@ class HasEmitters:
         )
 
         self._mesa_notify(signal)
+
+    def _send_batched(self, name: str) -> None:
+        """Send what a batch still has to send for this name, before anything newer."""
+        for signal in self._unsent.pop(name, ()):
+            if self._has_subscribers(name, signal.signal_type):
+                self._mesa_notify(signal, skip_computed=True)
 
     def _mesa_notify(self, signal: Message, *, skip_computed: bool = False):
         """Send out the signal.
