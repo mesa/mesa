@@ -155,6 +155,24 @@ def test_safe_call_run_failure():
     assert "run failed" in failure.message
 
 
+@pytest.mark.parametrize("until", [50, 100])
+def test_safe_call_until_before_the_model_starts(until):
+    """A run fails if the model starts at until or later, as nothing would run."""
+
+    class WarmUpModel(Model):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.run_for(100)
+            self.data_recorder = DataRecorder(self)
+
+    config = RunConfiguration(WarmUpModel, until=until)
+    ref, failure = _safe_call(config, Scenario(), InMemoryWriter())
+
+    assert ref is None
+    assert failure.origin == FailureOrigin.RUNNING
+    assert "starts at 100.0" in failure.message
+
+
 def test_safe_call_extraction_failure():
     """Test the extraction failure branch of safe call."""
     config = RunConfiguration(_ExtractionFailModel, until=5)

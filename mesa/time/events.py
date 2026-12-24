@@ -253,6 +253,9 @@ class Event:
         state = self.__dict__.copy()
         # Convert weak reference back to strong reference for pickling
         fn = self.fn() if self.fn is not None else None
+        # Before the callable: if deepcopy reaches the object of a method through its
+        # partial, it makes a second copy of that partial there, and this one is lost.
+        state["_method_strong"] = get_owner(fn)[0]
         state["_fn_strong"] = fn
         state["fn"] = None  # Don't pickle the weak reference
         state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
@@ -262,6 +265,7 @@ class Event:
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state after unpickling."""
+        state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
         agent = state.pop("_agent_strong")
         # In a cycle, EventList.__setstate__ may already have restored the owner.
@@ -512,6 +516,25 @@ class EventGenerator:
                 # surfaces, with the callback's as its context.
                 self._schedule_following()
 
+    def _continue_in_copy(self) -> None:
+        """Schedule the next execution if the model was copied during this one.
+
+        That normally happens once the callback has returned, but a copy doesn't
+        have the call that is running, so there it never returns.
+        """
+        if self._state is EventGeneratorState.ACTIVE and self._current_event is None:
+            fn = self.function() if self.function is not None else None
+            if self._count_used_up():
+                self._end(EventGeneratorState.FINISHED)
+            elif (
+                _is_owner_gone(self._agent_owned, self._agent_ref)
+                if fn is None  # nothing else in the copy refers to a removed agent
+                else _is_owner_removed(fn)
+            ):
+                self._end(EventGeneratorState.CANCELED)
+            else:
+                self._schedule_following()
+
     def _schedule_following(self) -> bool:
         """Schedule the next execution at now + interval, not before schedule.start.
 
@@ -673,6 +696,7 @@ class EventGenerator:
         """Prepare state for pickling."""
         state = self.__dict__.copy()
         fn = self.function() if self.function is not None else None
+        state["_method_strong"] = get_owner(fn)[0]  # see Event.__getstate__
         state["_fn_strong"] = fn
         state["function"] = None
         state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
@@ -682,6 +706,7 @@ class EventGenerator:
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state after unpickling."""
         # Keep strong references alive during entire method
+        state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
         agent = state.pop("_agent_strong")
         # Generators pickled before arguments were supported have none

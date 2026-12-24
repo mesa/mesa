@@ -712,7 +712,7 @@ def test_altair_agents_keep_the_axes_of_the_space(space):
     model = mesa.Model(rng=42)
     if space == "continuous":
         model.space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-        ContinuousSpaceAgent(model.space, model, position=(5, 5))
+        ContinuousSpaceAgent(model, model.space, position=(5, 5))
     else:
         if space == "voronoi":
             points = [(0, 0), (0, 4), (4, 0), (4, 4), (2, 2)]
