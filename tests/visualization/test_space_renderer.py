@@ -8,6 +8,7 @@ import altair as alt
 import networkx as nx
 import numpy as np
 import pytest
+import solara
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -15,6 +16,7 @@ from matplotlib.collections import PathCollection
 from PIL import Image
 
 import mesa
+from mesa import Agent
 from mesa.discrete_space import (
     Cell,
     CellAgent,
@@ -24,8 +26,10 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.locations import CellLocation, ContinuousLocation
 from mesa.visualization.backends import altair_backend, matplotlib_backend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
+from mesa.visualization.solara_viz import SpaceRendererComponent, copy_renderer
 from mesa.visualization.space_drawers import (
     NetworkSpaceDrawer,
     OrthogonalSpaceDrawer,
@@ -1009,3 +1013,56 @@ def test_matplotlib_render_again_keeps_artists_of_the_user():
 
     assert line in sr.canvas.lines
     assert text in sr.canvas.texts
+
+
+class _Citizen(Agent):
+    """Someone with a place in two spaces, as in the docs of the locations."""
+
+    home = CellLocation("city")
+    view = ContinuousLocation("opinion")
+
+
+class _Town(mesa.Model):
+    """A model whose spaces have names of their own."""
+
+    def __init__(self, size=5):
+        super().__init__(rng=42)
+        self.city = OrthogonalMooreGrid((size, size), random=self.random)
+        self.opinion = ContinuousSpace([[-1, 1], [-1, 1]], random=self.random)
+        citizen = _Citizen(self)
+        citizen.home = self.city[size - 1, 0]
+        citizen.view = (0.5, -0.5)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(
+    ("space", "place"), [("city", (4, 0)), ("opinion", (0.5, -0.5))]
+)
+def test_space_with_its_own_name_is_drawn(backend, space, place):
+    """The renderer draws the space it was given the name of."""
+    model = _Town()
+    renderer = SpaceRenderer(model, backend=backend, space=space)
+    renderer.setup_agents(lambda _: AgentPortrayalStyle()).setup_structure().render()
+
+    assert renderer.space is getattr(model, space)
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        (agents,) = (c for c in collections if isinstance(c, PathCollection))
+        drawn = agents.get_offsets()[0]
+    else:
+        drawn = renderer.agent_mesh.data[["x", "y"]].iloc[0]
+    np.testing.assert_allclose(np.asarray(drawn, dtype=float), place)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_renderer_follows_a_new_model(backend):
+    """On Reset, a renderer finds the space with the same name, and fits its frame."""
+    renderer = SpaceRenderer(_Town(5), backend=backend, space="city")
+    renderer.setup_agents(lambda _: AgentPortrayalStyle())
+    new_model = _Town(9)
+
+    assert copy_renderer(renderer, new_model).space is new_model.city
+
+    solara.render(SpaceRendererComponent(new_model, renderer), handle_error=False)
+    assert renderer.space is new_model.city
+    assert renderer.space_drawer.get_viz_limits() == (-0.5, 8.5, -0.5, 8.5)
