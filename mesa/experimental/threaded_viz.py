@@ -261,7 +261,7 @@ class ModelRun:
             # record the state at the old time.
             model.observe("time", ObservableSignals.CHANGED, set_new_values)
             while not model.stopped:
-                model.step()
+                model.run_for(1)
             put_entry()  # time doesn't move on from the last state
         except Exception as error:
             traceback.print_exception(error)

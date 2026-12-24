@@ -714,7 +714,7 @@ def test_every_step_is_drawn_once(make_page):
     model = Walkers()
     expected = [model.x_sum]
     for _ in range(8):
-        model.step()
+        model.run_for(1)
         expected.append(model.x_sum)
     assert component.drawn == expected
 
@@ -793,7 +793,7 @@ def test_back_shows_the_previous_step(make_page):
     model = Walkers()
     expected = [model.x_sum]
     for _ in range(8):
-        model.step()
+        model.run_for(1)
         expected.append(model.x_sum)
     assert first_time == expected[:4]
     assert component.drawn == [*expected[:4], expected[2], expected[1], *expected[2:]]
