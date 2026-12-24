@@ -724,6 +724,75 @@ def test_sugarscape_trader_moves_to_best_empty_neighbor_skipping_occupied():
     assert trader.cell is best_empty_neighbor
 
 
+def test_sugarscape_traders_move_only_in_cardinal_directions():
+    """Traders should only move along the four principal lattice directions."""
+    model = SugarscapeG1mt(SugarScapeScenario(rng=42))
+    start = {agent.unique_id: agent.cell.coordinate for agent in model.agents}
+
+    model.step()
+
+    assert all(
+        start[agent.unique_id][0] == agent.cell.coordinate[0]
+        or start[agent.unique_id][1] == agent.cell.coordinate[1]
+        for agent in model.agents
+    )
+
+
+def test_sugarscape_trader_can_move_beyond_one_cell():
+    """Traders should consider cells as far away as their vision permits."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=1,
+            vision_min=3,
+            vision_max=3,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    trader = next(iter(model.agents))
+    trader.cell = model.grid[25, 25]
+
+    for cell in model.grid.all_cells.cells:
+        cell.sugar = 0
+        cell.spice = 0
+    destination = model.grid[28, 25]
+    destination.sugar = 20
+    destination.spice = 20
+
+    trader.move()
+
+    assert trader.cell is destination
+
+
+def test_sugarscape_trader_stops_at_grid_boundary():
+    """Non-toroidal movement should stop when a cardinal direction ends."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=1,
+            vision_min=5,
+            vision_max=5,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    trader = next(iter(model.agents))
+    current_cell = model.grid[0, 0]
+    trader.cell = current_cell
+
+    for cell in model.grid.all_cells.cells:
+        cell.sugar = 0
+        cell.spice = 0
+    opposite_edge = model.grid[49, 0]
+    opposite_edge.sugar = 20
+    opposite_edge.spice = 20
+
+    trader.move()
+
+    assert trader.cell is current_cell
+
+
 @pytest.mark.parametrize(
     ("app_module", "model_name"),
     [
