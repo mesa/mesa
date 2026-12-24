@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import warnings
 from collections import defaultdict
+from collections.abc import Sequence
 from functools import partial
 from itertools import count
 from typing import Any, ClassVar
@@ -454,16 +455,16 @@ class Scenario:
     @classmethod
     def from_ndarray(
         cls,
-        experiments: np.ndarray,
+        experiments: np.ndarray | Sequence[Any],
         parameter_names: list[str],
         *,
         rng: SeedLike | None = None,
         replications: int | None = None,
     ) -> list[Scenario]:
-        """Turn a numpy array into a list of scenarios.
+        """Turn a numpy array or array-like sequence into a list of scenarios.
 
         Args:
-           experiments: 2D array containing the parameters for the scenarios, or a 1D array when there is exactly one parameter name.
+           experiments: 2D array or sequence containing the parameters for the scenarios, or a 1D array or sequence when there is exactly one parameter name.
            parameter_names: the names of the parameters
            rng: Seed for the random number generator. Accepts any value accepted by
                numpy.random.default_rng(). The same value is passed to every scenario,
@@ -481,20 +482,38 @@ class Scenario:
             scenario_id is its position, counting from 0 in every call.
 
         """
-        if experiments.ndim == 1 and len(parameter_names) == 1:
-            experiments = experiments.reshape(-1, 1)
-        elif experiments.ndim != 2:
-            raise ValueError(
-                "experiments must be a 2D array (or a 1D array with a single parameter name)."
-            )
+        shape_error = "experiments must be a 2D array (or a 1D array with a single parameter name)."
+        if isinstance(experiments, np.ndarray):
+            if experiments.ndim == 1 and len(parameter_names) == 1:
+                experiments = experiments.reshape(-1, 1)
+            elif experiments.ndim != 2:
+                raise ValueError(shape_error)
+            num_columns = experiments.shape[1]
+            data = experiments
+        elif isinstance(experiments, (list, tuple)):
+            if all(isinstance(row, (list, tuple)) for row in experiments):
+                rows = [list(row) for row in experiments]
+                widths = {len(row) for row in rows}
+                if len(widths) > 1:
+                    raise ValueError(shape_error)
+            elif all(not isinstance(row, (list, tuple)) for row in experiments):
+                if len(parameter_names) != 1:
+                    raise ValueError(shape_error)
+                rows = [[row] for row in experiments]
+            else:
+                raise ValueError(shape_error)
+            num_columns = len(rows[0]) if rows else len(parameter_names)
+            data = rows
+        else:
+            raise ValueError(shape_error)
 
-        if len(parameter_names) != experiments.shape[1]:
+        if len(parameter_names) != num_columns:
             raise ValueError(
                 "The number of parameter names does not match the number of columns in the numpy array."
             )
 
         return cls.from_dataframe(
-            pd.DataFrame(experiments, columns=parameter_names),
+            pd.DataFrame(data, columns=parameter_names),
             rng=rng,
             replications=replications,
         )

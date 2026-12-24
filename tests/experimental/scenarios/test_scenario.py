@@ -378,6 +378,37 @@ def test_scenario_from_ndarray_dimensions():
         Scenario.from_ndarray(np.zeros((2, 2, 2)), ["a", "b"], rng=42)
 
 
+def test_scenario_from_ndarray_sequences():
+    """Array-like lists and tuples work and preserve mixed column types."""
+    scenarios = Scenario.from_ndarray([[1, 10], [2, 20]], ["a", "b"], rng=42)
+    assert [(s.a, s.b) for s in scenarios] == [(1, 10), (2, 20)]
+
+    scenarios = Scenario.from_ndarray(
+        ((1, "fast"), (2, "slow")), ["count", "mode"], rng=42
+    )
+    assert [(s.count, s.mode) for s in scenarios] == [(1, "fast"), (2, "slow")]
+    assert [type(s.count) for s in scenarios] == [int, int]
+    assert [type(s.mode) for s in scenarios] == [str, str]
+
+    scenarios = Scenario.from_ndarray([0.1, 0.5, 0.9], ["density"], rng=42)
+    assert [s.density for s in scenarios] == [0.1, 0.5, 0.9]
+
+
+def test_scenario_from_ndarray_invalid_sequences():
+    """Ragged sequences, scalars, and mismatched names raise ValueError."""
+    with pytest.raises(ValueError, match="experiments must be a 2D array"):
+        Scenario.from_ndarray([[1, 2], [3]], ["a"], rng=42)
+
+    with pytest.raises(ValueError, match="experiments must be a 2D array"):
+        Scenario.from_ndarray(42, ["a"], rng=42)
+
+    with pytest.raises(ValueError, match="experiments must be a 2D array"):
+        Scenario.from_ndarray([1, 2], ["a", "b"], rng=42)
+
+    with pytest.raises(ValueError, match="number of parameter names"):
+        Scenario.from_ndarray([[1, 2]], ["a"], rng=42)
+
+
 def test_scenario_from_dataframe_named_series():
     """A named Series produces scenarios using its name as the parameter."""
     series = pd.Series([0.1, 0.5, 0.9], name="density")
