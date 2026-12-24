@@ -443,6 +443,13 @@ def test_slider_numpy_float_types():
         assert slider.is_float_slider, dtype.__name__
 
 
+def test_slider_numpy_integer_types():
+    """Test that NumPy integer scalars are detected as integer sliders."""
+    slider = Slider("Number", np.int64(5), np.int64(1), np.int64(10), np.int64(1))
+    assert not slider.is_float_slider
+    assert type(slider.value) is int
+
+
 def test_model_param_checks():
     """Test the model parameter checks."""
 
