@@ -80,6 +80,126 @@ def test_run_ended_is_only_sent_by_stop():
     assert ended == [1]
 
 
+def test_stop_followed_by_an_exception_ends_the_run():
+    """A stop that is followed by an exception still ends the run.
+
+    The exception reaches the caller and the model is left stopped, so a
+    later stop() or run call does not find it half stopped. The stop is
+    finished the way any other stop is, so RUN_ENDED is sent once, at the
+    time the run ended, and a recorder keeps the state the run ended in.
+    """
+
+    class RaisingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("boom")
+
+    model = RaisingModel(rng=42)
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    with pytest.raises(ValueError, match="boom"):
+        model.run_for(10)
+
+    assert model.stopped is True
+    assert model.time == 1.0
+    assert ended == [1]
+
+    # a second stop() on a model that already ended sends nothing more
+    model.stop()
+    assert model.stopped is True
+    assert ended == [1]
+
+    with pytest.raises(RuntimeError, match="Cannot advance a stopped model"):
+        model.run_for(1)
+
+    # a model stopped without an exception sends the same single signal
+    other = Model(rng=42)
+    other.observe("model", ModelSignals.RUN_ENDED, on_ended)
+    other.stop()
+    assert ended == [1, 1]
+
+
+def test_an_exception_without_a_stop_leaves_the_model_open():
+    """An exception alone does not end the run; only a stop does."""
+
+    class RaisingModel(Model):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.raised = False
+
+        def step(self):
+            if not self.raised:
+                self.raised = True
+                raise ValueError("boom")
+
+    model = RaisingModel(rng=42)
+
+    with pytest.raises(ValueError, match="boom"):
+        model.run_for(10)
+
+    assert model.stopped is False
+
+    model.run_for(1)
+    assert model.time == 2.0
+
+
+def test_an_error_while_finishing_the_stop_keeps_the_original_exception():
+    """A handler that fails on RUN_ENDED does not replace the original error."""
+
+    class RaisingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("boom")
+
+    model = RaisingModel(rng=42)
+
+    def on_ended(signal):
+        raise RuntimeError("recorder failed")
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    with pytest.raises(ValueError, match="boom") as excinfo:
+        model.run_for(10)
+
+    notes = getattr(excinfo.value, "__notes__", [])
+    assert any("recorder failed" in note for note in notes), notes
+    assert model.stopped is True
+
+
+def test_run_ended_handlers_see_the_same_state_after_an_error():
+    """A stop after an error reaches handlers like a stop on a normal run."""
+    states = []
+
+    class RaisingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("boom")
+
+    model = RaisingModel(rng=42)
+
+    def on_ended_after_error(signal):
+        states.append(model._run_active)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended_after_error)
+    with pytest.raises(ValueError, match="boom"):
+        model.run_for(10)
+
+    normal = Model(rng=42)
+
+    def on_ended_normal(signal):
+        states.append(normal._run_active)
+
+    normal.observe("model", ModelSignals.RUN_ENDED, on_ended_normal)
+    normal.stop()
+
+    assert states == [False, False]
+
+
 def test_stop_outside_a_run_ends_it_immediately():
     """Stopping a model that is not running ends the run at the current time."""
     model = Model()
