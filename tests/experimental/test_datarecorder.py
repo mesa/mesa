@@ -540,6 +540,55 @@ def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
 
 
 @pytest.mark.parametrize(
+    ("recorder_class", "suffix"),
+    [(JSONDataRecorder, "json"), (ParquetDataRecorder, "parquet")],
+)
+def test_file_recorders_reject_collision_on_first_write(
+    tmp_path, recorder_class, suffix
+):
+    """Two recorders can start before either creates its output file."""
+
+    def save(recorder):
+        recorder.collect()
+        if recorder_class is JSONDataRecorder:
+            recorder.save_to_json()
+        else:
+            recorder.get_table_dataframe("model_data")
+
+    first, second = (
+        recorder_class(
+            MockModel(n=1), {"model_data": {}}, output_dir=tmp_path, if_exists="fail"
+        )
+        for _ in range(2)
+    )
+    save(first)
+    first.model.model_val = 10
+    save(first)
+    path = tmp_path / f"model_data.{suffix}"
+    before = path.read_bytes()
+
+    with pytest.raises(FileExistsError, match="model_data"):
+        save(second)
+    assert path.read_bytes() == before
+
+
+def test_parquet_finalizer_respects_first_write_collision(tmp_path):
+    """Cleanup skips a conflicting file but still writes the other datasets."""
+    recorder = ParquetDataRecorder(
+        MockModel(n=1),
+        {"model_data": {}, "agent_data": {}},
+        output_dir=tmp_path,
+        if_exists="fail",
+    )
+    recorder.collect()
+    path = tmp_path / "model_data.parquet"
+    path.write_bytes(b"other run")
+    del recorder
+    assert path.read_bytes() == b"other run"
+    assert pq.read_metadata(tmp_path / "agent_data.parquet").num_rows == 1
+
+
+@pytest.mark.parametrize(
     ("recorder_class", "suffix", "storage_attributes"),
     [
         (JSONDataRecorder, "json", ("data",)),

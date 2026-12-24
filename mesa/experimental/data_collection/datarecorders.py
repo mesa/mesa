@@ -207,8 +207,8 @@ class JSONDataRecorder(BaseDataRecorder):
     """Store data as JSON files.
 
     JSON files are written only when :meth:`save_to_json` is called. Saving
-    overwrites the files for the configured datasets; constructing or collecting
-    with a recorder does not change existing files.
+    replaces existing files by default. With ``if_exists="fail"``, the first
+    save of each dataset must create a new file. Later saves overwrite it.
 
     Each file holds a list of snapshots, each as ``{"time": ..., "data": [...]}``
     with one dict per row. Missing values are written as ``null``.
@@ -237,6 +237,7 @@ class JSONDataRecorder(BaseDataRecorder):
         self.output_dir = pathlib.Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.data: dict[str, deque] = {}
+        self._written: set[str] = set()
         super().__init__(model, config)
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
@@ -294,7 +295,12 @@ class JSONDataRecorder(BaseDataRecorder):
         }
 
     def save_to_json(self):
-        """Save all data to JSON files, replacing existing files."""
+        """Save all data to JSON files.
+
+        Raises:
+            FileExistsError: If a file appeared before its first save with
+                ``if_exists="fail"``.
+        """
         for name, snapshots in self.data.items():
             filepath = self.output_dir / f"{name}.json"
             records = [
@@ -307,14 +313,19 @@ class JSONDataRecorder(BaseDataRecorder):
             # Encode first, so a value that cannot be encoded fails before the
             # existing file is opened and truncated.
             text = json.dumps(records, indent=2)
-            with open(filepath, "w") as f:
+            mode = (
+                "x" if self.if_exists == "fail" and name not in self._written else "w"
+            )
+            with filepath.open(mode) as f:
                 f.write(text)
+            self._written.add(name)
 
 
 class ParquetDataRecorder(BaseDataRecorder):
     """Store collected data in Parquet files.
 
-    For each dataset, the first non-empty flush replaces an existing file.
+    For each dataset, the first non-empty flush replaces an existing file
+    by default. With ``if_exists="fail"``, it must create a new file.
     Later flushes from the same recorder append to that file. Creating a
     recorder or flushing an empty buffer leaves existing files untouched.
     """
@@ -338,7 +349,12 @@ class ParquetDataRecorder(BaseDataRecorder):
         self.buffer_size = 1000  # Write every N rows
         # Write what is still buffered when the recorder is collected or Python exits.
         weakref.finalize(
-            self, _write_buffers, self.buffers, self.output_dir, self._has_written
+            self,
+            _write_buffers,
+            self.buffers,
+            self.output_dir,
+            self._has_written,
+            self.if_exists,
         )
 
         super().__init__(model, config)
@@ -396,6 +412,7 @@ class ParquetDataRecorder(BaseDataRecorder):
             buffer,
             self.output_dir / f"{dataset_name}.parquet",
             append=self._has_written[dataset_name],
+            if_exists=self.if_exists,
         )
         self._buffered_rows[dataset_name] = 0
         self._has_written[dataset_name] = True
@@ -461,10 +478,12 @@ class ParquetDataRecorder(BaseDataRecorder):
         return summary_data
 
 
-def _write_buffer(buffer: list, filepath: pathlib.Path, append: bool = True) -> None:
+def _write_buffer(
+    buffer: list, filepath: pathlib.Path, *, append: bool, if_exists: IfExists
+) -> None:
     """Write buffered snapshots to Parquet and empty the buffer.
 
-    When ``append`` is false, an existing file is replaced by this buffer.
+    The first write follows ``if_exists``. Later writes append to the file.
     """
     if not buffer:
         return
@@ -474,7 +493,11 @@ def _write_buffer(buffer: list, filepath: pathlib.Path, append: bool = True) -> 
             [pq.read_table(filepath, partitioning=None), table],
             promote_options="default",
         )
-    pq.write_table(table, filepath, compression="snappy")
+    if not append and if_exists == "fail":
+        with filepath.open("xb") as f:
+            pq.write_table(table, f, compression="snappy")
+    else:
+        pq.write_table(table, filepath, compression="snappy")
     buffer.clear()
 
 
@@ -482,15 +505,18 @@ def _write_buffers(
     buffers: dict[str, list],
     output_dir: pathlib.Path,
     has_written: dict[str, bool],
+    if_exists: IfExists,
 ) -> None:
     """Write all buffers of a ParquetDataRecorder that is collected or at exit."""
     for name, buffer in buffers.items():
-        with contextlib.suppress(OSError):  # the output directory may be gone by now
+        # The directory may be gone, or another run may have created the file.
+        with contextlib.suppress(OSError):
             if buffer:
                 _write_buffer(
                     buffer,
                     output_dir / f"{name}.parquet",
                     append=has_written[name],
+                    if_exists=if_exists,
                 )
                 has_written[name] = True
 
