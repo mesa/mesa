@@ -253,9 +253,11 @@ class Event:
         state = self.__dict__.copy()
         # Convert weak reference back to strong reference for pickling
         fn = self.fn() if self.fn is not None else None
+        # Before the callable: if deepcopy reaches an agent through its partial, it
+        # makes a second copy of that partial for the agent, and this one is lost.
+        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
         state["_fn_strong"] = fn
         state["fn"] = None  # Don't pickle the weak reference
-        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
         state["_agent_ref"] = None
         state["_owner"] = None  # Weak references cannot be pickled
         return state
@@ -692,9 +694,10 @@ class EventGenerator:
         """Prepare state for pickling."""
         state = self.__dict__.copy()
         fn = self.function() if self.function is not None else None
+        # Before the callable, see Event.__getstate__
+        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
         state["_fn_strong"] = fn
         state["function"] = None
-        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
         state["_agent_ref"] = None
         return state
 

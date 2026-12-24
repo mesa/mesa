@@ -2069,3 +2069,38 @@ def test_a_paused_generator_stays_paused_in_a_copy():
     model.ahead.run_until(8)
     assert model.ahead.visits.is_paused
     assert [name for name, *_ in model.ahead.ran] == ["step"] * 8
+
+
+class Caller(Agent):
+    """An agent that keeps the partial it schedules."""
+
+    def __init__(self, model):
+        """Create the agent and its callback."""
+        super().__init__(model)
+        self.calls = []
+        self.callback = partial(self.call, self.unique_id)
+
+    def call(self, number):
+        self.calls.append((self.model.time, number))
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("recurring", [False, True])
+@pytest.mark.parametrize("how", ["deepcopy", "pickle"])
+def test_partials_still_run_in_a_copy_of_the_model(how, recurring):
+    """A partial that an agent holds also runs in a copy, for the copied agent."""
+    model = Model()
+    for agent in Caller.create_agents(model, 3):
+        if recurring:
+            model.schedule_recurring(agent.callback, Schedule(interval=2, start=1))
+        else:
+            model.schedule_event(agent.callback, at=1)
+
+    copied = _copy_model(model, how)
+    copied.run_until(4)
+    times = [1, 3] if recurring else [1]
+    assert [agent.calls for agent in copied.agents] == [
+        [(time, number) for time in times] for number in (1, 2, 3)
+    ]
+    # the copy calls its own agents, not those of the original
+    assert all(agent.calls == [] for agent in model.agents)
