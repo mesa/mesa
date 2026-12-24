@@ -7,7 +7,6 @@ the standard Mesa event queue.
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import math
 from collections.abc import Callable
@@ -347,6 +346,14 @@ class Threshold:
     The limit may be a fixed float or an Observable attribute on the agent.
     When the limit is an Observable, the threshold recalculates automatically
     whenever the limit changes -- no imperative re-arming calls needed.
+
+    Assign the watched state in ``__init__``. A state that isn't assigned only
+    starts when it is first read, and that read schedules the event of the
+    threshold. If a data recorder does the first read, this raises a
+    ``RuntimeError``, because no events can be scheduled while the model sends
+    ``ModelSignals.TIME_ADVANCING``. If you catch that error and run the model
+    again, the run finishes, but the threshold doesn't fire until the state, its
+    rate or the limit is changed.
     """
 
     def __init__(
@@ -573,7 +580,8 @@ class Threshold:
 
             future_crossings.append((t, v_cross))
 
-        if not future_crossings:
+        # On a stopped model time doesn't advance anymore, so nothing is crossed
+        if not future_crossings or instance.model.stopped:
             self._never_crosses(instance)
         else:
             time_to_cross, v_cross = min(future_crossings)
@@ -581,30 +589,27 @@ class Threshold:
             if not math.isfinite(projected_time):
                 self._never_crosses(instance)
                 return
-            setattr(instance, self.time_attr, projected_time)
-            # Which way the pending crossing goes, for the due-now check above.
-            setattr(instance, self.rising_attr, v_cross > 0)
 
             # Cancel any previously tracked native event for this threshold
             old_event = getattr(instance, self.event_attr, None)
             if old_event is not None:
-                with contextlib.suppress(Exception):
-                    old_event.cancel()
+                old_event.cancel()
 
             # Retrieve the trigger
             trigger_func = getattr(instance, f"_{self.public_name}_trigger")
             new_event = instance.model.schedule_event(trigger_func, at=projected_time)
             setattr(instance, self.event_attr, new_event)
+            setattr(instance, self.time_attr, projected_time)
+            # Which way the pending crossing goes, for the due-now check above.
+            setattr(instance, self.rising_attr, v_cross > 0)
 
     def _never_crosses(self, instance: Agent) -> None:
         """Mark this threshold as having no future crossing and stop tracking it."""
-        setattr(instance, self.time_attr, math.inf)
-
         old_event = getattr(instance, self.event_attr, None)
         if old_event is not None:
-            with contextlib.suppress(Exception):
-                old_event.cancel()
+            old_event.cancel()
 
+        setattr(instance, self.time_attr, math.inf)
         setattr(instance, self.event_attr, None)
 
     def execute(self, instance: Agent) -> None:

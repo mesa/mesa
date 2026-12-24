@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from mesa.agent import Agent
@@ -539,6 +540,72 @@ def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
 
 
 @pytest.mark.parametrize(
+    ("recorder_class", "suffix", "storage_attributes"),
+    [
+        (JSONDataRecorder, "json", ("data",)),
+        (
+            ParquetDataRecorder,
+            "parquet",
+            ("buffers", "_buffered_rows", "_has_written"),
+        ),
+        (SQLDataRecorder, "sqlite", ("metadata",)),
+    ],
+)
+def test_failed_add_dataset_preserves_existing_output(
+    tmp_path, recorder_class, suffix, storage_attributes
+):
+    """A storage collision leaves a live recorder unchanged."""
+    model = MockModel(n=1)
+    model.model_val = 10
+    dataset = model.data_registry.datasets["model_data"]
+    path = tmp_path / f"model_data.{suffix}"
+    storage_options = (
+        {"db_path": str(path)}
+        if recorder_class is SQLDataRecorder
+        else {"output_dir": tmp_path}
+    )
+
+    original = recorder_class(
+        model, {"model_data": RecordingPolicy()}, **storage_options
+    )
+    original.collect()
+    assert original.get_table_dataframe("model_data")["model_val"].tolist() == [10]
+    if recorder_class is JSONDataRecorder:
+        original.save_to_json()
+    before = path.read_bytes()
+
+    recorder = recorder_class(model, if_exists="fail", **storage_options)
+    model.model_val = 99
+    for _ in range(2):
+        with pytest.raises(ValueError, match="already exists"):
+            recorder.add_dataset(dataset)
+
+    recorder.collect()
+    assert recorder.get_all_dataframes() == {}
+    if recorder_class is JSONDataRecorder:
+        recorder.save_to_json()
+    assert path.read_bytes() == before
+    assert all(not getattr(recorder, attr) for attr in storage_attributes)
+
+    valid_dataset = model.data_registry.track_model(
+        model, "other_data", fields=["model_val"]
+    )
+    recorder.add_dataset(valid_dataset)
+    recorder.collect()
+    frames = recorder.get_all_dataframes()
+    assert set(frames) == {"other_data"}
+    assert frames["other_data"]["model_val"].tolist() == [99]
+    if recorder_class is SQLDataRecorder:
+        assert original.get_table_dataframe("model_data").to_dict("records") == [
+            {"time": 0.0, "model_val": 10}
+        ]
+    else:
+        if recorder_class is JSONDataRecorder:
+            recorder.save_to_json()
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
     "recorder_class", [JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder]
 )
 def test_recorders_reject_invalid_if_exists(tmp_path, recorder_class):
@@ -790,6 +857,26 @@ def test_parquet_recorder_append_to_existing():
 
         df = recorder.get_table_dataframe("model_data")
         assert len(df) >= 2
+
+
+@pytest.mark.parametrize("directory", ["plain", "scenario=baseline", "model_val=1"])
+def test_parquet_recorder_ignores_partition_keys_in_path(tmp_path, directory):
+    """Directory names must not add or override columns on read or rewrite."""
+    model = MockModel(n=1)
+    output_dir = tmp_path / directory
+    recorder = ParquetDataRecorder(model, {"model_data": {}}, output_dir=output_dir)
+
+    model.step()
+    recorder.collect()
+    recorder.get_table_dataframe("model_data")  # Flush both times to disk.
+
+    model.model_val = 42
+    recorder.collect()  # Replace the snapshot at time 1.
+    df = recorder.get_table_dataframe("model_data")
+
+    expected = pa.table({"time": [0.0, 1.0], "model_val": [0, 42]})
+    assert pq.read_schema(output_dir / "model_data.parquet") == expected.schema
+    pd.testing.assert_frame_equal(df, expected.to_pandas())
 
 
 def test_parquet_recorder_replaces_existing_file_on_first_write(tmp_path):
@@ -2023,50 +2110,6 @@ def test_continuous_state_recorded_at_its_own_time():
     assert df["charge"].tolist() == [100.0, 99.0, 98.0, 97.0]
 
 
-@pytest.mark.parametrize("recorder_first", [True, False])
-def test_event_scheduled_by_time_advancing_handler_is_recorded(recorder_first):
-    """An event scheduled at the current time from a TIME_ADVANCING handler is recorded.
-
-    The event runs after the first announcement at that time, so the model
-    announces again before time moves on and the recorder replaces its sample.
-    This holds whichever handler subscribed first.
-    """
-    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
-
-    class Counter(Model):
-        def __init__(self):
-            super().__init__(rng=1)
-            self.value = 0
-            self.scheduled_at = set()
-
-        def increase(self):
-            self.value += 10
-
-        def on_advancing(self, signal):
-            # schedule one extra event at the current time, once per time
-            if self.time not in self.scheduled_at:
-                self.scheduled_at.add(self.time)
-                self.schedule_event(self.increase, at=self.time)
-
-    model = Counter()
-    model.data_registry.track_model(model, "state", fields=["value"])
-    if recorder_first:
-        recorder = DataRecorder(model, {"state": RecordingPolicy()})
-        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
-    else:
-        model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
-        recorder = DataRecorder(model, {"state": RecordingPolicy()})
-
-    model.run_for(2)
-    model.stop()
-
-    df = recorder.get_table_dataframe("state")
-    # times 0 and 1 include the extra event; time 2 is where the run is stopped,
-    # where time doesn't advance further, so no extra event is scheduled there
-    assert df["time"].tolist() == [0.0, 1.0, 2.0]
-    assert df["value"].tolist() == [10, 20, 20]
-
-
 @pytest.mark.parametrize("existing_file", [False, True])
 def test_value_that_cannot_be_recorded_raises_at_collection(tmp_path, existing_file):
     """A value that can't be recorded raises when collected, not when saving."""
@@ -2121,8 +2164,7 @@ def _recorder_for(kind, model, tmp_path, config=None):
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
-@pytest.mark.parametrize("stop_in_event", [False, True])
-def test_stop_before_time_advances(tmp_path, kind, stop_in_event):
+def test_stop_before_time_advances(tmp_path, kind):
     """Discard the announced advance and record the state at the actual stop."""
     from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
 
@@ -2130,23 +2172,16 @@ def test_stop_before_time_advances(tmp_path, kind, stop_in_event):
     policy = RecordingPolicy(interval=0.5)
     recorder = _recorder_for(kind, model, tmp_path, {"model_data": policy})
 
-    def finish():
-        model.model_val = 42
-        model.stop()
-
     def on_advancing(signal):
         if model.time == 1:
-            if stop_in_event:
-                model.schedule_event(finish, at=model.time)
-            else:
-                model.stop()
+            model.stop()
 
     model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
     model.run_until(2)
 
     df = recorder.get_table_dataframe("model_data")
     assert df["time"].tolist() == [0, 0.5, 1]
-    assert df["model_val"].tolist() == [0, 0, 42 if stop_in_event else 0]
+    assert df["model_val"].tolist() == [0, 0, 0]
 
 
 def _model_with_dataset():
@@ -2284,3 +2319,31 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     recorder.clear("agent_data")
 
     assert recorder.summary()["agent_data"]["rows"] == 0
+
+
+def test_state_first_read_by_the_recording_at_the_end():
+    """The final row is stored if it is the first read of a state with a threshold.
+
+    That read sets up the threshold, which can't schedule its event anymore.
+    """
+    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
+    from mesa.experimental.states import ContinuousState, Threshold  # noqa: PLC0415
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+        empty = Threshold(charge, 0.0, "remove", "falling")
+
+    class Fleet(Model):
+        def deliver(self):
+            Battery(self)
+            self.stop()
+
+    model = Fleet(rng=1)
+    model.data_registry.track_agents(model.agents, "batteries", fields=["charge"])
+    recorder = DataRecorder(model, {"batteries": RecordingPolicy()})
+    model.schedule_event(model.deliver, at=3)
+    model.run_for(10)
+
+    data = recorder.get_table_dataframe("batteries")
+    assert data["time"].tolist() == [3.0]
+    assert data["charge"].tolist() == [10.0]

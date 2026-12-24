@@ -169,10 +169,11 @@ class BaseDataRecorder(ABC):
         ``RecordingPolicy.repeat_unchanged``).
 
         The snapshots are kept until time has actually changed, see
-        ``_on_time_changed``. Another handler of this signal can still schedule
-        an event at the current time or before the new time. The model then
-        announces again from the same time, and the snapshots taken here are
-        discarded and taken again.
+        ``_on_time_changed``. Another handler of this signal can still stop the
+        model, and the run then ends at the current time without time moving
+        on. The snapshots taken here are then discarded, see ``_on_run_ended``.
+        They are also discarded if an error interrupts the run before time
+        moves on, and time is later announced again from the same time.
 
         A state computed from model.time, such as a ContinuousState, is read at
         the current time, also for a snapshot under a later grid time.
@@ -236,7 +237,8 @@ class BaseDataRecorder(ABC):
     def _resolve_pending(self, name: str, recording: _Recording) -> None:
         """Keep pending snapshots only if the announced advance took place."""
         if recording.pending_from == self.model.time:
-            # Time was announced again or the run ended at the same time.
+            # The advance didn't take place: the run ended at this time, or
+            # an error interrupted it and time is announced again from here.
             recording.last_grid_time = recording.last_grid_time_before_pending
             recording.events_run = recording.events_run_before_pending
         else:
@@ -366,8 +368,9 @@ class BaseDataRecorder(ABC):
         name = dataset.name
         self._check_dataset(dataset)
 
-        self._recordings[name] = _Recording(_to_policy(policy))
+        recording = _Recording(_to_policy(policy))
         self._initialize_dataset_storage(name, dataset)
+        self._recordings[name] = recording
 
     def _check_dataset(self, dataset: DataSet) -> None:
         """Refuse a dataset this recorder does not record, or already records.
