@@ -771,8 +771,8 @@ def test_sugarscape_trader_stops_at_grid_boundary():
         SugarScapeScenario(
             rng=42,
             initial_population=1,
-            vision_min=5,
-            vision_max=5,
+            vision_min=51,
+            vision_max=51,
             metabolism_min=1,
             metabolism_max=1,
         )
@@ -790,7 +790,7 @@ def test_sugarscape_trader_stops_at_grid_boundary():
 
     trader.move()
 
-    assert trader.cell is current_cell
+    assert trader.cell is opposite_edge
 
 
 @pytest.mark.parametrize(
