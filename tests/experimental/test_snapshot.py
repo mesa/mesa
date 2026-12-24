@@ -204,6 +204,18 @@ def test_python_float32_nan_becomes_missing():
     assert array.to_pylist() == [None]
 
 
+def test_int_column_turning_nan_mentions_none(model):
+    """When an integer attribute becomes NaN, the error message mentions None."""
+    first = next(iter(model.agents))
+    first.wealth = 1
+    dataset = AgentDataSet("walkers", model.agents, fields="wealth")
+    dataset.take_snapshot(0)
+
+    first.wealth = math.nan
+    with pytest.raises(TypeError, match="use None for a missing value"):
+        dataset.take_snapshot(1)
+
+
 def test_python_ints_with_nan_allow_later_float_in_dataset(model):
     """An untyped dataset column starting with int and NaN accepts floats later."""
     first, second, third = model.agents
