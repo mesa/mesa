@@ -587,7 +587,7 @@ class TestContinuousSpaceDrawer:
             ((0, 10), (0, 100), (0, 1000)), torus=False, random=model.random
         )
         model.space = space
-        ContinuousSpaceAgent(space, model, position=(2.0, 20.0, 300.0))
+        ContinuousSpaceAgent(model, space, position=(2.0, 20.0, 300.0))
 
         renderer = SpaceRenderer(model, backend=backend)
         renderer.setup_agents(lambda agent: AgentPortrayalStyle())
