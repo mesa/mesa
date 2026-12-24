@@ -565,11 +565,22 @@ def test_altair_chart_size_given_by_the_user_is_used_for_every_layer(
     assert sizes == {expected}
 
 
-def test_altair_missing_chart_side_follows_the_proportions_of_the_space():
-    """chart_width=900 on a 20x10 grid gives 900x450, not 900x225."""
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ({"chart_width": 900}, (900, 450)),
+        ({"width": 600}, (600, 300)),
+        ({"height": 300}, (600, 300)),
+        ({"width": 600, "chart_width": 600}, (600, 300)),
+    ],
+)
+def test_altair_missing_chart_side_follows_the_proportions_of_the_space(
+    given, expected
+):
+    """Both layers keep the proportions of a 20x10 grid."""
     model = _grid_model(OrthogonalMooreGrid, (20, 10))
     sr = SpaceRenderer(model, backend="altair")
-    sr.setup_structure(chart_width=900)
+    sr.setup_structure(**given)
     sr.setup_agents(lambda _: AgentPortrayalStyle())
 
     sr.render()
@@ -580,7 +591,38 @@ def test_altair_missing_chart_side_follows_the_proportions_of_the_space():
         for node in [canvas, *canvas.get("layer", [])]
         if "width" in node
     }
-    assert sizes == {(900, 450)}
+    assert sizes == {expected}
+
+
+def test_altair_conflicting_structure_widths_raise():
+    """Reject conflicting names for the same dimension."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    with pytest.raises(ValueError, match="chart_width"):
+        sr.setup_structure(width=600, chart_width=400)
+
+
+def test_altair_draw_structure_shares_width_with_agents():
+    """Deprecated draw arguments use the same sizing rules as setup."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+    with pytest.warns(PendingDeprecationWarning):
+        sr.draw_structure(width=600)
+    canvas = sr.canvas.to_dict()
+    assert (canvas["width"], canvas["height"]) == (600, 300)
+
+
+def test_altair_container_width_passes_through():
+    """Altair handles responsive widths directly."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_structure(width="container")
+    assert sr.draw_structure().width == "container"
+
+
+def test_matplotlib_structure_width_is_unchanged():
+    """Only Altair treats width as a chart dimension."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="matplotlib")
+    sr.setup_structure(width=600)
+    assert sr.draw_space_kwargs == {"width": 600}
 
 
 def test_altair_different_chart_sizes_for_structure_and_agents_raise():
@@ -643,7 +685,7 @@ def test_altair_agents_keep_the_axes_of_the_space(space):
     model = mesa.Model(rng=42)
     if space == "continuous":
         model.space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-        ContinuousSpaceAgent(model.space, model, position=(5, 5))
+        ContinuousSpaceAgent(model, model.space, position=(5, 5))
     else:
         if space == "voronoi":
             points = [(0, 0), (0, 4), (4, 0), (4, 4), (2, 2)]
@@ -721,6 +763,46 @@ def test_agents_colorbar_shows_their_color_scale(backend):
     if backend == "matplotlib":
         norm = sr.backend_renderer._active_colorbars[0].mappable.norm
         assert (norm.vmin, norm.vmax) == (0, 10)
+        scatter = sr.backend_renderer.ax.collections[-1]
+        np.testing.assert_array_equal(
+            scatter.get_facecolors()[0], colormaps["viridis"](0.3)
+        )
+
+
+@pytest.mark.parametrize("limits", [{}, {"vmin": 5, "vmax": 5}])
+def test_uniform_agent_colorbar_matches_scatter(limits):
+    """A single color and tick show the shared value without changing the scatter norm."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    other = CellAgent(model)
+    other.cell = model.grid[(1, 1)]
+    wealth = 5
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            color=wealth if agent is other else 5, alpha=0.6
+        ),
+        cmap="plasma",
+        colorbar=True,
+        **limits,
+    )
+    sr.render()
+
+    (bar,) = sr.backend_renderer._active_colorbars
+    scatter = sr.backend_renderer.ax.collections[-1]
+    face = scatter.get_facecolors()[0]
+    np.testing.assert_array_equal(face, colormaps["plasma"](0.0, alpha=0.6))
+    np.testing.assert_array_equal(bar.mappable.to_rgba(5), face)
+    assert scatter.get_clim() == (5, 5)
+    assert (bar.vmin, bar.vmax) == (4.5, 5.5)
+    np.testing.assert_array_equal(bar.get_ticks(), [5])
+    assert bar.cmap.N == 1
+
+    if not limits:
+        wealth = 8
+        sr.draw_agents()
+        bar = sr.backend_renderer._active_colorbars[-1]
+        assert (bar.vmin, bar.vmax) == (5, 8)
+        assert bar.cmap.name == "plasma"
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])

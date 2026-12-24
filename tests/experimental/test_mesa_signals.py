@@ -1,10 +1,12 @@
 """Tests for mesa_signals."""
 
+import contextlib
 import copy
 import doctest
 import enum
 import gc
 import pickle
+import weakref
 from functools import partial
 from typing import ClassVar
 from unittest.mock import Mock, patch
@@ -116,14 +118,18 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert handler in subscribers
 
     agent.unobserve("some_attribute", ObservableSignals.CHANGED, handler)
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert handler not in subscribers
 
@@ -131,7 +137,7 @@ def test_HasEmitters():
         entry()
         for entry in agent.subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
-        ]
+        ].values()
     }
     assert len(subscribers) == 0
 
@@ -139,14 +145,16 @@ def test_HasEmitters():
 
     for attr in ["some_attribute", "some_other_attribute"]:
         subscribers = {
-            entry() for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)]
+            entry()
+            for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)].values()
         }
         assert handler in subscribers
 
     agent.unobserve(ALL, ObservableSignals.CHANGED, handler)
     for attr in ["some_attribute", "some_other_attribute"]:
         subscribers = {
-            entry() for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)]
+            entry()
+            for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)].values()
         }
         assert handler not in subscribers
         assert len(subscribers) == 0
@@ -161,14 +169,18 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert len(subscribers) == nr_observers
 
     agent.clear_all_subscriptions("some_attribute")
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert len(subscribers) == 0
 
@@ -177,14 +189,16 @@ def test_HasEmitters():
         entry()
         for entry in agent.subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
-        ]
+        ].values()
     }
     assert len(subscribers) == 3
 
     agent.clear_all_subscriptions(ALL)
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert len(subscribers) == 0
 
@@ -192,7 +206,7 @@ def test_HasEmitters():
         entry()
         for entry in agent.subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
-        ]
+        ].values()
     }
     assert len(subscribers) == 0
 
@@ -207,7 +221,7 @@ def test_HasEmitters():
         entry()
         for entry in agent.subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
-        ]
+        ].values()
     }
     assert len(subscribers) == 3
 
@@ -449,6 +463,122 @@ def test_computed_property():
         _ = agent.c1
 
 
+@pytest.mark.parametrize("interruption", ["notification", "peek"])
+def test_cycle_tracking_survives_an_interruption(interruption):
+    """A notification or a peek() during an evaluation doesn't hide a cycle (#4234)."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def helper(self):
+            return self.b
+
+        @computed_property
+        def result(self):
+            value = self.a
+            if interruption == "notification":
+                self.b = 10  # has a subscriber, so this sends CHANGED
+            else:
+                self.peek("helper")
+            self.a = value + 1
+            return value
+
+    pair = Pair()
+    pair.a, pair.b = 1, 2
+    handler = Mock()  # kept alive here, as subscriptions are weak references
+    pair.observe("b", ObservableSignals.CHANGED, handler)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = pair.result
+    assert core._EVALUATIONS == []
+
+
+def test_reading_a_computed_property_keeps_no_reference():
+    """After a read, nothing in the evaluation tracking keeps the object alive."""
+
+    class Account(HasEmitters):
+        balance = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.balance = 100
+
+        @computed_property
+        def doubled(self):
+            return self.balance * 2
+
+    account = Account()
+    assert account.doubled == 200
+    assert core._EVALUATIONS == []
+    ref = weakref.ref(account)
+    del account
+    gc.collect()
+    assert ref() is None
+
+
+@pytest.mark.parametrize(
+    ("batched", "seen"), [(False, [(1, 0), (2, 0)]), (True, [(2, 3)])]
+)
+def test_computation_writes_and_observers_read(batched, seen):
+    """Writing twice is no cycle, and what observers read is no dependency.
+
+    In a batch, the observer only runs once the batch ends, and the batch's own
+    read of the written value doesn't count either.
+    """
+
+    class Triple(HasEmitters):
+        a = Observable()
+        b = Observable()
+        c = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a
+            self.b = self.a + 1
+            self.c = self.a + 2
+            return self.a
+
+    triple = Triple()
+    triple.a, triple.b, triple.c = 1, 0, 0
+    reads = []
+
+    def read_b_and_c(signal):
+        reads.append((triple.b, triple.c))
+
+    triple.observe("b", ObservableSignals.CHANGED, read_b_and_c)
+
+    with triple.batch() if batched else contextlib.nullcontext():
+        assert triple.result == 1
+    assert reads == seen
+    assert dict(triple._computed_result.parents[triple]) == {"a": 1}
+
+
+def test_observer_writing_what_the_computation_read_raises():
+    """A write by an observer is still checked against the computation's reads."""
+
+    class Loop(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a + 1
+            return self.a
+
+    loop = Loop()
+    loop.a, loop.b = 1, 0
+
+    def write_a(signal):
+        loop.a = 5
+
+    loop.observe("b", ObservableSignals.CHANGED, write_a)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = loop.result
+
+
 def test_computed_dynamic_dependencies():
     """Test that dependencies are correctly pruned (cleared) when code paths change.
 
@@ -588,22 +718,27 @@ def test_list_support():
 
     # Check subscriptions
     assert handler in [
-        ref() for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)].values()
     ]
     assert handler in [
-        ref() for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)].values()
     ]
     assert handler not in [
-        ref() for ref in agent.subscribers[("attr3", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr3", ObservableSignals.CHANGED)].values()
     ]
 
     # Test unobserve with list of names
     agent.unobserve(["attr1", "attr2"], ObservableSignals.CHANGED, handler)
     assert handler not in [
-        ref() for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)].values()
     ]
     assert handler not in [
-        ref() for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)].values()
     ]
 
 
@@ -1779,7 +1914,7 @@ def test_dead_handlers_pruned_without_undoing_unobserve(with_live_handler):
     assert once_calls == [1]
     assert live_calls == ([1, 2] if with_live_handler else [])
     key = ("wealth", ObservableSignals.CHANGED)
-    remaining = [ref() for ref in farmer.subscribers.get(key, [])]
+    remaining = [ref() for ref in farmer.subscribers.get(key, {}).values()]
     assert remaining == ([live] if with_live_handler else [])
 
 
@@ -1951,7 +2086,7 @@ def test_has_emitters_copy_keeps_live_and_drops_dead_subscribers(copier):
 
     emitter_copy, alive_copy = copier((emitter, alive))
 
-    refs = emitter_copy.subscribers[("value", ObservableSignals.CHANGED)]
+    refs = emitter_copy.subscribers[("value", ObservableSignals.CHANGED)].values()
     assert [ref() for ref in refs] == [alive_copy.on_change]
 
 
@@ -1964,12 +2099,12 @@ def test_has_emitters_bound_method_is_rebound_to_the_copy(copier):
     emitter_copy, listener_copy = copier((emitter, listener))
 
     key = ("value", ObservableSignals.CHANGED)
-    (copy_ref,) = emitter_copy.subscribers[key]
+    (copy_ref,) = emitter_copy.subscribers[key].values()
     assert copy_ref().__self__ is listener_copy
     assert listener_copy.emitter is emitter_copy
 
     # The original stays bound to the original listener.
-    (original_ref,) = emitter.subscribers[key]
+    (original_ref,) = emitter.subscribers[key].values()
     assert original_ref().__self__ is listener
 
 
@@ -2637,3 +2772,92 @@ def test_replaced_observable_list_no_longer_emits(batched):
 
     assert list(previous) == [6, 2, 4]
     assert list(owner.items) == [3, 8]
+
+
+class _Listener:  # noqa: PLW1641, it is meant to be unhashable
+    """Records the signals it gets; defining __eq__ makes it unhashable."""
+
+    def __init__(self, log=None):
+        self.calls = [] if log is None else log
+
+    def __eq__(self, other):
+        return self is other
+
+    def handler(self, signal):
+        self.calls.append((self, signal.additional_kwargs["new"]))
+
+
+def test_observing_a_handler_twice_calls_it_once():
+    """A second observe keeps one subscription, which one unobserve removes."""
+    emitter = CopyEmitter()
+    listener = _Listener()
+
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 1
+    emitter.unobserve("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 2
+
+    assert listener.calls == [(listener, 1)]
+
+
+def test_unobserve_keeps_the_order_of_the_other_handlers():
+    """Handlers are called in the order they subscribed, also after an unobserve."""
+    emitter = CopyEmitter()
+    log = []
+    listeners = [_Listener(log) for _ in range(4)]
+    for listener in listeners:
+        emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+
+    emitter.unobserve("value", ObservableSignals.CHANGED, listeners[1].handler)
+    emitter.value = 1
+
+    assert [listener for listener, _ in log] == [
+        listeners[0],
+        listeners[2],
+        listeners[3],
+    ]
+
+
+def test_handler_of_an_unhashable_object_can_be_observed_and_unobserved():
+    """An object that defines __eq__ without __hash__ can still subscribe."""
+    emitter = CopyEmitter()
+    listener = _Listener()
+    with pytest.raises(TypeError):
+        hash(listener)
+
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 1
+    emitter.unobserve("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 2
+
+    assert listener.calls == [(listener, 1)]
+
+
+def test_observe_replaces_a_dead_handler_under_the_same_key():
+    """A new object can get the id of a collected one; it is still subscribed.
+
+    It is called after the handlers that subscribed after the dead one, since
+    handlers are called in the order they subscribed.
+    """
+    emitter = CopyEmitter()
+    log = []
+    listener = _Listener(log)
+    later = _Listener(log)
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    key = ("value", ObservableSignals.CHANGED)
+    (handler_key,) = emitter.subscribers[key]
+    emitter.observe("value", ObservableSignals.CHANGED, later.handler)
+
+    # What is left under that key once a listener with this id was collected
+    gone = _Listener()
+    dead_ref = weakref.WeakMethod(gone.handler)
+    del gone
+    gc.collect()
+    assert dead_ref() is None
+    emitter.subscribers[key][handler_key] = dead_ref
+
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 1
+
+    assert log == [(later, 1), (listener, 1)]

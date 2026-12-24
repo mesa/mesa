@@ -113,6 +113,26 @@ def test_schelling_model():  # noqa: D103
     assert ref() is None
 
 
+def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
+    model = Schelling(scenario=SchellingScenario(rng=42, homophily=0.0))
+
+    model.run_for(10)
+
+    assert model.stopped
+    assert model.time == 1.0
+    assert model.happy == len(model.agents)
+
+
+def test_schelling_homophily_slider_aligns_with_default():
+    """The Homophily slider default matches the scenario default and step grid."""
+    from mesa.examples.basic.schelling import app  # noqa: PLC0415
+
+    slider = app.model_params["homophily"]
+    assert slider.value == SchellingScenario.homophily
+    steps = (slider.value - slider.min) / slider.step
+    assert math.isclose(steps, round(steps), abs_tol=1e-9)
+
+
 def test_virus_on_network():  # noqa: D103
     from mesa.examples.basic.virus_on_network import app  # noqa: PLC0415
 
@@ -305,6 +325,18 @@ def test_sugarscape_g1mt():  # noqa: D103
     app.page  # noqa: B018
 
     model = SugarscapeG1mt(SugarScapeScenario(rng=42))
+    sugar_max = model.sugar_distribution.max()
+    spice_max = model.spice_distribution.max()
+    assert app.property_layer_portrayal("sugar").vmax == sugar_max
+    assert app.property_layer_portrayal("spice").vmax == spice_max
+
+    spec = app.renderer.canvas.to_dict()
+    domains = {
+        sub["encoding"]["color"]["title"]: sub["encoding"]["color"]["scale"]["domain"]
+        for sub in spec["layer"][0]["layer"]
+    }
+    assert domains == {"sugar": [0, sugar_max], "spice": [0, spice_max]}
+
     ref = weakref.ref(model)
 
     model.run_for(10)
@@ -453,11 +485,11 @@ def test_tram_model():  # noqa: D103
 
     recorded = model.recorder.get_table_dataframe("tram_data")
     assert list(recorded.columns) == [
+        "time",
         "unique_id",
         "position",
         "speed",
         "acceleration",
-        "time",
     ]
     assert (recorded["unique_id"] == model.tram.unique_id).all()
     assert recorded["position"].iloc[-1] == pytest.approx(model.route[-1])
@@ -478,10 +510,10 @@ def test_epstein_max_iterations(max_iters):
         scenario=EpsteinScenario(rng=42, max_iters=max_iters),
     )
 
-    model.run_model()
+    model.run_until(max_iters)
 
     assert model.time == max_iters
-    assert not model.running
+    assert model.stopped
     assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
 
 
@@ -612,6 +644,74 @@ def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_t
     assert a.trade_partners == [b.unique_id] * expected_trades
     assert a.sugar + b.sugar == total_sugar
     assert a.spice + b.spice == total_spice
+
+
+def test_sugarscape_trader_stays_on_best_current_cell():
+    """Traders consider their current cell when moving and prefer staying on ties."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=1,
+            vision_min=1,
+            vision_max=1,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    trader = next(iter(model.agents))
+    current_cell = trader.cell
+
+    # Strictly richer current cell -> trader stays put.
+    current_cell.sugar = 10
+    current_cell.spice = 10
+    for neighbor in current_cell.neighborhood:
+        neighbor.sugar = 0
+        neighbor.spice = 0
+
+    trader.move()
+    assert trader.cell is current_cell
+
+    # Equal welfare with a neighbor -> distance 0 tie-breaker keeps trader in place.
+    for neighbor in current_cell.neighborhood:
+        neighbor.sugar = 10
+        neighbor.spice = 10
+
+    trader.move()
+    assert trader.cell is current_cell
+
+
+def test_sugarscape_trader_moves_to_best_empty_neighbor_skipping_occupied():
+    """Traders move to the richest empty neighbor and skip richer occupied ones."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=2,
+            vision_min=1,
+            vision_max=1,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    trader, blocker = list(model.agents)
+    current_cell = trader.cell
+    neighbors = list(current_cell.neighborhood)
+    occupied_neighbor, best_empty_neighbor = neighbors[0], neighbors[1]
+
+    blocker.cell = occupied_neighbor
+
+    current_cell.sugar = 1
+    current_cell.spice = 1
+    for neighbor in neighbors:
+        neighbor.sugar = 0
+        neighbor.spice = 0
+
+    best_empty_neighbor.sugar = 5
+    best_empty_neighbor.spice = 5
+    occupied_neighbor.sugar = 20
+    occupied_neighbor.spice = 20
+
+    trader.move()
+    assert trader.cell is best_empty_neighbor
 
 
 @pytest.mark.parametrize(

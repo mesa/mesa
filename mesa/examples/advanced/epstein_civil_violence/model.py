@@ -92,7 +92,6 @@ class EpsteinCivilViolence(mesa.Model):
                 agent = klass(self)  # Either Citizen or Cop
                 agent.move_to(cell)
 
-        self.running = True
         self._update_counts()
         self.datacollector.collect(self)
 
@@ -114,7 +113,7 @@ class EpsteinCivilViolence(mesa.Model):
         self.datacollector.collect(self)
 
         if self.time >= self.scenario.max_iters:
-            self.running = False
+            self.stop()
 
     def _update_counts(self):
         """Helper function for counting nr. of citizens in given state."""

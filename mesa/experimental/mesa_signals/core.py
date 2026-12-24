@@ -22,7 +22,15 @@ import enum
 import functools
 import weakref
 from collections import defaultdict, namedtuple
-from collections.abc import Callable, Generator, Iterable, MutableSequence, Set
+from collections.abc import (
+    Callable,
+    Generator,
+    Hashable,
+    Iterable,
+    MutableSequence,
+    Set,
+)
+from types import MethodType
 from typing import Any, ClassVar, Literal
 
 from mesa.experimental.mesa_signals.signals_util import (
@@ -58,8 +66,39 @@ _hashable_signal = namedtuple("_HashableSignal", "instance name")
 
 _NO_FALLBACK = object()  # sentinel: no fallback value was given
 
-CURRENT_COMPUTED: ComputedState | None = None  # the current Computed that is evaluating
-PROCESSING_SIGNALS: set[_hashable_signal] = set()
+# The computations being evaluated, innermost last. Each entry is the computed
+# state, the observables it has read so far, and whether reads are recorded.
+# peek() adds an entry without a computed state, so reads made through it are not
+# recorded. Sending a signal adds an entry with the computed state and its reads
+# but without recording, so what observers read doesn't count as read by the
+# computation, while what they write is still checked against it. There is one
+# stack per process, so computed properties must not be evaluated in several
+# threads at the same time.
+_EVALUATIONS: list[tuple[ComputedState | None, set[_hashable_signal], bool]] = []
+
+
+def _record_read(instance: HasEmitters, name: str, value: Any) -> None:
+    """Record a read of ``instance.name`` by the computation being evaluated."""
+    if _EVALUATIONS:
+        computed, reads, recording = _EVALUATIONS[-1]
+        if recording:
+            computed._record_access(instance, name, value)
+            reads.add(_hashable_signal(instance, name))
+
+
+def _find_dependent_computation(
+    instance: HasEmitters, name: str
+) -> ComputedState | None:
+    """Return the computation being evaluated if it has read ``instance.name``.
+
+    Writing ``instance.name`` from within that computation would change a value
+    it depends on while it is being calculated.
+    """
+    if _EVALUATIONS:
+        computed, reads, _ = _EVALUATIONS[-1]
+        if computed is not None and _hashable_signal(instance, name) in reads:
+            return computed
+    return None
 
 
 class BaseObservable:
@@ -97,19 +136,14 @@ class BaseObservable:
 
         value = self._get_value(instance)
 
-        if CURRENT_COMPUTED is not None:
-            if isinstance(value, MutableSequence):
-                # Pass None for mutable sequences to prevent memory leaks and
-                # ensure in-place mutations bypass the `old != new` check.
-                CURRENT_COMPUTED._record_access(instance, self.public_name, None)
-            else:
-                # there is a computed dependent on this Observable, so let's add
-                # this Observable as a parent
-                CURRENT_COMPUTED._record_access(instance, self.public_name, value)
-
-            # fixme, this can be done more cleanly
-            #  problem here is that we cannot use self (i.e., the observable), we need to add the instance as well
-            PROCESSING_SIGNALS.add(_hashable_signal(instance, self.public_name))
+        if _EVALUATIONS and _EVALUATIONS[-1][2]:
+            # Record None for mutable sequences to prevent memory leaks and
+            # ensure in-place mutations bypass the `old != new` check.
+            _record_read(
+                instance,
+                self.public_name,
+                None if isinstance(value, MutableSequence) else value,
+            )
 
         return value
 
@@ -211,12 +245,11 @@ class Observable(BaseObservable):
         return getattr(instance, self.private_name, self.fallback_value)
 
     def __set__(self, instance: HasEmitters, value):  # noqa D103
-        if (
-            CURRENT_COMPUTED is not None
-            and _hashable_signal(instance, self.public_name) in PROCESSING_SIGNALS
+        if _EVALUATIONS and (
+            computed := _find_dependent_computation(instance, self.public_name)
         ):
             raise ValueError(
-                f"cyclical dependency detected: Computed({CURRENT_COMPUTED.name}) tries to change "
+                f"cyclical dependency detected: Computed({computed.name}) tries to change "
                 f"{instance.__class__.__name__}.{self.public_name} while also being dependent on it"
             )
 
@@ -238,7 +271,6 @@ class Observable(BaseObservable):
                 old=old_value,
                 new=value,
             )
-            PROCESSING_SIGNALS.clear()  # we have notified our children, so we can clear this out
 
 
 class ComputedState:
@@ -330,28 +362,23 @@ class ComputedState:
         Returns:
             The newly computed value.
         """
-        global CURRENT_COMPUTED  # noqa: PLW0603
-
-        old_computed = CURRENT_COMPUTED
-        # Save and reset PROCESSING_SIGNALS so that `self.func` accessing an
-        # Observable that is itself derived from this same ComputedState
-        # (e.g. a rate function reading the ContinuousState it drives) does
-        # not falsely trigger a cyclical-dependency error.
-        old_processing = set(PROCESSING_SIGNALS)
-        PROCESSING_SIGNALS.clear()
-
-        CURRENT_COMPUTED = self
         old_parents = self.parents
         self.parents = weakref.WeakKeyDictionary()
 
+        # This evaluation only checks writes against its own reads, so a rate
+        # function reading the ContinuousState it drives, while an outer
+        # computation is being evaluated, is not mistaken for a cycle.
+        _EVALUATIONS.append((self, set(), True))
         try:
             self.value = self.func(self.owner)
         except Exception:
             self.parents = old_parents
             raise
         finally:
-            CURRENT_COMPUTED = old_computed
-            PROCESSING_SIGNALS.update(old_processing)
+            _, reads, _ = _EVALUATIONS.pop()
+            # The outer computation depends on what this one read.
+            if _EVALUATIONS and _EVALUATIONS[-1][2]:
+                _EVALUATIONS[-1][1].update(reads)
 
         # Diffing engine: subscribe/unsubscribe as dependencies come and go.
         old_deps = {(p, attr) for p, attrs in old_parents.items() for attr in attrs}
@@ -414,6 +441,21 @@ class ComputedState:
         self.parents = weakref.WeakKeyDictionary(state["parents"])
 
 
+def _handler_key(handler: Callable) -> Hashable:
+    """Return the key under which a handler is subscribed.
+
+    Two bound methods of the same object and function are the same handler, as
+    are two references to one function. The key uses identities rather than the
+    weak reference itself, because hashing a reference hashes its object, which
+    fails for an object that defines __eq__ without __hash__. A subscriber is
+    held only weakly, so an identity may be reused once its object is gone;
+    observe then replaces the dead entry under that key.
+    """
+    if isinstance(handler, MethodType):
+        return id(handler.__self__), handler.__func__
+    return id(handler)
+
+
 def _marks_computed_dirty(handler: Callable | None) -> bool:
     """Return whether handler belongs to a computed property, which only marks it dirty."""
     return isinstance(getattr(handler, "__self__", None), ComputedState)
@@ -441,6 +483,10 @@ def computed_property(
 
     A computed property must not assign to an Observable it depends on; doing
     so raises ValueError (cyclical dependency).
+
+    Only the computation's own reads count as dependencies. A value read through
+    ``peek()``, and anything an observer reads while the computation sends a
+    signal, does not.
 
     Args:
         func: The function to be decorated.
@@ -484,10 +530,8 @@ def computed_property(
 
                 state.is_dirty = False
 
-            if CURRENT_COMPUTED is not None:
-                CURRENT_COMPUTED._record_access(
-                    self, computation_func.__name__, state.value
-                )
+            if _EVALUATIONS:
+                _record_read(self, computation_func.__name__, state.value)
 
             return state.value
 
@@ -551,16 +595,15 @@ class HasEmitters:
 
     """
 
-    # we can't use a weakset here because it does not handle bound methods correctly
-    # also, a list is faster for our use case
-    subscribers: dict[
-        tuple[str, SignalType], list[weakref.ref]
-    ]  # (observable_name, signal_type) -> list of weakref subscribers
+    # (observable_name, signal_type) -> {handler key: weak reference to handler}.
+    # A dict keeps the order handlers subscribed in and makes unobserve a lookup;
+    # see _handler_key for why the key is not the weak reference itself.
+    subscribers: dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]
     observables: dict[str, frozenset[SignalType]]
 
-    _class_subscribers: ClassVar[dict[tuple[str, SignalType], list[weakref.ref]]] = (
-        defaultdict(list)
-    )
+    _class_subscribers: ClassVar[
+        dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]
+    ] = defaultdict(dict)
     # The class-level subscribers of this class and of its bases, most derived first
     _class_subscriber_chain: ClassVar[tuple[dict, ...]] = (_class_subscribers,)
     # Set by observe_class on the class it is called on, so its subclasses see it too
@@ -570,7 +613,7 @@ class HasEmitters:
         """Initialize a HasEmitters subclass."""
         super().__init_subclass__(**kwargs)
         cls.observables = dict(descriptor_generator(cls))
-        cls._class_subscribers = defaultdict(list)
+        cls._class_subscribers = defaultdict(dict)
         # A subscription on a base class also covers instances of its subclasses
         cls._class_subscriber_chain = tuple(
             klass.__dict__["_class_subscribers"]
@@ -581,7 +624,7 @@ class HasEmitters:
     def __init__(self, *args, **kwargs) -> None:
         """Initialize a HasEmitters."""
         super().__init__(*args, **kwargs)
-        self.subscribers = defaultdict(list)
+        self.subscribers = defaultdict(dict)
         self._batch_context = None
         self._suppress = False
         # Set by observe once a computed property depends on this object
@@ -610,7 +653,7 @@ class HasEmitters:
         )
         instance_state = dict(instance_state)
         instance_state["subscribers"] = {
-            key: [handler for ref in refs if (handler := ref()) is not None]
+            key: [handler for ref in refs.values() if (handler := ref()) is not None]
             for key, refs in instance_state.get("subscribers", {}).items()
         }
         return instance_state if slot_state is None else (instance_state, slot_state)
@@ -622,14 +665,14 @@ class HasEmitters:
         )
         # The handlers in the state keep the subscribers alive while this runs.
         instance_state["subscribers"] = defaultdict(
-            list,
+            dict,
             {
-                key: [
-                    create_callable_reference(
+                key: {
+                    _handler_key(handler): create_callable_reference(
                         handler, error_message=_DEAD_HANDLER_MESSAGE
                     )
                     for handler in handlers
-                ]
+                }
                 for key, handlers in instance_state.get("subscribers", {}).items()
             },
         )
@@ -663,7 +706,8 @@ class HasEmitters:
 
         The handler is called with a Message for every matching signal. It is
         held by weak reference, so it must stay alive by other means (see
-        HasEmitters).
+        HasEmitters). Subscribing the same handler again for a signal changes
+        nothing, so it is still called once per signal.
 
         Args:
             observable_name: name of the Observable to subscribe to, an iterable
@@ -700,6 +744,7 @@ class HasEmitters:
         """Shared logic to validate and unregister an observer from a dictionary."""
         names = cls._process_name(observable_name)
         target_signals = cls._process_signal_type(signal_type)
+        handler_key = _handler_key(handler)
 
         for name in names:
             current_signals = (
@@ -708,16 +753,10 @@ class HasEmitters:
 
             for st in current_signals:
                 key = (name, st)
-                if key in subs_dict:
-                    remaining = []
-                    for ref in subs_dict[key]:
-                        if (subscriber := ref()) is not None:  # noqa: SIM102
-                            if subscriber != handler:
-                                remaining.append(ref)
-
-                    if remaining:
-                        subs_dict[key] = remaining
-                    else:
+                handlers = subs_dict.get(key)
+                if handlers is not None:
+                    handlers.pop(handler_key, None)
+                    if not handlers:
                         del subs_dict[key]
 
     def unobserve(
@@ -821,7 +860,9 @@ class HasEmitters:
             # Marking a computed property dirty only clears its cached value, so
             # it is not delayed: the batch combines the signals to subscribers.
             if self._observed_by_computed:
-                for ref in tuple(self.subscribers.get((observable, signal_type), ())):
+                for ref in tuple(
+                    self.subscribers.get((observable, signal_type), {}).values()
+                ):
                     if _marks_computed_dirty(handler := ref()):
                         handler(signal)
             return
@@ -854,19 +895,40 @@ class HasEmitters:
         """
         # we put this into a helper method, so we can emit signals with other fields
         # than the default ones in notify.
+        if _EVALUATIONS:
+            # Observers run while a computation is being evaluated. Their reads
+            # are not the computation's, but their writes are still checked.
+            computed, reads, _ = _EVALUATIONS[-1]
+            _EVALUATIONS.append((computed, reads, False))
+            try:
+                self._call_observers(signal, skip_computed=skip_computed)
+            finally:
+                _EVALUATIONS.pop()
+        else:
+            self._call_observers(signal, skip_computed=skip_computed)
+
+    def _call_observers(self, signal: Message, *, skip_computed: bool = False):
+        """Call the observers of a signal.
+
+        Args:
+            signal: the signal
+            skip_computed: don't call the computed properties that depend on it
+        """
         observable = signal.name
         signal_type = signal.signal_type
         key = (observable, signal_type)
 
         # Snapshot both levels before dispatch: changes made by any handler
         # take effect from the next signal.
-        subscriptions = [(self.subscribers, tuple(self.subscribers.get(key, ())))]
+        subscriptions = [
+            (self.subscribers, tuple(self.subscribers.get(key, {}).values()))
+        ]
         # As in _has_subscribers, the class level is only looked at once
         # observe_class was used, and a loop is faster than a generator here.
         if self._observed_by_class:
             for subs in self._class_subscriber_chain:
                 if subs and (observers := subs.get(key)):
-                    subscriptions.append((subs, tuple(observers)))
+                    subscriptions.append((subs, tuple(observers.values())))
         for subs_dict, observers in subscriptions:
             if not observers:
                 continue
@@ -882,9 +944,11 @@ class HasEmitters:
 
             # Prune the current list, not the copy, to keep those changes
             if has_dead:
-                if alive := [
-                    ref for ref in subs_dict.get(key, ()) if ref() is not None
-                ]:
+                if alive := {
+                    handler_key: ref
+                    for handler_key, ref in subs_dict.get(key, {}).items()
+                    if ref() is not None
+                }:
                     subs_dict[key] = alive
                 else:
                     subs_dict.pop(key, None)
@@ -1018,19 +1082,27 @@ class HasEmitters:
 
         if observable_name is ALL and names and not keys:
             raise ValueError(f"Signal {signal_type} not supported by any Observable")
+        # Subscribing a handler again keeps one subscription, so it is called once.
+        # An entry whose handler is gone is replaced, as its key may be reused. It
+        # is deleted first, because a dict keeps a reassigned key in its old place,
+        # and handlers are called in the order they subscribed.
+        handler_key = _handler_key(handler_ref())
         for key in keys:
-            subs_dict[key].append(handler_ref)
+            handlers = subs_dict[key]
+            existing = handlers.get(handler_key)
+            if existing is not None and existing() is None:
+                del handlers[handler_key]
+                existing = None
+            if existing is None:
+                handlers[handler_key] = handler_ref
 
     def peek(self, name: str, default: Any = None) -> Any:
         """Retrieve an attribute without registering it in the dependency graph."""
-        global CURRENT_COMPUTED  # noqa: PLW0603
-        prev = CURRENT_COMPUTED
-        CURRENT_COMPUTED = None
-
+        _EVALUATIONS.append((None, set(), False))
         try:
             return getattr(self, name, default)
         finally:
-            CURRENT_COMPUTED = prev
+            _EVALUATIONS.pop()
 
 
 def descriptor_generator(

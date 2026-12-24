@@ -11,6 +11,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
 from matplotlib.colors import (
     LinearSegmentedColormap,
+    ListedColormap,
     LogNorm,
     Normalize,
     is_color_like,
@@ -559,12 +560,23 @@ class MatplotlibBackend(AbstractRenderer):
             for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
                 kwargs.pop(key, None)
             if colorbar:
-                mappable = ScalarMappable(
-                    norm=numeric_color_norm, cmap=numeric_color_map
-                )
+                ticks = None
+                if numeric_color_norm.vmin == numeric_color_norm.vmax:
+                    # Colorbar expands equal limits in place. Keep the scatter's
+                    # norm intact and show its mapped color across the whole bar.
+                    value = numeric_color_norm.vmin
+                    color = mapped[np.argmax(np.isfinite(numeric_values))]
+                    mappable = ScalarMappable(
+                        norm=Normalize(value, value), cmap=ListedColormap([color])
+                    )
+                    ticks = [value]
+                else:
+                    mappable = ScalarMappable(
+                        norm=numeric_color_norm, cmap=numeric_color_map
+                    )
                 self._active_colorbars.append(
                     self.ax.get_figure().colorbar(
-                        mappable, ax=self.ax, label=colorbar_label or ""
+                        mappable, ax=self.ax, label=colorbar_label or "", ticks=ticks
                     )
                 )
         elif colorbar:
@@ -775,7 +787,7 @@ class MatplotlibBackend(AbstractRenderer):
                 sm = ScalarMappable(norm=norm, cmap=cmap)
                 sm.set_array([])
                 label = portrayal.colorbar_label
-                cbar = plt.colorbar(
+                cbar = self.ax.get_figure().colorbar(
                     sm, ax=self.ax, label=layer_name if label is None else label
                 )
                 self._active_colorbars.append(cbar)
