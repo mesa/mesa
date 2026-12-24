@@ -207,6 +207,15 @@ class SignalingList(MutableSequence[Any]):
         """
         self[:] = sorted(self.data, key=key, reverse=reverse)
 
+    def reverse(self):
+        """Reverse the list in place, as one REPLACED signal for the whole list."""
+        self[:] = reversed(self.data)
+
+    def clear(self):
+        """Remove all items from the list, as one REMOVED signal."""
+        if self.data:
+            del self[:]
+
     def copy(self) -> list:
         """Return a shallow copy as a plain list, like slicing does."""
         return self.data.copy()
