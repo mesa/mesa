@@ -992,7 +992,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         )
         border_style = "solid" if not self.space.torus else (0, (5, 10))
         spine_kwargs = {"linewidth": 1.5, "color": "black", "linestyle": border_style}
-        spine_kwargs.update(draw_space_kwargs)
+        spine_kwargs.update(normalize_kwargs(draw_space_kwargs, Spine))
 
         for spine in ax.spines.values():
             spine.set(**spine_kwargs)
