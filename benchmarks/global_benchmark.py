@@ -1,5 +1,6 @@
 """runner for global performance benchmarks."""
 
+import cProfile
 import gc
 import os
 import pickle
@@ -48,6 +49,24 @@ def run_model(model_class, steps, scenario):
     return (end_init_start_run - start_init), (end_run - end_init_start_run)
 
 
+def count_calls(model_class, steps, scenario):
+    """Count the function calls of a run.
+
+    Times differ between two runs of the same code. The number of calls doesn't, so
+    a difference between two versions of Mesa always comes from the code.
+
+    Returns:
+        number of calls during the startup and during the run
+    """
+    startup, run = cProfile.Profile(), cProfile.Profile()
+    model = startup.runcall(model_class, scenario=scenario)
+    run.runcall(model.run_for, steps)
+    return tuple(
+        sum(entry.callcount for entry in profile.getstats())
+        for profile in (startup, run)
+    )
+
+
 # Function to run experiments and save the fastest iteration for each scenario
 def run_experiments(model_class, config):
     """Run performance benchmarks.
@@ -81,7 +100,7 @@ def run_experiments(model_class, config):
         init_times.append(fastest_init)
         run_times.append(fastest_run)
 
-    return init_times, run_times
+    return init_times, run_times, count_calls(model_class, steps, scenario)
 
 
 print(f"{time.strftime('%H:%M:%S', time.localtime())} starting benchmarks.")

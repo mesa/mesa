@@ -53,6 +53,13 @@ def performance_emoji(lower, upper):
         return "🔵"  # Emoji for insignificant change
 
 
+def calls_summary(calls_1, calls_2):
+    """Describe the change in the number of function calls."""
+    if calls_1 == calls_2:
+        return "same"
+    return f"{100 * (calls_2 - calls_1) / calls_1:+.2f}%"
+
+
 # Iterate over the models and sizes, perform analysis, and populate the DataFrame
 for model, size in timings_1:
     model_name = model.__name__
@@ -79,6 +86,8 @@ for model, size in timings_1:
         f"{run_emoji} {run_change:+.1f}% [{run_lower:+.1f}%, {run_upper:+.1f}%]"
     )
 
+    calls = zip(timings_1[(model, size)][2], timings_2[(model, size)][2])
+
     # Append results to DataFrame
     row = pd.DataFrame(
         {
@@ -86,6 +95,7 @@ for model, size in timings_1:
             "Size": [size],
             "Init time [95% CI]": [init_summary],
             "Run time [95% CI]": [run_summary],
+            "Calls (init, run)": [", ".join(calls_summary(*pair) for pair in calls)],
         }
     )
 
