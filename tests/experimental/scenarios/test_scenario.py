@@ -378,6 +378,37 @@ def test_scenario_from_ndarray_dimensions():
         Scenario.from_ndarray(np.zeros((2, 2, 2)), ["a", "b"], rng=42)
 
 
+def test_scenario_from_ndarray_list_input():
+    """Array-like sequences (such as Python lists) work and preserve column types."""
+    scenarios = Scenario.from_ndarray([[1, 10], [2, 20]], ["a", "b"], rng=42)
+    assert len(scenarios) == 2
+    assert [(s.scenario_id, s.a, s.b) for s in scenarios] == [(0, 1, 10), (1, 2, 20)]
+
+    mixed = Scenario.from_ndarray([[1, "fast"], [2, "slow"]], ["count", "mode"], rng=42)
+    assert [(type(s.count), s.count, s.mode) for s in mixed] == [
+        (int, 1, "fast"),
+        (int, 2, "slow"),
+    ]
+
+    flags = Scenario.from_ndarray([[1, True], [2, False]], ["count", "flag"], rng=42)
+    assert [(type(s.flag), s.flag) for s in flags] == [(bool, True), (bool, False)]
+
+    rates = Scenario.from_ndarray([[1, 0.5], [2, 1.5]], ["count", "rate"], rng=42)
+    assert [(type(s.count), s.count, s.rate) for s in rates] == [
+        (int, 1, 0.5),
+        (int, 2, 1.5),
+    ]
+
+    one_d = Scenario.from_ndarray([0.1, 0.5, 0.9], ["density"], rng=42)
+    assert [s.density for s in one_d] == [0.1, 0.5, 0.9]
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray([[1, 2], [3]], ["a"], rng=42)
+
+    with pytest.raises(ValueError):
+        Scenario.from_ndarray(42, ["a"], rng=42)
+
+
 def test_scenario_from_dataframe_named_series():
     """A named Series produces scenarios using its name as the parameter."""
     series = pd.Series([0.1, 0.5, 0.9], name="density")
