@@ -64,7 +64,8 @@ class RunConfiguration:
         Args:
             model_class: the model class to instantiate
             until: until which time to run the model, a positive and finite
-                number (Python or NumPy). For models with endogenous stopping conditions, use something like
+                number (Python or NumPy), later than the time at which the model
+                starts. For models with endogenous stopping conditions, use something like
                 sys.maxsize or a very large float.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
@@ -100,7 +101,17 @@ class RunConfiguration:
         )
 
     def run_model(self, model: Model) -> None:
-        """Run the model and stop it, so the run has an explicit end."""
+        """Run the model and stop it, so the run has an explicit end.
+
+        Raises:
+            ValueError: If the model already starts at ``until`` or later, for
+                example after a warm-up in its ``__init__``.
+        """
+        if model.time >= self.until:
+            raise ValueError(
+                f"until must be later than the time at which the model starts, "
+                f"got {self.until} for a model that starts at {model.time}"
+            )
         model.run_until(self.until)
         model.stop()
 

@@ -319,6 +319,20 @@ class BaseSpaceDrawer:
             self.viz_ymax,
         )
 
+    @staticmethod
+    def _apply_matplotlib_labels(ax, draw_space_kwargs: dict) -> None:
+        if "xlabel" in draw_space_kwargs:
+            ax.set_xlabel(draw_space_kwargs.pop("xlabel"))
+        if "ylabel" in draw_space_kwargs:
+            ax.set_ylabel(draw_space_kwargs.pop("ylabel"))
+
+    @staticmethod
+    def _pop_altair_labels(draw_chart_kwargs: dict) -> tuple[str, str]:
+        return (
+            draw_chart_kwargs.pop("xlabel", ""),
+            draw_chart_kwargs.pop("ylabel", ""),
+        )
+
 
 class OrthogonalSpaceDrawer(BaseSpaceDrawer):
     """Drawer for orthogonal grid spaces (OrthogonalMooreGrid, OrthogonalVonNeumannGrid)."""
@@ -367,11 +381,8 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        self._apply_matplotlib_labels(ax, draw_space_kwargs)
         _drop_altair_only_kwargs(draw_space_kwargs)
-        if "xlabel" in draw_space_kwargs:
-            ax.set_xlabel(draw_space_kwargs.pop("xlabel"))
-        if "ylabel" in draw_space_kwargs:
-            ax.set_ylabel(draw_space_kwargs.pop("ylabel"))
 
         # gridline styling kwargs
         line_kwargs = {
@@ -428,8 +439,7 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         Returns:
             Altair chart object
         """
-        xlabel = draw_chart_kwargs.pop("xlabel", "")
-        ylabel = draw_chart_kwargs.pop("ylabel", "")
+        xlabel, ylabel = self._pop_altair_labels(draw_chart_kwargs)
 
         for old, name, replacement in (
             ("grid_color", "color", "color"),
@@ -578,6 +588,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 LineCollection, such as ``color``, ``linestyle``, ``linewidth`` and
                 ``alpha``. Names only Altair understands, such as ``strokeDash`` or
                 ``opacity``, are ignored with a warning.
+                * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
                 figsize=(8, 8), color="red", alpha=0.5.
@@ -593,6 +604,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        self._apply_matplotlib_labels(ax, draw_space_kwargs)
         _drop_altair_only_kwargs(draw_space_kwargs)
         line_kwargs = {
             "color": "black",
@@ -625,6 +637,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         Examples:
                 * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
                   work in both backends.
+                * ``xlabel`` and ``ylabel`` label the axes in both backends.
                 * ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity`` only
                   work with Altair.
                 * Other kwargs (e.g., width, title) apply to the chart.
@@ -632,6 +645,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         Returns:
             Altair chart object representing the hexagonal grid.
         """
+        xlabel, ylabel = self._pop_altair_labels(draw_chart_kwargs)
         mark_kwargs = _pop_line_mark_kwargs(draw_chart_kwargs, color="black", alpha=0.8)
 
         default_width, default_height = self.get_chart_size()
@@ -659,13 +673,13 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax], zero=False),
                     axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
-                    title="",
+                    title=xlabel,
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax], zero=False),
                     axis=alt.Axis(grid=False, tickMinStep=1, format="d"),
-                    title="",
+                    title=ylabel,
                 ),
                 detail="edge_id:N",
                 order="point_order:Q",
@@ -952,6 +966,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
                 n-dimensional space are projected to x/y. Names only Altair understands,
                 such as ``chart_width``, ``chart_height``, or ``strokeDash``, are
                 ignored with a warning.
+                * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
                 figsize=(5, 5), linewidth=3, color="green"
@@ -971,6 +986,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        self._apply_matplotlib_labels(ax, draw_space_kwargs)
         _drop_altair_only_kwargs(
             draw_space_kwargs, altair_only=_ALTAIR_ONLY_SPINE_NAMES
         )
@@ -996,6 +1012,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
                 You may optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
                 n-dimensional space are projected to x/y. Matplotlib-only names such as
                 ``figsize`` and ``dpi`` are ignored with a warning.
+                * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Returns:
             An Altair Chart object representing the space.
@@ -1004,6 +1021,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         if viz_dims is not None:
             self.set_viz_dims(viz_dims)
 
+        xlabel, ylabel = self._pop_altair_labels(draw_chart_kwargs)
         _drop_matplotlib_only_kwargs(draw_chart_kwargs, Spine)
 
         chart_props = {"width": chart_width, "height": chart_height}
@@ -1017,13 +1035,13 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax]),
                     axis=alt.Axis(grid=False),
-                    title="",
+                    title=xlabel,
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax]),
                     axis=alt.Axis(grid=False),
-                    title="",
+                    title=ylabel,
                 ),
             )
             .properties(**chart_props)
@@ -1075,6 +1093,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             **draw_space_kwargs: Keyword arguments passed to Matplotlib's
                 LineCollection. Names only Altair understands, such as
                 ``strokeDash`` or ``opacity``, are ignored with a warning.
+                * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
                 figsize=(8, 8), lw=2, alpha=0.5, colors='red'
@@ -1090,6 +1109,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        self._apply_matplotlib_labels(ax, draw_space_kwargs)
         _drop_altair_only_kwargs(draw_space_kwargs)
 
         final_segments = self._get_unique_segments()
@@ -1119,6 +1139,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         Examples:
                 * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
                   work in both backends.
+                * ``xlabel`` and ``ylabel`` label the axes in both backends.
                 * ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity`` only
                   work with Altair.
                 * Other kwargs (e.g., width, title) apply to the chart.
@@ -1136,6 +1157,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         df = pd.DataFrame(final_data)
 
+        xlabel, ylabel = self._pop_altair_labels(draw_chart_kwargs)
         # Define default properties for the mark
         mark_kwargs = _pop_line_mark_kwargs(draw_chart_kwargs, color="black", alpha=1.0)
 
@@ -1150,13 +1172,13 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                     "x:Q",
                     scale=alt.Scale(domain=[self.viz_xmin, self.viz_xmax]),
                     axis=alt.Axis(grid=False),
-                    title="",
+                    title=xlabel,
                 ),
                 y=alt.Y(
                     "y:Q",
                     scale=alt.Scale(domain=[self.viz_ymin, self.viz_ymax]),
                     axis=alt.Axis(grid=False),
-                    title="",
+                    title=ylabel,
                 ),
                 detail="line_id:N",
             )

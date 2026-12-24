@@ -703,24 +703,41 @@ def test_raw_solara_component_in_model_params():  # noqa: D103
         _validate_model_params({"raw_param": solara.SliderInt("Raw", 10)})
 
 
-def test_unsupported_type_rejected():  # noqa: D103
-    with pytest.raises(
-        TypeError, match="model_params\\['agents'\\] has unsupported type 'list'"
-    ):
-        _validate_model_params({"agents": [1, 2, 3]})
+class _CityMap:
+    """Stands in for a fixed object a model is built from, like a graph or a map."""
 
-    class MyObj:
-        pass
 
-    with pytest.raises(
-        TypeError, match="model_params\\['obj'\\] has unsupported type 'MyObj'"
-    ):
-        _validate_model_params({"obj": MyObj()})
+class ModelWithFixedParam(mesa.Model):
+    """Model that keeps the fixed parameter it was created with."""
 
-    with pytest.raises(
-        TypeError, match="model_params\\['x'\\] has unsupported type 'NoneType'"
-    ):
-        _validate_model_params({"x": None})
+    def __init__(self, n=10, fixed=None):  # noqa: D107
+        super().__init__(rng=42)
+        self.n = n
+        self.fixed = fixed
+
+
+@pytest.mark.parametrize(
+    "fixed",
+    [(20, 20), [1, 2, 3], None, _CityMap()],
+    ids=["tuple", "list", "None", "object"],
+)
+def test_fixed_model_params_of_any_type_reach_the_model(fixed):
+    """Fixed model_params are passed to the model as they are, whatever their type."""
+    original = ModelWithFixedParam()
+    model = solara.reactive(original)
+    model_params = {"n": Slider("N", 10, 1, 50, 1), "fixed": fixed}
+
+    @solara.component
+    def Page():
+        # The controls are in the sidebar, which needs an AppLayout
+        with solara.AppLayout():
+            SolaraViz(model, components=[], model_params=model_params)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+    assert model.value is not original  # Reset built a new model
+    assert model.value.fixed is fixed
 
 
 def test_valid_model_params_types_accepted():  # noqa: D103
