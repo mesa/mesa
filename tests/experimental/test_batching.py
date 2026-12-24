@@ -848,6 +848,42 @@ def test_batch_list_inherited_methods():
     assert signal.additional_kwargs["old"] == [1]
     assert signal.additional_kwargs["new"] == [1, 2, 3]
 
+    # reverse
+    obj = ListObj()
+    obj.items = [1, 2, 3]
+
+    handler = Mock()
+    obj.observe("items", ListSignals.SET, handler)
+
+    with obj.batch():
+        obj.items.reverse()
+        obj.items.reverse()
+
+    handler.assert_not_called()
+    assert obj.items == [1, 2, 3]
+
+    with obj.batch():
+        obj.items.reverse()
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.additional_kwargs["old"] == [1, 2, 3]
+    assert signal.additional_kwargs["new"] == [3, 2, 1]
+
+    # clear rollback
+    obj = ListObj()
+    obj.items = [1, 2, 3]
+
+    handler = Mock()
+    obj.observe("items", ListSignals.SET, handler)
+
+    with obj.batch():
+        obj.items.clear()
+        obj.items.extend([1, 2, 3])
+
+    handler.assert_not_called()
+    assert obj.items == [1, 2, 3]
+
 
 def test_suppress_inside_nested_batch_snapshot():
     """Suppressed mutation snapshots into outer batch; nested inner batch must not overwrite it."""

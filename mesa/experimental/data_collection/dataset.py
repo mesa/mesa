@@ -436,6 +436,9 @@ class TableDataSet(BaseDataSet):
     a given row, and its ``time`` column is the time of the snapshot, not of the
     rows. A table that needs its own times uses a field such as ``event_time``.
 
+    Rows added before the run is stopped are kept even when the stop falls
+    between two recording times, with the time of the stop as their ``time``.
+
     The type of each field is fixed by the schema, or else by the first row in
     which the field has a value. A row that doesn't fit raises when it is added.
 
