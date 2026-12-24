@@ -11,10 +11,12 @@ import pytest
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.collections import PathCollection
 from PIL import Image
 
 import mesa
 from mesa.discrete_space import (
+    Cell,
     CellAgent,
     HexGrid,
     Network,
@@ -654,6 +656,59 @@ def _layer_encodings(spec):
         yield from _layer_encodings(layer)
 
 
+def _add_and_remove_a_node(network):
+    new_cell = Cell(4, position=(2, 2), random=network.random)
+    network.add_cell(new_cell)
+    network.add_connection(new_cell, network[0])
+    network.remove_cell(network[3])
+
+
+def _replace_a_node(network):
+    network.remove_cell(network[3])
+    network.add_cell(Cell(3, position=(9, 9), random=network.random))
+
+
+@pytest.mark.parametrize("change", [_add_and_remove_a_node, _replace_a_node])
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_changed_network_is_drawn_as_it_is_now(backend, change):
+    """A network is drawn with its current nodes, at their current positions."""
+    model = mesa.Model(rng=42)
+    network = model.grid = Network(nx.path_graph(4), random=model.random)
+    renderer = SpaceRenderer(model, backend=backend)
+    renderer.draw_structure()
+
+    change(network)
+    drawn = renderer.draw_structure()
+
+    if backend == "matplotlib":
+        nodes = [c for c in drawn.collections if isinstance(c, PathCollection)][-1]
+        positions = nodes.get_offsets()
+    else:
+        datasets = drawn.to_dict()["datasets"].values()
+        nodes = next(rows for rows in datasets if "node" in rows[0])
+        positions = [(row["x"], row["y"]) for row in nodes]
+    expected = [cell.position for cell in network.all_cells]
+    np.testing.assert_allclose(positions, expected)
+
+
+def test_altair_frame_fits_new_nodes_when_only_agents_are_drawn():
+    """The frame also follows the network if its structure isn't drawn."""
+    model = mesa.Model(rng=42)
+    network = model.grid = Network(nx.path_graph(4), random=model.random)
+    renderer = SpaceRenderer(model, backend="altair")
+    renderer.setup_agents(lambda _: AgentPortrayalStyle())
+    renderer.draw_agents()
+
+    new_cell = Cell(4, position=(9, 9), random=model.random)
+    network.add_cell(new_cell)
+    CellAgent(model).cell = new_cell
+
+    encoding = renderer.draw_agents().to_dict()["encoding"]
+    for axis in ("x", "y"):
+        low, high = encoding[axis]["scale"]["domain"]
+        assert low < 9 < high
+
+
 def test_altair_network_with_agents_has_no_axes():
     """Every layer of a network drawn with agents hides its axes.
 
@@ -881,6 +936,30 @@ def test_matplotlib_render_again_shows_current_state(grid_class, layer_style):
     model.agents[0].cell = model.grid[3, 2]
     model.grid.food[4, 4] = 9.0
     sr.draw_agents()  # drawn outside render(), so render() has to replace it too
+    sr.render()
+
+    after = _pixels(sr)
+    assert not np.array_equal(after, before)
+    np.testing.assert_array_equal(after, _pixels(render_new()))
+
+
+@pytest.mark.parametrize("change", [_add_and_remove_a_node, _replace_a_node])
+def test_matplotlib_render_again_shows_changed_network(change):
+    """A second render() draws a network with its current nodes and agents."""
+    model = mesa.Model(rng=42)
+    network = model.grid = Network(nx.path_graph(4), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = network[0]
+
+    def render_new():
+        sr = SpaceRenderer(model, backend="matplotlib")
+        return sr.setup_agents(lambda _: AgentPortrayalStyle()).render()
+
+    sr = render_new()
+    before = _pixels(sr)
+
+    change(network)
+    agent.cell = list(network.all_cells)[-1]  # the new node
     sr.render()
 
     after = _pixels(sr)
