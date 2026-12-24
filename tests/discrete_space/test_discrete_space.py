@@ -3666,3 +3666,40 @@ def test_cell_collection_repr():
     """The repr shows the class name and its cells."""
     collection = CellCollection([], random=random.Random(1))
     assert repr(collection) == "CellCollection({})"
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        lambda agent, cell: setattr(agent, "cell", cell),
+        lambda agent, cell: agent.move_to(cell),
+    ],
+    ids=["assign", "move_to"],
+)
+def test_removed_cell_agent_cannot_be_placed(place):
+    """A removed agent must not take up a cell again."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), capacity=1, random=model.random)
+    agent = CellAgent(model)
+    agent.cell = grid[(0, 0)]
+    agent.remove()
+
+    with pytest.raises(SpaceException, match="removed from the model"):
+        place(agent, grid[(1, 1)])
+
+    assert agent.cell is None
+    assert grid[(1, 1)].is_empty
+
+
+def test_removed_fixed_agent_cannot_be_placed():
+    """A removed fixed agent must not take up a cell again."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    agent = FixedAgent(model)
+    agent.cell = grid[(0, 0)]
+    agent.remove()
+
+    with pytest.raises(SpaceException, match="removed from the model"):
+        agent.cell = grid[(1, 1)]
+
+    assert grid[(1, 1)].is_empty

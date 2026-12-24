@@ -44,6 +44,15 @@ def _require_cell(agent: HasCellProtocol, action: str) -> Cell:
     return agent.cell
 
 
+def _reject_removed(agent) -> None:
+    """Raise SpaceException if the agent has been removed from its model."""
+    if getattr(agent, "_removed", False):
+        raise SpaceException(
+            f"Cannot place {type(agent).__name__} {agent.unique_id} in a cell: "
+            "it has been removed from the model."
+        )
+
+
 class HasCell:
     """Descriptor for cell movement behavior."""
 
@@ -64,6 +73,7 @@ class HasCell:
 
         # Attempt to add first
         if cell is not None:
+            _reject_removed(self)
             # on every move, since the new cell can be in another space
             if self._mesa_locations:
                 from mesa.experimental.locations import (  # noqa: PLC0415
@@ -131,6 +141,7 @@ class FixedCell(HasCell):
             raise ValueError("Cannot move agent in FixedCell")
         if cell is None:
             return  # still unplaced, nothing to do
+        _reject_removed(self)
         if self._mesa_locations:
             from mesa.experimental.locations import _check_cell_agent  # noqa: PLC0415
 
