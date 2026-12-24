@@ -36,6 +36,8 @@ from .recording_policy import RecordingPolicy
 from .snapshot import TIME_FIELD, Snapshot
 
 if TYPE_CHECKING:
+    from typing import Self
+
     from mesa.model import Model
 
 IfExists = Literal["replace", "fail"]
@@ -530,9 +532,21 @@ class SQLDataRecorder(BaseDataRecorder):
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         # Finalize the connection independently of object-cycle collection;
         # newer Python versions report delayed SQLite cleanup as a warning.
-        weakref.finalize(self, sqlite3.Connection.close, self.conn)
+        self._finalizer = weakref.finalize(self, sqlite3.Connection.close, self.conn)
         self.metadata: dict[str, dict] = {}
         super().__init__(model, config)
+
+    def close(self) -> None:
+        """Close the underlying SQLite connection."""
+        self._finalizer()
+
+    def __enter__(self) -> Self:
+        """Enter the runtime context for the SQL data recorder."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Close the SQLite connection when exiting the runtime context."""
+        self.close()
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize SQL table metadata."""
