@@ -264,9 +264,11 @@ class Event:
         """Restore state after unpickling."""
         fn = state.pop("_fn_strong")
         agent = state.pop("_agent_strong")
+        # In a cycle, EventList.__setstate__ may already have restored the owner.
+        owner = getattr(self, "_owner", None)
         self.__dict__.update(state)
         self._agent_ref = ref(agent) if agent is not None else None
-        self._owner = None
+        self._owner = owner
 
         # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
         Event._ids = itertools.count(max(next(Event._ids), self.unique_id + 1))
@@ -508,6 +510,25 @@ class EventGenerator:
                 # The callback didn't pause, cancel or resume it. If both the
                 # callback and the interval raise, the interval's error
                 # surfaces, with the callback's as its context.
+                self._schedule_following()
+
+    def _continue_in_copy(self) -> None:
+        """Schedule the next execution if the model was copied during this one.
+
+        That normally happens once the callback has returned, but a copy doesn't
+        have the call that is running, so there it never returns.
+        """
+        if self._state is EventGeneratorState.ACTIVE and self._current_event is None:
+            fn = self.function() if self.function is not None else None
+            if self._count_used_up():
+                self._end(EventGeneratorState.FINISHED)
+            elif (
+                _is_owner_gone(self._agent_owned, self._agent_ref)
+                if fn is None  # nothing else in the copy refers to a removed agent
+                else _is_owner_removed(fn)
+            ):
+                self._end(EventGeneratorState.CANCELED)
+            else:
                 self._schedule_following()
 
     def _schedule_following(self) -> bool:

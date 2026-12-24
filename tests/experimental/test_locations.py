@@ -327,7 +327,7 @@ def test_continuous_location_rejects_nan_and_inf(model, point):
 def test_continuous_location_and_agent_reject_points_alike(model):
     """A location and a continuous space agent give the same message for a point."""
     citizen = Citizen(model)
-    agent = ContinuousSpaceAgent(model.opinion, model, position=[0.0, 0.0])
+    agent = ContinuousSpaceAgent(model, model.opinion, position=[0.0, 0.0])
     message = "point has 1 coordinate, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
         citizen.view = [0.5]
@@ -357,10 +357,10 @@ def test_continuous_location_next_to_continuous_space_agent(model):
         view = ContinuousLocation("opinion")
 
     others = [
-        ContinuousSpaceAgent(model.opinion, model, position=[0.9, 0.9])
+        ContinuousSpaceAgent(model, model.opinion, position=[0.9, 0.9])
         for _ in range(3)
     ]
-    boid = Boid(model.air, model, position=[50.0, 50.0])
+    boid = Boid(model, model.air, position=[50.0, 50.0])
     boid.view = [0.1, 0.1]
 
     np.testing.assert_array_equal(boid.position, [50.0, 50.0])
@@ -394,7 +394,7 @@ def test_one_point_per_agent_in_a_continuous_space(model):
     class Viewer(ContinuousSpaceAgent):
         view = ContinuousLocation("opinion")
 
-    viewer = Viewer(model.opinion, model, position=[0.5, 0.5])
+    viewer = Viewer(model, model.opinion, position=[0.5, 0.5])
     with pytest.raises(ValueError, match=r"already in model.opinion"):
         viewer.view = [0.5, 0.5]
 

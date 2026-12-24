@@ -185,6 +185,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._stopped: bool = False
         self._stop_requested: bool = False
         self._run_active: bool = False
+        # whether this is a copy, or comes from a pickle, and has not run yet
+        self._restored: bool = False
         # number of events run so far, so a recorder can tell whether anything
         # happened between two recordings
         self._events_run: int = 0
@@ -241,6 +243,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         instance_state["_run_active"] = False
         return state
 
+    def __setstate__(self, state) -> None:
+        """Restore the model in a copy, or from a pickle."""
+        super().__setstate__(state)
+        self._restored = True
+
     def _wrapped_step(self) -> None:
         """Advance time by one unit, processing any scheduled events.
 
@@ -289,6 +296,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 until,
                 extra={"model_time": self.time},
             )
+
+        if self._restored:
+            # Not in __setstate__, because the generators may not be restored yet then
+            self._restored = False
+            for generator in list(self._event_generators):
+                generator._continue_in_copy()
 
         event_list = self._event_list
         signal = ModelSignals.TIME_ADVANCING

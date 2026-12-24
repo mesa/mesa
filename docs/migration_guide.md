@@ -62,7 +62,9 @@ now match the names.
 
 - Ref: [Issue #4476](https://github.com/mesa/mesa/issues/4476), [PR #4672](https://github.com/mesa/mesa/pull/4672)
 
-### `ContinuousSpaceAgent` requires a `position`
+### `ContinuousSpaceAgent` takes `model` first and requires a `position`
+`ContinuousSpaceAgent` now takes `(model, space)` instead of `(space, model)`, so `model` comes first as in every other agent class and `create_agents` works.
+
 A new `ContinuousSpaceAgent` used to start with an uninitialized position, or with the position of an agent that was removed earlier, until you set it. It could be returned as a neighbor before it was placed. `position` is now a required keyword-only argument, so an agent has a valid position from the moment it exists. The position is checked (shape, bounds, torus wrapping) before the agent is added to the model or the space, so an invalid position raises and leaves no agent and no row behind.
 
 Subclasses must pass `position` to `super().__init__`, and code that created an agent and then set `agent.position` must pass it at creation.
@@ -77,14 +79,14 @@ class MyAgent(ContinuousSpaceAgent):
         super().__init__(space, model)
 
 # New
-agent = MyAgent(space, model, position=(1.0, 2.0))
+agent = MyAgent(model, space, position=(1.0, 2.0))
 
 class MyAgent(ContinuousSpaceAgent):
-    def __init__(self, space, model, position):
-        super().__init__(space, model, position=position)
+    def __init__(self, model, space, position):
+        super().__init__(model, space, position=position)
 ```
 
-- Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393)
+- Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393), [Issue #5007](https://github.com/mesa/mesa/issues/5007), [PR #5017](https://github.com/mesa/mesa/pull/5017)
 
 ### Agent tooltip columns and post-processing
 
