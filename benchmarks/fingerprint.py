@@ -100,10 +100,7 @@ def digest(model):
 def fingerprint(example):
     """Hash of the example's results after STEPS steps."""
     model = build(example)
-    for _ in range(STEPS):
-        if not model.running:
-            break
-        model.step()
+    model.run_for(STEPS)
     return digest(model)
 
 
