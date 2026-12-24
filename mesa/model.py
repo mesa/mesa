@@ -548,20 +548,24 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
 
     def close(self) -> None:
-        """Release the model's events and agents.
+        """End the run if it hasn't ended, then release the events and agents.
 
-        Cancels every event generator, drops the pending events and removes all
-        agents, so nothing is left to run. Calling it a second time does
-        nothing.
+        Ends the run first, the way ``stop()`` does, so the observers of
+        ``RUN_ENDED`` still see the final state with all its agents and a
+        recorder stores the state the model was closed in. A closed model is
+        therefore always a stopped one.
+
+        Then it removes the agents, cancels every event generator and drops the
+        pending events, so nothing is left to run. The agents go first, because
+        removing one can make another schedule an event, and those events are
+        dropped with the rest. A closed model cannot be advanced or given new
+        events. Calling it a second time does nothing.
 
         Datasets stay open. A recorder subscribes to the model itself and keeps
         writing into its datasets, so closing them here would make the recorded
         data unreadable and raise from inside a later run instead of at the
         call. Once the model knows its recorders, close() can close them first
         and then the datasets.
-
-        This does not end a run. ``stop()`` ends a run and sends ``RUN_ENDED``;
-        ``close()`` only releases the model.
 
         Raises:
             RuntimeError: If the model is advancing time, so closing it would
@@ -577,12 +581,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if self._closed:
             return
 
-        self._closed = True
+        self.stop()
+        self.remove_all_agents()
         for generator in list(self._event_generators):
             generator.cancel()
         self._event_generators.clear()
         self._event_list.clear()
-        self.remove_all_agents()
+        self._closed = True
 
     ### Event scheduling and time progression methods ###
     def schedule_event(

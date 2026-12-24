@@ -716,7 +716,7 @@ def test_closed_model_takes_no_new_events():
 
 
 def test_closed_property():
-    """``closed`` sits next to ``stopped`` and only close() sets it."""
+    """``closed`` sits next to ``stopped``, and closing a model stops it."""
     model = Model(rng=42)
 
     assert model.closed is False
@@ -725,9 +725,28 @@ def test_closed_property():
     model.close()
 
     assert model.closed is True
-    assert model.stopped is False
+    assert model.stopped is True
     with pytest.raises(AttributeError):
         model.closed = False
+
+
+def test_close_ends_the_run_first():
+    """RUN_ENDED sees the final state with all agents, before they are removed."""
+    model = Model(rng=42)
+    Agent.create_agents(model, 3)
+    seen = []
+
+    def on_run_ended(signal):
+        seen.append((model.stopped, len(model.agents)))
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_run_ended)
+    model.run_for(2)
+
+    model.close()
+
+    assert seen == [(True, 3)]
+    assert model.stopped is True
+    assert len(model.agents) == 0
 
 
 def test_close_during_a_run_raises():
