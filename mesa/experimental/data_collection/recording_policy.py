@@ -48,6 +48,9 @@ class RecordingPolicy:
             model. A change made by hand while the model is paused is not
             recorded until an event has run.
 
+    Rows that a table dataset received before the run was stopped are kept
+    whatever the policy says, with the time of the stop as their ``time``.
+
     Examples:
         Record every time unit, from time 0::
 
