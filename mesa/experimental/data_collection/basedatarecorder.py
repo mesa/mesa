@@ -236,9 +236,9 @@ class BaseDataRecorder(ABC):
 
         A row is something that happened, so it isn't lost because the run
         ended between two recording times. The rows get the time the run
-        stopped at, whatever the interval and ``repeat_unchanged`` say. Rows
-        added before ``start_time`` or after ``end_time`` are not recorded, the
-        same as the snapshots of those times.
+        stopped at, whatever the interval and ``repeat_unchanged`` say. They are
+        not stored if the run stopped before ``start_time`` or after
+        ``end_time``.
 
         Args:
             name: name of the dataset.
@@ -248,13 +248,16 @@ class BaseDataRecorder(ABC):
         if not self._is_append_only(self.registry.datasets[name]):
             return
         policy = recording.policy
-        if current_time < policy.start_time:
+        # as with collect(), a time within rounding of a recording time gets
+        # that recording time
+        time = policy._align_time(current_time)
+        if time < policy.start_time:
             return
-        if policy.end_time is not None and current_time > policy.end_time:
+        if policy.end_time is not None and time > policy.end_time:
             return
-        snapshot = self._take_snapshot(name, current_time)
+        snapshot = self._take_snapshot(name, time)
         if snapshot.num_rows:
-            self._store(name, recording, current_time, snapshot)
+            self._store(name, recording, time, snapshot)
 
     def _has_changed(self, recording: _Recording) -> bool:
         """Return whether the state may have changed since the last recording.

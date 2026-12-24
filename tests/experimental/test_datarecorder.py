@@ -2065,6 +2065,19 @@ def test_table_rows_kept_when_the_run_stops_between_recording_times(
 
 
 @pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_kept_when_the_run_stops_before_the_run_until_time(
+    recorder_cls, tmp_path
+):
+    """Stopping early keeps the rows at the stop time, not at the run_until time."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.run_until(5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3, 3.5]
+    assert list(df["time"]) == [1, 2, 3, 3.5]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
 def test_table_rows_kept_with_an_interval_longer_than_the_run(recorder_cls, tmp_path):
     """The stop keeps the rows when no recording time comes after them."""
     model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5, policy={"interval": 5})
@@ -2107,6 +2120,19 @@ def test_stop_keeps_no_extra_model_data(recorder_cls, tmp_path):
 
     df = model.recorder.get_table_dataframe("state")
     assert list(df["time"]) == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_between_recording_times_with_no_new_rows_stores_nothing(
+    recorder_cls, tmp_path
+):
+    """A stop that comes with no new rows adds no row of its own."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5, row_at_stop=False)
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3]
+    assert list(df["time"]) == [1, 2, 3]
 
 
 @pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)

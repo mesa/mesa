@@ -48,8 +48,12 @@ class RecordingPolicy:
             model. A change made by hand while the model is paused is not
             recorded until an event has run.
 
-    Rows that a table dataset received before the run was stopped are kept
-    whatever the policy says, with the time of the stop as their ``time``.
+    If the run is stopped between two recording times, the rows of a table
+    dataset that aren't recorded yet are stored too, with the time of the stop
+    as their ``time``. This isn't done if the run stops before ``start_time`` or
+    after ``end_time``, which drops every row added since the last recording
+    time, also the rows added before ``end_time``: a table dataset doesn't time
+    its rows, so they can only be given the time of the stop.
 
     Examples:
         Record every time unit, from time 0::
