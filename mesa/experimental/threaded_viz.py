@@ -315,8 +315,8 @@ class ModelRun:
                 return False
             time, parts = self._queue.popleft()
             # A handler of TIME_ADVANCING can stop the model, and then there are two
-            # entries for the last time
-            replace = time == self.time
+            # entries for the last time. The page can have stepped back during the wait.
+            replace = bool(self._times) and time == self._times[-1]
             for history, part in zip([self._times, *self._history], [time, *parts]):
                 if replace:
                     history.pop()
@@ -425,6 +425,11 @@ def ThreadedViz(
         run.take(wait)
         redraw(lambda count: count + 1)
 
+    def step():
+        # In a thread, because waiting for the model here would block the whole page,
+        # also for Reset
+        threading.Thread(target=show_next, args=(True,), daemon=True).start()
+
     def show_previous():
         run.step_back()
         redraw(lambda count: count + 1)
@@ -477,7 +482,7 @@ def ThreadedViz(
         solara.Button(
             "Step",
             color="primary",
-            on_click=lambda: show_next(wait=True),
+            on_click=step,
             disabled=playing.value or finished,
         )
         if run.time is not None:

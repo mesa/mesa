@@ -549,6 +549,29 @@ def test_going_forward_again_continues_with_the_queue(start):
     assert run.get_history() == [list(range(7))]
 
 
+def test_stepping_back_while_waiting_for_the_model(start):
+    """The entries stay in order, and the step goes forward from the earlier one."""
+    models = []
+
+    def make_model():
+        models.append(Stuck())
+        return models[-1]
+
+    run = start(make_model, [Sum()], queue_size=1)
+    run.take(wait=True)
+    run.take(wait=True)
+    waiting = threading.Thread(target=run.take, args=(True,))
+    waiting.start()
+    wait_until(lambda: models[0].time == 2)
+    run.step_back()
+    assert run.time == 0
+    models[0].go_on.set()
+    waiting.join()
+    assert run.time == 1
+    run.take(wait=True)
+    assert run.time == 2
+
+
 def test_steps_back_can_not_be_negative():
     """Without room for the entry that is shown, nothing could be drawn."""
     with pytest.raises(ValueError, match="steps_back can't be negative, got -1"):
@@ -718,6 +741,52 @@ def test_reset_starts_a_new_model(make_page):
     page.click("Step")
     page.wait_for_time(1)
     wait_until(lambda: not any(thread.is_alive() for thread in old_threads))
+
+
+class Stuck(Model):
+    """Its second step only ends when the test says so."""
+
+    def __init__(self):
+        """Create the model."""
+        super().__init__(rng=1)
+        self.x_sum = 0
+        self.go_on = threading.Event()
+
+    def step(self):
+        """Wait in the second step."""
+        if self.time == 2:
+            self.go_on.wait(timeout=10)
+
+
+def test_step_does_not_block_the_page(make_page):
+    """Every click still counts, once the model has finished the step."""
+    page = make_page(Stuck)
+    page.click("Step")
+    page.wait_for_time(1)
+    page.click("Step")
+    page.click("Step")
+    [model] = page.models
+    assert model.time == 2  # still in the step
+    assert page.time == 1
+    model.go_on.set()
+    page.wait_for_time(3)
+    time.sleep(0.05)
+    assert page.time == 3
+
+
+def test_reset_during_a_long_step(make_page):
+    """The page goes on with a new model, without waiting for the old one."""
+    page = make_page(Stuck)
+    page.click("Step")
+    page.wait_for_time(1)
+    page.click("Step")
+    page.click("Reset")
+    wait_until(lambda: len(page.models) == 2 and page.time == 0)
+    page.click("Step")
+    page.wait_for_time(1)
+    assert page.models[0].time == 2  # still in the step
+    for model in page.models:
+        model.go_on.set()
 
 
 def test_the_last_step_is_shown_before_the_page_stops(make_page):
