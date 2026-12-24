@@ -22,15 +22,16 @@ from mesa.discrete_space import (
     CellCollection,
     FixedAgent,
     Grid2DMovingAgent,
+    GridCell,
     HexGrid,
     HexGridMovingAgent,
     Network,
+    NetworkCell,
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
     VoronoiGrid,
 )
 from mesa.discrete_space.cell_agent import BasicMovement, HasCell
-from mesa.discrete_space.grid import unpickle_gridcell
 from mesa.discrete_space.voronoi import round_float
 from mesa.exceptions import (
     AgentMissingException,
@@ -531,7 +532,7 @@ def test_networkgrid():
 
     pickle.loads(pickle.dumps(grid))  # noqa: S301
 
-    cell = Cell(10, random=random.Random(42))  # n = 10, so 10 + 1
+    cell = NetworkCell(10, random=random.Random(42))  # n = 10, so 10 + 1
     grid.add_cell(cell)
     grid.add_connection(cell, grid._cells[0])
     assert cell in grid._cells[0].neighborhood
@@ -541,7 +542,8 @@ def test_networkgrid():
     assert cell not in grid._cells[0].neighborhood
     assert grid._cells[0] not in cell.neighborhood
 
-    cell = Cell(10, random=random.Random(42))  # n = 10, so 10 + 1
+    grid.remove_cell(cell)
+    cell = NetworkCell(10, random=random.Random(42))  # n = 10, so 10 + 1
     grid.add_cell(cell)
     grid.add_connection(cell, grid._cells[0])
     grid.remove_cell(cell)  # this also removes all connections
@@ -584,13 +586,13 @@ def test_network_directed_remove_cell():
     assert list(grid.G.nodes) == [1]
 
     with pytest.raises(CellMissingException):
-        grid.remove_cell(Cell(5, random=random.Random(42)))
+        grid.remove_cell(NetworkCell(5, random=random.Random(42)))
 
 
 def test_network_directed_connections():
     """add_connection and remove_connection on a directed Network are one-way."""
     grid = Network(nx.DiGraph([(0, 1)]), random=random.Random(42))
-    cell = Cell(2, random=random.Random(42))
+    cell = NetworkCell(2, random=random.Random(42))
     grid.add_cell(cell)
 
     grid.add_connection(grid._cells[0], cell)
@@ -1492,7 +1494,7 @@ def test_property_layer_rejects_grid_instance_attribute_collision(method, reserv
 
     with pytest.raises(
         ValueError,
-        match=f"property_layer '{reserved}' conflicts with an existing Grid attribute",
+        match=f"property_layer '{reserved}' conflicts with an existing OrthogonalMooreGrid attribute",
     ):
         if method == "create_property_layer":
             grid.create_property_layer(reserved, read_only=True)
@@ -1646,7 +1648,7 @@ def test_read_only_property_layer_survives_pickle_and_deepcopy():
         assert cell.sugar == 5.0, label
 
 
-class RequiredInitCell(Cell):
+class RequiredInitCell(GridCell):
     """A custom cell whose constructor needs the grid's capacity and RNG."""
 
     __slots__ = ("temperature",)
@@ -1657,39 +1659,10 @@ class RequiredInitCell(Cell):
         self.temperature = random.random()
 
 
-@pytest.mark.parametrize("cell_klass", [Cell, RequiredInitCell])
-@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
-def test_legacy_gridcell_pickle_is_readable(monkeypatch, protocol, cell_klass):
-    """The old reducer's constructor-state format must remain readable."""
-    grid = OrthogonalMooreGrid(
-        (3, 3), capacity=3, random=random.Random(42), cell_klass=cell_klass
-    )
-    grid.create_property_layer("sugar", default_value=1.0)
-    grid.create_property_layer("terrain", default_value=2, read_only=True)
-
-    def legacy_reducer(cell, protocol):
-        return unpickle_gridcell, (type(cell).__bases__[0], cell.__getstate__())
-
-    monkeypatch.setattr(grid.cell_klass, "__reduce_ex__", legacy_reducer)
-    restored = pickle.loads(pickle.dumps(grid, protocol=protocol))  # noqa: S301
-
-    for cell in restored.all_cells:
-        assert isinstance(cell, cell_klass)
-        if cell_klass is RequiredInitCell:
-            assert cell.temperature == grid[cell.coordinate].temperature
-        assert cell.sugar == 1.0
-        cell.sugar = 5.0
-        assert restored.sugar[cell.coordinate] == 5.0
-    with pytest.raises(AttributeError):
-        restored[(1, 1)].terrain = 99
-    twice = pickle.loads(pickle.dumps(restored, protocol=protocol))  # noqa: S301
-    np.testing.assert_array_equal(twice.sugar, restored.sugar)
-
-
 @pytest.mark.parametrize(
     "grid_class", [OrthogonalMooreGrid, OrthogonalVonNeumannGrid, HexGrid]
 )
-@pytest.mark.parametrize("cell_klass", [Cell, RequiredInitCell])
+@pytest.mark.parametrize("cell_klass", [GridCell, RequiredInitCell])
 @pytest.mark.parametrize("method", ["deepcopy", "pickle"])
 def test_grid_mapping_and_required_cell_init_survive_round_trip(
     grid_class, cell_klass, method
@@ -1885,7 +1858,7 @@ def test_layered_grid_model_continues_after_round_trip(grid_class, method):
 def test_property_layer_accessors_survive_copy_on_all_cells():
     """Every cell, not just the first one, keeps its property_layer accessors after a round trip.
 
-    Previously unpickle_gridcell created a separate GridCell class for every cell
+    Previously, unpickling created a separate GridCell class for every cell
     and Grid.__setstate__ re-attached the accessors only to the class of the first
     cell. As a result cell.sugar raised AttributeError on all other cells,
     cell.empty no longer tracked the "empty" layer, and pickling the restored
@@ -1923,7 +1896,7 @@ def test_property_layer_accessors_survive_copy_on_all_cells():
         assert all(cell.water == 2.0 for cell in twice.all_cells), label
 
 
-class SlottedCustomCell(Cell):
+class SlottedCustomCell(GridCell):
     """A user cell class with an extra slot, as the tutorials recommend."""
 
     __slots__ = ("temperature",)
@@ -1934,7 +1907,7 @@ class SlottedCustomCell(Cell):
         self.temperature = 20.0
 
 
-class DictCustomCell(Cell):
+class DictCustomCell(GridCell):
     """A user cell class without __slots__, so its instances carry a __dict__."""
 
 
@@ -3346,12 +3319,11 @@ def test_directions_are_rebuilt_after_pickle():
 
 
 def test_cells_outside_a_grid_have_no_directions():
-    """Asking a cell outside a grid for its directions raises."""
+    """Only a cell in a grid has directions."""
     cells = [Cell((i,), random=random.Random(42)) for i in range(2)]
     cells[0].connect(cells[1])
-    with pytest.raises(AttributeError, match="no directions"):
-        cells[0].directions  # noqa: B018
     assert not hasattr(cells[0], "directions")
+    assert not hasattr(GridCell((0, 0), random=random.Random(42)), "directions")
 
     network = Network(nx.path_graph(3), random=random.Random(42))
     agent = CellAgent(Model(rng=42))

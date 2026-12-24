@@ -12,7 +12,7 @@ Useful for modeling systems like social networks, transportation systems,
 or any environment where connectivity matters more than physical location.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Iterator, Mapping
 from random import Random
 from typing import Any
 
@@ -24,15 +24,81 @@ from mesa.discrete_space.discrete_space import DiscreteSpace
 from mesa.exceptions import CellMissingException, SpaceException
 
 
-class Network(DiscreteSpace[Cell]):
-    """A networked discrete space."""
+class NetworkCell(Cell):
+    """A cell in a network.
+
+    Subclass this for a cell class of your own, and pass it to the network as
+    ``cell_klass``.
+
+    Attributes:
+        node_id (Hashable): the node of the graph that this cell stands for
+
+    """
+
+    __slots__ = ["node_id"]
+
+    def __init__(
+        self,
+        node_id: Hashable,
+        position: np.ndarray | None = None,
+        capacity: int | None = None,
+        random: Random | None = None,
+    ) -> None:
+        """Initialise the cell. The network gives it its coordinate.
+
+        Args:
+            node_id: the node of the graph that this cell stands for
+            position: physical coordinates of the cell
+            capacity: the capacity of the cell. If None, the capacity is infinite
+            random: the random number generator to use
+        """
+        super().__init__(position=position, capacity=capacity, random=random)
+        self.node_id = node_id
+
+    def __repr__(self):  # noqa: D105
+        return f"NetworkCell({self.node_id!r}, {self.agents})"
+
+
+class _CellsByNodeId(Mapping):
+    """Read-only lookup of the cells of a network by node id."""
+
+    __slots__ = ["_cells"]
+
+    def __init__(self, cells: dict[Hashable, NetworkCell]):
+        self._cells = cells
+
+    def __getitem__(self, node_id: Hashable) -> NetworkCell:
+        try:
+            return self._cells[node_id]
+        except KeyError as e:
+            raise CellMissingException(node_id) from e
+
+    def __iter__(self) -> Iterator[Hashable]:
+        return iter(self._cells)
+
+    def __len__(self) -> int:
+        return len(self._cells)
+
+    def __repr__(self):
+        return f"{type(self).__name__}({self._cells})"
+
+
+class Network(DiscreteSpace[NetworkCell]):
+    """A networked discrete space.
+
+    The coordinate of a cell is an integer, in the order of the nodes in the graph,
+    so ``network[0]`` is the cell of the first node. Use ``by_node_id`` to look up
+    the cell of a node.
+    """
+
+    _cell_base = NetworkCell
 
     def __init__(
         self,
         G: Any,  # noqa: N803
         capacity: int | None = None,
         random: Random | None = None,
-        cell_klass: type[Cell] = Cell,
+        cell_klass: type[NetworkCell] = NetworkCell,
         layout: Mapping | Callable | None = None,
     ) -> None:
         """A Networked grid.
@@ -41,7 +107,8 @@ class Network(DiscreteSpace[Cell]):
             G: a NetworkX Graph instance.
             capacity (int) : the capacity of the cell
             random (Random): a random number generator
-            cell_klass (type[Cell]): The base Cell class to use in the Network
+            cell_klass (type[NetworkCell]): The class to use for the cells, NetworkCell
+                or a subclass of it
             layout: A dictionary mapping node IDs to physical positions (x, y),
                 or a callable that generates them (e.g. nx.spring_layout).
                 It defaults to nx.circular_layout
@@ -55,6 +122,7 @@ class Network(DiscreteSpace[Cell]):
 
         super().__init__(capacity=capacity, random=random, cell_klass=cell_klass)
         self.G = G
+        self._cells_by_node_id: dict[Hashable, NetworkCell] = {}
 
         # Resolve positions from the layout argument
         node_positions = {}
@@ -81,12 +149,13 @@ class Network(DiscreteSpace[Cell]):
                 ) from e
 
             cell = self.cell_klass(
-                coordinate=node_id,
+                node_id=node_id,
                 capacity=self.capacity,
                 random=self.random,
                 position=pos,
             )
-            self._cells[node_id] = cell
+            self._register_cell(cell)
+            self._cells_by_node_id[node_id] = cell
 
             self._kdtree_cells.append(cell)
             positions_for_tree.append(pos)
@@ -97,6 +166,22 @@ class Network(DiscreteSpace[Cell]):
             self._kdtree = None
 
         self._connect_cells()
+
+    @property
+    def by_node_id(self) -> Mapping[Hashable, NetworkCell]:
+        """The cells by node id, as a read-only mapping."""
+        return _CellsByNodeId(self._cells_by_node_id)
+
+    def __getitem__(self, key: int) -> NetworkCell:  # noqa: D105
+        try:
+            return super().__getitem__(key)
+        except CellMissingException as e:
+            if key in self._cells_by_node_id:
+                e.add_note(
+                    f"{key!r} is a node of the graph. Use by_node_id[{key!r}] to "
+                    "get its cell."
+                )
+            raise
 
     def _rebuild_kdtree(self) -> None:
         """Rebuild the KD-Tree."""
@@ -111,11 +196,11 @@ class Network(DiscreteSpace[Cell]):
         for cell in self.all_cells:
             self._connect_single_cell(cell)
 
-    def _connect_single_cell(self, cell: Cell):
-        for node_id in self.G.neighbors(cell.coordinate):
-            cell.connect(self._cells[node_id])
+    def _connect_single_cell(self, cell: NetworkCell):
+        for node_id in self.G.neighbors(cell.node_id):
+            cell.connect(self._cells_by_node_id[node_id])
 
-    def find_nearest_cell(self, position: np.ndarray) -> Cell:
+    def find_nearest_cell(self, position: np.ndarray) -> NetworkCell:
         """Find the network node nearest to the given position.
 
         Only works for spatial networks (networks with node positions).
@@ -145,16 +230,35 @@ class Network(DiscreteSpace[Cell]):
         _, index = self._kdtree.query(position)
         return self._kdtree_cells[index]
 
-    def add_cell(self, cell: Cell):
-        """Add a cell to the space."""
+    def add_cell(self, cell: NetworkCell):
+        """Add a cell to the space, and its node to the graph.
+
+        The network gives the cell its coordinate, which is the next integer.
+
+        Args:
+            cell: the cell to add. Make it with the class that was passed to the
+                network as cell_klass, for example ``NetworkCell("a", position=(0, 1))``.
+
+        Raises:
+            TypeError: If the cell is of another class, or belongs to another space.
+            ValueError: If the cell, or another cell with its node id, is already in
+                the network.
+            SpaceException: If the network has property layers.
+        """
         super().add_cell(cell)
-        self.G.add_node(cell.coordinate)
+        self._cells_by_node_id[cell.node_id] = cell
+        self.G.add_node(cell.node_id)
 
         if cell._position is not None:
             self._kdtree_cells.append(cell)
             self._kdtree_dirty = True
 
-    def remove_cell(self, cell: Cell):
+    def _check_new_cell(self, cell: NetworkCell) -> None:
+        super()._check_new_cell(cell)
+        if cell.node_id in self._cells_by_node_id:
+            raise ValueError(f"The network already has a cell for {cell.node_id!r}.")
+
+    def remove_cell(self, cell: NetworkCell):
         """Remove a cell from the space.
 
         On a directed graph, cells are connected to their successors only, so the
@@ -163,34 +267,33 @@ class Network(DiscreteSpace[Cell]):
         Raises:
             CellMissingException: If the cell does not belong to this network.
             CellNotEmptyException: If the cell contains one or more agents.
+            SpaceException: If the network has property layers.
         """
         self._validate_cell_removal(cell)
         if self.G.is_directed():
             self._remove_cell_directed(cell)
         else:
             super().remove_cell(cell)
-        self.G.remove_node(cell.coordinate)
+        del self._cells_by_node_id[cell.node_id]
+        self.G.remove_node(cell.node_id)
 
         if cell._position is not None and cell in self._kdtree_cells:
             self._kdtree_cells.remove(cell)
             self._kdtree_dirty = True
 
-    def _remove_cell_directed(self, cell: Cell):
+    def _remove_cell_directed(self, cell: NetworkCell):
         """Remove a cell whose connections follow the edges of a directed graph."""
-        node = cell.coordinate
-        try:
-            self._cells.pop(node)
-        except KeyError as e:
-            raise CellMissingException(node) from e
+        node = cell.node_id
+        self._cells.pop(cell.coordinate)
         self.__dict__.pop("all_cells", None)
 
         for predecessor in list(self.G.predecessors(node)):
             if predecessor != node:
-                self._cells[predecessor].disconnect(cell)
+                self._cells_by_node_id[predecessor].disconnect(cell)
         cell.connections.clear()
         cell._clear_cache()
 
-    def add_connection(self, cell1: Cell, cell2: Cell):
+    def add_connection(self, cell1: NetworkCell, cell2: NetworkCell):
         """Add a connection between the two cells.
 
         On a directed graph, only cell1 is connected to cell2, matching the
@@ -200,9 +303,9 @@ class Network(DiscreteSpace[Cell]):
             cell1.connect(cell2)
         else:
             super().add_connection(cell1, cell2)
-        self.G.add_edge(cell1.coordinate, cell2.coordinate)
+        self.G.add_edge(cell1.node_id, cell2.node_id)
 
-    def remove_connection(self, cell1: Cell, cell2: Cell):
+    def remove_connection(self, cell1: NetworkCell, cell2: NetworkCell):
         """Remove a connection between the two cells.
 
         On a directed graph, only the connection from cell1 to cell2 is removed.
@@ -211,4 +314,4 @@ class Network(DiscreteSpace[Cell]):
             cell1.disconnect(cell2)
         else:
             super().remove_connection(cell1, cell2)
-        self.G.remove_edge(cell1.coordinate, cell2.coordinate)
+        self.G.remove_edge(cell1.node_id, cell2.node_id)

@@ -1,0 +1,223 @@
+"""Property layers for all discrete spaces.
+
+A property layer is a NumPy array that holds one value for every cell of a space.
+The coordinate of a cell says where its values are in the array, so ``cell.sugar``
+reads and writes ``space.sugar[cell.coordinate]``.
+
+This module is for internal use. Users create layers with the methods of a space.
+"""
+
+from __future__ import annotations
+
+from itertools import chain
+from typing import Any, ClassVar
+
+import numpy as np
+
+
+def _new_cell(base):
+    """Allocate a cell without running its constructor, to restore it."""
+    return base.__new__(base)
+
+
+def _reduce_cell(cell):
+    """Reduce a cell for pickle or deepcopy.
+
+    The class of the cell belongs to one space and can't be imported, so the cell
+    is restored as an instance of the class it is based on. The space then moves
+    its cells to a new class of its own, see ``DiscreteSpace.__setstate__``.
+    """
+    # Restore state after memoizing the cell so agent references reuse it.
+    return _new_cell, (type(cell).__bases__[0],), cell.__getstate__()
+
+
+class PropertyLayersMixin:
+    """Gives a discrete space its property layers.
+
+    Each space has its own class for its cells, a subclass of the class the user
+    passes. The accessors of the layers are set on that class, so a cell needs no
+    reference to its space and layers of different spaces don't mix.
+
+    A space that uses this sets ``cell_klass`` with ``_create_cell_class``, and
+    gives the shape of its layers with ``_layer_shape``.
+
+    Attributes:
+        property_layers (dict[str, np.ndarray]): the property layers by name
+    """
+
+    # Layers the space itself makes, which can't be removed. Such a layer may
+    # replace an attribute of the cell class.
+    _built_in_layers: ClassVar[frozenset[str]] = frozenset()
+
+    cell_klass: type
+    property_layers: dict[str, np.ndarray]
+    # Tracked separately, so it survives pickling and deepcopy
+    _read_only_layers: set[str]
+
+    @property
+    def _layer_shape(self) -> tuple[int, ...]:
+        """The shape of a property layer of this space."""
+        raise NotImplementedError
+
+    @staticmethod
+    def _create_cell_class(base: type) -> type:
+        """Create the class for the cells of one space, based on the given class.
+
+        It has no slots of its own, so an existing cell can be moved to it by
+        setting its ``__class__``.
+        """
+        return type(
+            base.__name__,
+            (base,),
+            {
+                "__slots__": (),
+                "__module__": base.__module__,
+                "__qualname__": base.__qualname__,
+                "__doc__": base.__doc__,
+                # On the class rather than in copyreg, which would keep the
+                # class and its layers in memory
+                "__reduce__": _reduce_cell,
+                "property_layers": set(),
+            },
+        )
+
+    def create_property_layer(
+        self,
+        name: str,
+        default_value=0.0,
+        dtype=float,
+        read_only: bool = False,
+    ) -> np.ndarray:
+        """Create a property layer array and attach it to cells.
+
+        The value of a cell is at ``array[cell.coordinate]``.
+
+        Warning:
+        Do not reassign `space.name` directly — this will detach it from
+        `property_layers` and break cell-level access. Use in-place operations.
+
+            space.sugar[:] = 0    # correct
+            space.sugar = array   # wrong — breaks cell access
+
+        Only space and cell-class attributes are checked for collisions; a layer
+        with the same name as an attribute stored in a custom cell's
+        ``__dict__`` will shadow it until the layer is removed.
+
+        Raises:
+            ValueError: If the name is already in use.
+            SpaceException: If cells were removed from the space.
+        """
+        array = np.full(self._layer_shape, default_value, dtype=dtype)
+        self._attach_property_layer(name, array, read_only=read_only)
+        return array
+
+    def add_property_layer(
+        self, name: str, array: np.ndarray, read_only: bool = False
+    ) -> None:
+        """Attach an existing array as a property layer.
+
+        The value of a cell is at ``array[cell.coordinate]``. The array must have
+        the shape of a layer of this space, which is the dimensions of a grid, or
+        the number of cells of any other space.
+
+        Warning:
+        Do not reassign `space.name` directly — this will detach it from
+        `property_layers` and break cell-level access. Use in-place operations.
+
+            space.sugar[:] = 0    # correct
+            space.sugar = array   # wrong — breaks cell access
+
+        Only space and cell-class attributes are checked for collisions; a layer
+        with the same name as an attribute stored in a custom cell's
+        ``__dict__`` will shadow it until the layer is removed.
+
+        Raises:
+            ValueError: If the name is already in use, or if the array has another
+                shape.
+            SpaceException: If cells were removed from the space.
+        """
+        shape = self._layer_shape
+        if array.shape != shape:
+            raise ValueError(
+                f"Array shape {array.shape} does not match {shape}, the shape of the "
+                f"property layers of this {type(self).__name__}."
+            )
+        self._attach_property_layer(name, array, read_only=read_only)
+
+    def remove_property_layer(self, name: str) -> None:
+        """Remove a property_layer and its space and cell attributes.
+
+        Args:
+            name: property_layer name.
+
+        Raises:
+            ValueError: If attempting to remove a built-in property layer, such as
+                'empty' on a grid.
+            KeyError: If no property layer with the given name exists.
+        """
+        if name in self._built_in_layers:
+            raise ValueError(f"Cannot remove the built-in '{name}' property layer.")
+        if name not in self.property_layers:
+            raise KeyError(f"No property_layer named '{name}'.")
+        del self.property_layers[name]
+        delattr(self, name)
+        delattr(self.cell_klass, name)
+        self.cell_klass.property_layers.discard(name)
+        self._read_only_layers.discard(name)
+
+    def get_neighborhood_mask(
+        self, coordinate: Any, include_center: bool = True, radius: int = 1
+    ) -> np.ndarray:
+        """Return a boolean mask, shaped like a property layer, for a neighborhood."""
+        neighborhood = self[coordinate].get_neighborhood(
+            include_center=include_center, radius=radius
+        )
+        mask = np.zeros(self._layer_shape, dtype=bool)
+        for cell in neighborhood:
+            mask[cell.coordinate] = True
+        return mask
+
+    def _attach_property_layer(
+        self, name: str, array: np.ndarray, read_only: bool = False
+    ) -> None:
+        if name in self.property_layers:
+            raise ValueError(f"property_layer '{name}' already exists.")
+
+        if name in self.__dict__ or any(name in c.__dict__ for c in type(self).__mro__):
+            raise ValueError(
+                f"property_layer '{name}' conflicts with an existing "
+                f"{type(self).__name__} attribute."
+            )
+
+        # Attaching a layer installs an accessor on cell_klass via setattr, so any
+        # name already defined on that class would be silently shadowed. Walking
+        # __mro__ __dict__ covers @property accessors, methods, plain class vars,
+        # and __slots__ members alike (a slot is a member_descriptor living in the
+        # class __dict__).
+        cell_attrs = chain.from_iterable(c.__dict__ for c in self.cell_klass.__mro__)
+        if name not in self._built_in_layers and name in cell_attrs:
+            raise ValueError(
+                f"property_layer '{name}' conflicts with an existing "
+                f"{self.cell_klass.__name__} attribute."
+            )
+        self.property_layers[name] = array
+        setattr(self, name, array)
+        if read_only:
+            self._read_only_layers.add(name)
+        self._set_layer_accessor(name)
+
+    def _set_layer_accessor(self, name: str) -> None:
+        """Let the cells of this space read, and unless read-only write, a layer."""
+        array = self.property_layers[name]
+
+        def getter(cell):
+            return array[cell.coordinate]
+
+        def setter(cell, value):
+            array[cell.coordinate] = value
+
+        if name in self._read_only_layers:
+            setter = None
+        accessor = property(getter, setter, doc=f"property_layer '{name}'")
+        setattr(self.cell_klass, name, accessor)
+        self.cell_klass.property_layers.add(name)

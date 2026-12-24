@@ -102,15 +102,15 @@ class VoronoiGrid(DiscreteSpace):
 
         # Create cells with Integer coordinates and physical positions
         # coordinate is now an integer index
-        self._cells = {
-            i: cell_klass(
-                coordinate=i,  # Integer index
-                capacity=self.capacity,
-                random=self.random,
-                position=self.centroids_coordinates[i],  # Physical centroid position
+        for i, centroid in enumerate(self.centroids_coordinates):
+            self._register_cell(
+                self.cell_klass(
+                    coordinate=i,  # Integer index
+                    capacity=self.capacity,
+                    random=self.random,
+                    position=centroid,  # Physical centroid position
+                )
             )
-            for i in range(len(self.centroids_coordinates))
-        }
 
         # Build KD-tree for fast nearest-centroid lookup
         self._kdtree = KDTree(self.centroids_coordinates)

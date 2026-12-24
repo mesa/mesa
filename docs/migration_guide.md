@@ -270,6 +270,48 @@ Two related changes:
 
 - Ref: [PR #4361](https://github.com/mesa/mesa/pull/4361)
 
+### `Network` cells have an integer coordinate and a `node_id`
+The coordinate of a cell in a `Network` used to be its node in the graph. It is now an integer from 0 to n - 1, in the order of `G.nodes`, as in a `VoronoiGrid`. The node is in the new `cell.node_id`, and you look up the cell of a node with `network.by_node_id`. With this change, a coordinate says where the values of a cell are in a property layer in every discrete space.
+
+```python
+# Old
+cell = network["a"]
+node = cell.coordinate
+
+# New
+cell = network.by_node_id["a"]
+node = cell.node_id
+cell = network[0]  # the cell of the first node in the graph
+```
+
+Check this carefully if your nodes are integers. `network[5]` then still works, but it can be another cell than before, without an error. Only if the nodes are 0 to n - 1, in that order, is nothing different.
+
+The cells of a network are now of the class `NetworkCell`, and those of a grid of the class `GridCell`. A cell class of your own has to be a subclass of one of these. Any other class raises a `TypeError`. The cells of a `VoronoiGrid` are still based on `Cell`.
+
+```python
+# Old
+class Station(Cell): ...
+
+network = Network(graph, cell_klass=Station, random=model.random)
+
+# New
+class Station(NetworkCell): ...
+
+network = Network(graph, cell_klass=Station, random=model.random)
+```
+
+`add_cell` of a `Network` and a `VoronoiGrid` now gives the cell its coordinate, which is the next integer. It raises if the cell is of another class or is already in a space, or if the network already has a cell for that node.
+
+```python
+# Old
+network.add_cell(Cell("new", position=(0.5, 1.0), random=model.random))
+
+# New
+network.add_cell(NetworkCell("new", position=(0.5, 1.0)))
+```
+
+- Ref: [Issue #4319](https://github.com/mesa/mesa/issues/4319)
+
 ### `VoronoiGrid` uses scipy and clips cells to bounds
 `VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.properties["polygon"]` instead.
 
@@ -525,13 +567,13 @@ grid.place_agent(agent, node_id)
 from mesa.discrete_space import Network
 
 grid = Network(some_networkx_graph, random=model.random)
-agent.cell = grid[node_id]
+agent.cell = grid.by_node_id[node_id]
 ```
 
 - Ref: [PR #3337](https://github.com/mesa/mesa/pull/3337)
 
 ### `PropertyLayer` and `HasPropertyLayers` removed
-The standalone `PropertyLayer` class and `HasPropertyLayers` mixin are gone. Grids expose property layers directly as NumPy arrays, and cells expose them as attributes.
+The standalone `PropertyLayer` class and `HasPropertyLayers` mixin are gone. Discrete spaces expose property layers directly as NumPy arrays, and cells expose them as attributes.
 
 ```python
 # Old

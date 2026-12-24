@@ -74,6 +74,9 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```python
    # Create a network-based space
    network = mesa.discrete_space.Network(graph, random=model.random)
+
+   cell = network[0]  # the first cell
+   cell = network.by_node_id["a"]  # the cell of a node in the graph
    ```
 
 3. **Voronoi Space:**
@@ -83,13 +86,16 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```
 
 #### Property Layers
-Discrete spaces support PropertyLayers - efficient numpy-based arrays for storing cell-level property_layers:
+All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.coordinate]`, and the cell has it as an attribute:
 
 ```python
 # Create and use a property layer
 grid.create_property_layer("elevation", default_value=10)
 high_ground = grid.property_layers["elevation"] > 50
+grid[3, 4].elevation = 60  # the same as grid.elevation[3, 4] = 60
 ```
+
+A `Network` or `VoronoiGrid` can't add or remove cells while it has property layers.
 
 #### Continuous Space
 For models requiring continuous movement:

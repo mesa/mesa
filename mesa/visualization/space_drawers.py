@@ -696,9 +696,9 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         self.pos = {}
 
-        for node_id, cell in self.space._cells.items():
+        for cell in self.space._cells.values():
             if getattr(cell, "_position", None) is not None:
-                self.pos[node_id] = cell.position
+                self.pos[cell.node_id] = cell.position
 
         x, y = list(zip(*self.pos.values())) if self.pos else ([0], [0])
         xmin, xmax = min(x), max(x)

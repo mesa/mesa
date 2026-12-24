@@ -31,14 +31,16 @@ from mesa.exceptions import (
 if TYPE_CHECKING:
     from mesa.agent import Agent
 
-Coordinate = tuple[int, ...]
+Coordinate = tuple[int, ...] | int
 
 
 class Cell:
     """The cell represents a position in a discrete space.
 
     Attributes:
-        coordinate (Coordinate) : the logical position(or index) of the cell in the discrete space
+        coordinate (Coordinate) : the logical position (or index) of the cell in the discrete space. The
+            values of the cell in a property layer are at ``array[cell.coordinate]``. It is a tuple in a
+            grid and an integer in any other space.
         position (np.ndarray | None): the physical position of the cell in the discrete space
         agents (List[Agent]): the agents occupying the cell
         capacity (int): the maximum number of agents that can simultaneously occupy the cell
@@ -49,7 +51,6 @@ class Cell:
     __slots__ = [
         "__weakref__",
         "_agents",
-        "_directions",  # built on first use from connections, see directions
         "_empty",
         "_neighborhood_cache",
         "_neighborhood_radius1",
@@ -69,42 +70,20 @@ class Cell:
     def empty(self, value: bool) -> None:
         self._empty = value
 
-    # How a grid maps cell coordinates to positions. Grid sets these on the cell
-    # class it creates, so cells need no reference to their space.
-    _mesa_scale = None
-    _mesa_offset = None
-
-    # The relative offsets of a grid's neighbors, its dimensions and whether it
-    # wraps. Grid sets these on the cell class it creates. Cells use them to work
-    # out which neighbor lies in which direction. Offsets is a tuple of offset
-    # lists: one list, or, for a hex grid, one list per row parity.
-    _mesa_offsets = None
-    _mesa_dimensions = None
-    _mesa_torus = False
-
     @property
     def position(self) -> np.ndarray:
         """Get the physical position of the cell.
-
-        For grid cells this is the center of the cell.
 
         Returns:
             np.ndarray: Physical position of the cell
         """
         if self._position is not None:
             return self._position
-        position = np.asarray(self.coordinate, dtype=float)
-        scale = self._mesa_scale
-        if scale is not None:
-            # Grid cell: computed on first use, so cellular automata never pay for it
-            position = (position + 0.5) * scale + self._mesa_offset
-            position.flags.writeable = False
-            self._position = position
-        return position
+        return np.asarray(self.coordinate, dtype=float)
 
     def __init__(
         self,
-        coordinate: Coordinate,
+        coordinate: Coordinate | None = None,
         position: np.ndarray | None = None,
         capacity: int | None = None,
         random: Random | None = None,
@@ -112,7 +91,8 @@ class Cell:
         """Initialise the cell.
 
         Args:
-            coordinate: coordinates of the cell
+            coordinate: coordinates of the cell. Leave it out for a cell you pass
+                to ``add_cell`` of a space, which gives the cell its coordinate.
             position: physical coordinates of the cell
             capacity (int) : the capacity of the cell. If None, the capacity is infinite
             random (Random) : the random number generator to use
@@ -126,7 +106,6 @@ class Cell:
             position.flags.writeable = False
         self._position = position  # Physical position
         self.connections: dict[Coordinate, Cell] = {}
-        self._directions: dict[Coordinate, Cell] | None = None
         self._agents: list[
             CellAgent
         ] = []  # TODO:: change to AgentSet or weakrefs? (neither is very performant, )
@@ -213,51 +192,6 @@ class Cell:
 
     def __repr__(self):  # noqa
         return f"Cell({self.coordinate}, {self.agents})"
-
-    @property
-    def directions(self) -> dict[Coordinate, Cell]:
-        """Returns the neighbors of a grid cell, keyed by their direction.
-
-        A direction is the offset from this cell to the neighbor, such as
-        ``(0, 1)``. On a torus, the neighbor across the edge is included. A
-        connection that is not one of the grid's offsets has no direction.
-
-        The mapping is built on first use and rebuilt after the connections of
-        this cell change.
-
-        Raises:
-            AttributeError: if the cell is not part of a grid, so that
-                ``hasattr(cell, "directions")`` is False for such a cell.
-        """
-        if self._directions is None:
-            self._directions = self._build_directions()
-        return self._directions
-
-    def _build_directions(self) -> dict[Coordinate, Cell]:
-        offsets = self._mesa_offsets
-        if offsets is None:
-            raise AttributeError(
-                f"{type(self).__name__} has no directions: directions are only "
-                "defined for cells in a grid."
-            )
-        coordinate = self.coordinate
-        # hex grids have different offsets for even and odd rows
-        offsets = (
-            offsets[0] if len(offsets) == 1 else offsets[coordinate[1] % len(offsets)]
-        )
-        dimensions = self._mesa_dimensions
-        torus = self._mesa_torus
-        connections = self.connections
-
-        directions = {}
-        for offset in offsets:
-            target = tuple(c + d for c, d in zip(coordinate, offset))
-            if torus:
-                target = tuple(t % n for t, n in zip(target, dimensions))
-            neighbor = connections.get(target)
-            if neighbor is not None:
-                directions[offset] = neighbor
-        return directions
 
     @property
     def neighborhood(self) -> CellCollection[Cell]:
@@ -374,7 +308,6 @@ class Cell:
         state[1]["connections"] = {
             key: neighbor.coordinate for key, neighbor in self.connections.items()
         }
-        state[1]["_directions"] = None  # rebuilt on first use
         return state
 
     def __setstate__(self, state):
@@ -397,11 +330,8 @@ class Cell:
         The weak registry tracks cells with populated caches without retaining
         them. Cached CellCollections may hold strong references to neighboring
         cells, but those references belong to the cell object graph rather than
-        making the global registry a root for that graph. The directions of this
-        cell are derived from its own connections, so only those are reset here.
+        making the global registry a root for that graph.
         """
-        self._directions = None
-
         if not _ACTIVE_NEIGHBORHOOD_CELLS:
             return
 

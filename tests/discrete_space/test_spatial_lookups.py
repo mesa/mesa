@@ -14,6 +14,7 @@ from mesa.discrete_space import (
     Cell,
     HexGrid,
     Network,
+    NetworkCell,
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
@@ -394,16 +395,14 @@ def test_voronoi_lazy_rebuild_deferred_until_query():
     with patch.object(
         grid, "_rebuild_kdtree", wraps=grid._rebuild_kdtree
     ) as rebuild_spy:
-        new_cell = Cell(
-            coordinate=99, position=np.array([100.0, 100.0]), random=random.Random(42)
-        )
+        new_cell = Cell(position=np.array([100.0, 100.0]), random=random.Random(42))
         grid.add_cell(new_cell)
 
         assert grid._kdtree_dirty is True
         assert rebuild_spy.call_count == 0
 
         found = grid.find_nearest_cell([101.0, 101.0])
-        assert found.coordinate == 99
+        assert found is new_cell
         assert rebuild_spy.call_count == 1
         assert grid._kdtree_dirty is False
 
@@ -416,11 +415,8 @@ def test_voronoi_lazy_rebuild_batches_mutations_to_single_rebuild():
     with patch.object(
         grid, "_rebuild_kdtree", wraps=grid._rebuild_kdtree
     ) as rebuild_spy:
-        cell_a = Cell(
-            coordinate=99, position=np.array([100.0, 100.0]), random=random.Random(42)
-        )
+        cell_a = Cell(position=np.array([100.0, 100.0]), random=random.Random(42))
         cell_b = Cell(
-            coordinate=100,
             position=np.array([200.0, 200.0]),
             random=random.Random(42),
         )
@@ -432,7 +428,7 @@ def test_voronoi_lazy_rebuild_batches_mutations_to_single_rebuild():
         assert rebuild_spy.call_count == 0
 
         found = grid.find_nearest_cell([201.0, 201.0])
-        assert found.coordinate == 100
+        assert found is cell_b
         assert rebuild_spy.call_count == 1
         assert grid._kdtree_dirty is False
 
@@ -457,7 +453,7 @@ def test_voronoi_non_spatial_cell_mutation_does_not_dirty_kdtree():
     with patch.object(
         grid, "_rebuild_kdtree", wraps=grid._rebuild_kdtree
     ) as rebuild_spy:
-        non_spatial = Cell(coordinate=999, position=None, random=random.Random(42))
+        non_spatial = Cell(position=None, random=random.Random(42))
         grid.add_cell(non_spatial)
         grid.remove_cell(non_spatial)
 
@@ -503,15 +499,13 @@ def test_network_lookups():
     assert net.find_nearest_cell([1, 1]) == cell_0
     assert net.find_nearest_cell([9, 1]) == net._cells[1]
 
-    new_cell = Cell(
-        coordinate=99, position=np.array([100, 100]), random=random.Random(42)
-    )
+    new_cell = NetworkCell(99, position=np.array([100, 100]), random=random.Random(42))
     net.add_cell(new_cell)
 
-    assert net.find_nearest_cell([101, 101]).coordinate == 99
+    assert net.find_nearest_cell([101, 101]) is new_cell
 
     net.remove_cell(new_cell)
-    assert net.find_nearest_cell([101, 101]).coordinate != 99
+    assert net.find_nearest_cell([101, 101]) is net.by_node_id[1]
 
     G_for_layout = nx.path_graph(3)  # noqa: N806
     net_layout = Network(
@@ -528,8 +522,8 @@ def test_network_lazy_rebuild_deferred_until_query():
     net = Network(G, layout={0: (0, 0), 1: (10, 0)}, random=random.Random(42))
 
     with patch.object(net, "_rebuild_kdtree", wraps=net._rebuild_kdtree) as rebuild_spy:
-        new_cell = Cell(
-            coordinate=99, position=np.array([100, 100]), random=random.Random(42)
+        new_cell = NetworkCell(
+            99, position=np.array([100, 100]), random=random.Random(42)
         )
         net.add_cell(new_cell)
 
@@ -537,7 +531,7 @@ def test_network_lazy_rebuild_deferred_until_query():
         assert rebuild_spy.call_count == 0
 
         found = net.find_nearest_cell([101, 101])
-        assert found.coordinate == 99
+        assert found is new_cell
         assert rebuild_spy.call_count == 1
         assert net._kdtree_dirty is False
 
@@ -549,11 +543,11 @@ def test_network_lazy_rebuild_batches_mutations_to_single_rebuild():
     net = Network(G, layout={0: (0, 0), 1: (10, 0)}, random=random.Random(42))
 
     with patch.object(net, "_rebuild_kdtree", wraps=net._rebuild_kdtree) as rebuild_spy:
-        cell_a = Cell(
-            coordinate=99, position=np.array([100, 100]), random=random.Random(42)
+        cell_a = NetworkCell(
+            99, position=np.array([100, 100]), random=random.Random(42)
         )
-        cell_b = Cell(
-            coordinate=100, position=np.array([200, 200]), random=random.Random(42)
+        cell_b = NetworkCell(
+            100, position=np.array([200, 200]), random=random.Random(42)
         )
         net.add_cell(cell_a)
         net.add_cell(cell_b)
@@ -563,7 +557,7 @@ def test_network_lazy_rebuild_batches_mutations_to_single_rebuild():
         assert rebuild_spy.call_count == 0
 
         found = net.find_nearest_cell([201, 201])
-        assert found.coordinate == 100
+        assert found is cell_b
         assert rebuild_spy.call_count == 1
         assert net._kdtree_dirty is False
 
@@ -575,7 +569,7 @@ def test_network_non_spatial_cell_mutation_does_not_dirty_kdtree():
     net = Network(G, layout={0: (0, 0), 1: (10, 0)}, random=random.Random(42))
 
     with patch.object(net, "_rebuild_kdtree", wraps=net._rebuild_kdtree) as rebuild_spy:
-        non_spatial = Cell(coordinate=999, position=None, random=random.Random(42))
+        non_spatial = NetworkCell(999, position=None, random=random.Random(42))
         net.add_cell(non_spatial)
         net.remove_cell(non_spatial)
 
