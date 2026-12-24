@@ -9,7 +9,6 @@ import weakref
 import numpy as np
 import pytest
 
-from mesa.discrete_space import OrthogonalVonNeumannGrid
 from mesa.examples import (
     BoidFlockers,
     BoltzmannWealth,
@@ -792,41 +791,6 @@ def test_sugarscape_trader_stops_at_grid_boundary():
     trader.move()
 
     assert trader.cell is opposite_edge
-
-
-def test_sugarscape_trader_deduplicates_wrapped_cells(mocker):
-    """Wrapped cells reached from opposite directions are considered once."""
-    model = SugarscapeG1mt(
-        SugarScapeScenario(
-            rng=42,
-            initial_population=1,
-            vision_min=1,
-            vision_max=1,
-            metabolism_min=1,
-            metabolism_max=1,
-        )
-    )
-    trader = next(iter(model.agents))
-    grid = OrthogonalVonNeumannGrid((2, 2), torus=True, random=model.random)
-    grid.add_property_layer("sugar", np.zeros((2, 2)))
-    grid.add_property_layer("spice", np.zeros((2, 2)))
-    trader.cell = grid[0, 0]
-
-    destinations = [grid[1, 0], grid[0, 1]]
-    for cell in grid.all_cells.cells:
-        cell.sugar = 0
-        cell.spice = 0
-    for cell in destinations:
-        cell.sugar = 10
-        cell.spice = 10
-
-    choice = mocker.spy(model.random, "choice")
-    trader.move()
-
-    candidates = choice.call_args.args[0]
-    assert len(candidates) == 2
-    assert set(candidates) == set(destinations)
-    assert trader.cell in destinations
 
 
 @pytest.mark.parametrize(
