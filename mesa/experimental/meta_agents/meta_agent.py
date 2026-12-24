@@ -129,6 +129,16 @@ def _build_meta_agent_class(
     of one group keep sharing one class after unpickling or deep-copying.
     """
     unique_bases = tuple(dict.fromkeys(mesa_agent_type))
+    unique_bases = tuple(
+        base
+        for base in unique_bases
+        if not any(
+            isinstance(other, type)
+            and other is not base
+            and issubclass(other, base)
+            for other in unique_bases
+        )
+    )
     if any(isinstance(b, type) and issubclass(b, MetaAgent) for b in unique_bases):
         bases = unique_bases
     else:

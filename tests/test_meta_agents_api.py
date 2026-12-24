@@ -1023,3 +1023,19 @@ def test_create_meta_agent_with_meta_agent_base():
     assert isinstance(group, MetaAgent)
     assert group in model.agents
     assert type(group).__bases__ == (MetaAgent,)
+
+
+def test_create_meta_agent_with_duplicate_agent_bases():
+    """Test duplicate and superclass bases are removed."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    member = Agent(model)
+
+    group = meta_agents.create(
+        "Group",
+        [member],
+        mesa_agent_type=(Agent, MetaAgent, Agent),
+    )
+
+    assert isinstance(group, MetaAgent)
+    assert type(group).__bases__ == (MetaAgent,)
