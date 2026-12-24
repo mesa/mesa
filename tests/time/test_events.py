@@ -1974,6 +1974,12 @@ class TestEventGeneratorWeakref:
         assert victim not in model.agents
 
 
+def _copy_model(model, how):
+    if how == "deepcopy":
+        return copy.deepcopy(model)
+    return pickle.loads(pickle.dumps(model))  # noqa: S301
+
+
 class LooksAhead(Model):
     """Copies itself in a recurring call at time 3, and can be run on its own."""
 
@@ -1998,12 +2004,9 @@ class LooksAhead(Model):
     def look_ahead(self, caller):
         if self.method is None or self.time != 3 or caller != self.method[0]:
             return
-        copy_model = {
-            "deepcopy": copy.deepcopy,
-            "pickle": lambda model: pickle.loads(pickle.dumps(model)),  # noqa: S301
-        }[self.method[1]]
+        how = self.method[1]
         self.method = None
-        self.ahead = copy_model(self)
+        self.ahead = _copy_model(self, how)
 
 
 @pytest.mark.parametrize("count", [None, 2, 4])
@@ -2020,6 +2023,42 @@ def test_a_copy_made_in_a_recurring_call_keeps_recurring(caller, how, count):
     assert ahead.visits.state is model.visits.state
     assert ahead.visits.execution_count == model.visits.execution_count
     assert ahead.visits.next_scheduled_time == model.visits.next_scheduled_time
+
+
+def _draw_interval(model):
+    return model.random.uniform(0.5, 1.5)
+
+
+class Visitor(Agent):
+    """Copies the model in its first recurring call, and can leave just before that."""
+
+    def __init__(self, model, how, leaves):
+        """Take the way to copy, and whether to leave."""
+        super().__init__(model)
+        self.how = how
+        self.leaves = leaves
+        model.schedule_recurring(self.visit, Schedule(interval=_draw_interval))
+
+    def visit(self):
+        self.model.visits.append(self.model.time)
+        if len(self.model.visits) == 1:
+            if self.leaves:
+                self.remove()
+            self.model.ahead = _copy_model(self.model, self.how)
+
+
+@pytest.mark.parametrize("leaves", [False, True])
+@pytest.mark.parametrize("how", ["deepcopy", "pickle"])
+def test_a_copy_made_in_the_recurring_call_of_an_agent(how, leaves):
+    """The call goes on in the copy, unless the agent has left the model."""
+    model = Model(rng=42)
+    model.visits = []
+    Visitor(model, how, leaves)
+    model.run_until(5)
+    ahead = model.ahead
+    ahead.run_until(5)
+    assert ahead.visits == model.visits
+    assert ahead.random.getstate() == model.random.getstate()
 
 
 def test_a_paused_generator_stays_paused_in_a_copy():
