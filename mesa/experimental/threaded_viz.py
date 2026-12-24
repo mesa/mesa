@@ -9,9 +9,9 @@ pace and draws them, so all components always show the same time, and none is dr
 while events at that time still have to run.
 
 When the queue is full, the model waits. Pausing therefore only means that Solara
-stops taking entries, and a single step means that it takes one. For a model with a
-``step`` method an entry is a step. For an event-driven model it is a time at which
-something happened.
+stops taking entries, and a single step means that it takes one. There is an entry at
+the start and after each time unit, and one for each time in between at which something
+happened.
 
 Stepping back shows an entry that was shown before. The model doesn't go back with it.
 Going forward again first shows the entries that were kept, and then takes new ones.
@@ -386,7 +386,9 @@ def ThreadedViz(
     Args:
         make_model: creates the model, at the start and on every reset. Each
             browser session gets its own model. It is called with the current value
-            of each of the ``model_params``.
+            of each of the ``model_params``. After a reset the old model still
+            finishes the step it is in, so more than one model can run at the same
+            time. They shouldn't write to the same file.
         components: what to show.
         model_params: parameters of the model, in the same form as for ``SolaraViz``.
             A changed value is used from the next reset.

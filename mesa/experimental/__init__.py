@@ -6,6 +6,8 @@ their APIs may change between releases without following semantic versioning.
 
 Current experimental modules:
     mesa_signals: Reactive programming capabilities for tracking state changes
+    threaded_viz: Solara page for a model that runs on its own thread. Needs the
+        ``viz`` extra, so it has to be imported explicitly
 
 Notes:
     - Features in this package may be changed or removed without notice
