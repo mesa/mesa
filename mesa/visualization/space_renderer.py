@@ -457,7 +457,7 @@ class SpaceRenderer:
     def render(self, agent_portrayal=None, property_layer_portrayal=None, **kwargs):
         """Render the complete space with structure, agents, and property layers.
 
-        Calling it again shows the current state of the model.
+        Calling it again shows the current state of the model. The space is drawn again, so axis limits set by the user are reset.
 
         Args:
             agent_portrayal: (Deprecated) Function for agent portrayal. Use setup_agents() instead.
