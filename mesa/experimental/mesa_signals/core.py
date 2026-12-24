@@ -279,6 +279,7 @@ class ComputedState:
     __slots__ = [
         "__weakref__",
         "dependencies",
+        "explicit_dependency_changed",
         "func",
         "is_dirty",
         "name",
@@ -307,6 +308,7 @@ class ComputedState:
         self.func = func
         self.value = None
         self.is_dirty = True
+        self.explicit_dependency_changed = False
         self.parents: weakref.WeakKeyDictionary[HasEmitters, dict[str, Any]] = (
             weakref.WeakKeyDictionary()
         )
@@ -318,17 +320,29 @@ class ComputedState:
                     obs_name = dep_spec[0]
                     signal_types = dep_spec[1:]
                     for signal_type in signal_types:
-                        owner.observe(obs_name, signal_type, self._set_dirty)
+                        owner.observe(
+                            obs_name,
+                            signal_type,
+                            self._set_dirty_from_explicit_dependency,
+                        )
                         self.dependencies.append((obs_name, signal_type))
                 elif isinstance(dep_spec, tuple) and len(dep_spec) == 1:
                     obs_name = dep_spec[0]
-                    owner.observe(obs_name, ALL, self._set_dirty)
+                    owner.observe(
+                        obs_name, ALL, self._set_dirty_from_explicit_dependency
+                    )
                     self.dependencies.append((obs_name, ALL))
 
     def _set_dirty(self, signal):
         if not self.is_dirty:
             self.is_dirty = True
             self.owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
+
+    def _set_dirty_from_explicit_dependency(self, signal):
+        # There is no recorded value to compare for an explicit dependency, so its
+        # signal always leads to a new evaluation.
+        self.explicit_dependency_changed = True
+        self._set_dirty(signal)
 
     def _record_access(
         self, parent: HasEmitters, name: str, current_value: Any
@@ -390,6 +404,7 @@ class ComputedState:
             p.observe(attr, ALL, self._set_dirty)
 
         self.is_dirty = False
+        self.explicit_dependency_changed = False
         return self.value
 
     def __deepcopy__(self, memo: dict[int, Any]) -> ComputedState:
@@ -402,6 +417,7 @@ class ComputedState:
         copied.func = self.func
         copied.value = copy.deepcopy(self.value, memo)
         copied.is_dirty = self.is_dirty
+        copied.explicit_dependency_changed = self.explicit_dependency_changed
         copied.dependencies = copy.deepcopy(self.dependencies, memo)
         copied.parents = weakref.WeakKeyDictionary(
             {
@@ -422,6 +438,7 @@ class ComputedState:
             "_from_computed_property": is_computed_prop,
             "value": self.value,
             "is_dirty": self.is_dirty,
+            "explicit_dependency_changed": self.explicit_dependency_changed,
             "dependencies": self.dependencies,
             "parents": list(self.parents.items()),
         }
@@ -437,6 +454,7 @@ class ComputedState:
             self.func = state["func"]
         self.value = state["value"]
         self.is_dirty = state["is_dirty"]
+        self.explicit_dependency_changed = state["explicit_dependency_changed"]
         self.dependencies = state["dependencies"]
         self.parents = weakref.WeakKeyDictionary(state["parents"])
 
@@ -512,8 +530,8 @@ def computed_property(
             if state.is_dirty:
                 changed = False
 
-                # Check if parents actually changed
-                if not state.parents:
+                # Check if an explicit dependency or a parent actually changed
+                if state.explicit_dependency_changed or not state.parents:
                     changed = True
                 else:
                     for parent, observations in state.parents.items():

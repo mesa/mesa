@@ -852,6 +852,111 @@ def test_computed_property_dependencies():
     assert agent.count_all == 3
 
 
+class CrowdModel(Model):
+    """A model with a computed property that has an explicit and a dynamic dependency."""
+
+    capacity = Observable()
+
+    def __init__(self):  # noqa: D107
+        super().__init__()
+        self.capacity = 10
+
+    @computed_property(dependencies=[("agents", ModelSignals.AGENT_ADDED)])
+    def pressure(self):  # noqa: D102
+        return len(self.agents) / self.capacity
+
+
+def test_explicit_emit_dependency_recomputes_with_dynamic_dependency():
+    """Test recomputation with an explicit model signal and a dynamic Observable dependency."""
+    model = CrowdModel()
+
+    Agent.create_agents(model, 3)
+    assert model.pressure == pytest.approx(0.3)
+
+    Agent.create_agents(model, 2)
+    assert model.pressure == pytest.approx(0.5)
+
+
+def test_dynamic_dependency_recomputes():
+    """Test that changes to dynamically tracked dependencies trigger recomputation."""
+
+    class Model(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def total(self):
+            return self.a + self.b
+
+    model = Model()
+    model.a = 1
+    model.b = 2
+
+    assert model.total == 3
+
+    model.b = 5
+
+    assert model.total == 6
+
+
+def test_computed_property_skips_recompute_when_dependency_changes_back():
+    """Test recomputation when a dependency changes and returns to its original value."""
+    evaluations = []
+
+    class Model(HasEmitters):
+        a = Observable()
+
+        @computed_property
+        def total(self):
+            evaluations.append(1)
+            return self.a * 2
+
+    model = Model()
+    model.a = 1
+
+    assert model.total == 2
+    assert len(evaluations) == 1
+
+    model.a = 2
+    model.a = 1
+
+    assert model.total == 2
+    assert len(evaluations) == 1
+
+
+def test_computed_property_chain_stops_at_unchanged_value():
+    """A level that returns the same value doesn't cause a new evaluation above it."""
+    evaluations = []
+
+    class Chain(HasEmitters):
+        a = Observable()
+
+        @computed_property
+        def first(self):
+            evaluations.append("first")
+            return self.a * 2
+
+        @computed_property
+        def second(self):
+            evaluations.append("second")
+            return self.first > 0
+
+        @computed_property
+        def third(self):
+            evaluations.append("third")
+            return not self.second
+
+    chain = Chain()
+    chain.a = 1
+    assert chain.third is False
+    assert sorted(evaluations) == ["first", "second", "third"]
+
+    evaluations.clear()
+    chain.a = 2
+    assert chain.third is False
+    assert evaluations == ["first", "second"]
+
+
 def test_ObservableList_negative_index_normalization():
     """Test that __setitem__ with negative index emits normalized positive index."""
 
@@ -2019,6 +2124,23 @@ class CopyListener:
 
 def _pickle_round_trip(obj):
     return pickle.loads(pickle.dumps(obj))  # noqa: S301
+
+
+@pytest.mark.parametrize("copy_model", [copy.deepcopy, _pickle_round_trip])
+@pytest.mark.parametrize("signal_before_copy", [True, False])
+def test_explicit_dependency_after_copy(copy_model, signal_before_copy):
+    """A copy recomputes for an explicit dependency that signals before or after copying."""
+    model = CrowdModel()
+    Agent.create_agents(model, 3)
+    assert model.pressure == pytest.approx(0.3)
+
+    if signal_before_copy:
+        Agent.create_agents(model, 2)
+    copied = copy_model(model)
+    if not signal_before_copy:
+        Agent.create_agents(copied, 2)
+
+    assert copied.pressure == pytest.approx(0.5)
 
 
 copiers = pytest.mark.parametrize(
