@@ -7,6 +7,7 @@ from unittest import mock
 import pytest
 
 from mesa import Agent, Model
+from mesa.experimental.actions import Action, HasActions
 from mesa.time import events
 from mesa.time.events import Schedule
 
@@ -102,6 +103,35 @@ def test_executed_events_name_the_function_its_agent_and_the_time(debug):
         r.model_time for r in debug.records if "executing Walker" in r.getMessage()
     ]
     assert times == [2, 3]
+
+
+class Sheep(HasActions, Agent):
+    """An agent that can start actions."""
+
+
+class Graze(Action):
+    """An action that also schedules a method of its own."""
+
+    def on_start(self):
+        """Look around while grazing."""
+        self.model.schedule_event(self.look_around, after=1)
+
+    def look_around(self):
+        """Do nothing; only the call matters."""
+
+
+def test_an_event_of_an_action_names_the_action_and_its_agent(debug):
+    """Actions that end at the same time can be told apart in the log."""
+    model = Model(rng=1)
+    first, second = Sheep(model), Sheep(model)
+    first.start_action(Graze(first, duration=3))
+    second.start_action(Action(second, duration=3, name="move to food"))
+    model.run_until(3)
+    assert [m for m in messages(debug) if " of action " in m] == [
+        f"t=1.0 executing Graze.look_around of action 'Graze' of agent {first.unique_id}",
+        f"t=3.0 executing Action._do_complete of action 'Graze' of agent {first.unique_id}",
+        f"t=3.0 executing Action._do_complete of action 'move to food' of agent {second.unique_id}",
+    ]
 
 
 def test_a_step_names_the_model_step_not_the_generator(debug):

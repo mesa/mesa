@@ -72,6 +72,10 @@ def _describe(function: Callable[..., Any]) -> str:
     """
     unwrapped, owner = get_owner(function)
     name = _name_of(unwrapped)
+    # An action has no unique_id, so it says which one it is, and of which agent
+    label = getattr(owner, "_log_label", None)
+    if label is not None:
+        return f"{name} of {label}"
     unique_id = getattr(owner, "unique_id", None)
     return name if unique_id is None else f"{name} of agent {unique_id}"
 
