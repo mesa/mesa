@@ -1082,6 +1082,29 @@ def test_matplotlib_backend_draw_property():
         )
 
 
+def test_matplotlib_backend_property_layer_colorbar_opens_no_pyplot_figure():
+    """The colorbar goes on the renderer's figure, without opening a pyplot one.
+
+    A pyplot figure stays open, so a notebook would show it as an extra, empty
+    figure under the cell.
+    """
+    plt.close("all")
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+
+    _, cbar = mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=True),  # noqa: E741
+    )
+
+    assert cbar.ax.figure is mb.ax.figure
+    assert plt.get_fignums() == []
+
+
 def test_matplotlib_backend_draw_property_layer_with_nan():
     """A single NaN cell stays transparent without hiding the rest of the layer."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
@@ -1512,14 +1535,14 @@ def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
     space.create_property_layer("layer_b", default_value=1.0)
 
     created_colorbars = []
-    original_colorbar = plt.colorbar
+    original_colorbar = mb.ax.figure.colorbar
 
     def track_colorbar(*args, **kwargs):
         colorbar = original_colorbar(*args, **kwargs)
         created_colorbars.append(colorbar)
         return colorbar
 
-    monkeypatch.setattr(plt, "colorbar", track_colorbar)
+    monkeypatch.setattr(mb.ax.figure, "colorbar", track_colorbar)
 
     result = mb.draw_property_layer(
         space,
@@ -1860,8 +1883,8 @@ def test_backend_collect_agent_data_projects_3d_continuous_positions(backend_cls
         random=model.random,
     )
 
-    ContinuousSpaceAgent(space, model, position=[0.1, 0.2, 0.3])
-    ContinuousSpaceAgent(space, model, position=[0.4, 0.5, 0.6])
+    ContinuousSpaceAgent(model, space, position=[0.1, 0.2, 0.3])
+    ContinuousSpaceAgent(model, space, position=[0.4, 0.5, 0.6])
 
     def agent_portrayal(agent):
         return AgentPortrayalStyle(

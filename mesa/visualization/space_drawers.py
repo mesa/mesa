@@ -10,7 +10,6 @@ from itertools import pairwise
 
 import altair as alt
 import matplotlib.pyplot as plt
-import networkx as nx
 import numpy as np
 import pandas as pd
 from matplotlib import rcParams
@@ -519,21 +518,19 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         self.x_spacing = np.sqrt(3) * size
         self.y_spacing = 1.5 * size
 
-        x_max = self.space.width * self.x_spacing + (self.space.height % 2) * (
-            self.x_spacing / 2
-        )
-        y_max = self.space.height * self.y_spacing
-
-        x_padding = size * np.sqrt(3) / 2
-        y_padding = size
+        x_margin = 0.8 * size * np.sqrt(3) / 2
+        y_margin = 0.5 * size
 
         self.hexagons = self._get_hexmesh(size)
+        vertices = np.concatenate(self.hexagons)
+        x_min, y_min = vertices.min(axis=0)
+        x_max, y_max = vertices.max(axis=0)
 
-        # Parameters for visualization limits
-        self.viz_xmin = -1.8 * x_padding
-        self.viz_xmax = x_max
-        self.viz_ymin = -1.8 * y_padding
-        self.viz_ymax = y_max
+        # Parameters for visualization limits, with equal margins on opposite sides
+        self.viz_xmin = x_min - x_margin
+        self.viz_xmax = x_max + x_margin
+        self.viz_ymin = y_min - y_margin
+        self.viz_ymax = y_max + y_margin
 
     def _get_hexmesh(self, size: float = 1.0) -> list[list[tuple[float, float]]]:
         """Generate hexagon vertices for the mesh. Returns list of list of vertex coordinates for each hexagon."""
@@ -733,6 +730,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         Returns:
             The modified axes object.
         """
+        import networkx as nx  # noqa: PLC0415
+
         fig_kwargs = {
             "figsize": draw_space_kwargs.pop("figsize", (8, 8)),
             "dpi": draw_space_kwargs.pop("dpi", 100),

@@ -41,6 +41,16 @@ if TYPE_CHECKING:
 IfExists = Literal["replace", "fail"]
 
 
+def _quote_identifier(name: str) -> str:
+    """Return ``name`` as a quoted SQL identifier.
+
+    Embedded double quotes are doubled, which is how SQLite escapes them
+    inside a quoted identifier, so dataset and column names containing a
+    double quote still produce valid SQL.
+    """
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _check_window_size(window_size: int | None) -> int | None:
     """Return the window size, or raise if it is not a positive number or None."""
     if window_size is not None and window_size <= 0:
@@ -335,12 +345,12 @@ class ParquetDataRecorder(BaseDataRecorder):
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize buffer for dataset."""
-        self.buffers[dataset_name] = []
-        self._buffered_rows[dataset_name] = 0
-        self._has_written[dataset_name] = False
         filepath = self.output_dir / f"{dataset_name}.parquet"
         if self.if_exists == "fail" and filepath.exists():
             raise ValueError(f"Dataset file already exists: {filepath}")
+        self.buffers[dataset_name] = []
+        self._buffered_rows[dataset_name] = 0
+        self._has_written[dataset_name] = False
 
     def _store_dataset_snapshot(
         self,
@@ -365,7 +375,7 @@ class ParquetDataRecorder(BaseDataRecorder):
                 and not removed_from_buffer
                 and filepath.exists()
             ):
-                table = pq.read_table(filepath)
+                table = pq.read_table(filepath, partitioning=None)
                 table = table.filter(pc.not_equal(table[TIME_FIELD.name], float(time)))
                 pq.write_table(table, filepath, compression="snappy")
 
@@ -402,7 +412,7 @@ class ParquetDataRecorder(BaseDataRecorder):
         if not self._has_written[name] or not filepath.exists():
             return self._to_dataframe(name, [])
 
-        return pq.read_table(filepath).to_pandas()
+        return pq.read_table(filepath, partitioning=None).to_pandas()
 
     def clear(self, dataset_name: str | None = None) -> None:
         """Clear recorded data by deleting the Parquet file(s).
@@ -461,7 +471,8 @@ def _write_buffer(buffer: list, filepath: pathlib.Path, append: bool = True) -> 
     table = _concat_snapshots([snapshot for _, snapshot in buffer])
     if append and filepath.exists():
         table = pa.concat_tables(
-            [pq.read_table(filepath), table], promote_options="default"
+            [pq.read_table(filepath, partitioning=None), table],
+            promote_options="default",
         )
     pq.write_table(table, filepath, compression="snappy")
     buffer.clear()
@@ -525,11 +536,6 @@ class SQLDataRecorder(BaseDataRecorder):
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize SQL table metadata."""
-        self.metadata[dataset_name] = {
-            "table_created": False,
-            "columns": [],
-            "has_written": False,
-        }
         if self.if_exists == "fail":
             exists = self.conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -537,6 +543,11 @@ class SQLDataRecorder(BaseDataRecorder):
             ).fetchone()
             if exists:
                 raise ValueError(f"Dataset table already exists: {dataset_name}")
+        self.metadata[dataset_name] = {
+            "table_created": False,
+            "columns": [],
+            "has_written": False,
+        }
 
     def _store_dataset_snapshot(
         self,
@@ -551,7 +562,7 @@ class SQLDataRecorder(BaseDataRecorder):
             if is_overwrite and metadata["has_written"] and metadata["table_created"]:
                 with self.conn:
                     self.conn.execute(
-                        f'DELETE FROM "{dataset_name}" WHERE time = ?',  # noqa: S608
+                        f"DELETE FROM {_quote_identifier(dataset_name)} WHERE time = ?",  # noqa: S608
                         (time,),
                     )
             return
@@ -565,12 +576,14 @@ class SQLDataRecorder(BaseDataRecorder):
                     if not self.conn.in_transaction:
                         self.conn.execute("BEGIN")
                     if self.if_exists == "replace":
-                        self.conn.execute(f'DROP TABLE IF EXISTS "{dataset_name}"')
+                        self.conn.execute(
+                            f"DROP TABLE IF EXISTS {_quote_identifier(dataset_name)}"
+                        )
                     metadata["table_created"] = False
                     metadata["columns"] = []
                 elif is_overwrite and metadata["table_created"]:
                     self.conn.execute(
-                        f'DELETE FROM "{dataset_name}" WHERE time = ?',  # noqa: S608
+                        f"DELETE FROM {_quote_identifier(dataset_name)} WHERE time = ?",  # noqa: S608
                         (time,),
                     )
 
@@ -586,20 +599,22 @@ class SQLDataRecorder(BaseDataRecorder):
     def _create_table(self, dataset_name: str, schema: pa.Schema) -> None:
         """Create the table for a dataset, with column types from the schema."""
         col_defs = ", ".join(
-            f'"{field.name}" {_SQL_TYPES.get(field.type, "")}'.rstrip()
+            f"{_quote_identifier(field.name)} {_SQL_TYPES.get(field.type, '')}".rstrip()
             for field in schema
         )
-        self.conn.execute(f'CREATE TABLE "{dataset_name}" ({col_defs})')
+        self.conn.execute(
+            f"CREATE TABLE {_quote_identifier(dataset_name)} ({col_defs})"
+        )
         self.metadata[dataset_name]["table_created"] = True
         self.metadata[dataset_name]["columns"] = schema.names
 
     def _insert(self, dataset_name: str, snapshot: Snapshot) -> None:
         """Insert the rows of a snapshot."""
-        names = ", ".join(f'"{name}"' for name in snapshot.schema.names)
+        names = ", ".join(_quote_identifier(name) for name in snapshot.schema.names)
         placeholders = ", ".join("?" * snapshot.num_columns)
         rows = zip(*(column.to_pylist() for column in snapshot.columns))
         self.conn.executemany(
-            f'INSERT INTO "{dataset_name}" ({names}) VALUES ({placeholders})',  # noqa: S608
+            f"INSERT INTO {_quote_identifier(dataset_name)} ({names}) VALUES ({placeholders})",  # noqa: S608
             rows,
         )
 
@@ -612,8 +627,10 @@ class SQLDataRecorder(BaseDataRecorder):
             return self._to_dataframe(name, [])
 
         schema = self.registry.datasets[name].schema.insert(0, TIME_FIELD)
-        names = ", ".join(f'"{column}"' for column in schema.names)
-        rows = self.conn.execute(f'SELECT {names} FROM "{name}"').fetchall()  # noqa: S608
+        names = ", ".join(_quote_identifier(column) for column in schema.names)
+        rows = self.conn.execute(
+            f"SELECT {names} FROM {_quote_identifier(name)}"  # noqa: S608
+        ).fetchall()
         columns = list(zip(*rows)) if rows else [()] * len(schema)
         arrays = []
         for column_field, values in zip(schema, columns):
@@ -643,7 +660,7 @@ class SQLDataRecorder(BaseDataRecorder):
             names = [dataset_name]
 
         for name in names:
-            self.conn.execute(f'DROP TABLE IF EXISTS "{name}"')
+            self.conn.execute(f"DROP TABLE IF EXISTS {_quote_identifier(name)}")
             self.metadata[name]["table_created"] = False
             self.metadata[name]["columns"] = []
             self.metadata[name]["has_written"] = False
@@ -656,7 +673,9 @@ class SQLDataRecorder(BaseDataRecorder):
 
         for name, meta in self.metadata.items():
             if meta["table_created"]:
-                cursor = self.conn.execute(f'SELECT COUNT(*) FROM "{name}"')  # noqa: S608
+                cursor = self.conn.execute(
+                    f"SELECT COUNT(*) FROM {_quote_identifier(name)}"  # noqa: S608
+                )
                 row_count = cursor.fetchone()[0]
             else:
                 row_count = 0
