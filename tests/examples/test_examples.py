@@ -4,6 +4,8 @@ import gc
 import importlib
 import math
 import random
+import subprocess
+import sys
 import weakref
 
 import numpy as np
@@ -205,6 +207,22 @@ def test_boid_flockers():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_importing_examples_leaves_sys_path_alone(tmp_path):
+    """Importing mesa.examples does not add folders to sys.path."""
+    code = (
+        "import sys; before = list(sys.path); import mesa.examples; "
+        "print(sys.path == before)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "True"
 
 
 def test_boid_initial_headings():
