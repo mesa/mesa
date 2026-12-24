@@ -4,6 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from mesa import Model
+from mesa.experimental.data_collection import DataRecorder
 from mesa.experimental.mesa_signals import (
     HasEmitters,
     ListSignals,
@@ -1195,3 +1197,31 @@ def test_batch_flush_handler_cycle_raises_recursion_error():
     obj.observe("y", ObservableSignals.CHANGED, handler)
     obj.y = obj.y + 1
     handler.assert_called_once()
+
+
+def test_batch_flush_handler_runs_model_without_missing_recorder_times():
+    """A handler calling model.run_for() during a batch flush records every time step."""
+
+    class TrackedModel(Model):
+        x = Observable(fallback_value=0)
+
+        def __init__(self):
+            super().__init__()
+            self.recorder = DataRecorder(self)
+            self.data_registry.track_model(self, "model_data", "x").record(
+                self.recorder
+            )
+
+    model = TrackedModel()
+
+    def on_x(msg):
+        model.run_for(3)
+        model.stop()
+
+    model.observe("x", ObservableSignals.CHANGED, on_x)
+
+    with model.batch():
+        model.x = 1
+
+    df = model.recorder.get_table_dataframe("model_data")
+    assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
