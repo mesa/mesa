@@ -205,43 +205,35 @@ def test_without_repeats_a_change_by_hand_waits_for_an_event():
     assert _rows(recorder, field="value") == [(0.0, 0), (1.0, 1), (10.0, 101)]
 
 
-def test_a_run_interrupted_by_an_error_takes_the_snapshots_again():
-    """An error in a TIME_ADVANCING handler doesn't leave rows from the failed advance.
+def test_announcing_again_takes_the_snapshots_again():
+    """A handler that schedules an event before the announced time is recorded.
 
-    The recorder takes the snapshots for 2, 3 and 4 when time is announced
-    from 2 to 5. The next handler then raises, so time doesn't move on. The
-    value is then changed by hand. When the run continues, time is announced
-    again from 2, and the snapshots are taken again, so they hold the value as
-    it is when time actually moves on.
+    The first announcement from 0 is to 5. The handler then schedules an event
+    at 2, so the model announces again from 0, now to 2. The snapshots taken for
+    2, 3 and 4 at the first announcement are discarded and taken again once the
+    event at 2 has run.
     """
 
     class Model2(Jumper):
-        raised = False
-
         def on_advancing(self, signal):
-            if self.time == 2 and not self.raised:
-                self.raised = True
-                raise ValueError("interrupted")
+            if self.time == 0 and signal.additional_kwargs["new_time"] == 5:
+                self.schedule_event(self.increase, at=2)
 
-    model = Model2([2, 5])
+    model = Model2([5])
     recorder = DataRecorder(model, {"state": RecordingPolicy()})
     model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
 
-    with pytest.raises(ValueError, match="interrupted"):
-        model.run_until(6)
-    assert model.time == 2.0
-    model.value = 10
     model.run_until(6)
     model.stop()
 
     assert _rows(recorder, field="value") == [
         (0.0, 0),
         (1.0, 0),
-        (2.0, 10),
-        (3.0, 10),
-        (4.0, 10),
-        (5.0, 11),
-        (6.0, 11),
+        (2.0, 1),
+        (3.0, 1),
+        (4.0, 1),
+        (5.0, 2),
+        (6.0, 2),
     ]
 
 
