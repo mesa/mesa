@@ -1023,6 +1023,35 @@ class TestAgentRemoval:
         assert second.state is ActionState.CANCELED
         assert pending.state is ActionState.PENDING
 
+    def test_remove_skips_actions_already_canceled_by_a_hook(self, mocker):
+        model, agent = make_model_and_agent()
+
+        class CancelsOther(Action):
+            def on_cancel(self):
+                other.cancel()
+
+        first = agent.start_action(CancelsOther(agent))
+        first.interrupt()
+        other = agent.start_action(TrackedAction(agent))
+        other.interrupt()
+        on_cancel = mocker.spy(other, "on_cancel")
+
+        agent.remove()
+
+        assert first.state is ActionState.CANCELED
+        assert other.state is ActionState.CANCELED
+        on_cancel.assert_called_once_with()
+        assert agent not in model.agents
+
+        started_actions = mocker.spy(agent._started_actions, "values")
+        base_remove = mocker.spy(Agent, "remove")
+        agent.remove()
+
+        started_actions.assert_not_called()
+        base_remove.assert_called_once_with(agent)
+        on_cancel.assert_called_once_with()
+        assert agent not in model.agents
+
     def test_dropped_interrupted_action_is_not_kept_alive(self):
         model, agent = make_model_and_agent()
         action = agent.start_action(TrackedAction(agent))

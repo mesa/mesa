@@ -767,20 +767,21 @@ class HasActions:
         self._check_lifecycle_call()
         if self._canceling_for_removal:
             return  # a hook removed the agent while its removal was running
-        self._actions_closed = True
-        self._canceling_for_removal = True
-        try:
-            if self._wake_event is not None:
-                self._wake_event.cancel()
-                self._wake_event = None
-                self._wake_previous = None
-            if self._current_action is not None:
-                self._current_action._cancel()
-            for action in list(self._started_actions.values()):
-                if action.state is ActionState.INTERRUPTED:
-                    action._cancel()
-        finally:
-            self._canceling_for_removal = False
+        if not getattr(self, "_removed", False):
+            self._actions_closed = True
+            self._canceling_for_removal = True
+            try:
+                if self._wake_event is not None:
+                    self._wake_event.cancel()
+                    self._wake_event = None
+                    self._wake_previous = None
+                if self._current_action is not None:
+                    self._current_action._cancel()
+                for action in list(self._started_actions.values()):
+                    if action.state is ActionState.INTERRUPTED:
+                        action._cancel()
+            finally:
+                self._canceling_for_removal = False
         super().remove()
 
     def start_action(self, action: Action) -> Action:
