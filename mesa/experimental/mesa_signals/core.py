@@ -278,6 +278,7 @@ class ComputedState:
 
     __slots__ = [
         "__weakref__",
+        "_dependency_dirty",
         "dependencies",
         "func",
         "is_dirty",
@@ -307,6 +308,7 @@ class ComputedState:
         self.func = func
         self.value = None
         self.is_dirty = True
+        self._dependency_dirty = False
         self.parents: weakref.WeakKeyDictionary[HasEmitters, dict[str, Any]] = (
             weakref.WeakKeyDictionary()
         )
@@ -318,12 +320,18 @@ class ComputedState:
                     obs_name = dep_spec[0]
                     signal_types = dep_spec[1:]
                     for signal_type in signal_types:
-                        owner.observe(obs_name, signal_type, self._set_dirty)
+                        owner.observe(obs_name, signal_type, self._set_dependency_dirty)
                         self.dependencies.append((obs_name, signal_type))
                 elif isinstance(dep_spec, tuple) and len(dep_spec) == 1:
                     obs_name = dep_spec[0]
-                    owner.observe(obs_name, ALL, self._set_dirty)
+                    owner.observe(obs_name, ALL, self._set_dependency_dirty)
                     self.dependencies.append((obs_name, ALL))
+
+    def _set_dependency_dirty(self, signal):
+        # Explicit dependencies are not tracked in self.parents, so mark that
+        # recomputation cannot be skipped even if tracked Observables are unchanged.
+        self._dependency_dirty = True
+        self._set_dirty(signal)
 
     def _set_dirty(self, signal):
         if not self.is_dirty:
@@ -390,6 +398,7 @@ class ComputedState:
             p.observe(attr, ALL, self._set_dirty)
 
         self.is_dirty = False
+        self._dependency_dirty = False
         return self.value
 
     def __deepcopy__(self, memo: dict[int, Any]) -> ComputedState:
@@ -402,6 +411,7 @@ class ComputedState:
         copied.func = self.func
         copied.value = copy.deepcopy(self.value, memo)
         copied.is_dirty = self.is_dirty
+        copied._dependency_dirty = self._dependency_dirty
         copied.dependencies = copy.deepcopy(self.dependencies, memo)
         copied.parents = weakref.WeakKeyDictionary(
             {
@@ -422,6 +432,7 @@ class ComputedState:
             "_from_computed_property": is_computed_prop,
             "value": self.value,
             "is_dirty": self.is_dirty,
+            "_dependency_dirty": self._dependency_dirty,
             "dependencies": self.dependencies,
             "parents": list(self.parents.items()),
         }
@@ -437,6 +448,7 @@ class ComputedState:
             self.func = state["func"]
         self.value = state["value"]
         self.is_dirty = state["is_dirty"]
+        self._dependency_dirty = state.get("_dependency_dirty", False)
         self.dependencies = state["dependencies"]
         self.parents = weakref.WeakKeyDictionary(state["parents"])
 
@@ -512,8 +524,8 @@ def computed_property(
             if state.is_dirty:
                 changed = False
 
-                # Check if parents actually changed
-                if not state.parents:
+                # Check if an explicit dependency fired or parents actually changed
+                if state._dependency_dirty or not state.parents:
                     changed = True
                 else:
                     for parent, observations in state.parents.items():

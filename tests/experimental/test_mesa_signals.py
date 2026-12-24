@@ -852,6 +852,52 @@ def test_computed_property_dependencies():
     assert agent.count_all == 3
 
 
+def test_computed_property_dependencies_with_observable():
+    """Explicit dependencies still recompute when tracked Observables are unchanged."""
+
+    class MockAgent(Agent, HasEmitters):
+        scale = Observable()
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.scale = 2
+            self.payload = 1
+            self.eval_count = 0
+
+        @emit("test", "test_signal")
+        def fire_event(self, payload):
+            self.payload = payload
+
+        @computed_property(dependencies=[("test", "test_signal")])
+        def reactive_state(self):
+            self.eval_count += 1
+            return self.scale * self.payload
+
+    model = Model(rng=42)
+    agent = MockAgent(model)
+
+    assert agent.reactive_state == 2
+    assert agent.eval_count == 1
+
+    # Explicit dependency fires while Observable `scale` stays unchanged.
+    agent.fire_event(5)
+    assert agent.reactive_state == 10
+    assert agent.eval_count == 2
+
+    # Observable changes and reverts without explicit dependency firing: skip recompute.
+    agent.scale = 3
+    agent.scale = 2
+    assert agent.reactive_state == 10
+    assert agent.eval_count == 2
+
+    # Observable changes and reverts while explicit dependency also fires: must recompute.
+    agent.scale = 3
+    agent.fire_event(7)
+    agent.scale = 2
+    assert agent.reactive_state == 14
+    assert agent.eval_count == 3
+
+
 def test_ObservableList_negative_index_normalization():
     """Test that __setitem__ with negative index emits normalized positive index."""
 
