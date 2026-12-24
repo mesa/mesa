@@ -1155,6 +1155,25 @@ def test_sql_recorder_store_empty_list():
     assert len(df) == 0
 
 
+def test_sql_recorder_dataset_name_with_double_quote():
+    """A dataset name containing a double quote is escaped in SQL identifiers."""
+    model = Model()
+    MockAgent.create_agents(model, 2, [1.0, 2.0])
+    for agent in model.agents:
+        setattr(agent, 'siz"e', 3)
+    model.data_registry.track_agents(model.agents, 'we"ird', fields=["value", 'siz"e'])
+
+    recorder = SQLDataRecorder(model, {'we"ird': RecordingPolicy()}, db_path=":memory:")
+    recorder.collect()
+
+    df = recorder.get_table_dataframe('we"ird')
+    assert sorted(df["value"].tolist()) == [1.0, 2.0]
+    assert df['siz"e'].tolist() == [3, 3]
+    assert recorder.summary()['we"ird']["rows"] == 2
+    recorder.clear('we"ird')
+    assert len(recorder.get_table_dataframe('we"ird')) == 0
+
+
 def test_sql_recorder_numpy_with_time_column():
     """Test SQL recorder with Numpy data."""
     model = MockModel(n=2)
