@@ -2608,13 +2608,79 @@ def test_computed_state_pickle_without_computed_property():
     state = ComputedState(holder, "manual", _manual_computation)
     assert state.evaluate() == 6
 
-    restored = pickle.loads(pickle.dumps(state))  # noqa: S301
+    # A state doesn't keep its owner alive, so the owner is pickled along with it
+    restored_holder, restored = pickle.loads(pickle.dumps((holder, state)))  # noqa: S301
     assert restored.func is _manual_computation
     assert restored.value == 6
-    assert restored.owner.value == 3
+    assert restored.owner is restored_holder
 
-    restored.owner.value = 4
+    restored_holder.value = 4
     assert restored.evaluate() == 8
+
+
+class ListHolder(HasEmitters):
+    """Holder of a list; defined here so pickle can find it."""
+
+    items = ObservableList()
+
+    def __init__(self):
+        """Create the holder."""
+        super().__init__()
+        self.items = [1]
+
+
+@copiers
+def test_observable_list_follows_the_copy_of_its_owner(copier):
+    """The list of a copied object sends its signals through the copy."""
+    holder = ListHolder()
+    holder_copy = copier(holder)
+    holder_copy.items.append(2)
+
+    assert holder.items == [1]
+    assert holder_copy.items == [1, 2]
+    assert holder_copy.items.owner is holder_copy
+
+
+@pytest.mark.parametrize("uses", ["computed_property", "ObservableList"])
+def test_removed_agent_stops_reacting_without_garbage_collector(uses):
+    """Mesa itself doesn't keep a removed agent alive, so its handlers stop.
+
+    Otherwise they are called until Python's garbage collector runs, and the results
+    of a model depend on when that happens.
+    """
+
+    class Citizen(Agent, HasEmitters):
+        trips = ObservableList()
+
+        def __init__(self, model):
+            super().__init__(model)
+            model.observe("news", ObservableSignals.CHANGED, self.react)
+            if uses == "ObservableList":
+                self.trips = []
+            else:
+                assert self.mood == 0
+
+        @computed_property
+        def mood(self):
+            return self.model.news * 2
+
+        def react(self, signal):
+            reactions.append(self.unique_id)
+
+    class Country(Model):
+        news = Observable(fallback_value=0)
+
+    reactions = []
+    model = Country(rng=42)
+    Citizen.create_agents(model, 2)
+
+    gc.disable()
+    try:
+        next(iter(model.agents)).remove()
+        model.news = 1
+    finally:
+        gc.enable()
+    assert reactions == [2]
 
 
 def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():

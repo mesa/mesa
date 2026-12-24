@@ -273,7 +273,27 @@ class Observable(BaseObservable):
             )
 
 
-class ComputedState:
+class _HasOwner:
+    """Refers to the object that holds it, without keeping that object alive.
+
+    A normal reference back to the owner would make a cycle. Python then doesn't free a
+    removed agent until its garbage collector runs. Until then, the agent's handlers are
+    still called, so the results of a model would depend on when that happens.
+    """
+
+    __slots__ = ["_owner_ref"]
+
+    @property
+    def owner(self) -> HasEmitters | None:
+        """The object that holds this, or None if there is none (anymore)."""
+        return self._owner_ref() if self._owner_ref is not None else None
+
+    @owner.setter
+    def owner(self, owner: HasEmitters | None) -> None:
+        self._owner_ref = weakref.ref(owner) if owner is not None else None
+
+
+class ComputedState(_HasOwner):
     """Internal class to hold the state of a computed property for a specific instance."""
 
     __slots__ = [
@@ -283,7 +303,6 @@ class ComputedState:
         "func",
         "is_dirty",
         "name",
-        "owner",
         "parents",
         "value",
     ]
