@@ -378,12 +378,14 @@ class Action:
                 or in a final state, if its agent was removed, or if its
                 agent is busy with another action.
             RuntimeError: If called for this agent from on_progress(),
-                on_stop() or a decision callable.
+                on_stop() or a decision callable, or if the
+                model has been stopped.
         """
         self.agent._check_lifecycle_call()
         if self._state is ActionState.ACTIVE:
             return False
         self.agent._check_not_removed()
+        self.model._check_not_stopped()
         if self._state is not ActionState.INTERRUPTED:
             hint = (
                 "Use agent.start_action() to start a PENDING action."
@@ -801,10 +803,12 @@ class HasActions:
                 restart), if the agent is busy, or if the resolved duration
                 or priority is invalid. The agent's slot is left as it was.
             RuntimeError: If called from on_progress(), on_stop() or a
-                decision callable of this agent's actions.
+                decision callable of this agent's actions, or if the model has
+                been stopped.
         """
         self._check_lifecycle_call()
         self._check_not_removed()
+        self.model._check_not_stopped()
         self._check_owner(action)
         if action.state is not ActionState.PENDING:
             hint = (
@@ -898,7 +902,8 @@ class HasActions:
                 interrupted, since it may depend on what on_interrupt()
                 changed.
             RuntimeError: If called from on_progress(), on_stop() or a
-                decision callable of this agent's actions.
+                decision callable of this agent's actions, or if the model has
+                been stopped.
 
         Notes:
             Passing the current action changes nothing and returns True,
@@ -911,6 +916,7 @@ class HasActions:
         """
         self._check_lifecycle_call()
         self._check_not_removed()
+        self.model._check_not_stopped()
         self._check_owner(new_action)
         if new_action is self._current_action:
             if new_action._is_due():
@@ -975,7 +981,13 @@ class HasActions:
             self._guarded_in = previous
 
     def _check_lifecycle_call(self) -> None:
-        """Raise RuntimeError if lifecycle calls are refused right now."""
+        """Raise RuntimeError if lifecycle calls are refused right now.
+
+        Lifecycle calls schedule or cancel events, which a handler of
+        TIME_ADVANCING may not do. Checking that here refuses the call before
+        anything has changed, rather than halfway through a transition.
+        """
+        self.model._event_list._check_unlocked()
         if self._guarded_in is not None:
             raise RuntimeError(
                 f"Can't start, interrupt, resume or cancel actions of agent "
@@ -1023,8 +1035,8 @@ class HasActions:
         """Called when the agent's action has ended and nothing replaced it.
 
         Fires for every way an action can end -- completion, interruption,
-        cancellation, failure -- but not on removal of the agent, as a
-        zero-delay ``Priority.LOW`` event
+        cancellation, failure -- but not on removal of the agent or on a
+        stopped model, as a zero-delay ``Priority.LOW`` event
         rather than synchronously, so every agent finishing at time t
         decides after all completions at t have run.
 
@@ -1062,7 +1074,8 @@ class HasActions:
         applied when the event runs rather than here, so it only warns about
         an agent that is still idle by then.
         """
-        if self._actions_closed:
+        # On a stopped model the wake would never run
+        if self._actions_closed or self.model.stopped:
             return
         self._wake_previous = previous
         if self._wake_event is not None:

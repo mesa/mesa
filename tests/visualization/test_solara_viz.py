@@ -2,6 +2,7 @@
 
 import random
 import re
+import threading
 import time
 import unittest
 from unittest.mock import Mock
@@ -215,6 +216,7 @@ def test_altair_plot_labels_steps_as_whole_numbers(mocker):
     axis = post_process.call_args.args[0].to_dict()["encoding"]["x"]["axis"]
     assert axis["tickMinStep"] == 1
     assert axis["format"] == "d"
+    assert axis["labelExpr"] == "datum.value % 1 === 0 ? datum.label : ''"
 
 
 @pytest.mark.parametrize(
@@ -1704,6 +1706,42 @@ def test_solara_viz_draws_property_layer_configured_after_render(backend):
         rc.close()
 
 
+def test_play_button_shows_play_after_the_model_stops(mocker):
+    """A model that stops while playing leaves the play button, not pause."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+
+    class StopsAfterThree(mesa.Model):
+        def step(self):
+            if self.time == 3:
+                self.stop()
+
+    model = StopsAfterThree(rng=42)
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            play_interval=solara.reactive(1),
+            render_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        deadline = time.monotonic() + 30
+        while rc.find(vw.Btn, children=["❚❚"]).widgets:
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        assert model.time == 3
+        play = rc.find(vw.Btn, children=["▶"]).widget
+        assert play.disabled
+        assert not rc.find(vw.Btn, children=["❚❚"]).widgets
+    finally:
+        rc.close()
+
+
 def test_playback_does_not_step_after_pause(mocker):
     """Pausing during the play interval must prevent further steps."""
     model = DummyModel()
@@ -1740,6 +1778,134 @@ def test_playback_does_not_step_after_pause(mocker):
         rc.find(vw.Btn, children=["Step"]).widget.click()
         assert model.time == 20
     finally:
+        rc.close()
+
+
+def test_pause_and_play_during_a_step_keeps_one_play_loop(mocker):
+    """Pausing and playing again while a step runs leaves one loop stepping."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+
+    class SlowModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.gate = threading.Semaphore(0)
+            self.entered = threading.Event()
+            self.count_lock = threading.Lock()
+            self.inside = self.most_inside = 0
+            self.threads = []
+
+        def step(self):
+            with self.count_lock:
+                self.inside += 1
+                self.most_inside = max(self.most_inside, self.inside)
+                self.threads.append(threading.get_ident())
+            self.entered.set()
+            self.gate.acquire()
+            super().step()
+            with self.count_lock:
+                self.inside -= 1
+
+    model = SlowModel()
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            play_interval=solara.reactive(1),
+            render_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        assert model.entered.wait(5)
+        rc.find(vw.Btn, children=["❚❚"]).widget.click()
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        time.sleep(0.2)
+        model.gate.release(10_000)
+        time.sleep(0.2)
+        rc.find(vw.Btn, children=["❚❚"]).widget.click()
+        time.sleep(0.2)
+    finally:
+        model.gate.release(10_000)
+        rc.close()
+
+    assert model.most_inside == 1
+    assert len(set(model.threads[1:])) == 1
+    assert model.time == len(model.threads)
+
+
+@pytest.mark.parametrize("button", ["Step", "▶"])
+def test_model_controller_advances_with_run_for(mocker, button):
+    """The controls make time pass with run_for, not by calling the model's step."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+    model = DummyModel()
+    model.step = Mock()
+    rc = _render_controller(model)
+    try:
+        _button(rc, button).click()
+        deadline = time.monotonic() + 5
+        while model.time == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if button == "▶":
+            _button(rc, "❚❚").click()
+        assert model.time > 0
+        model.step.assert_not_called()
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("button", ["Step", "▶"])
+def test_a_step_that_waited_does_not_run_on_a_stopped_model(mocker, button):
+    """A click that waits for the running step does nothing if that stops the model."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+
+    class StopsInFirstStep(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.gate = threading.Event()
+            self.entered = threading.Event()
+
+        def step(self):
+            self.entered.set()
+            self.gate.wait(10)
+            self.stop()
+
+    model = StopsInFirstStep()
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            play_interval=solara.reactive(1),
+            render_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        assert model.entered.wait(5)
+        rc.find(vw.Btn, children=["❚❚"]).widget.click()
+        # Step waits in the click itself, so click from another thread
+        click = threading.Thread(target=rc.find(vw.Btn, children=[button]).widget.click)
+        click.start()
+        time.sleep(0.2)
+        model.gate.set()
+        click.join(5)
+        assert not click.is_alive()
+        time.sleep(0.2)
+
+        assert model.stopped
+        assert model.time == 1
+        assert not rc.find(vw.Alert).widgets
+        assert rc.find(vw.Btn, children=["Step"]).widget.disabled
+    finally:
+        model.gate.set()
         rc.close()
 
 

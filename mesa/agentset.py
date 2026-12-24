@@ -654,9 +654,9 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         is shared with ``model.random``, these operations can affect later random
         choices in the model, even when used only for inspection or visualization.
 
-        The AgentSet maintains weak references to agents, which means that agents not
-        referenced elsewhere in the program may be automatically removed from the AgentSet.
-        This is the default implementation for most use cases where automatic cleanup is desired.
+        The AgentSet holds weak references to its agents. An agent is automatically
+        removed from the set once Python frees it, but Python cannot free an object
+        while any strong (normal) reference to it exists anywhere in the program.
 
         Performance-critical methods are optimized to work directly with weak references,
         avoiding the overhead of creating strong references during iteration.

@@ -20,7 +20,10 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
-from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.experimental.continuous_space import (
+    ContinuousSpace,
+    ContinuousSpaceAgent,
+)
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import (
@@ -215,6 +218,26 @@ class TestHexSpaceDrawer:
         limits = drawer.get_viz_limits()
         assert len(limits) == 4
         assert all(isinstance(limit, int | float) for limit in limits)
+
+    @pytest.mark.parametrize(
+        ("width", "height"), [(1, 1), (6, 1), (6, 2), (6, 4), (6, 5)]
+    )
+    def test_symmetric_margins_around_hexagons(self, width, height):
+        """Plot limits leave equal margins on opposite sides for all heights."""
+        grid = HexGrid((width, height), random=random.Random(1))
+        drawer = HexSpaceDrawer(grid)
+        xs = [v[0] for verts in drawer.hexagons for v in verts]
+        ys = [v[1] for verts in drawer.hexagons for v in verts]
+
+        left = min(xs) - drawer.viz_xmin
+        right = drawer.viz_xmax - max(xs)
+        bottom = min(ys) - drawer.viz_ymin
+        top = drawer.viz_ymax - max(ys)
+
+        assert left == pytest.approx(right)
+        assert bottom == pytest.approx(top)
+        assert left > 0
+        assert bottom > 0
 
 
 class TestNetworkSpaceDrawer:
@@ -554,6 +577,27 @@ class TestContinuousSpaceDrawer:
         with pytest.warns(UserWarning, match="unused with the Altair backend"):
             renderer.render()
             renderer.canvas.to_dict()
+
+    @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+    def test_draw_agents_uses_viz_dims_without_draw_structure(self, backend):  # noqa: D102
+        # See #4684: draw_agents() called without draw_structure() ignored the
+        # viz_dims passed to setup_structure().
+        model = Model(rng=42)
+        space = ContinuousSpace(
+            ((0, 10), (0, 100), (0, 1000)), torus=False, random=model.random
+        )
+        model.space = space
+        ContinuousSpaceAgent(space, model, position=(2.0, 20.0, 300.0))
+
+        renderer = SpaceRenderer(model, backend=backend)
+        renderer.setup_agents(lambda agent: AgentPortrayalStyle())
+        renderer.setup_structure(viz_dims=(1, 2))
+        renderer.draw_agents()
+
+        assert renderer.space_drawer.viz_dims == (1, 2)
+        if backend == "matplotlib":
+            offsets = renderer.agent_mesh.collections[0].get_offsets()
+            assert offsets.tolist() == [[20.0, 300.0]]
 
 
 class TestVoronoiSpaceDrawer:
