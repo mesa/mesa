@@ -68,7 +68,8 @@ def test_console_ipython_introspection_and_magic(monkeypatch):
     exit_entry = console.get_entries()[-1]
     assert exit_entry.is_error
     assert (
-        exit_entry.output == "exit() and quit() are disabled in the browser console.\n"
+        exit_entry.output
+        == "SystemExit: exit() and quit() are disabled in the browser console.\n"
     )
 
 

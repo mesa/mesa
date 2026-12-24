@@ -99,7 +99,9 @@ class _MesaInteractiveShell(InteractiveShell):
         """Show a concise message for exit()/quit() instead of IPython's internal path."""
         etype = exc_tuple[0] if exc_tuple is not None else sys.exc_info()[0]
         if etype is _ConsoleExitError:
-            sys.stderr.write("exit() and quit() are disabled in the browser console.\n")
+            sys.stderr.write(
+                "SystemExit: exit() and quit() are disabled in the browser console.\n"
+            )
             return
         super().showtraceback(
             exc_tuple=exc_tuple,
@@ -147,7 +149,10 @@ class _MesaInteractiveShell(InteractiveShell):
             sys.stdin = old_stdin
 
         if isinstance(result.error_in_exec, _ConsoleExitError):
-            return "exit() and quit() are disabled in the browser console.\n", True
+            return (
+                "SystemExit: exit() and quit() are disabled in the browser console.\n",
+                True,
+            )
 
         is_error = (
             result.error_before_exec is not None or result.error_in_exec is not None
