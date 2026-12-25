@@ -977,6 +977,58 @@ def test_schedule_of_a_table_continues_in_a_copy(copier):
     assert len(model.states["table"].data) == 1
 
 
+def test_no_table_loses_rows_if_a_clear_interval_raises():
+    """The rows are still there after the error, and are cleared once it is fixed."""
+    model = Model(rng=1)
+    intervals = [0, 1, 1]
+    tables = [
+        model.states.track_table(
+            "good", "value", clear_schedule=Schedule(interval=lambda model: 1)
+        ),
+        model.states.track_table(
+            "bad",
+            "value",
+            clear_schedule=Schedule(interval=lambda model: intervals.pop(0)),
+        ),
+    ]
+    for table in tables:
+        table.add_row({"value": 1})
+
+    with pytest.raises(ValueError, match="interval must be finite and > 0"):
+        model.run_until(1)
+    assert model.time == 0
+    assert [len(table.data) for table in tables] == [1, 1]
+
+    model.run_until(1)
+    assert [len(table.data) for table in tables] == [0, 0]
+
+
+def test_clear_interval_is_not_called_after_the_last_time():
+    """A function isn't asked for a next time if count says there is none."""
+    model = Model(rng=1)
+    calls = []
+
+    def find_interval(model):
+        calls.append(model.time)
+        return 1
+
+    model.states.track_table(
+        "table", "value", clear_schedule=Schedule(interval=find_interval, count=3)
+    )
+    model.run_until(10)
+    assert len(calls) == 2
+
+
+def test_clear_interval_from_a_function_does_not_drift():
+    """Adding 0.1 many times gives the same times as a fixed interval."""
+    model = Model(rng=1)
+    table = model.states.track_table(
+        "table", "value", clear_schedule=Schedule(interval=lambda model: 0.1)
+    )
+    model.run_until(100)
+    assert table._next_clear_time == 100
+
+
 def test_closed_table_is_not_cleared():
     """A run can go on after its table, or all states, have been closed."""
     model = Model(rng=1)

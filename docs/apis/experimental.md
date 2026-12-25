@@ -100,13 +100,58 @@ regions.remove_rows(lambda row: row["sales"] == 0)
 regions.clear()
 ```
 
-A table with a schedule is cleared just before time moves past a time of the schedule. Recorders have copied the table by then, and nothing has happened yet at the new time. For data in which every row should be recorded once, use the same interval for clearing and for recording. If a table is recorded more often than it is cleared, the same rows are recorded again. If it is recorded less often, rows are cleared before they are recorded. Don't clear a table in a recurring event, because recorders copy it after all events at that time have run, and then find it empty.
+A table with a schedule is cleared just before time moves past a time of the schedule. Recorders have copied the table by then, and nothing has happened yet at the new time.
+
+**To record every row once, clear a table at the same times as it is recorded.** Mesa can't check this for you, because other combinations can be intended:
+
+- If a table is recorded more often than it is cleared, the same rows are recorded again.
+- If it is recorded less often, rows are cleared before they are recorded, so they are lost.
+- If the interval is the same but the start is different, rows are lost as well.
+
+A schedule starts at time 0, unless you give it a `start`. If you use `start_time` to record from a later time, for example because the model has a warm-up, use the same time as `start` of the schedule:
+
+```python
+arrivals = model.states.track_table(
+    "arrivals", "nr", clear_schedule=Schedule(interval=7, start=30)
+)
+recorder.record(arrivals, interval=7, start_time=30)
+```
+
+This table is recorded and cleared at 30, 37, 44 and so on. Without `start=30` it is cleared at 28, 35 and 42, so the rows from 31 to 35 are gone before the recording at 37. The first recording, at 30, has all rows since the beginning of the run. If you don't want the rows of the warm-up, remove them by hand before you continue:
+
+```python
+model.run_until(30)
+arrivals.clear()
+model.run_until(365)
+```
+
+You can also clear a table by hand each time you have recorded it, for example in `step`. Then record it by hand as well, with `interval=None`. A policy with an interval would record the same time again once time moves on, and replace the rows by an empty table:
+
+```python
+trades = model.states.track_table("trades", ["buyer", "price"], clear_schedule=None)
+recorder.record(trades, interval=None)
+
+# in the step method of the model
+recorder.record_now("trades")
+trades.clear()
+```
 
 The `time` column holds the time of the recording. If you need the time at which a row was added, give the table a field for it, such as `event_time`.
 
 A `Recorder` or `JSONRecorder` can keep only the last snapshots of each dataset with `window_size`. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, call `recorder.record_now()` before `model.stop()`. The first row, at time 0, is written when time first advances, not when the recorder is created.
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, call `recorder.record_now()` before `model.stop()`. You can do this in the model itself, which also works if the model stops itself or if you use `run_scenarios`:
+
+```python
+class MyModel(Model):
+    def stop(self):
+        self.recorder.record_now()
+        super().stop()
+```
+
+If a model stops itself, call `self.stop()` as the last thing in the step. Changes after it, such as added rows, are not in this recording.
+
+The first row, at time 0, is written when time first advances, not when the recorder is created.
 
 To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them. Use `interval=None` for a dataset that should only be recorded in this way:
 

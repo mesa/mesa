@@ -434,13 +434,19 @@ class TableState(BaseState):
     yet at the new time.
 
     To record every row once, as for trades or deaths, clear the table at the same
-    interval as it is recorded. If it is recorded more often, rows are recorded
-    again. If it is recorded less often, rows are cleared before they are recorded.
+    times as it is recorded. So use the same interval, and also the same start. If
+    it is recorded more often, rows are recorded again. If it is recorded less
+    often, or at other times, rows are cleared before they are recorded.
 
     The times of the schedule are found in the same way as the recording times of
-    a :class:`RecordingPolicy`. So without a ``start`` they begin at time 0, and
-    not one interval from now as for a recurring event. If the interval is a
-    function, it is called with the model each time the table is cleared.
+    a :class:`RecordingPolicy`. ``Schedule(interval=7, start=30)`` clears the table
+    at 30, 37, 44 and so on. Without a ``start`` the times begin at 0, and not one
+    interval from now as for a recurring event. If the interval is a function, it
+    is called with the model each time the table is cleared.
+
+    A table that is cleared by hand should be recorded by hand as well, with
+    ``interval=None``. A policy with an interval can record the same time again
+    after the table was cleared, and then replaces the rows by an empty table.
 
     The type of each field is fixed by the schema, or else by the first row in
     which the field has a value. A row that doesn't fit raises when it is added.
@@ -460,6 +466,21 @@ class TableState(BaseState):
                 "deaths", ["agent_id", "cause"], clear_schedule=Schedule(interval=1)
             )
             recorder.record(deaths)
+
+        Start later, for example after a warm-up. Clearing and recording need the
+        same start::
+
+            arrivals = model.states.track_table(
+                "arrivals", "nr", clear_schedule=Schedule(interval=7, start=30)
+            )
+            recorder.record(arrivals, interval=7, start_time=30)
+
+        Also record the rows since the last recording when the run stops::
+
+            class MyModel(Model):
+                def stop(self):
+                    self.recorder.record_now()
+                    super().stop()
 
     """
 
@@ -584,48 +605,45 @@ class TableState(BaseState):
         next_time = self._next_clear_time
         return next_time is not None and next_time < time - TIME_TOLERANCE
 
-    def _start_schedule(self, time: float) -> None:
-        """Find the first time to clear the table, from the given model time on."""
+    def _start_schedule(self, model: Model) -> None:
+        """Find the first time to clear the table, from the current time on."""
         schedule = self.clear_schedule
-        if schedule is None:
-            return
         if callable(schedule.interval):
             # There are no fixed times, so a table made later starts from there
             start = 0 if schedule.start is None else schedule.start
-            self._set_next_clear(0, max(start, time))
-        else:
-            self._find_next_clear(time)
+            self._next_clear_time = max(start, model.time)
+        self._next_clear_index, self._next_clear_time = self._find_next_clear(
+            model, model.time
+        )
 
-    def _move_time(self, model: Model, new_time: float) -> None:
-        """Clear the table if model time is about to move past a clearing time."""
-        if self._closed or not self._is_cleared_before(new_time):
-            return
-        self.rows.clear()
-        interval = self.clear_schedule.interval
-        if not callable(interval):
-            self._find_next_clear(new_time)
-            return
-        while self._is_cleared_before(new_time):
-            self._set_next_clear(
-                self._next_clear_index + 1,
-                self._next_clear_time + check_interval(interval(model)),
-            )
+    def _find_next_clear(self, model: Model, time: float) -> tuple[int, float | None]:
+        """Return the index and time of the first clearing time from ``time`` on.
 
-    def _find_next_clear(self, time: float) -> None:
-        """Find the first time of a schedule with a fixed interval from ``time`` on."""
+        The time is None if the schedule has ended by then. This doesn't change the
+        table, because an interval that is a function can raise.
+        """
         schedule = self.clear_schedule
-        start = 0 if schedule.start is None else schedule.start
-        index = find_first_index(time, start, schedule.interval)
-        self._set_next_clear(index, find_grid_time(index, start, schedule.interval))
+        if not callable(schedule.interval):
+            start = 0 if schedule.start is None else schedule.start
+            index = find_first_index(time, start, schedule.interval)
+            next_time = find_grid_time(index, start, schedule.interval)
+            return index, None if self._has_ended(index, next_time) else next_time
 
-    def _set_next_clear(self, index: int, time: float) -> None:
-        """Set the next clearing time, unless the schedule has ended by then."""
+        index, next_time = self._next_clear_index, self._next_clear_time
+        while next_time < time - TIME_TOLERANCE:
+            index += 1
+            if self._has_ended(index, next_time):  # no need to call the function
+                return index, None
+            interval = check_interval(schedule.interval(model))
+            next_time = find_grid_time(1, next_time, interval)
+        return index, None if self._has_ended(index, next_time) else next_time
+
+    def _has_ended(self, index: int, time: float) -> bool:
+        """Return whether the schedule ended before the time with this index."""
         schedule = self.clear_schedule
-        ended = (schedule.count is not None and index >= schedule.count) or (
+        return (schedule.count is not None and index >= schedule.count) or (
             schedule.end is not None and time > schedule.end + TIME_TOLERANCE
         )
-        self._next_clear_index = index
-        self._next_clear_time = None if ended else time
 
     def close(self):
         """Close the state."""
@@ -986,7 +1004,7 @@ class StateRegistry:
     def _register(self, state: State) -> None:
         self._states[state.name] = state
         if isinstance(state, TableState) and state.clear_schedule is not None:
-            state._start_schedule(self.model.time)
+            state._start_schedule(self.model)
             self._scheduled_tables.append(state)
         if isinstance(state, NumpyAgentState):
             self._agent_states.setdefault(state.agent_type, []).append(state)
@@ -1000,8 +1018,16 @@ class StateRegistry:
         of time. Otherwise it would depend on the order of the handlers whether a
         row that a handler adds at the new time is cleared as well.
         """
-        for table in self._scheduled_tables:
-            table._move_time(self.model, new_time)
+        due = [
+            table
+            for table in self._scheduled_tables
+            if not table._closed and table._is_cleared_before(new_time)
+        ]
+        # If an interval is a function that raises, no table has lost its rows yet
+        next_clears = [table._find_next_clear(self.model, new_time) for table in due]
+        for table, (index, time) in zip(due, next_clears, strict=True):
+            table.clear()
+            table._next_clear_index, table._next_clear_time = index, time
 
     def add_agent(self, agent: Agent) -> None:
         """Add a new agent to the states that track its class.

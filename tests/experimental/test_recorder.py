@@ -2711,3 +2711,106 @@ def test_parquet_late_write_does_not_replace_a_newer_run(tmp_path):
     del fourth
     gc.collect()
     assert _read() == [4, 4]
+
+
+# ============================================================
+# Recording every row of a table once
+# ============================================================
+
+
+class ArrivalModel(Model):
+    """A model that adds one row with a number at every time unit."""
+
+    def __init__(self, recorder_cls, tmp_path, clear_schedule, stop_at=None, **policy):
+        """Initialize the model and record its table."""
+        super().__init__(rng=42)
+        self.nr = 0
+        self.stop_at = stop_at
+        self.arrivals = self.states.track_table(
+            "arrivals", "nr", clear_schedule=clear_schedule
+        )
+        kwargs = {}
+        if recorder_cls in (JSONRecorder, ParquetRecorder):
+            kwargs["output_dir"] = tmp_path
+        self.recorder = recorder_cls(self, **kwargs)
+        self.recorder.record(self.arrivals, **policy)
+
+    def step(self):
+        """Add a row, and stop if it is time for that."""
+        self.nr += 1
+        self.arrivals.add_row({"nr": self.nr})
+        if self.nr == self.stop_at:
+            self.stop()
+
+    def read_rows(self):
+        """Return the recorded numbers for each recording time."""
+        df = self.recorder.datasets["arrivals"].to_pandas()
+        return {time: group.tolist() for time, group in df.groupby("time")["nr"]}
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_clearing_and_recording_from_the_same_start(recorder_cls, tmp_path):
+    """Every row is recorded once, also those from before the start."""
+    schedule = Schedule(interval=7, start=30)
+    model = ArrivalModel(recorder_cls, tmp_path, schedule, interval=7, start_time=30)
+    model.run_until(45)
+    assert model.read_rows() == {
+        30: list(range(1, 31)),
+        37: list(range(31, 38)),
+        44: list(range(38, 45)),
+    }
+
+
+def test_rows_of_a_warm_up_can_be_removed_by_hand():
+    """Clearing between two runs only keeps the rows from there on."""
+    schedule = Schedule(interval=7, start=30)
+    model = ArrivalModel(Recorder, None, schedule, interval=7, start_time=30)
+    model.run_until(30)
+    model.arrivals.clear()
+    model.run_until(38)
+    assert model.read_rows() == {37: list(range(31, 38))}
+
+
+def test_clearing_and_recording_from_another_start():
+    """With the same interval but another start, rows are cleared too early."""
+    model = ArrivalModel(
+        Recorder, None, Schedule(interval=7), interval=7, start_time=30
+    )
+    model.run_until(45)
+    assert model.read_rows() == {30: [29, 30], 37: [36, 37], 44: [43, 44]}
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_clearing_and_recording_by_hand(recorder_cls, tmp_path):
+    """Without an interval, a table can be cleared right after it was recorded."""
+
+    class _ByHand(ArrivalModel):
+        def step(self):
+            super().step()
+            self.recorder.record_now("arrivals")
+            self.arrivals.clear()
+
+    model = _ByHand(recorder_cls, tmp_path, None, interval=None)
+    model.run_until(4)
+    model.stop()
+    assert model.read_rows() == {1: [1], 2: [2], 3: [3], 4: [4]}
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+@pytest.mark.parametrize("stop_at", [None, 13, 15])
+def test_recording_in_stop_keeps_the_last_rows(recorder_cls, stop_at, tmp_path):
+    """A model can record in stop(), also if it stops itself."""
+
+    class _RecordsAtStop(ArrivalModel):
+        def stop(self):
+            self.recorder.record_now()
+            super().stop()
+
+    model = _RecordsAtStop(
+        recorder_cls, tmp_path, Schedule(interval=5), stop_at=stop_at, interval=5
+    )
+    model.run_until(17)
+    model.stop()
+    rows = [nr for group in model.read_rows().values() for nr in group]
+    assert rows == list(range(1, model.nr + 1))
+    assert model.nr == (stop_at or 17)
