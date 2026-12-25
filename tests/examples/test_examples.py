@@ -564,7 +564,7 @@ def test_epstein_movement_off_keeps_agents_in_place():
     )
     cells = {agent.unique_id: agent.cell for agent in model.agents}
 
-    model.step()
+    model.run_for(1)
 
     assert {agent.unique_id: agent.cell for agent in model.agents} == cells
 
