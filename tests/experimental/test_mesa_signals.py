@@ -118,7 +118,7 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_attribute", ObservableSignals.CHANGED)
         ].values()
     }
@@ -127,7 +127,7 @@ def test_HasEmitters():
     agent.unobserve("some_attribute", ObservableSignals.CHANGED, handler)
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_attribute", ObservableSignals.CHANGED)
         ].values()
     }
@@ -135,7 +135,7 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
         ].values()
     }
@@ -146,7 +146,7 @@ def test_HasEmitters():
     for attr in ["some_attribute", "some_other_attribute"]:
         subscribers = {
             entry()
-            for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)].values()
+            for entry in agent._subscribers[(attr, ObservableSignals.CHANGED)].values()
         }
         assert handler in subscribers
 
@@ -154,7 +154,7 @@ def test_HasEmitters():
     for attr in ["some_attribute", "some_other_attribute"]:
         subscribers = {
             entry()
-            for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)].values()
+            for entry in agent._subscribers[(attr, ObservableSignals.CHANGED)].values()
         }
         assert handler not in subscribers
         assert len(subscribers) == 0
@@ -169,7 +169,7 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_attribute", ObservableSignals.CHANGED)
         ].values()
     }
@@ -178,7 +178,7 @@ def test_HasEmitters():
     agent.clear_all_subscriptions("some_attribute")
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_attribute", ObservableSignals.CHANGED)
         ].values()
     }
@@ -187,7 +187,7 @@ def test_HasEmitters():
     ## test All
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
         ].values()
     }
@@ -196,7 +196,7 @@ def test_HasEmitters():
     agent.clear_all_subscriptions(ALL)
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_attribute", ObservableSignals.CHANGED)
         ].values()
     }
@@ -204,7 +204,7 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
         ].values()
     }
@@ -219,14 +219,14 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[
+        for entry in agent._subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
         ].values()
     }
     assert len(subscribers) == 3
 
     agent.clear_all_subscriptions(["some_attribute", "some_other_attribute"])
-    assert len(agent.subscribers) == 0
+    assert len(agent._subscribers) == 0
 
     # test raises
     with pytest.raises(ValueError):
@@ -249,7 +249,7 @@ def test_observe_all_on_an_object_with_emitters():
     model = Economy()
     handler = Mock()
     model.observe(ALL, ObservableSignals.CHANGED, handler)
-    assert {key for key in model.subscribers if key[1] == "changed"} == {
+    assert {key for key in model._subscribers if key[1] == "changed"} == {
         ("tax_rate", ObservableSignals.CHANGED),
         ("time", ObservableSignals.CHANGED),
     }
@@ -264,6 +264,20 @@ def test_observe_all_on_an_object_with_emitters():
         model.observe(ALL, "no_such_signal", other)
     model.tax_rate = 0.3
     other.assert_not_called()
+
+
+@pytest.mark.parametrize("subscribers", [{}, 100])
+def test_model_with_an_attribute_called_subscribers(subscribers):
+    """A model that counts its subscribers still sends its signals."""
+    model = Model()
+    handler = Mock()
+    model.observe("time", ObservableSignals.CHANGED, handler)
+
+    model.subscribers = subscribers
+    model.run_for(2)
+
+    assert handler.call_count == 2
+    assert model.subscribers == subscribers
 
 
 def test_ObservableList():
@@ -719,26 +733,26 @@ def test_list_support():
     # Check subscriptions
     assert handler in [
         ref()
-        for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)].values()
+        for ref in agent._subscribers[("attr1", ObservableSignals.CHANGED)].values()
     ]
     assert handler in [
         ref()
-        for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)].values()
+        for ref in agent._subscribers[("attr2", ObservableSignals.CHANGED)].values()
     ]
     assert handler not in [
         ref()
-        for ref in agent.subscribers[("attr3", ObservableSignals.CHANGED)].values()
+        for ref in agent._subscribers[("attr3", ObservableSignals.CHANGED)].values()
     ]
 
     # Test unobserve with list of names
     agent.unobserve(["attr1", "attr2"], ObservableSignals.CHANGED, handler)
     assert handler not in [
         ref()
-        for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)].values()
+        for ref in agent._subscribers[("attr1", ObservableSignals.CHANGED)].values()
     ]
     assert handler not in [
         ref()
-        for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)].values()
+        for ref in agent._subscribers[("attr2", ObservableSignals.CHANGED)].values()
     ]
 
 
@@ -2035,7 +2049,7 @@ def test_dead_handlers_pruned_without_undoing_unobserve(with_live_handler):
     assert once_calls == [1]
     assert live_calls == ([1, 2] if with_live_handler else [])
     key = ("wealth", ObservableSignals.CHANGED)
-    remaining = [ref() for ref in farmer.subscribers.get(key, {}).values()]
+    remaining = [ref() for ref in farmer._subscribers.get(key, {}).values()]
     assert remaining == ([live] if with_live_handler else [])
 
 
@@ -2224,7 +2238,7 @@ def test_has_emitters_copy_keeps_live_and_drops_dead_subscribers(copier):
 
     emitter_copy, alive_copy = copier((emitter, alive))
 
-    refs = emitter_copy.subscribers[("value", ObservableSignals.CHANGED)].values()
+    refs = emitter_copy._subscribers[("value", ObservableSignals.CHANGED)].values()
     assert [ref() for ref in refs] == [alive_copy.on_change]
 
 
@@ -2237,12 +2251,12 @@ def test_has_emitters_bound_method_is_rebound_to_the_copy(copier):
     emitter_copy, listener_copy = copier((emitter, listener))
 
     key = ("value", ObservableSignals.CHANGED)
-    (copy_ref,) = emitter_copy.subscribers[key].values()
+    (copy_ref,) = emitter_copy._subscribers[key].values()
     assert copy_ref().__self__ is listener_copy
     assert listener_copy.emitter is emitter_copy
 
     # The original stays bound to the original listener.
-    (original_ref,) = emitter.subscribers[key].values()
+    (original_ref,) = emitter._subscribers[key].values()
     assert original_ref().__self__ is listener
 
 
@@ -3031,7 +3045,7 @@ def test_observe_replaces_a_dead_handler_under_the_same_key():
     later = _Listener(log)
     emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
     key = ("value", ObservableSignals.CHANGED)
-    (handler_key,) = emitter.subscribers[key]
+    (handler_key,) = emitter._subscribers[key]
     emitter.observe("value", ObservableSignals.CHANGED, later.handler)
 
     # What is left under that key once a listener with this id was collected
@@ -3040,7 +3054,7 @@ def test_observe_replaces_a_dead_handler_under_the_same_key():
     del gone
     gc.collect()
     assert dead_ref() is None
-    emitter.subscribers[key][handler_key] = dead_ref
+    emitter._subscribers[key][handler_key] = dead_ref
 
     emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
     emitter.value = 1
