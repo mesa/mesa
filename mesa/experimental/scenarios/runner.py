@@ -269,7 +269,8 @@ def run_scenarios(
             If None, a new ``InMemoryStore`` is created, which you only get once
             this function returns. To keep the results when the sweep doesn't
             finish, because of ``max_failures`` or because you interrupt it,
-            create the store yourself and pass it in.
+            create the store yourself and pass it in. If you interrupt it,
+            runs that haven't started yet are canceled and stay pending.
         progress: whether to display the progress
             Display a progress bar via ``tqdm`` if installed.
         max_failures: how many runs may fail before the sweep is stopped
@@ -383,6 +384,11 @@ def run_scenarios(
             for run_id in store.pending().keys() - canceled:
                 store.mark_aborted(run_id, failure)
                 failures.append(failure)
+        finally:
+            # After an error or an interrupt, the executor would still do the runs
+            # that are waiting, and nothing would record them
+            for future in futures:
+                future.cancel()
 
     n_failed = sum(f.origin is not FailureOrigin.ABORTED for f in failures)
     if n_failed > allowed:

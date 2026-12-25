@@ -380,6 +380,42 @@ def test_max_failures_in_a_process_pool():
     assert len(store.failed()) + len(store.pending()) == 200
 
 
+@pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])
+def test_sweep_that_is_interrupted_cancels_the_waiting_runs(error):
+    """Runs that nobody will record are not done after an interrupt or an error."""
+    release = threading.Event()
+    executed = []
+
+    class _Config(RunConfiguration):
+        def __call__(self, scenario):
+            executed.append(scenario.x)
+            if scenario.x > 0:
+                release.wait(timeout=10)
+            return super().__call__(scenario)
+
+    class _Store(InMemoryStore):
+        def mark_succeeded(self, ref):
+            super().mark_succeeded(ref)
+            # let the second run finish only after the sweep was interrupted
+            threading.Timer(0.2, release.set).start()
+            raise error
+
+    store = _Store()
+    with ThreadPoolExecutor(max_workers=1) as ex, pytest.raises(error):
+        run_scenarios(
+            [Scenario(x=i) for i in range(20)],
+            _Config(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+        )
+
+    # the second run may have started before the interrupt
+    assert len(executed) <= 2
+    assert len(store.succeeded()) == 1
+    assert len(store.pending()) == 19
+
+
 def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
     """Only the runs that had started are aborted if the pool breaks after the stop."""
 
@@ -387,7 +423,8 @@ def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
         """A run that can't be canceled, and whose worker dies after the attempt."""
 
         def cancel(self):
-            self.set_exception(BrokenExecutor("worker died"))
+            if not self.done():
+                self.set_exception(BrokenExecutor("worker died"))
             return False
 
     class _Executor:
