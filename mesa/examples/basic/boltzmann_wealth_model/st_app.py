@@ -5,7 +5,6 @@ import time
 import altair as alt
 import pandas as pd
 import streamlit as st
-
 from model import BoltzmannScenario, BoltzmannWealth
 
 model = st.title("Boltzman Wealth Model")
