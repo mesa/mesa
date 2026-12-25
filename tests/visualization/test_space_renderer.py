@@ -1066,3 +1066,32 @@ def test_renderer_follows_a_new_model(backend):
     solara.render(SpaceRendererComponent(new_model, renderer), handle_error=False)
     assert renderer.space is new_model.city
     assert renderer.space_drawer.get_viz_limits() == (-0.5, 8.5, -0.5, 8.5)
+
+
+def test_renderer_with_only_a_layer_follows_a_new_model():
+    """A map that shows only a property layer draws every cell of a larger grid."""
+
+    def heat_model(size):
+        model = mesa.Model(rng=42)
+        model.grid = HexGrid((size, size), random=model.random)
+        model.grid.create_property_layer("heat")
+        return model
+
+    renderer = SpaceRenderer(heat_model(4))
+    renderer.setup_property_layer(PropertyLayerStyle(colormap="viridis"))
+    solara.render(SpaceRendererComponent(heat_model(6), renderer), handle_error=False)
+
+    (hexagons,) = renderer.canvas.collections
+    assert len(hexagons.get_paths()) == 36
+
+
+def test_copy_renderer_of_a_subclass_with_its_own_init():
+    """A subclass that doesn't know the space option can still be reset."""
+
+    class MyRenderer(SpaceRenderer):
+        def __init__(self, model, backend="matplotlib"):
+            super().__init__(model, backend)
+
+    model = _grid_model(OrthogonalMooreGrid, (4, 4))
+    new_model = _grid_model(OrthogonalMooreGrid, (6, 6))
+    assert copy_renderer(MyRenderer(model), new_model).space is new_model.grid

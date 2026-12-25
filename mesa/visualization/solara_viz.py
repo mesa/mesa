@@ -1080,9 +1080,9 @@ def make_initial_grid_layout(num_components):
 
 def copy_renderer(renderer: SpaceRenderer, model: Model):
     """Create a new renderer instance with the same configuration as the original."""
-    new_renderer = type(renderer)(
-        model=model, backend=renderer.backend, space=renderer.space_name
-    )
+    # A subclass may have its own __init__, without the space option
+    space = {} if renderer.space_name is None else {"space": renderer.space_name}
+    new_renderer = type(renderer)(model=model, backend=renderer.backend, **space)
 
     attributes_to_copy = [
         "agent_portrayal",

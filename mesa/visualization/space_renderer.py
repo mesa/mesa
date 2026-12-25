@@ -48,7 +48,8 @@ class SpaceRenderer:
     The renderer captures the model's space during initialization. If the
     model's grid or space is replaced afterward, the renderer will continue
     using the originally captured space. Create a new SpaceRenderer instance
-    to render the replacement space.
+    to render the replacement space. In SolaraViz this isn't needed, because it
+    looks up the space again every time it draws.
     """
 
     def __init__(
@@ -458,6 +459,7 @@ class SpaceRenderer:
         if number_of_props < 1:
             raise Exception("No property layers were found on the space.")
 
+        self._update_space_drawer()
         self.property_layer_mesh = self.backend_renderer.draw_property_layer(
             self.space,
             property_layers,
