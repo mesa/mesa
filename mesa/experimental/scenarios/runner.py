@@ -552,6 +552,11 @@ def _run(
             for run_id in store.pending().keys() - canceled:
                 store.mark_aborted(run_id, failure)
                 failures.append(failure)
+        finally:
+            # After an error or an interrupt, the executor would still do the runs
+            # that are waiting, and nothing would record them
+            for future in futures:
+                future.cancel()
 
     n_failed = sum(f.origin is not FailureOrigin.ABORTED for f in failures)
     if n_failed > allowed:
