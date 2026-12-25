@@ -19,7 +19,7 @@ from mesa.examples import (
     VirusOnNetwork,
     WolfSheep,
 )
-from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep
+from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -269,6 +269,15 @@ def test_wolf_sheep():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_wolf_sheep_defaults_coexist():
+    """Wolves and sheep should both survive with the default parameters."""
+    model = WolfSheep(scenario=WolfSheepScenario(rng=42))
+    model.run_for(100)
+
+    assert len(model.agents_by_type[Sheep]) > 0
+    assert len(model.agents_by_type[Wolf]) > 0
 
 
 def test_wolf_sheep_grass_disabled():
