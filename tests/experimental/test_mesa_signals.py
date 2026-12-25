@@ -3161,3 +3161,116 @@ def test_suppressed_object_sends_no_signal_for_its_computed_property():
 
     handler.assert_not_called()
     assert office.revenue == 100
+
+
+class _Employee(HasEmitters):
+    """Base class with a computed property that _Manager extends with super()."""
+
+    hours = Observable()
+
+    @computed_property
+    def income(self):
+        return self.hours * 10
+
+    def __init__(self):
+        super().__init__()
+        self.hours = 0
+
+
+class _Manager(_Employee):
+    """Defined here so pickle can find it."""
+
+    bonus = Observable()
+
+    @computed_property
+    def income(self):
+        if self.hours == 0:
+            return self.bonus
+        return super().income + self.bonus
+
+    def __init__(self):
+        super().__init__()
+        self.bonus = 5
+
+
+@pytest.mark.parametrize(
+    "copier",
+    [lambda x: x, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))],  # noqa: S301
+    ids=["original", "deepcopy", "pickle"],
+)
+def test_computed_property_extends_its_parent_with_super(copier):
+    """A computed property can use the one it overrides, and depends on what that reads."""
+    manager = _Manager()
+    assert manager.income == 5
+    manager = copier(manager)
+
+    seen = []
+
+    def on_income(signal):
+        seen.append(signal.additional_kwargs["old"])
+
+    manager.observe("income", ObservableSignals.CHANGED, on_income)
+    manager.hours = 8
+    assert manager.income == 85
+    manager.hours = 9
+    assert manager.income == 95
+    manager.bonus = 7
+    assert manager.income == 97
+    assert seen == [5, 85, 95]
+
+    employee = _Employee()
+    employee.hours = 3
+    assert employee.income == 30
+
+
+def test_overridden_computed_property_keeps_explicit_dependencies():
+    """super() also brings the explicit dependencies of the overridden property."""
+
+    class Crowd(HasEmitters):
+        moved = Observable(fallback_value=0)
+        size = 1  # not observable, so it needs an explicit dependency
+
+        @computed_property(dependencies=[("moved", ObservableSignals.CHANGED)])
+        def pressure(self):
+            return self.size
+
+    class Panic(Crowd):
+        @computed_property
+        def pressure(self):
+            return super().pressure * 2
+
+    panic = Panic()
+    assert panic.pressure == 2
+    panic.size = 4
+    panic.moved += 1
+    assert panic.pressure == 8
+
+
+def test_computed_properties_made_by_a_function_keep_their_own_value():
+    """The name of the attribute counts, not the name of the decorated function."""
+
+    def value_of(good, price):
+        @computed_property
+        def value(self):
+            return getattr(self, good) * price
+
+        return value
+
+    class Trader(HasEmitters):
+        sugar = Observable(fallback_value=10)
+        spice = Observable(fallback_value=10)
+        sugar_value = value_of("sugar", price=1)
+        spice_value = value_of("spice", price=5)
+
+    trader = Trader()
+    assert (trader.sugar_value, trader.spice_value) == (10, 50)
+
+    seen = []
+
+    def on_change(signal):
+        seen.append(signal.name)
+
+    trader.observe("spice_value", ObservableSignals.CHANGED, on_change)
+    trader.spice = 20
+    assert (trader.sugar_value, trader.spice_value) == (10, 100)
+    assert seen == ["spice_value"]

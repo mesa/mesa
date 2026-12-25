@@ -495,6 +495,13 @@ class ComputedProperty(property):
 
     signal_types = ObservableSignals
 
+    def __set_name__(self, owner: type, name: str) -> None:
+        """Use the name of the attribute, which can differ from that of the function."""
+        super().__set_name__(owner, name)
+        # On the function, because a property with a setter is a new object
+        self.fget.name = name
+        self.fget.key = f"_computed_{name}"
+
 
 def computed_property(
     func: Callable | None = None,
@@ -523,20 +530,34 @@ def computed_property(
     """
 
     def decorator(computation_func):
-        key = f"_computed_{computation_func.__name__}"
-
         @functools.wraps(computation_func)
         def wrapper(self: HasEmitters):
-            if not hasattr(self, key):
+            state = getattr(self, wrapper.key, None)
+            if state is None or state.func is not computation_func:
+                # The computed properties with this name, from the class of self up
+                getters = [
+                    attribute.fget
+                    for cls in type(self).__mro__
+                    if isinstance(
+                        attribute := vars(cls).get(wrapper.name), ComputedProperty
+                    )
+                ]
+                if getters and getters[0] is not wrapper:
+                    # Read with super() by the property that overrides this one. This is
+                    # part of its computation, so what it reads counts for that one.
+                    return computation_func(self)
                 state = ComputedState(
                     self,
-                    computation_func.__name__,
+                    wrapper.name,
                     computation_func,
-                    dependencies=dependencies,
+                    # Those of the overridden properties count as well, see above
+                    dependencies=[
+                        d
+                        for getter in getters or [wrapper]
+                        for d in getter.dependencies
+                    ],
                 )
-                setattr(self, key, state)
-            else:
-                state = getattr(self, key)
+                setattr(self, wrapper.key, state)
 
             if state.is_dirty:
                 changed = False
@@ -560,10 +581,13 @@ def computed_property(
                 state.is_dirty = False
 
             if _EVALUATIONS:
-                _record_read(self, computation_func.__name__, state.value)
+                _record_read(self, wrapper.name, state.value)
 
             return state.value
 
+        wrapper.name = computation_func.__name__
+        wrapper.key = f"_computed_{wrapper.name}"
+        wrapper.dependencies = tuple(dependencies or ())
         return ComputedProperty(wrapper)
 
     if func is None:
