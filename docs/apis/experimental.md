@@ -54,6 +54,8 @@ The name of a dataset is also the name of its file or table, in a recorder that 
 
 These rules are the same for every recorder, also if it only keeps data in memory. You can therefore switch to another recorder without changing any names. If a state has a name that doesn't fit, give the dataset another one with `name`.
 
+Give every run its own files or database, for example with an `output_dir` or `db_path` per seed. If a later run writes to the same output, it replaces the data. The dataset of the earlier run then raises a `RuntimeError`, instead of returning the data of the later run.
+
 Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
 
 ```python

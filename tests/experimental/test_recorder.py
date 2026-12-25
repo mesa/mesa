@@ -1,5 +1,6 @@
 """Tests for Recorders."""
 
+import gc
 import json
 import os
 import sqlite3
@@ -2601,3 +2602,121 @@ def test_state_first_read_by_the_recording_at_the_end():
     data = recorder.datasets["batteries"].to_pandas()
     assert data["time"].tolist() == [3.0]
     assert data["charge"].tolist() == [10.0]
+
+
+# ============================================================
+# Several runs that write to the same output
+# ============================================================
+
+
+class _Run(Model):
+    """A model that records its own number, to tell runs apart."""
+
+    def __init__(self, recorder_cls, tmp_path, run):
+        """Initialize the model, with a recorder for the given kind of output."""
+        super().__init__(rng=42)
+        self.run_number = run
+        state = self.states.track_model("runs", "run_number")
+        if recorder_cls is SQLRecorder:
+            self.recorder = SQLRecorder(self, db_path=str(tmp_path / "runs.sqlite"))
+        else:
+            self.recorder = ParquetRecorder(self, output_dir=tmp_path)
+        self.recorder.record(state)
+
+    def read_runs(self):
+        """Return the recorded run numbers, which also writes what is buffered."""
+        return self.recorder.datasets["runs"].to_pandas()["run_number"].tolist()
+
+
+SHARED_OUTPUT_RECORDERS = [ParquetRecorder, SQLRecorder]
+
+
+@pytest.mark.parametrize("recorder_cls", SHARED_OUTPUT_RECORDERS)
+@pytest.mark.parametrize(
+    "use",
+    [
+        lambda model: model.read_runs(),
+        lambda model: model.recorder.clear(),
+        lambda model: model.recorder.summary(),
+        lambda model: (model.run_for(1), model.read_runs()),
+    ],
+    ids=["read", "clear", "summary", "record"],
+)
+def test_replaced_data_raises(recorder_cls, use, tmp_path):
+    """An old dataset raises after a new run, and leaves the new data alone."""
+    old = _Run(recorder_cls, tmp_path, 1)
+    old.run_for(2)
+    assert old.read_runs() == [1, 1]
+
+    new = _Run(recorder_cls, tmp_path, 2)
+    assert old.read_runs() == [1, 1]  # nothing is replaced until the first write
+    new.run_for(3)
+    assert new.read_runs() == [2, 2, 2]
+
+    with pytest.raises(RuntimeError, match=r"'runs' in .* was replaced by another"):
+        use(old)
+    assert new.read_runs() == [2, 2, 2]
+    new.recorder.clear()
+    assert new.read_runs() == []
+
+
+def test_parquet_overwrite_of_replaced_data_raises(tmp_path):
+    """Replacing a snapshot that is already in the file also checks the file."""
+    old = _Run(ParquetRecorder, tmp_path, 1)
+    old.recorder.record_now()
+    old.read_runs()
+    old.recorder.record_now()  # replaces the snapshot in its own file
+    assert old.read_runs() == [1]
+    new = _Run(ParquetRecorder, tmp_path, 2)
+    new.recorder.record_now()
+    new.read_runs()
+
+    with pytest.raises(RuntimeError, match="was replaced"):
+        old.recorder.record_now()
+
+
+@pytest.mark.parametrize("recorder_cls", SHARED_OUTPUT_RECORDERS)
+def test_clear_leaves_output_that_was_never_written_to(recorder_cls, tmp_path):
+    """Clearing a new recorder doesn't delete the data of an earlier run."""
+    old = _Run(recorder_cls, tmp_path, 1)
+    old.run_for(2)
+    old.read_runs()
+    new = _Run(recorder_cls, tmp_path, 2)
+    new.recorder.clear()
+    assert old.read_runs() == [1, 1]
+    new.run_for(1)
+    assert new.read_runs() == [2]
+
+
+def test_parquet_late_write_does_not_replace_a_newer_run(tmp_path):
+    """Rows written when a recorder is cleaned up don't replace newer data."""
+    path = tmp_path / "runs.parquet"
+
+    def _read():
+        return pq.read_table(path)["run_number"].to_pylist()
+
+    first = _Run(ParquetRecorder, tmp_path, 1)
+    first.run_for(2)  # only in the buffer
+    second = _Run(ParquetRecorder, tmp_path, 2)
+    second.run_for(2)
+    second.read_runs()
+    del first
+    gc.collect()
+    assert _read() == [2, 2]
+
+    # without a newer run, the rows replace what was there before
+    third = _Run(ParquetRecorder, tmp_path, 3)
+    third.run_for(2)
+    del third
+    gc.collect()
+    assert _read() == [3, 3]
+
+    # also if the recorder was cleared, which deletes its own file
+    fourth = _Run(ParquetRecorder, tmp_path, 4)
+    fourth.run_for(1)
+    fourth.read_runs()
+    fourth.recorder.clear()
+    fourth.run_for(2)
+    del fourth
+    gc.collect()
+    assert _read() == [4, 4]
