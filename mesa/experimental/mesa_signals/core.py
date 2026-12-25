@@ -626,7 +626,7 @@ class HasEmitters:
     # (observable_name, signal_type) -> {handler key: weak reference to handler}.
     # A dict keeps the order handlers subscribed in and makes unobserve a lookup;
     # see _handler_key for why the key is not the weak reference itself.
-    _subscribers: dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]
+    _mesa_subscribers: dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]
     observables: dict[str, frozenset[SignalType]]
 
     _class_subscribers: ClassVar[
@@ -652,7 +652,7 @@ class HasEmitters:
     def __init__(self, *args, **kwargs) -> None:
         """Initialize a HasEmitters."""
         super().__init__(*args, **kwargs)
-        self._subscribers = defaultdict(dict)
+        self._mesa_subscribers = defaultdict(dict)
         self._batch_context = None
         self._unsent: dict[str, list[Message]] = {}
         self._suppress = False
@@ -681,9 +681,9 @@ class HasEmitters:
             state if isinstance(state, tuple) else (state, None)
         )
         instance_state = dict(instance_state)
-        instance_state["_subscribers"] = {
+        instance_state["_mesa_subscribers"] = {
             key: [handler for ref in refs.values() if (handler := ref()) is not None]
-            for key, refs in instance_state.get("_subscribers", {}).items()
+            for key, refs in instance_state.get("_mesa_subscribers", {}).items()
         }
         instance_state["_unsent"] = {}
         return instance_state if slot_state is None else (instance_state, slot_state)
@@ -694,7 +694,7 @@ class HasEmitters:
             state if isinstance(state, tuple) else (state, None)
         )
         # The handlers in the state keep the subscribers alive while this runs.
-        instance_state["_subscribers"] = defaultdict(
+        instance_state["_mesa_subscribers"] = defaultdict(
             dict,
             {
                 key: {
@@ -703,7 +703,7 @@ class HasEmitters:
                     )
                     for handler in handlers
                 }
-                for key, handlers in instance_state.get("_subscribers", {}).items()
+                for key, handlers in instance_state.get("_mesa_subscribers", {}).items()
             },
         )
         self.__dict__.update(instance_state)
@@ -714,7 +714,7 @@ class HasEmitters:
         """Check if there are any subscribers for a given observable and signal type."""
         key = (name, signal_type)
 
-        if self._subscribers.get(key):
+        if self._mesa_subscribers.get(key):
             return True
         # Hot path: the chain is only walked once observe_class was used on this
         # class or a base. An empty dict skips hashing the key, and a plain loop
@@ -760,7 +760,7 @@ class HasEmitters:
         )
         handler = None
         self._register_observer(
-            self._subscribers, observable_name, signal_type, handler_ref
+            self._mesa_subscribers, observable_name, signal_type, handler_ref
         )
 
     @classmethod
@@ -804,7 +804,7 @@ class HasEmitters:
 
         """
         self._unregister_observer(
-            self._subscribers, observable_name, signal_type, handler
+            self._mesa_subscribers, observable_name, signal_type, handler
         )
 
     @classmethod
@@ -849,7 +849,7 @@ class HasEmitters:
             name: name of the Observable to unsubscribe for all signal types
 
         """
-        self._clear_all_subscriptions(self._subscribers, name)
+        self._clear_all_subscriptions(self._mesa_subscribers, name)
 
     @classmethod
     def clear_all_class_subscriptions(cls, name: ObservableName):
@@ -922,7 +922,7 @@ class HasEmitters:
             The states that were not dirty yet, each with its old value.
         """
         marked = []
-        for ref in self._subscribers.get((observable, signal_type), {}).values():
+        for ref in self._mesa_subscribers.get((observable, signal_type), {}).values():
             if _marks_computed_dirty(handler := ref()):
                 marked.extend(handler())
         return marked
@@ -1002,7 +1002,10 @@ class HasEmitters:
         # Snapshot both levels before dispatch: changes made by any handler
         # take effect from the next signal.
         subscriptions = [
-            (self._subscribers, tuple(self._subscribers.get(key, {}).values()))
+            (
+                self._mesa_subscribers,
+                tuple(self._mesa_subscribers.get(key, {}).values()),
+            )
         ]
         # As in _has_subscribers, the class level is only looked at once
         # observe_class was used, and a loop is faster than a generator here.

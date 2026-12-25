@@ -978,7 +978,10 @@ class TestThresholdBinding:
             "Re-entrant threshold binding created a state dictionary that was "
             "later replaced."
         )
-        assert len(agent._subscribers[("energy_rate", ObservableSignals.CHANGED)]) == 1
+        assert (
+            len(agent._mesa_subscribers[("energy_rate", ObservableSignals.CHANGED)])
+            == 1
+        )
 
         model.run_until(100.0)
         assert agent.triggered
