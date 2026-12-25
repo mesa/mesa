@@ -1029,18 +1029,13 @@ def test_format_command_html_escapes_html_and_preserves_indentation():
     assert "<b>" not in html
 
 
-def test_command_console_preserves_angle_brackets():
-    """Angle brackets in Python commands must not be stripped or parsed as HTML tags."""
-    entry = ConsoleEntry(command="x<y and y>z", output="True\n")
-    raw_html = format_command_html(entry) + format_output_html(entry)
-    box, rc = solara.render(solara.HTML(unsafe_innerHTML=raw_html), handle_error=False)
-    try:
-        rendered = box.children[0].unsafe_innerHTML
-        assert "x&lt;y" in rendered
-        assert "y&gt;z" in rendered
-        assert "<span>xz</span>" not in rendered
-    finally:
-        rc.close()
+def test_console_entries_escape_angle_brackets():
+    """Commands and output are escaped, because solara.HTML shows them as they are."""
+    entry = ConsoleEntry(command="x<y and y>z", output="<Agent>\n")
+    html = format_command_html(entry) + format_output_html(entry)
+    assert "x&lt;y" in html
+    assert "y&gt;z" in html
+    assert "&lt;Agent&gt;" in html
 
 
 def test_console_entries_readable_in_dark_theme():
