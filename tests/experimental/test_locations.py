@@ -791,6 +791,22 @@ def test_cell_agent_with_a_following_cell_can_be_removed(model):
     assert hybrid not in model.ground[1, 1].agents
 
 
+def test_fixed_agent_with_a_location_as_cell_can_be_removed(model):
+    """A house whose district follows its cell leaves both when it is removed."""
+
+    class House(FixedAgent):
+        cell = CellLocation("ground")
+        district = CellLocation("districts", follows=cell)
+
+    house = House(model)
+    house.cell = model.ground[12, 3]
+    assert house.district is model.districts[1, 0]
+    house.remove()
+    house.remove()  # as harmless as for other agents
+    assert house.cell is house.district is None
+    assert model.ground[12, 3].agents == model.districts[1, 0].agents == []
+
+
 def test_hex_followers_keep_the_assigned_cell_or_raise(model):
     """A torus HexGrid can't follow; a bounded one under a torus raises if unreachable."""
 
