@@ -75,7 +75,10 @@ def _describe(function: Callable[..., Any]) -> str:
     name = _name_of(unwrapped)
     if type(owner).__str__ is object.__str__:
         return name
-    return f"{name} ({owner})"
+    try:
+        return f"{name} ({owner})"
+    except Exception:  # for example, a removed agent that shows its cell
+        return f"{name} ({type(owner).__name__})"
 
 
 def _log_debug(message: str, time: float, *args: Any) -> None:

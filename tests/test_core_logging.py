@@ -202,6 +202,28 @@ def test_an_event_of_a_removed_agent_is_logged_as_dropped(debug):
     assert dropped == [f"t=1 dropped Walker.walk ({walker}): its agent was removed"]
 
 
+class Located(Walker):
+    """An agent that shows its cell, which it no longer has once it is removed."""
+
+    cell = None
+
+    def __str__(self):
+        """Return the coordinate of the cell."""
+        return f"at {self.cell.coordinate}"
+
+
+def test_a_str_that_fails_does_not_stop_the_run(debug):
+    """The log names the class of the agent instead."""
+    model = Model(rng=1)
+    located = Located(model)
+    model.schedule_event(located.walk, at=1)
+    located.remove()
+    model.run_until(2)
+    assert model.time == 2
+    dropped = [m for m in messages(debug) if "dropped" in m]
+    assert dropped == ["t=1 dropped Walker.walk (Located): its agent was removed"]
+
+
 def test_an_event_of_a_collected_agent_is_logged_as_dropped(debug):
     """An event whose agent was collected is dropped, and the log says so."""
     model = Model(rng=1)
