@@ -131,9 +131,6 @@ class BaseRecorder(ABC):
         self.model = model
         self._recordings: dict[str, _Recording] = {}
 
-        # Append-only states (TableState): rows recorded so far per dataset
-        self._rows_recorded: dict[str, int] = {}
-
         self._subscribe_to_model()
 
     @property
@@ -259,7 +256,7 @@ class BaseRecorder(ABC):
             for time in recording.policy.find_due_times(
                 recording.last_grid_time, current_time, new_time
             ):
-                recording.pending.append((time, self._take_snapshot(name, time)))
+                recording.pending.append((time, recording.state.take_snapshot(time)))
                 recording.last_grid_time = time
                 recording.events_run = self.model._events_run
 
@@ -269,60 +266,22 @@ class BaseRecorder(ABC):
             self._resolve_pending(name, recording)
 
     def _on_run_ended(self, signal) -> None:
-        """Record the final state, and any table rows that came after it.
-
-        The state gets a snapshot when the time the run stopped at is a grid
-        time. Rows added to a table state after the last recorded one are
-        kept as well, under the time the run stopped at, see
-        ``_store_remaining_rows``.
-        """
+        """Record the final state, if the time the run stopped at is a grid time."""
         current_time = self.model.time
 
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
-            if not recording.enabled:
+            if not recording.enabled or not self._has_changed(recording):
                 continue
-            if self._has_changed(recording):
-                for time in recording.policy.find_due_times(
-                    recording.last_grid_time,
-                    current_time,
-                    current_time,
-                    include_new_time=True,
-                ):
-                    self._store(name, recording, time, self._take_snapshot(name, time))
-                    recording.last_grid_time = time
-                    recording.events_run = self.model._events_run
-            self._store_remaining_rows(name, recording, current_time)
-
-    def _store_remaining_rows(
-        self, name: str, recording: _Recording, current_time: float
-    ) -> None:
-        """Store the rows of a table state that no snapshot holds yet.
-
-        A row is something that happened, so it isn't lost because the run
-        ended between two recording times. The rows get the time the run
-        stopped at, whatever the interval and ``repeat_unchanged`` say. They are
-        not stored if the run stopped before ``start_time`` or after
-        ``end_time``.
-
-        Args:
-            name: name of the dataset.
-            recording: the recording of that dataset.
-            current_time: the time the run stopped at.
-        """
-        if not self._is_append_only(recording.state):
-            return
-        policy = recording.policy
-        # as with record_now(), a time within rounding of a recording time gets
-        # that recording time
-        time = policy._align_time(current_time)
-        if time < policy.start_time:
-            return
-        if policy.end_time is not None and time > policy.end_time:
-            return
-        snapshot = self._take_snapshot(name, time)
-        if snapshot.num_rows:
-            self._store(name, recording, time, snapshot)
+            for time in recording.policy.find_due_times(
+                recording.last_grid_time,
+                current_time,
+                current_time,
+                include_new_time=True,
+            ):
+                self._store(name, recording, time, recording.state.take_snapshot(time))
+                recording.last_grid_time = time
+                recording.events_run = self.model._events_run
 
     def _has_changed(self, recording: _Recording) -> bool:
         """Return whether the state may have changed since the last recording.
@@ -350,50 +309,12 @@ class BaseRecorder(ABC):
         recording.pending.clear()
         recording.pending_from = None
 
-    def _take_snapshot(self, name: str, time: float) -> Snapshot:
-        """Return a snapshot of a state at the given time.
-
-        An append-only state (TableState) only gives the rows that are not
-        yet in a stored or pending snapshot.
-        """
-        recording = self._recordings[name]
-        state = recording.state
-        if self._is_append_only(state):
-            recorded = self._rows_recorded.get(name, 0) + sum(
-                snapshot.num_rows for _, snapshot in recording.pending
-            )
-            return state.take_snapshot(time, since=recorded)
-        return state.take_snapshot(time)
-
     def _store(
         self, name: str, recording: _Recording, time: float, snapshot: Snapshot
     ) -> None:
-        """Store a snapshot, replacing the last one if it has the same time.
-
-        Appended rows are never replaced: an append-only state only gives the
-        rows that are new, so replacing would lose the rows stored before.
-        """
-        append_only = self._is_append_only(recording.state)
-        is_overwrite = recording.last_time == time and not append_only
-        self._store_dataset_snapshot(name, time, snapshot, is_overwrite)
+        """Store a snapshot, replacing the last one if it has the same time."""
+        self._store_dataset_snapshot(name, time, snapshot, recording.last_time == time)
         recording.last_time = time
-        if append_only:
-            # Only counted once stored, so rows a failed store didn't keep are
-            # included again in the next snapshot.
-            self._rows_recorded[name] = (
-                self._rows_recorded.get(name, 0) + snapshot.num_rows
-            )
-
-    @staticmethod
-    def _is_append_only(state: Any) -> bool:
-        """Return whether rows are only ever added to the state.
-
-        Such a state (e.g., a TableState) defines ``get_rows_since``, and
-        its ``take_snapshot`` takes the number of rows already recorded. The
-        method is looked up on the type, so only state classes that define
-        it qualify (not, e.g., objects with dynamic attributes such as mocks).
-        """
-        return getattr(type(state), "get_rows_since", None) is not None
 
     @abstractmethod
     def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
@@ -433,7 +354,7 @@ class BaseRecorder(ABC):
                 # a time within rounding of a grid time gets that grid time, so
                 # the two replace each other
                 time = recording.policy._align_time(self.model.time)
-                self._store(name, recording, time, self._take_snapshot(name, time))
+                self._store(name, recording, time, recording.state.take_snapshot(time))
 
     @abstractmethod
     def clear(self, dataset_name: str | None = None) -> None:

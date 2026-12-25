@@ -99,9 +99,7 @@ class Recorder(BaseRecorder):
         Args:
             model: The model to observe.
             window_size: The number of snapshots to keep per dataset, or None
-                to keep all of them. For a TableState each snapshot holds the
-                rows added since the previous one, so the window keeps the rows
-                of the last ``window_size`` recordings.
+                to keep all of them.
         """
         self.window_size = _check_window_size(window_size)
         self.storage: dict[str, DatasetStorage] = {}

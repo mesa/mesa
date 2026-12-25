@@ -70,9 +70,31 @@ recorder.record(economy_state, policy=weekly)
 recorder.record(wealth_state, policy=weekly)
 ```
 
+A `TableState` is for data that the model collects itself, such as trades or deaths. The model can add and remove rows, and a snapshot copies the rows that are in the table at that moment. You always have to say when a table is cleared:
+
+```python
+from mesa.time import Schedule
+
+# Every death is recorded once, because the table is cleared after each recording
+deaths = model.states.track_table(
+    "deaths", ["agent_id", "cause"], clear_schedule=Schedule(interval=1)
+)
+deaths.add_row({"agent_id": agent.unique_id, "cause": "hunger"})
+recorder.record(deaths)
+
+# The model decides which rows are in the table
+regions = model.states.track_table("regions", ["region", "sales"], clear_schedule=None)
+regions.remove_rows(lambda row: row["sales"] == 0)
+regions.clear()
+```
+
+A table with a schedule is cleared just before time moves past a time of the schedule. Recorders have copied the table by then, and nothing has happened yet at the new time. For data in which every row should be recorded once, use the same interval for clearing and for recording. If a table is recorded more often than it is cleared, the same rows are recorded again. If it is recorded less often, rows are cleared before they are recorded. Don't clear a table in a recurring event, because recorders copy it after all events at that time have run, and then find it empty.
+
+The `time` column holds the time of the recording. If you need the time at which a row was added, give the table a field for it, such as `event_time`.
+
 A `Recorder` or `JSONRecorder` can keep only the last snapshots of each dataset with `window_size`. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created. To record at another moment, call `recorder.record_now()`.
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, call `recorder.record_now()` before `model.stop()`. This records all states of that recorder. The first row, at time 0, is written when time first advances, not when the recorder is created. To record at another moment, call `recorder.record_now()`.
 
 ## Locations
 

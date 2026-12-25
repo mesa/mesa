@@ -304,7 +304,7 @@ class Schedule:
     def __post_init__(self):
         """Validate schedule parameters."""
         if not callable(self.interval):
-            _check_interval(self.interval)
+            check_interval(self.interval)
 
         if self.count is not None and self.count <= 0:
             raise ValueError(
@@ -323,10 +323,11 @@ class Schedule:
             )
 
 
-def _check_interval(interval: float | int) -> None:
-    """Raise ValueError unless the interval is finite and > 0."""
+def check_interval(interval: float | int) -> float | int:
+    """Return the interval, or raise ValueError unless it is finite and > 0."""
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError(f"Schedule interval must be finite and > 0, got {interval}")
+    return interval
 
 
 class EventGeneratorState(IntEnum):
@@ -448,9 +449,7 @@ class EventGenerator:
     def _get_interval(self) -> float | int:
         """Get the next interval value."""
         if callable(self.schedule.interval):
-            interval = self.schedule.interval(self.model)
-            _check_interval(interval)
-            return interval
+            return check_interval(self.schedule.interval(self.model))
         return self.schedule.interval
 
     def _count_used_up(self) -> bool:

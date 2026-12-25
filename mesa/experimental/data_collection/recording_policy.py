@@ -25,7 +25,21 @@ from mesa.utils import check_time
 
 # Tolerance for comparing times with grid times. To be replaced by the shared
 # handling of floating point time (#4145), as is the rounding of grid times.
-_TIME_TOLERANCE = 1e-9
+TIME_TOLERANCE = 1e-9
+
+
+def find_grid_time(index: int, start: float, interval: float) -> float:
+    """Return ``start + index * interval``.
+
+    Rounded to 12 decimals, so that, for example, the time with index 3 and interval
+    0.1 is 0.3 rather than 0.30000000000000004.
+    """
+    return round(float(start + index * interval), 12)
+
+
+def find_first_index(time: float, start: float, interval: float) -> int:
+    """Return the index of the first grid time that doesn't lie before ``time``."""
+    return max(0, math.ceil((time - TIME_TOLERANCE - start) / interval))
 
 
 @dataclass(frozen=True)
@@ -48,12 +62,9 @@ class RecordingPolicy:
             model. A change made by hand while the model is paused is not
             recorded until an event has run.
 
-    If the run is stopped between two recording times, the rows of a table
-    state that aren't recorded yet are stored too, with the time of the stop
-    as their ``time``. This isn't done if the run stops before ``start_time`` or
-    after ``end_time``, which drops every row added since the last recording
-    time, also the rows added before ``end_time``: a table state doesn't time
-    its rows, so they can only be given the time of the stop.
+    If the run is stopped between two recording times, nothing is recorded for the
+    time of the stop. Call ``record_now()`` on the recorder before stopping the
+    model to keep that state too.
 
     Examples:
         Record every time unit, from time 0::
@@ -116,13 +127,9 @@ class RecordingPolicy:
             The due grid times, in order. With ``repeat_unchanged=False``, at most
             the first of them.
         """
-        tolerance = _TIME_TOLERANCE
+        tolerance = TIME_TOLERANCE
 
-        # the first grid index at or after current_time, within the tolerance
-        index = max(
-            0,
-            math.ceil((current_time - tolerance - self.start_time) / self.interval),
-        )
+        index = find_first_index(current_time, self.start_time, self.interval)
         if last_time is not None:
             index = max(index, self._find_index(last_time) + 1)
 
@@ -143,12 +150,8 @@ class RecordingPolicy:
         return due
 
     def _find_time(self, index: int) -> float:
-        """Return the grid time with the given index.
-
-        Rounded to 12 decimals, so that, for example, the grid time with index 3
-        and interval 0.1 is 0.3 rather than 0.30000000000000004.
-        """
-        return round(float(self.start_time + index * self.interval), 12)
+        """Return the grid time with the given index."""
+        return find_grid_time(index, self.start_time, self.interval)
 
     def _align_time(self, time: float) -> float:
         """Return the grid time that ``time`` is within the tolerance of, if any.
@@ -159,7 +162,7 @@ class RecordingPolicy:
         """
         index = max(0, self._find_index(time))
         grid_time = self._find_time(index)
-        if abs(grid_time - time) <= _TIME_TOLERANCE:
+        if abs(grid_time - time) <= TIME_TOLERANCE:
             return grid_time
         return time
 

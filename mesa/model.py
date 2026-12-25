@@ -333,6 +333,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     def _set_time(self, time: float) -> None:
         """Move the clock to the given time and signal the change."""
+        # Recorders have copied the state at the current time by now, and nothing has
+        # happened yet at the new time
+        if self._states._scheduled_tables:
+            self._states._move_time(time)
         # Model.time refuses assignment, so set it the way Observable does
         Observable.__set__(Model.time, self, float(time))
 

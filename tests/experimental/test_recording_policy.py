@@ -8,10 +8,10 @@ import pytest
 from mesa.experimental.data_collection import (
     Recorder,
     RecordingPolicy,
-    TableState,
 )
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
+from mesa.time import Schedule
 
 # ============================================================
 # RecordingPolicy
@@ -266,28 +266,29 @@ def test_a_policy_can_be_shared():
     assert _rows(first) == _rows(first, "copy") == _rows(second) == expected
 
 
-def test_table_rows_are_recorded_once_over_several_grid_times():
-    """Appended rows go into the first snapshot, not into every grid time."""
+@pytest.mark.parametrize(
+    ("clear_schedule", "expected"),
+    [(Schedule(interval=1), [1]), (Schedule(interval=2), [1, 2]), (None, [1, 2, 3, 4])],
+)
+def test_table_over_several_grid_times(clear_schedule, expected):
+    """Without events in between, each snapshot has the rows of its own time.
 
-    class TableModel(Model):
-        def __init__(self):
-            super().__init__(rng=1)
-            self._default_schedule.pause()
-            self.table = self.states.create_state(TableState, "events", fields="what")
-            self.schedule_event(self.add, at=1)
+    All snapshots are taken when time moves from 1 to 5. The rows are only in those
+    for the times before the table is cleared.
+    """
+    model = Model(rng=1)
+    model._default_schedule.pause()
+    table = model.states.track_table("events", "what", clear_schedule=clear_schedule)
 
-        def add(self):
-            self.table.add_row({"what": 1})
+    def add():
+        table.add_row({"what": 1})
 
-    model = TableModel()
-    recorder = Recorder(model)
-    recorder.record(model.states["events"])
+    model.schedule_event(add, at=1)
+    dataset = Recorder(model).record(table)
 
     model.run_until(5)
 
-    df = recorder.datasets["events"].to_pandas()
-    assert df["what"].tolist() == [1]
-    assert df["time"].tolist() == [1.0]
+    assert dataset.to_pandas()["time"].tolist() == expected
 
 
 class Drifter(Model):
