@@ -145,6 +145,8 @@ class RecordingPolicy:
             The due grid times, in order. With ``repeat_unchanged=False``, at most
             the first of them. Without an interval, there are none.
         """
+        if self.interval is None:
+            return []
         tolerance = TIME_TOLERANCE
 
         index = find_first_index(current_time, self.start_time, self.interval)
