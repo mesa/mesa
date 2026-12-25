@@ -25,6 +25,7 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
+from mesa.examples.advanced.epstein_civil_violence.agents import Citizen, Cop
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
@@ -552,6 +553,40 @@ def test_epstein_max_iterations(max_iters):
     assert model.time == max_iters
     assert model.stopped
     assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
+
+
+def test_epstein_movement_off_keeps_agents_in_place():
+    """With movement off, no agent changes cell during a step."""
+    model = EpsteinCivilViolence(
+        width=10,
+        height=10,
+        scenario=EpsteinScenario(rng=42, movement=False),
+    )
+    cells = {agent.unique_id: agent.cell for agent in model.agents}
+
+    model.step()
+
+    assert {agent.unique_id: agent.cell for agent in model.agents} == cells
+
+
+def test_epstein_citizen_without_an_empty_cell_stays_put():
+    """A citizen with no empty cell in view does not move."""
+    model = EpsteinCivilViolence(width=5, height=5, scenario=EpsteinScenario(rng=42))
+    citizen = next(iter(model.agents_by_type[Citizen]))
+    start = citizen.cell
+    neighborhood = start.get_neighborhood(radius=citizen.vision)
+    filled = set()
+    for cell in neighborhood:
+        if cell.coordinate in filled:
+            continue
+        filled.add(cell.coordinate)
+        if cell.is_empty:
+            Cop(model).move_to(cell)
+    assert not [cell for cell in neighborhood if cell.is_empty]
+
+    citizen.move(neighborhood)
+
+    assert citizen.cell is start
 
 
 @pytest.mark.parametrize("grass", [True, False])
