@@ -12,7 +12,7 @@ R for the number of removed (and immune) or deceased individuals. These are indi
 
 For more information about this model, read the NetLogo's web page: http://ccl.northwestern.edu/netlogo/models/VirusonaNetwork.
 
-JavaScript library used in this example to render the network: [d3.js](https://d3js.org/).
+The network is drawn with Mesa's `SpaceRenderer` and Altair.
 
 
 ## How to Run
@@ -28,7 +28,7 @@ Open the displayed local URL in your browser.
 
 ## Files
 
-* ``model.py``: Contains the agent class, and the overall model class.
+* ``model.py``: Contains the model class.
 * ``agents.py``: Contains the agent class.
 * ``app.py``: Contains the code for the interactive Solara visualization.
 
