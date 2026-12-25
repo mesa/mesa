@@ -217,11 +217,15 @@ class Trader(CellAgent):
 
         # 1. identify all possible moves
 
-        neighboring_cells = [
-            cell
-            for cell in self.cell.get_neighborhood(self.vision, include_center=True)
-            if cell.is_empty
-        ]
+        neighboring_cells = [self.cell]
+        for direction in self.cell.directions:
+            cell = self.cell
+            for _ in range(self.vision):
+                cell = cell.directions.get(direction)
+                if cell is None:
+                    break
+                if cell.is_empty:
+                    neighboring_cells.append(cell)
 
         if not neighboring_cells:
             # all neighboring cells are occupied

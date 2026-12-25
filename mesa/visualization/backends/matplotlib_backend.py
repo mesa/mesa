@@ -3,6 +3,7 @@ import contextlib
 import functools
 import os
 import warnings
+import weakref
 from dataclasses import fields
 
 import numpy as np
@@ -11,6 +12,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
 from matplotlib.colors import (
     LinearSegmentedColormap,
+    ListedColormap,
     LogNorm,
     Normalize,
     is_color_like,
@@ -144,6 +146,9 @@ class MatplotlibBackend(AbstractRenderer):
         super().__init__(space_drawer)
 
         self._active_colorbars = []
+        # What the draw methods added to the axes. Weak, so that artists removed
+        # from the axes elsewhere can be freed.
+        self._drawn_artists = weakref.WeakSet()
 
     def initialize_canvas(self, ax=None):
         """Initialize the matplotlib canvas.
@@ -158,6 +163,17 @@ class MatplotlibBackend(AbstractRenderer):
             self.fig = fig
         self.ax = ax
 
+    def clear(self):
+        """Remove what this backend drew, keeping artists added by the user."""
+        for colorbar in self._active_colorbars:
+            colorbar.remove()
+        self._active_colorbars.clear()
+
+        for artist in self.ax.get_children():
+            if artist in self._drawn_artists:
+                artist.remove()
+        self._drawn_artists.clear()
+
     def draw_structure(self, **kwargs):
         """Draw the space structure using matplotlib.
 
@@ -168,7 +184,10 @@ class MatplotlibBackend(AbstractRenderer):
         Returns:
             The matplotlib axes with the drawn structure.
         """
-        return self.space_drawer.draw_matplotlib(self.ax, **kwargs)
+        before = set(self.ax.get_children())
+        ax = self.space_drawer.draw_matplotlib(self.ax, **kwargs)
+        self._drawn_artists.update(set(self.ax.get_children()) - before)
+        return ax
 
     def collect_agent_data(self, space, agent_portrayal, default_size=None):
         """Collect plotting data for all agents in the space.
@@ -484,7 +503,7 @@ class MatplotlibBackend(AbstractRenderer):
                                 zorder=z_order,
                                 **image_kwargs,
                             )
-                            self.ax.add_artist(ab)
+                            self._drawn_artists.add(self.ax.add_artist(ab))
 
         numeric_color_norm = None
         numeric_color_map = None
@@ -559,12 +578,23 @@ class MatplotlibBackend(AbstractRenderer):
             for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
                 kwargs.pop(key, None)
             if colorbar:
-                mappable = ScalarMappable(
-                    norm=numeric_color_norm, cmap=numeric_color_map
-                )
+                ticks = None
+                if numeric_color_norm.vmin == numeric_color_norm.vmax:
+                    # Colorbar expands equal limits in place. Keep the scatter's
+                    # norm intact and show its mapped color across the whole bar.
+                    value = numeric_color_norm.vmin
+                    color = mapped[np.argmax(np.isfinite(numeric_values))]
+                    mappable = ScalarMappable(
+                        norm=Normalize(value, value), cmap=ListedColormap([color])
+                    )
+                    ticks = [value]
+                else:
+                    mappable = ScalarMappable(
+                        norm=numeric_color_norm, cmap=numeric_color_map
+                    )
                 self._active_colorbars.append(
                     self.ax.get_figure().colorbar(
-                        mappable, ax=self.ax, label=colorbar_label or ""
+                        mappable, ax=self.ax, label=colorbar_label or "", ticks=ticks
                     )
                 )
         elif colorbar:
@@ -664,6 +694,7 @@ class MatplotlibBackend(AbstractRenderer):
                     **scatter_args,
                     **scatter_kwargs,
                 )
+                self._drawn_artists.add(collection)
                 if (group_ids != group_ids[0]).any():
                     collection.set_paths([paths[code] for code in group_ids])
                 if numeric_color_norm is not None:
@@ -741,9 +772,9 @@ class MatplotlibBackend(AbstractRenderer):
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)
-                    self.ax.imshow(rgba_data, origin="lower")
+                    image = self.ax.imshow(rgba_data, origin="lower")
                 else:
-                    self.ax.imshow(
+                    image = self.ax.imshow(
                         data.T,
                         cmap=cmap,
                         alpha=alpha,
@@ -751,6 +782,7 @@ class MatplotlibBackend(AbstractRenderer):
                         vmax=vmax,
                         origin="lower",
                     )
+                self._drawn_artists.add(image)
             else:
                 hexagons = self.space_drawer.hexagons
                 norm = Normalize(vmin=vmin, vmax=vmax)
@@ -767,7 +799,7 @@ class MatplotlibBackend(AbstractRenderer):
                     rgba_colors[..., 3] *= alpha
 
                 collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)
-                self.ax.add_collection(collection)
+                self._drawn_artists.add(self.ax.add_collection(collection))
 
             # Add colorbar if requested
             if portrayal.colorbar:
@@ -775,7 +807,7 @@ class MatplotlibBackend(AbstractRenderer):
                 sm = ScalarMappable(norm=norm, cmap=cmap)
                 sm.set_array([])
                 label = portrayal.colorbar_label
-                cbar = plt.colorbar(
+                cbar = self.ax.get_figure().colorbar(
                     sm, ax=self.ax, label=layer_name if label is None else label
                 )
                 self._active_colorbars.append(cbar)

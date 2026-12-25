@@ -7,6 +7,7 @@ Core Objects: Model
 from __future__ import annotations
 
 import copy
+import logging
 import random
 import warnings
 from collections.abc import Callable
@@ -37,6 +38,31 @@ from mesa.utils import RNGLike, SeedLike, check_time, create_callable_reference
 _mesa_logger = create_module_logger()
 
 
+_TIME_ADVANCING_LOCK_MESSAGE = (
+    "Events can't be scheduled or canceled, and the model can't be run, while "
+    "TIME_ADVANCING is sent. A handler of TIME_ADVANCING may read and record the "
+    "state and may stop the model, but may not change what happens before the "
+    "new time."
+)
+
+
+class _ModelTime(Observable):
+    """The time of a model, which can be read and observed but not assigned.
+
+    Assigning it would move the clock without the events that are scheduled, so
+    only the model itself sets it, while it runs.
+    """
+
+    def __set__(self, instance: Model, value: float) -> None:
+        """Reject the assignment."""
+        raise AttributeError(
+            f"{self.public_name} of a model can't be set, it only moves when the "
+            "model runs. If your model keeps its own time, use another name for it, "
+            "such as hours. To start at another moment, such as a year, keep that in "
+            "an attribute of your own."
+        )
+
+
 # TODO: We can add `= Scenario` default type when Python 3.13+ is required
 class Model[A: Agent, S: Scenario](HasEmitters):
     """Base class for models in the Mesa ABM library.
@@ -50,8 +76,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         S: The scenario type used in this model
 
     Attributes:
-        running: A boolean indicating if the model should continue running.
-        time: the current simulation time.
+        stopped: Whether the run has been ended with ``stop()``.
+        time: the current simulation time. It only moves when the model runs, and can't
+            be set.
         random: a seeded python.random number generator.
         rng: a seeded numpy.random.Generator
         scenario: the scenario instance containing model parameters
@@ -66,14 +93,16 @@ class Model[A: Agent, S: Scenario](HasEmitters):
           carries ``new_time``, the time the model moves to next, while
           ``model.time`` still has its current value, so a handler reads the
           state at the current time. The signal is not sent at the end of a
-          run, since time doesn't move on then. If an event runs at the current
-          time after the signal was sent, for example one scheduled by a
-          handler, the signal is sent again before time moves on. A handler
-          that schedules an event at the current time on every call therefore
-          keeps the model at that time forever.
-        - ``("model", ModelSignals.RUN_ENDED)`` after ``run_for`` or
-          ``run_until`` returns. Together with ``TIME_ADVANCING`` it gives the
-          state at the last time of a run.
+          run, since time doesn't move on then. A handler may read and record
+          the state, and may call ``stop()``, which ends the run at the
+          current time. It may not schedule or cancel events or run the
+          model, since that would change what happens before ``new_time``.
+          Doing so raises a ``RuntimeError``.
+        - ``("model", ModelSignals.RUN_ENDED)`` when ``stop()`` ends the run,
+          sent after the event that stopped it has finished. Together with
+          ``TIME_ADVANCING`` it gives the state at the last time of a run.
+          ``run_for`` and ``run_until`` do not send it: a call that returns is
+          a pause, and the run is over only once it has been stopped.
 
     Notes:
         Model.agents returns the AgentSet containing all agents registered with the model. Changing
@@ -84,12 +113,20 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     # Signals the model sends with notify() rather than through @emit
     emitted_signals: ClassVar[dict[str, set[ModelSignals]]] = {
-        "model": {ModelSignals.TIME_ADVANCING}
+        "model": {ModelSignals.TIME_ADVANCING, ModelSignals.RUN_ENDED}
     }
 
     # fixme how can we declare that "agents" is observable?
-    # Starts at 0.0, so setting the start time in __init__ is not a change
-    time = Observable(fallback_value=0.0)
+    time = _ModelTime(fallback_value=0.0)
+
+    def __init_subclass__(cls, **kwargs):
+        """Refuse a model class with a time of its own, as its runs would never end."""
+        super().__init_subclass__(**kwargs)
+        if cls.time is not Model.time:
+            raise TypeError(
+                f"{cls.__name__} can't define its own time, because Mesa uses it for "
+                "the time of the model. Use another name, such as date or year."
+            )
 
     @property
     def scenario(self) -> S:
@@ -134,8 +171,15 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         """
         super().__init__(*args, **kwargs)
-        self.running: bool = True
-        self.time: float = 0.0
+        self._stopped: bool = False
+        self._stop_requested: bool = False
+        self._run_active: bool = False
+        # whether this is a copy, or comes from a pickle, and has not run yet
+        self._restored: bool = False
+        # number of events run so far, so a recorder can tell whether anything
+        # happened between two recordings
+        self._events_run: int = 0
+        self._time: float = 0.0  # the value of time, set directly to send no signal
         self.agent_id_counter: int = 1
 
         # Event list for event-based execution
@@ -172,10 +216,22 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             [], random=self.random
         )  # an agenset with all agents
 
+        # Employ this callback if you need to be notified of agent_removal regardless of signal state.
+        self._agent_removal_callbacks: list[Callable[[A], None]] = []
+
         self.data_registry = DataRegistry(model=self)
 
+    def __setstate__(self, state) -> None:
+        """Restore the model in a copy, or from a pickle."""
+        super().__setstate__(state)
+        self._restored = True
+
     def _wrapped_step(self) -> None:
-        """Advance time by one unit, processing any scheduled events."""
+        """Advance time by one unit, processing any scheduled events.
+
+        Raises:
+            RuntimeError: If the model has been stopped.
+        """
         self._advance_time(self.time + 1)
 
     def _advance_time(self, until: float) -> None:
@@ -186,8 +242,17 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Raises:
             ValueError: If until is not a finite number.
+            RuntimeError: If the model has been stopped, or if called by a
+                handler of TIME_ADVANCING.
         """
         check_time(until, "until")
+        # A nested run would execute the event that the outer run is about to run
+        self._event_list._check_unlocked()
+        if self._stopped:
+            raise RuntimeError(
+                "Cannot advance a stopped model. model.stop() ends the run for "
+                "good; create a new model to run again."
+            )
         if until < self.time:
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
@@ -197,47 +262,66 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
             return
 
+        if self._restored:
+            # Not in __setstate__, because the generators may not be restored yet then
+            self._restored = False
+            for generator in list(self._event_generators):
+                generator._continue_in_copy()
+
         event_list = self._event_list
         signal = ModelSignals.TIME_ADVANCING
 
-        # The time we last announced as coming next. A handler of the
-        # announcement may schedule an event before that time, so after each
-        # announcement we look at the event list again.
-        announced = None
-        while True:
-            try:
-                event = event_list.peek_ahead()[0]
-            except IndexError:
-                event = None
-            due = event is not None and event.time <= until
-            target = event.time if due else until
+        self._run_active = True
+        try:
+            while True:
+                if self._stop_requested:
+                    break
+                try:
+                    event = event_list.peek_ahead()[0]
+                except IndexError:
+                    event = None
+                due = event is not None and event.time <= until
+                target = event.time if due else until
 
-            # self._time is where the Observable model.time keeps its value;
-            # reading it directly keeps this loop cheap
-            if (
-                target != self._time
-                and target != announced
-                and self._has_subscribers("model", signal)
-            ):
-                # Tell observers that time is about to move to target. All events
-                # at the current time have run and model.time still has its
-                # current value, so observers read the state at that time.
-                announced = target
-                self.notify("model", signal, new_time=target)
-                # a handler may have scheduled an earlier event, so look again
-                continue
+                # self._time is where the Observable model.time keeps its value;
+                # reading it directly keeps this loop cheap
+                if target != self._time and self._has_subscribers("model", signal):
+                    # Tell observers that time is about to move to target. All events
+                    # at the current time have run and model.time still has its
+                    # current value, so observers read the state at that time. The
+                    # event list is locked meanwhile, so target stays correct.
+                    event_list._lock_message = _TIME_ADVANCING_LOCK_MESSAGE
+                    try:
+                        self.notify("model", signal, new_time=target)
+                    finally:
+                        event_list._lock_message = None
+                    if self._stop_requested:
+                        break
 
-            if not due:
-                break
+                if not due:
+                    break
 
-            event_list.pop_event()
-            self.time = float(event.time)
-            event.execute()
-            # an event may change state that was read for the last announcement,
-            # so announce again before time moves on
-            announced = None
+                event_list.pop_event()
+                self._set_time(event.time)
+                self._events_run += 1
+                event.execute()
+                # a stop ends the run after the event that asked for it, so
+                # nothing still due at this time runs
+                if self._stop_requested:
+                    break
+        finally:
+            self._run_active = False
 
-        self.time = float(until)
+        if self._stop_requested:
+            self._finish_stop()
+            return
+
+        self._set_time(until)
+
+    def _set_time(self, time: float) -> None:
+        """Move the clock to the given time and signal the change."""
+        # Model.time refuses assignment, so set it the way Observable does
+        Observable.__set__(Model.time, self, float(time))
 
     @property
     def agents(self) -> _HardKeyAgentSet[A]:
@@ -302,6 +386,16 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """
         return self._agents_by_type
 
+    def _register_agent_removal_callback(self, callback: Callable[[A], None]) -> None:
+        """Register a callback to run whenever an agent is deregistered.
+
+        Callbacks are invoked eagerly by ``deregister_agent``, independently of
+        the suppressible ``AGENT_REMOVED`` signal. Registering the same callback
+        twice has no effect.
+        """
+        if callback not in self._agent_removal_callbacks:
+            self._agent_removal_callbacks.append(callback)
+
     @emit("agents", ModelSignals.AGENT_ADDED)
     def register_agent(self, agent: A):
         """Register the agent with the model.
@@ -329,9 +423,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 random=self.random,
             )
 
-        _mesa_logger.debug(
-            f"registered {agent.__class__.__name__} with agent_id {agent.unique_id}"
-        )
+        if _mesa_logger.isEnabledFor(logging.DEBUG):
+            _mesa_logger.debug(
+                "t=%s registered %s with agent_id %s",
+                self.time,
+                type(agent).__name__,
+                agent.unique_id,
+                extra={"model_time": self.time},
+            )
 
     @emit("agents", ModelSignals.AGENT_REMOVED)
     def deregister_agent(self, agent: A):
@@ -347,18 +446,80 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._agents_by_type[type(agent)].remove(agent)
         self._all_agents.remove(agent)
 
-        _mesa_logger.debug(f"deregistered agent with agent_id {agent.unique_id}")
+        if _mesa_logger.isEnabledFor(logging.DEBUG):
+            _mesa_logger.debug(
+                "t=%s deregistered agent with agent_id %s",
+                self.time,
+                agent.unique_id,
+                extra={"model_time": self.time},
+            )
 
-    def run_model(self) -> None:
-        """Run the model until the end condition is reached.
-
-        Overload as needed.
-        """
-        while self.running:
-            self.step()
+        # Run cleanup callbacks even when the AGENT_REMOVED signal is suppressed
+        # or batched. Iterate a snapshot so registration during a callback does not affect this pass.
+        if self._agent_removal_callbacks:
+            for callback in tuple(self._agent_removal_callbacks):
+                callback(agent)
 
     def step(self) -> None:
         """A single step. Fill in here."""
+
+    def stop(self) -> None:
+        """End the run for good and leave the model readable.
+
+        After a stop, ``run_for``, ``run_until`` and ``step`` raise, so the
+        state and the recorded data stay as the run left them. Scheduling an
+        event or starting an action raises as well, since it would never run. A
+        run that is active when ``stop()`` is called returns after the current
+        event, and ``RUN_ENDED`` is sent then, so the recorded state is the one
+        the run ended in. Until then the current event can still schedule events,
+        but they never run. Calling ``stop()`` again does nothing.
+        """
+        if self._stopped:
+            return
+        if self._run_active:
+            self._stop_requested = True
+        else:
+            self._finish_stop()
+
+    @property
+    def stopped(self) -> bool:
+        """Whether ``stop()`` has ended the run."""
+        return self._stopped
+
+    # TODO: remove in Mesa 4.1. Only here because assigning to a removed attribute
+    # gives no error by itself.
+    @property
+    def running(self) -> bool:
+        """Removed in Mesa 4.0, use ``stop()`` and ``stopped`` instead."""
+        raise AttributeError(
+            "model.running was removed in Mesa 4.0. Check model.stopped instead."
+        )
+
+    @running.setter
+    def running(self, value: bool) -> None:
+        # True was set by many Mesa 3 models and never ended a run, so ignore it
+        if not value:
+            raise AttributeError(
+                "model.running was removed in Mesa 4.0, so setting it to False "
+                "doesn't end the run. Call model.stop() instead."
+            )
+
+    def _finish_stop(self) -> None:
+        """Mark the model stopped and tell its observers the run is over."""
+        self._stop_requested = False
+        self._stopped = True
+        _mesa_logger.info(
+            "t=%s stop() ended the run", self.time, extra={"model_time": self.time}
+        )
+        self.notify("model", ModelSignals.RUN_ENDED)
+
+    def _check_not_stopped(self) -> None:
+        """Raise if the model is stopped, so anything scheduled now would never run."""
+        if self._stopped:
+            raise RuntimeError(
+                "Cannot schedule events or start actions on a stopped model. "
+                "model.stop() ends the run for good; create a new model to run again."
+            )
 
     def remove_all_agents(self):
         """Remove all agents from the model.
@@ -371,7 +532,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             Datasets stay open, so a model can replace its whole population and keep
             recording. Use ``model.data_registry.close()`` to close them.
 
+        Raises:
+            RuntimeError: If called by a handler of TIME_ADVANCING.
+
         """
+        # Removing an agent can cancel events, so refuse this before any agent is
+        # removed rather than halfway
+        self._event_list._check_unlocked()
         # we need to wrap keys in a list to avoid a RunTimeError: dictionary changed size during iteration
         for agent in list(self._all_agents):
             agent.remove()
@@ -384,6 +551,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         at: float | None = None,
         after: float | None = None,
         priority: Priority = Priority.DEFAULT,
+        function_args: list[Any] | None = None,
+        function_kwargs: dict[str, Any] | None = None,
     ) -> Event:
         """Schedule a one-off event.
 
@@ -392,6 +561,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             at: Absolute time to execute (mutually exclusive with after)
             after: Relative time from now to execute (mutually exclusive with at)
             priority: Priority level for the event
+            function_args: Positional arguments for the callable
+            function_kwargs: Keyword arguments for the callable
+
+        The event holds the arguments, but only a weak reference to the callable,
+        so an event of a removed agent still does nothing.
 
         Returns:
             The scheduled Event (can be used to cancel)
@@ -399,7 +573,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If both or neither of at/after are specified, if the scheduled
                 time is in the past or not finite, or if function is not alive at Event creation.
+            RuntimeError: If the model has been stopped.
         """
+        self._check_not_stopped()
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
@@ -418,7 +594,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if function is None:
             raise ValueError("function must be alive at Event creation.")
 
-        event = Event(time, function, priority=priority)
+        event = Event(
+            time,
+            function,
+            priority=priority,
+            function_args=function_args,
+            function_kwargs=function_kwargs,
+        )
         self._event_list.add_event(event)
         return event
 
@@ -427,6 +609,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         function: Callable,
         schedule: Schedule,
         priority: Priority = Priority.DEFAULT,
+        *,
+        function_args: list[Any] | None = None,
+        function_kwargs: dict[str, Any] | None = None,
     ) -> EventGenerator:
         """Schedule a recurring event based on a Schedule.
 
@@ -434,6 +619,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             function: The callable to execute repeatedly
             schedule: The Schedule defining when events occur
             priority: Priority level for generated events
+            function_args: Positional arguments passed to every call
+            function_kwargs: Keyword arguments passed to every call
 
         Returns:
             The EventGenerator, which can be paused, resumed or canceled.
@@ -441,6 +628,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Raises:
             ValueError: If the schedule start time is in the past, or if nothing
                 else keeps the function alive (e.g., an inline functools.partial).
+            RuntimeError: If the model has been stopped.
         """
         callback_ref = create_callable_reference(function)
         function = None
@@ -448,30 +636,41 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if function is None:
             raise ValueError("function must be alive at Event creation.")
 
-        generator = EventGenerator(self, function, schedule, priority)
+        generator = EventGenerator(
+            self,
+            function,
+            schedule,
+            priority,
+            function_args=function_args,
+            function_kwargs=function_kwargs,
+        )
         return generator._start()
 
-    @emit("model", ModelSignals.RUN_ENDED, when="after")
     def run_for(self, duration: float | int) -> None:
         """Run the model for the specified duration.
+
+        Returning is a pause, not the end of the run: only ``stop()`` ends it.
 
         Args:
             duration: Time units to advance
 
         Raises:
             ValueError: If duration or resulting target time is not finite.
+            RuntimeError: If the model has been stopped.
         """
-        self._advance_time(self.time + duration)
+        self._run(self.time + duration)
 
-    @emit("model", ModelSignals.RUN_ENDED, when="after")
     def run_until(self, end_time: float | int) -> None:
         """Run the model until the specified time.
+
+        Returning is a pause, not the end of the run: only ``stop()`` ends it.
 
         Args:
             end_time: Absolute time to run until
 
         Raises:
             ValueError: If end_time is not finite.
+            RuntimeError: If the model has been stopped.
 
         If model.time is larger than end_time, the method returns directly.
 
@@ -484,4 +683,19 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
             return
 
+        self._run(end_time)
+
+    def _run(self, end_time: float | int) -> None:
+        """Advance to end_time, with an INFO message before and after."""
+        start = self.time
+        _mesa_logger.info(
+            "t=%s running until t=%s", start, end_time, extra={"model_time": start}
+        )
         self._advance_time(end_time)
+        # Returning is a pause: only stop() ends the run, and logs that itself.
+        _mesa_logger.info(
+            "t=%s returned from running until t=%s",
+            self.time,
+            end_time,
+            extra={"model_time": self.time},
+        )

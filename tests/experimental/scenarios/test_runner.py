@@ -1,7 +1,8 @@
 """Tests for RunConfiguration, _safe_call, and run_scenarios."""
 
 import pickle
-from concurrent.futures import ProcessPoolExecutor
+import warnings
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -19,10 +20,19 @@ from conftest import (
 
 from mesa import Model
 from mesa.experimental.data_collection import DataRecorder
-from mesa.experimental.scenarios import RunConfiguration, Scenario, run_scenarios
+from mesa.experimental.scenarios import (
+    DiskStore,
+    RunConfiguration,
+    Scenario,
+    run_scenarios,
+)
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
-from mesa.experimental.scenarios.runner import _safe_call
+from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
 from mesa.experimental.scenarios.store import InMemoryStore, InMemoryWriter, RunId
+
+# Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
+# passes that warning on
+pytestmark = pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
 
 
 def test_run_configuration(mocker):
@@ -145,6 +155,24 @@ def test_safe_call_run_failure():
     assert "run failed" in failure.message
 
 
+@pytest.mark.parametrize("until", [50, 100])
+def test_safe_call_until_before_the_model_starts(until):
+    """A run fails if the model starts at until or later, as nothing would run."""
+
+    class WarmUpModel(Model):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.run_for(100)
+            self.data_recorder = DataRecorder(self)
+
+    config = RunConfiguration(WarmUpModel, until=until)
+    ref, failure = _safe_call(config, Scenario(), InMemoryWriter())
+
+    assert ref is None
+    assert failure.origin == FailureOrigin.RUNNING
+    assert "starts at 100.0" in failure.message
+
+
 def test_safe_call_extraction_failure():
     """Test the extraction failure branch of safe call."""
     config = RunConfiguration(_ExtractionFailModel, until=5)
@@ -220,12 +248,15 @@ def test_run_scenarios_partial_failure(maybe_executor):
     correct RunId, not just that the sequential path records it.
     """
     scenarios = [Scenario(x=i, should_fail=(i == 1)) for i in range(3)]
-    store = run_scenarios(
-        scenarios,
-        _ConditionalConfig(_DummyModel, until=3),
-        progress=False,
-        executor=maybe_executor,
-    )
+    with pytest.warns(
+        UserWarning, match="1 of 3 runs did not succeed.*running.*RuntimeError"
+    ):
+        store = run_scenarios(
+            scenarios,
+            _ConditionalConfig(_DummyModel, until=3),
+            progress=False,
+            executor=maybe_executor,
+        )
 
     assert len(store.succeeded()) == 2
     assert len(store.failed()) == 1
@@ -265,7 +296,13 @@ def test_run_scenarios_aborts_on_broken_pool():
     would not.
     """
     scenarios = [Scenario(x=i) for i in range(4)]
-    with ProcessPoolExecutor(max_workers=2) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=2) as ex,
+        pytest.warns(
+            UserWarning,
+            match=r"4 of 4 runs.*\(aborted\): BrokenProcessPool: .*[^.]\. See store",
+        ),
+    ):
         store = run_scenarios(
             scenarios,
             RunConfiguration(_WorkerKillModel, until=3),
@@ -281,6 +318,7 @@ def test_run_scenarios_aborts_on_broken_pool():
 
     for rec in store.aborted().values():
         assert rec.failure.origin is FailureOrigin.ABORTED
+        assert rec.failure.exception_type == "BrokenProcessPool"
 
 
 def test_run_scenarios_partial_abort():
@@ -298,7 +336,10 @@ def test_run_scenarios_partial_abort():
         Scenario(x=2, should_kill=False),
         Scenario(x=3, should_kill=False),
     ]
-    with ProcessPoolExecutor(max_workers=1) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.warns(UserWarning, match="3 of 4 runs"),
+    ):
         store = run_scenarios(
             scenarios,
             RunConfiguration(_ConditionalKillModel, until=3),
@@ -333,12 +374,13 @@ def test_run_scenarios_handles_result_transport_error():
             return f
 
     scenarios = [Scenario(x=i) for i in range(2)]
-    store = run_scenarios(
-        scenarios,
-        RunConfiguration(_DummyModel, until=3),
-        executor=_TransportErrorExecutor(),
-        progress=False,
-    )
+    with pytest.warns(UserWarning, match="2 of 2 runs"):
+        store = run_scenarios(
+            scenarios,
+            RunConfiguration(_DummyModel, until=3),
+            executor=_TransportErrorExecutor(),
+            progress=False,
+        )
 
     assert len(store.failed()) == 2
     assert len(store.succeeded()) == 0
@@ -453,3 +495,63 @@ def test_run_scenarios_twice_gives_the_same_draws(maybe_executor):
         )
 
     assert draws[0] == draws[1]
+
+
+# ============================================================
+# MPI preflight
+# ============================================================
+
+
+class _FakeMPIExecutor(ThreadPoolExecutor):
+    """Stands in for mpi4py.futures.MPIPoolExecutor, which is keyed on its module."""
+
+
+_FakeMPIExecutor.__module__ = "mpi4py.futures.pool"
+
+
+def test_is_mpi_executor_keys_on_the_executor_module():
+    """Only executors from mpi4py count; None and stdlib executors do not."""
+    assert not _is_mpi_executor(None)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert not _is_mpi_executor(executor)
+    with _FakeMPIExecutor(max_workers=1) as executor:
+        assert _is_mpi_executor(executor)
+
+
+def test_mpi_executor_with_in_memory_store_warns(scenario_list, basic_config):
+    """Funnelling every outcome through MPI to rank 0 is allowed but worth a warning."""
+    with (
+        _FakeMPIExecutor(max_workers=1) as executor,
+        pytest.warns(UserWarning, match="MPI executor with an InMemoryStore"),
+    ):
+        store = run_scenarios(
+            scenario_list, basic_config, executor=executor, progress=False
+        )
+    assert len(store.succeeded()) == len(scenario_list)
+
+
+def test_mpi_executor_with_disk_store_does_not_warn(
+    tmp_path, scenario_list, basic_config
+):
+    """DiskStore is the recommended pairing, so it passes the preflight silently."""
+    with (
+        _FakeMPIExecutor(max_workers=1) as executor,
+        warnings.catch_warnings(),
+    ):
+        warnings.simplefilter("error")
+        run_scenarios(
+            scenario_list,
+            basic_config,
+            executor=executor,
+            store=DiskStore(tmp_path / "store"),
+            progress=False,
+        )
+
+
+def test_in_memory_store_with_regular_executor_does_not_warn(
+    scenario_list, basic_config
+):
+    """The warning is specific to MPI executors."""
+    with ThreadPoolExecutor(max_workers=1) as executor, warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run_scenarios(scenario_list, basic_config, executor=executor, progress=False)

@@ -4,7 +4,7 @@ import logging
 
 import pytest
 
-from mesa import mesa_logging
+from mesa import Agent, Model, mesa_logging
 from mesa.mesa_logging import method_logger
 
 
@@ -16,6 +16,7 @@ def tear_down():
     mesa_logging._rootlogger = None
     mesa_logger = logging.getLogger(mesa_logging.LOGGER_NAME)
     mesa_logger.handlers = []
+    mesa_logger.setLevel(logging.DEBUG)
     mesa_logger.propagate = True
 
 
@@ -24,13 +25,22 @@ def test_get_logger():
     mesa_logging._rootlogger = None
     logger = mesa_logging.get_rootlogger()
     assert logger == logging.getLogger(mesa_logging.LOGGER_NAME)
-    assert len(logger.handlers) == 1
-    assert isinstance(logger.handlers[0], logging.NullHandler)
+    # Handlers attached by others (pytest's capture handlers, a log panel) are kept,
+    # so check Mesa's own: exactly one NullHandler and no stderr handler.
+    assert _own_handlers(logger) == [logging.NullHandler]
 
     logger = mesa_logging.get_rootlogger()
-    assert logger, logging.getLogger(mesa_logging.LOGGER_NAME)
-    assert len(logger.handlers) == 1
-    assert isinstance(logger.handlers[0], logging.NullHandler)
+    assert logger == logging.getLogger(mesa_logging.LOGGER_NAME)
+    assert _own_handlers(logger) == [logging.NullHandler]
+
+
+def _own_handlers(logger):
+    """Types of the handlers Mesa itself adds to the MESA logger."""
+    return [
+        type(h)
+        for h in logger.handlers
+        if isinstance(h, logging.NullHandler) or mesa_logging._is_stderr_handler(h)
+    ]
 
 
 def test_log_to_stderr():
@@ -100,3 +110,70 @@ def test_method_logger_logs_qualname(caplog):
         in record.getMessage()
         for record in caplog.records
     )
+
+
+@pytest.mark.parametrize("level", [logging.INFO, "INFO"])
+def test_log_to_stderr_does_not_make_debug_records_it_will_not_show(level):
+    """log_to_stderr(INFO) leaves DEBUG off, so DEBUG records are never built."""
+    mesa_logging._rootlogger = None
+    mesa_logging.log_to_stderr(level)
+    events_logger = logging.getLogger(f"{mesa_logging.LOGGER_NAME}.mesa.time.events")
+    assert events_logger.isEnabledFor(logging.INFO)
+    assert not events_logger.isEnabledFor(logging.DEBUG)
+
+
+def test_log_to_stderr_leaves_debug_on_for_a_debug_handler_attached_earlier():
+    """A DEBUG handler attached before log_to_stderr(INFO) still gets DEBUG records."""
+    mesa_logging._rootlogger = None
+    logger = logging.getLogger(mesa_logging.LOGGER_NAME)
+    earlier = logging.StreamHandler()
+    earlier.setLevel(logging.DEBUG)
+    logger.addHandler(earlier)
+    mesa_logging.log_to_stderr(logging.INFO)
+    events_logger = logging.getLogger(f"{mesa_logging.LOGGER_NAME}.mesa.time.events")
+    assert events_logger.isEnabledFor(logging.DEBUG)
+
+
+def test_log_to_stderr_called_again_applies_the_new_level():
+    """A second call changes the first handler's level, and DEBUG comes back on."""
+    mesa_logging._rootlogger = None
+    logger = logging.getLogger(mesa_logging.LOGGER_NAME)
+    mesa_logging.log_to_stderr(logging.INFO)
+    mesa_logging.log_to_stderr(logging.DEBUG)
+    stderr = [h for h in logger.handlers if mesa_logging._is_stderr_handler(h)]
+    assert [h.level for h in stderr] == [logging.DEBUG]
+    events_logger = logging.getLogger(f"{mesa_logging.LOGGER_NAME}.mesa.time.events")
+    assert events_logger.isEnabledFor(logging.DEBUG)
+
+
+def test_log_to_stderr_with_propagate_leaves_debug_on():
+    """With propagate, handlers further up may want DEBUG, so it stays on."""
+    mesa_logging._rootlogger = None
+    mesa_logging.log_to_stderr(logging.INFO, propagate=True)
+    events_logger = logging.getLogger(f"{mesa_logging.LOGGER_NAME}.mesa.time.events")
+    assert events_logger.isEnabledFor(logging.DEBUG)
+
+
+def test_agent_registration_is_logged_with_the_model_time(caplog):
+    """Adding and removing an agent both log the time it happened."""
+    model = Model(rng=1)
+    model.run_until(3)
+    with caplog.at_level(logging.DEBUG, logger=mesa_logging.LOGGER_NAME):
+        agent = Agent(model)
+        agent.remove()
+    records = [r for r in caplog.records if "registered" in r.getMessage()]
+    assert [r.getMessage() for r in records] == [
+        f"t=3.0 registered Agent with agent_id {agent.unique_id}",
+        f"t=3.0 deregistered agent with agent_id {agent.unique_id}",
+    ]
+    assert [r.model_time for r in records] == [3.0, 3.0]
+
+
+def test_log_to_stderr_keeps_handlers_attached_earlier():
+    """A handler attached to the MESA logger before log_to_stderr stays attached."""
+    mesa_logging._rootlogger = None
+    logger = logging.getLogger(mesa_logging.LOGGER_NAME)
+    earlier = logging.StreamHandler()  # e.g. a log panel, not one of Mesa's
+    logger.addHandler(earlier)
+    mesa_logging.log_to_stderr(logging.INFO)
+    assert earlier in logger.handlers
