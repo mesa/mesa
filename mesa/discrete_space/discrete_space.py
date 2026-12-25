@@ -183,8 +183,9 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         cell also moves to the cell class of this space.
 
         Args:
-            cell: cell to add. It is made with the class that was passed to the
-                space as cell_klass, without a coordinate.
+            cell: cell to add, without a coordinate. It is made with the class that
+                was passed to the space as cell_klass, or with the cell_klass
+                attribute of the space.
 
         Note:
             Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
@@ -208,9 +209,9 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
     def _check_new_cell(self, cell: T) -> None:
         """Raise if the cell can't be added to this space."""
         base = self.cell_klass.__bases__[0]
-        if type(cell) is self.cell_klass:
+        if self._cells.get(cell.coordinate) is cell:
             raise ValueError(f"{cell} is already in this space.")
-        if type(cell) is not base:
+        if type(cell) not in (base, self.cell_klass):
             raise TypeError(
                 f"The cells of this space are of class {base.__name__}. Got a "
                 f"{type(cell).__name__} of another class, or of another space."

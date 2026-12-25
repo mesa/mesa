@@ -322,6 +322,20 @@ def test_add_cell_refuses_other_cells(kind):
     assert list(space) == cells
 
 
+@pytest.mark.parametrize("kind", CHANGING)
+def test_add_cell_accepts_a_cell_of_the_class_of_the_space(kind):
+    """A new cell can also be made with the cell_klass of the space itself."""
+    space = SPACES[kind]()
+    n = len(space.all_cells)
+    args = (99,) if isinstance(space, Network) else ()  # a new node
+    cell = space.cell_klass(*args, position=(1, 1))
+
+    space.add_cell(cell)
+    assert space[n] is cell
+    with pytest.raises(ValueError, match="already in this space"):
+        space.add_cell(cell)
+
+
 def test_add_cell_refuses_a_chosen_coordinate():
     """The space gives the coordinate, so one that differs raises."""
     space = _voronoi()

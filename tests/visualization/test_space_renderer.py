@@ -16,10 +16,10 @@ from PIL import Image
 
 import mesa
 from mesa.discrete_space import (
-    Cell,
     CellAgent,
     HexGrid,
     Network,
+    NetworkCell,
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
@@ -655,7 +655,7 @@ def _layer_encodings(spec):
 
 
 def _add_and_remove_a_node(network):
-    new_cell = Cell(4, position=(2, 2), random=network.random)
+    new_cell = NetworkCell(4, position=(2, 2), random=network.random)
     network.add_cell(new_cell)
     network.add_connection(new_cell, network[0])
     network.remove_cell(network[3])
@@ -663,7 +663,7 @@ def _add_and_remove_a_node(network):
 
 def _replace_a_node(network):
     network.remove_cell(network[3])
-    network.add_cell(Cell(3, position=(9, 9), random=network.random))
+    network.add_cell(NetworkCell(3, position=(9, 9), random=network.random))
 
 
 @pytest.mark.parametrize("change", [_add_and_remove_a_node, _replace_a_node])
@@ -697,7 +697,7 @@ def test_altair_frame_fits_new_nodes_when_only_agents_are_drawn():
     renderer.setup_agents(lambda _: AgentPortrayalStyle())
     renderer.draw_agents()
 
-    new_cell = Cell(4, position=(9, 9), random=model.random)
+    new_cell = NetworkCell(4, position=(9, 9), random=model.random)
     network.add_cell(new_cell)
     CellAgent(model).cell = new_cell
 
