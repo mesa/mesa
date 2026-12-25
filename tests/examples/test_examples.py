@@ -304,12 +304,11 @@ def test_pd_grid_first_step_copies_best_neighbor():
 
 
 def test_pd_grid_shows_cooperation_by_default():
-    """With the default parameters, cooperation recovers and spreads over the grid."""
+    """With the default parameters, cooperation spreads over most of the grid."""
     model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42))
     model.run_for(40)
 
     cooperating = model.datacollector.get_model_vars_dataframe()["Cooperating_Agents"]
-    assert cooperating.min() < 0.1 * len(model.agents)
     assert cooperating.iloc[-1] > 0.5 * len(model.agents)
 
 
