@@ -540,8 +540,10 @@ class SQLDataRecorder(BaseDataRecorder):
         """Stop recording and close the database.
 
         The model can keep running, but nothing is recorded anymore. Call
-        ``model.stop()`` first if you need the row at the end of the run. A database
-        in memory is lost when it is closed. Closing again does nothing.
+        ``model.stop()`` first if you need the row at the end of the run, and
+        close the recorder after the run has returned rather than from a step
+        or signal handler. A database in memory is lost when it is closed.
+        Closing again does nothing.
         """
         self._unsubscribe_from_model()
         self._finalizer()
