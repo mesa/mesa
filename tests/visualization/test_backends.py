@@ -2253,6 +2253,78 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
     assert chart.data["tooltip_Age"].tolist() == [4]
 
 
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (
+            [datetime.datetime(2026, 1, 1, 9, 0, tzinfo=datetime.UTC), "never"],
+            ["2026-01-01T09:00:00+00:00", "never"],
+        ),
+        (
+            [
+                datetime.datetime(2026, 1, 1, 9, 0, tzinfo=datetime.UTC),
+                datetime.date(2026, 1, 2),
+            ],
+            ["2026-01-01T09:00:00+00:00", "2026-01-02"],
+        ),
+        (
+            [np.datetime64("2026-01-01"), "never"],
+            ["2026-01-01T00:00:00", "never"],
+        ),
+        ([np.datetime64("NaT", "D"), "never"], [None, "never"]),
+        (
+            [
+                datetime.datetime(2026, 1, 1, 9, 0),  # noqa: DTZ001
+                datetime.datetime(2026, 1, 2, 9, 0, tzinfo=datetime.UTC),
+            ],
+            ["2026-01-01T09:00:00", "2026-01-02T09:00:00+00:00"],
+        ),
+        (
+            [
+                datetime.datetime(2026, 1, 1, 9, 0, tzinfo=datetime.UTC),
+                datetime.datetime(
+                    2026,
+                    1,
+                    2,
+                    9,
+                    0,
+                    tzinfo=datetime.timezone(datetime.timedelta(hours=2)),
+                ),
+            ],
+            ["2026-01-01T09:00:00+00:00", "2026-01-02T09:00:00+02:00"],
+        ),
+        (
+            [
+                datetime.datetime(2026, 1, 1, 9, 0, tzinfo=datetime.UTC),
+                np.timedelta64(2, "D"),
+            ],
+            ["2026-01-01T09:00:00+00:00", "2 days"],
+        ),
+        ([pd.NaT, "never"], [None, "never"]),
+    ],
+)
+def test_altair_tooltip_mixed_datetimes_serialize(values, expected):
+    """Mixed datetime tooltip columns serialize as ISO text without losing temporal ones."""
+    chart = _tooltip_chart([{"last_event": value} for value in values])
+    # to_json() uses Altair's JSON encoder, which rejects raw datetimes in object columns.
+    spec = json.loads(chart.to_json())
+    rows = next(iter(spec["datasets"].values()))
+    assert [row["tooltip_last_event"] for row in rows] == expected
+    assert spec["encoding"]["tooltip"][0]["type"] == "nominal"
+
+
+def test_altair_tooltip_homogeneous_datetimes_stay_temporal():
+    """Homogeneous datetime columns with None still keep their temporal type."""
+    chart = _tooltip_chart(
+        [
+            {"last_event": datetime.datetime(2026, 1, 1, 9, 0, tzinfo=datetime.UTC)},
+            {"last_event": None},
+        ]
+    )
+    chart.to_json()
+    assert chart.to_dict()["encoding"]["tooltip"][0]["type"] == "temporal"
+
+
 @pytest.mark.parametrize("key", [7, None, (1, 2)])
 def test_altair_tooltip_titles_are_strings(key):
     """Non-string dictionary keys become valid tooltip titles."""
