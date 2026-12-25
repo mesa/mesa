@@ -111,6 +111,22 @@ def test_entries_match_a_run_without_threads(start):
     assert [batch["x_sum"][0].as_py() for batch in plot] == list(expected["x_sum"])
 
 
+def test_a_line_can_start_with_a_whole_number(start):
+    """An average is often 0 until there is something to average."""
+
+    class Harvest(Model):
+        share = 0
+
+        def step(self):
+            self.share += 0.5
+
+    run = start(Harvest, [LinePlot("share")])
+    for _ in range(3):
+        assert run.take(wait=True)
+    [history] = run.get_history()
+    assert [snapshot["share"][0].as_py() for snapshot in history] == [0, 0.5, 1]
+
+
 def test_components_show_the_same_step(start):
     """The space and the plot agree, although agents move during a step."""
     space, plot = SpaceView(style), LinePlot("x_sum")

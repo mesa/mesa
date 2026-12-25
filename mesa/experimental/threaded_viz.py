@@ -91,7 +91,7 @@ class LinePlot:
         """Create the plot.
 
         Args:
-            attributes: names of the model attributes to plot.
+            attributes: names of the model attributes to plot, which are numbers.
             window: how many of the last entries to show, or None for all.
         """
         self.attributes = attributes
@@ -99,7 +99,9 @@ class LinePlot:
 
     def connect(self, model):
         """Take a snapshot of the attributes for each entry."""
-        dataset = ModelDataSet("plot", model, list(self.attributes))
+        # Without a type, an attribute that is 0 first could not be 0.5 later
+        schema = dict.fromkeys(self.attributes, float)
+        dataset = ModelDataSet("plot", model, list(self.attributes), schema=schema)
         return lambda: dataset.take_snapshot(model.time)
 
     def draw(self, history):
