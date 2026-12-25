@@ -187,10 +187,12 @@ class Network(DiscreteSpace[NetworkCell]):
         # With integer nodes that aren't 0 to n - 1 in order, the same code now
         # returns another cell, and nothing else tells the user.
         if cell.node_id != key and key in self._cells_by_node_id:
+            # Without the numbers, because Python shows a repeated warning only once
+            # if its text is the same
             warnings.warn(
-                f"network[{key!r}] is the cell of node {cell.node_id!r}, because "
-                "cells are looked up by their coordinate since Mesa 4. Use "
-                f"by_node_id[{key!r}] for the cell of node {key!r}.",
+                "A network looks up a cell by its coordinate since Mesa 4, and here "
+                "that isn't the cell of the node with the same number. Use "
+                "by_node_id if you want the cell of a node.",
                 UserWarning,
                 stacklevel=2,
             )
@@ -310,8 +312,12 @@ class Network(DiscreteSpace[NetworkCell]):
 
         On a directed graph, only cell1 is connected to cell2, matching the
         single edge added to the graph.
+
+        Raises:
+            ValueError: If one of the cells is not in this network.
         """
         if self.G.is_directed():
+            self._check_in_space(cell1, cell2)
             cell1.connect(cell2)
         else:
             super().add_connection(cell1, cell2)

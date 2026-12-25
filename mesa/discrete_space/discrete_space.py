@@ -279,9 +279,26 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
             correctly if you are adding or removing cells and connections at runtime.
 
+        Raises:
+            ValueError: If one of the cells is not in this space.
+
         """
+        self._check_in_space(cell1, cell2)
         cell1.connect(cell2)
         cell2.connect(cell1)
+
+    def _check_in_space(self, *cells: T) -> None:
+        """Raise if a cell is not in this space.
+
+        Connections are stored by coordinate, so a cell of another space would
+        replace the neighbor that has the same coordinate.
+        """
+        for cell in cells:
+            if self._cells.get(cell.coordinate) is not cell:
+                raise ValueError(
+                    f"{cell} is not in this space. Add a cell to the space with "
+                    "add_cell before you connect it."
+                )
 
     def remove_connection(self, cell1: T, cell2: T):
         """Remove a connection between the two cells.

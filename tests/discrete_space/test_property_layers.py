@@ -9,6 +9,7 @@ import weakref
 
 import networkx as nx
 import numpy as np
+import pandas as pd
 import pytest
 
 from mesa import Model
@@ -100,6 +101,16 @@ def test_add_existing_array(space):
     with pytest.raises(ValueError, match="does not match"):
         space.add_property_layer("snow", np.zeros((*shape, 2)))
     assert "snow" not in space.property_layers
+
+
+def test_layer_has_to_be_a_numpy_array(space):
+    """A Series would give a cell the value with that label, not at that position."""
+    shape = space.create_property_layer("first").shape
+    values = np.zeros(shape)
+    for array in (pd.Series(values.ravel()), values.tolist()):
+        with pytest.raises(TypeError, match="has to be a NumPy array, got"):
+            space.add_property_layer("rain", array)
+    assert list(space.property_layers)[-1] == "first"
 
 
 def test_remove_layer(space):
@@ -300,6 +311,19 @@ def test_connect_needs_a_cell_in_a_space(kind):
     assert space[0] in cell.neighborhood
 
 
+def test_cells_of_two_spaces_cannot_be_connected(space):
+    """The other cell would replace the neighbor with the same coordinate."""
+    other = copy.deepcopy(space)
+    cell = next(iter(space))
+    neighbor = next(iter(cell.connections.values()))
+    foreign = other[neighbor.coordinate]
+    for pair in ((cell, foreign), (foreign, cell)):
+        with pytest.raises(ValueError, match="is not in this space"):
+            space.add_connection(*pair)
+    assert cell.connections[neighbor.coordinate] is neighbor
+    assert cell not in foreign.connections.values()
+
+
 @pytest.mark.parametrize("kind", CHANGING)
 def test_removed_cell_can_be_added_anywhere(kind):
     """Also in a copy of the model, where the space has another cell class."""
@@ -453,9 +477,17 @@ def test_warns_if_a_coordinate_is_also_another_node():
     """Code from before Mesa 4 can otherwise get another cell without noticing."""
     graph = nx.Graph([("a", 7), (7, 0)])
     network = Network(graph, random=random.Random(42))
-    with pytest.warns(UserWarning, match=r"network\[0\] is the cell of node 'a'") as w:
+    with pytest.warns(UserWarning, match="Use by_node_id") as w:
         assert network[0].node_id == "a"
     assert w[0].filename == __file__
+
+    # a line of code only gives one warning, also if it looks up many cells
+    reversed_nodes = Network(nx.Graph([(3, 2), (1, 0)]), random=random.Random(42))
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("default")
+        for i in range(4):
+            assert reversed_nodes[i].node_id == 3 - i
+    assert len(w) == 1
 
     ordered = Network(nx.path_graph(4), random=random.Random(42))
     with warnings.catch_warnings():

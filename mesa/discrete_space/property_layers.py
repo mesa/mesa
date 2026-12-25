@@ -121,7 +121,9 @@ class PropertyLayersMixin:
 
         The value of a cell is at ``array[cell.coordinate]``. The array must have
         the shape of a layer of this space, which is the dimensions of a grid, or
-        the number of cells of any other space.
+        the number of cells of any other space. It has to be a NumPy array, because
+        others can look up a value by a label instead of its position. For a pandas
+        Series in the order of the cells, use ``series.to_numpy(copy=True)``.
 
         Warning:
         Do not reassign `space.name` directly — this will detach it from
@@ -135,10 +137,15 @@ class PropertyLayersMixin:
         ``__dict__`` will shadow it until the layer is removed.
 
         Raises:
+            TypeError: If the array isn't a NumPy array.
             ValueError: If the name is already in use, or if the array has another
                 shape.
             SpaceException: If cells were removed from the space.
         """
+        if not isinstance(array, np.ndarray):
+            raise TypeError(
+                f"A property layer has to be a NumPy array, got {type(array).__name__}."
+            )
         shape = self._layer_shape
         if array.shape != shape:
             raise ValueError(

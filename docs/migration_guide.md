@@ -284,7 +284,7 @@ node = cell.node_id
 cell = network[0]  # the cell of the first node in the graph
 ```
 
-Use the node to look something up in the graph, so `G.nodes[cell.coordinate]` becomes `G.nodes[cell.node_id]`.
+Use the node to look something up in the graph, so `G.nodes[cell.coordinate]` becomes `G.nodes[cell.node_id]`. The keys of `cell.connections` are now integers as well, so `"a" in cell.connections` is always `False`. Use `network.by_node_id["a"] in cell.neighborhood` instead.
 
 Check this carefully if your nodes are integers. `network[5]` then still works, but it can be another cell than before. Mesa warns if that number is also the node of another cell. Only if the nodes are 0 to n - 1, in that order, is nothing different.
 
@@ -305,6 +305,8 @@ class Station(NetworkCell): ...
 network = Network(graph, cell_klass=Station, random=model.random)
 ```
 
+If your class has an `__init__`, that of a `NetworkCell` gets `node_id` instead of `coordinate`. The network sets `self.coordinate` afterwards, so it is still `None` there.
+
 `Cell.properties` is removed. Only `VoronoiGrid` used it, and its cells now have the attributes `polygon` and `area`. If you kept values of your own in `properties`, use a property layer, or a cell class with an extra attribute.
 
 ```python
@@ -318,7 +320,7 @@ grid.create_property_layer("temperature")
 cell.temperature = 20
 ```
 
-`add_cell` of a `Network` and a `VoronoiGrid` now gives the cell its coordinate, which is the next integer. It raises if the cell is of another class or is already in a space, or if the network already has a cell for that node. A cell has no coordinate before that, so add it before you connect it to other cells.
+`add_cell` of a `Network` and a `VoronoiGrid` now gives the cell its coordinate, which is the next integer. It raises if the cell is of another class or is already in a space, or if the network already has a cell for that node. A cell has no coordinate before that, so add it before you connect it to other cells. `add_connection` raises if a cell isn't in the space, and so you can't connect the cells of two spaces either.
 
 ```python
 # Old
