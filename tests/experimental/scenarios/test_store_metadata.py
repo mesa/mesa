@@ -406,6 +406,38 @@ def test_scenarios_manifest_casts_numpy_scalars_to_python_native(tmp_path):
     assert restored.count == 3
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        (1, 2),
+        (),
+        [(1, 2), [3, (4,)]],
+        {1: 0.5, 2: 0.9},
+        {1: "number", "1": "text"},
+        {True: 1, None: 2, 1.5: 3},
+        {(0, 1): {"a": (1,)}},
+        {"a": [1, 2], "b": {}},
+        {"__tuple__": 1},
+        {"__dict__": [[1, 2]]},
+    ],
+    ids=str,
+)
+def test_scenarios_manifest_keeps_tuples_and_dict_keys(tmp_path, value):
+    """Parameters that JSON would change come back with the same types."""
+    write_scenarios_manifest(tmp_path, [Scenario(rng=1, value=value)])
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+    # repr also sees the difference between 1 and True, and the order of a dict
+    assert repr(restored.value) == repr(value)
+
+
+def test_scenarios_manifest_converts_numpy_scalars_inside_parameters(tmp_path):
+    """NumPy scalars become Python numbers, also in tuples and as keys."""
+    value = {np.int64(1): (np.float64(0.5), np.int32(2))}
+    write_scenarios_manifest(tmp_path, [Scenario(rng=1, value=value)])
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+    assert repr(restored.value) == "{1: (0.5, 2)}"
+
+
 def test_scenarios_manifest_rejects_numpy_array_parameters(tmp_path):
     """Array entropy support does not change parameter serialization."""
     scenario = Scenario(rng=42, values=np.array([1, 2]))
@@ -498,6 +530,17 @@ def test_read_status_tolerates_torn_final_line(tmp_path):
     assert result[RunId(0, -1)] == StatusEntry(Status.SUCCEEDED, None, "s0")
     assert result[RunId(1, -1)].status == Status.FAILED
     assert RunId(2, -1) not in result
+
+
+def test_read_status_drops_a_last_line_without_newline(tmp_path):
+    """Such a line is dropped even if it's complete, as opening the log does."""
+    append_status(tmp_path, RunId(0, -1), Status.SUCCEEDED)
+    append_status(tmp_path, RunId(1, -1), Status.SUCCEEDED)
+    path = tmp_path / STATUS_LOG
+    path.write_bytes(path.read_bytes().removesuffix(b"\n"))
+
+    with pytest.warns(UserWarning, match="torn"):
+        assert set(read_status(tmp_path)) == {RunId(0, -1)}
 
 
 def test_status_log_cuts_off_a_torn_tail_before_appending(tmp_path):

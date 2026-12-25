@@ -52,7 +52,8 @@ if TYPE_CHECKING:
 #: state.
 #: Version 5: ``store.json`` holds the config, the schemas and the provenance of
 #: every session, and a SUCCEEDED line in ``status.log`` holds the number of rows
-#: the run wrote to each output.
+#: the run wrote to each output. ``scenarios.json`` marks tuples, and dicts with
+#: keys that aren't text (see ``_encode_parameter``).
 STORE_FORMAT_VERSION = 5
 
 STORE_MANIFEST = "store.json"
@@ -67,7 +68,7 @@ def _json_default(obj: object) -> Any:
     except TypeError:
         raise TypeError(
             f"{type(obj).__name__} is not JSON-serializable; scenario parameters "
-            "must be JSON-native or numpy scalars"
+            "must be JSON-native, tuples or numpy scalars"
         ) from None
 
 
@@ -258,6 +259,52 @@ def collect_provenance(
 # ---------------------------------------------------------------------------
 
 
+# Mark the values in scenarios.json that JSON can't keep apart from others
+_TUPLE = "__tuple__"
+_DICT = "__dict__"
+
+
+def _encode_parameter(value: Any) -> Any:
+    """Return a parameter in a form that JSON gives back unchanged.
+
+    JSON turns a tuple into a list, and the keys of a dict into text. So a tuple
+    becomes ``{"__tuple__": [...]}``, and a dict with other keys than text becomes
+    ``{"__dict__": [[key, value], ...]}``, also inside other lists and dicts.
+    ``_decode_parameter`` does the reverse.
+    """
+    if isinstance(value, tuple):
+        return {_TUPLE: [_encode_parameter(item) for item in value]}
+    if isinstance(value, list):
+        return [_encode_parameter(item) for item in value]
+    if isinstance(value, dict):
+        # A dict that uses one of the marks as a key is marked itself as well
+        if all(isinstance(key, str) and key not in (_TUPLE, _DICT) for key in value):
+            return {key: _encode_parameter(item) for key, item in value.items()}
+        return {
+            _DICT: [
+                [_encode_parameter(key), _encode_parameter(item)]
+                for key, item in value.items()
+            ]
+        }
+    return value
+
+
+def _decode_parameter(value: Any) -> Any:
+    """Return the parameter that ``_encode_parameter`` was given."""
+    if isinstance(value, list):
+        return [_decode_parameter(item) for item in value]
+    if isinstance(value, dict):
+        if _TUPLE in value:
+            return tuple(_decode_parameter(item) for item in value[_TUPLE])
+        if _DICT in value:
+            return {
+                _decode_parameter(key): _decode_parameter(item)
+                for key, item in value[_DICT]
+            }
+        return {key: _decode_parameter(item) for key, item in value.items()}
+    return value
+
+
 def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None:
     """Write the authoritative, seed-complete scenario manifest.
 
@@ -271,13 +318,20 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
     behave exactly like these.
 
     The other parameters in a scenario are cast to python native types. So e.g.,
-    a np.int64 is cast to a python int.
+    a np.int64 is cast to a python int. Tuples, and dicts with other keys than
+    text, are marked so they come back unchanged. A named tuple comes back as a
+    normal tuple.
 
     We dump the manifest to a string first to avoid writing partial data to the file
     if an error occurs during serialization.
 
     """
     entries = [scenario.to_dict() for scenario in scenarios]
+    for entry in entries:
+        entry["parameters"] = {
+            name: _encode_parameter(value)
+            for name, value in entry["parameters"].items()
+        }
     content = json.dumps(entries, default=_json_default, indent=2)
     with (store_dir / SCENARIOS_MANIFEST).open("x") as f:
         f.write(content)
@@ -301,6 +355,11 @@ def read_scenarios_manifest(
     """
     with (store_dir / SCENARIOS_MANIFEST).open() as f:
         entries = json.load(f)
+    for entry in entries:
+        entry["parameters"] = {
+            name: _decode_parameter(value)
+            for name, value in entry["parameters"].items()
+        }
 
     return [scenario_class.from_dict(entry) for entry in entries]
 
@@ -441,11 +500,12 @@ def read_status(
     Args:
         store_dir: root directory of the store.
 
-    Tolerates exactly one torn line: the final one, which a hard kill of the
-    root mid-append can leave behind. It is dropped with a warning — the run
-    it recorded simply reads as PENDING, which resume handles by re-running.
-    A malformed line anywhere *before* the tail is not a torn-tail artifact
-    but corruption, and raises.
+    Tolerates exactly one torn line: a final one without a newline, which a hard
+    kill of the root mid-append can leave behind. It is dropped with a warning,
+    even if only the newline is missing, because opening the log to resume the
+    sweep drops it as well. The run it recorded simply reads as PENDING, which
+    resume handles by re-running. A malformed line that does end with a newline
+    is not a torn-tail artifact but corruption, and raises.
 
     Returns:
         Mapping of RunId to its final ``StatusEntry`` (status, failure or
@@ -459,21 +519,18 @@ def read_status(
     if not path.exists():
         return result
 
-    lines = path.read_text().splitlines()
-    last = len(lines) - 1
+    complete, _, torn = path.read_bytes().rpartition(b"\n")
+    if torn:
+        warnings.warn(
+            f"dropping torn final line of {STATUS_LOG}", UserWarning, stacklevel=2
+        )
+    lines = complete.splitlines()
     for i, raw in enumerate(lines):
         if not raw.strip():
             continue
         try:
             entry = json.loads(raw)
-        except json.JSONDecodeError as e:
-            if i == last:
-                warnings.warn(
-                    f"dropping torn final line of {STATUS_LOG}",
-                    UserWarning,
-                    stacklevel=2,
-                )
-                break
+        except ValueError as e:  # not JSON, or not even text
             raise ValueError(
                 f"corrupt {STATUS_LOG}: undecodable line {i + 1} of "
                 f"{len(lines)} is not a torn tail"

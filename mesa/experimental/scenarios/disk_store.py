@@ -362,8 +362,19 @@ class DiskStore:
         will actually execute these scenarios — rather than from a value
         supplied separately at construction time, so recorded provenance can
         never diverge from the config that actually ran.
+
+        Raises:
+            FileExistsError: if the directory holds files of an earlier sweep.
         """
         self._check_writable()
+        if (self.store_dir / store_metadata.STATUS_LOG).exists():
+            # New lines would be added to it, so the old ones would count as well
+            raise FileExistsError(
+                f"{self.store_dir} holds the {store_metadata.STATUS_LOG} of an "
+                "earlier sweep. Load the store with DiskStore.from_directory and use "
+                "resume_scenarios to continue that sweep. To start a new one, use "
+                "another directory or delete this one completely"
+            )
         store_metadata.write_scenarios_manifest(self.store_dir, scenarios)
         store_metadata.write_store_manifest(
             self.store_dir,

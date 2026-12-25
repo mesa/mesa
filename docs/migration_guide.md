@@ -499,7 +499,7 @@ except TooManyFailuresException:
     print(store.failed())
 ```
 
-Use `resume_scenarios` to continue a sweep that stopped early. It does the runs that are missing, and also repeats runs that failed because the executor broke or because their results couldn't be written. Use `retry` to choose which failures are repeated. The configuration has to be the same as before.
+Use `resume_scenarios` to continue a sweep that stopped early. It does the runs that are missing, and also repeats runs that failed because the executor broke or because their results couldn't be written. Use `retry` to choose which failures are repeated. You get a warning if runs that failed before were not repeated. The configuration has to be the same as before.
 
 ```python
 from mesa.experimental.scenarios import DiskStore, FailureOrigin, resume_scenarios

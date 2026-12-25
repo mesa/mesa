@@ -308,8 +308,9 @@ def run_scenarios(
             If None, a new ``InMemoryStore`` is created, which you only get once
             this function returns. To keep the results when the sweep doesn't
             finish, because of ``max_failures`` or because you interrupt it,
-            create the store yourself and pass it in. You can then continue the
-            sweep with ``resume_scenarios``.
+            create the store yourself and pass it in. If you interrupt it,
+            runs that haven't started yet are canceled and stay pending. You can
+            then continue the sweep with ``resume_scenarios``.
         progress: whether to display the progress
             Display a progress bar via ``tqdm`` if installed.
         max_failures: how many runs may fail before the sweep is stopped
@@ -404,7 +405,8 @@ def resume_scenarios(
             is out of range.
 
     Warns:
-        UserWarning: if any run failed or was aborted, and for a ``DiskStore``
+        UserWarning: if any run failed or was aborted, or if runs that failed
+            before weren't repeated because of ``retry``. For a ``DiskStore``
             also if the Mesa version or the git commit of the model has changed,
             or if data of runs that succeeded is missing. Those runs are repeated.
 
@@ -444,6 +446,7 @@ def resume_scenarios(
         if record.failure.origin in retry:
             store.mark_pending(run_id)
 
+    n_skipped = len(store.failed()) + len(store.aborted())
     pending = store.pending()
     todo = [
         scenario
@@ -451,7 +454,17 @@ def resume_scenarios(
         if RunId(scenario.scenario_id, scenario.replication_id) in pending
     ]
     allowed = _resolve_max_failures(max_failures, todo)
-    return _run(todo, config, store, executor, progress, allowed)
+    _run(todo, config, store, executor, progress, allowed)
+
+    if n_skipped:
+        warnings.warn(
+            f"{n_skipped} of {len(scenarios)} runs failed before and were not "
+            "repeated, so their results are still missing. Use retry to choose "
+            "which failures to repeat, or retry=FailureOrigin to repeat all of them.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return store
 
 
 def _warn_if_mpi_without_disk(executor: Executor | None, store: Store) -> None:

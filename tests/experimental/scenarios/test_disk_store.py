@@ -103,6 +103,23 @@ def test_write_scenarios_fails_if_store_json_already_exists(
         disk_store.write_scenarios(scenario_list, basic_config)
 
 
+def test_write_scenarios_refuses_the_status_log_of_another_sweep(
+    tmp_path, scenario_list, basic_config
+):
+    """Old results don't count for a new sweep if only the log was left behind."""
+    with DiskStore(tmp_path) as store:
+        run_scenarios(scenario_list, basic_config, store=store, progress=False)
+    (tmp_path / store_metadata.STORE_MANIFEST).unlink()
+    (tmp_path / store_metadata.SCENARIOS_MANIFEST).unlink()
+
+    with (
+        DiskStore(tmp_path) as store,
+        pytest.raises(FileExistsError, match="resume_scenarios"),
+    ):
+        run_scenarios(scenario_list, basic_config, store=store, progress=False)
+    assert not (tmp_path / store_metadata.SCENARIOS_MANIFEST).exists()
+
+
 def test_write_scenarios_records_provenance(disk_store, scenario_list, basic_config):
     """Provenance in store.json is populated via config.model_class."""
     disk_store.write_scenarios(scenario_list, basic_config)

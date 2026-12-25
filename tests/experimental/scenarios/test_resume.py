@@ -2,6 +2,7 @@
 
 import json
 import math
+import warnings
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
@@ -127,7 +128,8 @@ def test_resume_does_pending_runs_only(new_store):
             return super().__call__(scenario)
 
     _Spy.__qualname__ = "_Config"
-    resume_scenarios(_Spy(_RandomModel, until=3), store)
+    with pytest.warns(match="1 of 8 runs failed before"):
+        resume_scenarios(_Spy(_RandomModel, until=3), store)
 
     assert set(executed) == pending
     assert len(store.succeeded()) == 7
@@ -136,6 +138,7 @@ def test_resume_does_pending_runs_only(new_store):
     assert failure.origin is FailureOrigin.EXTRACTING
 
 
+@pytest.mark.filterwarnings("ignore:.*failed before")
 @pytest.mark.parametrize(
     ("retry", "repeated"),
     [
@@ -167,6 +170,25 @@ def test_retry_selects_failures(new_store, retry, repeated):
     assert {names[run_id.scenario_id] for run_id in store.succeeded()} == repeated
 
 
+def test_resume_warns_about_failures_that_are_not_repeated(new_store):
+    """Runs that failed before are mentioned for as long as they aren't repeated."""
+    make, reload = new_store
+    store = make()
+    with pytest.warns(match="did not succeed"):
+        run_scenarios(_scenarios(), _config(fail={3, 5}), store=store)
+    store = reload(store)
+
+    for retry in [(FailureOrigin.ABORTED,), ()]:
+        with pytest.warns(match="2 of 8 runs failed before .* retry") as record:
+            resume_scenarios(_config(), store, retry=retry)
+        assert [warning.filename for warning in record] == [__file__]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # nothing is missing after this one
+        resume_scenarios(_config(), store, retry=FailureOrigin)
+    assert _results(store) == _expected()
+
+
 def test_retry_rejects_other_values(new_store):
     """Something else than a FailureOrigin raises before the store changes."""
     make, _ = new_store
@@ -175,7 +197,7 @@ def test_retry_rejects_other_values(new_store):
         resume_scenarios(_config(), store, retry=["crash"])
 
 
-@pytest.mark.filterwarnings("ignore:.*did not succeed")
+@pytest.mark.filterwarnings("ignore:.*did not succeed", "ignore:.*failed before")
 def test_run_marked_for_retry_stays_pending(tmp_path):
     """A run that was going to be repeated is pending if the resume is cut short."""
     with DiskStore(tmp_path) as store:
@@ -379,6 +401,48 @@ def test_lost_file_is_found_and_repeated(tmp_path):
     assert len(store.succeeded()) == 3
     for run_id in store.succeeded():
         assert len(store.retrieve_output(run_id)["out"]) == run_id.scenario_id
+
+
+def test_resume_after_the_last_newline_was_lost(tmp_path):
+    """A run whose line in the log lost its newline is repeated right away."""
+    with DiskStore(tmp_path) as store:
+        run_scenarios(_scenarios(4), _config(), store=store)
+    log = tmp_path / store_metadata.STATUS_LOG
+    log.write_bytes(log.read_bytes().removesuffix(b"\n"))
+
+    with pytest.warns(match="torn"):
+        store = DiskStore.from_directory(tmp_path, Scenario)
+    assert [run_id.scenario_id for run_id in store.pending()] == [3]
+    with store, pytest.warns(match="torn"):
+        resume_scenarios(_config(), store)
+
+    store = DiskStore.from_directory(tmp_path, Scenario)
+    assert _results(store) == _expected(4)
+
+
+def test_resume_keeps_the_type_of_parameters(tmp_path):
+    """A resumed run gets the same tuples and dict keys as the first run."""
+
+    class _Shares(_Config):
+        def extract_output(self, model):
+            if "fail" in self._fail:
+                raise ValueError("bug")
+            shares = model.scenario.shares
+            return {"out": pd.DataFrame({"total": [shares.get((1, 2), 0.0)]})}
+
+    with (
+        DiskStore(tmp_path) as store,
+        pytest.warns(match="did not succeed"),
+    ):
+        run_scenarios(
+            [Scenario(shares={(1, 2): 0.5}, rng=1)],
+            _Shares(_RandomModel, until=3, fail={"fail"}),
+            store=store,
+        )
+
+    store = DiskStore.from_directory(tmp_path, Scenario)
+    resume_scenarios(_Shares(_RandomModel, until=3), store, retry=FailureOrigin)
+    assert list(_results(store).values()) == [[0.5]]
 
 
 def test_resume_uses_the_declared_schemas(tmp_path):
