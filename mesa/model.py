@@ -486,6 +486,24 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """Whether ``stop()`` has ended the run."""
         return self._stopped
 
+    # TODO: remove in Mesa 4.1. Only here because assigning to a removed attribute
+    # gives no error by itself.
+    @property
+    def running(self) -> bool:
+        """Removed in Mesa 4.0, use ``stop()`` and ``stopped`` instead."""
+        raise AttributeError(
+            "model.running was removed in Mesa 4.0. Check model.stopped instead."
+        )
+
+    @running.setter
+    def running(self, value: bool) -> None:
+        # True was set by many Mesa 3 models and never ended a run, so ignore it
+        if not value:
+            raise AttributeError(
+                "model.running was removed in Mesa 4.0, so setting it to False "
+                "doesn't end the run. Call model.stop() instead."
+            )
+
     def _finish_stop(self) -> None:
         """Mark the model stopped and tell its observers the run is over."""
         self._stop_requested = False
