@@ -2581,6 +2581,9 @@ def test_sql_data_recorder_model_continues_after_close(tmp_path):
     model.run_for(2)
     model.stop()
 
-    with sqlite3.connect(db_path) as conn:
+    conn = sqlite3.connect(db_path)
+    try:
         rows = conn.execute("SELECT time, x FROM d ORDER BY time").fetchall()
+    finally:
+        conn.close()
     assert rows == [(0.0, 1), (1.0, 1)]
