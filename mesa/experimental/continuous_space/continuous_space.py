@@ -400,7 +400,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             exclude: an agent to leave out of the result, typically the one asking
 
         Notes:
-            This method returns exactly k agents, ignoring ties. In case of ties, the
+            This method returns exactly k agents, ignoring ties. The agents are
+            returned in order of increasing distance. In case of ties, the
             earlier an agent is created the higher it will rank (lower unique_id).
 
             If fewer than k agents are present in the space, all agents are returned
@@ -453,16 +454,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             cutoff_ties = sorted(cutoff_ties, key=lambda i: agents[i].unique_id)
             indices[cutoff_indices] = cutoff_ties[: k - len(closer)]
 
-        # Preserve the partial-selection ordering between distinct distances,
-        # while making the ranking within each selected tie follow creation order.
-        tied_positions: dict[float, list[int]] = {}
-        for position, index in enumerate(indices):
-            tied_positions.setdefault(float(dists[index]), []).append(position)
-        for positions in tied_positions.values():
-            if len(positions) > 1:
-                indices[positions] = sorted(
-                    indices[positions], key=lambda i: agents[i].unique_id
-                )
+        # Return the selected agents nearest first. Agents at equal distances
+        # are ordered by creation order (unique_id). np.lexsort uses the last
+        # key as the primary sort key, so distance takes precedence over id.
+        unique_ids = np.array([agents[i].unique_id for i in indices])
+        indices = indices[np.lexsort((unique_ids, dists[indices]))]
 
         agents = [agents[i] for i in indices]
         return agents, dists[indices]

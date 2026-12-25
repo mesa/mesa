@@ -4,6 +4,8 @@ import gc
 import importlib
 import math
 import random
+import subprocess
+import sys
 import weakref
 
 import numpy as np
@@ -26,7 +28,7 @@ from mesa.examples.advanced.alliance_formation.model import AllianceScenario
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
-from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep
+from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -207,6 +209,22 @@ def test_boid_flockers():  # noqa: D103
     assert ref() is None
 
 
+def test_importing_examples_leaves_sys_path_alone(tmp_path):
+    """Importing mesa.examples does not add folders to sys.path."""
+    code = (
+        "import sys; before = list(sys.path); import mesa.examples; "
+        "print(sys.path == before)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "True"
+
+
 def test_boid_initial_headings():
     """Each boid faces its travel direction before the first simulation step."""
     model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=4))
@@ -363,6 +381,15 @@ def test_wolf_sheep():  # noqa: D103
     del model
     gc.collect()
     assert ref() is None
+
+
+def test_wolf_sheep_defaults_coexist():
+    """Wolves and sheep should both survive with the default parameters."""
+    model = WolfSheep(scenario=WolfSheepScenario(rng=42))
+    model.run_for(100)
+
+    assert len(model.agents_by_type[Sheep]) > 0
+    assert len(model.agents_by_type[Wolf]) > 0
 
 
 def test_wolf_sheep_grass_disabled():
@@ -724,6 +751,75 @@ def test_sugarscape_trader_moves_to_best_empty_neighbor_skipping_occupied():
     assert trader.cell is best_empty_neighbor
 
 
+def test_sugarscape_traders_move_only_in_cardinal_directions():
+    """Traders should only move along the four principal lattice directions."""
+    model = SugarscapeG1mt(SugarScapeScenario(rng=42))
+    start = {agent.unique_id: agent.cell.coordinate for agent in model.agents}
+
+    model.step()
+
+    assert all(
+        start[agent.unique_id][0] == agent.cell.coordinate[0]
+        or start[agent.unique_id][1] == agent.cell.coordinate[1]
+        for agent in model.agents
+    )
+
+
+def test_sugarscape_trader_can_move_beyond_one_cell():
+    """Traders should consider cells as far away as their vision permits."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=1,
+            vision_min=3,
+            vision_max=3,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    trader = next(iter(model.agents))
+    trader.cell = model.grid[25, 25]
+
+    for cell in model.grid.all_cells.cells:
+        cell.sugar = 0
+        cell.spice = 0
+    destination = model.grid[28, 25]
+    destination.sugar = 20
+    destination.spice = 20
+
+    trader.move()
+
+    assert trader.cell is destination
+
+
+def test_sugarscape_trader_stops_at_grid_boundary():
+    """Non-toroidal movement should stop when a cardinal direction ends."""
+    model = SugarscapeG1mt(
+        SugarScapeScenario(
+            rng=42,
+            initial_population=1,
+            vision_min=51,
+            vision_max=51,
+            metabolism_min=1,
+            metabolism_max=1,
+        )
+    )
+    trader = next(iter(model.agents))
+    current_cell = model.grid[0, 0]
+    trader.cell = current_cell
+
+    for cell in model.grid.all_cells.cells:
+        cell.sugar = 0
+        cell.spice = 0
+    opposite_edge = model.grid[49, 0]
+    opposite_edge.sugar = 20
+    opposite_edge.spice = 20
+
+    trader.move()
+
+    assert trader.cell is opposite_edge
+
+
 @pytest.mark.parametrize(
     ("app_module", "model_name"),
     [
@@ -762,3 +858,11 @@ def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
 
     assert dict(model.scenario) == dict(reset.scenario)
     assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy
+
+
+def test_sugarscape_price_is_nan_without_trades():
+    """With trading off there are no prices, so the price is NaN, not -1."""
+    model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42, enable_trade=False))
+    model.run_for(3)
+    prices = model.datacollector.get_model_vars_dataframe()["Price"]
+    assert prices.isna().all()

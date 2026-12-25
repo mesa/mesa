@@ -39,13 +39,35 @@ def test_k_nearest_agents_returns_tied_agents_in_insertion_order():
         agents[5],
         agents[6],
     }
-    assert np.allclose(np.sort(nearest_distances), [2, 10, 10, 10, 20, 20, 20])
+    assert np.allclose(nearest_distances, [2, 10, 10, 10, 20, 20, 20])
     assert [
         agent for agent, distance in zip(nearest, nearest_distances) if distance == 10
     ] == [agents[1], agents[4], agents[5]]
     assert [
         agent for agent, distance in zip(nearest, nearest_distances) if distance == 20
     ] == [agents[2], agents[3], agents[6]]
+
+
+def test_k_nearest_agents_returns_agents_sorted_by_distance():
+    """Agents are returned nearest first, not in argpartition order (#5118)."""
+    rng = np.random.default_rng(0)
+    model = Model(rng=0)
+    space = ContinuousSpace([[0, 100], [0, 100]], random=model.random)
+    for position in rng.uniform(0, 100, size=(1000, 2)):
+        ContinuousSpaceAgent(model, space, position=position)
+
+    nearest, distances = space.get_k_nearest_agents((50, 50), k=200)
+
+    assert len(nearest) == 200
+    assert np.all(np.diff(distances) >= 0)
+    assert distances[0] == distances.min()
+    all_distances = np.sort(space.calculate_distances((50, 50))[0])
+    assert np.allclose(np.sort(distances), all_distances[:200])
+
+    neighbors, neighbor_distances = space.active_agents[0].get_nearest_neighbors(k=200)
+    assert len(neighbors) == 200
+    assert np.all(np.diff(neighbor_distances) >= 0)
+    assert neighbor_distances[0] == neighbor_distances.min()
 
 
 def test_k_nearest_agents_selects_earliest_agent_at_tied_cutoff():
