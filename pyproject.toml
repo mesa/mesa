@@ -58,6 +58,7 @@ viz = [
   "websockets<14",
   "altair>=5.4",
   "starlette",
+  "ipython>=9.2.0",
 ]
 # Dev and CI stuff
 dev = [

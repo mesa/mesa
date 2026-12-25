@@ -409,7 +409,7 @@ class MyModel(Model):
 - Ref: [Issue #4879](https://github.com/mesa/mesa/issues/4879)
 
 ### `model.running` and `Model.run_model()` replaced by `stop()`
-If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Assigning to `self.running` still creates an attribute, but Mesa no longer checks it.
+If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Setting `self.running = False` or reading `model.running` now raises an `AttributeError`. Setting it to `True` does nothing, so you can remove that line.
 
 ```python
 # Old

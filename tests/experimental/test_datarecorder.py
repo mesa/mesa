@@ -2017,6 +2017,175 @@ def test_table_dataset_overwrite_keeps_recorded_rows(recorder_cls, tmp_path):
     assert list(df["what"]) == list(df["time"])
 
 
+class StoppingModel(Model):
+    """Add a table row each step and stop at a chosen time."""
+
+    def __init__(
+        self, recorder_cls, output_dir, stop_at, policy=None, row_at_stop=True
+    ):
+        """Create the dataset, the recorder, and the event that stops the run."""
+        super().__init__(rng=42)
+        self.value = 0
+        self.events = self.data_registry.create_dataset(
+            TableDataSet, "events", fields=["what"]
+        )
+        self.data_registry.track_model(self, "state", fields=["value"])
+        kwargs = {
+            JSONDataRecorder: {"output_dir": output_dir},
+            ParquetDataRecorder: {"output_dir": output_dir},
+        }.get(recorder_cls, {})
+        config = {"events": policy or {}, "state": {}}
+        self.recorder = recorder_cls(self, config=config, **kwargs)
+        self.row_at_stop = row_at_stop
+        self.schedule_event(self._stop, at=stop_at)
+
+    def step(self):
+        """Add a row and change the tracked value."""
+        self.value += 1
+        self.events.add_row({"what": self.time})
+
+    def _stop(self):
+        """Add a row at the stop time, unless the test says not to, and end the run."""
+        if self.row_at_stop:
+            self.events.add_row({"what": self.time})
+        self.stop()
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_kept_when_the_run_stops_between_recording_times(
+    recorder_cls, tmp_path
+):
+    """A row added after the last recording time is kept at the stop time."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3, 3.5]
+    assert list(df["time"]) == [1, 2, 3, 3.5]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_kept_when_the_run_stops_before_the_run_until_time(
+    recorder_cls, tmp_path
+):
+    """Stopping early keeps the rows at the stop time, not at the run_until time."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.run_until(5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3, 3.5]
+    assert list(df["time"]) == [1, 2, 3, 3.5]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_kept_with_an_interval_longer_than_the_run(recorder_cls, tmp_path):
+    """The stop keeps the rows when no recording time comes after them."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5, policy={"interval": 5})
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3, 3.5]
+    assert list(df["time"]) == [3.5] * 4
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_not_kept_when_the_run_stops_before_start_time(
+    recorder_cls, tmp_path
+):
+    """Rows are not kept when the run stopped before the first recording time."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5, policy={"start_time": 5})
+    model.run_until(3.5)
+
+    assert len(model.recorder.get_table_dataframe("events")) == 0
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_not_kept_when_the_run_stops_after_end_time(recorder_cls, tmp_path):
+    """Rows added after end_time are not kept when the run stops past it."""
+    model = StoppingModel(
+        recorder_cls, tmp_path, stop_at=5, policy={"interval": 1, "end_time": 2}
+    )
+    model.run_until(5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2]
+    assert list(df["time"]) == [1, 2]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_keeps_no_extra_model_data(recorder_cls, tmp_path):
+    """Stopping between recording times adds no row for tracked model data."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("state")
+    assert list(df["time"]) == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_between_recording_times_with_no_new_rows_stores_nothing(
+    recorder_cls, tmp_path
+):
+    """A stop that comes with no new rows adds no row of its own."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5, row_at_stop=False)
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3]
+    assert list(df["time"]) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_disabled_table_dataset_stores_nothing_at_the_stop(recorder_cls, tmp_path):
+    """A dataset disabled before the run ends keeps none of its rows."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.recorder.disable_dataset("events")
+    model.run_until(3.5)
+
+    assert len(model.recorder.get_table_dataframe("events")) == 0
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_at_a_recording_time_with_no_change_adds_no_rows(recorder_cls, tmp_path):
+    """With repeat_unchanged off, a stop at a recorded time stores nothing extra."""
+    model = StoppingModel(
+        recorder_cls,
+        tmp_path,
+        stop_at=99,
+        policy={"repeat_unchanged": False},
+        row_at_stop=False,
+    )
+    model.run_until(2)
+    model.stop()
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1.0, 2.0]
+    assert list(df["time"]) == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_before_anything_ran_stores_no_rows(recorder_cls, tmp_path):
+    """With repeat_unchanged off, a stop at the first advance stores nothing."""
+    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+
+    model = StoppingModel(
+        recorder_cls,
+        tmp_path,
+        stop_at=99,
+        policy={"repeat_unchanged": False},
+        row_at_stop=False,
+    )
+
+    def on_advancing(signal):
+        model.stop()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.run_until(3)
+
+    assert model.time == 0.0
+    assert len(model.recorder.get_table_dataframe("events")) == 0
+
+
 @pytest.mark.parametrize("numpy_dataset", [False, True])
 def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
     """An empty overwrite stays deleted after the database connection closes."""
