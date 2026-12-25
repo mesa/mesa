@@ -388,7 +388,7 @@ class AltairBackend(AbstractRenderer):
         df = pd.DataFrame(df_data)
 
         # To ensure distinct shapes according to agent portrayal
-        unique_shape_names_in_data = df["shape"].unique().tolist()
+        unique_shape_names_in_data = sorted(df["shape"].unique())
 
         fill_colors = []
         stroke_colors = []

@@ -1171,3 +1171,55 @@ def test_threshold_schedules_nothing_on_a_stopped_model():
     assert used.charge == 5.0
     assert used.empty == math.inf
     assert used._empty_event is None
+
+
+class _Leak(Agent, HasEmitters):
+    """Loses its level at a rate that can change."""
+
+    drain = Observable(fallback_value=1.0)
+    level = ContinuousState(100.0, rate=lambda agent: -agent.drain)
+
+
+@pytest.mark.parametrize("read_inside", [False, True])
+def test_rate_changed_inside_batch_applies_from_now(read_inside):
+    """The old rate counts until the change, also if the state is read in the batch."""
+    model = Model()
+    agent = _Leak(model)
+    assert agent.level == 100
+    model.run_for(10)
+    with agent.batch():
+        agent.drain = 5.0
+        if read_inside:
+            assert agent.level == pytest.approx(90)
+
+    assert agent.level == pytest.approx(90)
+    model.run_for(2)
+    assert agent.level == pytest.approx(80)
+
+
+def test_handler_reads_a_state_whose_rate_changed():
+    """The old rate counts until the change, also if a handler reads the state first."""
+    model = Model()
+    agent = _Leak(model)
+    assert agent.level == 100
+    seen = []
+
+    def read(signal):
+        seen.append(agent.level)
+
+    agent.observe("drain", ObservableSignals.CHANGED, read)
+    model.run_for(10)
+    agent.drain = 5.0
+
+    assert seen == [pytest.approx(90)]
+    model.run_for(2)
+    assert agent.level == pytest.approx(80)
+
+
+def test_rate_applies_from_the_start_when_first_read_later():
+    """A rate that wasn't evaluated yet counts from when the state was set up."""
+    model = Model()
+    agent = _Leak(model)
+    _Leak.level._get_state(agent)
+    model.run_for(10)
+    assert agent.level == pytest.approx(90)
