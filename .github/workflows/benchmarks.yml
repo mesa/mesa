@@ -43,13 +43,19 @@ jobs:
       - name: Run benchmarks on main branch
         working-directory: benchmarks
         run: python global_benchmark.py
+      - name: Fingerprint the examples on main branch
+        working-directory: benchmarks
+        # An example that fails on main shouldn't stop the benchmarks
+        run: python fingerprint.py fingerprints_main.json || true
 
       # Upload main benchmarks, then checkout PR
       - name: Upload benchmark results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: timings-main
-          path: benchmarks/timings_1.pickle
+          path: |
+            benchmarks/timings_1.pickle
+            benchmarks/fingerprints_main.json
       - name: Checkout PR branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +79,12 @@ jobs:
       - name: Run compare timings
         working-directory: benchmarks
         run: python compare_timings.py > benchmark_output.txt
+      - name: Compare the examples' seeded results
+        working-directory: benchmarks
+        # The branch may not have the script yet, or an example may fail
+        run: |
+          python fingerprint.py fingerprints_pr.json --compare fingerprints_main.json >> benchmark_output.txt \
+            || printf "\nThe seeded results of the examples could not be compared.\n" >> benchmark_output.txt
 
       # Save benchmark results for the comment workflow
       - name: Upload benchmark comparison

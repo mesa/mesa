@@ -15,6 +15,7 @@ import mesa.experimental.mesa_signals.core as signals_core
 from mesa import Agent, Model
 from mesa.experimental.mesa_signals import (
     HasEmitters,
+    ModelSignals,
     Observable,
     ObservableSignals,
     computed_property,
@@ -1036,7 +1037,7 @@ class TestApexRejection:
 
         # When model.time + time_to_cross overflows float64, mark as never-crosses.
         overflow_model = TramModel()
-        overflow_model.time = 1e308
+        overflow_model._set_time(1e308)
         overflow_tram = Tram(overflow_model)
         overflow_tram.speed = 1.0
         overflow_tram.brake_point = 1e308
@@ -1105,3 +1106,120 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+
+@pytest.mark.parametrize("cost", [-1.0, 2.0])
+def test_threshold_cannot_change_while_time_advancing(cost):
+    """A TIME_ADVANCING handler can't move or drop the event of a threshold.
+
+    With a cost of -1 the level never reaches the limit, and with a cost of 2
+    it reaches it earlier. Both would change the events.
+    """
+
+    class Tank(Agent, HasEmitters):
+        cost = Observable(fallback_value=1.0)
+        level = ContinuousState(fallback_value=10.0, rate=lambda self: -self.cost)
+        empty = Threshold(level, 0.0, "on_empty", "falling")
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.level = 10.0
+
+        def on_empty(self):
+            pass
+
+    model = Model(rng=1)
+    tank = Tank(model)
+
+    def change_cost(signal):
+        if model.time == 3:
+            tank.cost = cost
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, change_cost)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(15)
+
+    assert model.time == 3.0
+    assert tank.empty == 10.0
+    assert not tank._empty_event.CANCELED
+
+
+def test_threshold_schedules_nothing_on_a_stopped_model():
+    """States can be read and set on a stopped model, but no crossing is scheduled."""
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+        empty = Threshold(charge, 0.0, "on_empty", "falling")
+
+        def on_empty(self):
+            pass
+
+    model = Model(rng=1)
+    used = Battery(model)
+    assert used.charge == 10.0
+    assert used.empty == 10.0
+    model.run_for(3)
+    model.stop()
+
+    # the first read of a state sets up its threshold
+    unused = Battery(model)
+    assert unused.charge == 10.0
+    assert unused.empty == math.inf
+
+    assert used.charge == 7.0
+    used.charge = 5.0
+    assert used.charge == 5.0
+    assert used.empty == math.inf
+    assert used._empty_event is None
+
+
+class _Leak(Agent, HasEmitters):
+    """Loses its level at a rate that can change."""
+
+    drain = Observable(fallback_value=1.0)
+    level = ContinuousState(100.0, rate=lambda agent: -agent.drain)
+
+
+@pytest.mark.parametrize("read_inside", [False, True])
+def test_rate_changed_inside_batch_applies_from_now(read_inside):
+    """The old rate counts until the change, also if the state is read in the batch."""
+    model = Model()
+    agent = _Leak(model)
+    assert agent.level == 100
+    model.run_for(10)
+    with agent.batch():
+        agent.drain = 5.0
+        if read_inside:
+            assert agent.level == pytest.approx(90)
+
+    assert agent.level == pytest.approx(90)
+    model.run_for(2)
+    assert agent.level == pytest.approx(80)
+
+
+def test_handler_reads_a_state_whose_rate_changed():
+    """The old rate counts until the change, also if a handler reads the state first."""
+    model = Model()
+    agent = _Leak(model)
+    assert agent.level == 100
+    seen = []
+
+    def read(signal):
+        seen.append(agent.level)
+
+    agent.observe("drain", ObservableSignals.CHANGED, read)
+    model.run_for(10)
+    agent.drain = 5.0
+
+    assert seen == [pytest.approx(90)]
+    model.run_for(2)
+    assert agent.level == pytest.approx(80)
+
+
+def test_rate_applies_from_the_start_when_first_read_later():
+    """A rate that wasn't evaluated yet counts from when the state was set up."""
+    model = Model()
+    agent = _Leak(model)
+    _Leak.level._get_state(agent)
+    model.run_for(10)
+    assert agent.level == pytest.approx(90)

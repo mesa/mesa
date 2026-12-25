@@ -94,8 +94,8 @@ exactly, so pyarrow's own schema-mismatch error behavior (which may differ
 across pyarrow versions and was not something this module wanted to depend
 on) is never exercised.
 
-Durability. ``write_batch`` hands each batch straight to the operating system
-(``pa.OSFile`` is unbuffered), so a run's data survives the worker being
+Durability. ``_append`` hands each batch to the operating system before
+returning. This ensures that a run's data survives the worker being
 killed as soon as ``to_reference`` returns. With ``durability="fsync"`` the
 writer also forces the data to stable storage — and, when it creates a stream,
 the new file's and output directory's entries — before returning, which covers
@@ -151,6 +151,7 @@ from mesa.experimental.scenarios.store import RunId
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from typing import BinaryIO
 
 # Output names become directory names, so they must be safe path segments.
 # Reject anything outside this set rather than percent-encoding: the failure is
@@ -257,7 +258,7 @@ def _validate_schemas(schemas: dict[str, pa.Schema]) -> None:
 # ---------------------------------------------------------------------------
 _StreamKey = tuple[str, str]  # (session, output name)
 _STREAMS: dict[_StreamKey, pa.ipc.RecordBatchStreamWriter] = {}
-_SINKS: dict[_StreamKey, pa.OSFile] = {}
+_SINKS: dict[_StreamKey, pa.OSFile | BinaryIO] = {}
 _SCHEMAS: dict[_StreamKey, pa.Schema] = {}
 
 
@@ -779,6 +780,8 @@ class DiskStreamWriter:
             self._open_stream(name, batch.schema)
         try:
             _STREAMS[key].write_batch(batch)
+            if self.durability == "fsync":
+                _SINKS[key].flush()
         except BaseException:
             _evict([key])
             raise
@@ -796,7 +799,12 @@ class DiskStreamWriter:
             self._uuid = uuid.uuid4().hex
             path = self._file_for(name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        sink = pa.OSFile(str(path), "wb")
+        # Before PyArrow 25, OSFile.fileno() raises AttributeError.
+        sink = (
+            path.open("wb")
+            if self.durability == "fsync"
+            else pa.OSFile(str(path), "wb")
+        )
         try:
             stream = pa.ipc.new_stream(sink, schema)
             if self.durability == "fsync":
