@@ -3274,3 +3274,113 @@ def test_computed_properties_made_by_a_function_keep_their_own_value():
     trader.spice = 20
     assert (trader.sugar_value, trader.spice_value) == (10, 100)
     assert seen == ["spice_value"]
+
+
+def test_replaced_computed_property_drops_explicit_dependencies():
+    """Without super(), the dependencies of the replaced property don't count."""
+
+    class Household(HasEmitters):
+        price = Observable(fallback_value=1)
+        income = 50
+
+        @computed_property(dependencies=[("price", ObservableSignals.CHANGED)])
+        def budget(self):
+            return self.income / self.price
+
+    class Subsidized(Household):
+        @computed_property
+        def budget(self):
+            return 100
+
+    class Fixed(Subsidized):
+        price = 1  # not an Observable, so nothing can depend on its signals
+
+    home = Subsidized()
+    handler = Mock()
+    home.observe("budget", ObservableSignals.CHANGED, handler)
+    assert home.budget == 100
+    home.price = 2
+    handler.assert_not_called()
+    assert Fixed().budget == 100
+
+
+def test_computed_property_reads_another_one_with_super():
+    """The explicit dependencies count for the property that reads it with super()."""
+
+    class Crowd(HasEmitters):
+        moved = Observable(fallback_value=0)
+        size = 1
+
+        @computed_property(dependencies=[("moved", ObservableSignals.CHANGED)])
+        def pressure(self):
+            return self.size
+
+    class Panic(Crowd):
+        @computed_property
+        def pressure(self):
+            return super().pressure * 2
+
+        @computed_property
+        def calm_pressure(self):
+            return super().pressure
+
+    panic = Panic()
+    assert (panic.pressure, panic.calm_pressure) == (2, 1)
+    panic.size = 4
+    panic.moved += 1
+    assert (panic.pressure, panic.calm_pressure) == (8, 4)
+
+
+def test_second_name_of_computed_property_keeps_the_first():
+    """A property with two names sends its signals under the first one."""
+
+    class Farm(HasEmitters):
+        grain = Observable(fallback_value=1)
+
+        @computed_property
+        def wealth(self):
+            return self.grain * 10
+
+        gold = wealth
+
+        @computed_property
+        def tax(self):
+            return self.wealth / 5
+
+    class Bank(Farm):
+        reserves = Farm.wealth
+
+    farm = Farm()
+    handler = Mock()
+    farm.observe("wealth", ObservableSignals.CHANGED, handler)
+    assert (farm.wealth, farm.gold, farm.tax) == (10, 10, 2)
+    farm.grain = 2
+    assert (farm.wealth, farm.gold, farm.tax) == (20, 20, 4)
+    handler.assert_called_once()
+    assert Bank().reserves == 10
+
+
+class _Owner(_Employee):
+    """An ordinary property extends a computed one; defined here so pickle can find it."""
+
+    @property
+    def income(self):
+        return super().income + 5
+
+    @computed_property
+    def tax(self):
+        return self.income / 5
+
+
+@pytest.mark.parametrize(
+    "copier",
+    [lambda x: x, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))],  # noqa: S301
+    ids=["original", "deepcopy", "pickle"],
+)
+def test_ordinary_property_extends_computed_property(copier):
+    """An ordinary property can use super() too, and others can depend on it."""
+    owner = _Owner()
+    assert (owner.income, owner.tax) == (5, 1)
+    owner = copier(owner)
+    owner.hours = 2
+    assert (owner.income, owner.tax) == (25, 5)

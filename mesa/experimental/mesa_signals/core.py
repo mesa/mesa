@@ -313,25 +313,22 @@ class ComputedState:
             weakref.WeakKeyDictionary()
         )
         self.dependencies: list[tuple[str, SignalType]] = []
+        self._add_dependencies(owner, dependencies or ())
 
-        if dependencies:
-            for dep_spec in dependencies:
-                if isinstance(dep_spec, tuple) and len(dep_spec) >= 2:
-                    obs_name = dep_spec[0]
-                    signal_types = dep_spec[1:]
-                    for signal_type in signal_types:
-                        owner.observe(
-                            obs_name,
-                            signal_type,
-                            self._set_dirty_from_explicit_dependency,
-                        )
-                        self.dependencies.append((obs_name, signal_type))
-                elif isinstance(dep_spec, tuple) and len(dep_spec) == 1:
-                    obs_name = dep_spec[0]
-                    owner.observe(
-                        obs_name, ALL, self._set_dirty_from_explicit_dependency
-                    )
-                    self.dependencies.append((obs_name, ALL))
+    def _add_dependencies(
+        self, owner: HasEmitters, dependencies: Iterable[tuple[str, str | SignalType]]
+    ) -> None:
+        """Depend on signals of owner, next to the Observables that are read."""
+        for dep_spec in dependencies:
+            if not isinstance(dep_spec, tuple) or not dep_spec:
+                continue
+            obs_name = dep_spec[0]
+            for signal_type in dep_spec[1:] or (ALL,):
+                owner.observe(
+                    obs_name, signal_type, self._set_dirty_from_explicit_dependency
+                )
+                if (obs_name, signal_type) not in self.dependencies:
+                    self.dependencies.append((obs_name, signal_type))
 
     def _set_dirty(self) -> list[tuple[ComputedState, Any]]:
         """Mark this state, and every state that depends on it, as dirty.
@@ -498,9 +495,12 @@ class ComputedProperty(property):
     def __set_name__(self, owner: type, name: str) -> None:
         """Use the name of the attribute, which can differ from that of the function."""
         super().__set_name__(owner, name)
-        # On the function, because a property with a setter is a new object
-        self.fget.name = name
-        self.fget.key = f"_computed_{name}"
+        # A second name for a property (old_name = new_name) leaves the first one alone
+        current = getattr(owner, getattr(self.fget, "name", name), None)
+        if getattr(current, "fget", None) is not self.fget:
+            # On the function, because a property with a setter is a new object
+            self.fget.name = name
+            self.fget.key = f"_computed_{name}"
 
 
 def computed_property(
@@ -528,34 +528,22 @@ def computed_property(
         func: The function to be decorated.
         dependencies: Optional iterable of (observable_name, signal_type) tuples to explicitly track.
     """
+    dependencies = tuple(dependencies or ())
 
     def decorator(computation_func):
         @functools.wraps(computation_func)
         def wrapper(self: HasEmitters):
             state = getattr(self, wrapper.key, None)
             if state is None or state.func is not computation_func:
-                # The computed properties with this name, from the class of self up
-                getters = [
-                    attribute.fget
-                    for cls in type(self).__mro__
-                    if isinstance(
-                        attribute := vars(cls).get(wrapper.name), ComputedProperty
-                    )
-                ]
-                if getters and getters[0] is not wrapper:
-                    # Read with super() by the property that overrides this one. This is
-                    # part of its computation, so what it reads counts for that one.
+                current = getattr(type(self), wrapper.name, None)
+                if getattr(current, "fget", None) is not wrapper:
+                    # Read with super() by what overrides this property. This is part of
+                    # that computation, so what it depends on counts for that one.
+                    if dependencies and _EVALUATIONS and _EVALUATIONS[-1][2]:
+                        _EVALUATIONS[-1][0]._add_dependencies(self, dependencies)
                     return computation_func(self)
                 state = ComputedState(
-                    self,
-                    wrapper.name,
-                    computation_func,
-                    # Those of the overridden properties count as well, see above
-                    dependencies=[
-                        d
-                        for getter in getters or [wrapper]
-                        for d in getter.dependencies
-                    ],
+                    self, wrapper.name, computation_func, dependencies=dependencies
                 )
                 setattr(self, wrapper.key, state)
 
@@ -587,7 +575,6 @@ def computed_property(
 
         wrapper.name = computation_func.__name__
         wrapper.key = f"_computed_{wrapper.name}"
-        wrapper.dependencies = tuple(dependencies or ())
         return ComputedProperty(wrapper)
 
     if func is None:
