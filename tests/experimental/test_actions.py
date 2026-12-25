@@ -1128,7 +1128,7 @@ class TestAgentRemoval:
             agent.cell = cell
         else:
             space = ContinuousSpace([[0, 3], [0, 3]], random=model.random)
-            agent = SpatialAgent(space, model, position=[0.5, 0.5])
+            agent = SpatialAgent(model, space, position=[0.5, 0.5])
 
         def on_removed(signal):
             agent.remove()
