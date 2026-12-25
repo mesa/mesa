@@ -2216,6 +2216,16 @@ def test_altair_tooltip_types(values, expected):
     assert chart.to_dict()["encoding"]["tooltip"][0]["type"] == expected
 
 
+def test_altair_tooltip_preserves_large_account_ids():
+    """Adjacent account IDs stay distinct in the serialized chart."""
+    ids = [1234567890123456700, np.uint64(1234567890123456701)]
+    chart = _tooltip_chart([{"account": value} for value in ids])
+    spec = chart.to_dict()
+    rows = next(iter(spec["datasets"].values()))
+    assert [row["tooltip_account"] for row in rows] == [str(value) for value in ids]
+    assert spec["encoding"]["tooltip"][0]["type"] == "nominal"
+
+
 def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
     """An Enum by its name, and a date, a tuple or another object as its text."""
 

@@ -72,7 +72,8 @@ def convert_to_vega_value(value):
     """Return a value for Altair chart data: the value itself or its text.
 
     The chart is sent to the browser as JSON, so only numbers, strings, booleans,
-    datetimes and None are kept. An Enum member is shown by its name, also for an
+    datetimes and None are kept. Integers outside JavaScript's safe range are
+    shown as text to avoid rounding. An Enum member is shown by its name, also for an
     ``IntEnum`` or ``StrEnum``. Anything else, such as a UUID, a date or a tuple,
     is shown as its text.
 
@@ -85,6 +86,8 @@ def convert_to_vega_value(value):
     if isinstance(value, Enum):
         return value.name
     if isinstance(value, np.timedelta64):
+        return str(value)
+    if isinstance(value, int | np.integer) and abs(int(value)) >= 2**53:
         return str(value)
     if value is None or isinstance(
         value, str | int | float | bool | np.generic | datetime.datetime

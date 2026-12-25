@@ -34,6 +34,24 @@ def test_convert_to_vega_color(color, keep_alpha, expected):
     assert convert_to_vega_color(color, keep_alpha=keep_alpha) == expected
 
 
+@pytest.mark.parametrize(
+    ("kind", "sign"),
+    [(int, 1), (int, -1), (np.int64, 1), (np.int64, -1), (np.uint64, 1)],
+)
+def test_convert_to_vega_value_integer_limits(kind, sign):
+    """Only integers outside JavaScript's safe range become text."""
+    safe = kind(sign * (2**53 - 1))
+    unsafe = kind(sign * 2**53)
+    assert convert_to_vega_value(safe) is safe
+    assert convert_to_vega_value(unsafe) == str(unsafe)
+
+
+@pytest.mark.parametrize("value", [True, False, float(2**53)])
+def test_convert_to_vega_value_booleans_and_floats(value):
+    """Booleans and floats pass through unchanged."""
+    assert convert_to_vega_value(value) is value
+
+
 def test_convert_to_vega_value_timedelta64_becomes_text():
     """NumPy timedelta64 is converted to text; supported types still pass through."""
     assert convert_to_vega_value(np.timedelta64(5, "D")) == "5 days"
