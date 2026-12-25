@@ -17,8 +17,9 @@ Stepping back shows an entry that was shown before. The model doesn't go back wi
 Going forward again first shows the entries that were kept, and then takes new ones.
 
 A parameter that is changed during a run takes effect after the entries that are
-already in the queue. The model thread sets it at the next time, before the model's own
-handlers of ``time`` and all events at that time, so they already use the new value.
+already in the queue. The model thread sets it at the next time, before the events at
+that time, so they already use the new value. The model's own handlers of ``time`` run
+before that and use it from the time after.
 
 A component has two halves, so that it can work on both threads:
 
@@ -256,14 +257,10 @@ class ModelRun:
                         )
                     setattr(model, name, value)
 
-            # Time has just moved on and nothing has run yet at the new time. A
+            # Time has just moved on and no event has run yet at the new time. A
             # handler of TIME_ADVANCING would be too early: others may still have to
             # record the state at the old time.
-            key = ("time", ObservableSignals.CHANGED)
-            handlers = model.subscribers.pop(key, {})
-            # Goes before the model's own handlers, so they use the new values too
-            model.observe(*key, set_new_values)
-            model.subscribers[key].update(handlers)
+            model.observe("time", ObservableSignals.CHANGED, set_new_values)
             while not model.stopped:
                 model.run_for(1)
             put_entry()  # time doesn't move on from the last state
