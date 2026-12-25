@@ -59,7 +59,6 @@ from mesa.discrete_space import Network, VoronoiGrid
 from mesa.experimental.data_collection import ModelDataSet
 from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
-from mesa.experimental.mesa_signals.core import _marks_computed_dirty
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import MatplotlibBackend
@@ -262,13 +261,7 @@ class ModelRun:
             # record the state at the old time.
             key = ("time", ObservableSignals.CHANGED)
             handlers = model.subscribers.pop(key, {})
-            # Goes before the model's own handlers, so they use the new values too.
-            # Only computed properties first have to know that time has changed.
-            model.subscribers[key] = {
-                handler_key: ref
-                for handler_key, ref in handlers.items()
-                if _marks_computed_dirty(ref())
-            }
+            # Goes before the model's own handlers, so they use the new values too
             model.observe(*key, set_new_values)
             model.subscribers[key].update(handlers)
             while not model.stopped:
