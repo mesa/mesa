@@ -245,6 +245,34 @@ class TestHexSpaceDrawer:
 class TestNetworkSpaceDrawer:
     """Test cases for NetworkSpaceDrawer class."""
 
+    @pytest.mark.parametrize(
+        "positions",
+        [
+            [(0, 0), (1, 0), (2, 0)],
+            [(0, 0), (0, 1), (0, 2)],
+            [(0, 0)],
+            [(0, 0), (1, 2), (2, 1)],
+        ],
+        ids=["horizontal", "vertical", "single-node", "2d"],
+    )
+    @pytest.mark.filterwarnings("error:Attempting to set identical low and high")
+    def test_network_layout_limits(self, positions):
+        """Valid network layouts should render without singular axis limits."""
+        graph = nx.path_graph(len(positions))
+        network = Network(
+            graph,
+            random=random.Random(42),
+            layout=dict(enumerate(positions)),
+        )
+        drawer = NetworkSpaceDrawer(network)
+
+        ax = drawer.draw_matplotlib()
+        try:
+            assert drawer.viz_xmin < drawer.viz_xmax
+            assert drawer.viz_ymin < drawer.viz_ymax
+        finally:
+            plt.close(ax.figure)
+
     def test_init(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
         assert drawer.space == network_grid
