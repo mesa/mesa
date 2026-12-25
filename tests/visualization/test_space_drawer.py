@@ -3,6 +3,7 @@
 import random
 import subprocess
 import sys
+import warnings
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
@@ -335,6 +336,34 @@ class TestNetworkSpaceDrawer:
         limits = drawer.get_viz_limits()
         assert len(limits) == 4
         assert all(isinstance(limit, int | float) for limit in limits)
+
+    @pytest.mark.parametrize(
+        ("edges", "layout", "expected_limits"),
+        [
+            ([], {0: (0, 0)}, (-0.05, 0.05, -0.05, 0.05)),
+            (
+                [(0, 1), (1, 2)],
+                {0: (0, 0), 1: (1, 0), 2: (2, 0)},
+                (-0.1, 2.1, -0.05, 0.05),
+            ),
+            (
+                [(0, 1), (1, 2)],
+                {0: (0, 0), 1: (0, 1), 2: (0, 2)},
+                (-0.05, 0.05, -0.1, 2.1),
+            ),
+        ],
+    )
+    def test_zero_span_layout_has_non_singular_limits(
+        self, edges, layout, expected_limits
+    ):
+        """Single-node, horizontal and vertical layouts get non-singular axis limits."""
+        network = Network(nx.Graph(edges), layout=layout, random=random.Random(42))
+        drawer = NetworkSpaceDrawer(network)
+
+        assert drawer.get_viz_limits() == pytest.approx(expected_limits)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            drawer.draw_matplotlib(ax=Figure().add_subplot())
 
     def test_network_layout(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
