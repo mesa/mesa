@@ -107,7 +107,7 @@ def test_record_takes_a_policy_or_its_arguments():
         ({"policy": RecordingPolicy(), "interval": 2}, TypeError, "either a policy"),
         ({"policy": {"interval": 2}}, TypeError, "must be a RecordingPolicy"),
         ({"policy": 7}, TypeError, "must be a RecordingPolicy"),
-        ({"intervall": 2}, TypeError, "intervall"),
+        ({"every": 2}, TypeError, "every"),
         ({"interval": 0}, ValueError, "interval"),
     ],
 )
