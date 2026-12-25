@@ -1,5 +1,6 @@
 """Tests for running a model on its own thread behind a queue."""
 
+import copy
 import random
 import threading
 import time
@@ -368,6 +369,20 @@ class Savings(Model):
         self.total += 1000
 
 
+class Planner(Savings):
+    """Runs a copy of itself to the end before each payment."""
+
+    is_plan = False
+
+    def pay(self):
+        """Look ahead, and add the rate."""
+        if not self.is_plan:
+            plan = copy.deepcopy(self)
+            plan.is_plan = True
+            plan.run_for(100)
+        super().pay()
+
+
 class RateAndTotal:
     """A component that keeps what it got for each time."""
 
@@ -379,13 +394,19 @@ class RateAndTotal:
         return lambda: (model.time, model.rate, model.total)
 
 
+@pytest.mark.parametrize("model_class", [Savings, Planner])
 @pytest.mark.parametrize("queue_size", [1, 4])
 @pytest.mark.parametrize("gap", [1, 0.1])
-def test_a_new_value_is_used_after_the_queued_entries(start, queue_size, gap):
-    """From the first time that wasn't calculated yet, also between whole steps."""
+def test_a_new_value_is_used_after_the_queued_entries(
+    start, model_class, queue_size, gap
+):
+    """From the first time that wasn't calculated yet, also between whole steps.
+
+    A copy that the model makes of itself isn't shown and doesn't get the value.
+    """
     times = [round(gap * i, 1) for i in range(1, 11)]
     component = RateAndTotal()
-    run = start(lambda: Savings(times=times), [component], queue_size=queue_size)
+    run = start(lambda: model_class(times=times), [component], queue_size=queue_size)
     run.take(wait=True)
     wait_until(lambda: len(run._queue) == queue_size)
     run.set_parameter("rate", 5)

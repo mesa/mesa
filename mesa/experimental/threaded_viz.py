@@ -21,6 +21,9 @@ already in the queue. The model thread sets it at the next time, before the even
 that time, so they already use the new value. The model's own handlers of ``time`` run
 before that and use it from the time after.
 
+A model can make a copy of itself and run it, for example to compare two plans. The
+copy isn't shown, and doesn't wait for Solara or get changed parameters.
+
 A component has two halves, so that it can work on both threads:
 
 - ``connect(model)`` is called once on the model thread. It returns a function
@@ -239,6 +242,9 @@ class ModelRun:
             takes = [component.connect(model) for component in self._components]
 
             def put_entry(signal=None):
+                # A copy of the model has these handlers too, and isn't shown
+                if signal is not None and signal.owner is not model:
+                    return
                 if not self._put(model.time, [take() for take in takes]):
                     model.stop()
 
@@ -247,6 +253,8 @@ class ModelRun:
             model.observe("model", ModelSignals.TIME_ADVANCING, put_entry)
 
             def set_new_values(signal):
+                if signal.owner is not model:
+                    return
                 with self._changed:
                     new_values, self._new_values = self._new_values, {}
                 for name, value in new_values.items():
