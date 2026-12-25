@@ -221,12 +221,22 @@ def _array_from_python(values: Sequence) -> pa.Array:
     try:
         array = pa.array(_name_enums(values))
     except _ARROW_ERRORS as error:
-        # A plain Enum member that doesn't come first is only found when Arrow fails.
-        values = [_name_enum(value) for value in values]
+        # A plain Enum member that doesn't come first, or mixed NumPy scalar
+        # dtypes (such as uint8 and int64), are only found when Arrow fails.
+        has_plain_enum = any(_is_plain_enum(value) for value in values)
         try:
-            array = pa.array(values)
-        except _ARROW_ERRORS:
+            normalized = [_normalize_value(value) for value in values]
+        except TypeError:
             raise TypeError(_reason(error)) from None
+        try:
+            array = pa.array(normalized)
+        except _ARROW_ERRORS as retry_error:
+            cause = (
+                error
+                if has_plain_enum and "Cannot mix NumPy dtypes" not in str(error)
+                else retry_error
+            )
+            raise TypeError(_reason(cause)) from None
     if _has_nan(array):
         # Only floats can be NaN. Keep the float type instead of re-inferring
         # with from_pandas=True, which would accept NaN in non-float columns.
@@ -253,6 +263,17 @@ def _is_plain_enum(value: Any) -> bool:
 def _name_enum(value: Any) -> Any:
     """Return the name of a plain Enum member, and any other value unchanged."""
     return value.name if _is_plain_enum(value) else value
+
+
+def _normalize_value(value: Any) -> Any:
+    """Return a plain Enum's name or a supported NumPy scalar's Python value."""
+    if _is_plain_enum(value):
+        return value.name
+    if isinstance(value, np.generic):
+        if value.dtype.kind not in _NUMPY_KINDS or isinstance(value, np.longdouble):
+            raise TypeError
+        return value.item()
+    return value
 
 
 def _name_enums(values: Sequence) -> Sequence:

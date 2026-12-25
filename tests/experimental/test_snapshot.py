@@ -792,3 +792,135 @@ def test_categories_are_stored_as_their_values(values, expected, arrow_type):
     snapshot = dataset.take_snapshot(0)
     assert snapshot.column("value").type == arrow_type
     assert snapshot.column("value").to_pylist() == expected
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([np.uint8(24), np.int64(22)], [24, 22]),
+        ([np.int64(22), np.uint8(24)], [22, 24]),
+        ([np.uint8(24), np.int8(-5)], [24, -5]),
+        ([np.int8(-5), np.uint8(24)], [-5, 24]),
+        ([np.uint32(10), np.int32(-3), None], [10, -3, None]),
+        ([np.uint64(5), np.int64(-1)], [5, -1]),
+        ([np.int64(-1), np.uint64(5)], [-1, 5]),
+    ],
+    ids=[
+        "uint8-int64",
+        "int64-uint8",
+        "uint8-int8",
+        "int8-uint8",
+        "uint32-int32-none",
+        "uint64-int64",
+        "int64-uint64",
+    ],
+)
+def test_mixed_numpy_integer_dtypes_in_table_dataset(values, expected):
+    """Compatible NumPy integer dtypes snapshot identically regardless of order."""
+    table = TableDataSet("traffic", fields=["count"], schema={"count": int})
+    for value in values:
+        table.add_row({"count": value})
+
+    snapshot = table.take_snapshot(0)
+    assert snapshot.schema.field("count").type == pa.int64()
+    assert snapshot.column("count").to_pylist() == expected
+
+
+def test_mixed_numpy_integer_dtypes_with_recorder_interval():
+    """Mixed NumPy integer rows work when recorded together at interval > 1."""
+
+    class TrafficModel(Model):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.table = TableDataSet(
+                "traffic", fields=["count"], schema={"count": int}
+            )
+            self.data_registry.add_dataset(self.table)
+            self._counts = [np.uint8(24), np.int64(22)]
+
+        def step(self):
+            self.table.add_row({"count": self._counts[int(self.time) - 1]})
+
+    model = TrafficModel(rng=42)
+    recorder = DataRecorder(model)
+    model.table.record(recorder, RecordingPolicy(interval=2))
+    model.run_for(2)
+    model.stop()
+
+    df = recorder.get_table_dataframe("traffic")
+    assert df["count"].tolist() == [24, 22]
+
+
+def test_mixed_numpy_integer_dtypes_in_agent_dataset(model):
+    """Agents holding different NumPy integer dtypes snapshot into one int64 column."""
+    first, second, third = model.agents
+    first.wealth = np.uint8(10)
+    second.wealth = np.int64(20)
+    third.wealth = np.int8(-5)
+
+    dataset = AgentDataSet("walkers", model.agents, fields="wealth")
+    snapshot = dataset.take_snapshot(0)
+    assert snapshot.schema.field("wealth").type == pa.int64()
+    assert snapshot.column("wealth").to_pylist() == [10, 20, -5]
+
+
+def test_mixed_numpy_integers_and_floats_widen_to_float64():
+    """Mixed NumPy integers with floats or NaN infer float64 and turn NaN into null."""
+    floats = to_arrow_array([np.uint8(24), np.int64(22), np.float32(1.5)], pa.null())
+    assert floats.type == pa.float64()
+    assert floats.to_pylist() == [24.0, 22.0, 1.5]
+
+    with_nan = to_arrow_array(
+        [np.uint8(24), np.int64(22), np.float32("nan")], pa.null()
+    )
+    assert with_nan.type == pa.float64()
+    assert with_nan.to_pylist() == [24.0, 22.0, None]
+
+
+@pytest.mark.parametrize(
+    ("values", "target", "pattern"),
+    [
+        ([np.uint8(24), np.bool_(True)], pa.null(), "Expected integer, got bool"),
+        (
+            [np.uint8(24), np.int64(22), np.bool_(True)],
+            pa.null(),
+            "Expected integer, got bool",
+        ),
+        (
+            [np.int64(-1), np.uint64(2**63)],
+            pa.null(),
+            "too large|too big",
+        ),
+        (
+            [np.uint8(1), np.int64(2**53 + 1), 1.5],
+            pa.null(),
+            "outside of the range",
+        ),
+        ([np.uint8(1), np.complex128(1 + 2j)], pa.null(), "Cannot mix NumPy dtypes"),
+        ([np.uint8(1), np.longdouble(1.5)], pa.null(), "Cannot mix NumPy dtypes"),
+        (
+            [np.uint8(24), np.int64(22), np.float32(1.5)],
+            pa.int64(),
+            "values of type double don't fit a column of type int64",
+        ),
+        (
+            [np.uint8(24), np.int64(22), math.nan],
+            pa.int64(),
+            "values of type double don't fit a column of type int64",
+        ),
+    ],
+    ids=[
+        "uint8-bool",
+        "mixed-ints-bool",
+        "int64-uint64-overflow",
+        "mixed-ints-float-precision-loss",
+        "uint8-complex128",
+        "uint8-longdouble",
+        "mixed-ints-float",
+        "mixed-ints-nan",
+    ],
+)
+def test_mixed_numpy_incompatible_values_still_raise(values, target, pattern):
+    """Incompatible NumPy scalar combinations are still rejected with clear errors."""
+    with pytest.raises(TypeError, match=pattern):
+        to_arrow_array(values, target)
