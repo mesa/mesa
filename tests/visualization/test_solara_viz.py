@@ -2018,6 +2018,26 @@ def test_model_controller_reset_uses_explicit_scenario():
         rc.close()
 
 
+@pytest.mark.parametrize(("overrides", "seed"), [({}, 42), ({"rng": 7}, 7)])
+def test_model_controller_reset_explicit_scenario_rng(overrides, seed):
+    """Reset preserves the explicit scenario's RNG unless overridden."""
+
+    class Run(Scenario):
+        population: int = 10
+
+    model = solara.reactive(ScenarioModel(Run(rng=1)))
+    params = {"scenario": Run(rng=42), "population": 50, **overrides}
+    rc = _render_controller(model, model_parameters=params)
+
+    try:
+        _button(rc, "Reset").click()
+        expected = ScenarioModel(Run(rng=seed, population=50))
+        assert model.value.scenario.population == 50
+        assert model.value.rng.bit_generator.state == expected.rng.bit_generator.state
+    finally:
+        rc.close()
+
+
 @pytest.mark.parametrize("reset", [False, True])
 def test_model_controller_does_not_step_stopped_model(reset):
     """Controls cannot advance a model that is already stopped."""
