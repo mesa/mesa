@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from random import Random
 from typing import TYPE_CHECKING
-from weakref import WeakSet
+from weakref import WeakKeyDictionary, WeakSet
 
 import numpy as np
 
@@ -30,6 +30,7 @@ from mesa.exceptions import (
 
 if TYPE_CHECKING:
     from mesa.agent import Agent
+    from mesa.discrete_space.discrete_space import DiscreteSpace
 
 Coordinate = tuple[int, ...]
 
@@ -390,6 +391,14 @@ class Cell:
             setattr(self, name, value)
         if self._position is not None:
             self._position.flags.writeable = False
+        # A copy that starts at this cell reaches its space through the agents in
+        # the cell, so the space is restored before this cell. The connections are
+        # still coordinates then, and are looked up in that space here.
+        space = _RESTORED_AFTER_SPACE.pop(self, None)
+        if space is not None:
+            self.connections = {
+                key: space._cells[coord] for key, coord in self.connections.items()
+            }
 
     def _clear_cache(self) -> None:
         """Invalidate all live neighborhood caches after a topology change.
@@ -413,3 +422,7 @@ class Cell:
 
 # Weak references avoid making this registry a root for Cells or their models.
 _ACTIVE_NEIGHBORHOOD_CELLS: WeakSet[Cell] = WeakSet()
+
+# Cells whose space was restored before them during a copy or unpickling, with
+# that space, see Cell.__setstate__ and DiscreteSpace.__setstate__.
+_RESTORED_AFTER_SPACE: WeakKeyDictionary[Cell, DiscreteSpace] = WeakKeyDictionary()

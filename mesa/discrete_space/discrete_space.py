@@ -24,7 +24,7 @@ from typing import TypeVar
 import numpy as np
 
 from mesa.agent import AgentSet
-from mesa.discrete_space.cell import Cell
+from mesa.discrete_space.cell import _RESTORED_AFTER_SPACE, Cell
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.exceptions import CellMissingException, CellNotEmptyException, SpaceException
 from mesa.utils import INT_TYPES
@@ -252,6 +252,14 @@ class DiscreteSpace[T: Cell](ABC):
             self.cell_klass = type(next(iter(self._cells.values())))
 
         for cell in self._cells.values():
+            try:
+                connections = cell.connections
+            except AttributeError:
+                # The copy started at this cell and reached the space through the
+                # agents in it, so the cell gets its state after the space does.
+                # Cell.__setstate__ then looks up its connections in this space.
+                _RESTORED_AFTER_SPACE[cell] = self
+                continue
             cell.connections = {
-                key: self._cells[coord] for key, coord in cell.connections.items()
+                key: self._cells[coord] for key, coord in connections.items()
             }

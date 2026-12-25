@@ -1082,6 +1082,43 @@ def test_cell_deepcopy():
     assert neighbor.directions[(0, -1)] is cell
 
 
+def _pickle_round_trip(obj):
+    return pickle.loads(pickle.dumps(obj))  # noqa: S301
+
+
+@pytest.mark.parametrize(
+    "make_space",
+    [
+        lambda rng: OrthogonalMooreGrid((3, 3), random=rng),
+        lambda rng: OrthogonalVonNeumannGrid((3, 3), random=rng),
+        lambda rng: HexGrid((3, 3), random=rng),
+        lambda rng: Network(nx.path_graph(4), random=rng),
+        lambda rng: VoronoiGrid([[0, 0], [1, 2], [3, 1], [2, 3], [4, 4]], random=rng),
+    ],
+    ids=["moore", "von_neumann", "hex", "network", "voronoi"],
+)
+@pytest.mark.parametrize(
+    "copy_cell", [copy.deepcopy, _pickle_round_trip], ids=["deepcopy", "pickle"]
+)
+def test_copy_of_a_cell_with_an_agent(make_space, copy_cell):
+    """A cell with an agent can be copied on its own, together with its space."""
+    model = Model(rng=42)
+    model.grid = make_space(model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid.all_cells.cells[1]
+
+    cell = copy_cell(agent.cell)
+
+    # The agent leads to the model and its space, which are copied as well
+    (agent_copy,) = cell.agents
+    space_copy = agent_copy.model.grid
+    assert agent_copy.cell is cell
+    assert space_copy[cell.coordinate] is cell
+    assert cell.connections.keys() == agent.cell.connections.keys()
+    for neighbor in cell.connections.values():
+        assert space_copy[neighbor.coordinate] is neighbor
+
+
 def test_cell_is_full_with_none_capacity():
     """Ensure a cell with unlimited capacity is never considered full regardless of agent count."""
     cell = Cell((0, 0), capacity=None)
