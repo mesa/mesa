@@ -314,9 +314,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             # A requested stop is finished here whether the loop ran to its
             # end, broke out of it, or an exception is on its way out: leaving
             # it half stopped would keep stopped False and make a later stop()
-            # return without doing anything. Handlers of RUN_ENDED see the
-            # same state as on a normal stop. If one of them fails, that error
-            # is raised with the error that ended the run chained to it.
+            # return without doing anything.
             if self._stop_requested:
                 self._finish_stop()
 
@@ -480,7 +478,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         run that is active when ``stop()`` is called returns after the current
         event, and ``RUN_ENDED`` is sent then, so the recorded state is the one
         the run ended in. Until then the current event can still schedule events,
-        but they never run. Calling ``stop()`` again does nothing.
+        but they never run. If that event raises an exception, the run still ends
+        and ``RUN_ENDED`` is sent, so the last recorded state can be that of an
+        event that did not finish. Calling ``stop()`` again does nothing.
         """
         if self._stopped:
             return
