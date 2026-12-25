@@ -163,7 +163,8 @@ class Threshold:
         state = self.state
         value, rate = state.value, state.rate
         self._armed |= self._is_short(old) or self._is_short(value)
-        if not self._armed:
+        # On a stopped model time doesn't advance anymore, so nothing is reached
+        if not self._armed or state.model.stopped:
             return
         if not self._is_short(value):
             delay = 0.0
