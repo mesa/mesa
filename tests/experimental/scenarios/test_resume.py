@@ -210,11 +210,34 @@ def test_run_marked_for_retry_stays_pending(tmp_path):
         )
     store.close()
 
-    # no retry needed, because the second run is recorded as pending
+    # no retry needed, because the run that wasn't repeated is recorded as pending
     store = DiskStore.from_directory(tmp_path, Scenario)
-    assert [run_id.scenario_id for run_id in store.pending()] == [2]
+    (failed,), (pending,) = store.failed(), store.pending()
+    assert {failed.scenario_id, pending.scenario_id} == {1, 2}
     resume_scenarios(_config(), store)
-    assert [run_id.scenario_id for run_id in store.failed()] == [1]
+    assert list(store.failed()) == [failed]
+
+
+def test_resume_does_the_runs_in_random_order(new_store):
+    """Every resume has another order, which doesn't change the results."""
+    make, reload = new_store
+    executed = []
+
+    class _Spy(_Config):
+        def __call__(self, scenario):
+            executed.append(scenario.x)
+            return super().__call__(scenario)
+
+    config = _Spy(_RandomModel, until=3)
+    store = make()
+    store.write_scenarios(_scenarios(30), config)
+    store = reload(store)
+    resume_scenarios(config, store)
+
+    assert executed != sorted(executed)
+    assert sorted(executed) == list(range(30))
+    assert _results(store) == _expected(30)
+    assert [s.x for s in store.read_scenarios()] == list(range(30))
 
 
 def test_max_failures_is_a_fraction_of_the_resumed_runs(new_store):

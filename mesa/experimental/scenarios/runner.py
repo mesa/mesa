@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 import traceback
 import warnings
 from collections.abc import Iterable, Mapping
@@ -413,7 +414,10 @@ def resume_scenarios(
     Notes:
         If a run crashes the process it runs in, for example because it needs too
         much memory, all unfinished runs are recorded as aborted. Which run was
-        the cause isn't known, so repeating them repeats that run as well.
+        the cause isn't known, so repeating them repeats that run as well. The
+        runs are therefore done in a random order, so every time you resume, a
+        different part of the others gets done. The order doesn't change the
+        results, because every run has its own random number generator.
 
     Examples:
         Continue a sweep after the time limit of a cluster::
@@ -453,6 +457,9 @@ def resume_scenarios(
         for scenario in scenarios
         if RunId(scenario.scenario_id, scenario.replication_id) in pending
     ]
+    # In the same order, a run that always crashes its worker would be one of the
+    # first again, and break the executor before most of the others are done
+    random.Random().shuffle(todo)
     allowed = _resolve_max_failures(max_failures, todo)
     _run(todo, config, store, executor, progress, allowed)
 
