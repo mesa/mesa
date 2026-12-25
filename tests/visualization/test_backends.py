@@ -771,6 +771,28 @@ def test_matplotlib_preserves_image_marker_order(tmp_path):
             plt.close(renderer.canvas.figure)
 
 
+@pytest.mark.parametrize("dpi", [72, 100, 200])
+def test_matplotlib_image_marker_size(tmp_path, dpi):
+    """An image of size 100 fills its cell from the first drawing on, at any dpi."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    CellAgent(model).cell = model.grid[1, 1]
+    with plt.rc_context({"figure.dpi": dpi}):
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda agent: AgentPortrayalStyle(marker=str(path), size=100)
+        )
+
+    for _ in range(2):
+        ax = renderer.render().canvas
+        assert ax.figure.dpi == dpi
+        ax.figure.draw_without_rendering()
+        image = ax.artists[0].offsetbox.get_window_extent()
+        (left, _), (right, _) = ax.transData.transform([(0.5, 1), (1.5, 1)])
+        assert image.width == pytest.approx(right - left)
+
+
 def test_matplotlib_backend_draw_agents():
     """Test drawing agents."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
