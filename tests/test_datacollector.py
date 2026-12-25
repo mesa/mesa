@@ -1175,7 +1175,7 @@ def test_agent_and_agenttype_reporters_mixed_types():
     # Mutable attributes must remain isolated from later mutations.
     w.items.append(3)
     w.wealth = 25
-    model.time = 1.0
+    model.run_until(1)
     dc._new_agent_reporter("wealth", lambda a: a.wealth + 1)
     dc._new_agenttype_reporter(Worker, "wealth", lambda a: a.wealth * 3)
     dc.collect(model)
@@ -1237,7 +1237,7 @@ def test_datacollector_pickle_with_string_agent_reporters():
 
     restored = pickle.loads(pickle.dumps(dc))  # noqa: S301
     agent.wealth = 99
-    model.time = 1.0
+    model.run_until(1)
     restored.collect(model)
 
     assert restored.get_agent_vars_dataframe()["wealth"].tolist() == [42, 99]

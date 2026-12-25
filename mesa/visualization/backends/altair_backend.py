@@ -7,7 +7,7 @@ import altair as alt
 import numpy as np
 import pandas as pd
 from altair.utils.core import infer_vegalite_type_for_pandas
-from matplotlib.colors import Colormap, to_hex, to_rgb
+from matplotlib.colors import Colormap, to_hex, to_rgba
 
 import mesa
 from mesa.discrete_space import (
@@ -23,6 +23,7 @@ from mesa.visualization.utils import (
     _MARKER_ZOOM,
     _POINTS_TO_PIXELS,
     convert_to_vega_color,
+    convert_to_vega_value,
     get_marker_zoom,
 )
 
@@ -91,15 +92,17 @@ def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Sca
     """Return a Vega scale that colors vmin to vmax the way Matplotlib's Normalize does.
 
     Values outside vmin and vmax get the end colors. When vmin equals vmax,
-    Normalize gives every value the lowest color, where Vega would give it the
-    middle one, so the domain becomes [vmin, vmin + 1]. With ``binned``, the
-    domain is split into one equal bin per color, as Matplotlib does for a
-    colormap with few colors. Otherwise Vega blends neighbouring colors.
+    Normalize gives every value the lowest color, so the scale then uses only
+    that color. With ``binned``, the domain is split into one equal bin per
+    color, as Matplotlib does for a colormap with few colors. Otherwise Vega
+    blends neighbouring colors.
     """
-    domain = [vmin, vmax] if vmin != vmax else [vmin, vmin + 1]
+    if vmin == vmax:
+        # Vega needs a domain of some width, but with one color it doesn't matter which
+        return alt.Scale(domain=[vmin, vmin + 1], range=[colors[0], colors[0]])
     if binned:
-        return alt.Scale(type="quantize", domain=domain, range=colors)
-    return alt.Scale(domain=domain, range=colors, interpolate="rgb", clamp=True)
+        return alt.Scale(type="quantize", domain=[vmin, vmax], range=colors)
+    return alt.Scale(domain=[vmin, vmax], range=colors, interpolate="rgb", clamp=True)
 
 
 class AltairBackend(AbstractRenderer):
@@ -246,8 +249,10 @@ class AltairBackend(AbstractRenderer):
             else:
                 aps = portray_input
 
-            if aps.x is None and aps.y is None:
+            if aps.x is None or aps.y is None:
                 agent_x, agent_y = self._get_agent_pos(agent, space)
+                agent_x = aps.x if aps.x is not None else agent_x
+                agent_y = aps.y if aps.y is not None else agent_y
             else:
                 agent_x, agent_y = aps.x, aps.y
 
@@ -258,10 +263,8 @@ class AltairBackend(AbstractRenderer):
                 size_to_collect = class_default_size
             arguments["size"].append(size_to_collect)
 
-            color = aps.color if aps.color is not None else style_fields.get("color")
-            if color is not None:
-                color = convert_to_vega_color(color, keep_alpha=False)
-            arguments["color"].append(color)
+            color = "none" if aps.color is None else aps.color
+            arguments["color"].append(convert_to_vega_color(color, keep_alpha=False))
 
             arguments["tooltip"].append(aps.tooltip)
 
@@ -270,17 +273,21 @@ class AltairBackend(AbstractRenderer):
             raw_marker = get_marker(
                 aps.marker if aps.marker is not None else style_fields.get("marker")
             )
-            if raw_marker in marker_to_shape_map:
-                shape_value = marker_to_shape_map[raw_marker]
-            else:
-                if raw_marker not in unsupported_markers_warned:
+            shape_value = (
+                marker_to_shape_map.get(raw_marker)
+                if isinstance(raw_marker, str)
+                else None
+            )
+            if shape_value is None:
+                marker_label = str(raw_marker)
+                if marker_label not in unsupported_markers_warned:
                     warnings.warn(
-                        f"Marker '{raw_marker}' is not supported in Altair. "
+                        f"Marker '{marker_label}' is not supported in Altair. "
                         "Using 'circle' as default.",
                         UserWarning,
                         stacklevel=2,
                     )
-                    unsupported_markers_warned.add(raw_marker)
+                    unsupported_markers_warned.add(marker_label)
                 shape_value = "circle"
             arguments["shape"].append(shape_value)
 
@@ -311,6 +318,11 @@ class AltairBackend(AbstractRenderer):
                 arr = np.empty(len(v), dtype=object)
                 arr[:] = v
                 final_data[k] = arr
+            elif k == "color":
+                array = np.asarray(v)
+                if array.dtype.kind in "US":
+                    array = np.asarray(v, dtype=object)
+                final_data[k] = array
             elif k in ["x", "y", "size", "order", "opacity", "strokeWidth"]:
                 final_data[k] = np.asarray(v, dtype=float)
             else:
@@ -339,6 +351,8 @@ class AltairBackend(AbstractRenderer):
         cmap = kwargs.pop("cmap", "viridis")
         vmin = kwargs.pop("vmin", None)
         vmax = kwargs.pop("vmax", None)
+        colorbar = kwargs.pop("colorbar", False)
+        colorbar_label = kwargs.pop("colorbar_label", None)
 
         if kwargs:
             unused = ", ".join(sorted(kwargs))
@@ -374,7 +388,7 @@ class AltairBackend(AbstractRenderer):
         df = pd.DataFrame(df_data)
 
         # To ensure distinct shapes according to agent portrayal
-        unique_shape_names_in_data = df["shape"].unique().tolist()
+        unique_shape_names_in_data = sorted(df["shape"].unique())
 
         fill_colors = []
         stroke_colors = []
@@ -383,7 +397,7 @@ class AltairBackend(AbstractRenderer):
             df["is_filled"], df["original_color"], df["original_stroke"]
         ):
             stroke_spec = stroke if isinstance(stroke, str) else None
-            if filled:
+            if filled or main_color == "none":
                 fill_colors.append(main_color)
                 # Matplotlib outlines a marker in its own colour by default.
                 # A number colour gets its outline from the colour scale below.
@@ -417,7 +431,7 @@ class AltairBackend(AbstractRenderer):
         for i, tooltip in enumerate(arguments["tooltip"]):
             if tooltip:
                 for key, value in tooltip.items():
-                    column_data[key][i] = value
+                    column_data[key][i] = convert_to_vega_value(value)
 
         # Prefix the original label so post-processing can find the column.
         tooltip_fields = set()
@@ -433,9 +447,9 @@ class AltairBackend(AbstractRenderer):
             inferred_type = infer_vegalite_type_for_pandas(df[field])
             if isinstance(inferred_type, tuple):
                 inferred_type = inferred_type[0]
-            # Vega-Lite treats dots and brackets as paths unless escaped.
+            # Escape Vega access-path syntax while preserving the original title.
             escaped_field = field.replace("\\", "\\\\")
-            for character in ".[]":
+            for character in ".[]'\"":
                 escaped_field = escaped_field.replace(character, f"\\{character}")
             tooltip_list.append(
                 alt.Tooltip(
@@ -446,17 +460,74 @@ class AltairBackend(AbstractRenderer):
             )
 
         # Handle custom colormapping
+        missing_stroke = df["original_stroke"].isna()
         color_is_numeric = pd.api.types.is_numeric_dtype(df["original_color"])
-        if color_is_numeric:
-            color_min, color_max = self._resolve_value_range(
-                df["original_color"].to_numpy(), vmin, vmax
+        mixed_colors = False
+        color_field = "original_color"
+
+        if (
+            not color_is_numeric
+            and pd.api.types.infer_dtype(df["original_color"], skipna=False) != "string"
+        ):
+            numeric_mask = df["original_color"].map(
+                lambda color: isinstance(color, int | float | np.number)
             )
+            mixed_colors = numeric_mask.any()
+            if mixed_colors:
+                color_field = "numeric_color"
+                df[color_field] = df["original_color"].where(numeric_mask).astype(float)
+
+        has_numeric_colors = color_is_numeric or mixed_colors
+
+        if colorbar and not has_numeric_colors:
+            warnings.warn(
+                "colorbar=True needs agent colors that are numbers, so no "
+                "colorbar is drawn.",
+                UserWarning,
+                stacklevel=2,
+            )
+
+        if has_numeric_colors:
+            numeric_values = (
+                df.loc[numeric_mask, color_field].to_numpy()
+                if mixed_colors
+                else df[color_field].to_numpy()
+            )
+
+            color_min, color_max = self._resolve_value_range(numeric_values, vmin, vmax)
+
+            if mixed_colors:
+                # Keep literal-color agents visible in Vega-Lite without
+                # allowing their placeholder values to define the scale.
+                df[color_field] = df[color_field].where(numeric_mask, color_min)
+
+            # Preserve explicit outlines when numeric colors are nonfinite.
+            nonfinite = ~np.isfinite(df[color_field])
+            if mixed_colors:
+                nonfinite &= numeric_mask
+
+            outlined_nonfinite = nonfinite & ~missing_stroke
+            if outlined_nonfinite.any():
+                if color_field == "original_color":
+                    color_field = "numeric_color"
+                    df[color_field] = df["original_color"].copy()
+
+                df.loc[outlined_nonfinite, color_field] = color_min
+                df["viz_fill_color"] = df["viz_fill_color"].astype(object)
+                df.loc[outlined_nonfinite, "viz_fill_color"] = "none"
 
             cmap = get_colormap(cmap, "agents")
             color_scale = _make_color_scale(
                 _sample_colors(cmap), color_min, color_max, binned=cmap.N <= _SAMPLES
             )
-            fill_encoding = alt.Fill("original_color:Q", scale=color_scale)
+            fill_encoding = alt.Fill(f"{color_field}:Q", scale=color_scale, legend=None)
+
+            if mixed_colors or outlined_nonfinite.any():
+                fill_encoding = alt.condition(
+                    "isString(datum.viz_fill_color)",
+                    alt.value(alt.ExprRef(expr="datum.viz_fill_color")),
+                    fill_encoding,
+                )
         else:
             fill_encoding = alt.Fill(
                 "viz_fill_color:N",
@@ -464,12 +535,15 @@ class AltairBackend(AbstractRenderer):
                 title="Color",
             )
 
-        # Matplotlib outlines a marker in its own colour, so a number colour uses the
-        # fill's scale. One encoding can't mix that scale with colours set through
-        # edgecolors, so it's only used when no agent sets them.
-        if color_is_numeric and df["original_stroke"].isna().all():
+        if color_is_numeric and missing_stroke.all():
             stroke_encoding = alt.Stroke(
-                "original_color:Q", scale=color_scale, legend=None
+                f"{color_field}:Q", scale=color_scale, legend=None
+            )
+        elif mixed_colors or (color_is_numeric and missing_stroke.any()):
+            stroke_encoding = alt.condition(
+                "isString(datum.viz_stroke_color)",
+                alt.value(alt.ExprRef(expr="datum.viz_stroke_color")),
+                alt.Stroke(f"{color_field}:Q", scale=color_scale, legend=None),
             )
         else:
             stroke_encoding = alt.Stroke("viz_stroke_color:N", scale=None)
@@ -488,22 +562,24 @@ class AltairBackend(AbstractRenderer):
             ),
         )
 
+        x_encoding = alt.X(
+            "x:Q",
+            title=xlabel,
+            scale=alt.Scale(type="linear", domain=[xmin, xmax]),
+            axis=axis,
+        )
+        y_encoding = alt.Y(
+            "y:Q",
+            title=ylabel,
+            scale=alt.Scale(type="linear", domain=[ymin, ymax]),
+            axis=axis,
+        )
         chart = (
             alt.Chart(df)
             .mark_point()
             .encode(
-                x=alt.X(
-                    "x:Q",
-                    title=xlabel,
-                    scale=alt.Scale(type="linear", domain=[xmin, xmax]),
-                    axis=axis,
-                ),
-                y=alt.Y(
-                    "y:Q",
-                    title=ylabel,
-                    scale=alt.Scale(type="linear", domain=[ymin, ymax]),
-                    axis=axis,
-                ),
+                x=x_encoding,
+                y=y_encoding,
                 size=alt.Size(
                     "size:Q",
                     legend=None,
@@ -553,6 +629,31 @@ class AltairBackend(AbstractRenderer):
             .add_params(zoom)
         )
 
+        if colorbar and has_numeric_colors:
+            # Vega-Lite merges the fill and stroke legends of the agents into one of
+            # symbols, so an invisible layer with only a fill draws the colorbar,
+            # with a legend of its own. It goes below the agents, so their
+            # tooltips still show.
+            # Exclude fixed colors and their rendering placeholders.
+            colorbar_data = df.loc[numeric_mask] if mixed_colors else df
+            colorbar_layer = (
+                alt.Chart(colorbar_data)
+                .mark_point(filled=True, opacity=0)
+                .encode(
+                    x=x_encoding,
+                    y=y_encoding,
+                    fill=alt.Fill(
+                        f"{color_field}:Q",
+                        scale=color_scale,
+                        legend=alt.Legend(title=colorbar_label),
+                    ),
+                )
+                .properties(width=chart_width, height=chart_height)
+            )
+            return alt.layer(colorbar_layer, chart).resolve_legend(
+                fill="independent", stroke="independent"
+            )
+
         return chart
 
     def draw_property_layer(
@@ -574,9 +675,15 @@ class AltairBackend(AbstractRenderer):
             chart_height: The height of the chart.
 
         Returns:
-            alt.LayerChart: All property layers combined into one chart. Each layer's
-                legend is part of this chart, there is no separate color bar chart.
+            alt.LayerChart | None: All property layers combined into one chart, or
+                None if no layers were drawn. Each layer's legend is part of this
+                chart, there is no separate color bar chart.
         """
+        if not isinstance(space, OrthogonalGrid | HexGrid):
+            raise NotImplementedError(
+                f"Property Layer visualization not implemented for {type(space)}"
+            )
+
         main_charts = []
 
         for layer_name, layer in property_layers.items():
@@ -608,11 +715,11 @@ class AltairBackend(AbstractRenderer):
 
             if color:
                 # For a single color gradient, we define the range from transparent to solid.
-                rgb = to_rgb(color)
-                r, g, b = (int(c * 255) for c in rgb)
+                r, g, b, color_alpha = to_rgba(color)
+                r, g, b = (int(c * 255) for c in (r, g, b))
 
                 min_color = f"rgba({r},{g},{b},0)"
-                max_color = f"rgba({r},{g},{b},{alpha})"
+                max_color = f"rgba({r},{g},{b},{color_alpha * alpha})"
                 opacity = 1
                 color_scale = _make_color_scale([min_color, max_color], vmin, vmax)
 
@@ -628,8 +735,11 @@ class AltairBackend(AbstractRenderer):
                     f"Property Layer {layer_name} portrayal must include 'color' or 'colormap'."
                 )
 
+            label = portrayal.colorbar_label
             legend = (
-                alt.Legend(title=layer_name, orient="bottom")
+                alt.Legend(
+                    title=layer_name if label is None else label, orient="bottom"
+                )
                 if portrayal.colorbar
                 else None
             )
@@ -653,6 +763,9 @@ class AltairBackend(AbstractRenderer):
                     chart_height=chart_height,
                 )
             )
+
+        if not main_charts:
+            return None
 
         base = alt.layer(*main_charts).resolve_scale(color="independent")
         return base

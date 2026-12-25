@@ -22,13 +22,13 @@ configurations = {
             "replications": 50,
             "iterations": 5,
             "steps": 125,
-            "scenario": BoltzmannScenario(n=100, width=10, height=10),
+            "scenario": BoltzmannScenario(n=100, width=10, height=10, rng=42),
         },
         "large": {
             "replications": 10,
             "iterations": 3,
             "steps": 10,
-            "scenario": BoltzmannScenario(n=10000, width=100, height=100),
+            "scenario": BoltzmannScenario(n=10000, width=100, height=100, rng=42),
         },
     },
     # Schelling Model Configurations
@@ -38,7 +38,7 @@ configurations = {
             "iterations": 5,
             "steps": 20,
             "scenario": SchellingScenario(
-                height=40, width=40, homophily=0.4, radius=1, density=0.625
+                height=40, width=40, homophily=0.4, radius=1, density=0.625, rng=42
             ),
         },
         "large": {
@@ -46,7 +46,7 @@ configurations = {
             "iterations": 3,
             "steps": 10,
             "scenario": SchellingScenario(
-                height=100, width=100, homophily=1, radius=2, density=0.8
+                height=100, width=100, homophily=1, radius=2, density=0.8, rng=42
             ),
         },
     },
@@ -63,6 +63,7 @@ configurations = {
                 sheep_reproduce=0.2,
                 wolf_reproduce=0.1,
                 grass_regrowth_time=20,
+                rng=42,
             ),
         },
         "large": {
@@ -77,6 +78,7 @@ configurations = {
                 sheep_reproduce=0.4,
                 wolf_reproduce=0.2,
                 grass_regrowth_time=10,
+                rng=42,
             ),
         },
     },
@@ -94,6 +96,7 @@ configurations = {
                 endowment_max=50,
                 metabolism_min=1,
                 metabolism_max=5,
+                rng=42,
             ),
         },
         "large": {
@@ -109,6 +112,7 @@ configurations = {
                 endowment_max=50,
                 metabolism_min=1,
                 metabolism_max=5,
+                rng=42,
             ),
         },
     },
@@ -117,14 +121,14 @@ configurations = {
             "replications": 25,
             "iterations": 3,
             "steps": 20,
-            "scenario": BoidsScenario(population_size=200, vision=5.0),
+            "scenario": BoidsScenario(population_size=200, vision=5.0, rng=42),
         },
         "large": {
             "replications": 10,
             "iterations": 3,
             "steps": 10,
             "scenario": BoidsScenario(
-                population_size=400, width=150, height=150, vision=15.0
+                population_size=400, width=150, height=150, vision=15.0, rng=42
             ),
         },
     },

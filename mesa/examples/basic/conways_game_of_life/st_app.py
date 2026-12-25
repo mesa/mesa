@@ -22,14 +22,9 @@ if run:
     tick = time.time()
     step = 0
     # init grid
-    df_grid = pd.DataFrame()
-
-    for x in range(width):
-        for y in range(height):
-            df_grid = pd.concat(
-                [df_grid, pd.DataFrame({"x": [x], "y": [y], "state": [0]})],
-                ignore_index=True,
-            )
+    df_grid = pd.DataFrame(
+        [{"x": x, "y": y, "state": 0} for x in range(width) for y in range(height)]
+    )
 
     heatmap = (
         alt.Chart(df_grid)
@@ -45,17 +40,18 @@ if run:
     st.subheader("Agent Grid")
     chart = st.altair_chart(heatmap, use_container_width=True)
     color_scale = alt.Scale(domain=[0, 1], range=["red", "yellow"])
-    for i in range(num_ticks):
-        model.step()
+    for i in range(1, num_ticks + 1):
+        model.run_for(1)
         my_bar.progress((i / num_ticks), text="Simulation progress")
         placeholder.text(f"Step = {i}")
-        for cell in model.grid.all_cells:
-            x, y = cell.coordinate
-            agent = next(iter(cell.agents), None)
-            selected_row = df_grid[(df_grid["x"] == x) & (df_grid["y"] == y)]
-            df_grid.loc[selected_row.index, "state"] = (
-                agent.state if agent is not None else 0
-            )
+        df_grid = pd.DataFrame(
+            {
+                "x": cell.coordinate[0],
+                "y": cell.coordinate[1],
+                "state": next(iter(cell.agents)).state if cell.agents else 0,
+            }
+            for cell in model.grid.all_cells
+        )
 
         heatmap = (
             alt.Chart(df_grid)

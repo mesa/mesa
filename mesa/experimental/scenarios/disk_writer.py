@@ -33,12 +33,20 @@ worker's file distinct along every axis that can collide:
   - ``host``     not needed for uniqueness now that the uuid provides it, but
                  kept alongside it so a file can still be eyeballed to the
                  node that produced it — an opaque uuid can't be read that
-                 way the way a pid once could. Useful once PR 6 adds MPI
-                 across nodes;
+                 way the way a pid once could. Useful for MPI runs across
+                 nodes;
   - ``session``  distinguishes invocations (resume) — an Arrow IPC
                  stream cannot be reopened once its end-of-stream marker is
                  written, so a resumed sweep opens NEW files rather than
                  appending to a prior session's.
+
+The same holds within a session. A stream can be closed while its writer is
+still in use: by ``_rotate_session`` when two stores write alternately in one
+process, or by ``DiskStore.close()``. Reopening the same file would truncate
+it and lose the rows already committed there, so ``_open_stream`` mints a new
+uuid whenever the writer's current file already exists. A writer can therefore
+leave several files per output, which the reader handles like any other files
+of the session.
 
 Data is written where it is produced; only a key-only ``DiskReference`` crosses back
 to the root. That is the whole point of a worker-side writer.
@@ -86,6 +94,25 @@ exactly, so pyarrow's own schema-mismatch error behavior (which may differ
 across pyarrow versions and was not something this module wanted to depend
 on) is never exercised.
 
+Durability. ``_append`` hands each batch to the operating system before
+returning. This ensures that a run's data survives the worker being
+killed as soon as ``to_reference`` returns. With ``durability="fsync"`` the
+writer also forces the data to stable storage — and, when it creates a stream,
+the new file's and output directory's entries — before returning, which covers
+the worker's *node* crashing and makes the data visible to other nodes on
+NFS-style filesystems. The root records a run as SUCCEEDED only after
+``to_reference`` returns, so the durability level applies to every run the
+status log calls committed.
+
+A clean shutdown is best-effort and nothing depends on it. Closing the streams
+at process exit (the ``atexit`` hook below, which writes each stream's
+end-of-stream marker) does not happen in every worker: workers of
+``mpi4py.futures`` exit without running ``atexit`` handlers (checked with
+mpi4py 4.1 on MPICH, launched via ``mpiexec -n 3 python -m mpi4py.futures``),
+and a killed worker never gets to either. The reader returns every complete
+batch of a stream whether or not the marker is there (see
+``DiskStore._read_stream_file``).
+
 Concurrency preconditions:
 
 - One single-threaded worker process per writer. The registry is a bare dict
@@ -124,6 +151,7 @@ from mesa.experimental.scenarios.store import RunId
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from typing import BinaryIO
 
 # Output names become directory names, so they must be safe path segments.
 # Reject anything outside this set rather than percent-encoding: the failure is
@@ -152,6 +180,37 @@ _HOST = socket.gethostname()
 
 # NOT a module-level uuid — see the module docstring's ``uuid`` bullet.
 # _instance_uuid() on DiskStreamWriter is where this actually lives now.
+
+_DURABILITY_MODES = ("flush", "fsync")
+
+
+def _validate_durability(durability: str) -> None:
+    """Reject an unknown durability mode.
+
+    Shared by ``DiskStore.__init__`` and ``DiskStreamWriter.__init__`` for the
+    same reason as ``_validate_schemas``: one definition of the valid modes.
+
+    Raises:
+        ValueError: if ``durability`` is not one of ``"flush"`` or ``"fsync"``.
+    """
+    if durability not in _DURABILITY_MODES:
+        raise ValueError(
+            f"durability must be one of {_DURABILITY_MODES}, got {durability!r}"
+        )
+
+
+def _fsync_directory(path: Path) -> None:
+    """Flush a directory's entries to stable storage, so a new file in it survives a crash.
+
+    A no-op on Windows, where directories cannot be opened for syncing.
+    """
+    if os.name == "nt":
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _validate_schemas(schemas: dict[str, pa.Schema]) -> None:
@@ -199,7 +258,7 @@ def _validate_schemas(schemas: dict[str, pa.Schema]) -> None:
 # ---------------------------------------------------------------------------
 _StreamKey = tuple[str, str]  # (session, output name)
 _STREAMS: dict[_StreamKey, pa.ipc.RecordBatchStreamWriter] = {}
-_SINKS: dict[_StreamKey, pa.OSFile] = {}
+_SINKS: dict[_StreamKey, pa.OSFile | BinaryIO] = {}
 _SCHEMAS: dict[_StreamKey, pa.Schema] = {}
 
 
@@ -328,6 +387,17 @@ def _close_all_streams() -> None:
 atexit.register(_close_all_streams)
 
 
+def _close_session_streams(session: str) -> None:
+    """Close this process's streams for ``session``, as ``DiskStore.close()`` does.
+
+    Only streams this process opened itself are closed (same pid check as
+    ``_close_all_streams``); in a worker process this does nothing.
+    """
+    if os.getpid() != _REGISTRY_PID:
+        return
+    _evict([key for key in _STREAMS if key[0] == session])
+
+
 @dataclass(frozen=True)
 class DiskReference:
     """Key-only reference to a run's persisted outcome.
@@ -349,7 +419,8 @@ class DiskStreamWriter:
     """Stateless, per-job-pickleable handle that appends run outcomes to disk.
 
     Carries only configuration — the store directory, the session token, a
-    lazily-minted uuid, and an optional per-output schema map. All mutable
+    lazily-minted uuid, an optional per-output schema map, and the durability
+    mode. All mutable
     state about open streams and fixed schemas lives in the module-level
     registry, keyed per output and per worker process. Constructed by
     ``DiskStore.writer()`` and re-pickled with every job.
@@ -367,6 +438,7 @@ class DiskStreamWriter:
         store_dir: Path,
         session: str,
         schemas: dict[str, pa.Schema] | None = None,
+        durability: str = "flush",
     ):
         """Initialize the writer.
 
@@ -388,14 +460,19 @@ class DiskStreamWriter:
                 undeclared column is warned about once and the column
                 dropped (schema is authoritative). Outputs absent here keep
                 the existing infer-from-first-batch behavior.
+            durability: ``"flush"`` (default) or ``"fsync"``; see the module
+                docstring and ``DiskStore``.
 
         Raises:
             ValueError: if any schema in ``schemas`` declares a reserved
-                identity column — see ``_validate_schemas``.
+                identity column — see ``_validate_schemas`` — or if
+                ``durability`` is not a known mode.
         """
+        _validate_durability(durability)
         self.store_dir = Path(store_dir)
         self.session = session
         self.schemas = schemas or {}
+        self.durability = durability
         _validate_schemas(self.schemas)
         # Must stay None here — never set eagerly. See the module
         # docstring's ``uuid`` bullet: an eagerly-set value would be baked
@@ -433,6 +510,17 @@ class DiskStreamWriter:
         raised exception into a recorded ``WRITING`` ``FailureInfo`` so one bad
         run never aborts the sweep.
 
+        Everything that can be checked in advance is checked before the first
+        write. A failure *during* the write loop (the disk filling up, say) can
+        still leave some outputs with this run's batch and others without,
+        because an Arrow stream is append-only and cannot be rolled back. That
+        is harmless: the run is recorded FAILED, and ``DiskStore`` only reads a
+        run's rows from the session that recorded it SUCCEEDED, so the leftover
+        rows are never served as a result.
+
+        With ``durability="fsync"`` the batches are forced to stable storage
+        before this returns; the root records SUCCEEDED only afterwards.
+
         Assumes extraction's postcondition has already run: every frame in
         ``outcome`` has at least one column. A columnless frame is rejected
         upstream in ``RunConfiguration.__call__`` as an ``EXTRACTING`` failure,
@@ -463,10 +551,15 @@ class DiskStreamWriter:
             self._check_schema(name, batch.schema)
 
         # --- all validated; now write ---
-        # fixme a write in this loop might fail, leaving partially written output
-        #   resume semantics should handle this explicitly
+        # A failure inside this loop can leave partially written output; that is
+        # safe by design (see the docstring): the run ends up FAILED, and rows
+        # from a session that did not commit the run are never read.
         for name, batch in batches.items():
             self._append(name, batch)
+
+        if self.durability == "fsync":
+            for name in batches:
+                self._sync_stream(name)
 
         return DiskReference(run_id)
 
@@ -598,15 +691,19 @@ class DiskStreamWriter:
         For a schema'd output, the batch is then built against the full
         schema (user columns + identity columns) directly rather than left to
         pyarrow's inference: this casts the frame's columns to the declared
-        types. ``RecordBatch.from_pandas`` has no ``safe`` parameter (unlike
-        ``Table.from_pandas``) — confirmed against Arrow's docs across every
-        released version, not a version-specific gap — so casting behavior on
-        a lossy conversion (e.g. float64 to a declared int32) is whatever
-        pyarrow does internally; it is not pinned or controlled by this
-        module. This is still what removes the empty-vs-populated-frame
-        schema-mismatch corner case for that output — see the ``schemas``
-        parameter on ``__init__``.
+        types, and raises if a cast would lose data. This is what removes the
+        empty-vs-populated-frame schema-mismatch corner case for that output
+        — see the ``schemas`` parameter on ``__init__``.
         """
+        # The identity columns would get tuple names next to several column
+        # levels, and the output could not be read back
+        if isinstance(frame.columns, pd.MultiIndex):
+            raise ValueError(
+                f"output {name!r} has MultiIndex columns, which DiskStore can't "
+                "store. Flatten them in extract_output, for example with "
+                'df.columns = ["_".join(map(str, c)) for c in df.columns]'
+            )
+
         # An unnamed integer index only numbers the rows. Its values are not
         # checked, so a filtered frame keeps the same columns in every run
         index = frame.index
@@ -627,8 +724,14 @@ class DiskStreamWriter:
             scenario_id=run_id.scenario_id, replication_id=run_id.replication_id
         )
         try:
-            return pa.RecordBatch.from_pandas(
+            # A text column of a recorder has one chunk per snapshot, which
+            # RecordBatch.from_pandas refuses
+            table = pa.Table.from_pandas(
                 frame, schema=self._full_schema(name), preserve_index=False
+            )
+            return pa.RecordBatch.from_arrays(
+                [column.combine_chunks() for column in table.columns],
+                schema=table.schema,
             )
         except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError) as e:
             raise ValueError(
@@ -667,18 +770,61 @@ class DiskStreamWriter:
         Opens the stream lazily on first write, fixing the per-worker schema to
         this batch's schema. Schema stability was already checked in
         ``_check_schema`` before any write in this run began.
+
+        A write that fails can leave part of the batch in the file, after which
+        the reader can't read any later batch from it. So the stream is closed
+        and dropped, and the next run for this output opens a new file.
         """
         key = (self.session, name)
         if key not in _STREAMS:
             self._open_stream(name, batch.schema)
-        _STREAMS[key].write_batch(batch)
+        try:
+            _STREAMS[key].write_batch(batch)
+            if self.durability == "fsync":
+                _SINKS[key].flush()
+        except BaseException:
+            _evict([key])
+            raise
 
     def _open_stream(self, name: str, schema: pa.Schema) -> None:
-        """Open a new IPC stream for ``name``, creating its output directory."""
+        """Open a new IPC stream for ``name``, creating its output directory.
+
+        If this writer's file for ``name`` already exists, its stream was
+        closed earlier and opening it again would truncate it. A new uuid gives
+        the stream a new file instead.
+        """
         key = (self.session, name)
         path = self._file_for(name)
+        if path.exists():
+            self._uuid = uuid.uuid4().hex
+            path = self._file_for(name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        sink = pa.OSFile(str(path), "wb")
+        # Before PyArrow 25, OSFile.fileno() raises AttributeError.
+        sink = (
+            path.open("wb")
+            if self.durability == "fsync"
+            else pa.OSFile(str(path), "wb")
+        )
+        try:
+            stream = pa.ipc.new_stream(sink, schema)
+            if self.durability == "fsync":
+                # make the new file's and output directory's entries durable
+                # too; syncing the file's data alone would not survive a crash
+                # if the directory entry pointing at it was never written.
+                _fsync_directory(path.parent)
+                _fsync_directory(path.parent.parent)
+        except BaseException:
+            # Not registered, so the next run opens and syncs a new file.
+            try:  # noqa: SIM105
+                sink.close()
+            except Exception:  # noqa: S110
+                pass
+            raise
+        # Registered only once fully opened.
         _SINKS[key] = sink
-        _STREAMS[key] = pa.ipc.new_stream(sink, schema)
+        _STREAMS[key] = stream
         _SCHEMAS[key] = schema
+
+    def _sync_stream(self, name: str) -> None:
+        """Force everything written so far to this worker's stream for ``name`` to disk."""
+        os.fsync(_SINKS[(self.session, name)].fileno())

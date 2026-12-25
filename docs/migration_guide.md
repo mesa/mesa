@@ -8,7 +8,63 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
-### `ContinuousSpaceAgent` requires a `position`
+### Grid movement directions follow the physical x/y axes
+
+`Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree
+with the physical positions of cells: x increases to the east (right), and y
+increases to the north (up). Previously, `Grid2DMovingAgent` treated the first
+coordinate as the vertical axis and the second as the horizontal axis, while its
+vertical signs also disagreed with the visualization. The hex-grid diagonal
+directions and their north/south aliases had the opposite vertical orientation.
+
+This changes the destination of existing calls to `move()` and can change
+simulation results. For `Grid2DMovingAgent`, the new offsets are:
+
+| Direction aliases | Old offset | New offset |
+| --- | --- | --- |
+| north, n, up | `(-1, 0)` | `(0, 1)` |
+| south, s, down | `(1, 0)` | `(0, -1)` |
+| east, e, right | `(0, 1)` | `(1, 0)` |
+| west, w, left | `(0, -1)` | `(-1, 0)` |
+| northeast, ne, upright | `(-1, 1)` | `(1, 1)` |
+| northwest, nw, upleft | `(-1, -1)` | `(-1, 1)` |
+| southeast, se, downright | `(1, 1)` | `(1, -1)` |
+| southwest, sw, downleft | `(1, -1)` | `(-1, -1)` |
+
+For example, code that used `move("north")` now moves toward increasing y. To
+retain the old displacement, use the old relative offset explicitly:
+
+```python
+# Old Grid2DMovingAgent behavior: north changed the first coordinate by -1
+agent.move_relative((-1, 0))
+
+# New physical direction
+agent.move("north")  # equivalent to move_relative((0, 1))
+```
+
+For `HexGridMovingAgent`, east and west are unchanged. The diagonal offsets and
+north/south aliases are reflected vertically in both row-parity maps:
+
+| Row parity | Direction aliases | Old offset | New offset |
+| --- | --- | --- | --- |
+| Even | northwest, nw, north, n | `(0, -1)` | `(0, 1)` |
+| Even | northeast, ne | `(1, -1)` | `(1, 1)` |
+| Even | southwest, sw, south, s | `(0, 1)` | `(0, -1)` |
+| Even | southeast, se | `(1, 1)` | `(1, -1)` |
+| Odd | northwest, nw, north, n | `(-1, -1)` | `(-1, 1)` |
+| Odd | northeast, ne | `(0, -1)` | `(0, 1)` |
+| Odd | southwest, sw, south, s | `(-1, 1)` | `(-1, -1)` |
+| Odd | southeast, se | `(0, 1)` | `(0, -1)` |
+
+The `north`/`n` alias continues to select the northwest neighbor and the
+`south`/`s` alias the southwest neighbor; their physical vertical directions
+now match the names.
+
+- Ref: [Issue #4476](https://github.com/mesa/mesa/issues/4476), [PR #4672](https://github.com/mesa/mesa/pull/4672)
+
+### `ContinuousSpaceAgent` takes `model` first and requires a `position`
+`ContinuousSpaceAgent` now takes `(model, space)` instead of `(space, model)`, so `model` comes first as in every other agent class and `create_agents` works.
+
 A new `ContinuousSpaceAgent` used to start with an uninitialized position, or with the position of an agent that was removed earlier, until you set it. It could be returned as a neighbor before it was placed. `position` is now a required keyword-only argument, so an agent has a valid position from the moment it exists. The position is checked (shape, bounds, torus wrapping) before the agent is added to the model or the space, so an invalid position raises and leaves no agent and no row behind.
 
 Subclasses must pass `position` to `super().__init__`, and code that created an agent and then set `agent.position` must pass it at creation.
@@ -23,14 +79,14 @@ class MyAgent(ContinuousSpaceAgent):
         super().__init__(space, model)
 
 # New
-agent = MyAgent(space, model, position=(1.0, 2.0))
+agent = MyAgent(model, space, position=(1.0, 2.0))
 
 class MyAgent(ContinuousSpaceAgent):
-    def __init__(self, space, model, position):
-        super().__init__(space, model, position=position)
+    def __init__(self, model, space, position):
+        super().__init__(model, space, position=position)
 ```
 
-- Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393)
+- Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393), [Issue #5007](https://github.com/mesa/mesa/issues/5007), [PR #5017](https://github.com/mesa/mesa/pull/5017)
 
 ### Agent tooltip columns and post-processing
 
@@ -56,6 +112,48 @@ encodings created by Mesa already do this. Different tooltip keys must have
 distinct string labels: keys such as `1` and `"1"` in the same chart raise
 `ValueError` rather than silently replacing one another.
 
+### A model draws from a copy of the generator it is given
+`model.rng` is now a copy of the NumPy `Generator` passed as `rng` or in a `Scenario`, so running a model no longer advances that generator. Models given the same generator, or the same `Scenario`, now get the same draws instead of sharing one stream, and running a scenario twice gives the same results. For different streams, give each model its own seed or a generator from `generator.spawn()`.
+
+```python
+generator = np.random.default_rng(42)
+
+# Old
+Model(rng=generator).rng.random() == Model(rng=generator).rng.random()  # False
+
+# New
+Model(rng=generator).rng.random() == Model(rng=generator).rng.random()  # True
+first, second = generator.spawn(2)
+Model(rng=first).rng.random() == Model(rng=second).rng.random()  # False
+```
+
+Replications created in a loop from one generator are now all the same run, and nothing warns about it. Give each replication its own generator from `rng.spawn()`.
+
+```python
+rng = np.random.default_rng(42)
+
+# Old: ten different runs
+models = [Model(rng=rng) for _ in range(10)]
+
+# New: the loop above gives ten identical runs, so spawn one generator per run
+models = [Model(rng=child) for child in rng.spawn(10)]
+```
+
+- Ref: [PR #4772](https://github.com/mesa/mesa/pull/4772)
+
+### `model.random` is seeded from 128 bits
+`model.random` used to be seeded from 32 bits of the model's seed, so two different seeds could give the same `model.random` stream, for example 14375 and 53572. It is now seeded from 128 bits. A model that draws from `model.random` gives different results for the same seed than in earlier versions. Draws from `model.rng` don't change.
+
+```python
+# Old
+Model(rng=14375).random.random() == Model(rng=53572).random.random()  # True
+
+# New
+Model(rng=14375).random.random() == Model(rng=53572).random.random()  # False
+```
+
+- Ref: [Issue #4920](https://github.com/mesa/mesa/issues/4920)
+
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
 Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
 
@@ -73,8 +171,9 @@ gen = EventGenerator(model, func, Schedule(interval=5.0)).start()
 
 # New
 gen = model.schedule_recurring(func, Schedule(interval=5.0))
-gen.cancel()                # final
-gen.pause(); gen.resume()   # continue later, at now + interval
+gen.pause()
+gen.resume()  # continue later, at now + interval
+gen.cancel()  # final
 ```
 
 - Ref: [Discussion #4120](https://github.com/mesa/mesa/discussions/4120)
@@ -107,6 +206,8 @@ except SpaceException:
 
 ### Cell capacity must be an integer
 The `capacity` of `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, `HexGrid`, `Network` and `VoronoiGrid` must now be a Python or NumPy integer, or `None` for no limit. A float raises a `TypeError`, and a negative capacity raises a `ValueError`. A capacity counts agents, so a fraction has no meaning, and `None` is the one way to say there is no limit.
+
+This also applies to a capacity function passed to `VoronoiGrid`, which computes each cell's capacity from its area. It must return an integer or `None`, so a function such as `lambda area: area // 10` now has to convert its result, for example `lambda area: int(area // 10)`.
 
 ```python
 # Old
@@ -144,7 +245,7 @@ x, y = cell.coordinate  # 5, 5: the index
 x, y = cell.position  # 5.5, 5.5: the center of the cell
 ```
 
-Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100.
+Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100. The visualization still draws orthogonal grids in cell coordinates, so a portrayal on one of those grids positions agents by `cell.coordinate`, not `cell.position`.
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
 
@@ -248,7 +349,7 @@ model.schedule_event(model.on_event, at=10.5)
 model.run_for(50)
 ```
 
-`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one.
+`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
 
 - Ref: Deprecated in [PR #3277](https://github.com/mesa/mesa/pull/3277), removed in [PR #3530](https://github.com/mesa/mesa/pull/3530), tracked in [Issue #3132](https://github.com/mesa/mesa/issues/3132)
 
@@ -279,6 +380,75 @@ if model.time >= 100:
 ```
 
 - Ref: [PR #3328](https://github.com/mesa/mesa/pull/3328)
+
+### `model.time` can't be set
+Assigning to `model.time` now raises an `AttributeError`. It moved the clock, but not the step schedule or any other scheduled event. A model that set its start time to 100 therefore first ran 100 steps at the times before that, and a model that set its time back to 0 ran no steps at all.
+
+Time now only moves when the model runs. If your model keeps its own time, for example with `self.time += 1` in `step()`, use another name for it, such as `self.hours`. If your model starts at another moment, such as a year, keep that in an attribute of your own. To start over, create a new model.
+
+A model class can't define its own `time` either, for example as a property that returns a date. This raises a `TypeError` when the class is created. Use another name instead.
+
+```python
+# Old
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.time = 2020
+
+# New
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.start_year = 2020
+
+    @property
+    def year(self):
+        return self.start_year + self.time
+```
+
+- Ref: [Issue #4879](https://github.com/mesa/mesa/issues/4879)
+
+### `model.running` and `Model.run_model()` replaced by `stop()`
+If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Setting `self.running = False` or reading `model.running` now raises an `AttributeError`. Setting it to `True` does nothing, so you can remove that line.
+
+```python
+# Old
+def step(self):
+    ...
+    if self.done:
+        self.running = False
+
+# New
+def step(self):
+    ...
+    if self.done:
+        self.stop()
+```
+
+To run until the model stops itself, replace `model.run_model()` or the old step loop with a loop that checks `model.stopped`.
+
+```python
+# Old
+while model.running:
+    model.step()
+
+# New
+while not model.stopped:
+    model.run_for(1)
+```
+
+If you also want a time limit, run for up to 100 time units and end the run even if the model hasn't stopped itself.
+
+```python
+model.run_for(100)
+model.stop()
+```
+
+Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()`, `run_until()` and `step()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
+
+Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under the recording policy.
+
+- Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
 
 ### Any sized sequence is spread across agents
 `create_agents()` and `AgentSet.set()` used to spread only `list`, `tuple`, `numpy.ndarray` and `pandas.Series`, and broadcast everything else as one shared value. Any sized, ordered sequence is now spread, which adds `range`, `collections.deque`, `array.array` and `pandas.Index`. The length check applies to all of them, so a mismatch raises instead of silently broadcasting.
@@ -319,7 +489,7 @@ config = RunConfiguration(MyModel, until=100)
 store = run_scenarios(scenarios, config)
 ```
 
-See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porting a large sweep — `Store` supports distributed execution and partial-failure handling that `batch_run` didn't have. When persisting to disk with `DiskStore`, use a `ProcessPoolExecutor` or run sequentially: thread-backed executors (`ThreadPoolExecutor`) can silently corrupt the output.
+See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porting a large sweep — `Store` supports distributed execution and partial-failure handling that `batch_run` didn't have. When persisting to disk with `DiskStore`, use a `ProcessPoolExecutor` or run sequentially: thread-backed executors (`ThreadPoolExecutor`) can silently corrupt the output. On a cluster, pass an `mpi4py.futures.MPIPoolExecutor` (launched e.g. with `mpiexec -n 8 python -m mpi4py.futures script.py`) together with a `DiskStore` whose directory is on a filesystem that every rank can reach; workers write their own output and only small references travel back to rank 0. Pairing an MPI executor with the default in-memory store works but warns, because every outcome is then pickled through MPI to rank 0. Pass `durability="fsync"` to `DiskStore` if node crashes are a concern or the filesystem is NFS-style. Use the store as a context manager (`with DiskStore("results") as store:`), or call `store.close()`, so its files are closed when the sweep is done.
 
 - Ref: [PR #3325](https://github.com/mesa/mesa/pull/3325), background in [Issue #3134](https://github.com/mesa/mesa/issues/3134)
 
@@ -392,6 +562,17 @@ space = Network(graph, layout=lambda g: nx.spring_layout(g, seed=0), random=mode
 ```
 
 - Ref: [#4440](https://github.com/mesa/mesa/issues/4440)
+
+### Grid lines use the same arguments in both backends
+`setup_structure` now takes `color`, `linestyle`, `linewidth` and `alpha` for orthogonal, hexagonal and Voronoi grids with both the `matplotlib` and the `altair` backend. They have Matplotlib's meaning, so `linewidth` is in points. The Altair-only names `grid_color`, `grid_dash`, `grid_width` and `grid_opacity` still work, but give a `FutureWarning`.
+
+```python
+# Old
+renderer.setup_structure(grid_color="black", grid_dash=[6, 2], grid_opacity=0.3)
+
+# New
+renderer.setup_structure(color="black", linestyle="--", alpha=0.3)
+```
 
 ### Legacy space drawing API removed
 The space drawing API from before Mesa 3.3 is gone; draw spaces with `SpaceRenderer` instead. This removes `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `SpaceMatplotlib`, `SpaceAltair`, the `make_space_matplotlib` and `make_space_altair` aliases, and the `mesa.visualization.mpl_space_drawing` module (`draw_space` and the per-space helpers such as `draw_orthogonal_grid`). From Mesa 3.5.3, the 3.5 series warns when you use them.
@@ -693,7 +874,7 @@ With each update, resolve all errors and warnings, before updating to the next o
 
 #### Reserved variables
 Currently, we have reserved the following variables:
-  - Model: `agents`, `current_id`, `random`, `running`, `steps`, `time`.
+  - Model: `agents`, `current_id`, `random`, `steps`, `time`.
   - Agent: `unique_id`, `model`.
 
 Reserved names are managed by Mesa and should not be used for custom state; this does not make every listed attribute immutable.
