@@ -319,11 +319,8 @@ class ComputedState:
         self, owner: HasEmitters, dependencies: Iterable[tuple[str, str | SignalType]]
     ) -> None:
         """Depend on signals of owner, next to the Observables that are read."""
-        for dep_spec in dependencies:
-            if not isinstance(dep_spec, tuple) or not dep_spec:
-                continue
-            obs_name = dep_spec[0]
-            for signal_type in dep_spec[1:] or (ALL,):
+        for obs_name, *signal_types in dependencies:
+            for signal_type in signal_types or [ALL]:
                 owner.observe(
                     obs_name, signal_type, self._set_dirty_from_explicit_dependency
                 )
