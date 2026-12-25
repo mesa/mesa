@@ -2993,9 +2993,14 @@ def test_altair_nonfinite_agent_color_preserves_explicit_outline(
         ({"vmax": 1}, (0.5, 1)),
     ],
 )
-def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(bounds, expected):
+@pytest.mark.parametrize("how", ["name", "object", "object next to the limits"])
+def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(how, bounds, expected):
     """A color of 0 doesn't become the lower limit of a log norm."""
-    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), norm="log", **bounds)
+    if how == "object":
+        kwargs = {"norm": LogNorm(**bounds)}
+    else:
+        kwargs = {"norm": "log" if how == "name" else LogNorm(), **bounds}
+    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), **kwargs)
     try:
         (collection,) = (
             c for c in renderer.canvas.collections if isinstance(c, PathCollection)
