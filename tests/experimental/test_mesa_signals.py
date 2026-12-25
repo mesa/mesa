@@ -1,10 +1,14 @@
 """Tests for mesa_signals."""
 
+import contextlib
 import copy
 import doctest
+import enum
 import gc
 import pickle
+import weakref
 from functools import partial
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -114,14 +118,18 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert handler in subscribers
 
     agent.unobserve("some_attribute", ObservableSignals.CHANGED, handler)
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert handler not in subscribers
 
@@ -129,7 +137,7 @@ def test_HasEmitters():
         entry()
         for entry in agent.subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
-        ]
+        ].values()
     }
     assert len(subscribers) == 0
 
@@ -137,14 +145,16 @@ def test_HasEmitters():
 
     for attr in ["some_attribute", "some_other_attribute"]:
         subscribers = {
-            entry() for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)]
+            entry()
+            for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)].values()
         }
         assert handler in subscribers
 
     agent.unobserve(ALL, ObservableSignals.CHANGED, handler)
     for attr in ["some_attribute", "some_other_attribute"]:
         subscribers = {
-            entry() for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)]
+            entry()
+            for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)].values()
         }
         assert handler not in subscribers
         assert len(subscribers) == 0
@@ -159,14 +169,18 @@ def test_HasEmitters():
 
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert len(subscribers) == nr_observers
 
     agent.clear_all_subscriptions("some_attribute")
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert len(subscribers) == 0
 
@@ -175,14 +189,16 @@ def test_HasEmitters():
         entry()
         for entry in agent.subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
-        ]
+        ].values()
     }
     assert len(subscribers) == 3
 
     agent.clear_all_subscriptions(ALL)
     subscribers = {
         entry()
-        for entry in agent.subscribers[("some_attribute", ObservableSignals.CHANGED)]
+        for entry in agent.subscribers[
+            ("some_attribute", ObservableSignals.CHANGED)
+        ].values()
     }
     assert len(subscribers) == 0
 
@@ -190,7 +206,7 @@ def test_HasEmitters():
         entry()
         for entry in agent.subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
-        ]
+        ].values()
     }
     assert len(subscribers) == 0
 
@@ -205,7 +221,7 @@ def test_HasEmitters():
         entry()
         for entry in agent.subscribers[
             ("some_other_attribute", ObservableSignals.CHANGED)
-        ]
+        ].values()
     }
     assert len(subscribers) == 3
 
@@ -218,6 +234,36 @@ def test_HasEmitters():
 
     with pytest.raises(ValueError):
         agent.observe("unknonw_attribute", ObservableSignals.CHANGED, handler)
+
+
+def test_observe_all_on_an_object_with_emitters():
+    """ALL picks the names that send the signal, and an error subscribes nothing."""
+
+    class Economy(Model):
+        tax_rate = Observable()
+
+        def __init__(self):
+            super().__init__(rng=42)
+            self.tax_rate = 0.1
+
+    model = Economy()
+    handler = Mock()
+    model.observe(ALL, ObservableSignals.CHANGED, handler)
+    assert {key for key in model.subscribers if key[1] == "changed"} == {
+        ("tax_rate", ObservableSignals.CHANGED),
+        ("time", ObservableSignals.CHANGED),
+    }
+
+    model.tax_rate = 0.2
+    handler.assert_called_once()
+
+    other = Mock()
+    with pytest.raises(ValueError, match="not supported by agents"):
+        model.observe(["tax_rate", "agents"], ObservableSignals.CHANGED, other)
+    with pytest.raises(ValueError, match="not supported by any Observable"):
+        model.observe(ALL, "no_such_signal", other)
+    model.tax_rate = 0.3
+    other.assert_not_called()
 
 
 def test_ObservableList():
@@ -417,6 +463,122 @@ def test_computed_property():
         _ = agent.c1
 
 
+@pytest.mark.parametrize("interruption", ["notification", "peek"])
+def test_cycle_tracking_survives_an_interruption(interruption):
+    """A notification or a peek() during an evaluation doesn't hide a cycle (#4234)."""
+
+    class Pair(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def helper(self):
+            return self.b
+
+        @computed_property
+        def result(self):
+            value = self.a
+            if interruption == "notification":
+                self.b = 10  # has a subscriber, so this sends CHANGED
+            else:
+                self.peek("helper")
+            self.a = value + 1
+            return value
+
+    pair = Pair()
+    pair.a, pair.b = 1, 2
+    handler = Mock()  # kept alive here, as subscriptions are weak references
+    pair.observe("b", ObservableSignals.CHANGED, handler)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = pair.result
+    assert core._EVALUATIONS == []
+
+
+def test_reading_a_computed_property_keeps_no_reference():
+    """After a read, nothing in the evaluation tracking keeps the object alive."""
+
+    class Account(HasEmitters):
+        balance = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.balance = 100
+
+        @computed_property
+        def doubled(self):
+            return self.balance * 2
+
+    account = Account()
+    assert account.doubled == 200
+    assert core._EVALUATIONS == []
+    ref = weakref.ref(account)
+    del account
+    gc.collect()
+    assert ref() is None
+
+
+@pytest.mark.parametrize(
+    ("batched", "seen"), [(False, [(1, 0), (2, 0)]), (True, [(2, 3)])]
+)
+def test_computation_writes_and_observers_read(batched, seen):
+    """Writing twice is no cycle, and what observers read is no dependency.
+
+    In a batch, the observer only runs once the batch ends, and the batch's own
+    read of the written value doesn't count either.
+    """
+
+    class Triple(HasEmitters):
+        a = Observable()
+        b = Observable()
+        c = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a
+            self.b = self.a + 1
+            self.c = self.a + 2
+            return self.a
+
+    triple = Triple()
+    triple.a, triple.b, triple.c = 1, 0, 0
+    reads = []
+
+    def read_b_and_c(signal):
+        reads.append((triple.b, triple.c))
+
+    triple.observe("b", ObservableSignals.CHANGED, read_b_and_c)
+
+    with triple.batch() if batched else contextlib.nullcontext():
+        assert triple.result == 1
+    assert reads == seen
+    assert dict(triple._computed_result.parents[triple]) == {"a": 1}
+
+
+def test_observer_writing_what_the_computation_read_raises():
+    """A write by an observer is still checked against the computation's reads."""
+
+    class Loop(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def result(self):
+            self.b = self.a + 1
+            return self.a
+
+    loop = Loop()
+    loop.a, loop.b = 1, 0
+
+    def write_a(signal):
+        loop.a = 5
+
+    loop.observe("b", ObservableSignals.CHANGED, write_a)
+
+    with pytest.raises(ValueError, match="cyclical dependency"):
+        _ = loop.result
+
+
 def test_computed_dynamic_dependencies():
     """Test that dependencies are correctly pruned (cleared) when code paths change.
 
@@ -556,22 +718,27 @@ def test_list_support():
 
     # Check subscriptions
     assert handler in [
-        ref() for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)].values()
     ]
     assert handler in [
-        ref() for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)].values()
     ]
     assert handler not in [
-        ref() for ref in agent.subscribers[("attr3", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr3", ObservableSignals.CHANGED)].values()
     ]
 
     # Test unobserve with list of names
     agent.unobserve(["attr1", "attr2"], ObservableSignals.CHANGED, handler)
     assert handler not in [
-        ref() for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)].values()
     ]
     assert handler not in [
-        ref() for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)]
+        ref()
+        for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)].values()
     ]
 
 
@@ -683,6 +850,127 @@ def test_computed_property_dependencies():
 
     assert agent.reactive_state_all == "Processed ALL: World"
     assert agent.count_all == 3
+
+
+class CrowdModel(Model):
+    """A model with a computed property that has an explicit and a dynamic dependency."""
+
+    capacity = Observable()
+
+    def __init__(self):  # noqa: D107
+        super().__init__()
+        self.capacity = 10
+
+    @computed_property(dependencies=[("agents", ModelSignals.AGENT_ADDED)])
+    def pressure(self):  # noqa: D102
+        return len(self.agents) / self.capacity
+
+
+def test_explicit_emit_dependency_recomputes_with_dynamic_dependency():
+    """Test recomputation with an explicit model signal and a dynamic Observable dependency."""
+    model = CrowdModel()
+
+    Agent.create_agents(model, 3)
+    assert model.pressure == pytest.approx(0.3)
+
+    Agent.create_agents(model, 2)
+    assert model.pressure == pytest.approx(0.5)
+
+
+def test_handler_reads_the_new_value_with_an_explicit_dependency():
+    """An explicit dependency also reaches the computed property before the handlers."""
+    model = CrowdModel()
+    seen = []
+
+    def on_change(signal):
+        seen.append((signal.name, model.pressure))
+
+    model.observe("agents", ModelSignals.AGENT_ADDED, on_change)
+    assert model.pressure == 0
+    model.observe("pressure", ObservableSignals.CHANGED, on_change)
+    Agent(model)
+
+    assert seen == [("agents", 0.1), ("pressure", 0.1)]
+
+
+def test_dynamic_dependency_recomputes():
+    """Test that changes to dynamically tracked dependencies trigger recomputation."""
+
+    class Model(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def total(self):
+            return self.a + self.b
+
+    model = Model()
+    model.a = 1
+    model.b = 2
+
+    assert model.total == 3
+
+    model.b = 5
+
+    assert model.total == 6
+
+
+def test_computed_property_skips_recompute_when_dependency_changes_back():
+    """Test recomputation when a dependency changes and returns to its original value."""
+    evaluations = []
+
+    class Model(HasEmitters):
+        a = Observable()
+
+        @computed_property
+        def total(self):
+            evaluations.append(1)
+            return self.a * 2
+
+    model = Model()
+    model.a = 1
+
+    assert model.total == 2
+    assert len(evaluations) == 1
+
+    model.a = 2
+    model.a = 1
+
+    assert model.total == 2
+    assert len(evaluations) == 1
+
+
+def test_computed_property_chain_stops_at_unchanged_value():
+    """A level that returns the same value doesn't cause a new evaluation above it."""
+    evaluations = []
+
+    class Chain(HasEmitters):
+        a = Observable()
+
+        @computed_property
+        def first(self):
+            evaluations.append("first")
+            return self.a * 2
+
+        @computed_property
+        def second(self):
+            evaluations.append("second")
+            return self.first > 0
+
+        @computed_property
+        def third(self):
+            evaluations.append("third")
+            return not self.second
+
+    chain = Chain()
+    chain.a = 1
+    assert chain.third is False
+    assert sorted(evaluations) == ["first", "second", "third"]
+
+    evaluations.clear()
+    chain.a = 2
+    assert chain.third is False
+    assert evaluations == ["first", "second"]
 
 
 def test_ObservableList_negative_index_normalization():
@@ -959,6 +1247,247 @@ def test_overridden_emitter_remains_registered():
             super().deregister_agent(agent)
 
     assert ModelSignals.AGENT_REMOVED in CountingModel.observables["agents"]
+
+
+def test_emitted_signals_declares_signals_sent_with_notify():
+    """A signal declared in emitted_signals can be observed and sent with notify."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    sender = Sender()
+    handler = Mock()
+    sender.observe("value", "changed", handler)
+    sender.notify("value", "changed", amount=3)
+
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {"amount": 3}
+
+
+def test_emitted_signals_combine_with_emit_and_are_inherited():
+    """Declared signals combine with @emit signals and are inherited."""
+
+    class Parent(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"declared"}}
+
+        @emit("value", "decorated")
+        def update(self):
+            pass
+
+    class Child(Parent):
+        emitted_signals: ClassVar[dict] = {"other": {"declared"}}
+
+    assert Parent.observables["value"] == frozenset({"declared", "decorated"})
+    assert Child.observables["value"] == frozenset({"declared", "decorated"})
+    assert Child.observables["other"] == frozenset({"declared"})
+
+
+def test_undeclared_signal_cannot_be_observed():
+    """A signal that is neither declared nor emitted cannot be observed."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    with pytest.raises(ValueError):
+        Sender().observe("value", "other", Mock())
+
+
+@pytest.mark.parametrize(
+    "signals",
+    [
+        ModelSignals.TIME_ADVANCING,
+        "changed",
+        [1],
+        ["started"],
+        ("started",),
+        {"started": 1},
+    ],
+    ids=["enum", "str", "int", "list", "tuple", "dict"],
+)
+def test_emitted_signals_must_be_a_set_of_signals(signals):
+    """A single signal or a value that isn't a signal fails when the class is made."""
+    with pytest.raises(TypeError, match="emitted_signals of Sender"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"value": signals}
+
+
+def test_emitted_signals_rejects_an_enum_of_numbers():
+    """An enum whose members aren't strings is not a set of signal types."""
+
+    class Numbers(enum.IntEnum):
+        ONE = 1
+
+    with pytest.raises(TypeError, match="emitted_signals of Sender"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"value": Numbers}
+
+
+class PhaseSignals(SignalType):
+    """Signals of a model with phases."""
+
+    STARTED = "started"
+    ENDED = "ended"
+
+
+class ExtraPhaseSignals(SignalType):
+    """More signals for the same phases."""
+
+    PAUSED = "paused"
+
+
+def test_emitted_signals_accepts_an_enum():
+    """An enum declares all its members under one name, next to other names."""
+
+    class Phased(Model):
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+    assert Phased.observables["phases"] == frozenset(PhaseSignals)
+    # the names inherited from Model are kept
+    assert ModelSignals.TIME_ADVANCING in Phased.observables["model"]
+
+    model = Phased()
+    handler = Mock()
+    model.observe("phases", PhaseSignals.STARTED, handler)
+    model.notify("phases", PhaseSignals.STARTED)
+    handler.assert_called_once()
+
+
+def test_emitted_signals_extends_a_name_with_another_enum():
+    """A subclass adds signals to an inherited name by declaring a new enum."""
+
+    class Phased(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+    class Pausing(Phased):
+        emitted_signals: ClassVar[dict] = {"phases": ExtraPhaseSignals}
+
+    assert Pausing.observables["phases"] == frozenset(PhaseSignals) | frozenset(
+        ExtraPhaseSignals
+    )
+    assert Phased.observables["phases"] == frozenset(PhaseSignals)
+
+
+def test_emitted_signals_reject_a_shared_value_under_one_name():
+    """Members of two enums with the same value under one name raise."""
+
+    class Checkpoint(SignalType):
+        TIME_ADVANCING = "time_advancing"
+
+    with pytest.raises(
+        TypeError,
+        match=r"Checkpoint\.TIME_ADVANCING and ModelSignals\.TIME_ADVANCING of Checked",
+    ):
+
+        class Checked(Model):
+            emitted_signals: ClassVar[dict] = {"model": Checkpoint}
+
+    class Finished(SignalType):
+        ENDED = "ended"
+
+    with pytest.raises(TypeError, match="the same value 'ended' under 'phases'"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+            @emit("phases", Finished.ENDED)
+            def finish(self):
+                pass
+
+
+def test_emitted_signals_allow_the_same_signal_twice():
+    """The same member twice, or a string next to its member, is one signal."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"phases": {PhaseSignals.ENDED, "started"}}
+
+        @emit("phases", PhaseSignals.STARTED)
+        def start(self):
+            pass
+
+    class Child(Sender):
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+    assert Child.observables["phases"] == frozenset(PhaseSignals)
+
+
+def test_emitted_signals_error_shows_the_declared_enum():
+    """The error for an enum that isn't a SignalType shows the enum itself."""
+
+    class PlainPhases(enum.Enum):
+        START = "start"
+
+    with pytest.raises(TypeError, match=r"which are strings.*not <enum 'PlainPhases'>"):
+
+        class Sender(HasEmitters):
+            emitted_signals: ClassVar[dict] = {"phases": PlainPhases}
+
+
+def test_observables_holds_frozensets():
+    """Every name maps to a frozenset, which also finds the string value."""
+
+    class Sender(HasEmitters):
+        value = Observable()
+        items = ObservableList()
+        emitted_signals: ClassVar[dict] = {"phases": PhaseSignals}
+
+        @computed_property
+        def doubled(self):
+            return self.value * 2
+
+    for name in ["value", "items", "doubled", "phases"]:
+        assert isinstance(Sender.observables[name], frozenset)
+    assert "changed" in Sender.observables["value"]
+    assert ListSignals.APPENDED in Sender.observables["items"]
+
+
+@pytest.mark.parametrize("declared_with", ["emitted_signals", "emit"])
+def test_emitter_name_cannot_be_an_observable(declared_with):
+    """An emitter name that is also an observable raises when the class is made."""
+    with pytest.raises(TypeError, match="'energy' of Battery can't be both"):
+        if declared_with == "emitted_signals":
+
+            class Battery(HasEmitters):
+                energy = Observable()
+                emitted_signals: ClassVar[dict] = {"energy": {"depleted"}}
+
+        else:
+
+            class Battery(HasEmitters):
+                energy = Observable()
+
+                @emit("energy", "depleted")
+                def drain(self):
+                    pass
+
+
+def test_emitter_name_cannot_be_an_inherited_observable():
+    """The clash is also found when the observable comes from a parent class."""
+
+    class Base(HasEmitters):
+        energy = Observable()
+
+    with pytest.raises(TypeError, match="'energy' of Battery can't be both"):
+
+        class Battery(Base):
+            emitted_signals: ClassVar[dict] = {"energy": {"depleted"}}
+
+
+def test_emit_and_notify_share_an_emitter_name():
+    """A signal sent through emit and with notify under one name is declared once."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"phases": {PhaseSignals.ENDED}}
+
+        @emit("phases", PhaseSignals.ENDED)
+        def end(self):
+            pass
+
+        def end_quietly(self):
+            self.notify("phases", PhaseSignals.ENDED)
+
+    assert Sender.observables["phases"] == frozenset({PhaseSignals.ENDED})
 
 
 def test_ObservableList_slice_delitem():
@@ -1291,6 +1820,73 @@ def test_class_level_subscribe():
     assert handler_calls[2] == ("active", "done")
 
 
+def test_class_level_subscribe_covers_subclasses():
+    """A subscription on a base class reaches instances of its subclasses, not of siblings."""
+
+    class Animal(HasEmitters):
+        energy = Observable()
+
+    class Sheep(Animal):
+        pass
+
+    class Wolf(Animal):
+        pass
+
+    calls = []
+
+    def on_energy(msg):
+        calls.append((type(msg.owner).__name__, msg.additional_kwargs["new"]))
+
+    sheep, wolf, animal = Sheep(), Wolf(), Animal()
+
+    Animal.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    sheep.energy = 1
+    wolf.energy = 2
+    animal.energy = 3
+    assert calls == [("Sheep", 1), ("Wolf", 2), ("Animal", 3)]
+
+    # Inside a batch, the flush finds the base-class subscription too
+    with sheep.batch():
+        sheep.energy = 4
+        sheep.energy = 5
+    assert calls[-1] == ("Sheep", 5)
+    assert len(calls) == 4
+
+    calls.clear()
+    Animal.unobserve_class("energy", ObservableSignals.CHANGED, on_energy)
+    Sheep.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    sheep.energy = 6
+    wolf.energy = 7
+    animal.energy = 8
+    assert calls == [("Sheep", 6)]
+
+    # Subscribing on both a base and a subclass reaches a subclass instance twice
+    Animal.observe_class("energy", ObservableSignals.CHANGED, on_energy)
+    calls.clear()
+    sheep.energy = 9
+    assert calls == [("Sheep", 9), ("Sheep", 9)]
+    Animal.clear_all_class_subscriptions("energy")
+    calls.clear()
+    wolf.energy = 10
+    assert calls == []
+
+    # Every user model subclasses Model
+    class MyModel(Model):
+        pass
+
+    added = []
+
+    def on_added(msg):
+        added.append(type(msg.owner).__name__)
+
+    Model.observe_class("agents", ModelSignals.AGENT_ADDED, on_added)
+    try:
+        Agent(MyModel(rng=1))
+    finally:
+        Model.unobserve_class("agents", ModelSignals.AGENT_ADDED, on_added)
+    assert added == ["MyModel"]
+
+
 def test_unobserve_class():
     """Test that class-level subscriptions can be unobserved."""
 
@@ -1369,7 +1965,8 @@ def test_unobserve_inside_handler(level):
         ("observe", [("first", 1), ("first", 2), ("other", 2)]),
     ],
 )
-def test_handler_changing_another_subscription(change, expected):
+@pytest.mark.parametrize("target_level", ["instance", "class"])
+def test_handler_changing_another_subscription(change, expected, target_level):
     """A handler that (un)subscribes another one changes it from the next signal."""
 
     class Farmer(HasEmitters):
@@ -1378,17 +1975,24 @@ def test_handler_changing_another_subscription(change, expected):
     farmer = Farmer()
     calls = []
 
+    if target_level == "instance":
+        observe, unobserve = farmer.observe, farmer.unobserve
+    else:
+        observe, unobserve = Farmer.observe_class, Farmer.unobserve_class
+
     def other(signal):
         calls.append(("other", signal.additional_kwargs["new"]))
 
     def first(signal):
         calls.append(("first", signal.additional_kwargs["new"]))
         if signal.additional_kwargs["new"] == 1:
-            getattr(farmer, change)("wealth", ObservableSignals.CHANGED, other)
+            (observe if change == "observe" else unobserve)(
+                "wealth", ObservableSignals.CHANGED, other
+            )
 
     farmer.observe("wealth", ObservableSignals.CHANGED, first)
     if change == "unobserve":
-        farmer.observe("wealth", ObservableSignals.CHANGED, other)
+        observe("wealth", ObservableSignals.CHANGED, other)
     farmer.wealth = 1
     farmer.wealth = 2
 
@@ -1431,7 +2035,7 @@ def test_dead_handlers_pruned_without_undoing_unobserve(with_live_handler):
     assert once_calls == [1]
     assert live_calls == ([1, 2] if with_live_handler else [])
     key = ("wealth", ObservableSignals.CHANGED)
-    remaining = [ref() for ref in farmer.subscribers.get(key, [])]
+    remaining = [ref() for ref in farmer.subscribers.get(key, {}).values()]
     assert remaining == ([live] if with_live_handler else [])
 
 
@@ -1538,6 +2142,23 @@ def _pickle_round_trip(obj):
     return pickle.loads(pickle.dumps(obj))  # noqa: S301
 
 
+@pytest.mark.parametrize("copy_model", [copy.deepcopy, _pickle_round_trip])
+@pytest.mark.parametrize("signal_before_copy", [True, False])
+def test_explicit_dependency_after_copy(copy_model, signal_before_copy):
+    """A copy recomputes for an explicit dependency that signals before or after copying."""
+    model = CrowdModel()
+    Agent.create_agents(model, 3)
+    assert model.pressure == pytest.approx(0.3)
+
+    if signal_before_copy:
+        Agent.create_agents(model, 2)
+    copied = copy_model(model)
+    if not signal_before_copy:
+        Agent.create_agents(copied, 2)
+
+    assert copied.pressure == pytest.approx(0.5)
+
+
 copiers = pytest.mark.parametrize(
     "copier", [copy.deepcopy, _pickle_round_trip], ids=["deepcopy", "pickle"]
 )
@@ -1603,7 +2224,7 @@ def test_has_emitters_copy_keeps_live_and_drops_dead_subscribers(copier):
 
     emitter_copy, alive_copy = copier((emitter, alive))
 
-    refs = emitter_copy.subscribers[("value", ObservableSignals.CHANGED)]
+    refs = emitter_copy.subscribers[("value", ObservableSignals.CHANGED)].values()
     assert [ref() for ref in refs] == [alive_copy.on_change]
 
 
@@ -1616,12 +2237,12 @@ def test_has_emitters_bound_method_is_rebound_to_the_copy(copier):
     emitter_copy, listener_copy = copier((emitter, listener))
 
     key = ("value", ObservableSignals.CHANGED)
-    (copy_ref,) = emitter_copy.subscribers[key]
+    (copy_ref,) = emitter_copy.subscribers[key].values()
     assert copy_ref().__self__ is listener_copy
     assert listener_copy.emitter is emitter_copy
 
     # The original stays bound to the original listener.
-    (original_ref,) = emitter.subscribers[key]
+    (original_ref,) = emitter.subscribers[key].values()
     assert original_ref().__self__ is listener
 
 
@@ -2043,3 +2664,500 @@ def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
     assert obj.total == 2
     assert calls == [(1, 1)]
     assert obj._computed_total.is_dirty is False
+
+
+@pytest.mark.parametrize("level", ["instance", "class"])
+def test_empty_callable_observer_stays_subscribed(level):
+    """A live callable buffer must not be treated as a collected observer."""
+
+    class Emitter(HasEmitters):
+        value = Observable()
+
+    class Recorder:
+        def __init__(self):
+            self.pending = []
+            self.recorded = []
+
+        def __len__(self):
+            return len(self.pending)
+
+        def __call__(self, signal):
+            self.pending.append(signal.additional_kwargs["new"])
+            self.recorded.extend(self.pending)
+            self.pending.clear()
+
+    emitter = Emitter()
+    recorder = Recorder()
+
+    if level == "instance":
+        observe, unobserve = emitter.observe, emitter.unobserve
+    else:
+        observe, unobserve = Emitter.observe_class, Emitter.unobserve_class
+
+    def other(signal):
+        pass
+
+    observe("value", ObservableSignals.CHANGED, recorder)
+    observe("value", ObservableSignals.CHANGED, other)
+    unobserve("value", ObservableSignals.CHANGED, other)
+
+    dead = Recorder()
+    observe("value", ObservableSignals.CHANGED, dead)
+    del dead
+    gc.collect()
+
+    emitter.value = 1
+    emitter.value = 2
+
+    assert recorder.recorded == [1, 2]
+
+    unobserve("value", ObservableSignals.CHANGED, recorder)
+    emitter.value = 3
+
+    assert recorder.recorded == [1, 2]
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_observable_list_inplace_add_preserves_reference(batched):
+    """Augmented assignment extends the same observable list."""
+
+    class Owner(HasEmitters):
+        items = ObservableList()
+
+    owner = Owner()
+    owner.items = [1]
+    items = owner.items
+    handler = Mock()
+    owner.observe("items", ALL, handler)
+
+    if batched:
+        with owner.batch():
+            owner.items += [2]
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.SET,
+                owner=owner,
+                additional_kwargs={"old": [1], "new": [1, 2]},
+            )
+        )
+    else:
+        owner.items += [2]
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.APPENDED,
+                owner=owner,
+                additional_kwargs={"index": 1, "new": 2},
+            )
+        )
+
+    assert owner.items is items
+    items.append(3)
+    assert list(owner.items) == [1, 2, 3]
+
+
+def test_signaling_list_equality():
+    """SignalingList compares by contents with plain lists and other SignalingLists."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    a = Bag([1, 2])
+    b = Bag([1, 2])
+    c = Bag([1, 3])
+
+    expected = [1, 2]
+    assert a.items == [1, 2]
+    assert expected == a.items
+    assert a.items == b.items
+    assert a.items != [1, 3]
+    assert a.items != c.items
+    assert a.items != (1, 2)
+
+
+def test_signaling_list_sorts_and_copies_like_a_list():
+    """SignalingList has sort and copy like a list."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([3, 1, 2])
+    handler = Mock()
+    bag.observe("items", ALL, handler)
+
+    bag.items.sort(reverse=True)
+    assert bag.items == [3, 2, 1]
+    handler.assert_called_once_with(
+        Message(
+            name="items",
+            signal_type=ListSignals.REPLACED,
+            owner=bag,
+            additional_kwargs={
+                "index": slice(0, 3, 1),
+                "old": [3, 1, 2],
+                "new": [3, 2, 1],
+            },
+        )
+    )
+
+    for copied in (bag.items.copy(), copy.copy(bag.items)):
+        copied.append(0)
+        assert type(copied) is list
+        assert bag.items == [3, 2, 1]
+    handler.assert_called_once()
+
+
+def test_signaling_list_concatenates_and_repeats_like_a_list():
+    """SignalingList supports + and * like a list, giving plain lists."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([1, 2])
+    other = Bag([3])
+    handler = Mock()
+    bag.observe("items", ALL, handler)
+
+    for result, expected in [
+        (bag.items + [3], [1, 2, 3]),  # noqa: RUF005
+        ([0] + bag.items, [0, 1, 2]),  # noqa: RUF005
+        (bag.items + other.items, [1, 2, 3]),
+        (bag.items * 2, [1, 2, 1, 2]),
+        (2 * bag.items, [1, 2, 1, 2]),
+    ]:
+        assert type(result) is list
+        assert result == expected
+    with pytest.raises(TypeError):
+        bag.items + (3,)  # noqa: RUF005
+    handler.assert_not_called()
+
+    items = bag.items
+    bag.items *= 2
+    assert bag.items is items
+    assert bag.items == [1, 2, 1, 2]
+    handler.assert_called_once_with(
+        Message(
+            name="items",
+            signal_type=ListSignals.REPLACED,
+            owner=bag,
+            additional_kwargs={
+                "index": slice(0, 2, 1),
+                "old": [1, 2],
+                "new": [1, 2, 1, 2],
+            },
+        )
+    )
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_replaced_observable_list_no_longer_emits(batched):
+    """Mutations of an old list cannot notify or taint its owner's current list."""
+
+    class Owner(HasEmitters):
+        items = ObservableList()
+
+    owner = Owner()
+    owner.items = [1, 2]
+    previous = owner.items
+    owner.items = [3]
+    handler = Mock()
+    owner.observe("items", ALL, handler)
+
+    def mutate_previous():
+        previous.append(4)
+        previous.insert(0, 5)
+        previous[0] = 6
+        previous[1:2] = [7]
+        del previous[1]
+
+    if batched:
+        with owner.batch():
+            mutate_previous()
+            owner.items.append(8)
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.SET,
+                owner=owner,
+                additional_kwargs={"old": [3], "new": [3, 8]},
+            )
+        )
+    else:
+        mutate_previous()
+        handler.assert_not_called()
+        owner.items.append(8)
+        handler.assert_called_once_with(
+            Message(
+                name="items",
+                signal_type=ListSignals.APPENDED,
+                owner=owner,
+                additional_kwargs={"index": 1, "new": 8},
+            )
+        )
+
+    assert list(previous) == [6, 2, 4]
+    assert list(owner.items) == [3, 8]
+
+
+def test_signaling_list_atomic_reverse_and_clear():
+    """Reverse and clear emit a single atomic signal and preserve list identity."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([1, 2, 3, 4])
+    items = bag.items
+    seen_states = []
+
+    def on_signal(msg):
+        seen_states.append((msg.signal_type, msg.additional_kwargs, list(bag.items)))
+
+    bag.observe("items", ALL, on_signal)
+
+    bag.items.reverse()
+    assert bag.items is items
+    assert bag.items == [4, 3, 2, 1]
+    assert seen_states == [
+        (
+            ListSignals.REPLACED,
+            {"index": slice(0, 4, 1), "old": [1, 2, 3, 4], "new": [4, 3, 2, 1]},
+            [4, 3, 2, 1],
+        )
+    ]
+
+    seen_states.clear()
+    bag.items.clear()
+    assert bag.items is items
+    assert bag.items == []
+    assert seen_states == [
+        (
+            ListSignals.REMOVED,
+            {"index": slice(0, 4, 1), "old": [4, 3, 2, 1]},
+            [],
+        )
+    ]
+
+    seen_states.clear()
+    bag.items.clear()
+    assert seen_states == []
+
+
+class _Listener:  # noqa: PLW1641, it is meant to be unhashable
+    """Records the signals it gets; defining __eq__ makes it unhashable."""
+
+    def __init__(self, log=None):
+        self.calls = [] if log is None else log
+
+    def __eq__(self, other):
+        return self is other
+
+    def handler(self, signal):
+        self.calls.append((self, signal.additional_kwargs["new"]))
+
+
+def test_observing_a_handler_twice_calls_it_once():
+    """A second observe keeps one subscription, which one unobserve removes."""
+    emitter = CopyEmitter()
+    listener = _Listener()
+
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 1
+    emitter.unobserve("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 2
+
+    assert listener.calls == [(listener, 1)]
+
+
+def test_unobserve_keeps_the_order_of_the_other_handlers():
+    """Handlers are called in the order they subscribed, also after an unobserve."""
+    emitter = CopyEmitter()
+    log = []
+    listeners = [_Listener(log) for _ in range(4)]
+    for listener in listeners:
+        emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+
+    emitter.unobserve("value", ObservableSignals.CHANGED, listeners[1].handler)
+    emitter.value = 1
+
+    assert [listener for listener, _ in log] == [
+        listeners[0],
+        listeners[2],
+        listeners[3],
+    ]
+
+
+def test_handler_of_an_unhashable_object_can_be_observed_and_unobserved():
+    """An object that defines __eq__ without __hash__ can still subscribe."""
+    emitter = CopyEmitter()
+    listener = _Listener()
+    with pytest.raises(TypeError):
+        hash(listener)
+
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 1
+    emitter.unobserve("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 2
+
+    assert listener.calls == [(listener, 1)]
+
+
+def test_observe_replaces_a_dead_handler_under_the_same_key():
+    """A new object can get the id of a collected one; it is still subscribed.
+
+    It is called after the handlers that subscribed after the dead one, since
+    handlers are called in the order they subscribed.
+    """
+    emitter = CopyEmitter()
+    log = []
+    listener = _Listener(log)
+    later = _Listener(log)
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    key = ("value", ObservableSignals.CHANGED)
+    (handler_key,) = emitter.subscribers[key]
+    emitter.observe("value", ObservableSignals.CHANGED, later.handler)
+
+    # What is left under that key once a listener with this id was collected
+    gone = _Listener()
+    dead_ref = weakref.WeakMethod(gone.handler)
+    del gone
+    gc.collect()
+    assert dead_ref() is None
+    emitter.subscribers[key][handler_key] = dead_ref
+
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+    emitter.value = 1
+
+    assert log == [(later, 1), (listener, 1)]
+
+
+class _Taxpayer(HasEmitters):
+    """Two computed properties that depend on the same Observable."""
+
+    income = Observable()
+
+    @computed_property
+    def tax(self):
+        return self.income * 0.5
+
+    @computed_property
+    def savings(self):
+        return self.income - self.tax
+
+    rent = Observable()
+
+    @computed_property
+    def left(self):
+        return self.savings - self.rent
+
+    def __init__(self):
+        super().__init__()
+        self.income = 100
+        self.rent = 0
+        self.seen = []
+
+    def on_change(self, signal):
+        self.seen.append((signal.name, self.income, self.tax, self.savings))
+
+
+@pytest.mark.parametrize("read_between", [False, True])
+@pytest.mark.parametrize("observed", ["income", "tax", "savings"])
+def test_handler_reads_the_new_value_of_computed_properties(observed, read_between):
+    """A handler never reads an outdated value, whoever read or subscribed first."""
+    person = _Taxpayer()
+    person.observe(observed, ObservableSignals.CHANGED, person.on_change)
+    expected = []
+    for income in (200, 300, 400):
+        if read_between or observed != "income":
+            assert person.savings == person.income * 0.5
+        person.income = income
+        expected.append((observed, income, income * 0.5, income * 0.5))
+
+    assert person.seen == expected
+
+
+def test_computed_property_sends_one_signal_with_the_old_value():
+    """Also when a handler that ran earlier has read the new value already."""
+    person = _Taxpayer()
+    assert person.savings == 50
+    signals = []
+
+    def on_computed(signal):
+        signals.append((signal.name, signal.additional_kwargs["old"]))
+
+    person.observe("income", ObservableSignals.CHANGED, person.on_change)
+    for name in ("tax", "savings"):
+        person.observe(name, ObservableSignals.CHANGED, on_computed)
+    person.income = 200
+
+    assert person.seen == [("income", 200, 100, 100)]
+    assert sorted(signals) == [("savings", 50), ("tax", 50)]
+
+
+def test_change_while_a_batch_is_sent():
+    """The older signals still come first, and their handlers read the new values."""
+    person = _Taxpayer()
+    person.rent = 10
+    assert (person.savings, person.left) == (50, 40)
+
+    def raise_income(signal):
+        if person.income == 200:
+            assert (person.savings, person.left) == (100, 80)
+            person.income = 300
+
+    seen = []
+
+    def on_change(signal):
+        old = signal.additional_kwargs["old"]
+        seen.append((signal.name, old, person.savings, person.left))
+
+    person.observe("rent", ObservableSignals.CHANGED, raise_income)
+    for name in ("income", "left"):
+        person.observe(name, ObservableSignals.CHANGED, on_change)
+    with person.batch():
+        person.rent = 20
+        person.income = 200
+
+    assert seen == [
+        ("income", 100, 150, 130),
+        ("income", 200, 150, 130),
+        ("left", 40, 150, 130),
+        ("left", 80, 150, 130),
+    ]
+
+
+def test_suppressed_object_sends_no_signal_for_its_computed_property():
+    """Its computed property is still recalculated when another object changes."""
+    person = _Taxpayer()
+
+    class Office(HasEmitters):
+        @computed_property
+        def revenue(self):
+            return person.tax
+
+    office = Office()
+    handler = Mock()
+    office.observe("revenue", ObservableSignals.CHANGED, handler)
+    assert office.revenue == 50
+    with office.suppress():
+        person.income = 200
+
+    handler.assert_not_called()
+    assert office.revenue == 100

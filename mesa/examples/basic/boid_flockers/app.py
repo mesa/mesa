@@ -67,7 +67,7 @@ model_params = {
     ),
 }
 
-model = BoidFlockers(scenario=BoidsScenario())
+model = BoidFlockers(scenario=BoidsScenario(rng=42, speed=5))
 
 # Quickest way to visualize grid along with agents or property layers.
 renderer = (
