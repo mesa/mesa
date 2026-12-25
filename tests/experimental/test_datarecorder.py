@@ -2562,3 +2562,25 @@ def test_sql_data_recorder_close_and_context_manager(tmp_path):
         raise RuntimeError("boom")
     with pytest.raises(sqlite3.ProgrammingError):
         err_recorder.conn.execute("SELECT 1")
+
+
+def test_sql_data_recorder_model_continues_after_close(tmp_path):
+    """Model can keep running and stop after SQLDataRecorder.close()."""
+    import sqlite3  # noqa: PLC0415
+
+    db_path = str(tmp_path / "after_close.db")
+    model = Model(rng=1)
+    model.x = 1
+    model.data_registry.track_model(model, "d", "x")
+    recorder = SQLDataRecorder(model, {"d": RecordingPolicy()}, db_path=db_path)
+
+    model.run_for(2)
+    recorder.close()
+
+    model.x = 99
+    model.run_for(2)
+    model.stop()
+
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute("SELECT time, x FROM d ORDER BY time").fetchall()
+    assert rows == [(0.0, 1), (1.0, 1)]

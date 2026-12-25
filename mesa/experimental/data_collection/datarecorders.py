@@ -537,7 +537,13 @@ class SQLDataRecorder(BaseDataRecorder):
         super().__init__(model, config)
 
     def close(self) -> None:
-        """Close the underlying SQLite connection."""
+        """Stop recording and close the database.
+
+        The model can keep running, but nothing is recorded anymore. Call
+        ``model.stop()`` first if you need the row at the end of the run. A database
+        in memory is lost when it is closed. Closing again does nothing.
+        """
+        self._unsubscribe_from_model()
         self._finalizer()
 
     def __enter__(self) -> Self:
