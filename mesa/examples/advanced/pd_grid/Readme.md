@@ -13,7 +13,7 @@ The model payoff table is:
 
 Where *D* is the defection bonus, generally set higher than 1. In these runs, the defection bonus is set to $D=1.6$.
 
-The Demographic Prisoner's Dilemma demonstrates how simple rules can lead to the emergence of widespread cooperation, despite the Defection strategy dominating each individual interaction game. However, it is also interesting for another reason: it is known to be sensitive to the activation regime employed in it.
+The Demographic Prisoner's Dilemma demonstrates how simple rules can lead to the emergence of widespread cooperation, despite the Defection strategy dominating each individual interaction game. However, it is also interesting for another reason: it is known to be sensitive to the activation regime employed in it. With the default regime, Simultaneous, cooperation usually recovers after a sharp drop in the first steps and spreads over most of the grid. With Random or Sequential activation, it often dies out within a few steps.
 
 ## How to Run
 

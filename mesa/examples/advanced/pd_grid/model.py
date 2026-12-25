@@ -12,7 +12,7 @@ class PrisonersDilemmaScenario(Scenario):
 
     width: int = 50
     height: int = 50
-    activation_order: Literal["Sequential", "Random", "Simultaneous"] = "Random"
+    activation_order: Literal["Sequential", "Random", "Simultaneous"] = "Simultaneous"
     payoff: dict[tuple[str, str], float] | None = None
     torus: bool = True
 
