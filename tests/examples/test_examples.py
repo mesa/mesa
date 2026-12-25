@@ -858,3 +858,11 @@ def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
 
     assert dict(model.scenario) == dict(reset.scenario)
     assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy
+
+
+def test_sugarscape_price_is_nan_without_trades():
+    """With trading off there are no prices, so the price is NaN, not -1."""
+    model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42, enable_trade=False))
+    model.run_for(3)
+    prices = model.datacollector.get_model_vars_dataframe()["Price"]
+    assert prices.isna().all()
