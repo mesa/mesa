@@ -72,7 +72,7 @@ class ContinuousSpaceAgent(Agent):
         try:
             super().remove()
         finally:
-            # A nested remove(), from a removal handler, has already left the space
+            # No space anymore if a handler of the removal removed the agent too
             if self._removed and self.space is not None:
                 self.space._remove_agent(self)
                 self._mesa_index = None
