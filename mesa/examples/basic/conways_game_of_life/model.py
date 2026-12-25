@@ -25,8 +25,6 @@ class ConwaysGameOfLife(Model):
                 else Cell.DEAD,
             )
 
-        self.running = True
-
     def step(self):
         """Perform the model step in two stages:
         - First, all cells assume their next state (whether they will be dead or alive)

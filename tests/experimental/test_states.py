@@ -13,7 +13,13 @@ import pytest
 
 import mesa.experimental.mesa_signals.core as signals_core
 from mesa import Agent, Model
-from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
+from mesa.experimental.mesa_signals import (
+    HasEmitters,
+    ModelSignals,
+    Observable,
+    ObservableSignals,
+    computed_property,
+)
 from mesa.experimental.mesa_signals.core import _hashable_signal
 from mesa.experimental.states import (
     ContinuousState,
@@ -100,6 +106,43 @@ class Wolf(Agent, HasEmitters):
         """Record death time and remove agent from the model."""
         self.died_at = self.model.time
         self.remove()
+
+
+class Machine(Agent, HasEmitters):
+    """Burns fuel while it runs; subclasses override the watched ``fuel`` state."""
+
+    hours = ContinuousState(fallback_value=0.0, rate=1.0)
+    fuel = ContinuousState(fallback_value=12.0, rate=-1.0)
+    dry = Threshold(state=fuel, limit=0.0, callback="stop", direction="falling")
+
+    def __init__(self, model: Model, fuel: float | None = None) -> None:
+        """Initialize the Machine, assigning ``hours`` before ``fuel``.
+
+        Args:
+            model: The Mesa model instance.
+            fuel: The starting fuel level, or None to keep the fallback value.
+        """
+        super().__init__(model)
+        self.hours = 0.0
+        if fuel is not None:
+            self.fuel = fuel
+        self.stopped_at: float | None = None
+
+    def stop(self) -> None:
+        """Record the time the machine ran dry."""
+        self.stopped_at = self.model.time
+
+
+class ThirstyMachine(Machine):
+    """Burns fuel three times as fast as a Machine."""
+
+    fuel = ContinuousState(fallback_value=12.0, rate=-3.0)
+
+
+class SmallMachine(Machine):
+    """Starts with half the fuel of a Machine."""
+
+    fuel = ContinuousState(fallback_value=6.0, rate=-1.0)
 
 
 class BadRateAgent(Agent, HasEmitters):
@@ -303,6 +346,40 @@ class TestContinuousStateExtrapolation:
         assert pos_immediately_after == pytest.approx(pos_before)
 
 
+class Pond(Agent, HasEmitters):
+    """Warms or cools at a settable rate and records when it reaches 0 degrees."""
+
+    heating = Observable(fallback_value=0.0)
+    temperature = ContinuousState(fallback_value=0.0, rate=lambda a: a.heating)
+    freezing = Threshold(state=temperature, limit=0.0, callback="on_freezing")
+
+    def __init__(self, model: Model, temperature: float, heating: float) -> None:
+        """Start at the given temperature, changing at the given rate."""
+        super().__init__(model)
+        self.heating = heating
+        self.temperature = temperature
+        self.fired: list[float] = []
+
+    def on_freezing(self) -> None:
+        """Record the time the pond reached 0 degrees."""
+        self.fired.append(self.model.time)
+
+
+class Weather(Model):
+    """Changes the pond's heating in the step at time 10, as the pond reaches 0 degrees."""
+
+    def __init__(self, heating: float, heating_at_10: float) -> None:
+        """Create a pond that reaches 0 degrees at exactly time 10."""
+        super().__init__(rng=1)
+        self.heating_at_10 = heating_at_10
+        self.pond = Pond(self, temperature=-10.0 * heating, heating=heating)
+
+    def step(self) -> None:
+        """Change the heating at time 10, before the threshold's own event runs."""
+        if self.time == 10.0:
+            self.pond.heating = self.heating_at_10
+
+
 class TestThresholdCrossing:
     """Validates analytical intersection solving for thresholds."""
 
@@ -333,6 +410,116 @@ class TestThresholdCrossing:
         tram.brake()
         model.run_until(10.0)
         assert tram.coasting_events == []
+
+    @pytest.mark.parametrize(
+        ("direction", "heating"),
+        [("falling", -2.0), ("rising", 2.0), ("crossing", -2.0), ("crossing", 2.0)],
+    )
+    def test_crossing_due_at_a_step_fires_when_the_step_changes_the_rate(
+        self, monkeypatch: pytest.MonkeyPatch, direction: str, heating: float
+    ) -> None:
+        """A crossing due at a step time fires even though that step changes the rate."""
+        monkeypatch.setattr(Pond.__dict__["freezing"], "direction", direction)
+        model = Weather(heating=heating, heating_at_10=2.0 * heating)
+        model.run_until(15.0)
+        assert model.pond.fired == [10.0]
+
+    def test_second_threshold_due_now_fires_after_the_first_changes_the_rate(
+        self, model: TramModel
+    ) -> None:
+        """Two thresholds due together both fire when the first callback changes the rate."""
+
+        class Robot(Agent, HasEmitters):
+            power = Observable(fallback_value=0.0)
+            battery = ContinuousState(fallback_value=100.0, rate=lambda a: a.power)
+            _save = Threshold(battery, 20.0, "power_save", direction="falling")
+            _alarm = Threshold(battery, 20.0, "alarm", direction="falling")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.power = -2.0
+                self.battery = 100.0
+                self.fired: list[tuple[str, float]] = []
+
+            def power_save(self) -> None:
+                self.fired.append(("power_save", self.model.time))
+                self.power = -1.0
+
+            def alarm(self) -> None:
+                self.fired.append(("alarm", self.model.time))
+
+        robot = Robot(model)
+        model.run_until(50.0)
+        assert robot.fired == [("power_save", 40.0), ("alarm", 40.0)]
+
+    @pytest.mark.parametrize("direction", ["falling", "crossing"])
+    @pytest.mark.parametrize("heating_at_10", [0.0, 2.0])
+    def test_state_stopped_or_turned_back_on_the_limit_by_a_step_does_not_fire(
+        self, monkeypatch: pytest.MonkeyPatch, direction: str, heating_at_10: float
+    ) -> None:
+        """Stopping or turning the state back on the limit in that step still cancels the crossing."""
+        monkeypatch.setattr(Pond.__dict__["freezing"], "direction", direction)
+        model = Weather(heating=-2.0, heating_at_10=heating_at_10)
+        model.run_until(15.0)
+        assert model.pond.temperature == 5.0 * heating_at_10
+        assert model.pond.fired == []
+
+    def test_callback_changing_the_rate_then_assigning_the_limit_fires_once(
+        self, model: TramModel
+    ) -> None:
+        """A crossing put back at the same time by its own callback is not kept."""
+
+        class Heater(Agent, HasEmitters):
+            power = Observable(fallback_value=0.0)
+            temperature = ContinuousState(fallback_value=0.0, rate=lambda a: a.power)
+            _hot = Threshold(temperature, 30.0, "on_hot", direction="rising")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                # 30 / 0.43 is rounded, so the state reads 29.999999999999996 when
+                # the event fires and the doubled rate finds the crossing again
+                # at that same time.
+                self.power = 0.43
+                self.temperature = 0.0
+                self.fired: list[float] = []
+
+            def on_hot(self) -> None:
+                self.fired.append(self.model.time)
+                self.power = 2.0 * self.power
+                self.temperature = 30.0
+
+        heater = Heater(model)
+        model.run_until(80.0)
+        assert heater.fired == [30.0 / 0.43]
+        assert heater.power == 0.86
+
+    def test_callback_raising_the_rate_just_short_of_the_limit_fires_once(
+        self, model: TramModel
+    ) -> None:
+        """A threshold fires at most once at a given time."""
+
+        class Tank(Agent, HasEmitters):
+            inflow = Observable(fallback_value=0.0)
+            level = ContinuousState(fallback_value=0.0, rate=lambda a: a.inflow)
+            _full = Threshold(level, 3.0, "on_full", direction="rising")
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.inflow = 0.7
+                self.level = 0.0
+                self.fired: list[float] = []
+
+            def on_full(self) -> None:
+                # The level reads a hair under 3.0 here, so the faster inflow
+                # finds the crossing again a fraction ahead, too small a
+                # fraction to move the time.
+                self.fired.append(self.model.time)
+                self.inflow = 4.0
+
+        model.run_until(10.0)
+        tank = Tank(model)
+        model.run_until(20.0)
+        assert tank.fired == [pytest.approx(10.0 + 3.0 / 0.7)]
 
     def test_tangent_touch_rejection(self, model: TramModel) -> None:
         """Ensure tangent trajectories that don't pass the boundary are rejected."""
@@ -445,6 +632,103 @@ class TestNamespaceCollision:
 
                 speed = ContinuousState(fallback_value=0.0, rate=1.0)
 
+    def test_colliding_instance_attribute_raises(self, model: TramModel) -> None:
+        """Ensure assigning `self.<name>_rate` in `__init__` is rejected."""
+
+        class Draining(Agent, HasEmitters):
+            energy = ContinuousState(fallback_value=100.0, rate=lambda a: a.energy_rate)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.energy_rate = -1.0
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+            Draining(model)
+
+    def test_colliding_assignment_with_constant_rate_raises(
+        self, model: TramModel
+    ) -> None:
+        """Ensure assigning `<name>_rate` is rejected and stores nothing."""
+        wolf = Wolf(model)
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+            wolf.energy_rate = -2.0
+
+        assert "_energy_rate" not in vars(wolf)
+        assert type(wolf).energy.get_rate(wolf) == -1.0
+
+    def test_colliding_inherited_attribute_raises(self) -> None:
+        """Ensure a `<name>_rate` attribute inherited from a base class is rejected."""
+
+        class Animal(Agent, HasEmitters):
+            energy_rate = -1.0
+
+        with pytest.raises(
+            AttributeError,
+            match="Namespace collision: 'energy_rate' is a reserved shadow attribute",
+        ):
+
+            class Sheep(Animal):
+                energy = ContinuousState(
+                    fallback_value=100.0, rate=lambda a: a.energy_rate
+                )
+
+    def test_overriding_a_state_in_a_subclass_is_not_a_collision(
+        self, model: TramModel
+    ) -> None:
+        """Ensure a subclass can redeclare a ContinuousState of the same name."""
+
+        class Walker(Agent, HasEmitters):
+            position = ContinuousState(fallback_value=0.0, rate=1.0)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.position = 0.0
+
+        class Runner(Walker):
+            pace = Observable(fallback_value=3.0)
+            position = ContinuousState(fallback_value=0.0, rate=lambda a: a.pace)
+
+        runner = Runner(model)
+        model.run_for(2.0)
+        assert runner.position == pytest.approx(6.0)
+
+        runner.pace = 5.0
+        model.run_for(2.0)
+        assert runner.position == pytest.approx(16.0)
+
+    def test_rate_change_is_still_signalled_as_name_rate(
+        self, model: TramModel
+    ) -> None:
+        """Ensure `<name>_rate` still names the CHANGED signal of the rate."""
+
+        class Runner(Agent, HasEmitters):
+            pace = Observable(fallback_value=3.0)
+            position = ContinuousState(fallback_value=0.0, rate=lambda a: a.pace)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.position = 0.0
+
+        assert ObservableSignals.CHANGED in set(Runner.observables["position_rate"])
+
+        runner = Runner(model)
+        received = []
+
+        def on_rate_change(message) -> None:
+            received.append((message.name, message.signal_type))
+
+        runner.observe("position_rate", ObservableSignals.CHANGED, on_rate_change)
+        runner.pace = 5.0
+
+        assert received == [("position_rate", ObservableSignals.CHANGED)]
+
 
 class TestRateResolutionFailures:
     """Validates which AttributeErrors are absorbed as init races and which propagate."""
@@ -485,13 +769,56 @@ class TestCyclicalDependency:
         computed = type(tram).position._get_state(tram)["rate_computed"]
 
         # Stand in for being inside an evaluation that has already read position.
-        monkeypatch.setattr(signals_core, "CURRENT_COMPUTED", computed)
-        signals_core.PROCESSING_SIGNALS.add(_hashable_signal(tram, "position"))
-        try:
-            with pytest.raises(ValueError, match="Cyclical dependency"):
-                tram.position = 1.0
-        finally:
-            signals_core.PROCESSING_SIGNALS.clear()
+        monkeypatch.setattr(
+            signals_core,
+            "_EVALUATIONS",
+            [(computed, {_hashable_signal(tram, "position")}, True)],
+        )
+        with pytest.raises(ValueError, match="Cyclical dependency"):
+            tram.position = 1.0
+
+    def test_chained_states_read_inside_a_computed_property(
+        self, model: TramModel
+    ) -> None:
+        """Rates evaluated inside another computation are not mistaken for cycles."""
+
+        class Reporter(Tram):
+            @computed_property
+            def distance_left(self) -> float:
+                # reading position evaluates its rate, which reads speed, which
+                # evaluates the rate of speed
+                return 100.0 - self.position
+
+        tram = Reporter(model, initial_acceleration=1.0)
+        model.run_for(4)
+        assert tram.distance_left == pytest.approx(92.0)
+        tram.acceleration = 0.0
+        model.run_for(1)
+        assert tram.distance_left == pytest.approx(88.0)
+
+    def test_computed_property_writes_a_state_twice(self, model: TramModel) -> None:
+        """A computation may write a state twice while the state has a subscriber."""
+
+        class Battery(Agent, HasEmitters):
+            charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.changes = []
+                self.observe("charge", ObservableSignals.CHANGED, self.record_change)
+
+            def record_change(self, signal) -> None:
+                self.changes.append(signal.additional_kwargs["new"])
+
+            @computed_property
+            def recharged(self) -> float:
+                self.charge = 5.0
+                self.charge = 8.0
+                return self.charge
+
+        battery = Battery(model)
+        assert battery.recharged == 8.0
+        assert battery.changes == [5.0, 8.0]
 
 
 class TestThresholdRemoval:
@@ -526,6 +853,83 @@ class TestThresholdBinding:
         Tram.__dict__["_cruise"].__set_name__(Tram, "_cruise")
 
         assert Tram._continuous_thresholds.count("_cruise") == 1
+
+    def test_inherited_threshold_uses_the_rate_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """A subclass's rate applies even when another state is assigned first."""
+        machine = ThirstyMachine(model, fuel=12.0)
+
+        assert ThirstyMachine.fuel.get_rate(machine) == -3.0
+        assert machine.dry == 4.0
+
+        model.run_until(2.0)
+        assert machine.fuel == 6.0
+
+        model.run_until(20.0)
+        assert machine.stopped_at == 4.0
+
+    def test_inherited_threshold_uses_the_fallback_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """A subclass's fallback value applies when the state is never assigned."""
+        machine = SmallMachine(model)
+
+        assert machine.fuel == 6.0
+        assert machine.dry == 6.0
+
+    def test_replacing_a_watched_state_with_something_else_raises(
+        self, model: TramModel
+    ) -> None:
+        """A subclass cannot replace a watched state with something that is not a ContinuousState."""
+
+        class Gauge(Machine):
+            fuel = Observable(fallback_value=12.0)
+
+        with pytest.raises(
+            TypeError,
+            match="Threshold 'dry' watches the ContinuousState 'fuel', but Gauge "
+            "has no ContinuousState named 'fuel'",
+        ):
+            Gauge(model)
+
+    def test_inherited_threshold_uses_the_limit_a_subclass_overrides(
+        self, model: TramModel
+    ) -> None:
+        """An inherited Threshold reads the limit Observable the subclass declares."""
+
+        class Tank(Machine):
+            reserve = Observable(fallback_value=2.0)
+            low = Threshold(
+                state=Machine.fuel, limit=reserve, callback="stop", direction="falling"
+            )
+
+        class CautiousTank(Tank):
+            reserve = Observable(fallback_value=4.0)
+
+        assert Tank(model).low == 10.0
+        assert CautiousTank(model).low == 8.0
+
+    def test_replacing_a_limit_with_something_else_raises(
+        self, model: TramModel
+    ) -> None:
+        """A subclass cannot replace a limit Observable with something that is not one."""
+
+        class Tank(Machine):
+            reserve = Observable(fallback_value=2.0)
+            low = Threshold(
+                state=Machine.fuel, limit=reserve, callback="stop", direction="falling"
+            )
+
+        class FixedTank(Tank):
+            reserve = 4.0
+
+        with pytest.raises(
+            TypeError,
+            match="Threshold 'low' takes its limit from the Observable 'reserve', "
+            "but FixedTank has no Observable named 'reserve'",
+        ):
+            FixedTank(model)
 
     def test_threshold_binding_does_not_replace_continuous_state(
         self, monkeypatch: pytest.MonkeyPatch
@@ -580,6 +984,21 @@ class TestThresholdBinding:
         assert agent.triggered
 
 
+class TestThresholdDirection:
+    """Validates that a Threshold only accepts the documented directions."""
+
+    @pytest.mark.parametrize("direction", ["up", "Rising", "rise", ""])
+    def test_unknown_direction_raises(self, direction: str) -> None:
+        """Ensure a misspelt direction is rejected where the Threshold is declared."""
+        level = ContinuousState(fallback_value=0.0, rate=1.0)
+
+        with pytest.raises(
+            ValueError,
+            match=f"direction must be 'rising', 'falling' or 'crossing', got {direction!r}",
+        ):
+            Threshold(state=level, limit=3.0, callback="on_full", direction=direction)
+
+
 class TestApexRejection:
     """Validates that a tangent apex is rejected under the 'crossing' direction."""
 
@@ -618,7 +1037,7 @@ class TestApexRejection:
 
         # When model.time + time_to_cross overflows float64, mark as never-crosses.
         overflow_model = TramModel()
-        overflow_model.time = 1e308
+        overflow_model._set_time(1e308)
         overflow_tram = Tram(overflow_model)
         overflow_tram.speed = 1.0
         overflow_tram.brake_point = 1e308
@@ -687,3 +1106,120 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+
+@pytest.mark.parametrize("cost", [-1.0, 2.0])
+def test_threshold_cannot_change_while_time_advancing(cost):
+    """A TIME_ADVANCING handler can't move or drop the event of a threshold.
+
+    With a cost of -1 the level never reaches the limit, and with a cost of 2
+    it reaches it earlier. Both would change the events.
+    """
+
+    class Tank(Agent, HasEmitters):
+        cost = Observable(fallback_value=1.0)
+        level = ContinuousState(fallback_value=10.0, rate=lambda self: -self.cost)
+        empty = Threshold(level, 0.0, "on_empty", "falling")
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.level = 10.0
+
+        def on_empty(self):
+            pass
+
+    model = Model(rng=1)
+    tank = Tank(model)
+
+    def change_cost(signal):
+        if model.time == 3:
+            tank.cost = cost
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, change_cost)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(15)
+
+    assert model.time == 3.0
+    assert tank.empty == 10.0
+    assert not tank._empty_event.CANCELED
+
+
+def test_threshold_schedules_nothing_on_a_stopped_model():
+    """States can be read and set on a stopped model, but no crossing is scheduled."""
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+        empty = Threshold(charge, 0.0, "on_empty", "falling")
+
+        def on_empty(self):
+            pass
+
+    model = Model(rng=1)
+    used = Battery(model)
+    assert used.charge == 10.0
+    assert used.empty == 10.0
+    model.run_for(3)
+    model.stop()
+
+    # the first read of a state sets up its threshold
+    unused = Battery(model)
+    assert unused.charge == 10.0
+    assert unused.empty == math.inf
+
+    assert used.charge == 7.0
+    used.charge = 5.0
+    assert used.charge == 5.0
+    assert used.empty == math.inf
+    assert used._empty_event is None
+
+
+class _Leak(Agent, HasEmitters):
+    """Loses its level at a rate that can change."""
+
+    drain = Observable(fallback_value=1.0)
+    level = ContinuousState(100.0, rate=lambda agent: -agent.drain)
+
+
+@pytest.mark.parametrize("read_inside", [False, True])
+def test_rate_changed_inside_batch_applies_from_now(read_inside):
+    """The old rate counts until the change, also if the state is read in the batch."""
+    model = Model()
+    agent = _Leak(model)
+    assert agent.level == 100
+    model.run_for(10)
+    with agent.batch():
+        agent.drain = 5.0
+        if read_inside:
+            assert agent.level == pytest.approx(90)
+
+    assert agent.level == pytest.approx(90)
+    model.run_for(2)
+    assert agent.level == pytest.approx(80)
+
+
+def test_handler_reads_a_state_whose_rate_changed():
+    """The old rate counts until the change, also if a handler reads the state first."""
+    model = Model()
+    agent = _Leak(model)
+    assert agent.level == 100
+    seen = []
+
+    def read(signal):
+        seen.append(agent.level)
+
+    agent.observe("drain", ObservableSignals.CHANGED, read)
+    model.run_for(10)
+    agent.drain = 5.0
+
+    assert seen == [pytest.approx(90)]
+    model.run_for(2)
+    assert agent.level == pytest.approx(80)
+
+
+def test_rate_applies_from_the_start_when_first_read_later():
+    """A rate that wasn't evaluated yet counts from when the state was set up."""
+    model = Model()
+    agent = _Leak(model)
+    _Leak.level._get_state(agent)
+    model.run_for(10)
+    assert agent.level == pytest.approx(90)

@@ -22,6 +22,7 @@ combining agent-based modeling with event scheduling.
 from __future__ import annotations
 
 import itertools
+import logging
 import math
 import warnings
 from collections.abc import Callable
@@ -31,10 +32,14 @@ from heapq import heapify, heappop, heappush, nsmallest
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
+from mesa.mesa_logging import create_module_logger
 from mesa.utils import check_time, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Model
+
+
+_mesa_logger = create_module_logger()
 
 
 def _name_of(function: Callable[..., Any]) -> str:
@@ -60,6 +65,23 @@ def _track_owner(
     return True, _name_of(unwrapped), ref(owner)
 
 
+def _describe(function: Callable[..., Any]) -> str:
+    """Name a callback in a log message: its function, and its agent's id if any.
+
+    Only called once DEBUG is enabled, so building the name costs nothing otherwise.
+    """
+    unwrapped, owner = get_owner(function)
+    name = _name_of(unwrapped)
+    unique_id = getattr(owner, "unique_id", None)
+    return name if unique_id is None else f"{name} of agent {unique_id}"
+
+
+def _log_debug(message: str, time: float, *args: Any) -> None:
+    """Log at DEBUG with the model time as ``record.model_time``."""
+    # stacklevel=2 so the record points at the caller, not at this helper
+    _mesa_logger.debug(message, time, *args, extra={"model_time": time}, stacklevel=2)
+
+
 def _is_owner_gone(agent_owned: bool, agent_ref: ReferenceType[Any] | None) -> bool:
     """Return whether the agent owning a dead callable was removed or collected.
 
@@ -70,6 +92,11 @@ def _is_owner_gone(agent_owned: bool, agent_ref: ReferenceType[Any] | None) -> b
         return False
     agent = agent_ref() if agent_ref is not None else None
     return agent is None or agent._removed
+
+
+def _is_owner_removed(function: Callable[..., Any]) -> bool:
+    """Return whether the callable is owned by an agent that was removed."""
+    return bool(getattr(get_owner(function)[1], "_removed", False))
 
 
 def _warn_callable_collected(name: str, what: str) -> None:
@@ -114,8 +141,8 @@ class Event:
         RuntimeWarning is emitted instead. A callable is owned by an agent when it
         is a method of the agent itself, or a functools.partial of one. Such a
         partial can be collected while its agent is still in the model, which also
-        emits the warning. Keep it on the agent to prevent this, for example
-        ``self._graze = partial(self.graze, 2)``. A method of
+        emits the warning. To pass arguments, use ``function_args`` and
+        ``function_kwargs`` instead of a partial. A method of
         an object the agent holds (e.g. ``self.brain.decide``) is not: that object
         is collected with the agent, so the warning appears when the agent is
         removed. Scheduling a method of the agent that calls the component avoids
@@ -169,28 +196,49 @@ class Event:
         """Execute this event."""
         if not self._canceled:
             fn = self.fn() if self.fn is not None else None
+            debug = _mesa_logger.isEnabledFor(logging.DEBUG)
             if fn is None:
                 # An agent that was removed is collected right away, so a dead
                 # reference to its method is expected and stays silent.
                 if not _is_owner_gone(self._agent_owned, self._agent_ref):
                     _warn_callable_collected(self._fn_name, "event")
-            elif not getattr(get_owner(fn)[1], "_removed", False):
+                elif debug:
+                    _log_debug(
+                        "t=%s dropped event %s: its agent is gone",
+                        self.time,
+                        self.unique_id,
+                    )
+            elif not _is_owner_removed(fn):
+                # A generator's event logs the call itself, once it knows the call
+                # happens: its function may belong to an agent removed meanwhile.
+                if debug and not isinstance(get_owner(fn)[1], EventGenerator):
+                    _log_debug("t=%s executing %s", self.time, _describe(fn))
                 fn(*self.function_args, **self.function_kwargs)
+            elif debug:
+                _log_debug(
+                    "t=%s dropped %s: its agent was removed", self.time, _describe(fn)
+                )
 
     def cancel(self) -> None:
-        """Cancel this event."""
+        """Cancel this event.
+
+        Raises:
+            RuntimeError: If the event is in an event list that is locked.
+        """
         if self._canceled:
             return
+
+        owner = self._owner() if self._owner is not None else None
+        if owner is not None and owner._lock_message is not None:
+            raise RuntimeError(owner._lock_message)
 
         self._canceled = True
         self.fn = None
         self.function_args = []
         self.function_kwargs = {}
 
-        if self._owner is not None:
-            owner = self._owner()
-            if owner is not None:
-                owner._on_cancellation()
+        if owner is not None:
+            owner._on_cancellation()
 
     def __lt__(self, other: Event) -> bool:
         """Define a total ordering for events to be used by the heapq."""
@@ -205,6 +253,9 @@ class Event:
         state = self.__dict__.copy()
         # Convert weak reference back to strong reference for pickling
         fn = self.fn() if self.fn is not None else None
+        # Before the callable: if deepcopy reaches the object of a method through its
+        # partial, it makes a second copy of that partial there, and this one is lost.
+        state["_method_strong"] = get_owner(fn)[0]
         state["_fn_strong"] = fn
         state["fn"] = None  # Don't pickle the weak reference
         state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
@@ -214,11 +265,14 @@ class Event:
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state after unpickling."""
+        state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
         agent = state.pop("_agent_strong")
+        # In a cycle, EventList.__setstate__ may already have restored the owner.
+        owner = getattr(self, "_owner", None)
         self.__dict__.update(state)
         self._agent_ref = ref(agent) if agent is not None else None
-        self._owner = None
+        self._owner = owner
 
         # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
         Event._ids = itertools.count(max(next(Event._ids), self.unique_id + 1))
@@ -307,8 +361,8 @@ class EventGenerator:
     Notes:
         Event generators use a weak reference to the callable. Therefore, you cannot pass a lambda function in fn.
         A simulation event where the callable no longer exists (e.g., because the agent has been removed from the model)
-        cancels the generator silently. If you want to use functools.partial, keep the partial for as long as the generator
-        runs, for example on the agent: ``self._graze = partial(self.graze, 2)``. A local variable is not enough.
+        cancels the generator silently. To pass arguments, use ``function_args`` and ``function_kwargs`` of
+        ``model.schedule_recurring()``: the generator holds them and passes them to every call.
         If a callable that no agent owns is garbage-collected, the generator is canceled with a RuntimeWarning instead.
         The same happens if a partial of an agent's method is collected while the agent is still in the model.
         A callable is owned by an agent when it is a method of the agent itself, or a functools.partial of one. A method
@@ -329,21 +383,26 @@ class EventGenerator:
         function: Callable[..., None],
         schedule: Schedule,
         priority: Priority = Priority.DEFAULT,
+        function_args: list[Any] | None = None,
+        function_kwargs: dict[str, Any] | None = None,
     ) -> None:
         """Initialize an EventGenerator.
 
         Args:
             model: The model this generator belongs to
-            function: The callable to execute for each generated event.
-                     Use functools.partial to bind arguments.
+            function: The callable to execute for each generated event
             schedule: The Schedule defining timing
             priority: Priority level for generated events
+            function_args: Positional arguments passed to every call
+            function_kwargs: Keyword arguments passed to every call
         """
         self.model = model
         self.function = create_callable_reference(function)
         self._agent_owned, self._fn_name, self._agent_ref = _track_owner(function)
         self.schedule = schedule
         self.priority = priority
+        self.function_args = function_args if function_args else []
+        self.function_kwargs = function_kwargs if function_kwargs else {}
 
         self._state: EventGeneratorState = EventGeneratorState.PENDING
         self._current_event: Event | None = None
@@ -410,26 +469,44 @@ class EventGenerator:
         # Check weakref HERE (execution time), not in property getter
         # This matches Event class behavior - weakref check during execution
         fn = self.function() if self.function is not None else None
-        if fn is None or getattr(get_owner(fn)[1], "_removed", False):
+        debug = _mesa_logger.isEnabledFor(logging.DEBUG)
+        if fn is None or _is_owner_removed(fn):
+            if debug and fn is not None:
+                _log_debug(
+                    "t=%s dropped %s: its agent was removed",
+                    self.model.time,
+                    _describe(fn),
+                )
+            elif debug and _is_owner_gone(self._agent_owned, self._agent_ref):
+                _log_debug(
+                    "t=%s dropped %s: its agent is gone",
+                    self.model.time,
+                    self._fn_name or "a collected callable",
+                )
             # Cancel the generator if weakref is dead or its agent was removed.
+            self._end(EventGeneratorState.CANCELED)
             # A dead callable is only worth a warning if its agent isn't gone: a
             # removed agent is collected right away, so it also shows up as dead.
             if fn is None and not _is_owner_gone(self._agent_owned, self._agent_ref):
                 _warn_callable_collected(self._fn_name, "event generator")
-            self._end(EventGeneratorState.CANCELED)
             return
 
+        if debug:
+            _log_debug("t=%s executing %s", self.model.time, _describe(fn))
         # Use up the count before the call, so a callback that pauses and
         # resumes this generator already sees the budget spent.
         self._execution_count += 1
         try:
-            fn()
+            fn(*self.function_args, **self.function_kwargs)
         finally:
             # Also after an exception, so one failing call doesn't silently
             # end the generator (and with it model.step()).
             if self._count_used_up():
                 if self.is_active:
                     self._end(EventGeneratorState.FINISHED)
+            elif _is_owner_removed(fn):
+                if self.is_active:
+                    self._end(EventGeneratorState.CANCELED)
             elif (
                 self._state is EventGeneratorState.ACTIVE
                 and self._current_event is None
@@ -437,6 +514,25 @@ class EventGenerator:
                 # The callback didn't pause, cancel or resume it. If both the
                 # callback and the interval raise, the interval's error
                 # surfaces, with the callback's as its context.
+                self._schedule_following()
+
+    def _continue_in_copy(self) -> None:
+        """Schedule the next execution if the model was copied during this one.
+
+        That normally happens once the callback has returned, but a copy doesn't
+        have the call that is running, so there it never returns.
+        """
+        if self._state is EventGeneratorState.ACTIVE and self._current_event is None:
+            fn = self.function() if self.function is not None else None
+            if self._count_used_up():
+                self._end(EventGeneratorState.FINISHED)
+            elif (
+                _is_owner_gone(self._agent_owned, self._agent_ref)
+                if fn is None  # nothing else in the copy refers to a removed agent
+                else _is_owner_removed(fn)
+            ):
+                self._end(EventGeneratorState.CANCELED)
+            else:
                 self._schedule_following()
 
     def _schedule_following(self) -> bool:
@@ -450,6 +546,9 @@ class EventGenerator:
             Exception: Whatever computing the interval raised; the generator
                 is then FAILED.
         """
+        if self.schedule.end is not None and self.model.time >= self.schedule.end:
+            self._end(EventGeneratorState.FINISHED)
+            return False
         try:
             next_time = self.model.time + self._get_interval()
         except Exception:
@@ -484,6 +583,8 @@ class EventGenerator:
             self._current_event.cancel()
             self._current_event = None
         self._state = state
+        self.function_args = []
+        self.function_kwargs = {}
         self.model._event_generators.discard(self)
 
     def _start(self) -> EventGenerator:
@@ -498,6 +599,7 @@ class EventGenerator:
         Raises:
             ValueError: If the generator was already started, or if
                 schedule.start is in the past.
+            RuntimeError: If the model has been stopped.
         """
         if self._state is not EventGeneratorState.PENDING:
             raise ValueError(
@@ -511,6 +613,8 @@ class EventGenerator:
                 f"Start time is {self.schedule.start}, current time is {self.model.time}"
             )
 
+        self.model._event_list._check_unlocked()
+        self.model._check_not_stopped()
         self._state = EventGeneratorState.ACTIVE
         self.model._event_generators.add(self)
         if self.schedule.start is None:
@@ -531,6 +635,7 @@ class EventGenerator:
         """
         if self._state is not EventGeneratorState.ACTIVE:
             return False
+        self.model._event_list._check_unlocked()
 
         self._state = EventGeneratorState.PAUSED
         if self._current_event is not None:
@@ -552,6 +657,7 @@ class EventGenerator:
         Raises:
             ValueError: If the generator is in a final state, or wasn't
                 started by the model.
+            RuntimeError: If the model has been stopped.
             Exception: Whatever a callable interval raised, or ValueError if
                 it returned an invalid interval; the generator is then FAILED.
         """
@@ -562,6 +668,8 @@ class EventGenerator:
                 f"Cannot resume a generator in {self._state.name} state; only "
                 f"a PAUSED generator can be resumed."
             )
+        self.model._event_list._check_unlocked()
+        self.model._check_not_stopped()
         if self._count_used_up():
             self._end(EventGeneratorState.FINISHED)
             return False
@@ -580,6 +688,7 @@ class EventGenerator:
             EventGeneratorState.FAILED,
         ):
             return False
+        self.model._event_list._check_unlocked()
         self._end(EventGeneratorState.CANCELED)
         return True
 
@@ -587,6 +696,7 @@ class EventGenerator:
         """Prepare state for pickling."""
         state = self.__dict__.copy()
         fn = self.function() if self.function is not None else None
+        state["_method_strong"] = get_owner(fn)[0]  # see Event.__getstate__
         state["_fn_strong"] = fn
         state["function"] = None
         state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
@@ -596,8 +706,12 @@ class EventGenerator:
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state after unpickling."""
         # Keep strong references alive during entire method
+        state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
         agent = state.pop("_agent_strong")
+        # Generators pickled before arguments were supported have none
+        state.setdefault("function_args", [])
+        state.setdefault("function_kwargs", {})
 
         # Update state first (keeps references alive)
         self.__dict__.update(state)
@@ -631,6 +745,10 @@ class EventList:
 
     COMPACTION_RATIO: float = 0.25
 
+    # While set, adding, canceling or clearing events raises a RuntimeError with
+    # this message. The model sets it while it sends TIME_ADVANCING.
+    _lock_message: str | None = None
+
     def __init__(self):
         """Initialize an event list."""
         self._events: list[Event] = []
@@ -643,6 +761,8 @@ class EventList:
         """Prepare state for pickling."""
         state = self.__dict__.copy()
         state["_self_ref"] = None  # Weak references cannot be pickled
+        # A copy made while TIME_ADVANCING is sent is not itself sending it
+        state.pop("_lock_message", None)
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -669,8 +789,13 @@ class EventList:
                 would then occupy several heap slots while ``cancel()`` only
                 counts it once, so the canceled total, ``len()`` and
                 ``is_empty()`` would all drift apart.
+            RuntimeError: If the event list is locked.
 
         """
+        # checked inline rather than with _check_unlocked, since this runs for
+        # every scheduled event
+        if self._lock_message is not None:
+            raise RuntimeError(self._lock_message)
         if event.CANCELED:
             raise ValueError(
                 "Cannot add a canceled event to an event list. Cancellation is "
@@ -686,6 +811,11 @@ class EventList:
         event._owner = self._self_ref
         heappush(self._events, event)
 
+    def _check_unlocked(self) -> None:
+        """Raise if the event list is locked."""
+        if self._lock_message is not None:
+            raise RuntimeError(self._lock_message)
+
     def _on_cancellation(self) -> None:
         """Record a canceled event, compacting the heap once they dominate it.
 
@@ -699,7 +829,7 @@ class EventList:
             self.compact()
 
     def peek_ahead(self, n: int = 1) -> list[Event]:
-        """Look at the first n non-canceled event in the event list.
+        """Look at the first n non-canceled events in the event list.
 
         Args:
             n (int): The number of events to look ahead
@@ -711,16 +841,24 @@ class EventList:
             IndexError: If the eventlist is empty
 
         Notes:
-            this method can return a list shorted then n if the number of non-canceled events on the event list
-            is less than n.
+            This method can return a list shorter than n if the number of
+            non-canceled events on the event list is less than n. Canceled
+            events at the front of the list are dropped on the way, so looking
+            at the next event only costs O(1) on average.
 
         """
-        # look n events ahead
-        if self.is_empty():
+        events = self._events
+        while events and events[0].CANCELED:
+            heappop(events)
+            self._n_canceled -= 1
+
+        if not events:
             raise IndexError("event list is empty")
+        if n == 1:
+            return [events[0]]
 
         # Filter out canceled events and get n smallest in correct chronological order
-        return nsmallest(n, (e for e in self._events if not e.CANCELED))
+        return nsmallest(n, (e for e in events if not e.CANCELED))
 
     def pop_event(self) -> Event:
         """Pop the first element from the event list."""
@@ -783,7 +921,12 @@ class EventList:
             event.cancel()
 
     def clear(self) -> None:
-        """Clear the event list."""
+        """Clear the event list.
+
+        Raises:
+            RuntimeError: If the event list is locked.
+        """
+        self._check_unlocked()
         # Detach the events, so a later cancel() is not counted against this list.
         for event in self._events:
             event._owner = None
