@@ -201,6 +201,21 @@ def test_copy(model, copy_model):
     assert clone.fired == [(45, 20)]
 
 
+def test_stopped_model(model):
+    """States can be read and changed on a stopped model, but nothing is scheduled."""
+    sheep = Sheep(model)
+    model.run_for(10)
+    model.stop()
+    assert sheep.energy.value == 90
+
+    sheep.energy.value = 50
+    sheep.energy.rate = -2
+    sheep.hungry.limit = 30
+    assert (sheep.energy.value, sheep.energy.rate) == (50, -2)
+    assert Sheep(model).energy.value == 100
+    assert sheep.hungry._event is None
+
+
 def test_validation(model):
     """A rejected assignment changes nothing."""
     sheep = Sheep(model)
