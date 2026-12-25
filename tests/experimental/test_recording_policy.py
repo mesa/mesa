@@ -30,12 +30,16 @@ from mesa.model import Model
         {"interval": math.nan},
         {"start_time": math.inf},
         {"end_time": math.nan},
+        {"interval": None, "start_time": 5},
+        {"interval": None, "end_time": 5},
+        {"interval": None, "repeat_unchanged": False},
     ],
 )
 def test_policy_rejects_invalid_arguments(kwargs):
     """Interval must be finite and positive, start_time finite and not negative.
 
-    end_time must come after start_time, and may be infinite.
+    end_time must come after start_time, and may be infinite. Without an interval,
+    the other arguments would do nothing.
     """
     with pytest.raises(ValueError):
         RecordingPolicy(**kwargs)
@@ -44,6 +48,13 @@ def test_policy_rejects_invalid_arguments(kwargs):
 def test_policy_accepts_an_infinite_end_time():
     """An infinite end_time means recording never stops."""
     assert RecordingPolicy(end_time=math.inf).find_due_times(None, 0, 2) == [0, 1]
+
+
+def test_policy_without_an_interval_has_no_recording_times():
+    """With interval=None nothing is due, also not at the end of a run."""
+    policy = RecordingPolicy(interval=None)
+    assert policy.find_due_times(None, 0, 100) == []
+    assert policy.find_due_times(None, 100, 100, include_new_time=True) == []
 
 
 def test_policy_cannot_be_changed():

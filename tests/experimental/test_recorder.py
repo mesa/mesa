@@ -1113,24 +1113,24 @@ def test_sql_recorder_store_empty_list():
     assert len(df) == 0
 
 
-def test_sql_recorder_dataset_name_with_double_quote():
-    """A dataset name containing a double quote is escaped in SQL identifiers."""
+def test_sql_recorder_field_name_with_double_quote():
+    """A field name containing a double quote is escaped in SQL identifiers."""
     model = Model()
     MockAgent.create_agents(model, 2, [1.0, 2.0])
     for agent in model.agents:
         setattr(agent, 'siz"e', 3)
-    model.states.track_agents(model.agents, 'we"ird', fields=["value", 'siz"e'])
+    state = model.states.track_agents(model.agents, "weird", ["value", 'siz"e'])
 
     recorder = SQLRecorder(model, db_path=":memory:")
-    recorder.record(model.states['we"ird'])
+    recorder.record(state)
     recorder.record_now()
 
-    df = recorder.datasets['we"ird'].to_pandas()
+    df = recorder.datasets["weird"].to_pandas()
     assert sorted(df["value"].tolist()) == [1.0, 2.0]
     assert df['siz"e'].tolist() == [3, 3]
-    assert recorder.summary()['we"ird']["rows"] == 2
-    recorder.clear('we"ird')
-    assert len(recorder.datasets['we"ird'].to_pandas()) == 0
+    assert recorder.summary()["weird"]["rows"] == 2
+    recorder.clear("weird")
+    assert len(recorder.datasets["weird"].to_pandas()) == 0
 
 
 def test_sql_recorder_numpy_with_time_column():
@@ -2309,6 +2309,139 @@ def test_name_of_a_dataset_is_used_once(kind, tmp_path):
 
     assert dataset.policy == RecordingPolicy()
     assert dataset.to_pandas()["time"].tolist() == [0.0]
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize(
+    ("name", "error", "match"),
+    [
+        ("", ValueError, "can't be the name"),
+        (" agents", ValueError, "can't be the name"),
+        ("agents\n", ValueError, "can't be the name"),
+        ("agents/monthly", ValueError, "can't be the name"),
+        ("../agents", ValueError, "can't be the name"),
+        ("agents: monthly", ValueError, "can't be the name"),
+        ('"agents"', ValueError, "can't be the name"),
+        ("agents.monthly", ValueError, "can't be the name"),
+        ("SQLite_agents", ValueError, "can't be the name"),
+        ("Agents", ValueError, "named 'agents', which only differs in case"),
+        (123, TypeError, "must be a string"),
+    ],
+)
+def test_names_are_refused_by_every_recorder(kind, name, error, match, tmp_path):
+    """A name that one of the recorders can't use raises at once in all of them."""
+    model, state = _model_with_state()
+    recorder = _recorder_for(kind, model, tmp_path)
+    recorder.record(state)
+    with pytest.raises(error, match=match):
+        recorder.record(state, name=name)
+    assert list(recorder.datasets) == ["agents"]
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize(
+    "name", ["a", "7", "_agents", "agents-per day_2", "Zürich", "羊", "sqlite"]
+)
+def test_names_work_in_every_recorder(kind, name, tmp_path):
+    """A name that is accepted can be written and read by all recorders."""
+    model, state = _model_with_state()
+    recorder = _recorder_for(kind, model, tmp_path)
+    recorder.record(state)
+    dataset = recorder.record(state, name=name)
+    model.run_for(2)
+    if kind == "json":
+        recorder.save_to_json()
+        assert (tmp_path / f"{name}.json").exists()
+    assert dataset.to_pandas()["time"].tolist() == [0.0, 1.0]
+
+
+def test_state_with_an_unusable_name_can_be_recorded_under_another():
+    """The name of a state isn't limited, only that of a dataset."""
+    model = Model()
+    ValueAgent(model)
+    state = model.states.track_agents(model.agents, "agents/all", ["value"])
+    recorder = Recorder(model)
+    with pytest.raises(ValueError, match="another name with the name argument"):
+        recorder.record(state)
+    assert recorder.record(state, name="agents").name == "agents"
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+def test_record_now_takes_names(kind, tmp_path):
+    """record_now records one, several or all datasets, and leaves the others."""
+    model, state = _model_with_state()
+    recorder = _recorder_for(kind, model, tmp_path)
+    for name in ("a", "b", "c"):
+        recorder.record(state, name=name, interval=100)
+
+    model.run_until(10)
+    recorder.record_now("a")
+    model.run_until(20)
+    recorder.record_now(["a", "b"])
+    model.run_until(30)
+    recorder.record_now([])
+    model.run_until(40)
+    recorder.record_now()
+
+    times = {
+        name: dataset.to_pandas()["time"].tolist()
+        for name, dataset in recorder.datasets.items()
+    }
+    assert times == {"a": [0, 10, 20, 40], "b": [0, 20, 40], "c": [0, 40]}
+
+
+def test_record_now_with_an_unknown_name_records_nothing():
+    """All names are checked before anything is recorded."""
+    model, state = _model_with_state()
+    recorder = Recorder(model)
+    dataset = recorder.record(state)
+    with pytest.raises(KeyError, match="monthly"):
+        recorder.record_now(["agents", "monthly"])
+    assert len(dataset.to_pandas()) == 0
+
+
+def test_record_now_skips_a_disabled_dataset():
+    """Disabled means that nothing is recorded, also if the dataset is named."""
+    model, state = _model_with_state()
+    recorder = Recorder(model)
+    dataset = recorder.record(state)
+    recorder.disable_dataset("agents")
+    recorder.record_now("agents")
+    assert len(dataset.to_pandas()) == 0
+    recorder.enable_dataset("agents")
+    recorder.record_now("agents")
+    assert len(dataset.to_pandas()) == 1
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+def test_without_an_interval_only_record_now_records(kind, tmp_path):
+    """interval=None records nothing by itself, also not when the run stops."""
+    model, state = _model_with_state()
+    recorder = _recorder_for(kind, model, tmp_path)
+    dataset = recorder.record(state, interval=None)
+    model.run_until(31)
+    assert len(dataset.to_pandas()) == 0
+    recorder.record_now()
+    recorder.record_now()  # replaces the one at the same time
+    model.run_until(59.5)
+    recorder.record_now()
+    model.run_until(100)
+    model.stop()
+    assert dataset.to_pandas()["time"].tolist() == [31.0, 59.5]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_without_an_interval_only_record_now_records(recorder_cls, tmp_path):
+    """The rows of a table are then not recorded when the run stops either."""
+    model = EventModel(recorder_cls, tmp_path)
+    by_hand = model.recorder.record(model.events, name="by hand", interval=None)
+    model.run_for(3)
+    model.recorder.record_now("by hand")
+    model.run_for(3)
+    model.stop()
+    df = by_hand.to_pandas()
+    assert set(df["time"]) == {3.0}
+    assert len(df) < len(model.recorder.datasets["events"].to_pandas())
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)

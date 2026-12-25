@@ -408,6 +408,19 @@ class MyModel(Model):
 
 - Ref: [Issue #4879](https://github.com/mesa/mesa/issues/4879)
 
+### `model.states` is used by Mesa
+Every model now has the attribute `states`, with the states that can be recorded by the new data collection. Assigning to `self.states` raises an `AttributeError`, and a model class that defines its own `states` raises a `TypeError`. If your model keeps states of its own, use another name for them.
+
+```python
+# Old
+self.states = ["susceptible", "infected", "recovered"]
+
+# New
+self.agent_states = ["susceptible", "infected", "recovered"]
+```
+
+- Ref: [PR #5168](https://github.com/mesa/mesa/pull/5168)
+
 ### `model.running` and `Model.run_model()` replaced by `stop()`
 If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Assigning to `self.running` still creates an attribute, but Mesa no longer checks it.
 

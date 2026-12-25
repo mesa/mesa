@@ -37,12 +37,22 @@ wealth.to_pandas()  # or wealth.to_arrow()
 
 A dataset can be read at any time, also during a run. `recorder.datasets` gives all datasets of a recorder by name.
 
-A state can be recorded more than once. Each recording gives its own dataset. A dataset gets the name of its state, so the second one needs a name of its own. That is also the name of the file or table in a recorder that writes to files or a database:
+A dataset keeps its recorder in memory, and with it the model and all its agents. If you do many runs and only need the data, keep the result of `to_pandas()` or `to_arrow()` instead of the dataset.
+
+A state can be recorded more than once. Each recording gives its own dataset. A dataset gets the name of its state, so the second one needs a name of its own:
 
 ```python
 daily = recorder.record(wealth_state)
 monthly = recorder.record(wealth_state, name="monthly_wealth", interval=30)
 ```
+
+The name of a dataset is also the name of its file or table, in a recorder that writes to files or a database. So `record` raises an error for a name that doesn't follow these rules:
+
+- It consists of letters, digits, spaces, `_` and `-`, and starts and ends with a letter, a digit or `_`.
+- It doesn't start with `sqlite_`.
+- It differs from the other names in the recorder in more than upper and lower case.
+
+These rules are the same for every recorder, also if it only keeps data in memory. You can therefore switch to another recorder without changing any names. If a state has a name that doesn't fit, give the dataset another one with `name`.
 
 Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
 
@@ -72,7 +82,17 @@ recorder.record(wealth_state, policy=weekly)
 
 A `Recorder` or `JSONRecorder` can keep only the last snapshots of each dataset with `window_size`. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created. To record at another moment, call `recorder.record_now()`.
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created.
+
+To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them. Use `interval=None` for a dataset that should only be recorded in this way:
+
+```python
+recorder.record(wealth_state, interval=7)
+recorder.record(wealth_state, name="peaks", interval=None)
+
+model.run_until(31)
+recorder.record_now("peaks")
+```
 
 ## Locations
 

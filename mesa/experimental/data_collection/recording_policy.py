@@ -1,7 +1,7 @@
 """RecordingPolicy, which decides when a state is recorded.
 
 A policy defines a fixed grid of recording times, ``start_time + k * interval``
-for k = 0, 1, 2, ..., up to ``end_time``. Each time is computed from
+for k = 0, 1, 2, ..., up to ``end_time``. Without an interval there are none. Each time is computed from
 ``start_time``, so rounding errors don't build up over a long run.
 
 A recorder asks the policy which grid times are due whenever model time is about
@@ -33,7 +33,10 @@ class RecordingPolicy:
     """When to record a state.
 
     Attributes:
-        interval: time between two recordings.
+        interval: time between two recordings, or None to record nothing
+            automatically. The state is then only recorded when you call
+            ``record_now()`` of the recorder, and the other arguments can't be
+            used.
         start_time: the first time to record.
         end_time: the last time that can be recorded, or None to record until
             the run ends.
@@ -67,15 +70,30 @@ class RecordingPolicy:
         Share one policy between states::
 
             weekly = RecordingPolicy(interval=7)
+
+        Only record when ``recorder.record_now()`` is called::
+
+            RecordingPolicy(interval=None)
     """
 
-    interval: int | float = 1
+    interval: int | float | None = 1
     start_time: int | float = 0
     end_time: int | float | None = None
     repeat_unchanged: bool = True
 
     def __post_init__(self):
         """Check the policy."""
+        if self.interval is None:
+            if (self.start_time, self.end_time, self.repeat_unchanged) != (
+                0,
+                None,
+                True,
+            ):
+                raise ValueError(
+                    "with interval=None nothing is recorded automatically, so "
+                    "start_time, end_time and repeat_unchanged can't be used"
+                )
+            return
         check_time(self.interval, "interval")
         check_time(self.start_time, "start_time")
         if self.end_time is not None:
@@ -114,8 +132,10 @@ class RecordingPolicy:
 
         Returns:
             The due grid times, in order. With ``repeat_unchanged=False``, at most
-            the first of them.
+            the first of them. Without an interval, there are none.
         """
+        if self.interval is None:
+            return []
         tolerance = _TIME_TOLERANCE
 
         # the first grid index at or after current_time, within the tolerance
@@ -157,6 +177,8 @@ class RecordingPolicy:
         ``record_now()`` at, say, 0.30000000000000004 has the same time as the grid
         time 0.3, and replaces it or is replaced by it.
         """
+        if self.interval is None:
+            return time
         index = max(0, self._find_index(time))
         grid_time = self._find_time(index)
         if abs(grid_time - time) <= _TIME_TOLERANCE:
