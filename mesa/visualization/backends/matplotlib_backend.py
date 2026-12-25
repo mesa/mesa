@@ -803,12 +803,23 @@ class MatplotlibBackend(AbstractRenderer):
 
             # Add colorbar if requested
             if portrayal.colorbar:
-                norm = Normalize(vmin=vmin, vmax=vmax)
-                sm = ScalarMappable(norm=norm, cmap=cmap)
+                ticks = None
+                if vmin == vmax:
+                    # Colorbar expands equal limits, so keep the layer's single color.
+                    sm = ScalarMappable(
+                        norm=Normalize(vmin, vmin), cmap=ListedColormap([cmap(0.0)])
+                    )
+                    ticks = [vmin]
+                else:
+                    norm = Normalize(vmin=vmin, vmax=vmax)
+                    sm = ScalarMappable(norm=norm, cmap=cmap)
                 sm.set_array([])
                 label = portrayal.colorbar_label
                 cbar = self.ax.get_figure().colorbar(
-                    sm, ax=self.ax, label=layer_name if label is None else label
+                    sm,
+                    ax=self.ax,
+                    label=layer_name if label is None else label,
+                    ticks=ticks,
                 )
                 self._active_colorbars.append(cbar)
         return self.ax, cbar
