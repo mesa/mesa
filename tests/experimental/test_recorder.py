@@ -1,5 +1,6 @@
 """Tests for Recorders."""
 
+import gc
 import json
 import os
 import sqlite3
@@ -1114,24 +1115,24 @@ def test_sql_recorder_store_empty_list():
     assert len(df) == 0
 
 
-def test_sql_recorder_dataset_name_with_double_quote():
-    """A dataset name containing a double quote is escaped in SQL identifiers."""
+def test_sql_recorder_field_name_with_double_quote():
+    """A field name containing a double quote is escaped in SQL identifiers."""
     model = Model()
     MockAgent.create_agents(model, 2, [1.0, 2.0])
     for agent in model.agents:
         setattr(agent, 'siz"e', 3)
-    model.states.track_agents(model.agents, 'we"ird', fields=["value", 'siz"e'])
+    state = model.states.track_agents(model.agents, "weird", ["value", 'siz"e'])
 
     recorder = SQLRecorder(model, db_path=":memory:")
-    recorder.record(model.states['we"ird'])
+    recorder.record(state)
     recorder.record_now()
 
-    df = recorder.datasets['we"ird'].to_pandas()
+    df = recorder.datasets["weird"].to_pandas()
     assert sorted(df["value"].tolist()) == [1.0, 2.0]
     assert df['siz"e'].tolist() == [3, 3]
-    assert recorder.summary()['we"ird']["rows"] == 2
-    recorder.clear('we"ird')
-    assert len(recorder.datasets['we"ird'].to_pandas()) == 0
+    assert recorder.summary()["weird"]["rows"] == 2
+    recorder.clear("weird")
+    assert len(recorder.datasets["weird"].to_pandas()) == 0
 
 
 def test_sql_recorder_numpy_with_time_column():
@@ -2194,6 +2195,139 @@ def test_name_of_a_dataset_is_used_once(kind, tmp_path):
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize(
+    ("name", "error", "match"),
+    [
+        ("", ValueError, "can't be the name"),
+        (" agents", ValueError, "can't be the name"),
+        ("agents\n", ValueError, "can't be the name"),
+        ("agents/monthly", ValueError, "can't be the name"),
+        ("../agents", ValueError, "can't be the name"),
+        ("agents: monthly", ValueError, "can't be the name"),
+        ('"agents"', ValueError, "can't be the name"),
+        ("agents.monthly", ValueError, "can't be the name"),
+        ("SQLite_agents", ValueError, "can't be the name"),
+        ("Agents", ValueError, "named 'agents', which only differs in case"),
+        (123, TypeError, "must be a string"),
+    ],
+)
+def test_names_are_refused_by_every_recorder(kind, name, error, match, tmp_path):
+    """A name that one of the recorders can't use raises at once in all of them."""
+    model, state = _model_with_state()
+    recorder = _recorder_for(kind, model, tmp_path)
+    recorder.record(state)
+    with pytest.raises(error, match=match):
+        recorder.record(state, name=name)
+    assert list(recorder.datasets) == ["agents"]
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize(
+    "name", ["a", "7", "_agents", "agents-per day_2", "Zürich", "羊", "sqlite"]
+)
+def test_names_work_in_every_recorder(kind, name, tmp_path):
+    """A name that is accepted can be written and read by all recorders."""
+    model, state = _model_with_state()
+    recorder = _recorder_for(kind, model, tmp_path)
+    recorder.record(state)
+    dataset = recorder.record(state, name=name)
+    model.run_for(2)
+    if kind == "json":
+        recorder.save_to_json()
+        assert (tmp_path / f"{name}.json").exists()
+    assert dataset.to_pandas()["time"].tolist() == [0.0, 1.0]
+
+
+def test_state_with_an_unusable_name_can_be_recorded_under_another():
+    """The name of a state isn't limited, only that of a dataset."""
+    model = Model()
+    ValueAgent(model)
+    state = model.states.track_agents(model.agents, "agents/all", ["value"])
+    recorder = Recorder(model)
+    with pytest.raises(ValueError, match="another name with the name argument"):
+        recorder.record(state)
+    assert recorder.record(state, name="agents").name == "agents"
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+def test_record_now_takes_names(kind, tmp_path):
+    """record_now records one, several or all datasets, and leaves the others."""
+    model, state = _model_with_state()
+    recorder = _recorder_for(kind, model, tmp_path)
+    for name in ("a", "b", "c"):
+        recorder.record(state, name=name, interval=100)
+
+    model.run_until(10)
+    recorder.record_now("a")
+    model.run_until(20)
+    recorder.record_now(["a", "b"])
+    model.run_until(30)
+    recorder.record_now([])
+    model.run_until(40)
+    recorder.record_now()
+
+    times = {
+        name: dataset.to_pandas()["time"].tolist()
+        for name, dataset in recorder.datasets.items()
+    }
+    assert times == {"a": [0, 10, 20, 40], "b": [0, 20, 40], "c": [0, 40]}
+
+
+def test_record_now_with_an_unknown_name_records_nothing():
+    """All names are checked before anything is recorded."""
+    model, state = _model_with_state()
+    recorder = Recorder(model)
+    dataset = recorder.record(state)
+    with pytest.raises(KeyError, match="monthly"):
+        recorder.record_now(["agents", "monthly"])
+    assert len(dataset.to_pandas()) == 0
+
+
+def test_record_now_skips_a_disabled_dataset():
+    """Disabled means that nothing is recorded, also if the dataset is named."""
+    model, state = _model_with_state()
+    recorder = Recorder(model)
+    dataset = recorder.record(state)
+    recorder.disable_dataset("agents")
+    recorder.record_now("agents")
+    assert len(dataset.to_pandas()) == 0
+    recorder.enable_dataset("agents")
+    recorder.record_now("agents")
+    assert len(dataset.to_pandas()) == 1
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+def test_without_an_interval_only_record_now_records(kind, tmp_path):
+    """interval=None records nothing by itself, also not when the run stops."""
+    model, state = _model_with_state()
+    recorder = _recorder_for(kind, model, tmp_path)
+    dataset = recorder.record(state, interval=None)
+    model.run_until(31)
+    assert len(dataset.to_pandas()) == 0
+    recorder.record_now()
+    recorder.record_now()  # replaces the one at the same time
+    model.run_until(59.5)
+    recorder.record_now()
+    model.run_until(100)
+    model.stop()
+    assert dataset.to_pandas()["time"].tolist() == [31.0, 59.5]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_without_an_interval_only_record_now_records(recorder_cls, tmp_path):
+    """The rows of a table are then not recorded when the run stops either."""
+    model = EventModel(recorder_cls, tmp_path)
+    by_hand = model.recorder.record(model.events, name="by hand", interval=None)
+    model.run_for(3)
+    model.recorder.record_now("by hand")
+    model.run_for(3)
+    model.stop()
+    df = by_hand.to_pandas()
+    assert set(df["time"]) == {3.0}
+    assert len(df) < len(model.recorder.datasets["events"].to_pandas())
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
 def test_one_state_recorded_at_two_intervals(kind, tmp_path):
     """Each recording of a state has its own policy and its own data."""
     model, state = _model_with_state()
@@ -2459,3 +2593,121 @@ def test_state_first_read_by_the_recording_at_the_end():
     data = recorder.datasets["batteries"].to_pandas()
     assert data["time"].tolist() == [3.0]
     assert data["charge"].tolist() == [10.0]
+
+
+# ============================================================
+# Several runs that write to the same output
+# ============================================================
+
+
+class _Run(Model):
+    """A model that records its own number, to tell runs apart."""
+
+    def __init__(self, recorder_cls, tmp_path, run):
+        """Initialize the model, with a recorder for the given kind of output."""
+        super().__init__(rng=42)
+        self.run_number = run
+        state = self.states.track_model("runs", "run_number")
+        if recorder_cls is SQLRecorder:
+            self.recorder = SQLRecorder(self, db_path=str(tmp_path / "runs.sqlite"))
+        else:
+            self.recorder = ParquetRecorder(self, output_dir=tmp_path)
+        self.recorder.record(state)
+
+    def read_runs(self):
+        """Return the recorded run numbers, which also writes what is buffered."""
+        return self.recorder.datasets["runs"].to_pandas()["run_number"].tolist()
+
+
+SHARED_OUTPUT_RECORDERS = [ParquetRecorder, SQLRecorder]
+
+
+@pytest.mark.parametrize("recorder_cls", SHARED_OUTPUT_RECORDERS)
+@pytest.mark.parametrize(
+    "use",
+    [
+        lambda model: model.read_runs(),
+        lambda model: model.recorder.clear(),
+        lambda model: model.recorder.summary(),
+        lambda model: (model.run_for(1), model.read_runs()),
+    ],
+    ids=["read", "clear", "summary", "record"],
+)
+def test_replaced_data_raises(recorder_cls, use, tmp_path):
+    """An old dataset raises after a new run, and leaves the new data alone."""
+    old = _Run(recorder_cls, tmp_path, 1)
+    old.run_for(2)
+    assert old.read_runs() == [1, 1]
+
+    new = _Run(recorder_cls, tmp_path, 2)
+    assert old.read_runs() == [1, 1]  # nothing is replaced until the first write
+    new.run_for(3)
+    assert new.read_runs() == [2, 2, 2]
+
+    with pytest.raises(RuntimeError, match=r"'runs' in .* was replaced by another"):
+        use(old)
+    assert new.read_runs() == [2, 2, 2]
+    new.recorder.clear()
+    assert new.read_runs() == []
+
+
+def test_parquet_overwrite_of_replaced_data_raises(tmp_path):
+    """Replacing a snapshot that is already in the file also checks the file."""
+    old = _Run(ParquetRecorder, tmp_path, 1)
+    old.recorder.record_now()
+    old.read_runs()
+    old.recorder.record_now()  # replaces the snapshot in its own file
+    assert old.read_runs() == [1]
+    new = _Run(ParquetRecorder, tmp_path, 2)
+    new.recorder.record_now()
+    new.read_runs()
+
+    with pytest.raises(RuntimeError, match="was replaced"):
+        old.recorder.record_now()
+
+
+@pytest.mark.parametrize("recorder_cls", SHARED_OUTPUT_RECORDERS)
+def test_clear_leaves_output_that_was_never_written_to(recorder_cls, tmp_path):
+    """Clearing a new recorder doesn't delete the data of an earlier run."""
+    old = _Run(recorder_cls, tmp_path, 1)
+    old.run_for(2)
+    old.read_runs()
+    new = _Run(recorder_cls, tmp_path, 2)
+    new.recorder.clear()
+    assert old.read_runs() == [1, 1]
+    new.run_for(1)
+    assert new.read_runs() == [2]
+
+
+def test_parquet_late_write_does_not_replace_a_newer_run(tmp_path):
+    """Rows written when a recorder is cleaned up don't replace newer data."""
+    path = tmp_path / "runs.parquet"
+
+    def _read():
+        return pq.read_table(path)["run_number"].to_pylist()
+
+    first = _Run(ParquetRecorder, tmp_path, 1)
+    first.run_for(2)  # only in the buffer
+    second = _Run(ParquetRecorder, tmp_path, 2)
+    second.run_for(2)
+    second.read_runs()
+    del first
+    gc.collect()
+    assert _read() == [2, 2]
+
+    # without a newer run, the rows replace what was there before
+    third = _Run(ParquetRecorder, tmp_path, 3)
+    third.run_for(2)
+    del third
+    gc.collect()
+    assert _read() == [3, 3]
+
+    # also if the recorder was cleared, which deletes its own file
+    fourth = _Run(ParquetRecorder, tmp_path, 4)
+    fourth.run_for(1)
+    fourth.read_runs()
+    fourth.recorder.clear()
+    fourth.run_for(2)
+    del fourth
+    gc.collect()
+    assert _read() == [4, 4]

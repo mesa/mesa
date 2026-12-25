@@ -27,7 +27,9 @@ recorders store the same snapshots, so their datasets agree.
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -43,6 +45,52 @@ if TYPE_CHECKING:
     from mesa import Model
 
     from .state import State
+
+
+def _check_dataset_name(name: str, used_names: Iterable[str]) -> None:
+    """Raise if a recorder can't use this name for a new dataset.
+
+    Depending on the recorder, the name of a dataset is also the name of a file, a
+    folder or a table in a database, on any operating system. The rule is the same
+    for every recorder, so you can switch to another recorder without having to
+    change names:
+
+    - A name consists of letters (of any language), digits, spaces, ``_`` and
+      ``-``. It starts and ends with a letter, a digit or ``_``. So it can't point
+      to another folder, and has no characters that Windows doesn't allow in the
+      name of a file.
+    - It doesn't start with ``sqlite_``, which SQLite keeps for itself.
+    - It differs from the other names in more than upper and lower case, because
+      SQLite, and usually Windows and macOS too, treat such names as the same.
+
+    Args:
+        name: the name to check
+        used_names: the names of the datasets that the recorder already has
+
+    Raises:
+        TypeError: if the name is not a string
+        ValueError: if the name breaks one of the rules, or is already used
+    """
+    if not isinstance(name, str):
+        raise TypeError(f"the name of a dataset must be a string, got {name!r}")
+    if not re.fullmatch(r"\w([\w -]*\w)?", name) or name.lower().startswith("sqlite_"):
+        raise ValueError(
+            f"{name!r} can't be the name of a dataset. Use letters, digits, spaces, "
+            "'_' and '-', start and end with a letter, a digit or '_', and don't "
+            "start with 'sqlite_'. Give the dataset another name with the name "
+            "argument of record"
+        )
+    for used_name in used_names:
+        if name.casefold() == used_name.casefold():
+            reason = (
+                ""
+                if name == used_name
+                else f", which only differs in case from {name!r}"
+            )
+            raise ValueError(
+                f"This recorder already has a dataset named '{used_name}'{reason}. "
+                "Give the new dataset another name with the name argument of record"
+            )
 
 
 @dataclass
@@ -86,6 +134,10 @@ class Dataset:
     A dataset reads its data from the recorder, so it can be used during a run and
     always holds what has been recorded so far. It is empty until time first
     advances.
+
+    A dataset keeps its recorder in memory, and with it the model and all its
+    agents. If you do many runs and only need the data, keep the result of
+    ``to_pandas()`` or ``to_arrow()`` instead of the dataset.
 
     Attributes:
         recorder: the recorder that stores the data.
@@ -153,6 +205,13 @@ class BaseRecorder(ABC):
         A state can be recorded more than once, for example every day and every
         month. Each recording gives its own dataset, which needs its own name.
 
+        The name of a dataset can have letters, digits, spaces, ``_`` and ``-``. It
+        starts and ends with a letter, a digit or ``_``, and doesn't start with
+        ``sqlite_``. Two names in one recorder can't differ only in upper and lower
+        case. Some recorders use the name for a file or a table, but the rule is the
+        same for all of them, so you can switch to another recorder without changing
+        names.
+
         Args:
             state: the state to record
             name: the name of the dataset. Without one, it gets the name of the state.
@@ -166,10 +225,11 @@ class BaseRecorder(ABC):
             the recorded dataset
 
         Raises:
-            TypeError: if both a policy and arguments for one are given, or
-                ``policy`` is not a RecordingPolicy
-            ValueError: if the state is not one of the states of this model, or
-                this recorder already has a dataset with this name
+            TypeError: if both a policy and arguments for one are given,
+                ``policy`` is not a RecordingPolicy, or the name is not a string
+            ValueError: if the state is not one of the states of this model, the
+                name can't be used, or this recorder already has a dataset with
+                this name
             RuntimeError: if the state has been closed
 
         Examples:
@@ -177,6 +237,7 @@ class BaseRecorder(ABC):
 
                 wealth = recorder.record(wealth_state, interval=5)
                 model.run_for(100)
+                model.stop()  # also records the final state, at time 100
                 wealth.to_pandas()
 
             Record the same state every day and every month::
@@ -189,6 +250,12 @@ class BaseRecorder(ABC):
                 weekly = RecordingPolicy(interval=7)
                 recorder.record(economy_state, policy=weekly)
                 recorder.record(wealth_state, policy=weekly)
+
+            Record a state only when you ask for it::
+
+                peaks = recorder.record(wealth_state, name="peaks", interval=None)
+                model.run_until(31)
+                recorder.record_now("peaks")
         """
         if policy is None:
             policy = RecordingPolicy(**kwargs)
@@ -203,12 +270,7 @@ class BaseRecorder(ABC):
         self._check_state(state)
         if name is None:
             name = state.name
-        if name in self._recordings:
-            raise ValueError(
-                f"This recorder already has a dataset named '{name}'. To record "
-                f"state '{state.name}' as well, give the new dataset another name "
-                "with the name argument"
-            )
+        _check_dataset_name(name, self._recordings)
         self._initialize_dataset_storage(name, state)
         self._recordings[name] = _Recording(state, policy)
         return Dataset(self, name)
@@ -341,15 +403,42 @@ class BaseRecorder(ABC):
                 whenever two snapshots land on the same ``time``.
         """
 
-    def record_now(self) -> None:
-        """Record every enabled dataset now, whatever its policy.
+    def record_now(self, names: str | Iterable[str] | None = None) -> None:
+        """Record datasets now, whatever their policy.
 
         Normally you don't need to call this, because states are recorded at the
         times their policy gives. A snapshot taken here doesn't change those times.
         If a policy later records the same time, it replaces this snapshot, and a
         second ``record_now()`` at the same time also replaces it.
+
+        Args:
+            names: the name of the dataset to record, or several names. Without
+                it, every dataset is recorded. A dataset that is disabled is
+                skipped, also if you name it.
+
+        Raises:
+            KeyError: if this recorder has no dataset with one of the names.
+                Nothing is recorded then.
+
+        Examples:
+            Record one, some or all datasets::
+
+                recorder.record_now("wealth")
+                recorder.record_now(["wealth", "economy"])
+                recorder.record_now()
         """
-        for name, recording in self._recordings.items():
+        if names is None:
+            names = self._recordings
+        elif isinstance(names, str):
+            names = [names]
+        else:
+            names = list(names)
+        for name in names:
+            if name not in self._recordings:
+                raise KeyError(f"Dataset '{name}' not found")
+
+        for name in names:
+            recording = self._recordings[name]
             if recording.enabled:
                 # a time within rounding of a grid time gets that grid time, so
                 # the two replace each other
