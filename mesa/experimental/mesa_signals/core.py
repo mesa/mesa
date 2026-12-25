@@ -360,12 +360,12 @@ class ComputedState(_HasOwner):
         Returns:
             The states that were not dirty yet, each with its old value.
         """
-        if self.is_dirty:
+        owner = self.owner
+        # A handler may have removed the owner while a signal still has to reach this
+        if self.is_dirty or owner is None:
             return []
         self.is_dirty = True
-        dependents = self.owner._mark_computed_dirty(
-            self.name, ObservableSignals.CHANGED
-        )
+        dependents = owner._mark_computed_dirty(self.name, ObservableSignals.CHANGED)
         return [(self, self.value), *dependents]
 
     def _set_dirty_from_explicit_dependency(self) -> list[tuple[ComputedState, Any]]:
@@ -464,7 +464,8 @@ class ComputedState(_HasOwner):
         return {
             "owner": self.owner,
             "name": self.name,
-            "func": None if is_computed_prop else self.func,
+            # Without an owner, the function is never called again
+            "func": None if is_computed_prop or self.owner is None else self.func,
             "_from_computed_property": is_computed_prop,
             "value": self.value,
             "is_dirty": self.is_dirty,

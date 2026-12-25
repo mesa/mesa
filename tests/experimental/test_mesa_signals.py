@@ -2726,6 +2726,53 @@ def test_handler_removes_agent_before_its_computed_property_is_marked(batched):
     assert len(model.agents) == 0
 
 
+class Firm(Agent, HasEmitters):
+    """Agent with a computed property; defined here so pickle can find it."""
+
+    @computed_property
+    def profit(self):
+        """Depends on two values of the model."""
+        return self.model.price - self.model.wage
+
+
+class Economy(Model):
+    """Model whose handler removes agents and then does something else."""
+
+    price = Observable(fallback_value=2)
+    wage = Observable(fallback_value=1)
+
+    def close_firms(self, signal):
+        """Remove the firms with a loss, and change a value they depended on."""
+        self.agents.select(lambda firm: firm.profit < 0).do("remove")
+        self.wage = 0
+
+    def close_and_save(self, signal):
+        """Remove a firm and pickle the model."""
+        next(iter(self.agents)).remove()
+        self.saved = pickle.dumps(self)
+
+
+def test_handler_removes_agents_and_changes_another_value():
+    """The computed property of a freed agent can still get a signal."""
+    model = Economy(rng=42)
+    Firm.create_agents(model, 2)
+    model.observe("price", ObservableSignals.CHANGED, model.close_firms)
+    assert model.agents.get("profit") == [1, 1]
+    model.price = 0
+    assert len(model.agents) == 0
+
+
+def test_handler_removes_agent_and_pickles_the_model():
+    """The computed property of a freed agent doesn't get in the way of pickle."""
+    model = Economy(rng=42)
+    Firm.create_agents(model, 2)
+    model.observe("price", ObservableSignals.CHANGED, model.close_and_save)
+    assert model.agents.get("profit") == [1, 1]
+    model.price = 0
+    restored = pickle.loads(model.saved)  # noqa: S301
+    assert restored.agents.get("profit") == [-1]
+
+
 def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
     """A dirty computed property whose parents are unchanged is not recomputed."""
     calls = []
