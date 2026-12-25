@@ -1,5 +1,6 @@
 # noqa: D100
 import contextlib
+import copy
 import functools
 import os
 import warnings
@@ -531,6 +532,9 @@ class MatplotlibBackend(AbstractRenderer):
             own_norm = not isinstance(numeric_color_norm, Normalize)
             if own_norm:
                 numeric_color_norm = ScalarMappable(norm=numeric_color_norm).norm
+            else:
+                # A copy, so limits the user left open follow the agents in every frame
+                numeric_color_norm = copy.deepcopy(numeric_color_norm)
             # Share the scale across groups; image colors do not contribute.
             numeric_color_norm.autoscale_None(np.ma.masked_invalid(numeric_values))
             if own_norm:
