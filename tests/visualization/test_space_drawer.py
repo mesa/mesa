@@ -962,6 +962,25 @@ def test_matplotlib_grid_line_style_aliases(
         assert lines.get_linestyles() == [(0, None)]
 
 
+@pytest.mark.parametrize(
+    ("width_key", "style_key"),
+    [("linewidth", "linestyle"), ("lw", "ls")],
+)
+def test_matplotlib_continuous_line_style_aliases(
+    continuous_space, width_key, style_key
+):
+    """Native Matplotlib aliases override the continuous space border styling."""
+    ax = Figure().add_subplot()
+
+    ContinuousSpaceDrawer(continuous_space).draw_matplotlib(
+        ax, **{width_key: 3, style_key: "--"}
+    )
+
+    for spine in ax.spines.values():
+        assert spine.get_linewidth() == 3
+        assert spine.get_linestyle() == "--"
+
+
 def test_visualization_imports_without_networkx():
     """The viz extra does not install networkx, so importing the viz must not need it."""
     code = (
