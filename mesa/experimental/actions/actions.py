@@ -660,10 +660,9 @@ class Action:
         else:
             self._settle(ActionState.FAILED, self.on_fail)
 
-    @property
-    def _log_label(self) -> str:
-        """Which action this is, for the log messages of its events."""
-        return f"action {self.name!r} of agent {self.agent.unique_id}"
+    def __str__(self) -> str:
+        """Return the name of the action and its agent."""
+        return f"{self.name} of agent {self.agent.unique_id}"
 
     def __repr__(self) -> str:
         """Return string representation."""

@@ -96,8 +96,8 @@ def test_executed_events_name_the_function_its_agent_and_the_time(debug):
     model.run_until(4)
     executed = [m for m in messages(debug) if "executing Walker" in m]
     assert executed == [
-        f"t=2 executing Walker.walk of agent {walker.unique_id}",
-        f"t=3 executing Walker.walk of agent {walker.unique_id}",
+        f"t=2 executing Walker.walk (Walker, agent_id = {walker.unique_id})",
+        f"t=3 executing Walker.walk (Walker, agent_id = {walker.unique_id})",
     ]
     times = [
         r.model_time for r in debug.records if "executing Walker" in r.getMessage()
@@ -127,10 +127,10 @@ def test_an_event_of_an_action_names_the_action_and_its_agent(debug):
     first.start_action(Graze(first, duration=3))
     second.start_action(Action(second, duration=3, name="move to food"))
     model.run_until(3)
-    assert [m for m in messages(debug) if " of action " in m] == [
-        f"t=1.0 executing Graze.look_around of action 'Graze' of agent {first.unique_id}",
-        f"t=3.0 executing Action._do_complete of action 'Graze' of agent {first.unique_id}",
-        f"t=3.0 executing Action._do_complete of action 'move to food' of agent {second.unique_id}",
+    assert [m for m in messages(debug) if " of agent " in m] == [
+        f"t=1.0 executing Graze.look_around (Graze of agent {first.unique_id})",
+        f"t=3.0 executing Action._do_complete (Graze of agent {first.unique_id})",
+        f"t=3.0 executing Action._do_complete (move to food of agent {second.unique_id})",
     ]
 
 
@@ -199,9 +199,7 @@ def test_an_event_of_a_removed_agent_is_logged_as_dropped(debug):
     walker.remove()  # still referenced here, so its method is alive
     model.run_until(2)
     dropped = [m for m in messages(debug) if "dropped" in m]
-    assert dropped == [
-        f"t=1 dropped Walker.walk of agent {walker.unique_id}: its agent was removed"
-    ]
+    assert dropped == [f"t=1 dropped Walker.walk ({walker}): its agent was removed"]
 
 
 def test_an_event_of_a_collected_agent_is_logged_as_dropped(debug):
@@ -238,7 +236,7 @@ def test_a_generator_of_a_removed_agent_is_logged_as_dropped(debug):
     counter.remove()
     model.run_until(3)
     assert counter.calls == generator.execution_count == 1
-    name = f"Counter.count of agent {counter.unique_id}"
+    name = f"Counter.count ({counter})"
     assert [m for m in messages(debug) if "Counter.count" in m] == [
         f"t=1.0 executing {name}",
         f"t=2.0 dropped {name}: its agent was removed",
@@ -300,6 +298,6 @@ def test_records_point_at_the_code_that_logged_them(debug):
     assert [(r.getMessage(), r.funcName) for r in executing] == [
         ("t=1.0 executing Clock.step", "_execute_and_reschedule"),
         ("t=2.0 executing Clock.step", "_execute_and_reschedule"),
-        (f"t=2 executing Walker.walk of agent {walker.unique_id}", "execute"),
+        (f"t=2 executing Walker.walk ({walker})", "execute"),
     ]
     assert {r.filename for r in executing} == {"events.py"}
