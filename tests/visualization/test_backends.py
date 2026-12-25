@@ -2868,6 +2868,7 @@ def _altair_fill_domain(spec):
         pytest.param((0, 1, np.inf), {"vmin": 0.5}, (0.5, 1), id="infinite-vmin"),
         pytest.param((0, 1, np.inf), {}, (0, 1), id="infinite-no-bounds"),
         pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 6), id="nan-vmin-above-data"),
+        pytest.param((-2, 0, 1), {}, (-2, 1), id="negative"),
     ],
 )
 def test_agent_color_range_matches_across_backends(colors, bounds, expected):
