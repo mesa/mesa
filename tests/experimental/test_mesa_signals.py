@@ -3339,3 +3339,56 @@ def test_cross_object_computed_exception_during_batch_clears_queued_signals():
 
     assert seen_net == [(50, 90), (100, 90)]
     assert not office._unsent
+
+
+def test_computed_property_signals_keep_order_across_nested_changes():
+    """Multiple nested dependency changes deliver computed signals in order."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_income(signal):
+        _ = person.left
+        person.rent = 10
+
+    def on_rent(signal):
+        if person.rent == 10:
+            _ = person.left
+            person.rent = 20
+
+    def on_left(signal):
+        seen.append((signal.additional_kwargs["old"], person.left))
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("rent", ObservableSignals.CHANGED, on_rent)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [(50, 80), (100, 80), (90, 80)]
+    assert not person._unsent
+
+
+def test_computed_property_signals_keep_order_during_flush_mutation():
+    """Mutating a dependency inside a computed handler keeps remaining signals FIFO."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_income(signal):
+        _ = person.left
+        person.rent = 10
+
+    def on_left(signal):
+        old = signal.additional_kwargs["old"]
+        seen.append((old, person.left))
+        if old == 50:
+            person.rent = 20
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [(50, 90), (100, 80), (90, 80)]
+    assert not person._unsent
