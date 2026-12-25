@@ -1468,6 +1468,33 @@ def test_sql_recorder_fail_mode_casing_variant_fails_on_first_write(tmp_path):
     assert rows == [(0.0, 10)]
 
 
+def test_sql_recorder_rejects_dataset_names_differing_only_in_case():
+    """Two datasets whose names differ only in case would share one SQLite table."""
+    model = MockModel(n=3)
+    recorder = SQLDataRecorder(model)
+    model.data_registry.track_agents(model.agents, "sheep", "value").record(recorder)
+    dataset = model.data_registry.track_agents(model.agents, "Sheep", "value")
+    with pytest.raises(ValueError, match="same SQLite table as dataset 'sheep'"):
+        dataset.record(recorder)
+
+    model.run_for(2)
+    assert len(recorder.get_table_dataframe("sheep")) == 6
+    assert "Sheep" not in recorder.policies
+
+
+@pytest.mark.parametrize("fields", [["value", "Value"], ["Time"]])
+def test_sql_recorder_rejects_columns_differing_only_in_case(fields):
+    """Columns whose names differ only in case are one column in SQLite."""
+    model = MockModel(n=2)
+    for agent in model.agents:
+        agent.Value = agent.Time = 1
+    recorder = SQLDataRecorder(model)
+    model.data_registry.track_agents(model.agents, "agents", fields).record(recorder)
+    with pytest.raises(ValueError, match="are the same column in SQLite"):
+        recorder.collect()
+    assert not recorder.metadata["agents"]["table_created"]
+
+
 def test_sql_recorder_allows_if_exists_fail_for_new_table(tmp_path):
     """SQL if_exists='fail' allows recorder creation when no table exists."""
     recorder = SQLDataRecorder(

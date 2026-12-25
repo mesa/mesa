@@ -51,6 +51,11 @@ def _quote_identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _sql_name_key(name: str) -> str:
+    """Return ``name`` as SQLite compares identifiers: ASCII letters ignore case."""
+    return "".join(char.lower() if char.isascii() else char for char in name)
+
+
 def _check_window_size(window_size: int | None) -> int | None:
     """Return the window size, or raise if it is not a positive number or None."""
     if window_size is not None and window_size <= 0:
@@ -536,6 +541,15 @@ class SQLDataRecorder(BaseDataRecorder):
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize SQL table metadata."""
+        # SQLite table names ignore case, so "sheep" and "Sheep" would share a table
+        key = _sql_name_key(dataset_name)
+        for other in self.metadata:
+            if _sql_name_key(other) == key:
+                raise ValueError(
+                    f"Dataset '{dataset_name}' would be stored in the same SQLite "
+                    f"table as dataset '{other}', because SQLite table names "
+                    "ignore case; give one of them another name"
+                )
         if self.if_exists == "fail":
             exists = self.conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -598,6 +612,16 @@ class SQLDataRecorder(BaseDataRecorder):
 
     def _create_table(self, dataset_name: str, schema: pa.Schema) -> None:
         """Create the table for a dataset, with column types from the schema."""
+        # SQLite column names ignore case, so "wealth" and "Wealth" would clash
+        seen: dict[str, str] = {}
+        for column in schema.names:
+            other = seen.setdefault(_sql_name_key(column), column)
+            if other != column:
+                raise ValueError(
+                    f"Dataset '{dataset_name}' has columns '{other}' and '{column}', "
+                    "which are the same column in SQLite because column names "
+                    "ignore case; rename one of them"
+                )
         col_defs = ", ".join(
             f"{_quote_identifier(field.name)} {_SQL_TYPES.get(field.type, '')}".rstrip()
             for field in schema
