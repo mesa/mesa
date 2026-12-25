@@ -3530,3 +3530,22 @@ def test_altair_canvas_redraws_configured_structure():
         mark = renderer.canvas.to_dict()["mark"]
         assert mark["type"] == "rule"
         assert mark["strokeWidth"] == pytest.approx(width * 100 / 72)
+
+
+def test_altair_tooltip_mixed_safe_and_large_integers_stay_nominal():
+    """Mixing small ints and stringified large IDs keeps the tooltip nominal."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    for x, account in enumerate((5, 1234567890123456701)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[(x, 0)]
+        agent.account = account
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(tooltip={"account": agent.account})
+    )
+    spec = renderer.draw_agents().to_dict()
+    (tooltip,) = spec["encoding"]["tooltip"]
+    assert tooltip["type"] == "nominal"
+    rows = next(iter(spec["datasets"].values()))
+    assert {row["tooltip_account"] for row in rows} == {5, "1234567890123456701"}
