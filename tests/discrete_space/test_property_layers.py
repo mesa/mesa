@@ -64,8 +64,8 @@ def space(request):
     return SPACES[request.param]()
 
 
-def _copies(space):
-    return [copy.deepcopy(space), pickle.loads(pickle.dumps(space))]  # noqa: S301
+def _copies(obj):
+    return [copy.deepcopy(obj), pickle.loads(pickle.dumps(obj))]  # noqa: S301
 
 
 # ============================================================
@@ -139,6 +139,31 @@ def test_layers_survive_copy_and_pickle(space):
                 for neighbor in cell.connections.values():
                     assert neighbor is other[neighbor.coordinate]
     assert all(cell.sugar == 1.0 for cell in space)
+
+
+def test_copy_that_starts_at_an_occupied_cell(space):
+    """The agent in the cell leads to the space, which is then restored first."""
+    model = Model(rng=42)
+    model.space = space
+    space.create_property_layer("sugar", default_value=1)
+    agent = CellAgent(model)
+    agent.cell = space.all_cells.cells[1]
+
+    for cell in _copies(agent.cell):
+        (agent_copy,) = cell.agents
+        space_copy = agent_copy.model.space
+        assert agent_copy.cell is cell
+        assert space_copy is not space
+        assert space_copy[cell.coordinate] is cell
+        assert type(cell) is space_copy.cell_klass
+
+        assert cell.connections.keys() == agent.cell.connections.keys()
+        for neighbor in cell.connections.values():
+            assert space_copy[neighbor.coordinate] is neighbor
+
+        cell.sugar = 5
+        assert space_copy.sugar[cell.coordinate] == 5
+        assert agent.cell.sugar == 1
 
 
 def test_layers_of_two_spaces_are_separate(space):

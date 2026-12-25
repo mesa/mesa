@@ -349,11 +349,13 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         self.__dict__ = state
 
         self.cell_klass = self._create_cell_class(self.cell_klass)
+        self.cell_klass._restored_cells = self._cells
         for name in self.property_layers:
             self._set_layer_accessor(name)
 
         for cell in self._cells.values():
             cell.__class__ = self.cell_klass
-            cell.connections = {
-                key: self._cells[coord] for key, coord in cell.connections.items()
-            }
+            # If the copy started at a cell, that cell has no state yet. It then
+            # restores its own connections, see Cell.__setstate__.
+            if hasattr(cell, "connections"):
+                cell._restore_connections(self._cells)

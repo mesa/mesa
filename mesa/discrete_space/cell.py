@@ -15,7 +15,7 @@ environmental conditions.
 from __future__ import annotations
 
 from random import Random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, ClassVar
 from weakref import WeakSet
 
 import numpy as np
@@ -60,6 +60,10 @@ class Cell:
         "coordinate",  # Logical index
         "random",
     ]
+
+    # The cells of the space by coordinate. Only set on the class that a restored
+    # space makes for its cells, see DiscreteSpace.__setstate__.
+    _restored_cells: ClassVar[dict[Any, Cell] | None] = None
 
     @property
     def empty(self) -> bool:  # noqa: D102
@@ -333,6 +337,17 @@ class Cell:
             setattr(self, name, value)
         if self._position is not None:
             self._position.flags.writeable = False
+
+        # A copy that starts at this cell reaches the space through an agent in the
+        # cell, so the space was restored first and couldn't connect this cell yet.
+        if self._restored_cells is not None:
+            self._restore_connections(self._restored_cells)
+
+    def _restore_connections(self, cells: dict[Any, Cell]) -> None:
+        """Replace the coordinates in the connections by the cells themselves."""
+        self.connections = {
+            key: cells[coordinate] for key, coordinate in self.connections.items()
+        }
 
     def _clear_cache(self) -> None:
         """Invalidate all live neighborhood caches after a topology change.
