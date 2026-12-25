@@ -510,7 +510,7 @@ def test_tram_model():  # noqa: D103
     assert list(df.columns) == ["Position", "Speed", "Acceleration"]
     assert df["Speed"].max() <= scenario.cruise_speed + 1e-9
 
-    recorded = model.recorder.get_table_dataframe("tram_data")
+    recorded = model.recorder.datasets["tram_data"].to_pandas()
     assert list(recorded.columns) == [
         "time",
         "unique_id",

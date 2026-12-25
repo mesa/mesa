@@ -1,4 +1,4 @@
-"""RecordingPolicy, which decides when a dataset is recorded.
+"""RecordingPolicy, which decides when a state is recorded.
 
 A policy defines a fixed grid of recording times, ``start_time + k * interval``
 for k = 0, 1, 2, ..., up to ``end_time``. Each time is computed from
@@ -12,7 +12,7 @@ run pauses, for example between two ``run_until`` calls, therefore doesn't
 change which times are recorded.
 
 A policy doesn't change after it is created, so one policy can be shared by
-several datasets and recorders. What has been recorded so far is kept by the
+several states and recorders. What has been recorded so far is kept by the
 recorder, not by the policy.
 """
 
@@ -30,7 +30,7 @@ _TIME_TOLERANCE = 1e-9
 
 @dataclass(frozen=True)
 class RecordingPolicy:
-    """When to record a dataset.
+    """When to record a state.
 
     Attributes:
         interval: time between two recordings.
@@ -49,10 +49,10 @@ class RecordingPolicy:
             recorded until an event has run.
 
     If the run is stopped between two recording times, the rows of a table
-    dataset that aren't recorded yet are stored too, with the time of the stop
+    state that aren't recorded yet are stored too, with the time of the stop
     as their ``time``. This isn't done if the run stops before ``start_time`` or
     after ``end_time``, which drops every row added since the last recording
-    time, also the rows added before ``end_time``: a table dataset doesn't time
+    time, also the rows added before ``end_time``: a table state doesn't time
     its rows, so they can only be given the time of the stop.
 
     Examples:
@@ -64,7 +64,7 @@ class RecordingPolicy:
 
             RecordingPolicy(interval=5, start_time=100, end_time=500)
 
-        Share one policy between datasets::
+        Share one policy between states::
 
             weekly = RecordingPolicy(interval=7)
     """
@@ -154,7 +154,7 @@ class RecordingPolicy:
         """Return the grid time that ``time`` is within the tolerance of, if any.
 
         Otherwise ``time`` itself is returned. Used so that a snapshot taken by
-        ``collect()`` at, say, 0.30000000000000004 has the same time as the grid
+        ``record_now()`` at, say, 0.30000000000000004 has the same time as the grid
         time 0.3, and replaces it or is replaced by it.
         """
         index = max(0, self._find_index(time))

@@ -84,9 +84,9 @@ class Agent[M: Model]:
         self.unique_id = None
         self.model.register_agent(self)
 
-        # Only models with agent datasets pay for the registry call
-        registry = self.model.data_registry
-        if registry._agent_datasets:
+        # Only models with agent states pay for the registry call
+        registry = self.model.states
+        if registry._agent_states:
             try:
                 registry.add_agent(self)
             except Exception:
@@ -128,8 +128,8 @@ class Agent[M: Model]:
             # A removal handler may raise after deregistration has succeeded.
             # Finish cleanup without suppressing that exception.
             if self not in self.model.agents:
-                registry = self.model.data_registry
-                if registry._agent_datasets:
+                registry = self.model.states
+                if registry._agent_states:
                     registry.remove_agent(self)
 
                 for location in self._mesa_locations:

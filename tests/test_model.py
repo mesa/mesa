@@ -317,8 +317,8 @@ def test_remove_all_agents_keeps_datasets_open():
 
     model = Model(rng=42)
     model.count = 0
-    registry = model.data_registry
-    registry.track_model(model, "stats", fields=["count"])
+    registry = model.states
+    registry.track_model("stats", fields=["count"])
     Creature.create_agents(model, 5)
     registry.track_agents(
         model.agents_by_type[Creature], "creatures", fields=["fitness"]
@@ -462,6 +462,33 @@ def test_model_class_cannot_define_its_own_time():
     model = OnlyAnnotated(rng=1)
     model.run_for(2)
     assert model.time == 2
+
+
+def test_model_cannot_have_states_of_its_own():
+    """The name states is refused at once, not when the first agent is created."""
+
+    class SetInInit(Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.states = ["susceptible", "infected"]
+
+    class SetBeforeInit(Model):
+        def __init__(self):
+            self.states = ["susceptible", "infected"]
+            super().__init__(rng=1)
+
+    for model_class in (SetInInit, SetBeforeInit):
+        with pytest.raises(AttributeError, match="use another name"):
+            model_class()
+
+    with pytest.raises(TypeError, match="can't define its own states"):
+
+        class OnTheClass(Model):
+            states = ("susceptible", "infected")
+
+    model = Model(rng=1)
+    model.value = 3
+    assert model.states.track_model("own", "value").data == {"value": 3}
 
 
 def test_computed_property_follows_model_time():

@@ -498,9 +498,7 @@ def test_agent_remove_cleans_up_datasets():
         pass
 
     model = Model()
-    dataset = model.data_registry.track_agents_numpy(
-        DatasetAgent, "my_dataset", fields="x"
-    )
+    dataset = model.states.track_agents_numpy(DatasetAgent, "my_dataset", fields="x")
 
     agent = DatasetAgent(model)
     assert agent in dataset.active_agents
@@ -573,9 +571,7 @@ def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
         pass
 
     model = Model(rng=42)
-    dataset = model.data_registry.track_agents_numpy(
-        TestAgent, "tracked_agents", fields="x"
-    )
+    dataset = model.states.track_agents_numpy(TestAgent, "tracked_agents", fields="x")
     space = None
 
     if agent_cls is ContinuousSpaceAgent:
@@ -618,9 +614,7 @@ def test_remove_preserves_membership_when_deregistration_fails(
         pass
 
     model = Model(rng=42)
-    dataset = model.data_registry.track_agents_numpy(
-        TestAgent, "tracked_agents", fields="x"
-    )
+    dataset = model.states.track_agents_numpy(TestAgent, "tracked_agents", fields="x")
     space = None
 
     if agent_cls is ContinuousSpaceAgent:

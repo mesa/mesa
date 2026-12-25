@@ -22,12 +22,32 @@ This namespace contains experimental features. These are under development, and 
 
 ## Data Collection
 
-A dataset, such as a `ModelDataSet` or `AgentDataSet`, describes what can be observed, and `take_snapshot` captures it at one moment as an Arrow record batch. Recorders store these snapshots over time.
-
-Every column of a snapshot has one type, given by the schema of its dataset. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
+A state, such as a `ModelState` or `AgentState`, describes what can be observed, and `take_snapshot` captures it at one moment as an Arrow record batch. A recorder stores these snapshots over time. Its `record` method returns a `Dataset`, which holds the recorded history of one state:
 
 ```python
-model.data_registry.track_model(model, "economy", "mean_wealth")
+wealth_state = model.states.track_agents(model.agents, "wealth", "wealth")
+
+recorder = Recorder(model)
+wealth = recorder.record(wealth_state, interval=5)
+
+model.run_for(100)
+model.stop()
+wealth.to_pandas()  # or wealth.to_arrow()
+```
+
+A dataset can be read at any time, also during a run. `recorder.datasets` gives all datasets of a recorder by name.
+
+A state can be recorded more than once. Each recording gives its own dataset. A dataset gets the name of its state, so the second one needs a name of its own. That is also the name of the file or table in a recorder that writes to files or a database:
+
+```python
+daily = recorder.record(wealth_state)
+monthly = recorder.record(wealth_state, name="monthly_wealth", interval=30)
+```
+
+Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
+
+```python
+model.states.track_model("economy", "mean_wealth")
 # mean_wealth starts at 0, so its column becomes an int column,
 # and recording 0.5 later raises a TypeError
 ```
@@ -35,23 +55,24 @@ model.data_registry.track_model(model, "economy", "mean_wealth")
 Give such a field a type in the schema, or start it with a value of the right type:
 
 ```python
-model.data_registry.track_model(
-    model, "economy", "mean_wealth", schema={"mean_wealth": float}
+model.states.track_model(
+    "economy", "mean_wealth", schema={"mean_wealth": float}
 )
 ```
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `RecordingPolicy` decides when a recorder records a dataset. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several datasets:
+A `RecordingPolicy` decides when a recorder records a state. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several states:
 
 ```python
 weekly = RecordingPolicy(interval=7)
-recorder = DataRecorder(model, {"economy": weekly, "wealth": weekly})
+recorder.record(economy_state, policy=weekly)
+recorder.record(wealth_state, policy=weekly)
 ```
 
-A `DataRecorder` or `JSONDataRecorder` can keep only the last snapshots of each dataset with `window_size`. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
+A `Recorder` or `JSONRecorder` can keep only the last snapshots of each dataset with `window_size`. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created.
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created. To record at another moment, call `recorder.record_now()`.
 
 ## Locations
 
