@@ -309,32 +309,19 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 # nothing still due at this time runs
                 if self._stop_requested:
                     break
-        except BaseException as error:
-            # An exception ends the run for good. If a stop was already
-            # requested, finish it here: otherwise the model is left half
-            # stopped, with stopped still False and a later stop() returning
-            # without doing anything. The exception itself still reaches the
-            # caller.
-            if self._stop_requested:
-                # A handler of RUN_ENDED sees the same state as on a normal
-                # stop, where the finally below has already cleared the flag.
-                self._run_active = False
-                try:
-                    self._finish_stop()
-                except BaseException as stop_error:
-                    # The run ended with this error, so a failure while
-                    # finishing the stop is a note on it rather than a
-                    # replacement for it.
-                    error.add_note(
-                        "finishing the stop raised "
-                        f"{type(stop_error).__name__}: {stop_error}"
-                    )
-            raise
         finally:
             self._run_active = False
+            # A requested stop is finished here whether the loop ran to its
+            # end, broke out of it, or an exception is on its way out: leaving
+            # it half stopped would keep stopped False and make a later stop()
+            # return without doing anything. Handlers of RUN_ENDED see the
+            # same state as on a normal stop. If one of them fails, that error
+            # is raised with the error that ended the run chained to it.
+            if self._stop_requested:
+                self._finish_stop()
 
-        if self._stop_requested:
-            self._finish_stop()
+        if self._stopped:
+            # The finally above finished a stop, so time does not move past it.
             return
 
         self._set_time(until)

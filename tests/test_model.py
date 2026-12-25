@@ -148,8 +148,8 @@ def test_an_exception_without_a_stop_leaves_the_model_open():
     assert model.time == 2.0
 
 
-def test_an_error_while_finishing_the_stop_keeps_the_original_exception():
-    """A handler that fails on RUN_ENDED does not replace the original error."""
+def test_an_error_while_finishing_the_stop_is_raised_with_the_original_chained():
+    """A handler that fails on RUN_ENDED is raised with the original error chained."""
 
     class RaisingModel(Model):
         def step(self):
@@ -163,11 +163,11 @@ def test_an_error_while_finishing_the_stop_keeps_the_original_exception():
 
     model.observe("model", ModelSignals.RUN_ENDED, on_ended)
 
-    with pytest.raises(ValueError, match="boom") as excinfo:
+    with pytest.raises(RuntimeError, match="recorder failed") as excinfo:
         model.run_for(10)
 
-    notes = getattr(excinfo.value, "__notes__", [])
-    assert any("recorder failed" in note for note in notes), notes
+    assert isinstance(excinfo.value.__context__, ValueError)
+    assert str(excinfo.value.__context__) == "boom"
     assert model.stopped is True
 
 
