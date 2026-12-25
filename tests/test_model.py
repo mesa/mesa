@@ -240,6 +240,25 @@ def test_explicit_stop_after_step_requests_stop_and_raises():
     on_ended.assert_called_once()
 
 
+def test_running_points_to_stop():
+    """A Mesa 3 model that sets running to False raises instead of running on."""
+
+    class SelfStopping(Model):
+        def __init__(self):
+            super().__init__()
+            self.running = True
+
+        def step(self):
+            self.running = False
+
+    model = SelfStopping()
+    with pytest.raises(AttributeError, match=r"model\.stop\(\)"):
+        model.run_for(10)
+    assert model.time == 1
+    with pytest.raises(AttributeError, match=r"model\.stopped"):
+        _ = model.running
+
+
 def test_stop_skips_the_rest_of_the_current_time():
     """An event still due at the stopping time does not run."""
     model = Model()

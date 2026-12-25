@@ -1717,6 +1717,24 @@ def test_altair_backend_draw_agents():
     assert ab.draw_agents(arguments) is not None
 
 
+@pytest.mark.parametrize("markers", [["o", "^"], ["^", "o"]])
+def test_altair_backend_shape_legend_order_ignores_agent_order(markers):
+    """The shape legend keeps its order when agents swap places in the data."""
+    model = Model(rng=1)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    for position, marker in zip([(0, 0), (2, 2)], markers):
+        agent = CellAgent(model)
+        agent.cell = model.grid[position]
+        agent.marker = marker
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker)
+    )
+    spec = renderer.draw_agents().to_dict()
+
+    assert spec["encoding"]["shape"]["scale"]["domain"] == ["circle", "triangle-up"]
+
+
 def test_altair_backend_draw_agents_paints_higher_zorder_on_top():
     """A higher zorder is painted on top, whatever order the agents were placed in."""
     model = Model(rng=42)
