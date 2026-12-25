@@ -871,6 +871,21 @@ class Reservoir(Agent, HasEmitters):
         self.fired.append(self.model.time)
 
 
+class DripTray(Agent, HasEmitters):
+    """Fills at a rate that is computed, without a threshold."""
+
+    level = ContinuousState(fallback_value=0.0, rate=lambda self: 1.0)
+
+
+class LimitedReservoir(DripTray):
+    """Shows at most 40 of the level."""
+
+    @property
+    def level(self):
+        """The level, up to 40."""
+        return min(40.0, super().level)
+
+
 class TestPickle:
     """A model with a callable rate can be pickled after its state is set up."""
 
@@ -889,6 +904,18 @@ class TestPickle:
 
         assert reservoir.level == pytest.approx(90.0)
         assert reservoir.fired == [20.0]
+
+    def test_a_subclass_can_wrap_the_state_in_a_property(self):
+        """The rate is found on the class that has the state."""
+        model = Model(rng=1)
+        reservoir = LimitedReservoir(model)
+        assert reservoir.level == 0.0
+        model.run_for(30)
+        assert reservoir.level == pytest.approx(30.0)
+
+        copied = pickle.loads(pickle.dumps(model))  # noqa: S301
+        copied.run_for(15)
+        assert next(iter(copied.agents)).level == 40.0
 
 
 class Tank(Agent, HasEmitters):
