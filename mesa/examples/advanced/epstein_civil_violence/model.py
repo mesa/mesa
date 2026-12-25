@@ -15,11 +15,11 @@ class EpsteinScenario(Scenario):
     """Scenario parameters for Epstein Civil Violence model."""
 
     citizen_density: float = 0.7
-    cop_density: float = 0.074
+    cop_density: float = 0.04
     citizen_vision: int = 7
     cop_vision: int = 7
-    legitimacy: float = 0.8
-    max_jail_term: int = 1000
+    legitimacy: float = 0.82
+    max_jail_term: int = 30
     active_threshold: float = 0.1
     arrest_prob_constant: float = 2.3
     movement: bool = True
@@ -92,7 +92,6 @@ class EpsteinCivilViolence(mesa.Model):
                 agent = klass(self)  # Either Citizen or Cop
                 agent.move_to(cell)
 
-        self.running = True
         self._update_counts()
         self.datacollector.collect(self)
 
@@ -114,7 +113,7 @@ class EpsteinCivilViolence(mesa.Model):
         self.datacollector.collect(self)
 
         if self.time >= self.scenario.max_iters:
-            self.running = False
+            self.stop()
 
     def _update_counts(self):
         """Helper function for counting nr. of citizens in given state."""

@@ -23,7 +23,7 @@ def geometric_mean(list_of_prices):
     """
     # protects against an invalid value if no prices
     if len(list_of_prices) == 0:
-        return -1
+        return np.nan
     return np.exp(np.log(list_of_prices).mean())
 
 
@@ -53,7 +53,6 @@ class SugarscapeG1mt(mesa.Model):
 
         # Initiate population attributes
         self.enable_trade = self.scenario.enable_trade
-        self.running = True
 
         # initiate mesa grid class
         self.grid = OrthogonalVonNeumannGrid(
@@ -128,7 +127,3 @@ class SugarscapeG1mt(mesa.Model):
         if self.enable_trade:
             self.agents.shuffle_do("trade_with_neighbors")
         self.datacollector.collect(self)
-
-    def run_model(self, step_count=1000):
-        for _ in range(step_count):
-            self.step()

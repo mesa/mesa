@@ -4,6 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from mesa import Model
+from mesa.experimental.data_collection import DataRecorder
 from mesa.experimental.mesa_signals import (
     HasEmitters,
     ListSignals,
@@ -14,6 +16,7 @@ from mesa.experimental.mesa_signals import (
     aggregate,
     computed_property,
 )
+from mesa.experimental.mesa_signals.batching import _BatchContext
 from mesa.experimental.mesa_signals.signals_util import Message
 
 
@@ -242,21 +245,66 @@ def test_suppress_nesting():
     handler.assert_called_once()
 
 
-def test_batch_error_discards():
-    """Exception inside batch, verify no signals dispatched."""
+def test_batch_error_still_dispatches():
+    """Changes made before an exception in a batch are kept, so they are signaled."""
+
+    class Doubler(HasEmitters):
+        value = Observable()
+        items = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.value = 10
+            self.items = [1]
+
+        @computed_property
+        def double(self):
+            return self.value * 2
+
+        @computed_property
+        def total(self):
+            return sum(self.items)
+
+    obj = Doubler()
+    assert (obj.double, obj.total) == (20, 1)
+    value_handler, list_handler = Mock(), Mock()
+    obj.observe("value", ObservableSignals.CHANGED, value_handler)
+    obj.observe("items", ListSignals.SET, list_handler)
+
+    with pytest.raises(ValueError, match="test error"), obj.batch():
+        obj.value = 15
+        obj.value = 20
+        obj.items.append(2)
+        raise ValueError("test error")
+
+    # One aggregated signal per name, as for a batch that exits normally
+    value_handler.assert_called_once()
+    assert value_handler.call_args[0][0].additional_kwargs == {"old": 10, "new": 20}
+    list_handler.assert_called_once()
+    assert list_handler.call_args[0][0].additional_kwargs == {
+        "old": [1],
+        "new": [1, 2],
+    }
+    # Computed properties follow the values instead of keeping stale ones
+    assert (obj.value, obj.double) == (20, 40)
+    assert (obj.items, obj.total) == ([1, 2], 3)
+
+
+def test_nested_batch_error_dispatches_at_outer_exit():
+    """An inner batch that raises merges into the outer one, which dispatches once."""
     obj = MyObj(10)
     handler = Mock()
     obj.observe("value", ObservableSignals.CHANGED, handler)
 
-    try:
-        with obj.batch():
+    with obj.batch():
+        with pytest.raises(ValueError), obj.batch():
             obj.value = 20
             raise ValueError("test error")
-    except ValueError:
-        pass
+        handler.assert_not_called()  # still inside the outer batch
+        obj.value = 30
 
-    handler.assert_not_called()
-    assert obj.value == 20  # value was still set
+    handler.assert_called_once()
+    assert handler.call_args[0][0].additional_kwargs == {"old": 10, "new": 30}
 
 
 def test_suppress_inside_batch():
@@ -290,8 +338,8 @@ def test_batch_inside_suppress():
     handler.assert_not_called()
 
 
-def test_batch_computed_staleness():
-    """Computed returns stale value during batch, correct value after flush."""
+def test_batch_computed_during_batch():
+    """Computed is current during a batch and after one that ends where it started."""
     obj = ComputedObj(10)
 
     # Access to initialize the computed
@@ -302,12 +350,71 @@ def test_batch_computed_staleness():
 
     with obj.batch():
         obj.base = 20
-        # During batch, computed may be stale
-        # (dirty notification hasn't fired yet)
+        # marked dirty right away, so this read is current
+        assert obj.doubled == 40
 
-    # After batch, computed should be updated
+    # one signal, though doubled was clean again when the batch ended
     handler.assert_called_once()
+    assert handler.call_args[0][0].additional_kwargs == {"old": 20}
     assert obj.doubled == 40
+
+    # doubled is dirty when the next batch starts. It was last computed for
+    # base == 20, so the read inside marks it clean without evaluating it.
+    obj.base = 11
+    with obj.batch():
+        obj.base = 20
+        assert obj.doubled == 40
+        obj.base = 11
+
+    assert obj.doubled == 22
+
+
+def test_batch_computed_list_after_net_zero_change():
+    """A computed over an ObservableList, first read inside a net-zero batch, is current after it."""
+
+    class Basket(ListObj):
+        @computed_property
+        def total(self):
+            return sum(self.items)
+
+    obj = Basket()
+    obj.items.append(10)
+
+    with obj.batch():
+        obj.items.append(1)
+        assert obj.total == 11
+        obj.items.pop()
+
+    assert obj.total == 10
+
+
+def test_batch_does_not_evaluate_computed():
+    """A batch doesn't evaluate a computed itself, so its inputs may pass through values it can't handle."""
+
+    class Ratio(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.a = 6
+            self.b = 3
+
+        @computed_property
+        def ratio(self):
+            return self.a / self.b
+
+    obj = Ratio()
+    assert obj.ratio == 2
+    handler = Mock()
+    obj.observe("ratio", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.b = 0  # nothing reads ratio here
+        obj.b = 2
+
+    handler.assert_called_once()
+    assert obj.ratio == 3
 
 
 def test_batch_computed_on_other_object():
@@ -326,6 +433,18 @@ def test_batch_computed_on_other_object():
     handler.assert_called_once()
     assert handler.call_args[0][0].additional_kwargs == {"old": 20}
     assert reader.doubled == 60
+
+    # A batch on source marks doubled dirty right away. reader isn't batching,
+    # so it signals as it would without the batch on source.
+    handler.reset_mock()
+    with source.batch():
+        source.value = 40
+        assert reader.doubled == 80
+        source.value = 50
+
+    olds = [call.args[0].additional_kwargs for call in handler.call_args_list]
+    assert olds == [{"old": 60}, {"old": 80}]
+    assert reader.doubled == 100
 
 
 def test_suppress_computed_staleness():
@@ -731,6 +850,42 @@ def test_batch_list_inherited_methods():
     assert signal.additional_kwargs["old"] == [1]
     assert signal.additional_kwargs["new"] == [1, 2, 3]
 
+    # reverse
+    obj = ListObj()
+    obj.items = [1, 2, 3]
+
+    handler = Mock()
+    obj.observe("items", ListSignals.SET, handler)
+
+    with obj.batch():
+        obj.items.reverse()
+        obj.items.reverse()
+
+    handler.assert_not_called()
+    assert obj.items == [1, 2, 3]
+
+    with obj.batch():
+        obj.items.reverse()
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.additional_kwargs["old"] == [1, 2, 3]
+    assert signal.additional_kwargs["new"] == [3, 2, 1]
+
+    # clear rollback
+    obj = ListObj()
+    obj.items = [1, 2, 3]
+
+    handler = Mock()
+    obj.observe("items", ListSignals.SET, handler)
+
+    with obj.batch():
+        obj.items.clear()
+        obj.items.extend([1, 2, 3])
+
+    handler.assert_not_called()
+    assert obj.items == [1, 2, 3]
+
 
 def test_suppress_inside_nested_batch_snapshot():
     """Suppressed mutation snapshots into outer batch; nested inner batch must not overwrite it."""
@@ -752,3 +907,357 @@ def test_suppress_inside_nested_batch_snapshot():
     signal = handler.call_args[0][0]
     assert signal.additional_kwargs["old"] == [1, 2, 3]
     assert signal.additional_kwargs["new"] == [1, 2, 3, 4, 5]
+
+
+def test_batch_copies_a_list_only_before_its_first_change(mocker):
+    """The list is copied once per batch, not on every change (#4968)."""
+
+    class Market(HasEmitters):
+        orders = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.orders = [0]
+
+    market = Market()
+    handler = mocker.Mock()
+    market.observe("orders", ListSignals.SET, handler)
+    copies = mocker.spy(_BatchContext, "capture_original_value_once")
+
+    with market.batch():
+        for i in range(1, 50):
+            market.orders.append(i)
+        market.orders[0] = -1
+        del market.orders[1]
+
+    assert copies.call_count == 1
+    assert copies.call_args.args[2] == [0]
+    assert list(market.orders) == [-1, *range(2, 50)]
+    # The batch still reports the change against the list it started from
+    handler.assert_called_once()
+    assert handler.call_args.args[0].additional_kwargs == {
+        "old": [0],
+        "new": [-1, *range(2, 50)],
+    }
+
+
+def test_batch_observable_string_signal_type():
+    """Two plain-string "changed" notifications in a batch aggregate into one."""
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", "changed", handler)
+
+    with obj.batch():
+        obj.notify("value", "changed", old=10, new=20)
+        obj.notify("value", "changed", old=20, new=30)
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ObservableSignals.CHANGED
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 30
+
+
+def test_batch_list_string_signal_type():
+    """Plain-string "set" notifications in a batch aggregate into one."""
+    obj = ListObj()
+    obj.items = [1, 2, 3]
+    handler = Mock()
+    obj.observe("items", "set", handler)  # plain-string subscription
+
+    with obj.batch():
+        obj.notify("items", "set")  # plain-string notification (first buffered signal)
+        obj.items.append(4)  # mutate so old != new at flush
+        obj.notify("items", "set")  # second plain-string notification
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ListSignals.SET
+    assert signal.additional_kwargs["old"] == [1, 2, 3]
+    assert signal.additional_kwargs["new"] == [1, 2, 3, 4]
+
+
+def test_batch_undeclared_string_signal_type_keeps_all():
+    """An undeclared plain-string signal type is not aggregated (existing behavior)."""
+
+    class CustomSignals(SignalType):
+        TICK = "tick"
+
+    class CustomObj(HasEmitters):
+        def __init__(self):
+            super().__init__()
+            self.observables["counter"] = frozenset([CustomSignals.TICK])
+
+    obj = CustomObj()
+    handler = Mock()
+    obj.observe("counter", CustomSignals.TICK, handler)
+
+    with obj.batch():
+        obj.notify("counter", CustomSignals.TICK)
+        obj.notify("counter", CustomSignals.TICK)
+        obj.notify("counter", CustomSignals.TICK)
+
+    assert handler.call_count == 3
+
+
+def test_batch_observable_enum_signal_type_unchanged():
+    """Enum-based signal types still aggregate (existing behavior preserved)."""
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.notify("value", ObservableSignals.CHANGED, old=10, new=20)
+        obj.notify("value", ObservableSignals.CHANGED, old=20, new=30)
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ObservableSignals.CHANGED
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 30
+
+
+def test_batch_string_signal_type_observable_not_in_observables():
+    """Plain-string signal for an undeclared observable does not break valid signals.
+
+    notify() during a batch does not validate the observable name, so a signal
+    for an unknown observable is buffered. _flush() resolves the signal type
+    against observables, finds nothing (declared is None), and passes the plain
+    string through unchanged. No subscriber exists for the unknown observable,
+    so nothing is dispatched. Crucially, a valid signal for a different,
+    declared observable still aggregates and dispatches normally — the invalid
+    signal does not interfere.
+    """
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.notify("nonexistent_observable", "changed", old=10, new=20)
+        obj.value = 20  # valid signal on a declared observable
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ObservableSignals.CHANGED
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 20
+
+
+def test_batch_string_signal_type_no_matching_declared_member():
+    """Plain-string signal with no matching declared member does not break valid signals.
+
+    notify() during a batch does not validate the signal type, so an
+    unrecognized plain-string signal is buffered. _flush() resolves it against
+    observables["value"], finds no matching member, and passes the plain string
+    through unchanged. No subscriber exists for the unrecognized signal, so
+    nothing is dispatched. Crucially, a valid signal for the same observable
+    still aggregates and dispatches normally — the invalid signal does not
+    interfere.
+    """
+    obj = MyObj(10)
+    handler = Mock()
+    obj.observe("value", ObservableSignals.CHANGED, handler)
+
+    with obj.batch():
+        obj.notify("value", "nonexistent_signal", old=10, new=20)
+        obj.value = 20  # valid signal on the same declared observable
+
+    handler.assert_called_once()
+    signal = handler.call_args[0][0]
+    assert signal.signal_type == ObservableSignals.CHANGED
+    assert signal.additional_kwargs["old"] == 10
+    assert signal.additional_kwargs["new"] == 20
+
+
+def test_batch_flush_handler_write_preserves_order():
+    """Writes made by a handler during batch flush are delivered after the batch."""
+    obj = MultiObj(x=0, y=0)
+    seen_y = []
+
+    def on_x(msg):
+        obj.y = 99
+
+    def on_y(msg):
+        seen_y.append((msg.additional_kwargs["old"], msg.additional_kwargs["new"]))
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("y", ObservableSignals.CHANGED, on_y)
+
+    with obj.batch():
+        obj.x = 1
+        obj.y = 2
+
+    assert obj.y == 99
+    assert seen_y == [(0, 2), (2, 99)]
+
+
+def test_batch_flush_handler_list_mutation_does_not_corrupt_snapshot():
+    """List mutations in a flush handler do not leak into the batch SET snapshot."""
+
+    class MixedObj(HasEmitters):
+        x = Observable()
+        items = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.x = 0
+            self.items = [1]
+
+    obj = MixedObj()
+    events = []
+
+    def on_x(msg):
+        obj.items.append(99)
+
+    def on_items(msg):
+        events.append((msg.signal_type, dict(msg.additional_kwargs)))
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("items", ListSignals.SET, on_items)
+    obj.observe("items", ListSignals.APPENDED, on_items)
+
+    with obj.batch():
+        obj.x = 1
+        obj.items.append(2)
+
+    assert list(obj.items) == [1, 2, 99]
+    assert events == [
+        (ListSignals.SET, {"old": [1], "new": [1, 2]}),
+        (ListSignals.APPENDED, {"index": 2, "new": 99}),
+    ]
+
+
+def test_batch_flush_handler_nested_batch_preserves_order():
+    """A handler opening its own batch during flush delivers after the outer batch."""
+    obj = MultiObj(x=0, y=0)
+    seen_y = []
+
+    def on_x(msg):
+        with obj.batch():
+            obj.y = 50
+            obj.y = 99
+
+    def on_y(msg):
+        seen_y.append((msg.additional_kwargs["old"], msg.additional_kwargs["new"]))
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("y", ObservableSignals.CHANGED, on_y)
+
+    with obj.batch():
+        obj.x = 1
+        obj.y = 2
+
+    assert seen_y == [(0, 2), (2, 99)]
+
+
+def test_batch_flush_handler_write_updates_computed_immediately():
+    """A handler writing an observable during flush invalidates computed properties right away."""
+
+    class TriggerComputedObj(ComputedObj):
+        trigger = Observable()
+
+        def __init__(self):
+            super().__init__(val=0)
+            self.trigger = 0
+
+    obj = TriggerComputedObj()
+    seen_base = []
+    seen_doubled_in_handler = []
+
+    # Prime the computed property cache before the batch
+    assert obj.doubled == 0
+
+    def on_trigger(msg):
+        obj.base = 99
+        seen_doubled_in_handler.append(obj.doubled)
+
+    def on_base(msg):
+        seen_base.append((msg.additional_kwargs["old"], msg.additional_kwargs["new"]))
+
+    obj.observe("trigger", ObservableSignals.CHANGED, on_trigger)
+    obj.observe("base", ObservableSignals.CHANGED, on_base)
+
+    with obj.batch():
+        obj.trigger = 1
+        obj.base = 2
+
+    assert seen_doubled_in_handler == [198]
+    assert seen_base == [(0, 2), (2, 99)]
+
+
+def test_batch_flush_handler_exception_resets_flush_state():
+    """An exception in a flush handler does not leave the emitter stuck queueing."""
+    obj = MultiObj(x=0, y=0)
+    seen_y = []
+
+    def on_x(msg):
+        obj.y = 99
+        raise RuntimeError("handler boom")
+
+    def on_y(msg):
+        seen_y.append((msg.additional_kwargs["old"], msg.additional_kwargs["new"]))
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("y", ObservableSignals.CHANGED, on_y)
+
+    with pytest.raises(RuntimeError, match="handler boom"), obj.batch():
+        obj.x = 1
+        obj.y = 2
+
+    # Subsequent writes must dispatch normally
+    seen_y.clear()
+    obj.y = 100
+    assert seen_y == [(99, 100)]
+
+
+def test_batch_flush_handler_cycle_raises_recursion_error():
+    """Mutually triggering handlers during flush fail with RecursionError and recover."""
+    obj = MultiObj(x=0, y=0)
+
+    def on_x(msg):
+        obj.y += 1
+
+    def on_y(msg):
+        obj.x += 1
+
+    obj.observe("x", ObservableSignals.CHANGED, on_x)
+    obj.observe("y", ObservableSignals.CHANGED, on_y)
+
+    with pytest.raises(RecursionError), obj.batch():
+        obj.x = 1
+
+    # Unsubscribe cycle and confirm normal dispatch still works
+    obj.unobserve("x", ObservableSignals.CHANGED, on_x)
+    obj.unobserve("y", ObservableSignals.CHANGED, on_y)
+    handler = Mock()
+    obj.observe("y", ObservableSignals.CHANGED, handler)
+    obj.y = obj.y + 1
+    handler.assert_called_once()
+
+
+def test_batch_flush_handler_runs_model_without_missing_recorder_times():
+    """A handler calling model.run_for() during a batch flush records every time step."""
+
+    class TrackedModel(Model):
+        x = Observable(fallback_value=0)
+
+        def __init__(self):
+            super().__init__()
+            self.recorder = DataRecorder(self)
+            self.data_registry.track_model(self, "model_data", "x").record(
+                self.recorder
+            )
+
+    model = TrackedModel()
+
+    def on_x(msg):
+        model.run_for(3)
+        model.stop()
+
+    model.observe("x", ObservableSignals.CHANGED, on_x)
+
+    with model.batch():
+        model.x = 1
+
+    df = model.recorder.get_table_dataframe("model_data")
+    assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]

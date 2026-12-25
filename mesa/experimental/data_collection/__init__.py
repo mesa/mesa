@@ -1,6 +1,6 @@
 """New style data collection."""
 
-from .basedatarecorder import BaseDataRecorder, DatasetConfig
+from .basedatarecorder import BaseDataRecorder
 from .datarecorders import (
     DataRecorder,
     JSONDataRecorder,
@@ -9,24 +9,29 @@ from .datarecorders import (
 )
 from .dataset import (
     AgentDataSet,
+    BaseDataSet,
     DataRegistry,
     DataSet,
     ModelDataSet,
     NumpyAgentDataSet,
     TableDataSet,
 )
+from .recording_policy import RecordingPolicy
+from .snapshot import Snapshot
 
 __all__ = [
     "AgentDataSet",
     "BaseDataRecorder",
+    "BaseDataSet",
     "DataRecorder",
     "DataRegistry",
     "DataSet",
-    "DatasetConfig",
     "JSONDataRecorder",
     "ModelDataSet",
     "NumpyAgentDataSet",
     "ParquetDataRecorder",
+    "RecordingPolicy",
     "SQLDataRecorder",
+    "Snapshot",
     "TableDataSet",
 ]
