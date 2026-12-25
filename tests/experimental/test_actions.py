@@ -12,9 +12,11 @@ import weakref
 import pytest
 
 from mesa import Agent, Model
+from mesa.discrete_space import FixedAgent, OrthogonalMooreGrid
 from mesa.experimental.actions import Action, ActionState, HasActions
 from mesa.experimental.actions.actions import _FINAL_STATES as _FINAL
-from mesa.experimental.mesa_signals import HasEmitters
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.mesa_signals import HasEmitters, ModelSignals
 from mesa.time import Priority
 
 # --- Helpers ---
@@ -1111,6 +1113,58 @@ class TestAgentRemoval:
 
         assert len(calls) == 1
         assert agent not in model.agents
+
+    @pytest.mark.parametrize("base", [FixedAgent, ContinuousSpaceAgent])
+    def test_removal_handler_cannot_remove_spatial_action_agent_twice(self, base):
+        model = Model(rng=1)
+
+        class SpatialAgent(HasActions, base):
+            pass
+
+        if base is FixedAgent:
+            grid = OrthogonalMooreGrid((3, 3), random=model.random)
+            cell = grid[0, 0]
+            agent = SpatialAgent(model)
+            agent.cell = cell
+        else:
+            space = ContinuousSpace([[0, 3], [0, 3]], random=model.random)
+            agent = SpatialAgent(space, model, position=[0.5, 0.5])
+
+        def on_removed(signal):
+            agent.remove()
+
+        model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+        agent.start_action(Action(agent))
+        agent.remove()
+
+        assert agent not in model.agents
+        if base is FixedAgent:
+            assert agent.cell is None
+            assert not cell.agents
+        else:
+            assert agent.space is None
+            assert not space.active_agents
+            assert len(space.agent_positions) == 0
+
+    def test_remove_guard_resets_after_superclass_removal_raises(self, mocker):
+        model, agent = make_model_and_agent()
+        error = RuntimeError("removal handler failed")
+
+        def on_removed(signal):
+            raise error
+
+        model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+        base_remove = mocker.spy(Agent, "remove")
+
+        with pytest.raises(RuntimeError, match="removal handler failed") as exc:
+            agent.remove()
+
+        assert exc.value is error
+        assert agent not in model.agents
+
+        agent.remove()
+
+        assert base_remove.call_count == 2
 
     def test_remove_can_retry_after_cancel_hook_raises(self):
         model, agent = make_model_and_agent()

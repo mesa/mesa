@@ -766,11 +766,11 @@ class HasActions:
         """
         self._check_lifecycle_call()
         if self._canceling_for_removal:
-            return  # a hook removed the agent while its removal was running
-        if not getattr(self, "_removed", False):
-            self._actions_closed = True
-            self._canceling_for_removal = True
-            try:
+            return  # a hook or removal handler called remove() again
+        self._canceling_for_removal = True
+        try:
+            if not getattr(self, "_removed", False):
+                self._actions_closed = True
                 if self._wake_event is not None:
                     self._wake_event.cancel()
                     self._wake_event = None
@@ -780,9 +780,9 @@ class HasActions:
                 for action in list(self._started_actions.values()):
                     if action.state is ActionState.INTERRUPTED:
                         action._cancel()
-            finally:
-                self._canceling_for_removal = False
-        super().remove()
+            super().remove()
+        finally:
+            self._canceling_for_removal = False
 
     def start_action(self, action: Action) -> Action:
         """Start a PENDING action.
