@@ -12,7 +12,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pandas as pd
 
-from mesa.utils import RNGLike, SeedLike
+from mesa.utils import RNGLike, SeedLike, normalize_integer
 
 # Reserved replication_id for a source/parent scenario: one that has not been
 # derived from spawn_replications (its rng is the original seed, not a
@@ -144,8 +144,8 @@ class Scenario:
         self,
         *,
         rng: RNGLike | SeedLike | None = None,
-        scenario_id: int | None = None,
-        replication_id: int = PARENT_REPLICATION_ID,
+        scenario_id: int | np.integer | None = None,
+        replication_id: int | np.integer = PARENT_REPLICATION_ID,
         **kwargs,
     ):
         """Initialize a Scenario.
@@ -162,12 +162,14 @@ class Scenario:
                             defaults to PARENT_REPLICATION_ID (-1). It is advised to use spawn_replications() to create
                             replications for a given scenario, rather than handling this yourself.
             **kwargs: All other scenario parameters (override class-level defaults).
+
+        Raises:
+            TypeError: If scenario_id or replication_id is not an integer, or is a boolean.
         """
         # NumPy integers, e.g. from np.arange, can't be written as JSON
-        if isinstance(scenario_id, np.integer):
-            scenario_id = int(scenario_id)
-        if isinstance(replication_id, np.integer):
-            replication_id = int(replication_id)
+        if scenario_id is not None:
+            scenario_id = normalize_integer(scenario_id, "scenario_id")
+        replication_id = normalize_integer(replication_id, "replication_id")
 
         self._frozen = False
         self._replications_spawned = 0
