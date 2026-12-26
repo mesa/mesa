@@ -42,6 +42,7 @@ from mesa.exceptions import (
     ConnectionMissingException,
     SpaceException,
 )
+from mesa.experimental.continuous_space import ContinuousSpace
 
 
 def test_orthogonal_grid_neumann():
@@ -3473,6 +3474,57 @@ def test_cell_size_accepts_python_and_numpy_numbers(cell_size):
     """cell_size may be one number or one per dimension, Python or numpy."""
     grid = OrthogonalMooreGrid((3, 3), cell_size=cell_size, random=random.Random(42))
     assert grid.cell_size.tolist() == [2.0, 2.0]
+
+
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, OrthogonalVonNeumannGrid])
+@pytest.mark.parametrize("torus", [True, False])
+@pytest.mark.parametrize(
+    ("bounds", "cell_size", "dimensions"),
+    [
+        ([[-50, 50], [0, 100]], 2, [50, 50]),
+        ([[-50, 50], [10, 40]], (5, 10), [20, 3]),
+        ([[0, 100], [0, 100]], 100 / 3, [3, 3]),
+        ([[0, 1], [0.3, 0.9]], 0.1, [10, 6]),
+        ([[0, 4], [0, 4], [-2, 0]], 1, [4, 4, 2]),
+    ],
+)
+def test_grid_covering_a_continuous_space(
+    grid_class, torus, bounds, cell_size, dimensions
+):
+    """The grid has the bounds and torus of the space, and a cell for every point."""
+    space = ContinuousSpace(bounds, torus=torus, random=random.Random(42))
+    grid = grid_class.covering(space, cell_size, capacity=3, random=space.random)
+
+    assert type(grid) is grid_class
+    assert grid.dimensions == dimensions
+    assert grid.torus is torus
+    assert grid.capacity == 3
+    assert grid.random is space.random
+    np.testing.assert_allclose(grid.cell_size, cell_size)
+    np.testing.assert_array_equal(grid.origin, space.dimensions[:, 0])
+
+    # Every point of the space is in a cell, also on the outer edge
+    for corner in itertools.product(*bounds):
+        grid.find_nearest_cell(np.array(corner, dtype=float))
+    points = np.random.default_rng(42).uniform(*space.dimensions.T, (50, space.ndims))
+    for point in points:
+        distance = np.abs(grid.find_nearest_cell(point).position - point)
+        assert np.all(distance <= grid.cell_size / 2 + 1e-9)
+
+
+@pytest.mark.parametrize("cell_size", [30, 200, 0, -10, np.inf, (10, np.nan)])
+def test_grid_covering_needs_a_whole_number_of_cells(cell_size):
+    """The bounds or the cell size aren't changed silently to make the cells fit."""
+    space = ContinuousSpace([[0, 100], [0, 50]], random=random.Random(42))
+    with pytest.raises(ValueError, match="A space of 100 by 50 can't be divided"):
+        OrthogonalMooreGrid.covering(space, cell_size, random=space.random)
+
+
+def test_grid_can_not_cover_a_space_without_bounds():
+    """An infinite space would need infinitely many cells."""
+    space = ContinuousSpace([[0, np.inf], [0, 50]], random=random.Random(42))
+    with pytest.raises(ValueError, match="A space of inf by 50 can't be divided"):
+        OrthogonalMooreGrid.covering(space, 10, random=space.random)
 
 
 @pytest.mark.parametrize("cell_size", [True, [2.0, True], ["2", 2.0]])

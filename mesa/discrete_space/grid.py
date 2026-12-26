@@ -17,7 +17,7 @@ import math
 from collections.abc import Sequence
 from itertools import product
 from random import Random
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 import numpy as np
 from scipy.spatial import KDTree
@@ -27,6 +27,9 @@ from mesa.discrete_space.cell_collection import CellCollection
 from mesa.discrete_space.discrete_space import DiscreteSpace
 from mesa.exceptions import SpaceException
 from mesa.utils import FLOAT_TYPES, INT_TYPES, normalize_count
+
+if TYPE_CHECKING:
+    from mesa.experimental.continuous_space import ContinuousSpace
 
 T = TypeVar("T", bound="GridCell")
 
@@ -222,6 +225,44 @@ class Grid(DiscreteSpace[T]):
         self._celllist = list(self._cells.values())
         self._connect_cells()
         self.create_property_layer("empty", default_value=True, dtype=bool)
+
+    @classmethod
+    def covering(
+        cls, space: ContinuousSpace, cell_size: float | Sequence[float], **kwargs
+    ) -> Self:
+        """Create a grid that covers a continuous space.
+
+        The grid gets its bounds and its torus setting from the space, so the two
+        always line up. You only choose the size of the cells::
+
+            model.air = ContinuousSpace([[-50, 50], [0, 100]], torus=True, random=rng)
+            model.ground = OrthogonalMooreGrid.covering(model.air, 2, random=rng)
+
+        Args:
+            space: the ContinuousSpace to cover. The grid doesn't refer to it later.
+            cell_size: the size of a cell, as one number or one per dimension
+            **kwargs: other arguments of the grid: capacity, random and cell_klass
+
+        Raises:
+            ValueError: if a whole number of cells doesn't fit the space exactly
+        """
+        with np.errstate(divide="ignore"):
+            counts = space.size / np.array(cell_size)
+        dimensions = np.rint(counts)
+        # The tolerance is for a size such as 100 / 3
+        whole = np.isclose(counts, dimensions, rtol=1e-9, atol=0)
+        if not np.all(whole & (counts > 0) & np.isfinite(counts)):
+            raise ValueError(
+                f"A space of {' by '.join(f'{size:g}' for size in space.size)} can't "
+                f"be divided into a whole number of cells of {cell_size}."
+            )
+        return cls(
+            [int(n) for n in dimensions],
+            torus=bool(space.torus),
+            cell_size=space.size / dimensions,
+            origin=space.dimensions[:, 0],
+            **kwargs,
+        )
 
     def _set_cell_constants(self) -> None:
         """Tell the cells what they need to know about the grid.
