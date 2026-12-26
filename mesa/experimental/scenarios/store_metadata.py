@@ -31,6 +31,7 @@ import subprocess
 import time
 import warnings
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -271,7 +272,17 @@ def _encode_parameter(value: Any) -> Any:
     becomes ``{"__tuple__": [...]}``, and a dict with other keys than text becomes
     ``{"__dict__": [[key, value], ...]}``, also inside other lists and dicts.
     ``_decode_parameter`` does the reverse.
+
+    Raises:
+        TypeError: for a member of an enum. JSON would store that of a ``StrEnum``
+            or an ``IntEnum`` as normal text or a number.
     """
+    if isinstance(value, Enum):
+        raise TypeError(
+            f"{value!r} is a member of an enum, which can't be stored as a scenario "
+            "parameter. Use its value in the scenario instead, and turn that into "
+            "the member again in your model"
+        )
     if isinstance(value, tuple):
         return {_TUPLE: [_encode_parameter(item) for item in value]}
     if isinstance(value, list):
@@ -279,7 +290,10 @@ def _encode_parameter(value: Any) -> Any:
     if isinstance(value, dict):
         # A dict that uses one of the marks as a key is marked itself as well
         if all(isinstance(key, str) and key not in (_TUPLE, _DICT) for key in value):
-            return {key: _encode_parameter(item) for key, item in value.items()}
+            return {
+                _encode_parameter(key): _encode_parameter(item)
+                for key, item in value.items()
+            }
         return {
             _DICT: [
                 [_encode_parameter(key), _encode_parameter(item)]
@@ -320,7 +334,7 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
     The other parameters in a scenario are cast to python native types. So e.g.,
     a np.int64 is cast to a python int. Tuples, and dicts with other keys than
     text, are marked so they come back unchanged. A named tuple comes back as a
-    normal tuple.
+    normal tuple. A member of an enum raises a ``TypeError``.
 
     We dump the manifest to a string first to avoid writing partial data to the file
     if an error occurs during serialization.

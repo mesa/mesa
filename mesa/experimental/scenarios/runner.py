@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import random
 import traceback
@@ -194,6 +195,17 @@ class RunConfiguration:
         return output
 
 
+def _copy_with_own_rng(scenario: Scenario) -> Scenario:
+    """Return a copy of a scenario, with the same parameters and its own rng.
+
+    Without an executor, and in threads, a run would otherwise get the scenario
+    itself. If the model draws numbers from ``scenario.rng``, repeating the run then
+    gives other results. The parameters aren't copied, as they can be large.
+    """
+    shared = {id(value): value for _, value in scenario}
+    return copy.deepcopy(scenario, shared)
+
+
 def _safe_call(
     config: RunConfiguration,
     scenario: Scenario,
@@ -213,7 +225,7 @@ def _safe_call(
     """
     run_id = RunId(scenario.scenario_id, scenario.replication_id)
     try:
-        outcome = config(scenario)
+        outcome = config(_copy_with_own_rng(scenario))
     except RunStageException as e:
         cause = e.__cause__ or e
         return None, FailureInfo(

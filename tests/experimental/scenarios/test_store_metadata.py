@@ -7,6 +7,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+from enum import Enum, IntEnum, StrEnum
 
 import numpy as np
 import pytest
@@ -436,6 +437,37 @@ def test_scenarios_manifest_converts_numpy_scalars_inside_parameters(tmp_path):
     write_scenarios_manifest(tmp_path, [Scenario(rng=1, value=value)])
     [restored] = read_scenarios_manifest(tmp_path, Scenario)
     assert repr(restored.value) == "{1: (0.5, 2)}"
+
+
+class _Policy(StrEnum):
+    LOCKDOWN = "lockdown"
+
+
+class _Level(IntEnum):
+    HIGH = 3
+
+
+class _Color(Enum):
+    RED = "red"
+
+
+@pytest.mark.parametrize("member", [_Policy.LOCKDOWN, _Level.HIGH, _Color.RED], ids=str)
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda member: member,
+        lambda member: [1, member],
+        lambda member: (member,),
+        lambda member: {member: 1},
+        lambda member: {"a": {"b": member}},
+    ],
+    ids=["itself", "list", "tuple", "key", "nested"],
+)
+def test_scenarios_manifest_rejects_enum_members(tmp_path, member, wrap):
+    """They would come back as text or a number, so the model could act differently."""
+    with pytest.raises(TypeError, match="is a member of an enum"):
+        write_scenarios_manifest(tmp_path, [Scenario(rng=1, value=wrap(member))])
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_scenarios_manifest_rejects_numpy_array_parameters(tmp_path):

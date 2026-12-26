@@ -53,11 +53,11 @@ class RunRecord:
 
 
 def check_same_config(stored: dict[str, Any], current: dict[str, Any]) -> None:
-    """Raise if a sweep is resumed with another config than it was started with.
+    """Raise if a store with runs of one config is used with another config.
 
     Args:
         stored: ``RunConfiguration.describe()`` of the config of the sweep.
-        current: ``RunConfiguration.describe()`` of the config to resume with.
+        current: ``RunConfiguration.describe()`` of the config to use now.
 
     Raises:
         ValueError: if the two differ.
@@ -69,7 +69,7 @@ def check_same_config(stored: dict[str, Any], current: dict[str, Any]) -> None:
     ]
     if differences:
         raise ValueError(
-            "a sweep can only be resumed with the config it was started with, but "
+            "a store can only hold the results of one config, but "
             + "; ".join(differences)
         )
 
@@ -274,8 +274,24 @@ class InMemoryStore:
 
         Only a description of ``config`` is kept, to check that the sweep is
         resumed with the same one.
+
+        You can add scenarios to a store that already holds others, for example
+        more replications, as long as you use the same config.
+
+        Raises:
+            ValueError: if the store already holds one of the scenarios, or
+                scenarios of another config.
         """
-        self._config = config.describe()
+        description = config.describe()
+        if self._runs:
+            check_same_config(self._config, description)
+        run_ids = {RunId(s.scenario_id, s.replication_id) for s in scenarios}
+        if known := run_ids & self._runs.keys():
+            raise ValueError(
+                f"the store already holds {len(known)} of these scenarios. Use "
+                "resume_scenarios to continue a sweep, or a new store to start again"
+            )
+        self._config = description
         for scenario in scenarios:
             key = RunId(scenario.scenario_id, scenario.replication_id)
             self._runs[key] = RunRecord(scenario=scenario)

@@ -3,7 +3,8 @@
 import json
 import math
 import warnings
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import nullcontext
 
 import numpy as np
 import pandas as pd
@@ -168,6 +169,44 @@ def test_retry_selects_failures(new_store, retry, repeated):
 
     names = [origin.name for origin in FailureOrigin]
     assert {names[run_id.scenario_id] for run_id in store.succeeded()} == repeated
+
+
+class _ScenarioRngModel(Model):
+    """A model that draws numbers from the generator of its scenario."""
+
+    def __init__(self, scenario=None):
+        super().__init__(scenario=scenario)
+        self.total = 0.0
+
+    def step(self):
+        self.total += self.scenario.rng.random()
+
+
+@pytest.mark.filterwarnings("ignore:.*did not succeed")
+@pytest.mark.parametrize("executor", [None, ThreadPoolExecutor, ProcessPoolExecutor])
+def test_repeated_runs_draw_the_same_numbers_from_the_scenario(new_store, executor):
+    """A run doesn't change the generator of the scenario in the store."""
+    make, _ = new_store
+    store = make()  # not loaded again, so it holds the scenarios themselves
+    if executor is ThreadPoolExecutor and isinstance(store, DiskStore):
+        pytest.skip("a DiskStore can't be used with threads")
+    scenarios = _scenarios()
+    data = [1, 2]
+    scenarios.append(Scenario(rng=1, x=8, scenario_id=8, data=data))
+
+    def config(**kwargs):
+        return _Config(_ScenarioRngModel, until=3, **kwargs)
+
+    expected = InMemoryStore()
+    run_scenarios(scenarios, config(), store=expected, progress=False)
+
+    with executor(2) if executor else nullcontext() as ex:
+        run_scenarios(scenarios, config(fail=range(9)), executor=ex, store=store)
+        assert len(store.failed()) == 9
+        resume_scenarios(config(), store, executor=ex, retry=FailureOrigin)
+
+    assert _results(store) == _results(expected)
+    assert scenarios[-1].data is data
 
 
 def test_resume_warns_about_failures_that_are_not_repeated(new_store):
