@@ -95,12 +95,12 @@ class Citizen(EpsteinAgent):
                 actives_in_vision += 1
 
         # there is a body of literature on this equation
-        # the round is not in the pnas paper but without it, its impossible to replicate
-        # the dynamics shown there.
+        # The floor is not in the PNAS paper. It follows NetLogo's Rebellion model,
+        # which uses it to get punctuated equilibrium.
         self.arrest_probability = 1 - math.exp(
             -1
             * self.scenario.arrest_prob_constant
-            * round(cops_in_vision / actives_in_vision)
+            * math.floor(cops_in_vision / actives_in_vision)
         )
 
 
