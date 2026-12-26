@@ -129,15 +129,18 @@ class PropertyLayersMixin:
     def add_property_layer(
         self, name: str, array: np.ndarray, read_only: bool = False
     ) -> None:
-        """Attach an existing array as a property layer.
+        """Add a property layer with the values of an existing array.
+
+        The layer is a copy, so a run never changes the array you pass, and you can
+        use it again for the next run.
 
         The value of a cell is at ``array[cell.layer_index]``. The array must have
         the shape of a layer of this space, which is the dimensions of a grid, or
         the number of cells of any other space. It has to be a NumPy array, because
         others can look up a value by a label instead of its position. For a pandas
-        Series in the order of the cells, use ``series.to_numpy(copy=True)``.
+        Series in the order of the cells, use ``series.to_numpy()``.
 
-        Change the values of the array to change those of the cells. Another array
+        Change the values of the layer to change those of the cells. Another array
         can't take its place.
 
             space.sugar[:] = 0          # correct
@@ -164,7 +167,7 @@ class PropertyLayersMixin:
                 f"Array shape {array.shape} does not match {shape}, the shape of the "
                 f"property layers of this {type(self).__name__}."
             )
-        self._attach_property_layer(name, array, read_only=read_only)
+        self._attach_property_layer(name, array.copy(), read_only=read_only)
 
     def remove_property_layer(self, name: str) -> None:
         """Remove a property_layer and its space and cell attributes.
