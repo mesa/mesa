@@ -121,6 +121,7 @@ class SpaceView:
     """
 
     window = 1
+    backend = "matplotlib"
 
     def __init__(self, agent_portrayal: Callable):
         """Create the view.
@@ -133,7 +134,7 @@ class SpaceView:
 
     def connect(self, model):
         """Collect the position and style of every agent for each entry."""
-        renderer = SpaceRenderer(model, backend="matplotlib")
+        renderer = SpaceRenderer(model, backend=self.backend)
         seen = shared = None
 
         def take():

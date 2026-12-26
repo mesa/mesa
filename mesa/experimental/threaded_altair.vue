@@ -4,21 +4,18 @@
     </div>
 </template>
 <script>
-// Embeds the chart once and then only changes the rows of its dataset.
+// Embeds the chart in a message, and then only changes the rows of its dataset.
 // Loading Vega follows Solara's own vegalite.vue.
 module.exports = {
     created() {
         this.view = null;
         this.number = 0;
         this.asked = 0;
+        this.busy = false;
         this.pending = [this.message];
     },
     async mounted() {
-        const [vega, vegaEmbed] = await this.loadVega();
-        const spec = JSON.parse(JSON.stringify(this.spec));
-        const { view } = await vegaEmbed(this.$refs.plotElement, spec);
-        this.vega = vega;
-        this.view = view;
+        [this.vega, this.vegaEmbed] = await this.loadVega();
         this.applyPending();
     },
     destroyed() {
@@ -37,16 +34,22 @@ module.exports = {
         },
     },
     methods: {
-        applyPending() {
-            while (this.view && this.pending.length) {
-                this.apply(this.pending.shift());
+        async applyPending() {
+            // One at a time, because embedding a chart takes a while
+            if (this.busy || !this.vega) {
+                return;
             }
+            this.busy = true;
+            while (this.pending.length) {
+                await this.apply(this.pending.shift());
+            }
+            this.busy = false;
         },
-        apply(message) {
+        async apply(message) {
             if (message.number <= this.number) {
                 return;
             }
-            if (!message.everything && message.number !== this.number + 1) {
+            if (!message.spec && message.number !== this.number + 1) {
                 // An update was missed, or this element was created again. More updates
                 // can come in before the answer, so don't ask again for each of them
                 if (Date.now() - this.asked > 1000) {
@@ -56,13 +59,35 @@ module.exports = {
                 return;
             }
             this.number = message.number;
+            if (message.spec) {
+                await this.embed(JSON.parse(JSON.stringify(message.spec)));
+            }
+            if (!message.remove.length && !message.add.length) {
+                return;  // a space without agents has no rows
+            }
             const removed = new Set(message.remove);
             const changes = this.vega.changeset()
-                .remove((row) => message.everything || removed.has(row.time))
+                .remove((row) => removed.has(row.key))
                 // Vega changes the rows it gets, so give it copies and not Vue's
                 .insert(JSON.parse(JSON.stringify(message.add)));
             // resize, because the labels of the axes can get wider
             this.view.change('rows', changes).resize().run();
+        },
+        async embed(spec) {
+            if (this.view) {
+                this.view.finalize();
+            }
+            const options = {};
+            if (spec.usermeta) {
+                // Vega-Lite can sort points by one field only, and Vega by several
+                const field = spec.usermeta.sort.map((name) => `datum["${name}"]`);
+                options.patch = (chart) => {
+                    chart.marks.filter((mark) => mark.sort)
+                        .forEach((mark) => { mark.sort = { field }; });
+                    return chart;
+                };
+            }
+            this.view = (await this.vegaEmbed(this.$refs.plotElement, spec, options)).view;
         },
         async loadVega() {
             await this.loadRequire();
