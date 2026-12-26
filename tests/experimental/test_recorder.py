@@ -615,9 +615,7 @@ def test_json_file_gives_the_recorded_values_with_the_documented_arguments(tmp_p
         model.run_for(1)
 
     df = data.to_pandas()
-    read = pd.read_json(
-        tmp_path / "model.json", dtype=False, convert_dates=False, precise_float=True
-    )
+    read = pd.read_json(tmp_path / "model.json", dtype=False, precise_float=True)
     assert read.to_dict("records") == df.to_dict("records")
 
 

@@ -644,7 +644,7 @@ class JSONRecorder(_FileRecorder):
     ``pd.read_json(path)`` guesses the types of the columns, so the text ``"01"``
     becomes the number 1, and it can round the last digits of a float. To get the
     values as they were recorded, use ``pd.read_json(path, dtype=False,
-    convert_dates=False, precise_float=True)``.
+    precise_float=True)``. pandas 2 also needs ``convert_dates=False``.
 
     ``record`` creates the file, and raises if there is already one, so give every run
     its own ``output_dir``. Rows are written in batches. After the run, call
