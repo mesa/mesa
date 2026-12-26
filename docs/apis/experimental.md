@@ -67,9 +67,20 @@ for seed in range(10):
 pd.read_parquet("results/0/wealth.parquet")
 ```
 
-- **`record` creates the file or table right away, and raises if there is already one.** You can't lose the data of an earlier run by accident. To replace it on purpose, use `if_exists="replace"`. If you still have the dataset of the earlier run, using it then raises a `RuntimeError`.
+- **`record` creates the file or table right away, and raises if there is already one.** You can't lose the data of an earlier run by accident. To run the same model again and replace its data, use `if_exists="replace"`. If you still have the dataset of the earlier run, using it then raises a `RuntimeError`. Don't use `"replace"` for runs that take place at the same time. They would replace each other's data, and most of them then fail.
 - **Files are written in batches.** The last rows are in the file once the recorder is closed, at the end of a `with` block or with `recorder.close()`. They are also written when you read a dataset and when Python exits.
 - **A closed recorder can't be used anymore.** Read the data before you close it, or read the file or database.
+
+If you run many scenarios with `run_scenarios`, use a `Recorder`. The data of every scenario is then collected for you, and is written to disk if you pass a `DiskStore` as `store`. If you want separate files instead, use the ids of the scenario in the path:
+
+```python
+class MyModel(Model):
+    def __init__(self, scenario):
+        super().__init__(scenario=scenario)
+        folder = f"results/{scenario.scenario_id}_{scenario.replication_id}"
+        self.data_recorder = ParquetRecorder(self, output_dir=folder)
+        ...  # make the states and record them
+```
 
 Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
 
