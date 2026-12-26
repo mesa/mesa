@@ -182,7 +182,8 @@ class Scenario:
             if matches:
                 warnings.warn(
                     f"{type(self).__name__} has no declared parameter '{name}'; "
-                    f"did you mean '{matches[0]}'?",
+                    f"did you mean '{matches[0]}'? "
+                    "If it is a separate parameter, declare it in the class.",
                     UserWarning,
                     stacklevel=2,
                 )
