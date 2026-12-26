@@ -38,25 +38,31 @@ def _normalize_agent_bases(
     return (mesa_agent_type,)
 
 
-def extract_class(agents_by_type: dict, new_agent_class: object) -> type[Agent] | None:
-    """Look up a registered agent class by its name.
+def extract_class(
+    agents_by_type: dict, new_agent_class: object
+) -> type[MetaAgent] | None:
+    """Look up a registered meta-agent class by its name.
 
     ``agents_by_type`` is keyed by the agent class itself, so the class is
-    read from the key. The result therefore depends only on which types are
-    registered, not on how many agents of a type currently exist.
+    read from the key. Only ``MetaAgent`` subclasses are matched, so regular
+    ``Agent`` classes sharing the same name do not collide.
 
     Args:
         agents_by_type: The model's agent registry, keyed by agent class.
-        new_agent_class: Name of the class to look up.
+        new_agent_class: Name of the meta-agent class to look up.
 
     Returns:
-        The registered class with that name, or ``None`` if no registered
-        type has it.
+        The registered ``MetaAgent`` subclass with that name, or ``None`` if no
+        registered meta-agent type has it.
     """
-    agent_type_names = {
-        agent_type.__name__: agent_type for agent_type in agents_by_type
-    }
-    return agent_type_names.get(new_agent_class)
+    for agent_type in agents_by_type:
+        if (
+            isinstance(agent_type, type)
+            and issubclass(agent_type, MetaAgent)
+            and agent_type.__name__ == new_agent_class
+        ):
+            return agent_type
+    return None
 
 
 def _apply_meta_attributes(
