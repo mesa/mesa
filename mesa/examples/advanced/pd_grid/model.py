@@ -12,7 +12,7 @@ class PrisonersDilemmaScenario(Scenario):
 
     width: int = 50
     height: int = 50
-    activation_order: Literal["Sequential", "Random", "Simultaneous"] = "Random"
+    activation_order: Literal["Sequential", "Random", "Simultaneous"] = "Simultaneous"
     payoff: dict[tuple[str, str], float] | None = None
     torus: bool = True
 
@@ -27,12 +27,13 @@ class PdGrid(mesa.Model):
     ]
 
     # This dictionary holds the payoff for this agent,
-    # keyed on: (my_move, other_move)
+    # keyed on: (my_move, other_move). Below a defection bonus of 1.5, a block of
+    # 2 x 2 cooperators can already grow.
 
     payoff: typing.ClassVar[dict[tuple[str, str], float]] = {
         ("C", "C"): 1,
         ("C", "D"): 0,
-        ("D", "C"): 1.6,
+        ("D", "C"): 1.4,
         ("D", "D"): 0,
     }
 
