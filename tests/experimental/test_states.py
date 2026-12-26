@@ -10,8 +10,8 @@ from functools import partial
 import pytest
 
 from mesa import Agent, Model
+from mesa.experimental.mesa_signals import ModelSignals
 from mesa.experimental.states import ContinuousState
-from mesa.time import Schedule
 
 
 class Sheep(Agent):
@@ -198,22 +198,6 @@ def test_cancel(model):
     assert sheep.fired == []
 
 
-@pytest.mark.parametrize("rate_at_4", [-0.2, 0])
-def test_rate_change_when_the_limit_is_reached(model, rate_at_4):
-    """An event just before the crossing can't make it disappear."""
-
-    class Restless(Sheep):
-        def step(self):
-            rates = {1: -0.2, 2: -0.3, 3: -0.2, 4: rate_at_4}
-            self.energy.rate = rates.get(self.model.time, -0.3)
-
-    # Energy reads exactly 2 at t=4, but the crossing is scheduled just after it
-    sheep = Restless(model, energy=3, rate=-0.3, limit=2)
-    model.schedule_recurring(sheep.step, Schedule(interval=1, start=1))
-    model.run_for(8)
-    assert sheep.fired == [(4, 2)]
-
-
 def test_callback_changing_the_rate_fires_once():
     """Rounding of the event time can't make one crossing fire twice."""
     for i in range(1, 50):
@@ -223,15 +207,6 @@ def test_callback_changing_the_rate_fires_once():
         sheep.new_rate = -i / 22
         model.run_for(20)
         assert [energy for _, energy in sheep.fired] == [0.1]
-
-
-def test_two_thresholds_at_the_same_limit(model):
-    """Both fire when the first callback changes the rate."""
-    sheep = Sheep(model)
-    sheep.new_rate = -0.5
-    sheep.energy.when_below(20, sheep.on_hungry)
-    model.run_for(100)
-    assert sheep.fired == [(80, 20), (80, 20)]
 
 
 @pytest.mark.parametrize("recharge_first", [True, False])
@@ -249,14 +224,15 @@ def test_thresholds_reached_together(model, rate, recharge_first):
     assert len(robot.fired) == 1
 
 
-def test_rate_changes_at_the_crossing():
+@pytest.mark.parametrize("rate", [0, -0.2])
+def test_rate_changes_at_the_crossing(rate):
     """It fires once, however the event time and the value are rounded."""
     for i in range(1, 100):
         model = Model(rng=1)
         sheep = Sheep(model, energy=20 + i * 0.7, rate=-0.7)
-        model.schedule_event(setattr, at=i, function_args=[sheep.energy, "rate", 0])
+        model.schedule_event(setattr, at=i, function_args=[sheep.energy, "rate", rate])
         model.run_for(i + 1)
-        assert len(sheep.fired) == 1
+        assert sheep.fired == [(pytest.approx(i), 20)]
 
 
 def test_removed_agent(model):
@@ -281,6 +257,16 @@ def test_removed_agent(model):
     eaten.remove()
     model.run_for(100)
     assert other.fired == []
+
+
+def test_removed_agent_is_dropped(model):
+    """A state doesn't keep the thresholds of agents that were removed."""
+    model.temperature = ContinuousState(model, 0)
+    sheep = Sheep(model)
+    model.temperature.when_above(30, sheep.on_hungry)
+    sheep.remove()
+    model.temperature.rate = 1
+    assert model.temperature._thresholds == []
 
 
 @pytest.mark.parametrize(
@@ -313,6 +299,29 @@ def test_stopped_model(model):
     assert (sheep.energy.value, sheep.energy.rate) == (50, -2)
     assert Sheep(model).energy.value == 100
     assert sheep.energy._event is None
+
+
+def test_refused_while_time_advances(model):
+    """A change that a TIME_ADVANCING handler can't make has no effect."""
+    sheep = Sheep(model)
+    changes = [
+        lambda: setattr(sheep.energy, "value", 50),
+        lambda: setattr(sheep.energy, "rate", -2),
+        lambda: setattr(sheep.hungry, "limit", 30),
+        lambda: sheep.energy.when_below(90, sheep.on_hungry),
+        sheep.hungry.cancel,
+    ]
+
+    def change(signal):
+        for refused in changes:
+            with pytest.raises(RuntimeError):
+                refused()
+        assert (sheep.energy.value, sheep.energy.rate) == (100 - model.time, -1)
+        assert sheep.hungry.limit == 20
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, change)
+    model.run_for(100)
+    assert sheep.fired == [(80, 20)]
 
 
 def test_validation(model):

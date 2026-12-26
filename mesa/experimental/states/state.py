@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from mesa.time import Event
-from mesa.utils import WeakRef
+from mesa.utils import WeakRef, get_owner
 
 if TYPE_CHECKING:
     from mesa import Agent, Model
@@ -106,6 +106,7 @@ class ContinuousState:
 
     def _change(self, value: float, rate: float) -> None:
         """Set both, and schedule one event for the thresholds reached next."""
+        self.model._event_list._check_unlocked()  # before anything has changed
         old = self.value
         now = self.model.time
         if (
@@ -121,6 +122,7 @@ class ContinuousState:
         if self._event is not None:
             self._event.cancel()
             self._event = None
+        self._thresholds = [t for t in self._thresholds if not _is_removed(t._agent)]
         delay = math.inf
         for threshold in self._thresholds:
             short = threshold._is_short(self._value)
@@ -178,12 +180,17 @@ class Threshold:
         rising: bool,
     ) -> None:
         """Watch ``state``; use ``when_below`` or ``when_above`` instead."""
+        state.model._event_list._check_unlocked()
         self.state = state
         self.rising = rising
         self._limit = self._check(limit)
         # Never queued itself: Event already handles weak callbacks, removed
         # agents and copying.
         self._callback = Event(state.model.time, callback)
+        # The state drops this threshold when the agent is removed. The model stands in
+        # if the callback isn't an agent's method, as it's never removed.
+        agent = get_owner(callback)[1]
+        self._agent = WeakRef(agent if hasattr(agent, "_removed") else state.model)
         self._armed = True  # False after firing, until the value is short of the limit
         state._thresholds.append(self)
         state._change(state.value, state.rate)
@@ -198,6 +205,7 @@ class Threshold:
         if self not in self.state._thresholds:
             raise ValueError("Cannot change the limit of a canceled threshold")
         limit = self._check(limit)
+        self.state.model._event_list._check_unlocked()
         value = self.state.value
         self._armed |= self._is_short(value)
         self._limit = limit
@@ -207,6 +215,7 @@ class Threshold:
         """Stop watching for good. Return False if already canceled."""
         if self not in self.state._thresholds:
             return False
+        self.state.model._event_list._check_unlocked()
         self.state._thresholds.remove(self)
         self._callback.cancel()
         self.state._change(self.state.value, self.state.rate)
@@ -224,6 +233,12 @@ class Threshold:
         return value < self._limit if self.rising else value > self._limit
 
 
+def _is_removed(reference: WeakRef) -> bool:
+    """Return whether this refers to an agent that was removed."""
+    agent = reference()
+    return agent is None or getattr(agent, "_removed", False)
+
+
 def _fire(state: ContinuousState) -> None:
     """Call all thresholds reached now, even if the first callback moves the value back.
 
@@ -239,7 +254,6 @@ def _fire(state: ContinuousState) -> None:
         threshold._armed = False
     state._change(value, state.rate)
     for threshold in reached:
-        owner = state._owner()
-        if owner is None or getattr(owner, "_removed", False):
+        if _is_removed(state._owner):
             return
         threshold._callback.execute()
