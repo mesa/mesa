@@ -419,6 +419,24 @@ def test_recorder_window_eviction_list():
     assert len(storage.blocks) == 2
 
 
+def test_recorder_window_only_counts_snapshots_with_rows():
+    """A recording without agents doesn't push out an older snapshot. See #4087."""
+    model = Model()
+    model.states.track_agents(model.agents, "people", fields="value")
+    recorder = Recorder(model, window_size=2)
+    dataset = recorder.record(model.states["people"], interval=None)
+
+    recorded = []
+    for n_agents in (1, 0, 0, 1, 0, 1):
+        model.remove_all_agents()
+        MockAgent.create_agents(model, n_agents, value=1)
+        recorder.record_now()
+        recorded.append(dataset.to_pandas()["time"].tolist())
+        model.run_for(1)
+
+    assert recorded == [[0], [0], [0], [0, 3], [0, 3], [3, 5]]
+
+
 def test_recorder_window_eviction_dict():
     """Test window eviction bookkeeping for dict data."""
     model = MockModel(n=5)
