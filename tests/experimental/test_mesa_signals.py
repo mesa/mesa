@@ -35,6 +35,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     _AllSentinel,
     _has_changed,
 )
+from mesa.experimental.meta_agents import MetaAgents
 
 
 def test_signal_type_docstrings():
@@ -3581,3 +3582,119 @@ def test_ordinary_property_extends_computed_property(copier):
     owner = copier(owner)
     owner.hours = 2
     assert (owner.income, owner.tax) == (25, 5)
+
+
+def _record_meta_team_signal(self, message):
+    self.model._meta_signal_calls.append(self.name)
+
+
+def test_meta_method_subscribers_all_receive_signals():
+    """Multiple meta-agents subscribing with a meta method each receive signals."""
+    calls = []
+
+    def on_time(self, message):
+        calls.append(self.name)
+
+    model = Model(rng=42)
+    groups = MetaAgents(model)
+    teams = [
+        groups.create(f"Team{i}", [Agent(model)], meta_methods={"on_time": on_time})
+        for i in range(5)
+    ]
+    for team in teams:
+        model.observe("time", ObservableSignals.CHANGED, team.on_time)
+
+    model.run_for(1)
+    assert calls == [f"Team{i}" for i in range(5)]
+
+
+def test_meta_method_deduplicate_and_unobserve():
+    """Subscribing a meta method twice calls it once, and unobserve removes it."""
+    calls = []
+
+    def on_time(self, message):
+        calls.append(self.name)
+
+    model = Model(rng=42)
+    groups = MetaAgents(model)
+    teams = [
+        groups.create(f"Team{i}", [Agent(model)], meta_methods={"on_time": on_time})
+        for i in range(3)
+    ]
+
+    model.observe("time", ObservableSignals.CHANGED, teams[0].on_time)
+    model.observe("time", ObservableSignals.CHANGED, teams[0].on_time)
+    model.observe("time", ObservableSignals.CHANGED, teams[1].on_time)
+    model.observe("time", ObservableSignals.CHANGED, teams[2].on_time)
+
+    model.run_for(1)
+    assert calls == ["Team0", "Team1", "Team2"]
+
+    calls.clear()
+    model.unobserve("time", ObservableSignals.CHANGED, teams[1].on_time)
+    model.run_for(1)
+    assert calls == ["Team0", "Team2"]
+
+
+def test_meta_method_observe_class_and_unobserve_class():
+    """Class-level subscriptions deduplicate and unobserve meta methods."""
+
+    class ObservedModel(Model):
+        pass
+
+    calls = []
+
+    def on_time(self, message):
+        calls.append(self.name)
+
+    model = ObservedModel(rng=42)
+    groups = MetaAgents(model)
+    teams = [
+        groups.create(f"Team{i}", [Agent(model)], meta_methods={"on_time": on_time})
+        for i in range(4)
+    ]
+
+    try:
+        for team in teams:
+            ObservedModel.observe_class("time", ObservableSignals.CHANGED, team.on_time)
+        ObservedModel.observe_class("time", ObservableSignals.CHANGED, teams[0].on_time)
+
+        model.run_for(1)
+        assert calls == [f"Team{i}" for i in range(4)]
+
+        calls.clear()
+        ObservedModel.unobserve_class(
+            "time", ObservableSignals.CHANGED, teams[2].on_time
+        )
+        model.run_for(1)
+        assert calls == ["Team0", "Team1", "Team3"]
+    finally:
+        ObservedModel.clear_all_class_subscriptions("time")
+
+
+def test_meta_method_subscribers_survive_copy_and_pickle():
+    """Deepcopy and pickle preserve subscriptions for all meta-agent methods."""
+    model = Model(rng=42)
+    model._meta_signal_calls = []
+    groups = MetaAgents(model)
+    teams = [
+        groups.create(
+            f"Team{i}",
+            [Agent(model)],
+            meta_methods={"on_time": _record_meta_team_signal},
+        )
+        for i in range(5)
+    ]
+    model._teams = teams
+    for team in teams:
+        model.observe("time", ObservableSignals.CHANGED, team.on_time)
+
+    for restored in (copy.deepcopy(model), pickle.loads(pickle.dumps(model))):  # noqa: S301
+        restored.run_for(1)
+        assert restored._meta_signal_calls == [f"Team{i}" for i in range(5)]
+        restored.unobserve(
+            "time", ObservableSignals.CHANGED, restored._teams[0].on_time
+        )
+        restored._meta_signal_calls.clear()
+        restored.run_for(1)
+        assert restored._meta_signal_calls == [f"Team{i}" for i in range(1, 5)]
