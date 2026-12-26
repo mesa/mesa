@@ -633,7 +633,8 @@ class EventGenerator:
     def pause(self) -> bool:
         """Hold the generator (ACTIVE -> PAUSED), dropping its scheduled execution.
 
-        Continue it later with resume().
+        Continue it later with resume(). The caller must retain a reference
+        to the generator if it is to be resumed.
 
         Returns:
             True if the generator was paused, False if it wasn't ACTIVE.
@@ -646,6 +647,7 @@ class EventGenerator:
         if self._current_event is not None:
             self._current_event.cancel()
             self._current_event = None
+        self.model._event_generators.discard(self)
         return True
 
     def resume(self) -> bool:
@@ -679,6 +681,7 @@ class EventGenerator:
             self._end(EventGeneratorState.FINISHED)
             return False
         self._state = EventGeneratorState.ACTIVE
+        self.model._event_generators.add(self)
         return self._schedule_following()
 
     def cancel(self) -> bool:
