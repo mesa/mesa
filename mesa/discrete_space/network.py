@@ -184,8 +184,8 @@ class Network(DiscreteSpace[NetworkCell]):
 
         Raises:
             TypeError: If the cell is of another class, or belongs to another space.
-            ValueError: If the cell has no position, or if the network already has a
-                cell for its node.
+            ValueError: If the cell has no position, its node already has a cell,
+                or its occupancy exceeds the capacity it would inherit.
             SpaceException: If the network has property layers.
         """
         base = self.cell_klass.__bases__[0]
@@ -203,6 +203,15 @@ class Network(DiscreteSpace[NetworkCell]):
                 f"{base.__name__}({cell.coordinate!r}, position=(0, 1))."
             )
         self._check_no_layers()
+        if (
+            cell.capacity is None
+            and self.capacity is not None
+            and len(cell._agents) > self.capacity
+        ):
+            raise ValueError(
+                f"The cell for {cell.coordinate!r} has an occupancy of "
+                f"{len(cell._agents)}, exceeding the network capacity of {self.capacity}."
+            )
 
         cell.__class__ = self.cell_klass
         if cell.capacity is None:

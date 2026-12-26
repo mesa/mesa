@@ -556,6 +556,43 @@ def test_networkgrid():
     assert grid._cells[0] not in cell.neighborhood
 
 
+def test_network_add_cell_over_capacity():
+    """Reject excess occupancy before changing the cell or network."""
+    model = Model(rng=42)
+    network = Network(nx.Graph(), capacity=1, random=model.random)
+    cell = NetworkCell("a", position=(0, 0))
+    agents = [CellAgent(model), CellAgent(model)]
+    for agent in agents:
+        agent.cell = cell
+
+    with pytest.raises(ValueError, match=r"occupancy of 2.*network capacity of 1"):
+        network.add_cell(cell)
+
+    assert not network._cells
+    assert not network.G
+    assert type(cell) is NetworkCell
+    assert cell.capacity is None
+    assert cell.random is None
+    assert cell.agents == agents
+    assert all(agent.cell is cell for agent in agents)
+
+
+def test_network_add_cell_at_capacity():
+    """A cell may already be full when it inherits the network capacity."""
+    model = Model(rng=42)
+    network = Network(nx.Graph(), capacity=1, random=model.random)
+    cell = NetworkCell("a", position=(0, 0))
+    agent = CellAgent(model)
+    agent.cell = cell
+
+    network.add_cell(cell)
+
+    assert network["a"] is cell
+    assert "a" in network.G
+    assert cell.capacity == 1
+    assert cell.agents == [agent]
+
+
 def _connected_to(cell):
     return {c.coordinate for c in cell.connections.values()}
 
