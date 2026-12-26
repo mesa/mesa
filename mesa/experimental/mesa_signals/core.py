@@ -543,8 +543,19 @@ def computed_property(
     Args:
         func: The function to be decorated.
         dependencies: Optional iterable of (observable_name, signal_type) tuples to explicitly track.
+
+    Raises:
+        TypeError: If a dependency is a string instead of a tuple.
     """
+    if isinstance(dependencies, str):
+        dependencies = (dependencies,)
     dependencies = tuple(dependencies or ())
+    for dependency in dependencies:
+        if isinstance(dependency, str):
+            raise TypeError(
+                "Each dependency of a computed property has to be a tuple, such as "
+                f'[("price", ObservableSignals.CHANGED)]. Got {dependency!r}.'
+            )
 
     def decorator(computation_func):
         @functools.wraps(computation_func)
