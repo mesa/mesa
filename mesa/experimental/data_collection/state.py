@@ -23,6 +23,7 @@ from mesa.experimental.data_collection.snapshot import (
     TIME_FIELD,
     ColumnTypeError,
     Snapshot,
+    is_plain_value,
     to_arrow_array,
     to_arrow_schema,
     to_arrow_type,
@@ -541,11 +542,12 @@ class TableState(BaseState):
 
         row_to_add = {k: row[k] for k in self.fields}
         # Checking the row also fixes the type of fields that get their first value.
-        _, schema = self._convert_columns(
-            {k: (v,) for k, v in row_to_add.items()}, "in the added row"
-        )
-        if schema is not None:
-            self._set_schema(schema, "an added row")
+        if not all(is_plain_value(row[name], type_) for name, type_ in self._fields):
+            _, schema = self._convert_columns(
+                {k: (v,) for k, v in row_to_add.items()}, "in the added row"
+            )
+            if schema is not None:
+                self._set_schema(schema, "an added row")
         self.rows.append(row_to_add)
 
     @property

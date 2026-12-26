@@ -22,6 +22,7 @@ from mesa.experimental.data_collection import (
 )
 from mesa.experimental.data_collection.snapshot import (
     ColumnTypeError,
+    is_plain_value,
     to_arrow_array,
     to_arrow_type,
 )
@@ -778,3 +779,26 @@ def test_categories_are_stored_as_their_values(values, expected, arrow_type):
     snapshot = state.take_snapshot(0)
     assert snapshot.column("value").type == arrow_type
     assert snapshot.column("value").to_pylist() == expected
+
+
+@pytest.mark.parametrize(
+    ("column_type", "plain"),
+    [
+        (int, [None, 0, 2**63 - 1, -(2**63), np.int64(3)]),
+        (float, [None, 1.5, math.inf, np.float64(2.5)]),
+        (str, [None, "", "a"]),
+        (bool, [None, True]),
+    ],
+)
+def test_plain_values_are_stored_as_they_are(column_type, plain):
+    """Only values that Arrow surely stores unchanged skip the full check."""
+    refused = [2**63, -(2**63) - 1, "\ud800", np.uint8(3), Color.RED, b"x", [1]]
+    values = [None, 0, 2**63 - 1, -(2**63), np.int64(3), 1.5, math.inf]
+    values += [np.float64(2.5), "", "a", True, *refused]
+    arrow_type = to_arrow_type(column_type)
+
+    accepted = [value for value in values if is_plain_value(value, arrow_type)]
+    assert accepted == plain
+    array = to_arrow_array(accepted, arrow_type)
+    assert array.type == arrow_type
+    assert array.to_pylist() == plain
