@@ -233,7 +233,7 @@ class BaseRecorder(ABC):
             ValueError: if the state is not one of the states of this model, the
                 name can't be used, or this recorder already has a dataset with
                 this name
-            RuntimeError: if the state has been closed
+            RuntimeError: if the state or this recorder has been closed
 
         Examples:
             Record a state every 5 time units::
