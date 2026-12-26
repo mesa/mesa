@@ -163,6 +163,12 @@ class Scenario:
                             replications for a given scenario, rather than handling this yourself.
             **kwargs: All other scenario parameters (override class-level defaults).
         """
+        # NumPy integers, e.g. from np.arange, can't be written as JSON
+        if isinstance(scenario_id, np.integer):
+            scenario_id = int(scenario_id)
+        if isinstance(replication_id, np.integer):
+            replication_id = int(replication_id)
+
         self._frozen = False
         self._replications_spawned = 0
         self.scenario_id = (

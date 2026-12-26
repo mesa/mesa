@@ -72,6 +72,18 @@ def test_scenario_json_round_trip_numpy_seed_sequence(seed):
     ]
 
 
+@pytest.mark.parametrize("int_type", [int, np.int32, np.int64, np.uint8])
+def test_scenario_ids_are_python_ints(int_type):
+    """NumPy integer ids become Python ints, so to_dict can be written as JSON."""
+    scenario = Scenario(rng=42, scenario_id=int_type(3), replication_id=int_type(1))
+    assert type(scenario.scenario_id) is int
+    assert type(scenario.replication_id) is int
+
+    data = json.loads(json.dumps(scenario.to_dict()))
+    assert data["scenario_id"] == 3
+    assert data["replication_id"] == 1
+
+
 def test_scenario_serialization():
     """Test that scenarios can be pickled/unpickled."""
     scenario = Scenario(a=1, rng=42)
