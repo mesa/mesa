@@ -1,5 +1,6 @@
 """Tests for the meta-agents membership manager."""
 
+import copy
 import gc
 import weakref
 from unittest.mock import Mock
@@ -733,6 +734,31 @@ def test_query_memberships_self_membership_returned_once():
     view = meta_agents.query_memberships(group)
     assert view.as_triplets() == {(group, group, "member")}
     assert len(view) == 1
+
+
+def test_query_memberships_preserves_stored_references_on_deepcopy():
+    """Querying a copied model with an equal original agent returns the copied endpoints."""
+
+    class IdAgent(Agent):
+        def __eq__(self, other):
+            return isinstance(other, IdAgent) and self.unique_id == other.unique_id
+
+        def __hash__(self):
+            return hash(self.unique_id)
+
+    model = Model()
+    meta_agents = MetaAgents(model)
+    original = IdAgent(model)
+    meta_agents.create("G", [original])
+
+    copied = copy.deepcopy(model)
+    copied_agent = next(a for a in copied.agents if isinstance(a, IdAgent))
+    copied_group = next(a for a in copied.agents if type(a).__name__ == "G")
+
+    (triplet,) = copied.meta_agents.query_memberships(original).as_triplets()
+    assert triplet[0] is copied_agent
+    assert triplet[1] is copied_group
+    copied.meta_agents.backend.assert_invariants()
 
 
 def test_query_memberships_snapshot_survives_mutation():
