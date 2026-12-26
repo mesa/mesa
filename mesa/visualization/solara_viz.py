@@ -79,8 +79,8 @@ def _validate_model_params(model_params: dict) -> None:
 @solara.component
 @function_logger(__name__)
 def SolaraViz(
-    model: Model | solara.Reactive[Model],
-    renderer: SpaceRenderer | None = None,
+    model: Model | solara.Reactive[Model] | Callable[[], Model],
+    renderer: SpaceRenderer | Callable[[Model], SpaceRenderer] | None = None,
     components: list[tuple[reacton.core.Component], int]
     | list[tuple[Callable[[Model], reacton.core.Component], 0]]
     | Literal["default"] = [],  # noqa: B006
@@ -99,10 +99,11 @@ def SolaraViz(
     stepping and parameter adjustments.
 
     Args:
-        model (Model | solara.Reactive[Model]): A Model instance or a reactive Model.
-            This is the main model to be visualized. If a non-reactive model is provided,
-            it will be converted to a reactive model.
-        renderer (SpaceRenderer): A SpaceRenderer instance to render the model's space.
+        model (Model | solara.Reactive[Model] | Callable[[], Model]): A Model instance,
+            a reactive Model, or a zero-argument callable returning a fresh Model instance
+            for each browser session.
+        renderer (SpaceRenderer | Callable[[Model], SpaceRenderer] | None): A SpaceRenderer
+            instance, or a callable taking the session's model and returning a SpaceRenderer.
         components (list[tuple[solara.component], int] | Literal["default"], optional): List of solara
             (components, page) or functions that return a solara (component, page).
             These components are used to render different parts of the model visualization.
@@ -161,8 +162,17 @@ def SolaraViz(
             f"Did you mean: SolaraViz({model.value.__name__}(), ...) instead of SolaraViz({model.value.__name__}, ...)?"
         )
 
-    # Convert model to reactive
-    if not isinstance(model, solara.Reactive):
+    if isinstance(renderer, type):
+        raise TypeError(
+            f"SolaraViz requires a SpaceRenderer instance or factory callable, not a class ({renderer.__name__})."
+        )
+
+    # Convert model to reactive; a factory callable creates an independent model per session
+    model_is_factory = callable(model)
+    if model_is_factory:
+        model_instance = solara.use_memo(model, dependencies=[])  # noqa: RUF100  # noqa: SH102
+        model = solara.use_reactive(model_instance)  # noqa: RUF100  # noqa: SH102
+    elif not isinstance(model, solara.Reactive):
         model = solara.use_reactive(model)  # noqa: RUF100  # noqa: SH102
 
     if components == "default":
@@ -180,9 +190,21 @@ def SolaraViz(
     # Make a copy of the components to avoid modifying the original list
     display_components = list(components)
     # Create space component based on the renderer
+    renderer_factory = renderer if callable(renderer) else None
     if renderer is not None:
-        if isinstance(renderer, SpaceRenderer):
-            renderer = solara.use_reactive(renderer)  # noqa: RUF100  # noqa: SH102
+        if renderer_factory is not None:
+            renderer_instance = solara.use_memo(  # noqa: RUF100  # noqa: SH102
+                lambda: renderer_factory(model.value), dependencies=[]
+            )
+            renderer = solara.use_reactive(renderer_instance)  # noqa: RUF100  # noqa: SH102
+        elif isinstance(renderer, SpaceRenderer):
+            if model_is_factory:
+                renderer_instance = solara.use_memo(  # noqa: RUF100  # noqa: SH102
+                    lambda: copy_renderer(renderer, model.value), dependencies=[]
+                )
+                renderer = solara.use_reactive(renderer_instance)  # noqa: RUF100  # noqa: SH102
+            else:
+                renderer = solara.use_reactive(renderer)  # noqa: RUF100  # noqa: SH102
         display_components.insert(0, (create_space_component(renderer.value), 0))
 
     with solara.AppBar():
@@ -220,6 +242,7 @@ def SolaraViz(
             ModelController(
                 model,
                 renderer=renderer,
+                renderer_factory=renderer_factory,
                 model_parameters=reactive_model_parameters,
                 play_interval=reactive_play_interval,
                 render_interval=reactive_render_interval,
@@ -632,6 +655,7 @@ def ModelController(
     model: solara.Reactive[Model],
     *,
     renderer: solara.Reactive[SpaceRenderer] | None = None,
+    renderer_factory: Callable[[Model], SpaceRenderer] | None = None,
     model_parameters: dict | solara.Reactive[dict] = None,
     play_interval: int | solara.Reactive[int] = 100,
     render_interval: int | solara.Reactive[int] = 1,
@@ -642,6 +666,8 @@ def ModelController(
     Args:
         model: Reactive model instance
         renderer: SpaceRenderer instance to render the model's space.
+        renderer_factory: Optional callable taking a Model and returning a new
+            SpaceRenderer on reset.
         model_parameters: Reactive parameters for (re-)instantiating a model.
         play_interval: Interval for playing the model steps in milliseconds.
         render_interval: Controls how often the plots are updated during simulation steps.Higher value reduce update frequency.
@@ -771,7 +797,11 @@ def ModelController(
         model.value = new_model
         running.value = not new_model.stopped
         if renderer is not None:
-            renderer.value = copy_renderer(renderer.value, model.value)
+            renderer.value = (
+                renderer_factory(model.value)
+                if renderer_factory is not None
+                else copy_renderer(renderer.value, model.value)
+            )
             force_update()
 
     @function_logger(__name__)
