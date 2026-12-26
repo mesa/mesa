@@ -57,6 +57,22 @@ def _quote_identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _check_column_names(dataset_name: str, names: list[str]) -> None:
+    """Raise if SQLite can't tell two columns apart.
+
+    SQLite ignores the case of the letters a to z, but not that of others such as é.
+    """
+    seen: dict[bytes, str] = {}
+    for name in names:
+        other = seen.setdefault(name.encode().lower(), name)
+        if other != name:
+            raise ValueError(
+                f"Dataset '{dataset_name}' has the columns '{other}' and '{name}', "
+                "which are the same column in SQLite. Rename one of them, for example "
+                "with a property, or use another recorder"
+            )
+
+
 def _check_window_size(window_size: int | None) -> int | None:
     """Return the window size, or raise if it is not a positive number or None."""
     if window_size is not None and window_size <= 0:
@@ -704,6 +720,9 @@ class SQLRecorder(_OutputRecorder):
     no boolean type, so boolean columns are stored as 0 and 1 and turned back
     into booleans by :meth:`Dataset.to_arrow`, using the schema of the state.
 
+    The names of columns can't differ only in the case of the letters a to z, because
+    SQLite treats them as the same.
+
     A database in memory is lost when the recorder is closed.
     """
 
@@ -738,6 +757,8 @@ class SQLRecorder(_OutputRecorder):
     def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
         """Create the table for a dataset."""
         self._check_open()
+        schema = state.schema.insert(0, TIME_FIELD)
+        _check_column_names(dataset_name, schema.names)
         with self.conn:
             # Nobody else can create the table between the check and the creation
             self.conn.execute("BEGIN IMMEDIATE")
@@ -749,7 +770,7 @@ class SQLRecorder(_OutputRecorder):
             ).fetchone()
             if exists and self.if_exists == "fail":
                 _raise_exists(dataset_name, self.db_path)
-            self._create_table(dataset_name, state.schema.insert(0, TIME_FIELD))
+            self._create_table(dataset_name, schema)
         self._has_written[dataset_name] = False
 
     def _store_dataset_snapshot(
