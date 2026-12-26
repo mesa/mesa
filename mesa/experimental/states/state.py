@@ -90,8 +90,8 @@ class Threshold:
     Create one with ``ContinuousState.when_below`` or ``when_above``. It fires when
     the value reaches or passes the limit, whether by its rate, by assigning a value,
     or because the limit itself moved. It then waits until the value has been back on
-    the other side before it can fire again. A value that is already at or past the
-    limit when the threshold is created doesn't fire.
+    the other side before it can fire again. If the value is already at or past the
+    limit when the threshold is created, it fires at that time.
 
     The callback runs as an event at that model time, not inside the assignment. If
     the value is moved back before that event runs, the callback isn't called.
@@ -116,7 +116,7 @@ class Threshold:
         # agents and copying.
         self._callback = Event(state.model.time, callback)
         self._event: Event | None = None
-        self._armed = False  # has the value been short of the limit since firing?
+        self._armed = True  # False after firing, until the value is short of the limit
         state._thresholds.append(self)
         self._update(state.value)
 
