@@ -126,7 +126,8 @@ class Recorder(BaseRecorder):
         Args:
             model: The model to observe.
             window_size: The number of snapshots to keep per dataset, or None
-                to keep all of them.
+                to keep all of them. A snapshot without rows isn't stored and
+                doesn't count.
         """
         self.window_size = _check_window_size(window_size)
         self.storage: dict[str, DatasetStorage] = {}

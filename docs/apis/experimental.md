@@ -164,7 +164,7 @@ trades.clear()
 
 The `time` column holds the time of the recording. If you need the time at which a row was added, give the table a field for it, such as `event_time`.
 
-A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
+A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. The other recorders always store the whole run, so they don't have this argument. The number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
 The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, let the model record when it sends the `RUN_ENDED` signal. This also works with `run_scenarios`:
 
