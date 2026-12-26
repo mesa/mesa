@@ -34,27 +34,55 @@ class ContinuousState:
         self._owner = WeakRef(owner)
         self._thresholds: list[Threshold] = []
         self._event: Event | None = None  # fires the thresholds reached next
-        # The limit it reaches then, or None if a change passed one
-        self._next: float | None = None
+        # The limit it reaches then and whether it rises, or None if a change passed one
+        self._next: tuple[float, bool] | None = None
         self._set(value, rate)
 
     @property
     def value(self) -> float:
         """The value at the current model time."""
-        return self._value + self._rate * (self.model.time - self._since)
+        return self.value_at(self.model.time)
 
     @value.setter
     def value(self, value: float) -> None:
-        self._change(value, self._rate)
+        self._change(value, self.rate)
 
     @property
     def rate(self) -> float:
         """The change in value per unit of time."""
-        return self._rate
+        return self._rate_at(self.model.time)
 
     @rate.setter
     def rate(self, rate: float) -> None:
         self._change(self.value, rate)
+
+    def value_at(self, time: float) -> float:
+        """Return the value at a time since the last change, if nothing else changes."""
+        if time < self._since and not math.isclose(time, self._since, rel_tol=1e-12):
+            raise ValueError(
+                f"The value at {time} isn't known, it last changed at {self._since}"
+            )
+        # An equation can round, and then a value on a limit would be short of it again
+        return self._value if time == self._since else self._value_at(time)
+
+    # Only these three know that the value follows a straight line
+
+    def _value_at(self, time: float) -> float:
+        return self._value + self._rate * (time - self._since)
+
+    def _rate_at(self, time: float) -> float:
+        return self._rate
+
+    def _delay_to(self, limit: float, *, rising: bool) -> float:
+        """Return how long after the last change the value rises or falls to ``limit``.
+
+        A value that is already at or past the limit first has to come back. Returns
+        infinity if the limit isn't reached.
+        """
+        distance, rate = limit - self._value, self._rate
+        if (distance > 0 and rate > 0) if rising else (distance < 0 and rate < 0):
+            return distance / rate
+        return math.inf
 
     def when_below(self, limit: float, callback: Callable[[], None]) -> Threshold:
         """Call ``callback`` each time the value falls to ``limit`` or below it.
@@ -87,7 +115,7 @@ class ContinuousState:
             and math.isclose(self._event.time, now, rel_tol=1e-12)
         ):
             # The rate reaches a limit now, but rounding can leave the value just short
-            value = self._next
+            value = self._reach()
         self._set(value, rate)
 
         if self._event is not None:
@@ -97,13 +125,11 @@ class ContinuousState:
         for threshold in self._thresholds:
             short = threshold._is_short(self._value)
             threshold._armed |= short or threshold._is_short(old)
-            if not short and threshold._armed:
+            if threshold._armed and not short:
                 until, reached = 0.0, None
-            elif short and self._rate != 0 and (self._rate > 0) == threshold.rising:
-                reached = threshold.limit
-                until = (reached - self._value) / self._rate
             else:
-                continue
+                reached = threshold.limit, threshold.rising
+                until = self._delay_to(threshold.limit, rising=threshold.rising)
             if until < delay:
                 delay, self._next = until, reached
         # On a stopped model time doesn't advance anymore, so nothing is reached
@@ -111,6 +137,15 @@ class ContinuousState:
             self._event = self.model.schedule_event(
                 _fire, after=delay, function_args=[self]
             )
+
+    def _reach(self) -> float:
+        """Return the limit that is reached now, and arm its thresholds.
+
+        A value can turn around and come back to a limit without a change in between.
+        """
+        for threshold in self._thresholds:
+            threshold._armed |= (threshold.limit, threshold.rising) == self._next
+        return self._next[0]
 
     def __repr__(self) -> str:
         """Show the current value and rate."""
@@ -197,7 +232,7 @@ def _fire(state: ContinuousState) -> None:
     state._event = None
     if state._next is not None:
         # It got here by its rate, and rounding can leave it just short of the limit
-        state._set(state._next, state.rate)
+        state._set(state._reach(), state.rate)
     value = state.value
     reached = [t for t in state._thresholds if t._armed and not t._is_short(value)]
     for threshold in reached:
