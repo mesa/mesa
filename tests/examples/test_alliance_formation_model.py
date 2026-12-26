@@ -85,6 +85,9 @@ def test_alliance_plot_network_wraps_and_renders_edges():
         spec = chart.spec
         assert (spec["width"], spec["height"]) == (460, 360)
         assert len(spec["layer"]) == 3
+        # The size of a level doesn't depend on the levels that exist now
+        assert spec["layer"][1]["encoding"]["size"]["field"] == "level"
+        assert spec["layer"][1]["encoding"]["size"]["scale"]["domain"] == [0, 5]
 
         node_rows = next(
             rows for rows in spec["datasets"].values() if rows and "level" in rows[0]
