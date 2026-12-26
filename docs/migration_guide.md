@@ -669,6 +669,61 @@ except TooManyFailuresException:
 
 See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porting a large sweep — `Store` supports distributed execution and partial-failure handling that `batch_run` didn't have. When persisting to disk with `DiskStore`, use a `ProcessPoolExecutor` or run sequentially: thread-backed executors (`ThreadPoolExecutor`) can silently corrupt the output. On a cluster, pass an `mpi4py.futures.MPIPoolExecutor` (launched e.g. with `mpiexec -n 8 python -m mpi4py.futures script.py`) together with a `DiskStore` whose directory is on a filesystem that every rank can reach; workers write their own output and only small references travel back to rank 0. Pairing an MPI executor with the default in-memory store works but warns, because every outcome is then pickled through MPI to rank 0. Pass `durability="fsync"` to `DiskStore` if node crashes are a concern or the filesystem is NFS-style. Use the store as a context manager (`with DiskStore("results") as store:`), or call `store.close()`, so its files are closed when the sweep is done.
 
+#### A model needs a `data_recorder`
+A default `RunConfiguration` reads a run's output from `model.data_recorder`, and expects datasets on that recorder. It also passes the `scenario` to the model, so the model's `__init__` has to accept one. A model that a sweep runs therefore creates the recorder itself, and says what to record:
+
+```python
+from mesa.experimental.data_collection import Recorder
+
+class MoneyModel(Model):
+    def __init__(self, scenario: MoneyScenario = MoneyScenario):
+        super().__init__(scenario=scenario)
+        MoneyAgent.create_agents(self, scenario.n)
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(self.states.track_model("model_data", "gini"))
+        self.data_recorder.record(
+            self.states.track_agents(self.agents, "agent_data", "wealth")
+        )
+
+    @property
+    def gini(self):
+        ...
+```
+
+`track_model` and `track_agents` take attribute names, so a value that a reporter lambda computed becomes a property on the model. Each run then gives one DataFrame per dataset, with a `time` column:
+
+```python
+config = RunConfiguration(MoneyModel, until=10)
+store = run_scenarios([MoneyScenario(rng=1)], config)
+output = store.retrieve_output(next(iter(store.succeeded())))
+# model_data: 11 rows, columns time and gini
+# agent_data: 110 rows, columns time, unique_id and wealth
+```
+
+#### A model that still uses a `DataCollector`
+A `DataCollector` is not a recorder, and it has no `datasets`, so the default extraction fails. The run is marked as failed, and `store.failed()` holds the reason:
+
+```
+AttributeError: 'MoneyModel' object has no attribute 'data_recorder'
+```
+
+Either give the model a recorder, or extract the collector's tables yourself:
+
+```python
+class DataCollectorRunConfiguration(RunConfiguration):
+    """Read the model's DataCollector tables instead of a recorder's datasets."""
+
+    def extract_output(self, model):
+        return {"model_data": model.datacollector.get_model_vars_dataframe()}
+```
+
+```python
+config = DataCollectorRunConfiguration(MoneyModel, until=10)
+store = run_scenarios([MoneyScenario(rng=1)], config)
+output = store.retrieve_output(next(iter(store.succeeded())))
+# model_data: 11 rows, column Gini
+```
+
 - Ref: [PR #3325](https://github.com/mesa/mesa/pull/3325), background in [Issue #3134](https://github.com/mesa/mesa/issues/3134)
 
 ### `mesa.space` removed
