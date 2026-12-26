@@ -112,9 +112,8 @@ class DatasetStorage:
 class Recorder(BaseRecorder):
     """In-memory data recorder (default implementation).
 
-    With ``window_size`` it only keeps the last snapshots of every dataset. A
-    snapshot without rows, for example when there are no agents, isn't stored and
-    doesn't count.
+    With ``window_size`` it only keeps the last snapshots of every dataset. The other
+    recorders always keep everything, so they don't have this argument.
     """
 
     def __init__(
@@ -127,9 +126,9 @@ class Recorder(BaseRecorder):
         Args:
             model: The model to observe.
             window_size: The number of snapshots to keep per dataset, or None
-                to keep all of them. For a TableState each snapshot holds the
-                rows added since the previous one, so the window keeps the rows
-                of the last ``window_size`` recordings.
+                to keep all of them. A snapshot without rows isn't stored and
+                doesn't count. For a TableState each snapshot holds the rows added
+                since the previous one.
         """
         self.window_size = _check_window_size(window_size)
         self.storage: dict[str, DatasetStorage] = {}
@@ -623,7 +622,8 @@ class JSONRecorder(_FileRecorder):
 
     A file holds a list of rows, each with its ``time``, such as
     ``{"time": 0.0, "unique_id": 1, "wealth": 5}``. Missing values are ``null``.
-    ``pd.read_json(path)`` gives the same table as :meth:`Dataset.to_pandas`.
+    ``pd.read_json(path)`` gives the same values as :meth:`Dataset.to_pandas`, but
+    pandas chooses the types of the columns itself.
 
     ``record`` creates the file, and raises if there is already one, so give every run
     its own ``output_dir``. Rows are written in batches. After the run, call

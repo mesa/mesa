@@ -100,7 +100,7 @@ model.states.track_model(
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `RecordingPolicy` decides when a recorder records a state. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several states:
+A `RecordingPolicy` decides when a recorder records a state. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several states:
 
 ```python
 weekly = RecordingPolicy(interval=7)
@@ -108,9 +108,9 @@ recorder.record(economy_state, policy=weekly)
 recorder.record(wealth_state, policy=weekly)
 ```
 
-A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
+A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. The other recorders always store the whole run, so they don't have this argument. The number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. Rows added to a `TableDataSet` since its last recording are stored as well, with the time of the stop, unless the run stops before `start_time` or after `end_time`. The first row, at time 0, is written when time first advances, not when the recorder is created.
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. Rows added to a `TableState` since its last recording are stored as well, with the time of the stop, unless the run stops before `start_time` or after `end_time`. The first row, at time 0, is written when time first advances, not when the recorder is created.
 
 To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them. Use `interval=None` for a dataset that should only be recorded in this way:
 
