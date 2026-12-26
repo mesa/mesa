@@ -1115,7 +1115,7 @@ def test_solara_viz_renders_spawning_agents(backend):
     assert renderer.agent_mesh is None
 
     # Step the model: agent spawns
-    model.step()
+    model.run_for(1)
     assert len(model.agents) == 1
 
     # Re-render in SolaraViz
@@ -1172,13 +1172,13 @@ def test_solara_viz_population_recovery(backend):
     assert renderer.agent_mesh is not None
 
     # Step 1: population drops to 0
-    model.step()
+    model.run_for(1)
     assert len(model.agents) == 0
     solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
     assert renderer.agent_mesh is None
 
     # Step 2: population recovers
-    model.step()
+    model.run_for(1)
     assert len(model.agents) == 1
     solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
     if backend == "matplotlib":
@@ -1409,15 +1409,15 @@ def test_console_history_after_reexecuting_command():
     recalled = []
 
     console.execute_code("model.time", lambda _: None)
-    console.execute_code("model.step()", lambda _: None)
+    console.execute_code("model.run_for(1)", lambda _: None)
 
     console.prev_command("", recalled.append)
-    assert recalled[-1] == "model.step()"
+    assert recalled[-1] == "model.run_for(1)"
 
     console.execute_code(recalled[-1], lambda _: None)
     console.prev_command("", recalled.append)
 
-    assert recalled[-1] == "model.step()"
+    assert recalled[-1] == "model.run_for(1)"
 
 
 def test_console_history_restores_current_input_after_execution():
@@ -1484,7 +1484,7 @@ def test_console_multiline_completion_triggers_force_update(monkeypatch):
     monkeypatch.setattr(command_console, "force_update", fake_force_update)
 
     console.execute_code("for _ in range(3):", lambda _: None)
-    console.execute_code("    model.step()", lambda _: None)
+    console.execute_code("    model.run_for(1)", lambda _: None)
     updates_before_completion = updates
 
     console.execute_code("", lambda _: None)
@@ -1552,7 +1552,7 @@ def test_console_exit_shows_as_an_error():
     inputs = []
 
     console.execute_code("exit()", inputs.append)
-    console.execute_code("model.step()", inputs.append)
+    console.execute_code("model.run_for(1)", inputs.append)
 
     exit_entry, step_entry = console.get_entries()
     assert exit_entry.is_error
@@ -1711,7 +1711,7 @@ def test_solara_viz_property_layer_visibility_recovers(backend, initially_visibl
     try:
         assert has_overlay() == initially_visible
         for _ in range(3):
-            model.step()
+            model.run_for(1)
             force_update()
             assert has_overlay() == bool(model.grid.property_layers["water"].any())
     finally:

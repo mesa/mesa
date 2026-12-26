@@ -6,9 +6,9 @@ import math
 import pytest
 
 from mesa.experimental.data_collection import (
-    DataRecorder,
+    Recorder,
     RecordingPolicy,
-    TableDataSet,
+    TableState,
 )
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
@@ -30,12 +30,16 @@ from mesa.model import Model
         {"interval": math.nan},
         {"start_time": math.inf},
         {"end_time": math.nan},
+        {"interval": None, "start_time": 5},
+        {"interval": None, "end_time": 5},
+        {"interval": None, "repeat_unchanged": False},
     ],
 )
 def test_policy_rejects_invalid_arguments(kwargs):
     """Interval must be finite and positive, start_time finite and not negative.
 
-    end_time must come after start_time, and may be infinite.
+    end_time must come after start_time, and may be infinite. Without an interval,
+    the other arguments would do nothing.
     """
     with pytest.raises(ValueError):
         RecordingPolicy(**kwargs)
@@ -44,6 +48,13 @@ def test_policy_rejects_invalid_arguments(kwargs):
 def test_policy_accepts_an_infinite_end_time():
     """An infinite end_time means recording never stops."""
     assert RecordingPolicy(end_time=math.inf).find_due_times(None, 0, 2) == [0, 1]
+
+
+def test_policy_without_an_interval_has_no_recording_times():
+    """With interval=None nothing is due, also not at the end of a run."""
+    policy = RecordingPolicy(interval=None)
+    assert policy.find_due_times(None, 0, 100) == []
+    assert policy.find_due_times(None, 100, 100, include_new_time=True) == []
 
 
 def test_policy_cannot_be_changed():
@@ -105,7 +116,7 @@ class Stepper(Model):
         """Initialize the model."""
         super().__init__(rng=1)
         self.steps = 0
-        self.data_registry.track_model(self, "state", fields=["steps"])
+        self.states.track_model("state", fields=["steps"])
 
     def step(self):
         """Count a step."""
@@ -113,7 +124,7 @@ class Stepper(Model):
 
 
 def _rows(recorder, name="state", field="steps"):
-    df = recorder.get_table_dataframe(name)
+    df = recorder.datasets[name].to_pandas()
     return list(zip(df["time"].tolist(), df[field].tolist()))
 
 
@@ -125,7 +136,8 @@ def test_pausing_a_run_does_not_change_the_rows(pauses):
     the model at 1.5.
     """
     model = Stepper()
-    recorder = DataRecorder(model, {"state": RecordingPolicy(interval=1.5)})
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], interval=1.5)
 
     for time in pauses:
         model.run_until(time)
@@ -142,7 +154,7 @@ class Jumper(Model):
         super().__init__(rng=1)
         self._default_schedule.pause()  # only the events scheduled here
         self.value = 0
-        self.data_registry.track_model(self, "state", fields=["value"])
+        self.states.track_model("state", fields=["value"])
         for time in times:
             self.schedule_event(self.increase, at=time)
 
@@ -165,7 +177,8 @@ def test_several_grid_times_between_two_events(repeat_unchanged, expected):
     """
     model = Jumper([7, 23])
     policy = RecordingPolicy(interval=5, repeat_unchanged=repeat_unchanged)
-    recorder = DataRecorder(model, {"state": policy})
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], policy=policy)
 
     model.run_until(26)
 
@@ -181,7 +194,8 @@ def test_without_repeats_a_pause_adds_no_row(pauses):
     """
     model = Jumper([1, 10])
     policy = RecordingPolicy(repeat_unchanged=False)
-    recorder = DataRecorder(model, {"state": policy})
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], policy=policy)
 
     for time in pauses:
         model.run_until(time)
@@ -194,7 +208,8 @@ def test_without_repeats_a_pause_adds_no_row(pauses):
 def test_without_repeats_a_change_by_hand_waits_for_an_event():
     """A change made during a pause is recorded once an event has run."""
     model = Jumper([1, 10])
-    recorder = DataRecorder(model, {"state": RecordingPolicy(repeat_unchanged=False)})
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], repeat_unchanged=False)
 
     model.run_until(5)
     model.value = 100
@@ -222,7 +237,8 @@ def test_a_run_interrupted_by_an_error_takes_the_snapshots_again():
                 raise ValueError("interrupted")
 
     model = Model2([2, 5])
-    recorder = DataRecorder(model, {"state": RecordingPolicy()})
+    recorder = Recorder(model)
+    recorder.record(model.states["state"])
     model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
 
     with pytest.raises(ValueError, match="interrupted"):
@@ -246,10 +262,13 @@ def test_a_run_interrupted_by_an_error_takes_the_snapshots_again():
 def test_a_policy_can_be_shared():
     """One policy can be used for several datasets and recorders."""
     model = Stepper()
-    model.data_registry.track_model(model, "copy", fields=["steps"])
+    model.states.track_model("copy", fields=["steps"])
     every_two = RecordingPolicy(interval=2)
-    first = DataRecorder(model, {"state": every_two, "copy": every_two})
-    second = DataRecorder(model, {"state": every_two})
+    first = Recorder(model)
+    first.record(model.states["state"], policy=every_two)
+    first.record(model.states["copy"], policy=every_two)
+    second = Recorder(model)
+    second.record(model.states["state"], policy=every_two)
 
     model.run_until(3)
     model.run_until(5)
@@ -265,20 +284,19 @@ def test_table_rows_are_recorded_once_over_several_grid_times():
         def __init__(self):
             super().__init__(rng=1)
             self._default_schedule.pause()
-            self.table = self.data_registry.create_dataset(
-                TableDataSet, "events", fields="what"
-            )
+            self.table = self.states.create_state(TableState, "events", fields="what")
             self.schedule_event(self.add, at=1)
 
         def add(self):
             self.table.add_row({"what": 1})
 
     model = TableModel()
-    recorder = DataRecorder(model, {"events": RecordingPolicy()})
+    recorder = Recorder(model)
+    recorder.record(model.states["events"])
 
     model.run_until(5)
 
-    df = recorder.get_table_dataframe("events")
+    df = recorder.datasets["events"].to_pandas()
     assert df["what"].tolist() == [1]
     assert df["time"].tolist() == [1.0]
 
@@ -291,7 +309,7 @@ class Drifter(Model):
         super().__init__(rng=1)
         self._default_schedule.pause()
         self.value = 0
-        self.data_registry.track_model(self, "state", fields=["value"])
+        self.states.track_model("state", fields=["value"])
         self.schedule_event(self.tick, after=0.1)
 
     def tick(self):
@@ -307,12 +325,13 @@ def test_no_recording_time_is_missed_when_event_times_drift():
     skipped as being in the past.
     """
     model = Drifter()
-    recorder = DataRecorder(model, {"state": RecordingPolicy(interval=0.1)})
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], interval=0.1)
 
     model.run_until(800)
     model.stop()
 
-    df = recorder.get_table_dataframe("state")
+    df = recorder.datasets["state"].to_pandas()
     assert len(df) == 8001
     # the last tick is due just after 800, so it hasn't run yet
     assert df["value"].tolist()[:-1] == list(range(8000))
@@ -325,13 +344,14 @@ def test_pausing_at_a_drifted_time_does_not_change_the_rows(pauses):
     The row at 0.3 holds the state after that event, as in a run without pauses.
     """
     model = Drifter()
-    recorder = DataRecorder(model, {"state": RecordingPolicy(interval=0.1)})
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], interval=0.1)
 
     for time in pauses:
         model.run_until(time)
     model.run_until(0.45)
 
-    df = recorder.get_table_dataframe("state")
+    df = recorder.datasets["state"].to_pandas()
     assert df["time"].tolist() == [0.0, 0.1, 0.2, 0.3, 0.4]
     assert df["value"].tolist() == [0, 1, 2, 3, 4]
 
@@ -343,37 +363,23 @@ def test_collect_at_a_drifted_time_replaces_the_recording_time():
         def tick(self):
             super().tick()
             if self.value == 3:
-                self.recorder.collect()
+                self.recorder.record_now()
 
     model = Collector()
-    model.recorder = DataRecorder(model, {"state": RecordingPolicy(interval=0.1)})
+    model.recorder = Recorder(model)
+    model.recorder.record(model.states["state"], interval=0.1)
 
     model.run_until(0.45)
 
-    df = model.recorder.get_table_dataframe("state")
+    df = model.recorder.datasets["state"].to_pandas()
     assert df["time"].tolist() == [0.0, 0.1, 0.2, 0.3, 0.4]
     assert df["value"].tolist() == [0, 1, 2, 3, 4]
 
 
-def test_add_dataset_checks_the_policy_at_once():
-    """A policy given to add_dataset is checked when the dataset is added."""
+def test_policy_of_a_dataset_is_read_only():
+    """Assigning to the policy raises instead of silently doing nothing."""
     model = Stepper()
-    recorder = DataRecorder(model)
-    state = model.data_registry.datasets["state"]
+    dataset = Recorder(model).record(model.states["state"])
 
-    with pytest.raises(ValueError, match="interval"):
-        recorder.add_dataset(state, policy={"interval": 0})
-    with pytest.raises(TypeError, match="RecordingPolicy"):
-        recorder.add_dataset(state, policy=7)
-
-    recorder.add_dataset(state, policy={"interval": 2})
-    assert recorder.policies["state"] == RecordingPolicy(interval=2)
-
-
-def test_policies_are_read_only():
-    """Assigning to recorder.policies raises instead of silently doing nothing."""
-    model = Stepper()
-    recorder = DataRecorder(model, {"state": RecordingPolicy()})
-
-    with pytest.raises(TypeError):
-        recorder.policies["state"] = RecordingPolicy(interval=2)
+    with pytest.raises(AttributeError):
+        dataset.policy = RecordingPolicy(interval=2)

@@ -25,7 +25,7 @@ from conftest import (
 )
 
 from mesa import Model
-from mesa.experimental.data_collection import DataRecorder
+from mesa.experimental.data_collection import Dataset, Recorder
 from mesa.experimental.scenarios import (
     DiskStore,
     InMemoryStore,
@@ -45,7 +45,7 @@ pytestmark = pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning
 
 def test_run_configuration(mocker):
     """Tests for RunConfiguration."""
-    dummy_recorder = mocker.Mock(spec=DataRecorder)
+    dummy_recorder = mocker.Mock(spec=Recorder)
 
     class DummyModel(Model):
         def __init__(self, *args, **kwargs):
@@ -53,13 +53,9 @@ def test_run_configuration(mocker):
             self.data_recorder = dummy_recorder()
 
             # setting up the mock
-            self.data_recorder.get_table_dataframe.return_value = pd.DataFrame(
-                columns=["a", "b"]
-            )
-            self.data_recorder.get_all_dataframes.return_value = {
-                "a": pd.DataFrame(columns=["a", "b"]),
-                "b": pd.DataFrame(columns=["a", "b"]),
-            }
+            dataset = mocker.Mock(spec=Dataset)
+            dataset.to_pandas.return_value = pd.DataFrame(columns=["a", "b"])
+            self.data_recorder.datasets = {"a": dataset, "b": dataset}
 
     until = 10
     configuration = RunConfiguration(DummyModel, until=until)
@@ -171,7 +167,7 @@ def test_safe_call_until_before_the_model_starts(until):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self.run_for(100)
-            self.data_recorder = DataRecorder(self)
+            self.data_recorder = Recorder(self)
 
     config = RunConfiguration(WarmUpModel, until=until)
     ref, failure = _safe_call(config, Scenario(), InMemoryWriter())

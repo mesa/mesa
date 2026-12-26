@@ -9,14 +9,14 @@ Every model then keeps one table per agent class, with one NumPy array per
 declared attribute and one row per agent. The tables belong to the model, so
 two models that use the same agent class never share storage, and agents are
 added to the table when they are created. The tables are the state the model
-runs on: they exist whether or not the model has a dataset for them, and
-closing the data registry leaves them as they are.
+runs on: they exist whether or not the model has a state for them, and
+closing the registry of states leaves them as they are.
 
 ``agent.wealth`` reads and writes the agent's cell in that array.
 ``model.agent_tables[MoneyAgent]`` is the table of the class and its
 subclasses, to read and write a column for all agents at once, and
-``model.data_registry.track_agents_numpy(MoneyAgent, "wealth", "wealth")`` gives
-a dataset that records the columns.
+``model.states.track_agents_numpy(MoneyAgent, "wealth", "wealth")`` gives a state
+with the columns, which a recorder can record.
 
 Nothing is installed on or removed from the agent class at run time: the class
 body is the single place that says which attributes are columns.
@@ -41,7 +41,7 @@ _ROW = "_mesa_column_row"
 
 _NO_DEFAULT = object()
 
-# The kinds of NumPy dtype a column can have: the ones a dataset can record.
+# The kinds of NumPy dtype a column can have: the ones a recorder can store.
 _KINDS = "biufU"
 _EXAMPLE_DEFAULTS = {"b": "False", "i": "0", "u": "0", "U": "''"}
 _BOOLS = (bool, np.bool_)
@@ -132,8 +132,8 @@ class AgentColumn:
             or (kind == "f" and self.dtype.itemsize > 8)
         ):
             raise TypeError(
-                f"an AgentColumn can't have dtype {self.dtype}, which a dataset "
-                "can't record; use bool, an integer or a float of up to 64 bits, "
+                f"an AgentColumn can't have dtype {self.dtype}, which a recorder "
+                "can't store; use bool, an integer or a float of up to 64 bits, "
                 "or a string with a width such as 'U16'"
             )
         # number of characters of a string column
@@ -671,7 +671,7 @@ class AgentTable[A: Agent]:
         return np.concatenate([part.unique_ids[: len(part)] for part in parts])
 
     def _snapshot_columns(self, fields: Iterable[str]) -> dict[str, np.ndarray]:
-        """Return the ids and columns for a dataset, without copying if possible."""
+        """Return the ids and columns for a state, without copying if possible."""
         parts = self._parts()
         columns = {"unique_id": self._ids(parts)}
         for field in fields:

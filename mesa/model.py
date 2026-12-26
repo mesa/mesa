@@ -18,7 +18,7 @@ import numpy as np
 from mesa.agent import Agent
 from mesa.agentset import _HardKeyAgentSet
 from mesa.experimental.data_collection.agent_columns import AgentTables
-from mesa.experimental.data_collection.dataset import DataRegistry
+from mesa.experimental.data_collection.state import StateRegistry
 from mesa.experimental.mesa_signals import (
     HasEmitters,
     ModelSignals,
@@ -44,6 +44,12 @@ _TIME_ADVANCING_LOCK_MESSAGE = (
     "TIME_ADVANCING is sent. A handler of TIME_ADVANCING may read and record the "
     "state and may stop the model, but may not change what happens before the "
     "new time."
+)
+
+
+_STATES_MESSAGE = (
+    "Mesa uses model.states for the states that can be recorded. If your model "
+    "keeps states of its own, use another name for them, such as agent_states."
 )
 
 
@@ -116,8 +122,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
           handler raises a ``RuntimeError``.
 
         A model that is running can't be run again from an event or from a
-        handler of one of these signals. ``run_for``, ``run_until`` and ``step``
-        then raise a ``RuntimeError``.
+        handler of one of these signals. ``run_for`` and ``run_until`` then raise
+        a ``RuntimeError``.
 
     Notes:
         Model.agents returns the AgentSet containing all agents registered with the model. Changing
@@ -135,12 +141,19 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     time = _ModelTime(fallback_value=0.0)
 
     def __init_subclass__(cls, **kwargs):
-        """Refuse a model class with a time of its own, as its runs would never end."""
+        """Refuse a model class with a time or states of its own.
+
+        Its runs would never end, and its agents could not be created.
+        """
         super().__init_subclass__(**kwargs)
         if cls.time is not Model.time:
             raise TypeError(
                 f"{cls.__name__} can't define its own time, because Mesa uses it for "
                 "the time of the model. Use another name, such as date or year."
+            )
+        if cls.states is not Model.states:
+            raise TypeError(
+                f"{cls.__name__} can't define its own states. {_STATES_MESSAGE}"
             )
 
     @property
@@ -221,7 +234,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             Schedule(interval=1.0, start=1.0),
             priority=Priority.HIGH,
         )._start()
-        self.step = self._wrapped_step
+        # Without this, `for _ in range(100): model.step()` would run without an error,
+        # but time wouldn't move and no other events would run
+        self.step = self._called_step
 
         # setup agent registration data structures
         self._agents_by_type: dict[
@@ -237,7 +252,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         # the NumPy columns of agent classes that declare AgentColumn attributes
         self._agent_tables = AgentTables()
 
-        self.data_registry = DataRegistry(model=self)
+        self._states = StateRegistry(self)
 
     def __getstate__(self):
         """Return the state for pickle and deepcopy.
@@ -255,21 +270,27 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         super().__setstate__(state)
         self._restored = True
 
-    def _wrapped_step(self) -> None:
-        """Advance time by one unit, processing any scheduled events.
+    def _called_step(self) -> None:
+        """Run the model's own step, or raise if it's called to advance the model.
 
         Raises:
-            RuntimeError: If the model has been stopped, or is already running.
+            RuntimeError: If the model isn't running.
         """
-        self._advance_time(self.time + 1)
+        if not self._run_active:
+            raise RuntimeError(
+                "Calling model.step() doesn't advance the model anymore. Use "
+                "model.run_for(1) instead. See: https://mesa.readthedocs.io/latest/"
+                "migration_guide.html#calling-model-step-raises-an-error"
+            )
+        self._user_step()
 
-    def _advance_time(self, until: float, *, log_run: bool = False) -> None:
+    def _advance_time(self, until: float) -> None:
         """Advance time to the given point, processing events along the way.
+
+        Logs an INFO message before and after the run, unless the run is refused.
 
         Args:
             until: The time to advance to
-            log_run: Whether to log an INFO message before and after the run.
-                Nothing is logged if the run is refused.
 
         Raises:
             ValueError: If until is not a finite number.
@@ -296,13 +317,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
             return
 
-        if log_run:
-            _mesa_logger.info(
-                "t=%s running until t=%s",
-                self.time,
-                until,
-                extra={"model_time": self.time},
-            )
+        _mesa_logger.info(
+            "t=%s running until t=%s",
+            self.time,
+            until,
+            extra={"model_time": self.time},
+        )
 
         if self._restored:
             # Not in __setstate__, because the generators may not be restored yet then
@@ -361,19 +381,27 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if self._stop_requested:
             self._finish_stop()
 
-        if log_run:
-            # Returning is a pause: only stop() ends the run, and logs that itself
-            _mesa_logger.info(
-                "t=%s returned from running until t=%s",
-                self.time,
-                until,
-                extra={"model_time": self.time},
-            )
+        # Returning is a pause: only stop() ends the run, and logs that itself
+        _mesa_logger.info(
+            "t=%s returned from running until t=%s",
+            self.time,
+            until,
+            extra={"model_time": self.time},
+        )
 
     def _set_time(self, time: float) -> None:
         """Move the clock to the given time and signal the change."""
         # Model.time refuses assignment, so set it the way Observable does
         Observable.__set__(Model.time, self, float(time))
+
+    @property
+    def states(self) -> StateRegistry:
+        """The states of the model that a recorder can record."""
+        return self._states
+
+    @states.setter
+    def states(self, states: Any) -> None:
+        raise AttributeError(_STATES_MESSAGE)
 
     @property
     def agents(self) -> _HardKeyAgentSet[A]:
@@ -536,7 +564,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     def stop(self) -> None:
         """End the run for good and leave the model readable.
 
-        After a stop, ``run_for``, ``run_until`` and ``step`` raise, so the
+        After a stop, ``run_for`` and ``run_until`` raise, so the
         state and the recorded data stay as the run left them. Scheduling an
         event or starting an action raises as well, since it would never run. A
         run that is active when ``stop()`` is called returns after the current
@@ -599,8 +627,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             e.g., a SingleGrid, you can either explicitly implement your own agent.remove method or clean this up
             near where you are calling this method.
 
-            Datasets stay open, so a model can replace its whole population and keep
-            recording. Use ``model.data_registry.close()`` to close them.
+            States stay open, so a model can replace its whole population and keep
+            recording. Use ``model.states.close()`` to close them.
 
         Raises:
             RuntimeError: If called by a handler of TIME_ADVANCING.
@@ -728,7 +756,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             ValueError: If duration or resulting target time is not finite.
             RuntimeError: If the model has been stopped, or is already running.
         """
-        self._advance_time(self.time + duration, log_run=True)
+        self._advance_time(self.time + duration)
 
     def run_until(self, end_time: float | int) -> None:
         """Run the model until the specified time.
@@ -745,4 +773,4 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         If model.time is larger than end_time, the method warns and returns directly.
 
         """
-        self._advance_time(end_time, log_run=True)
+        self._advance_time(end_time)

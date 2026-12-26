@@ -176,7 +176,7 @@ def test_create_registers_group_on_model(setup_agents):
         meta_attributes={"attribute1": "value1"},
         meta_methods={"function1": lambda self: "function1"},
     )
-    model.step()
+    model.run_for(1)
     assert meta_agent in model.agents
     assert meta_agent.function1() == "function1"
     assert meta_agent.attribute1 == "value1"
