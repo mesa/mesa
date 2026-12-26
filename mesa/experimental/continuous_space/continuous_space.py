@@ -83,6 +83,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.random = random
 
         self.dimensions: np.array = np.array(dimensions, dtype=float, copy=True)
+        self.dimensions.flags.writeable = False
         if (
             self.dimensions.ndim != 2
             or self.dimensions.shape[0] == 0
@@ -103,7 +104,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             )
 
         self.size: np.array = self.dimensions[:, 1] - self.dimensions[:, 0]
+        self.size.flags.writeable = False
         self.center: np.array = np.sum(self.dimensions, axis=1) / 2
+        self.center.flags.writeable = False
 
         # Plain Python copies of the bounds, used by _wrap_point for a cheap bounds check.
         self._lower: tuple[float, ...] = tuple(float(v) for v in self.dimensions[:, 0])
@@ -133,12 +136,16 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self._holders: dict[Agent, object] = {}
 
     def __setstate__(self, state):
-        """Restore the state, and the view on the position array.
+        """Restore the state, read-only geometry arrays, and the position view.
 
         Pickling turns a view into an independent array, so the view has to be
-        taken again.
+        taken again, and ``copy.deepcopy`` or pickle protocols below 5 restore
+        NumPy arrays as writeable.
         """
         self.__dict__.update(state)
+        self.dimensions.flags.writeable = False
+        self.size.flags.writeable = False
+        self.center.flags.writeable = False
         self.agent_positions = self._agent_positions[0 : self._n_agents]
 
     @property
