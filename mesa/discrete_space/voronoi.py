@@ -238,7 +238,7 @@ class VoronoiGrid(DiscreteSpace):
         vertex of either polygon on the bisector.
         """
         extent = float(np.max(self.bounds[:, 1] - self.bounds[:, 0]))
-        tolerance = 1e-9 * max(extent, 1.0)
+        tolerance = 1e-9 * extent
 
         def touches(i: int, j: int) -> bool:
             p, q = self._points[i], self._points[j]

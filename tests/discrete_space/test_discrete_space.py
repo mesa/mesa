@@ -750,6 +750,14 @@ def test_voronoigrid_regions_apart_are_not_connected():
     assert grid._cells[0] in grid._cells[1].neighborhood
 
 
+@pytest.mark.parametrize("scale", [1.0, 1e-9])
+def test_voronoigrid_clipped_neighbors_across_scales(scale):
+    """Cell 1 separates cells 0 and 2 in both nanometers and meters."""
+    points = np.array([[0, 0], [10, 9.25], [20, 0]]) * scale
+    grid = VoronoiGrid(points, random=random.Random(42))
+    assert sorted(grid._cells[0].connections) == [1]
+
+
 def test_voronoigrid_far_from_origin():
     """VoronoiGrid accepts centroids far from the origin, e.g. UTM coordinates."""
     base = [[0, 1], [1, 3], [1.1, 1], [1, 1]]
