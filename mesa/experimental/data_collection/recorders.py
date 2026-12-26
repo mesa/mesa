@@ -94,7 +94,12 @@ class DatasetStorage:
 
 
 class Recorder(BaseRecorder):
-    """In-memory data recorder (default implementation)."""
+    """In-memory data recorder (default implementation).
+
+    With ``window_size`` it only keeps the last snapshots of every dataset. A
+    snapshot without rows, for example when there are no agents, isn't stored and
+    doesn't count.
+    """
 
     def __init__(
         self,
