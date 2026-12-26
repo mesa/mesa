@@ -416,6 +416,70 @@ def test_sweep_that_is_interrupted_cancels_the_waiting_runs(error):
     assert len(store.pending()) == 19
 
 
+class _FailingSubmit(ThreadPoolExecutor):
+    """An executor that raises an error when the fourth run is submitted."""
+
+    def __init__(self, error):
+        super().__init__(max_workers=1)
+        self.error = error
+        self.release = threading.Event()
+        self.n_submitted = 0
+
+    def submit(self, fn, *args):
+        self.n_submitted += 1
+        if self.n_submitted == 4:
+            # let the first run finish only after the sweep has ended
+            threading.Timer(0.2, self.release.set).start()
+            raise self.error
+        return super().submit(self._wait_and_run, fn, *args)
+
+    def _wait_and_run(self, fn, *args):
+        self.release.wait(timeout=10)
+        return fn(*args)
+
+
+def test_interrupt_while_submitting_cancels_the_waiting_runs():
+    """The runs that were submitted before the interrupt are not done either."""
+    executed = []
+
+    class _Config(RunConfiguration):
+        def __call__(self, scenario):
+            executed.append(scenario.x)
+            return super().__call__(scenario)
+
+    store = InMemoryStore()
+    scenarios = [Scenario(x=i) for i in range(6)]
+    with _FailingSubmit(KeyboardInterrupt()) as ex, pytest.raises(KeyboardInterrupt):
+        run_scenarios(
+            scenarios,
+            _Config(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+        )
+
+    assert len(executed) <= 1  # the first run may have started
+    assert len(store.pending()) == 6
+
+
+def test_pool_that_breaks_while_submitting_aborts_the_runs():
+    """The result doesn't depend on whether all runs were submitted by then."""
+    store = InMemoryStore()
+    with (
+        _FailingSubmit(BrokenExecutor("worker died")) as ex,
+        pytest.warns(UserWarning, match="6 of 6 runs did not succeed"),
+    ):
+        run_scenarios(
+            [Scenario(x=i) for i in range(6)],
+            RunConfiguration(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+        )
+
+    assert len(store.aborted()) == 6
+
+
 def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
     """Only the runs that had started are aborted if the pool breaks after the stop."""
 
