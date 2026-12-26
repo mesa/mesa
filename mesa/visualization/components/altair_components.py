@@ -1,5 +1,6 @@
 """Altair based solara components for plotting model measures."""
 
+import inspect
 import warnings
 from collections.abc import Callable
 
@@ -14,6 +15,22 @@ from mesa.visualization.utils import (
     missing_measure_message,
     update_counter,
 )
+
+
+def _get_altair_max_rows() -> int | None:
+    """Return the active Altair data transformer row limit, if known."""
+    options = alt.data_transformers.options
+    if "max_rows" in options:
+        return options["max_rows"]
+
+    if alt.data_transformers.active not in {"default", "vegafusion"}:
+        return None
+
+    transformer = alt.data_transformers.get()
+    parameter = inspect.signature(transformer).parameters.get("max_rows")
+    if parameter is None:
+        return None
+    return parameter.default
 
 
 def make_altair_plot_component(
@@ -161,5 +178,15 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     if post_process is not None:
         chart = post_process(chart)
+
+    max_rows = _get_altair_max_rows()
+    row_count = len(df_long)
+    if max_rows is not None and row_count > max_rows:
+        raise ValueError(
+            f"The Altair plot has {row_count} rows, exceeding the configured "
+            f"Altair maximum of {max_rows}. Call "
+            "`alt.data_transformers.disable_max_rows()` before launching "
+            "SolaraViz to disable the limit."
+        )
 
     return solara.FigureAltair(chart)

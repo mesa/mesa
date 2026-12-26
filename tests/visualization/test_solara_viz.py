@@ -199,6 +199,88 @@ def test_altair_plot_preserves_named_index(mocker):
     pd.testing.assert_frame_equal(frame, original)
 
 
+@pytest.mark.parametrize("row_count", [9, 10])
+def test_altair_plot_at_or_below_configured_limit(row_count, mocker):
+    """Altair plots at or below a customized row limit render normally."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = pd.DataFrame(
+        {"Balance": range(row_count)}
+    )
+    plot, _ = make_plot_component("Balance", backend="altair")
+
+    with alt.data_transformers.enable("default", max_rows=10):
+        _, context = solara.render(plot(model), handle_error=False)
+        context.close()
+
+
+def test_altair_plot_respects_default_limit(mocker):
+    """The default Altair limit remains 5000 rows."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = pd.DataFrame(
+        {"Balance": range(5001)}
+    )
+    plot, _ = make_plot_component("Balance", backend="altair")
+
+    with pytest.raises(
+        ValueError,
+        match=r"The Altair plot has 5001 rows, exceeding the configured Altair "
+        r"maximum of 5000",
+    ):
+        solara.render(plot(model), handle_error=False)
+
+
+def test_altair_plot_exceeds_configured_limit(mocker):
+    """Altair plots above a customized row limit raise an actionable error."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = pd.DataFrame(
+        {"Balance": range(11)}
+    )
+    plot, _ = make_plot_component("Balance", backend="altair")
+
+    with (
+        alt.data_transformers.enable("default", max_rows=10),
+        pytest.raises(
+            ValueError,
+            match=r"The Altair plot has 11 rows, exceeding the configured Altair "
+            r"maximum of 10.*alt\.data_transformers\.disable_max_rows\(\)",
+        ),
+    ):
+        solara.render(plot(model), handle_error=False)
+
+
+def test_altair_plot_counts_multiple_measures(mocker):
+    """The row limit check counts each step once per plotted measure."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = pd.DataFrame(
+        {"Balance": range(2), "Debt": range(2)}
+    )
+    plot, _ = make_plot_component(["Balance", "Debt"], backend="altair")
+
+    with (
+        alt.data_transformers.enable("default", max_rows=3),
+        pytest.raises(ValueError, match=r"The Altair plot has 4 rows"),
+    ):
+        solara.render(plot(model), handle_error=False)
+
+
+def test_altair_plot_respects_disabled_row_limit(mocker):
+    """Disabling Altair's row limit prevents the plot row-count error."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = pd.DataFrame(
+        {"Balance": range(11)}
+    )
+    plot, _ = make_plot_component("Balance", backend="altair")
+
+    with alt.data_transformers.disable_max_rows():
+        _, context = solara.render(plot(model), handle_error=False)
+        context.close()
+
+
 def test_altair_plot_labels_steps_as_whole_numbers(mocker):
     """The Step axis asks for whole-number labels in a way Vega-Lite 5 keeps."""
     model = mesa.Model(rng=1)
