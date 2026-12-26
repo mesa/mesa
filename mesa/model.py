@@ -377,9 +377,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 self._set_time(until)
         finally:
             self._run_active = False
-
-        if self._stop_requested:
-            self._finish_stop()
+            # A requested stop is finished here whether the loop ran to its end,
+            # broke out of it, or an exception is on its way out: an event that
+            # asks for a stop and then raises would leave the model half stopped.
+            if self._stop_requested:
+                self._finish_stop()
 
         # Returning is a pause: only stop() ends the run, and logs that itself
         _mesa_logger.info(
@@ -391,6 +393,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     def _set_time(self, time: float) -> None:
         """Move the clock to the given time and signal the change."""
+        # Recorders have copied the state at the current time by now, and nothing has
+        # happened yet at the new time
+        if self._states._scheduled_tables:
+            self._states._move_time(time)
         # Model.time refuses assignment, so set it the way Observable does
         Observable.__set__(Model.time, self, float(time))
 
@@ -570,7 +576,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         run that is active when ``stop()`` is called returns after the current
         event, and ``RUN_ENDED`` is sent then, so the recorded state is the one
         the run ended in. Until then the current event can still schedule events,
-        but they never run. Calling ``stop()`` again does nothing.
+        but they never run. If that event raises an exception, the run still ends
+        and ``RUN_ENDED`` is sent, so the last recorded state can be that of an
+        event that did not finish. Calling ``stop()`` again does nothing.
         """
         if self._stopped:
             return
