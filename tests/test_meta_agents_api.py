@@ -736,16 +736,58 @@ def test_query_memberships_self_membership_returned_once():
     assert len(view) == 1
 
 
+def test_replace_relation_updates_both_indexes():
+    """Both endpoints yield the same stored triplet after a relation change."""
+    model = Model()
+    backend = MetaAgents(model).backend
+    agent = Agent(model)
+    group = Agent(model)
+    backend.add_membership(agent, group, "member")
+    backend.add_membership(agent, Agent(model), "member")
+
+    backend.replace_relation(agent, group, "member", "leader")
+
+    assert backend.groups_of(agent, "leader") == {group}
+    assert backend.relations_between(agent, group) == {"leader"}
+    (outgoing,) = backend.triplets_of(agent, "leader")
+    (incoming,) = backend.triplets_of(group)
+    assert outgoing is incoming
+    backend.assert_invariants()
+
+
+class IdAgent(Agent):
+    """Agent comparing equal across copies by unique ID."""
+
+    def __eq__(self, other):
+        """Compare agents by ID."""
+        return isinstance(other, IdAgent) and self.unique_id == other.unique_id
+
+    def __hash__(self):
+        """Hash by ID."""
+        return hash(self.unique_id)
+
+
+def test_query_memberships_preserves_group_after_removing_equal_agent():
+    """Removing an equal agent must preserve the remaining edge's group identity."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    a = IdAgent(model)
+    copy_of_a = copy.copy(a)
+    outer = Agent(model)
+    child = Agent(model)
+
+    backend = meta_agents.backend
+    backend.add_membership(copy_of_a, outer, "member")
+    backend.add_membership(child, a, "member")
+    backend.remove_membership(copy_of_a, outer, "member")
+
+    for entity in (a, child):
+        (triplet,) = meta_agents.query_memberships(entity).as_triplets()
+        assert triplet[1] is a
+
+
 def test_query_memberships_preserves_stored_references_on_deepcopy():
     """Querying a copied model with an equal original agent returns the copied endpoints."""
-
-    class IdAgent(Agent):
-        def __eq__(self, other):
-            return isinstance(other, IdAgent) and self.unique_id == other.unique_id
-
-        def __hash__(self):
-            return hash(self.unique_id)
-
     model = Model()
     meta_agents = MetaAgents(model)
     original = IdAgent(model)
