@@ -1,7 +1,9 @@
 """Tests for Recorders."""
 
+import copy
 import gc
 import json
+import math
 import os
 import sqlite3
 import subprocess
@@ -518,117 +520,45 @@ def test_empty_dataset_has_the_columns():
     assert "time" in df.columns
 
 
-def test_json_recorder_numpy_types():
-    """Test JSONRecorder handles numpy types in custom encoder."""
-    with tempfile.TemporaryDirectory() as temp_dir:
-        model = MockModel(n=2)
-        recorder = JSONRecorder(model, output_dir=temp_dir)
-        recorder.record(model.states["model_data"])
-        recorder.record(model.states["agent_data"])
-        recorder.record(model.states["numpy_data"])
+def test_json_recorder_file_is_the_recorded_table(tmp_path):
+    """The file is a list with one row per agent, which pandas reads as a table."""
+    model = MockModel(n=2)
+    recorder = JSONRecorder(model, output_dir=tmp_path)
+    data = recorder.record(model.states["numpy_data"])
+    path = tmp_path / "numpy_data.json"
+    assert json.loads(path.read_text()) == []
 
+    for _ in range(3):  # each read adds rows to the file
         model.step()
-        df = recorder.datasets["numpy_data"].to_pandas()
-        assert not df.empty
-
-        recorder.save_to_json()
-
-        # Verify JSON files exist and are valid
-        with open(Path(temp_dir) / "numpy_data.json") as f:
-            data = json.load(f)
-            assert isinstance(data, list)
-
-
-def test_json_recorder_replaces_existing_file_on_first_save(tmp_path):
-    """Creating a JSON recorder preserves files until save, which replaces them."""
-    filepath = tmp_path / "model_data.json"
-    filepath.write_text('[{"time": 0, "data": {"model_val": 10}}]')
-
-    recorder = JSONRecorder(MockModel(n=1), output_dir=tmp_path)
-    recorder.record(recorder.model.states["model_data"])
-    assert json.loads(filepath.read_text())[0]["data"]["model_val"] == 10
-
-    recorder._store_dataset_snapshot("model_data", 1, make_snapshot(1, model_val=[20]))
-    recorder.save_to_json()
-
-    saved = json.loads(filepath.read_text())
-    assert saved == [{"time": 1, "data": [{"model_val": 20}]}]
+        df = data.to_pandas()
+        assert json.loads(path.read_text()) == df.to_dict("records")
+    assert json.loads(path.read_text())[1] == {
+        "time": 0.0,
+        "unique_id": 2,
+        "value": 1.0,
+        "other_value": 2.0,
+    }
+    pd.testing.assert_frame_equal(pd.read_json(path), df, check_dtype=False)
 
 
-@pytest.mark.parametrize("recorder_class", [JSONRecorder, ParquetRecorder])
-def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
-    """File recorders can refuse to record to a file that exists."""
-    pytest.importorskip("pyarrow") if recorder_class is ParquetRecorder else None
-    suffix = "json" if recorder_class is JSONRecorder else "parquet"
-    (tmp_path / f"model_data.{suffix}").touch()
-
-    model = MockModel(n=1)
-    recorder = recorder_class(model, output_dir=tmp_path, if_exists="fail")
-    with pytest.raises(ValueError, match="already exists"):
-        recorder.record(model.states["model_data"])
-
-
-@pytest.mark.parametrize(
-    ("recorder_class", "suffix", "storage_attributes"),
-    [
-        (JSONRecorder, "json", ("data",)),
-        (
-            ParquetRecorder,
-            "parquet",
-            ("buffers", "_buffered_rows", "_has_written"),
-        ),
-        (SQLRecorder, "sqlite", ("metadata",)),
-    ],
-)
-def test_refused_recording_preserves_existing_output(
-    tmp_path, recorder_class, suffix, storage_attributes
-):
-    """A storage collision leaves a live recorder unchanged."""
-    model = MockModel(n=1)
-    model.model_val = 10
-    state = model.states["model_data"]
-    path = tmp_path / f"model_data.{suffix}"
-    storage_options = (
-        {"db_path": str(path)}
-        if recorder_class is SQLRecorder
-        else {"output_dir": tmp_path}
+def test_json_recorder_returns_values_with_the_type_they_were_recorded_with(tmp_path):
+    """Reading the file gives the same values and types as a recorder in memory."""
+    model = Model()
+    model.states.track_agents(
+        model.agents, "agents", ["count", "share", "label", "active", "unknown"]
     )
-
-    original = recorder_class(model, **storage_options)
-    original.record(model.states["model_data"])
-    original.record_now()
-    assert original.datasets["model_data"].to_pandas()["model_val"].tolist() == [10]
-    if recorder_class is JSONRecorder:
-        original.save_to_json()
-    before = path.read_bytes()
-
-    recorder = recorder_class(model, if_exists="fail", **storage_options)
-    model.model_val = 99
-    for _ in range(2):
-        with pytest.raises(ValueError, match="already exists"):
-            recorder.record(state)
-
-    recorder.record_now()
-    assert recorder.datasets == {}
-    if recorder_class is JSONRecorder:
-        recorder.save_to_json()
-    assert path.read_bytes() == before
-    assert all(not getattr(recorder, attr) for attr in storage_attributes)
-
-    valid_dataset = model.states.track_model("other_data", fields=["model_val"])
-    recorder.record(valid_dataset)
-    recorder.record_now()
-    assert set(recorder.datasets) == {"other_data"}
-    other = recorder.datasets["other_data"].to_pandas()
-    assert other["model_val"].tolist() == [99]
-    if recorder_class is SQLRecorder:
-        assert original.datasets["model_data"].to_pandas().to_dict("records") == [
-            {"time": 0.0, "model_val": 10}
-        ]
-    else:
-        if recorder_class is JSONRecorder:
-            recorder.save_to_json()
-        assert path.read_bytes() == before
+    for count, share, label, active in [
+        (1, 1.0, "a", True),
+        (None, math.nan, 'Zürich \n"b"', False),
+        (2**62, math.inf, None, None),
+    ]:
+        agent = Agent(model)
+        agent.count, agent.share = count, share
+        agent.label, agent.active, agent.unknown = label, active, None
+    recorders = [Recorder(model), JSONRecorder(model, output_dir=tmp_path)]
+    memory, file = (r.record(model.states["agents"]) for r in recorders)
+    model.run_for(2)
+    assert file.to_arrow() == memory.to_arrow()
 
 
 @pytest.mark.parametrize("recorder_class", [JSONRecorder, ParquetRecorder, SQLRecorder])
@@ -656,10 +586,8 @@ def test_json_recorder_numpy_dataset_keeps_agent_ids_and_field_names(tmp_path):
     assert df["unique_id"].tolist() == [1, 2, 3]
     assert df["other_value"].tolist() == [0.0, 2.0, 4.0]
 
-    recorder.save_to_json()
-    with open(tmp_path / "numpy_data.json") as f:
-        saved = json.load(f)
-    assert saved[0]["data"][2] == {"unique_id": 3, "value": 2.0, "other_value": 4.0}
+    saved = json.loads((tmp_path / "numpy_data.json").read_text())
+    assert saved[2] == {"time": 0.0, "unique_id": 3, "value": 2.0, "other_value": 4.0}
 
 
 def test_json_recorder_numpy_dataset_ids_stay_aligned_after_removal(tmp_path):
@@ -680,23 +608,23 @@ def test_json_recorder_numpy_dataset_ids_stay_aligned_after_removal(tmp_path):
     recorder.enable_dataset("numpy_data")
     recorder.record_now()
 
-    recorder.save_to_json()
-    with open(tmp_path / "numpy_data.json") as f:
-        before, after = json.load(f)
-    assert {row["unique_id"]: row["value"] for row in before["data"]} == {
+    recorder.close()
+    rows = json.loads((tmp_path / "numpy_data.json").read_text())
+    before, after = rows[:4], rows[4:]
+    assert {row["unique_id"]: row["value"] for row in before} == {
         1: 0.0,
         2: 1.0,
         3: 2.0,
         4: 3.0,
     }
     # Row order changed, so this only passes if ids travel with their values.
-    assert after["data"][0]["unique_id"] == 4
-    assert {row["unique_id"]: row["value"] for row in after["data"]} == {
+    assert after[0]["unique_id"] == 4
+    assert {row["unique_id"]: row["value"] for row in after} == {
         2: 1.0,
         3: 2.0,
         4: 3.0,
     }
-    assert all(row["other_value"] == 2 * row["value"] for row in after["data"])
+    assert all(row["other_value"] == 2 * row["value"] for row in after)
 
 
 def test_json_recorder_clear():
@@ -709,7 +637,6 @@ def test_json_recorder_clear():
         recorder.record(model.states["numpy_data"])
 
         model.step()
-        recorder.save_to_json()
 
         # Clear specific dataset
         recorder.clear("model_data")
@@ -746,29 +673,6 @@ def test_json_recorder_clear_nonexistent_dataset():
             recorder.clear("nonexistent")
 
 
-def test_json_recorder_keeps_only_the_last_window_size_snapshots(tmp_path):
-    """window_size bounds the snapshots JSONRecorder keeps, as in Recorder."""
-    model = MockModel(n=2)
-    recorder = JSONRecorder(model, output_dir=tmp_path, window_size=2)
-    recorder.record(model.states["model_data"])
-    memory = Recorder(model, window_size=2)
-    memory.record(model.states["model_data"])
-
-    model.run_for(4)
-    model.stop()
-
-    assert [time for time, _ in recorder.data["model_data"]] == [3.0, 4.0]
-    assert (
-        list(recorder.datasets["model_data"].to_pandas()["time"])
-        == list(memory.datasets["model_data"].to_pandas()["time"])
-        == [3.0, 4.0]
-    )
-
-    recorder.save_to_json()
-    with open(tmp_path / "model_data.json") as f:
-        assert [snap["time"] for snap in json.load(f)] == [3.0, 4.0]
-
-
 def test_json_recorder_summary():
     """Test JSONRecorder summary."""
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -782,54 +686,29 @@ def test_json_recorder_summary():
         assert "output_dir" in summary
 
 
-def test_parquet_recorder_buffer_and_flush():
-    """Test ParquetRecorder buffer and flush mechanisms."""
-    pytest.importorskip("pyarrow")
+@pytest.mark.parametrize("recorder_class", [JSONRecorder, ParquetRecorder])
+def test_file_recorders_write_in_batches(tmp_path, recorder_class):
+    """Rows are written when there are enough of them, and when they are read."""
+    model = MockModel(n=5)
+    recorder = recorder_class(model, output_dir=tmp_path)
+    recorder.buffer_size = 10
+    data = recorder.record(model.states["agent_data"])
+    (path,) = tmp_path.iterdir()
 
-    with tempfile.TemporaryDirectory() as temp_dir:
-        model = MockModel(n=5)
-        recorder = ParquetRecorder(model, output_dir=temp_dir)
-        recorder.record(model.states["model_data"])
-        recorder.record(model.states["agent_data"])
-        recorder.record(model.states["numpy_data"])
-        recorder.buffer_size = 100
-        recorder.clear("model_data")
+    model.step()
+    assert len(_read_file(path)) == 0
+    assert recorder.summary()["agent_data"]["rows"] == 5
+    model.step()
+    assert len(_read_file(path)) == 10
+    model.step()
+    assert len(_read_file(path)) == 10
+    assert len(data.to_pandas()) == len(_read_file(path)) == 15
+    assert recorder.summary()["agent_data"]["rows"] == 15
 
-        # Add data to buffer without flushing
-        model.step()
-
-        # Check buffer has data
-        assert len(recorder.buffers["model_data"]) > 0
-
-        # Manually flush
-        recorder._flush_buffer("model_data")
-
-        # Buffer should be cleared
-        assert len(recorder.buffers["model_data"]) == 0
-
-        # File should exist
-        filepath = Path(temp_dir) / "model_data.parquet"
-        assert filepath.exists()
-
-
-def test_parquet_recorder_empty_buffer_flush():
-    """Test flushing empty buffer does nothing."""
-    pytest.importorskip("pyarrow")
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-        model = MockModel(n=5)
-        recorder = ParquetRecorder(model, output_dir=temp_dir)
-        recorder.record(model.states["model_data"])
-        recorder.record(model.states["agent_data"])
-        recorder.record(model.states["numpy_data"])
-        recorder.clear()
-
-        # Flush empty buffer
-        recorder._flush_buffer("model_data")
-
-        # Should not create file
-        filepath = Path(temp_dir) / "model_data.parquet"
-        assert not filepath.exists()
+    recorder.clear("agent_data")
+    assert len(_read_file(path)) == recorder.summary()["agent_data"]["rows"] == 0
+    model.step()
+    assert data.to_pandas()["time"].tolist() == [3.0] * 5
 
 
 def test_parquet_recorder_append_to_existing():
@@ -874,37 +753,6 @@ def test_parquet_recorder_ignores_partition_keys_in_path(tmp_path, directory):
     expected = pa.table({"time": [0.0, 1.0], "model_val": [0, 42]})
     assert pq.read_schema(output_dir / "model_data.parquet") == expected.schema
     pd.testing.assert_frame_equal(df, expected.to_pandas())
-
-
-def test_parquet_recorder_replaces_existing_file_on_first_write(tmp_path):
-    """The first write replaces an old file, then later writes append."""
-    pytest.importorskip("pyarrow")
-    filepath = tmp_path / "model_data.parquet"
-    pd.DataFrame([{"time": 0, "model_val": 10}]).to_parquet(filepath)
-
-    recorder = ParquetRecorder(MockModel(n=1), output_dir=tmp_path)
-    recorder.record(recorder.model.states["model_data"])
-    recorder._flush_buffer("model_data")
-    assert pd.read_parquet(filepath)["model_val"].tolist() == [10]
-
-    recorder._store_dataset_snapshot("model_data", 1, make_snapshot(1, model_val=[20]))
-    recorder._flush_buffer("model_data")
-    recorder._store_dataset_snapshot("model_data", 2, make_snapshot(2, model_val=[21]))
-    recorder._flush_buffer("model_data")
-
-    assert pd.read_parquet(filepath)["model_val"].tolist() == [20, 21]
-
-
-def test_parquet_recorder_hides_existing_output_until_first_write(tmp_path):
-    """A new Parquet recorder reports no rows before its first write."""
-    pytest.importorskip("pyarrow")
-    pd.DataFrame([{"time": 0, "model_val": 10}]).to_parquet(
-        tmp_path / "model_data.parquet"
-    )
-    recorder = ParquetRecorder(MockModel(n=1), output_dir=tmp_path)
-    recorder.record(recorder.model.states["model_data"])
-    assert recorder.datasets["model_data"].to_pandas().empty
-    assert recorder.summary()["model_data"]["rows"] == 0
 
 
 def test_parquet_recorder_get_nonexistent_dataset():
@@ -973,8 +821,8 @@ def test_parquet_recorder_summary_with_files():
         assert "size_mb" in summary["model_data"]
 
 
-def test_parquet_recorder_summary_no_files():
-    """Test summary when no files exist yet."""
+def test_parquet_recorder_summary_without_rows():
+    """Test summary when nothing was recorded yet."""
     pytest.importorskip("pyarrow")
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -987,7 +835,6 @@ def test_parquet_recorder_summary_no_files():
 
         summary = recorder.summary()
 
-        assert summary["model_data"]["size_mb"] == 0
         assert summary["model_data"]["rows"] == 0
 
 
@@ -1013,13 +860,14 @@ def test_parquet_recorder_cleanup_on_delete():
         assert filepath.exists()
 
 
-def test_parquet_recorder_writes_buffers_at_exit(tmp_path):
+@pytest.mark.parametrize("recorder", ["JSONRecorder", "ParquetRecorder"])
+def test_file_recorders_write_buffers_at_exit(tmp_path, recorder):
     """Rows still buffered when a script exits are written to the file."""
-    script = textwrap.dedent("""
+    script = textwrap.dedent(f"""
         import sys
 
         from mesa import Agent, Model
-        from mesa.experimental.data_collection import ParquetRecorder
+        from mesa.experimental.data_collection import {recorder}
 
         # Not imported yet, as with older pandas: the write at exit must not need it
         sys.modules.pop("concurrent.futures.thread", None)
@@ -1030,14 +878,15 @@ def test_parquet_recorder_writes_buffers_at_exit(tmp_path):
         model = Model(rng=1)
         Walker.create_agents(model, 3)
         model.states.track_agents(model.agents, "agents", fields=["value"])
-        recorder = ParquetRecorder(model)
+        recorder = {recorder}(model)
         recorder.record(model.states["agents"])
         model.run_for(10)
         model.stop()
     """)
     subprocess.run([sys.executable, "-c", script], cwd=tmp_path, check=True)
 
-    df = pd.read_parquet(tmp_path / "agents.parquet")
+    (path,) = tmp_path.iterdir()
+    df = _read_file(path)
     assert df["time"].tolist() == [t for t in range(11) for _ in range(3)]
 
 
@@ -1305,175 +1154,24 @@ def test_sql_recorder_with_file_database():
             os.unlink(db_path)
 
 
-def test_sql_recorder_replaces_existing_table_on_first_write(tmp_path):
-    """The first non-empty write replaces an old table; later writes append."""
-    db_path = tmp_path / "runs.sqlite"
-    first = SQLRecorder(MockModel(n=1), db_path=str(db_path))
-    first.record(first.model.states["model_data"])
-    first._store_dataset_snapshot("model_data", 0, make_snapshot(0, model_val=[10]))
-    first.conn.close()
-
-    recorder = SQLRecorder(MockModel(n=1), db_path=str(db_path))
-    recorder.record(recorder.model.states["model_data"])
-    recorder._store_dataset_snapshot("model_data", 1, make_snapshot(1, model_val=[]))
-    with closing(sqlite3.connect(db_path)) as conn:
-        assert conn.execute('SELECT model_val FROM "model_data"').fetchall() == [(10,)]
-
-    recorder._store_dataset_snapshot("model_data", 1, make_snapshot(1, model_val=[20]))
-    recorder._store_dataset_snapshot("model_data", 2, make_snapshot(2, model_val=[21]))
-    assert recorder.query('SELECT model_val FROM "model_data"').iloc[:, 0].tolist() == [
-        20,
-        21,
-    ]
-    recorder.conn.close()
-
-
-def test_sql_recorder_hides_existing_output_until_first_write(tmp_path):
-    """A new SQL recorder reports no rows before its first write."""
-    db_path = tmp_path / "runs.sqlite"
-    first = SQLRecorder(MockModel(n=1), db_path=str(db_path))
-    first.record(first.model.states["model_data"])
-    first._store_dataset_snapshot("model_data", 0, make_snapshot(0, model_val=[10]))
-    first.conn.close()
-
-    recorder = SQLRecorder(MockModel(n=1), db_path=str(db_path))
-    recorder.record(recorder.model.states["model_data"])
-    assert recorder.datasets["model_data"].to_pandas().empty
-    assert recorder.summary()["model_data"]["rows"] == 0
-    recorder.conn.close()
-
-
-def test_sql_recorder_rejects_existing_table(tmp_path):
-    """SQL if_exists='fail' refuses to record to an existing table with exactly that name."""
-    db_path = tmp_path / "runs.sqlite"
-    model = Model()
-    model.value = 1
-    model.states.track_model("model_data", fields=["value"])
-    first = SQLRecorder(model, db_path=str(db_path))
-    first.record(model.states["model_data"])
-    first.record_now()
-    first.conn.close()
-
-    second = SQLRecorder(model, db_path=str(db_path), if_exists="fail")
-    with pytest.raises(ValueError, match="Dataset table already exists: model_data"):
-        second.record(model.states["model_data"])
-
-
-def test_sql_recorder_fail_mode_casing_variant_fails_on_first_write(tmp_path):
-    """In 'fail' mode a casing-variant table is not dropped on first write.
-
-    Like pandas' to_sql(if_exists='fail'), the exact-name check misses a
-    table created under different casing, but the first write must then
-    fail with OperationalError instead of silently dropping the old table.
-    """
-    db_path = tmp_path / "runs.sqlite"
-    model = Model(rng=42)
-    model.value = 10
-    model.states.track_model("Model_Data", fields=["value"])
-    first = SQLRecorder(model, db_path=str(db_path), if_exists="fail")
-    first.record(model.states["Model_Data"])
-    first.record_now()
-    first.conn.close()
-
-    model2 = Model(rng=42)
-    model2.value = 20
-    model2.states.track_model("model_data", fields=["value"])
-    second = SQLRecorder(model2, db_path=str(db_path), if_exists="fail")
-    second.record(model2.states["model_data"])
-    with pytest.raises(sqlite3.OperationalError, match="already exists"):
-        second.record_now()
-    second.conn.close()
-
-    conn = sqlite3.connect(db_path)
-    try:
-        rows = conn.execute('SELECT * FROM "Model_Data"').fetchall()
-    finally:
-        conn.close()
-    assert rows == [(0.0, 10)]
-
-
-def test_sql_recorder_allows_if_exists_fail_for_new_table(tmp_path):
-    """SQL if_exists='fail' allows recorder creation when no table exists."""
-    recorder = SQLRecorder(
-        MockModel(n=1), db_path=str(tmp_path / "runs.sqlite"), if_exists="fail"
-    )
-    recorder.record(recorder.model.states["model_data"])
-
-    assert recorder.metadata["model_data"]["has_written"] is False
-    recorder.conn.close()
-
-
-def test_sql_recorder_ignores_empty_snapshot(tmp_path):
-    """Empty snapshots preserve existing SQL output until a write."""
-    db_path = tmp_path / "runs.sqlite"
-    first = SQLRecorder(MockModel(n=1), db_path=str(db_path))
-    first.record(first.model.states["model_data"])
-    first._store_dataset_snapshot("model_data", 0, make_snapshot(0, model_val=[10]))
-    first.conn.close()
-
-    recorder = SQLRecorder(MockModel(n=1), db_path=str(db_path))
-    recorder.record(recorder.model.states["model_data"])
-    recorder._store_dataset_snapshot("model_data", 1, make_snapshot(1, model_val=[]))
-
-    assert recorder.metadata["model_data"]["has_written"] is False
-    with closing(sqlite3.connect(db_path)) as conn:
-        assert conn.execute('SELECT model_val FROM "model_data"').fetchall() == [(10,)]
-    recorder.conn.close()
-
-
 def test_sql_recorder_rolls_back_failed_first_write(tmp_path, monkeypatch):
-    """A failed first write preserves the previous table and metadata."""
-    db_path = tmp_path / "runs.sqlite"
-    first = SQLRecorder(MockModel(n=1), db_path=str(db_path))
-    first.record(first.model.states["model_data"])
-    first._store_dataset_snapshot("model_data", 0, make_snapshot(0, model_val=[10]))
-    first.conn.close()
-
-    recorder = SQLRecorder(MockModel(n=1), db_path=str(db_path))
-    recorder.record(recorder.model.states["model_data"])
+    """After a failed first write, the table is empty and can still be written to."""
+    recorder = SQLRecorder(MockModel(n=1), db_path=str(tmp_path / "runs.sqlite"))
+    data = recorder.record(recorder.model.states["model_data"])
 
     def fail_insert(*args, **kwargs):
         raise RuntimeError("simulated write failure")
 
     monkeypatch.setattr(recorder, "_insert", fail_insert)
     with pytest.raises(RuntimeError, match="simulated write failure"):
-        recorder._store_dataset_snapshot(
-            "model_data", 1, make_snapshot(1, model_val=[20])
-        )
+        recorder.record_now()
     monkeypatch.undo()
 
-    assert recorder.metadata["model_data"]["has_written"] is False
-    assert (
-        recorder.query(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'model_data'"
-        ).shape[0]
-        == 1
-    )
-    assert recorder.query('SELECT model_val FROM "model_data"').iloc[:, 0].tolist() == [
-        10
-    ]
-    recorder.conn.close()
-
-
-def test_sql_recorder_reuses_path_through_public_collection(tmp_path):
-    """Two model runs on one path replace output at the first write."""
-    db_path = tmp_path / "runs.sqlite"
-
-    first_model = MockModel(n=1)
-    first = SQLRecorder(first_model, db_path=str(db_path))
-    first.record(first_model.states["model_data"])
-    first_model.step()
-    first.conn.close()
-
-    second_model = MockModel(n=1)
-    second = SQLRecorder(second_model, db_path=str(db_path))
-    second.record(second_model.states["model_data"])
-    assert second.datasets["model_data"].to_pandas().empty
-    second_model.step()
-    result = second.datasets["model_data"].to_pandas()
-    assert len(result) > 0
-    assert result["time"].min() == 0
-    second.conn.close()
+    assert not recorder.conn.in_transaction
+    assert data.to_pandas().empty
+    recorder.record_now()
+    assert data.to_pandas()["model_val"].tolist() == [0]
+    recorder.close()
 
 
 def test_recorder_with_disabled_dataset():
@@ -2092,30 +1790,22 @@ def test_continuous_state_recorded_at_its_own_time():
     assert df["charge"].tolist() == [100.0, 99.0, 98.0, 97.0]
 
 
-@pytest.mark.parametrize("existing_file", [False, True])
-def test_value_that_cannot_be_recorded_raises_at_collection(tmp_path, existing_file):
-    """A value that can't be recorded raises when collected, not when saving."""
+def test_value_that_cannot_be_recorded_raises_at_collection(tmp_path):
+    """A value that can't be recorded raises when collected, not when writing."""
     model = Model()
     model.value = 1
     model.states.track_model("state", fields=["value"])
     recorder = JSONRecorder(model, output_dir=tmp_path)
     recorder.record(model.states["state"])
     model.step()
-    destination = tmp_path / "state.json"
-    if existing_file:
-        recorder.save_to_json()
-        original = destination.read_bytes()
     model.value = object()
 
     with pytest.raises(TypeError, match="column 'value' of State 'state' at time"):
         model.step()
 
-    recorder.save_to_json()
-    assert json.loads(destination.read_text()) == [
-        {"time": 0.0, "data": [{"value": 1}]}
-    ]
-    if existing_file:
-        assert destination.read_bytes() == original
+    recorder.close()
+    saved = json.loads((tmp_path / "state.json").read_text())
+    assert saved == [{"time": 0.0, "value": 1}]
 
 
 class ValueAgent(Agent):
@@ -2232,9 +1922,8 @@ def test_names_work_in_every_recorder(kind, name, tmp_path):
     recorder.record(state)
     dataset = recorder.record(state, name=name)
     model.run_for(2)
-    if kind == "json":
-        recorder.save_to_json()
-        assert (tmp_path / f"{name}.json").exists()
+    if kind in ("json", "parquet"):
+        assert (tmp_path / f"{name}.{kind}").exists()
     assert dataset.to_pandas()["time"].tolist() == [0.0, 1.0]
 
 
@@ -2475,11 +2164,10 @@ def test_dataset_name_is_the_name_of_the_file_and_the_table(tmp_path):
     """The name given to record is used for what is written."""
     model, state = _model_with_state()
     parquet = ParquetRecorder(model, output_dir=tmp_path)
-    parquet.record(state, name="weekly", interval=7).to_pandas()
+    parquet.record(state, name="weekly", interval=7)
     sql = SQLRecorder(model)
     sql.record(state, name="weekly", interval=7)
     model.run_for(1)
-    parquet.datasets["weekly"].to_pandas()  # writes what is buffered
 
     assert [path.name for path in tmp_path.iterdir()] == ["weekly.parquet"]
     assert len(sql.query("SELECT * FROM weekly")) == 1
@@ -2521,51 +2209,6 @@ def test_closed_dataset_is_refused():
         recorder.record(state)
 
 
-@pytest.mark.parametrize("existing_file", [False, True])
-def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
-    """Summary includes buffered rows before the first flush."""
-    pytest.importorskip("pyarrow")
-
-    filepath = tmp_path / "agent_data.parquet"
-
-    if existing_file:
-        pd.DataFrame({"time": [0.0], "agent_id": [1], "value": [999]}).to_parquet(
-            filepath
-        )
-
-    model = MockModel(n=100)
-    recorder = ParquetRecorder(model, output_dir=tmp_path)
-    recorder.record(model.states["agent_data"])
-
-    assert recorder.summary()["agent_data"]["rows"] == 0
-
-    model.run_for(2)
-    recorder.record_now()  # a snapshot at the run's end time
-
-    summary = recorder.summary()["agent_data"]
-
-    assert summary["rows"] == 300
-    assert summary["size_mb"] == 0
-    assert filepath.exists() == existing_file
-
-    if existing_file:
-        assert pd.read_parquet(filepath)["value"].tolist() == [999]
-
-    df = recorder.datasets["agent_data"].to_pandas()
-
-    assert len(df) == 300
-    assert recorder.summary()["agent_data"]["rows"] == 300
-
-    model.run_for(1)
-    recorder.record_now()
-
-    assert recorder.summary()["agent_data"]["rows"] == 400
-
-    recorder.clear("agent_data")
-
-    assert recorder.summary()["agent_data"]["rows"] == 0
-
-
 def test_state_first_read_by_the_recording_at_the_end():
     """The final row is stored if it is the first read of a state with a threshold.
 
@@ -2596,96 +2239,108 @@ def test_state_first_read_by_the_recording_at_the_end():
 
 
 # ============================================================
-# Closing a SQLRecorder
+# Recorders that write to files or a database
 # ============================================================
 
 
-def test_sql_recorder_close_and_context_manager(tmp_path):
-    """close() and the end of a with block close the connection."""
-    db_path = str(tmp_path / "test.db")
-    model = Model(rng=1)
-
-    recorder = SQLRecorder(model, db_path=db_path)
-    recorder.close()
-    recorder.close()  # closing again does nothing
-    with pytest.raises(sqlite3.ProgrammingError):
-        recorder.conn.execute("SELECT 1")
-
-    with SQLRecorder(model, db_path=db_path) as recorder:
-        assert recorder.conn.execute("SELECT 1").fetchone() == (1,)
-    with pytest.raises(sqlite3.ProgrammingError):
-        recorder.conn.execute("SELECT 1")
-
-    with (
-        pytest.raises(RuntimeError, match="boom"),
-        SQLRecorder(model, db_path=db_path) as recorder,
-    ):
-        raise RuntimeError("boom")
-    with pytest.raises(sqlite3.ProgrammingError):
-        recorder.conn.execute("SELECT 1")
+OUTPUT_RECORDERS = [JSONRecorder, ParquetRecorder, SQLRecorder]
 
 
-def test_sql_recorder_model_continues_after_close(tmp_path):
-    """The model can keep running and stop after the recorder is closed."""
-    db_path = str(tmp_path / "after_close.db")
-    model = Model(rng=1)
-    model.x = 1
-    state = model.states.track_model("d", "x")
-    recorder = SQLRecorder(model, db_path=db_path)
-    recorder.record(state)
-
-    model.run_for(2)
-    recorder.close()
-
-    model.x = 99
-    model.run_for(2)
-    model.stop()
-
-    with closing(sqlite3.connect(db_path)) as conn:
-        rows = conn.execute("SELECT time, x FROM d ORDER BY time").fetchall()
-    assert rows == [(0.0, 1), (1.0, 1)]
-
-
-def test_sql_recorder_can_not_record_after_close():
-    """A dataset of a closed recorder would never get a row."""
-    model = Model(rng=1)
-    model.x = 1
-    state = model.states.track_model("d", "x")
-    recorder = SQLRecorder(model)
-    recorder.close()
-    with pytest.raises(RuntimeError, match="this recorder has been closed"):
-        recorder.record(state)
-    assert not recorder.datasets
-
-
-# ============================================================
-# Several runs that write to the same output
-# ============================================================
+def _read_file(path):
+    """Read a JSON or Parquet file without its recorder."""
+    if path.suffix == ".json":
+        rows = json.loads(path.read_text())
+        return pd.DataFrame(rows)
+    return pq.read_table(path).to_pandas()
 
 
 class _Run(Model):
     """A model that records its own number, to tell runs apart."""
 
-    def __init__(self, recorder_cls, tmp_path, run):
+    def __init__(self, recorder_cls, tmp_path, run, **kwargs):
         """Initialize the model, with a recorder for the given kind of output."""
         super().__init__(rng=42)
         self.run_number = run
         state = self.states.track_model("runs", "run_number")
         if recorder_cls is SQLRecorder:
-            self.recorder = SQLRecorder(self, db_path=str(tmp_path / "runs.sqlite"))
+            kwargs["db_path"] = str(tmp_path / "runs.sqlite")
         else:
-            self.recorder = ParquetRecorder(self, output_dir=tmp_path)
-        self.recorder.record(state)
+            kwargs["output_dir"] = tmp_path
+        self.recorder = recorder_cls(self, **kwargs)
+        self.data = self.recorder.record(state)
 
     def read_runs(self):
-        """Return the recorded run numbers, which also writes what is buffered."""
-        return self.recorder.datasets["runs"].to_pandas()["run_number"].tolist()
+        """Return the recorded run numbers."""
+        return self.data.to_pandas()["run_number"].tolist()
 
 
-SHARED_OUTPUT_RECORDERS = [ParquetRecorder, SQLRecorder]
+def _read_output(tmp_path):
+    """Return the run numbers in the output, without a recorder."""
+    (path,) = tmp_path.iterdir()
+    if path.suffix == ".sqlite":
+        with closing(sqlite3.connect(path)) as conn:
+            return [run for (run,) in conn.execute("SELECT run_number FROM runs")]
+    return [] if (df := _read_file(path)).empty else df["run_number"].tolist()
 
 
-@pytest.mark.parametrize("recorder_cls", SHARED_OUTPUT_RECORDERS)
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
+def test_existing_output_is_refused(recorder_cls, tmp_path):
+    """By default, record raises before the run if there is already data."""
+    first = _Run(recorder_cls, tmp_path, 1)  # has written nothing yet
+    with pytest.raises(ValueError, match=r"already data for dataset 'runs' in .*runs"):
+        _Run(recorder_cls, tmp_path, 2)
+
+    first.run_for(2)
+    first.recorder.close()
+    with pytest.raises(ValueError, match="already data for dataset 'runs'"):
+        _Run(recorder_cls, tmp_path, 3)
+    assert _read_output(tmp_path) == [1, 1]
+
+
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
+def test_recorder_can_be_used_after_a_refusal(recorder_cls, tmp_path):
+    """After a refusal, the same recorder can record under another name."""
+    first = _Run(recorder_cls, tmp_path, 1)
+    model = Model()
+    model.run_number = 2
+    state = model.states.track_model("runs", "run_number")
+    recorder = (
+        SQLRecorder(model, first.recorder.db_path)
+        if recorder_cls is SQLRecorder
+        else recorder_cls(model, tmp_path)
+    )
+    with pytest.raises(ValueError, match="already data"):
+        recorder.record(state)
+    assert not recorder.datasets
+    second = recorder.record(state, name="second")
+
+    for run in (first, model):
+        run.run_for(1)
+    assert first.read_runs() == [1]
+    assert second.to_pandas()["run_number"].tolist() == [2]
+
+
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
+def test_output_of_something_else_is_refused(recorder_cls, tmp_path):
+    """A file or table that wasn't made by a recorder is safe as well."""
+    if recorder_cls is SQLRecorder:
+        with closing(sqlite3.connect(tmp_path / "runs.sqlite")) as conn:
+            conn.execute("CREATE TABLE Runs (x)")  # SQLite ignores the case
+            conn.commit()
+    else:
+        for suffix in ("json", "parquet"):
+            (tmp_path / f"runs.{suffix}").write_text("mine")
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="already data"):
+        _Run(recorder_cls, tmp_path, 1)
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+    model = _Run(recorder_cls, tmp_path, 1, if_exists="replace")
+    model.run_for(1)
+    assert model.read_runs() == [1]
+
+
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
 @pytest.mark.parametrize(
     "use",
     [
@@ -2693,8 +2348,9 @@ SHARED_OUTPUT_RECORDERS = [ParquetRecorder, SQLRecorder]
         lambda model: model.recorder.clear(),
         lambda model: model.recorder.summary(),
         lambda model: (model.run_for(1), model.read_runs()),
+        lambda model: (model.run_for(1), model.recorder.close()),
     ],
-    ids=["read", "clear", "summary", "record"],
+    ids=["read", "clear", "summary", "record", "close"],
 )
 def test_replaced_data_raises(recorder_cls, use, tmp_path):
     """An old dataset raises after a new run, and leaves the new data alone."""
@@ -2702,68 +2358,87 @@ def test_replaced_data_raises(recorder_cls, use, tmp_path):
     old.run_for(2)
     assert old.read_runs() == [1, 1]
 
-    new = _Run(recorder_cls, tmp_path, 2)
-    assert old.read_runs() == [1, 1]  # nothing is replaced until the first write
-    new.run_for(3)
-    assert new.read_runs() == [2, 2, 2]
+    new = _Run(recorder_cls, tmp_path, 2, if_exists="replace")
+    with pytest.raises(RuntimeError, match=r"'runs' in .* was replaced"):
+        old.read_runs()
+    new.run_for(2)  # as many rows as the old run
+    assert new.read_runs() == [2, 2]
 
-    with pytest.raises(RuntimeError, match=r"'runs' in .* was replaced by another"):
+    with pytest.raises(RuntimeError, match=r"'runs' in .* was replaced"):
         use(old)
-    assert new.read_runs() == [2, 2, 2]
+    assert new.read_runs() == [2, 2]
     new.recorder.clear()
     assert new.read_runs() == []
 
 
-def test_parquet_overwrite_of_replaced_data_raises(tmp_path):
-    """Replacing a snapshot that is already in the file also checks the file."""
-    old = _Run(ParquetRecorder, tmp_path, 1)
-    old.recorder.record_now()
-    old.read_runs()
-    old.recorder.record_now()  # replaces the snapshot in its own file
-    assert old.read_runs() == [1]
-    new = _Run(ParquetRecorder, tmp_path, 2)
-    new.recorder.record_now()
-    new.read_runs()
-
-    with pytest.raises(RuntimeError, match="was replaced"):
-        old.recorder.record_now()
-
-
-@pytest.mark.parametrize("recorder_cls", SHARED_OUTPUT_RECORDERS)
-def test_clear_leaves_output_that_was_never_written_to(recorder_cls, tmp_path):
-    """Clearing a new recorder doesn't delete the data of an earlier run."""
-    old = _Run(recorder_cls, tmp_path, 1)
-    old.run_for(2)
-    old.read_runs()
-    new = _Run(recorder_cls, tmp_path, 2)
-    new.recorder.clear()
-    assert old.read_runs() == [1, 1]
-    new.run_for(1)
-    assert new.read_runs() == [2]
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
+def test_newest_run_stays_whatever_the_order_of_writing(recorder_cls, tmp_path):
+    """Rows of older runs that are cleaned up late don't replace the newest run."""
+    runs = [_Run(recorder_cls, tmp_path, i, if_exists="replace") for i in range(3)]
+    if recorder_cls is SQLRecorder:  # writes right away
+        runs[2].run_for(2)
+    else:
+        for i in range(3):
+            runs[i].run_for(2)
+    for i in (1, 0, 2):  # also cleans up the newest one, which writes its rows
+        runs[i] = None
+        gc.collect()
+    assert _read_output(tmp_path) == [2, 2]
 
 
-def test_parquet_late_write_does_not_replace_a_newer_run(tmp_path):
-    """Rows written when a recorder is cleaned up don't replace newer data."""
-    path = tmp_path / "runs.parquet"
+@pytest.mark.parametrize("recorder_cls", [JSONRecorder, ParquetRecorder])
+@pytest.mark.parametrize("change", ["delete", "change", "copy"])
+def test_changed_file_raises(recorder_cls, change, tmp_path):
+    """A recorder doesn't write to a file that something else changed."""
+    model = _Run(recorder_cls, tmp_path, 1)
+    model.run_for(2)
+    model.read_runs()
+    (path,) = tmp_path.iterdir()
+    match change:
+        case "delete":
+            path.unlink()
+        case "change":
+            path.write_text("something else")
+        case "copy":
+            copied = copy.deepcopy(model)
+            copied.run_for(1)
+            assert copied.read_runs() == [1, 1, 1]
+    model.run_for(1)
+    with pytest.raises(RuntimeError, match="was replaced, changed or deleted"):
+        model.read_runs()
 
-    def _read():
-        return pq.read_table(path)["run_number"].to_pylist()
 
-    first = _Run(ParquetRecorder, tmp_path, 1)
-    first.run_for(2)  # only in the buffer
-    second = _Run(ParquetRecorder, tmp_path, 2)
-    second.run_for(2)
-    second.read_runs()
-    del first
-    gc.collect()
-    assert _read() == [2, 2]
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
+def test_snapshot_that_is_already_written_can_be_replaced(recorder_cls, tmp_path):
+    """Only the snapshot at the same time is replaced, also in the file."""
+    model = _Run(recorder_cls, tmp_path, 1)
+    model.recorder.record_now()
+    model.read_runs()
+    model.run_number = 2
+    model.recorder.record_now()  # replaces the only rows
+    assert model.read_runs() == [2]
+    model.run_for(1)
+    model.run_number = 3
+    model.recorder.record_now()
+    assert model.read_runs() == [2, 3]
+    model.run_number = 4
+    model.recorder.record_now()
+    assert model.read_runs() == _read_output(tmp_path) == [2, 4]
 
-    # without a newer run, the rows replace what was there before
-    third = _Run(ParquetRecorder, tmp_path, 3)
-    third.run_for(2)
-    del third
-    gc.collect()
-    assert _read() == [3, 3]
+
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
+def test_close_writes_everything_and_stops_recording(recorder_cls, tmp_path):
+    """The output is complete after closing, and the model can go on."""
+    model = _Run(recorder_cls, tmp_path, 1)
+    model.run_for(2)
+    model.recorder.close()
+    model.recorder.close()  # closing again does nothing
+    assert _read_output(tmp_path) == [1, 1]
+
+    model.run_number = 99
+    model.run_for(2)
+    model.stop()
+    assert _read_output(tmp_path) == [1, 1]
 
     # also if the recorder was cleared, which deletes its own file
     fourth = _Run(ParquetRecorder, tmp_path, 4)
