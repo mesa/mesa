@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
 from mesa.mesa_logging import create_module_logger
-from mesa.utils import check_time, create_callable_reference, get_owner
+from mesa.utils import WeakRef, check_time, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -62,7 +62,7 @@ def _track_owner(
         # A method of the agent only dies with the agent, so it never warns.
         return True, None, None
     # A partial of an agent's method can die while the agent is still active.
-    return True, _name_of(unwrapped), ref(owner)
+    return True, _name_of(unwrapped), WeakRef(owner)
 
 
 def _describe(function: Callable[..., Any]) -> str:
@@ -263,8 +263,6 @@ class Event:
         state["_method_strong"] = get_owner(fn)[0]
         state["_fn_strong"] = fn
         state["fn"] = None  # Don't pickle the weak reference
-        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
-        state["_agent_ref"] = None
         state["_owner"] = None  # Weak references cannot be pickled
         return state
 
@@ -272,11 +270,9 @@ class Event:
         """Restore state after unpickling."""
         state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
-        agent = state.pop("_agent_strong")
         # In a cycle, EventList.__setstate__ may already have restored the owner.
         owner = getattr(self, "_owner", None)
         self.__dict__.update(state)
-        self._agent_ref = ref(agent) if agent is not None else None
         self._owner = owner
 
         # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
@@ -706,8 +702,6 @@ class EventGenerator:
         state["_method_strong"] = get_owner(fn)[0]  # see Event.__getstate__
         state["_fn_strong"] = fn
         state["function"] = None
-        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
-        state["_agent_ref"] = None
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -715,7 +709,6 @@ class EventGenerator:
         # Keep strong references alive during entire method
         state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
-        agent = state.pop("_agent_strong")
         # Generators pickled before arguments were supported have none
         state.setdefault("function_args", [])
         state.setdefault("function_kwargs", {})
@@ -725,7 +718,6 @@ class EventGenerator:
 
         # Now recreate weak references
         self.function = create_callable_reference(fn) if fn is not None else None
-        self._agent_ref = ref(agent) if agent is not None else None
 
 
 class EventList:
