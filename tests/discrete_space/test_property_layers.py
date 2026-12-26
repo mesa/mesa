@@ -246,6 +246,14 @@ def test_layer_index(space):
             assert restored[cell.coordinate].layer_index == cell.layer_index
 
 
+def test_missing_cell_is_a_key_error(space):
+    """Looking up a cell raised a KeyError before Mesa 4, so catching that works."""
+    with pytest.raises(KeyError) as exc_info:
+        space["nowhere"]
+    assert type(exc_info.value) is CellMissingException
+    assert str(exc_info.value) == "Cell at coordinate nowhere does not exist."
+
+
 def test_cell_outside_a_space_has_no_layer_index():
     """None would be a valid index for NumPy, and select every value."""
     network = _network()
