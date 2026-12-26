@@ -1,10 +1,9 @@
-"""Tests for property layers in every discrete space, and for the cells of a network."""
+"""Tests for property layers in every discrete space, and for changing a network."""
 
 import copy
 import gc
 import pickle
 import random
-import warnings
 import weakref
 
 import networkx as nx
@@ -21,17 +20,9 @@ from mesa.discrete_space import (
     Network,
     NetworkCell,
     OrthogonalMooreGrid,
-    VoronoiCell,
     VoronoiGrid,
 )
-from mesa.exceptions import (
-    AgentMissingException,
-    CellFullException,
-    CellMissingException,
-    CellNotEmptyException,
-    ConnectionMissingException,
-    SpaceException,
-)
+from mesa.exceptions import CellMissingException, SpaceException
 
 NODES = ["a", 7, ("b", 1), 9]
 
@@ -56,7 +47,7 @@ SPACES = {
     "network": _network,
     "directed": lambda: _network(nx.DiGraph),
 }
-CHANGING = ["voronoi", "network", "directed"]
+NETWORKS = ["network", "directed"]
 
 
 @pytest.fixture(params=SPACES)
@@ -75,7 +66,7 @@ def _copies(obj):
 
 
 def test_layer_and_cells_share_values(space):
-    """A cell reads and writes its value at its coordinate in the array."""
+    """A cell reads and writes its value at its layer index in the array."""
     layer = space.create_property_layer("sugar", default_value=1, dtype=int)
     assert layer is space.sugar is space.property_layers["sugar"]
     assert layer.size == len(space.all_cells)
@@ -83,7 +74,7 @@ def test_layer_and_cells_share_values(space):
     for i, cell in enumerate(space):
         assert cell.sugar == 1
         cell.sugar = i
-        assert layer[cell.coordinate] == i
+        assert layer[cell.layer_index] == i
     np.testing.assert_array_equal(layer.ravel(), np.arange(layer.size))
 
     layer += 10
@@ -96,7 +87,7 @@ def test_add_existing_array(space):
     array = np.random.default_rng(42).random(shape)
     space.add_property_layer("rain", array)
     assert space.rain is array
-    assert all(cell.rain == array[cell.coordinate] for cell in space)
+    assert all(cell.rain == array[cell.layer_index] for cell in space)
 
     with pytest.raises(ValueError, match="does not match"):
         space.add_property_layer("snow", np.zeros((*shape, 2)))
@@ -124,7 +115,29 @@ def test_remove_layer(space):
     assert cell.sugar == 3.0
 
 
-@pytest.mark.parametrize("name", ["capacity", "agents", "random"])
+def test_another_array_cannot_replace_a_layer(space):
+    """The cells would keep using the old array, so this raises."""
+    layer = space.create_property_layer("sugar", default_value=1.0)
+    with pytest.raises(AttributeError, match=r"Use sugar\[:\] = \.\.\. to give"):
+        space.sugar = space.sugar + 1
+    assert space.sugar is layer is space.property_layers["sugar"]
+
+    space.sugar[:] = layer + 1
+    space.sugar *= 2
+    space.sugar = space.sugar
+    assert space.sugar is layer
+    assert all(cell.sugar == 4.0 for cell in space)
+
+    for restored in _copies(space):
+        with pytest.raises(AttributeError, match="can't take the place"):
+            restored.sugar = np.zeros_like(layer)
+
+    space.remove_property_layer("sugar")
+    space.sugar = "no longer a layer"
+    assert space.sugar == "no longer a layer"
+
+
+@pytest.mark.parametrize("name", ["capacity", "agents", "random", "layer_index"])
 def test_name_in_use_raises(space, name):
     """A layer can't replace an attribute of the space or its cells."""
     with pytest.raises(ValueError, match="conflicts with"):
@@ -143,7 +156,7 @@ def test_layers_survive_copy_and_pickle(space):
             assert other.cell_klass is not space.cell_klass
             for cell in other:
                 cell.sugar = 5.0
-                assert other.sugar[cell.coordinate] == 5.0
+                assert other.sugar[cell.layer_index] == 5.0
                 with pytest.raises(AttributeError):
                     cell.rock = 1.0
                 assert other[cell.coordinate] is cell
@@ -173,7 +186,7 @@ def test_copy_that_starts_at_an_occupied_cell(space):
             assert space_copy[neighbor.coordinate] is neighbor
 
         cell.sugar = 5
-        assert space_copy.sugar[cell.coordinate] == 5
+        assert space_copy.sugar[cell.layer_index] == 5
         assert agent.cell.sugar == 1
 
 
@@ -191,7 +204,9 @@ def test_neighborhood_mask(space):
     cell = next(iter(space))
     mask = space.get_neighborhood_mask(cell.coordinate, include_center=False)
     assert mask.shape == layer.shape
-    assert {c for c in space if mask[c.coordinate]} == set(cell.neighborhood)
+    assert {c for c in space if mask[c.layer_index]} == set(cell.neighborhood)
+    with pytest.raises(CellMissingException):
+        space.get_neighborhood_mask("nowhere")
 
 
 @pytest.mark.parametrize("kind", SPACES)
@@ -206,12 +221,12 @@ def test_space_is_garbage_collected(kind):
     assert [reference() for reference in references] == [None, None]
 
 
-@pytest.mark.parametrize("kind", CHANGING)
+@pytest.mark.parametrize("kind", ["voronoi", *NETWORKS])
 def test_empty_is_a_normal_attribute_outside_grids(kind):
     """Networks and Voronoi grids have no layer for empty cells yet."""
     space = SPACES[kind]()
     assert space.property_layers == {}
-    cell = space[0]
+    cell = next(iter(space))
     agent = CellAgent(Model(rng=42))
     agent.cell = cell
     assert not cell.empty
@@ -219,96 +234,29 @@ def test_empty_is_a_normal_attribute_outside_grids(kind):
         space.create_property_layer("empty")
 
 
-# ============================================================
-# Changing a space
-# ============================================================
-
-
-def _new_cell(space):
+def test_layer_index(space):
+    """It is the coordinate, except in a network, where it follows the nodes."""
     if isinstance(space, Network):
-        return NetworkCell("new", position=(5.0, 5.0))
-    return VoronoiCell(position=(5.0, 5.0))
-
-
-@pytest.mark.parametrize("kind", CHANGING)
-def test_no_changes_while_there_are_layers(kind):
-    """Adding or removing a cell raises, and changes nothing."""
-    space = SPACES[kind]()
-    space.create_property_layer("sugar")
-    cells = list(space)
-    graph_nodes = list(space.G) if isinstance(space, Network) else None
-
-    with pytest.raises(SpaceException, match="4319"):
-        space.add_cell(_new_cell(space))
-    with pytest.raises(SpaceException, match="4319"):
-        space.remove_cell(cells[1])
-
-    assert list(space) == cells
-    if graph_nodes is not None:
-        assert list(space.G) == graph_nodes
-        assert list(space.by_node_id) == graph_nodes
-
-    space.remove_property_layer("sugar")
-    space.add_cell(_new_cell(space))
-    assert len(space.all_cells) == len(cells) + 1
-
-
-@pytest.mark.parametrize("kind", CHANGING)
-def test_added_cell_belongs_to_the_space(kind):
-    """An added cell gets the next coordinate and the layers made afterwards."""
-    space = SPACES[kind]()
-    n = len(space.all_cells)
-    cell = _new_cell(space)
-    space.add_cell(cell)
-
-    assert cell.coordinate == n
-    assert space[n] is cell
-    assert type(cell) is space.cell_klass
-    assert cell.random is space.random
-    space.create_property_layer("sugar", default_value=2.0)
-    assert cell.sugar == 2.0
+        assert [cell.coordinate for cell in space] == NODES
+        assert [cell.layer_index for cell in space] == [0, 1, 2, 3]
+    else:
+        assert all(cell.layer_index == cell.coordinate for cell in space)
     for restored in _copies(space):
-        assert restored[n].sugar == 2.0
+        for cell in space:
+            assert restored[cell.coordinate].layer_index == cell.layer_index
 
 
-@pytest.mark.parametrize("kind", CHANGING)
-def test_coordinates_are_not_reused(kind):
-    """The coordinate of a removed cell isn't given to another cell."""
-    space = SPACES[kind]()
-    n = len(space.all_cells)
-    removed = space[1]
-    space.remove_cell(removed)
-    with pytest.raises(CellMissingException):
-        space[1]
-    with pytest.raises(SpaceException, match="4319"):
-        space.create_property_layer("sugar")
-
-    cell = _new_cell(space)
-    space.add_cell(cell)
-    assert cell.coordinate == n
-    # the removed cell can come back, as a new one
-    space.add_cell(removed)
-    assert space[n + 1] is removed
-
-
-@pytest.mark.parametrize("kind", CHANGING)
-def test_connect_needs_a_cell_in_a_space(kind):
-    """A cell without a coordinate can't be connected, and nothing changes."""
-    space = SPACES[kind]()
-    cell = _new_cell(space)
-    connections = dict(space[0].connections)
-    edges = list(space.G.edges) if isinstance(space, Network) else None
-    for pair in ((cell, space[0]), (space[0], cell)):
-        with pytest.raises(ValueError, match="before you connect it"):
-            space.add_connection(*pair)
-    assert space[0].connections == connections
-    assert cell.connections == {}
-    if edges is not None:
-        assert list(space.G.edges) == edges
-
-    space.add_cell(cell)
-    space.add_connection(cell, space[0])
-    assert space[0] in cell.neighborhood
+def test_cell_outside_a_space_has_no_layer_index():
+    """None would be a valid index for NumPy, and select every value."""
+    network = _network()
+    removed = network["a"]
+    network.remove_cell(removed)
+    layer = network.create_property_layer("sugar")
+    for cell in (removed, NetworkCell("new", position=(5.0, 5.0))):
+        with pytest.raises(AttributeError):
+            layer[cell.layer_index] = 5
+        assert not hasattr(cell, "sugar")
+    assert not layer.any()
 
 
 def test_cells_of_two_spaces_cannot_be_connected(space):
@@ -322,76 +270,6 @@ def test_cells_of_two_spaces_cannot_be_connected(space):
             space.add_connection(*pair)
     assert cell.connections[neighbor.coordinate] is neighbor
     assert cell not in foreign.connections.values()
-
-
-@pytest.mark.parametrize("kind", CHANGING)
-def test_removed_cell_can_be_added_anywhere(kind):
-    """Also in a copy of the model, where the space has another cell class."""
-    model = Model(rng=42)
-    model.space = SPACES[kind]()
-    model.removed = space_cell = model.space[1]
-    # a self-loop is not one of the neighbors
-    model.space.add_connection(space_cell, space_cell)
-    model.space.remove_cell(space_cell)
-    assert space_cell.coordinate is None
-    assert space_cell.connections == {}
-
-    copied = copy.deepcopy(model)
-    restored = pickle.loads(pickle.dumps(model))  # noqa: S301
-    for other in (copied, restored, model):
-        n = other.space._n_coordinates
-        other.space.add_cell(other.removed)
-        assert other.space[n] is other.removed
-        assert type(other.removed) is other.space.cell_klass
-        with pytest.raises(ValueError, match="already in this space"):
-            other.space.add_cell(other.removed)
-
-    model.space.remove_cell(space_cell)
-    another = SPACES[kind]()
-    if isinstance(another, Network):
-        another.remove_cell(another.by_node_id[space_cell.node_id])
-    another.add_cell(space_cell)
-    assert space_cell in another.all_cells
-
-
-@pytest.mark.parametrize("kind", CHANGING)
-def test_add_cell_refuses_other_cells(kind):
-    """A cell of another class or space, or one that is already in it, raises."""
-    space = SPACES[kind]()
-    cells = list(space)
-
-    class Special(type(_new_cell(space))):
-        pass
-
-    for cell in (GridCell((0, 0)), Special(1), SPACES[kind]()[0]):
-        with pytest.raises(TypeError, match="another space"):
-            space.add_cell(cell)
-    with pytest.raises(ValueError, match="already in this space"):
-        space.add_cell(cells[0])
-    assert list(space) == cells
-
-
-@pytest.mark.parametrize("kind", CHANGING)
-def test_add_cell_accepts_a_cell_of_the_class_of_the_space(kind):
-    """A new cell can also be made with the cell_klass of the space itself."""
-    space = SPACES[kind]()
-    n = len(space.all_cells)
-    args = (99,) if isinstance(space, Network) else ()  # a new node
-    cell = space.cell_klass(*args, position=(1, 1))
-
-    space.add_cell(cell)
-    assert space[n] is cell
-    with pytest.raises(ValueError, match="already in this space"):
-        space.add_cell(cell)
-
-
-def test_add_cell_refuses_a_chosen_coordinate():
-    """The space gives the coordinate, so one that differs raises."""
-    space = _voronoi()
-    with pytest.raises(ValueError, match="Leave the coordinate out"):
-        space.add_cell(VoronoiCell(99, position=(1, 1)))
-    space.add_cell(VoronoiCell(5, position=(1, 1)))
-    assert space[5].coordinate == 5
 
 
 @pytest.mark.parametrize(
@@ -409,150 +287,183 @@ def test_cell_class_has_to_fit_the_space(make, match):
         make()
 
 
+@pytest.mark.parametrize("kind", ["moore", "hex", "voronoi"])
+def test_only_a_network_adds_and_removes_cells(kind):
+    """The cells of a grid and a Voronoi grid are fixed."""
+    space = SPACES[kind]()
+    assert not hasattr(space, "add_cell")
+    assert not hasattr(space, "remove_cell")
+
+
 def test_voronoi_cells_have_a_polygon_and_an_area():
-    """They are set by the grid, survive a copy, and are None for a new cell."""
+    """They are set by the grid, and survive a copy."""
     grid = _voronoi()
     assert sum(cell.area for cell in grid) == pytest.approx(16)
-    added = VoronoiCell(position=(1.0, 1.0))
-    grid.add_cell(added)
-    for other in (grid, *_copies(grid)):
+    for other in _copies(grid):
         for cell, original in zip(other, grid, strict=True):
             assert cell.area == original.area
-        np.testing.assert_array_equal(other[4].polygon, grid[4].polygon)
-        assert other[5].polygon is None
-        assert other[5].area is None
+            np.testing.assert_array_equal(cell.polygon, original.polygon)
 
 
 # ============================================================
-# Network
+# Changing a network
 # ============================================================
 
 
-@pytest.mark.parametrize("graph_class", [nx.Graph, nx.DiGraph])
-def test_network_coordinates_and_node_ids(graph_class):
-    """Coordinates follow the order of the nodes, and node ids have a lookup."""
-    network = _network(graph_class)
-    assert [cell.coordinate for cell in network] == [0, 1, 2, 3]
-    assert [cell.node_id for cell in network] == NODES
-    assert list(network.by_node_id) == NODES
-    for i, node in enumerate(NODES):
-        assert network[i] is network.by_node_id[node]
-        neighbors = {c.node_id for c in network[i].connections.values()}
-        assert neighbors == set(network.G.neighbors(node))
+def _new_cell(node="new", **kwargs):
+    return NetworkCell(node, position=(5.0, 5.0), **kwargs)
 
 
-def test_node_id_as_coordinate_points_to_by_node_id():
-    """Looking up a cell by its node, as before Mesa 4, says what to use instead."""
-    with pytest.raises(CellMissingException) as exc_info:
-        _network()["a"]
-    assert exc_info.value.__notes__ == [
-        "'a' is a node of the graph. Use by_node_id['a'] to get its cell."
-    ]
-    with pytest.raises(CellMissingException) as exc_info:
-        _network()["z"]
-    assert not hasattr(exc_info.value, "__notes__")
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_no_changes_while_there_are_layers(kind):
+    """Adding or removing a cell raises, and changes nothing."""
+    network = SPACES[kind]()
+    network.create_property_layer("sugar")
+    cells = list(network)
+    edges = list(network.G.edges)
+    new = _new_cell()
+
+    with pytest.raises(SpaceException, match="4319"):
+        network.add_cell(new)
+    with pytest.raises(SpaceException, match="4319"):
+        network.remove_cell(cells[1])
+    assert type(new) is NetworkCell
+    assert list(network) == cells
+    assert list(network.G) == NODES
+    assert list(network.G.edges) == edges
+
+    network.remove_property_layer("sugar")
+    network.add_cell(new)
+    assert list(network) == [*cells, new]
 
 
-def test_by_node_id_is_a_read_only_mapping():
-    """It works like a dict, except that it can't be changed."""
-    network = _network()
-    assert len(network.by_node_id) == 4
-    assert "a" in network.by_node_id
-    assert "z" not in network.by_node_id
-    assert network.by_node_id.get("z") is None
-    with pytest.raises(TypeError):
-        network.by_node_id["z"] = network[0]
-    for missing, name in (
-        (lambda: network.by_node_id["z"], "of node 'z'"),
-        (lambda: network[99], "at coordinate 99"),
-    ):
-        with pytest.raises(CellMissingException) as exc_info:
-            missing()
-        assert str(exc_info.value) == f"The cell {name} does not exist."
-        with pytest.raises(KeyError):
-            missing()
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_layers_after_adding_and_removing_cells(kind):
+    """The values stay in the order of the cells, without gaps."""
+    network = SPACES[kind]()
+    network.remove_cell(network[7])
+    network.add_cell(_new_cell())
+    network.remove_cell(network["a"])
+    network.add_cell(_new_cell("a"))
+
+    nodes = [("b", 1), 9, "new", "a"]
+    layer = network.create_property_layer("sugar", default_value=1.0)
+    layer[:] = [3, 5, 9, 7]
+    for other in (network, *_copies(network)):
+        assert [cell.coordinate for cell in other] == nodes == list(other.G)
+        assert [cell.layer_index for cell in other] == [0, 1, 2, 3]
+        assert [cell.sugar for cell in other] == [3, 5, 9, 7]
+        assert other.all_cells.cells[np.argmax(other.sugar)] is other["new"]
 
 
-def test_warns_if_a_coordinate_is_also_another_node():
-    """Code from before Mesa 4 can otherwise get another cell without noticing."""
-    graph = nx.Graph([("a", 7), (7, 0)])
-    network = Network(graph, random=random.Random(42))
-    with pytest.warns(UserWarning, match="Use by_node_id") as w:
-        assert network[0].node_id == "a"
-    assert w[0].filename == __file__
-
-    # a line of code only gives one warning, also if it looks up many cells
-    reversed_nodes = Network(nx.Graph([(3, 2), (1, 0)]), random=random.Random(42))
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("default")
-        for i in range(4):
-            assert reversed_nodes[i].node_id == 3 - i
-    assert len(w) == 1
-
-    ordered = Network(nx.path_graph(4), random=random.Random(42))
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert network[1].node_id == 7  # 1 is not a node
-        network.get_neighborhood_mask(0)
-        assert [ordered[i].node_id for i in range(4)] == [0, 1, 2, 3]
-
-
-def test_errors_name_the_node():
-    """In a network, an error names the node of a cell and not its coordinate."""
-    model = Model(rng=42)
-    network = _network(capacity=1)
-    cell, other = network.by_node_id["a"], network.by_node_id[9]
-    first, second = CellAgent(model), CellAgent(model)
-    first.cell = cell
-    with pytest.raises(CellFullException, match="The cell of node 'a' is full"):
-        second.cell = cell
-    with pytest.raises(CellNotEmptyException, match="The cell of node 'a' is not"):
-        network.remove_cell(cell)
-    with pytest.raises(AgentMissingException, match="not in the cell of node 'a'"):
-        cell.remove_agent(second)
-    with pytest.raises(
-        ConnectionMissingException,
-        match="cell of node 'a' is not connected to the cell of node 9",
-    ):
-        cell.disconnect(other)
-    network.remove_cell(other)
-    with pytest.raises(CellMissingException, match="The cell of node 9 does not"):
-        network.remove_cell(other)
-
-
-@pytest.mark.parametrize("graph_class", [nx.Graph, nx.DiGraph])
-def test_network_changes_follow_node_ids(graph_class):
-    """Adding and removing keeps the graph, the cells and the lookup the same."""
-    network = _network(graph_class)
-    cell = NetworkCell("new", position=(1, 1))
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_added_cell_belongs_to_the_network(kind):
+    """It gets the class, the capacity and the random generator of the network."""
+    network = SPACES[kind]()
+    network.capacity = 2
+    cell, larger = _new_cell(), _new_cell("larger", capacity=5)
     network.add_cell(cell)
-    network.add_connection(network.by_node_id["a"], cell)
+    network.add_cell(larger)
+
+    assert network["new"] is cell
+    assert type(cell) is network.cell_klass
+    assert cell.random is network.random
+    assert (cell.capacity, larger.capacity) == (2, 5)
+
+    network.add_connection(network["a"], cell)
     assert network.G.has_edge("a", "new")
-    assert cell in network.by_node_id["a"].neighborhood
-    with pytest.raises(ValueError, match="already has a cell for 'new'"):
+    assert cell in network["a"].neighborhood
+
+
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_removed_cell_can_be_added_anywhere(kind):
+    """Also in a copy of the model, where the network has another cell class."""
+    model = Model(rng=42)
+    model.space = SPACES[kind]()
+    model.removed = cell = model.space[7]
+    # a self-loop is not one of the neighbors
+    model.space.add_connection(cell, cell)
+    model.space.remove_cell(cell)
+    assert cell.connections == {}
+    assert not any(cell in other.connections.values() for other in model.space)
+
+    for other in (*_copies(model), model):
+        other.space.add_cell(other.removed)
+        assert other.space[7] is other.removed
+        assert type(other.removed) is other.space.cell_klass
+
+    model.space.remove_cell(cell)
+    another = SPACES[kind]()
+    another.remove_cell(another[7])
+    another.add_cell(cell)
+    assert cell in another.all_cells
+
+
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_add_cell_refuses_a_cell_that_does_not_fit(kind):
+    """The network and the cell then stay as they were."""
+    network = SPACES[kind]()
+    cells = list(network)
+
+    class Special(NetworkCell):
+        pass
+
+    foreign = SPACES[kind]()["a"]
+    for cell in (GridCell((0, 0)), Special(1, position=(0, 1)), foreign):
+        with pytest.raises(TypeError, match="another space"):
+            network.add_cell(cell)
+    for cell in (cells[0], _new_cell("a")):
+        with pytest.raises(ValueError, match="already has a cell for 'a'"):
+            network.add_cell(cell)
+    with pytest.raises(ValueError, match="'new' has no position"):
         network.add_cell(NetworkCell("new"))
+    assert list(network) == cells
+    assert list(network.G) == NODES
 
-    network.remove_connection(network.by_node_id["a"], cell)
-    assert not network.G.has_edge("a", "new")
 
-    network.remove_cell(network.by_node_id[7])
-    assert set(network.G) == set(network.by_node_id) == {"a", ("b", 1), 9, "new"}
-    assert not network.by_node_id["a"].connections
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_add_cell_accepts_a_cell_of_the_class_of_the_network(kind):
+    """A new cell can also be made with the cell_klass of the network itself."""
+    network = SPACES[kind]()
+    cell = network.cell_klass("new", position=(1, 1))
+    network.add_cell(cell)
+    assert network["new"] is cell
 
-    for restored in _copies(network):
-        assert list(restored.by_node_id) == list(network.by_node_id)
-        for node, other in restored.by_node_id.items():
-            assert other.node_id == node
-            assert restored[other.coordinate] is other
+
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_connect_needs_a_cell_in_the_network(kind):
+    """A cell that isn't in the network can't be connected, and nothing changes."""
+    network = SPACES[kind]()
+    cell = _new_cell()
+    connections = dict(network["a"].connections)
+    edges = list(network.G.edges)
+    for pair in ((cell, network["a"]), (network["a"], cell)):
+        with pytest.raises(ValueError, match="is not in this space"):
+            network.add_connection(*pair)
+    assert network["a"].connections == connections
+    assert cell.connections == {}
+    assert list(network.G.edges) == edges
+
+
+def test_nodes_that_are_tuples_or_numbers_in_another_order():
+    """A node is never mistaken for a place in the array."""
+    for graph in (nx.grid_2d_graph(3, 3), nx.Graph([(3, 2), (1, 0)])):
+        network = Network(graph, random=random.Random(42))
+        layer = network.create_property_layer("heat")
+        for i, node in enumerate(graph):
+            network[node].heat = i
+        np.testing.assert_array_equal(layer, np.arange(len(graph)))
+        hottest = network.all_cells.cells[np.argmax(layer)]
+        assert hottest.coordinate == list(graph)[-1]
 
 
 def test_custom_network_cell():
     """A subclass of NetworkCell keeps its own attributes, also in a copy."""
     network = _network(cell_klass=Station)
-    network.by_node_id["a"].trains = 5
+    network["a"].trains = 5
     network.create_property_layer("passengers")
     for restored in _copies(network):
-        cell = restored.by_node_id["a"]
+        cell = restored["a"]
         assert isinstance(cell, Station)
         assert cell.trains == 5
         cell.passengers = 3.0

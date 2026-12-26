@@ -27,7 +27,7 @@ from mesa.agent import AgentSet
 from mesa.discrete_space.cell import Cell
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.discrete_space.property_layers import PropertyLayersMixin
-from mesa.exceptions import CellMissingException, CellNotEmptyException, SpaceException
+from mesa.exceptions import CellMissingException, SpaceException
 from mesa.utils import INT_TYPES
 
 T = TypeVar("T", bound=Cell)
@@ -44,7 +44,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             of the class that was passed.
         empties (CellCollection) : collection of all cells that are empty
         property_layers (dict[str, np.ndarray]): the property layers of the discrete space, by name. The value
-            of a cell is at ``array[cell.coordinate]``.
+            of a cell is at ``array[cell.layer_index]``.
 
     Notes:
         A `UserWarning` is issued if `random=None`. You can resolve this warning by explicitly
@@ -107,8 +107,6 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         self.cell_klass = self._create_cell_class(cell_klass)
         self.property_layers: dict[str, np.ndarray] = {}
         self._read_only_layers: set[str] = set()
-        # Coordinates given out so far, also to cells that were removed later
-        self._n_coordinates = 0
 
         self._empties: dict[tuple[int, ...], None] = {}
 
@@ -130,34 +128,14 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
 
     @property
     def _layer_shape(self) -> tuple[int, ...]:
-        """One value per cell, for a space whose coordinates are 0 to n - 1."""
-        if len(self._cells) != self._n_coordinates:
-            raise SpaceException(
-                "A space can't have property layers after cells were removed from "
-                "it. Leave them out when you make the space, if you can. See "
-                "https://github.com/mesa/mesa/issues/4319."
-            )
-        return (self._n_coordinates,)
+        """One value per cell, for a space whose cells aren't on a grid."""
+        return (len(self._cells),)
 
     def _register_cell(self, cell: T) -> None:
-        """Give a cell the next coordinate and make it part of this space.
-
-        A coordinate belongs to one cell. It isn't given out again after the cell
-        is removed.
-        """
-        cell.coordinate = self._n_coordinates
-        self._n_coordinates += 1
+        """Make a cell part of this space, and give it the next layer index."""
+        cell.layer_index = len(self._cells)
         self._cells[cell.coordinate] = cell
         self.__dict__.pop("all_cells", None)
-
-    def _check_no_layers(self) -> None:
-        """Raise if adding or removing a cell would need a layer of another size."""
-        if self.property_layers:
-            raise SpaceException(
-                "Cells can't be added or removed while the space has property "
-                f"layers, and it has {sorted(self.property_layers)}. See "
-                "https://github.com/mesa/mesa/issues/4319."
-            )
 
     def _cell_of(self, agent) -> T | None:
         """Return a cell of this space that the agent is in, or None.
@@ -175,100 +153,6 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             if isinstance(cell, Cell) and cells.get(cell.coordinate) is cell:
                 return cell
         return None
-
-    def add_cell(self, cell: T):
-        """Add a cell to the space.
-
-        The space gives the cell its coordinate, which is the next integer. The
-        cell also moves to the cell class of this space.
-
-        Args:
-            cell: cell to add, without a coordinate. It is made with the class that
-                was passed to the space as cell_klass, or with the cell_klass
-                attribute of the space.
-
-        Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
-
-        Raises:
-            TypeError: If the cell is of another class, or belongs to another space.
-            ValueError: If the cell is already in this space, or if it was made with
-                another coordinate than the space gives it.
-            SpaceException: If the space has property layers.
-        """
-        self._check_new_cell(cell)
-        self._check_no_layers()
-        cell.__class__ = self.cell_klass
-        if cell.random is None:
-            cell.random = self.random
-        self._register_cell(cell)
-
-    def _check_new_cell(self, cell: T) -> None:
-        """Raise if the cell can't be added to this space."""
-        base = self.cell_klass.__bases__[0]
-        if self._cells.get(cell.coordinate) is cell:
-            raise ValueError(f"{cell} is already in this space.")
-        if type(cell) not in (base, self.cell_klass):
-            raise TypeError(
-                f"The cells of this space are of class {base.__name__}. Got a "
-                f"{type(cell).__name__} of another class, or of another space."
-            )
-        if cell.coordinate not in (None, self._n_coordinates):
-            raise ValueError(
-                f"The space gives a new cell its coordinate, which is "
-                f"{self._n_coordinates}, but the cell already has coordinate "
-                f"{cell.coordinate}. Leave the coordinate out."
-            )
-
-    def remove_cell(self, cell: T):
-        """Remove a cell from the space.
-
-        The cell loses its coordinate and its connections. It can be added again, to
-        this or to another space, and then gets a new coordinate.
-
-        Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
-
-        Raises:
-            CellMissingException: If the cell does not belong to this space.
-            CellNotEmptyException: If the cell contains one or more agents.
-            SpaceException: If the space has property layers.
-
-        """
-        self._validate_cell_removal(cell)
-        neighbors = cell.neighborhood
-        self._cells.pop(cell.coordinate)
-
-        self.__dict__.pop("all_cells", None)
-
-        # iterate over all neighbors
-        for neighbor in neighbors.cells:
-            neighbor.disconnect(cell)
-            cell.disconnect(neighbor)
-        self._release_cell(cell)
-
-    def _release_cell(self, cell: T) -> None:
-        """Make a removed cell a loose cell again, which can be added to a space."""
-        cell.connections.clear()  # a cell can still be connected to itself
-        cell._clear_cache()
-        cell.coordinate = None
-        cell.__class__ = self.cell_klass.__bases__[0]
-
-    def _validate_cell_removal(self, cell: T) -> None:
-        """Ensure a cell belongs to this space and is empty before removal."""
-        if self._cells.get(cell.coordinate) is not cell:
-            raise CellMissingException(cell.coordinate, cell._node_id)
-        if not cell.is_empty:
-            raise CellNotEmptyException(
-                cell.coordinate, len(cell.agents), cell._node_id
-            )
-        self._check_no_layers()
 
     def add_connection(self, cell1: T, cell2: T):
         """Add a connection between the two cells.
@@ -296,8 +180,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         for cell in cells:
             if self._cells.get(cell.coordinate) is not cell:
                 raise ValueError(
-                    f"{cell} is not in this space. Add a cell to the space with "
-                    "add_cell before you connect it."
+                    f"{cell} is not in this space, so it can't be connected here."
                 )
 
     def remove_connection(self, cell1: T, cell2: T):

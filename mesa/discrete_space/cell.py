@@ -31,16 +31,18 @@ from mesa.exceptions import (
 if TYPE_CHECKING:
     from mesa.agent import Agent
 
-Coordinate = tuple[int, ...] | int
+Coordinate = tuple[int, ...]
 
 
 class Cell:
     """The cell represents a position in a discrete space.
 
     Attributes:
-        coordinate (Coordinate) : the logical position (or index) of the cell in the discrete space. The
-            values of the cell in a property layer are at ``array[cell.coordinate]``. It is a tuple in a
-            grid and an integer in any other space.
+        coordinate (Coordinate) : the logical position (or index) of the cell in the discrete space. It says
+            which cell this is, and ``space[cell.coordinate]`` is the cell.
+        layer_index (tuple[int, ...] | int): where the values of the cell are in a property layer, so
+            ``space.heat[cell.layer_index]``. The space sets it, and a cell that isn't in a space doesn't
+            have it.
         position (np.ndarray | None): the physical position of the cell in the discrete space
         agents (List[Agent]): the agents occupying the cell
         capacity (int): the maximum number of agents that can simultaneously occupy the cell
@@ -58,6 +60,7 @@ class Cell:
         "capacity",
         "connections",
         "coordinate",  # Logical index
+        "layer_index",  # Set by the space, see DiscreteSpace._register_cell
         "random",
     ]
 
@@ -74,11 +77,6 @@ class Cell:
         self._empty = value
 
     @property
-    def _node_id(self):
-        """The node of a cell in a network, to name it in an error, else None."""
-        return getattr(self, "node_id", None)
-
-    @property
     def position(self) -> np.ndarray:
         """Get the physical position of the cell.
 
@@ -91,7 +89,7 @@ class Cell:
 
     def __init__(
         self,
-        coordinate: Coordinate | None = None,
+        coordinate: Coordinate,
         position: np.ndarray | None = None,
         capacity: int | None = None,
         random: Random | None = None,
@@ -99,8 +97,7 @@ class Cell:
         """Initialise the cell.
 
         Args:
-            coordinate: coordinates of the cell. Leave it out for a cell you pass
-                to ``add_cell`` of a space, which gives the cell its coordinate.
+            coordinate: coordinates of the cell
             position: physical coordinates of the cell
             capacity (int) : the capacity of the cell. If None, the capacity is infinite
             random (Random) : the random number generator to use
@@ -131,16 +128,7 @@ class Cell:
         Args:
             other (Cell): other cell to connect to
 
-        Raises:
-            ValueError: If one of the cells has no coordinate yet, because it is not
-                in a space.
-
         """
-        if self.coordinate is None or other.coordinate is None:
-            raise ValueError(
-                "A cell gets its coordinate from add_cell, so add a cell to its "
-                "space before you connect it."
-            )
         self._clear_cache()
         self.connections[other.coordinate] = other
 
@@ -165,7 +153,7 @@ class Cell:
 
         """
         if self.capacity is not None and len(self._agents) >= self.capacity:
-            raise CellFullException(self.coordinate, self._node_id)
+            raise CellFullException(self.coordinate)
 
         self._agents.append(agent)
         # Only a change between empty and occupied updates the empty layer
@@ -182,7 +170,7 @@ class Cell:
         try:
             self._agents.remove(agent)
         except ValueError as e:
-            raise AgentMissingException(agent, self.coordinate, self._node_id) from e
+            raise AgentMissingException(agent, self.coordinate) from e
 
         if not self._agents:
             self.empty = True

@@ -199,10 +199,20 @@ except SpaceException:
 
 - Ref: [PR #4032](https://github.com/mesa/mesa/pull/4032)
 
-### Grids don't add or remove cells
-`add_cell` and `remove_cell` on `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid` and `HexGrid` now raise a `TypeError`. A grid assumes a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. Use a `Network` or `VoronoiGrid` if you need to add or remove cells.
+### Only a `Network` can add and remove cells
+`add_cell` and `remove_cell` are now methods of `Network` only. A grid has a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. A cell that was added to a `VoronoiGrid` had no polygon and no neighbors, and after removing a cell the polygons of the others left a hole. Make a new `VoronoiGrid` with other centroids instead.
 
-- Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107)
+`network.add_cell` now raises if the cell has no position, if it isn't of the cell class of the network, or if the network already has a cell for that node. A cell without a position couldn't be drawn, and `find_nearest_cell` never found it. The cell gets the capacity and the random number generator of the network if it has none. `add_connection` raises if one of the cells isn't in the space.
+
+```python
+# Old
+network.add_cell(Cell("new", capacity=5, random=model.random))
+
+# New
+network.add_cell(NetworkCell("new", position=(0.5, 1.0)))
+```
+
+- Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107), [Issue #4319](https://github.com/mesa/mesa/issues/4319)
 
 ### Cell capacity must be an integer
 The `capacity` of `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, `HexGrid`, `Network` and `VoronoiGrid` must now be a Python or NumPy integer, or `None` for no limit. A float raises a `TypeError`, and a negative capacity raises a `ValueError`. A capacity counts agents, so a fraction has no meaning, and `None` is the one way to say there is no limit.
@@ -270,26 +280,6 @@ Two related changes:
 
 - Ref: [PR #4361](https://github.com/mesa/mesa/pull/4361)
 
-### `Network` cells have an integer coordinate and a `node_id`
-The coordinate of a cell in a `Network` used to be its node in the graph. It is now an integer from 0 to n - 1, in the order of `G.nodes`, as in a `VoronoiGrid`. The node is in the new `cell.node_id`, and you look up the cell of a node with `network.by_node_id`. With this change, a coordinate says where the values of a cell are in a property layer in every discrete space.
-
-```python
-# Old
-cell = network["a"]
-node = cell.coordinate
-
-# New
-cell = network.by_node_id["a"]
-node = cell.node_id
-cell = network[0]  # the cell of the first node in the graph
-```
-
-Use the node to look something up in the graph, so `G.nodes[cell.coordinate]` becomes `G.nodes[cell.node_id]`. The keys of `cell.connections` are now integers as well, so `"a" in cell.connections` is always `False`. Use `network.by_node_id["a"] in cell.neighborhood` instead.
-
-Check this carefully if your nodes are integers. `network[5]` then still works, but it can be another cell than before. Mesa warns if that number is also the node of another cell. Only if the nodes are 0 to n - 1, in that order, is nothing different.
-
-- Ref: [Issue #4319](https://github.com/mesa/mesa/issues/4319)
-
 ### Every discrete space has its own cell class
 The cells of a grid are now of the class `GridCell`, those of a network of the class `NetworkCell`, and those of a Voronoi grid of the class `VoronoiCell`. `Cell` holds what they have in common. A cell class of your own has to be a subclass of the one for your space. Any other class raises a `TypeError`.
 
@@ -305,8 +295,6 @@ class Station(NetworkCell): ...
 network = Network(graph, cell_klass=Station, random=model.random)
 ```
 
-If your class has an `__init__`, that of a `NetworkCell` gets `node_id` instead of `coordinate`. The network sets `self.coordinate` afterwards, so it is still `None` there.
-
 `Cell.properties` is removed. Only `VoronoiGrid` used it, and its cells now have the attributes `polygon` and `area`. If you kept values of your own in `properties`, use a property layer, or a cell class with an extra attribute.
 
 ```python
@@ -318,16 +306,6 @@ cell.properties["temperature"] = 20
 area = cell.area
 grid.create_property_layer("temperature")
 cell.temperature = 20
-```
-
-`add_cell` of a `Network` and a `VoronoiGrid` now gives the cell its coordinate, which is the next integer. It raises if the cell is of another class or is already in a space, or if the network already has a cell for that node. A cell has no coordinate before that, so add it before you connect it to other cells. `add_connection` raises if a cell isn't in the space, and so you can't connect the cells of two spaces either.
-
-```python
-# Old
-network.add_cell(Cell("new", position=(0.5, 1.0), random=model.random))
-
-# New
-network.add_cell(NetworkCell("new", position=(0.5, 1.0)))
 ```
 
 - Ref: [Issue #4319](https://github.com/mesa/mesa/issues/4319)
@@ -587,7 +565,7 @@ grid.place_agent(agent, node_id)
 from mesa.discrete_space import Network
 
 grid = Network(some_networkx_graph, random=model.random)
-agent.cell = grid.by_node_id[node_id]
+agent.cell = grid[node_id]
 ```
 
 - Ref: [PR #3337](https://github.com/mesa/mesa/pull/3337)
@@ -608,7 +586,7 @@ grid.create_property_layer("sugar", default_value=0)
 grid.sugar[x, y] = 10  # equivalently: grid.property_layers["sugar"][x, y] = 10
 ```
 
-Reassigning `grid.sugar = new_array` instead of mutating it in place (`grid.sugar[:] = ...`) detaches it from `property_layers` and breaks cell-level access — mutate, don't reassign.
+To give the cells new values, use `grid.sugar[:] = new_array`. `grid.sugar = new_array` now raises an `AttributeError`, because the cells would keep using the old array.
 
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 

@@ -1,8 +1,8 @@
 """Property layers for all discrete spaces.
 
 A property layer is a NumPy array that holds one value for every cell of a space.
-The coordinate of a cell says where its values are in the array, so ``cell.sugar``
-reads and writes ``space.sugar[cell.coordinate]``.
+The layer index of a cell says where its values are in the array, so ``cell.sugar``
+reads and writes ``space.sugar[cell.layer_index]``.
 
 This module is for internal use. Users create layers with the methods of a space.
 """
@@ -13,8 +13,6 @@ from itertools import chain
 from typing import Any, ClassVar
 
 import numpy as np
-
-from mesa.exceptions import CellMissingException
 
 
 def _new_cell(base):
@@ -62,6 +60,20 @@ class PropertyLayersMixin:
         """The shape of a property layer of this space."""
         raise NotImplementedError
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Set an attribute, but don't let another array replace a layer.
+
+        The cells would still use the old array. In-place operators such as ``+=``
+        assign the same array again, so those work.
+        """
+        layer = self.__dict__.get("property_layers", {}).get(name)
+        if layer is not None and value is not layer:
+            raise AttributeError(
+                f"Another array can't take the place of the property layer '{name}'. "
+                f"Use {name}[:] = ... to give the cells new values."
+            )
+        super().__setattr__(name, value)
+
     @staticmethod
     def _create_cell_class(base: type) -> type:
         """Create the class for the cells of one space, based on the given class.
@@ -93,14 +105,15 @@ class PropertyLayersMixin:
     ) -> np.ndarray:
         """Create a property layer array and attach it to cells.
 
-        The value of a cell is at ``array[cell.coordinate]``.
+        The value of a cell is at ``array[cell.layer_index]``.
 
-        Warning:
-        Do not reassign `space.name` directly — this will detach it from
-        `property_layers` and break cell-level access. Use in-place operations.
+        Change the values of the array to change those of the cells. Another array
+        can't take its place.
 
-            space.sugar[:] = 0    # correct
-            space.sugar = array   # wrong — breaks cell access
+            space.sugar[:] = 0          # correct
+            space.sugar[:] = new_array  # correct, copies the values
+            space.sugar += 1            # correct, changes the array itself
+            space.sugar = new_array     # raises an AttributeError
 
         Only space and cell-class attributes are checked for collisions; a layer
         with the same name as an attribute stored in a custom cell's
@@ -108,7 +121,6 @@ class PropertyLayersMixin:
 
         Raises:
             ValueError: If the name is already in use.
-            SpaceException: If cells were removed from the space.
         """
         array = np.full(self._layer_shape, default_value, dtype=dtype)
         self._attach_property_layer(name, array, read_only=read_only)
@@ -119,18 +131,19 @@ class PropertyLayersMixin:
     ) -> None:
         """Attach an existing array as a property layer.
 
-        The value of a cell is at ``array[cell.coordinate]``. The array must have
+        The value of a cell is at ``array[cell.layer_index]``. The array must have
         the shape of a layer of this space, which is the dimensions of a grid, or
         the number of cells of any other space. It has to be a NumPy array, because
         others can look up a value by a label instead of its position. For a pandas
         Series in the order of the cells, use ``series.to_numpy(copy=True)``.
 
-        Warning:
-        Do not reassign `space.name` directly — this will detach it from
-        `property_layers` and break cell-level access. Use in-place operations.
+        Change the values of the array to change those of the cells. Another array
+        can't take its place.
 
-            space.sugar[:] = 0    # correct
-            space.sugar = array   # wrong — breaks cell access
+            space.sugar[:] = 0          # correct
+            space.sugar[:] = new_array  # correct, copies the values
+            space.sugar += 1            # correct, changes the array itself
+            space.sugar = new_array     # raises an AttributeError
 
         Only space and cell-class attributes are checked for collisions; a layer
         with the same name as an attribute stored in a custom cell's
@@ -140,7 +153,6 @@ class PropertyLayersMixin:
             TypeError: If the array isn't a NumPy array.
             ValueError: If the name is already in use, or if the array has another
                 shape.
-            SpaceException: If cells were removed from the space.
         """
         if not isinstance(array, np.ndarray):
             raise TypeError(
@@ -179,16 +191,12 @@ class PropertyLayersMixin:
         self, coordinate: Any, include_center: bool = True, radius: int = 1
     ) -> np.ndarray:
         """Return a boolean mask, shaped like a property layer, for a neighborhood."""
-        try:
-            center = self._cells[coordinate]
-        except KeyError as e:
-            raise CellMissingException(coordinate) from e
-        neighborhood = center.get_neighborhood(
+        neighborhood = self[coordinate].get_neighborhood(
             include_center=include_center, radius=radius
         )
         mask = np.zeros(self._layer_shape, dtype=bool)
         for cell in neighborhood:
-            mask[cell.coordinate] = True
+            mask[cell.layer_index] = True
         return mask
 
     def _attach_property_layer(
@@ -225,10 +233,10 @@ class PropertyLayersMixin:
         array = self.property_layers[name]
 
         def getter(cell):
-            return array[cell.coordinate]
+            return array[cell.layer_index]
 
         def setter(cell, value):
-            array[cell.coordinate] = value
+            array[cell.layer_index] = value
 
         if name in self._read_only_layers:
             setter = None

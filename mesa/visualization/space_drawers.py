@@ -710,9 +710,9 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         self.pos = {}
 
-        for cell in self.space._cells.values():
+        for node_id, cell in self.space._cells.items():
             if getattr(cell, "_position", None) is not None:
-                self.pos[cell.node_id] = cell.position
+                self.pos[node_id] = cell.position
 
         x, y = list(zip(*self.pos.values())) if self.pos else ([0], [0])
         xmin, xmax = min(x), max(x)
@@ -1078,8 +1078,6 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         """Extract unique edges from the polygons already clipped by VoronoiGrid."""
         unique_segments = set()
         for cell in self.space.all_cells.cells:
-            if cell.polygon is None:  # the cell was added after the grid was made
-                continue
             vertices = [tuple(v) for v in cell.polygon]
             for p1, p2 in pairwise([*vertices, vertices[0]]):
                 # Sort to avoid duplicate segments going in opposite directions

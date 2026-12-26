@@ -20,7 +20,6 @@ from mesa.discrete_space import (
     HexGrid,
     Network,
     OrthogonalMooreGrid,
-    VoronoiCell,
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import (
@@ -659,18 +658,6 @@ class TestVoronoiSpaceDrawer:
         assert mark["strokeDash"] == pytest.approx([100 / 72, 1.65 * 100 / 72])
         assert mark["strokeWidth"] == pytest.approx(100 / 72)
         assert mark["opacity"] == 1.0
-
-    def test_added_cell_without_polygon(self, voronoi_space):
-        """A cell that was added later has no polygon, so it gets no lines."""
-        drawer = VoronoiSpaceDrawer(voronoi_space)
-        segments = set(drawer._get_unique_segments())
-        assert segments
-
-        voronoi_space.add_cell(VoronoiCell(position=(0.5, 0.5)))
-
-        assert set(drawer._get_unique_segments()) == segments
-        drawer.draw_matplotlib(Figure().add_subplot())
-        drawer.draw_altair()
 
     def test_get_viz_limits(self, voronoi_space):  # noqa: D102
         drawer = VoronoiSpaceDrawer(voronoi_space)

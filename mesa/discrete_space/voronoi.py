@@ -52,19 +52,15 @@ class VoronoiCell(Cell):
 
     Attributes:
         polygon (list[np.ndarray] | None): the vertices of the region of the cell,
-            clipped to the bounds of the grid
+            clipped to the bounds of the grid. The grid sets it.
         area (float | None): the area of that polygon
-
-    Notes:
-        The grid sets the polygon and the area when it is made. They are None for a
-        cell that is added later.
     """
 
     __slots__ = ["area", "polygon"]
 
     def __init__(
         self,
-        coordinate: int | None = None,
+        coordinate: int,
         position: np.ndarray | None = None,
         capacity: int | None = None,
         random: Random | None = None,
@@ -72,8 +68,7 @@ class VoronoiCell(Cell):
         """Initialise the cell.
 
         Args:
-            coordinate: coordinate of the cell. Leave it out for a cell you pass to
-                ``add_cell``, because the grid gives the cell its coordinate.
+            coordinate: the index of the centroid of the cell
             position: the centroid of the cell
             capacity: the capacity of the cell. If None, the capacity is infinite
             random: the random number generator to use
@@ -156,8 +151,6 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
 
         # Build KD-tree for fast nearest-centroid lookup
         self._kdtree = KDTree(self.centroids_coordinates)
-        self._kdtree_cells: list[VoronoiCell] = list(self._cells.values())
-        self._kdtree_dirty = False
 
         centroids = self.centroids_coordinates
         if bounds is None:
@@ -182,58 +175,21 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
         super().__setstate__(state)
         self.centroids_coordinates.flags.writeable = False
 
-    def _rebuild_kdtree(self) -> None:
-        """Rebuild the KD-Tree."""
-        if self._kdtree_cells:
-            positions = np.array([c.position for c in self._kdtree_cells])
-            self._kdtree = KDTree(positions)
-        else:
-            self._kdtree = None
-        self._kdtree_dirty = False
-
     def find_nearest_cell(self, position: np.ndarray) -> VoronoiCell:
         """Find the Voronoi cell nearest to the given position.
-
-        Note:
-            The KD-Tree index is rebuilt lazily. If cells were added or removed
-            since the previous spatial query, this method rebuilds the KD-Tree
-            before performing the nearest-neighbor lookup.
 
         Args:
             position: Physical position [x, y]
 
         Returns:
             Cell: The Voronoi cell whose centroid is nearest to position
-
-        Raises:
-            ValueError: If no cells exist in the VoronoiGrid
         """
-        if self._kdtree_dirty:
-            self._rebuild_kdtree()
-
-        if getattr(self, "_kdtree", None) is None:
-            raise ValueError("No cells found in VoronoiGrid")
-
         position = np.asarray(position)
 
         # Find nearest centroid using KD-tree
         _distance, index = self._kdtree.query(position)
 
-        return self._kdtree_cells[index]
-
-    def add_cell(self, cell: VoronoiCell):
-        """Add a cell to the space."""
-        super().add_cell(cell)
-        if cell._position is not None:
-            self._kdtree_cells.append(cell)
-            self._kdtree_dirty = True
-
-    def remove_cell(self, cell: VoronoiCell):
-        """Remove a cell from the space."""
-        super().remove_cell(cell)
-        if cell._position is not None and cell in self._kdtree_cells:
-            self._kdtree_cells.remove(cell)
-            self._kdtree_dirty = True
+        return self._cells[int(index)]
 
     def _connect_cells(self) -> None:
         """Connect cells whose Voronoi regions share an edge, using a Delaunay triangulation."""

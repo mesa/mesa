@@ -12,8 +12,7 @@ Useful for modeling systems like social networks, transportation systems,
 or any environment where connectivity matters more than physical location.
 """
 
-import warnings
-from collections.abc import Callable, Hashable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from random import Random
 from typing import Any
 
@@ -22,74 +21,29 @@ from scipy.spatial import KDTree
 
 from mesa.discrete_space.cell import Cell
 from mesa.discrete_space.discrete_space import DiscreteSpace
-from mesa.exceptions import CellMissingException, SpaceException
+from mesa.exceptions import (
+    CellMissingException,
+    CellNotEmptyException,
+    SpaceException,
+)
 
 
 class NetworkCell(Cell):
-    """A cell in a network.
+    """A cell in a network. Its coordinate is its node in the graph.
 
     Subclass this for a cell class of your own, and pass it to the network as
     ``cell_klass``.
-
-    Attributes:
-        node_id (Hashable): the node of the graph that this cell stands for
-
     """
 
-    __slots__ = ["node_id"]
-
-    def __init__(
-        self,
-        node_id: Hashable,
-        position: np.ndarray | None = None,
-        capacity: int | None = None,
-        random: Random | None = None,
-    ) -> None:
-        """Initialise the cell. The network gives it its coordinate.
-
-        Args:
-            node_id: the node of the graph that this cell stands for
-            position: physical coordinates of the cell
-            capacity: the capacity of the cell. If None, the capacity is infinite
-            random: the random number generator to use
-        """
-        super().__init__(position=position, capacity=capacity, random=random)
-        self.node_id = node_id
-
-    def __repr__(self):  # noqa: D105
-        return f"NetworkCell({self.node_id!r}, {self.agents})"
-
-
-class _CellsByNodeId(Mapping):
-    """Read-only lookup of the cells of a network by node id."""
-
-    __slots__ = ["_cells"]
-
-    def __init__(self, cells: dict[Hashable, NetworkCell]):
-        self._cells = cells
-
-    def __getitem__(self, node_id: Hashable) -> NetworkCell:
-        try:
-            return self._cells[node_id]
-        except KeyError as e:
-            raise CellMissingException(node_id=node_id) from e
-
-    def __iter__(self) -> Iterator[Hashable]:
-        return iter(self._cells)
-
-    def __len__(self) -> int:
-        return len(self._cells)
-
-    def __repr__(self):
-        return f"{type(self).__name__}({self._cells})"
+    __slots__ = []
 
 
 class Network(DiscreteSpace[NetworkCell]):
     """A networked discrete space.
 
-    The coordinate of a cell is an integer, in the order of the nodes in the graph,
-    so ``network[0]`` is the cell of the first node. Use ``by_node_id`` to look up
-    the cell of a node.
+    The coordinate of a cell is its node in the graph, so ``network["home"]`` is the
+    cell of the node ``"home"``. The values of a property layer are in the order of
+    the cells, and ``cell.layer_index`` says where those of a cell are.
     """
 
     _cell_base = NetworkCell
@@ -123,7 +77,6 @@ class Network(DiscreteSpace[NetworkCell]):
 
         super().__init__(capacity=capacity, random=random, cell_klass=cell_klass)
         self.G = G
-        self._cells_by_node_id: dict[Hashable, NetworkCell] = {}
 
         # Resolve positions from the layout argument
         node_positions = {}
@@ -150,13 +103,12 @@ class Network(DiscreteSpace[NetworkCell]):
                 ) from e
 
             cell = self.cell_klass(
-                node_id=node_id,
+                coordinate=node_id,
                 capacity=self.capacity,
                 random=self.random,
                 position=pos,
             )
             self._register_cell(cell)
-            self._cells_by_node_id[node_id] = cell
 
             self._kdtree_cells.append(cell)
             positions_for_tree.append(pos)
@@ -167,36 +119,6 @@ class Network(DiscreteSpace[NetworkCell]):
             self._kdtree = None
 
         self._connect_cells()
-
-    @property
-    def by_node_id(self) -> Mapping[Hashable, NetworkCell]:
-        """The cells by node id, as a read-only mapping."""
-        return _CellsByNodeId(self._cells_by_node_id)
-
-    def __getitem__(self, key: int) -> NetworkCell:  # noqa: D105
-        try:
-            cell = super().__getitem__(key)
-        except CellMissingException as e:
-            if key in self._cells_by_node_id:
-                e.add_note(
-                    f"{key!r} is a node of the graph. Use by_node_id[{key!r}] to "
-                    "get its cell."
-                )
-            raise
-        # TODO: remove in Mesa 4.1. Before Mesa 4, this looked up a cell by its node.
-        # With integer nodes that aren't 0 to n - 1 in order, the same code now
-        # returns another cell, and nothing else tells the user.
-        if cell.node_id != key and key in self._cells_by_node_id:
-            # Without the numbers, because Python shows a repeated warning only once
-            # if its text is the same
-            warnings.warn(
-                "A network looks up a cell by its coordinate since Mesa 4, and here "
-                "that isn't the cell of the node with the same number. Use "
-                "by_node_id if you want the cell of a node.",
-                UserWarning,
-                stacklevel=2,
-            )
-        return cell
 
     def _rebuild_kdtree(self) -> None:
         """Rebuild the KD-Tree."""
@@ -212,8 +134,8 @@ class Network(DiscreteSpace[NetworkCell]):
             self._connect_single_cell(cell)
 
     def _connect_single_cell(self, cell: NetworkCell):
-        for node_id in self.G.neighbors(cell.node_id):
-            cell.connect(self._cells_by_node_id[node_id])
+        for node_id in self.G.neighbors(cell.coordinate):
+            cell.connect(self._cells[node_id])
 
     def find_nearest_cell(self, position: np.ndarray) -> NetworkCell:
         """Find the network node nearest to the given position.
@@ -248,64 +170,106 @@ class Network(DiscreteSpace[NetworkCell]):
     def add_cell(self, cell: NetworkCell):
         """Add a cell to the space, and its node to the graph.
 
-        The network gives the cell its coordinate, which is the next integer.
-
         Args:
-            cell: the cell to add. Make it with the class that was passed to the
-                network as cell_klass, for example ``NetworkCell("a", position=(0, 1))``.
+            cell: the cell to add, made with the class that was passed to the network
+                as cell_klass, for example ``NetworkCell("a", position=(0, 1))``. It
+                gets the capacity and the random number generator of the network if
+                it has none.
+
+        Note:
+            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
+            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
+            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
+            correctly if you are adding or removing cells and connections at runtime.
 
         Raises:
             TypeError: If the cell is of another class, or belongs to another space.
-            ValueError: If the cell, or another cell with its node id, is already in
-                the network.
+            ValueError: If the cell has no position, or if the network already has a
+                cell for its node.
             SpaceException: If the network has property layers.
         """
-        super().add_cell(cell)
-        self._cells_by_node_id[cell.node_id] = cell
-        self.G.add_node(cell.node_id)
+        base = self.cell_klass.__bases__[0]
+        if type(cell) not in (base, self.cell_klass):
+            raise TypeError(
+                f"The cells of this space are of class {base.__name__}. Got a "
+                f"{type(cell).__name__} of another class, or of another space."
+            )
+        if cell.coordinate in self._cells:
+            raise ValueError(f"The network already has a cell for {cell.coordinate!r}.")
+        if cell._position is None:
+            raise ValueError(
+                f"The cell for {cell.coordinate!r} has no position. A cell needs one "
+                "to be drawn and to be found with find_nearest_cell, for example "
+                f"{base.__name__}({cell.coordinate!r}, position=(0, 1))."
+            )
+        self._check_no_layers()
 
-        if cell._position is not None:
-            self._kdtree_cells.append(cell)
-            self._kdtree_dirty = True
-
-    def _check_new_cell(self, cell: NetworkCell) -> None:
-        super()._check_new_cell(cell)
-        if cell.node_id in self._cells_by_node_id:
-            raise ValueError(f"The network already has a cell for {cell.node_id!r}.")
+        cell.__class__ = self.cell_klass
+        if cell.capacity is None:
+            cell.capacity = self.capacity
+        if cell.random is None:
+            cell.random = self.random
+        self._register_cell(cell)
+        self.G.add_node(cell.coordinate)
+        self._kdtree_cells.append(cell)
+        self._kdtree_dirty = True
 
     def remove_cell(self, cell: NetworkCell):
-        """Remove a cell from the space.
+        """Remove a cell from the space, and its node from the graph.
 
         On a directed graph, cells are connected to their successors only, so the
-        cell is also disconnected from every predecessor that points to it.
+        cell is also disconnected from every predecessor that points to it. The cell
+        loses its connections, and can be added again to this or another network.
+
+        Note:
+            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
+            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
+            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
+            correctly if you are adding or removing cells and connections at runtime.
 
         Raises:
             CellMissingException: If the cell does not belong to this network.
             CellNotEmptyException: If the cell contains one or more agents.
             SpaceException: If the network has property layers.
         """
-        self._validate_cell_removal(cell)
+        node = cell.coordinate
+        if self._cells.get(node) is not cell:
+            raise CellMissingException(node)
+        if not cell.is_empty:
+            raise CellNotEmptyException(node, len(cell.agents))
+        self._check_no_layers()
+
+        # the cells that are connected to this one
         if self.G.is_directed():
-            self._remove_cell_directed(cell)
+            others = [self._cells[other] for other in self.G.predecessors(node)]
         else:
-            super().remove_cell(cell)
-        del self._cells_by_node_id[cell.node_id]
-        self.G.remove_node(cell.node_id)
+            others = list(cell.connections.values())
+        for other in others:
+            if other is not cell:
+                other.disconnect(cell)
+        cell.connections.clear()
+        cell._clear_cache()
 
-        if cell._position is not None and cell in self._kdtree_cells:
-            self._kdtree_cells.remove(cell)
-            self._kdtree_dirty = True
-
-    def _remove_cell_directed(self, cell: NetworkCell):
-        """Remove a cell whose connections follow the edges of a directed graph."""
-        node = cell.node_id
-        self._cells.pop(cell.coordinate)
+        del self._cells[node]
         self.__dict__.pop("all_cells", None)
+        self.G.remove_node(node)
+        self._kdtree_cells.remove(cell)
+        self._kdtree_dirty = True
 
-        for predecessor in list(self.G.predecessors(node)):
-            if predecessor != node:
-                self._cells_by_node_id[predecessor].disconnect(cell)
-        self._release_cell(cell)
+        # A layer made later has no value for this cell, so the others move up
+        for i, other in enumerate(self._cells.values()):
+            other.layer_index = i
+        del cell.layer_index
+        cell.__class__ = self.cell_klass.__bases__[0]
+
+    def _check_no_layers(self) -> None:
+        """Raise if adding or removing a cell would need layers of another size."""
+        if self.property_layers:
+            raise SpaceException(
+                "Cells can't be added or removed while the network has property "
+                f"layers, and it has {sorted(self.property_layers)}. See "
+                "https://github.com/mesa/mesa/issues/4319."
+            )
 
     def add_connection(self, cell1: NetworkCell, cell2: NetworkCell):
         """Add a connection between the two cells.
@@ -321,7 +285,7 @@ class Network(DiscreteSpace[NetworkCell]):
             cell1.connect(cell2)
         else:
             super().add_connection(cell1, cell2)
-        self.G.add_edge(cell1.node_id, cell2.node_id)
+        self.G.add_edge(cell1.coordinate, cell2.coordinate)
 
     def remove_connection(self, cell1: NetworkCell, cell2: NetworkCell):
         """Remove a connection between the two cells.
@@ -332,4 +296,4 @@ class Network(DiscreteSpace[NetworkCell]):
             cell1.disconnect(cell2)
         else:
             super().remove_connection(cell1, cell2)
-        self.G.remove_edge(cell1.node_id, cell2.node_id)
+        self.G.remove_edge(cell1.coordinate, cell2.coordinate)

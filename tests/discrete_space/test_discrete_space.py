@@ -533,7 +533,9 @@ def test_networkgrid():
 
     pickle.loads(pickle.dumps(grid))  # noqa: S301
 
-    cell = NetworkCell(10, random=random.Random(42))  # n = 10, so 10 + 1
+    cell = NetworkCell(
+        10, position=(1, 1), random=random.Random(42)
+    )  # n = 10, so 10 + 1
     grid.add_cell(cell)
     grid.add_connection(cell, grid._cells[0])
     assert cell in grid._cells[0].neighborhood
@@ -544,7 +546,9 @@ def test_networkgrid():
     assert grid._cells[0] not in cell.neighborhood
 
     grid.remove_cell(cell)
-    cell = NetworkCell(10, random=random.Random(42))  # n = 10, so 10 + 1
+    cell = NetworkCell(
+        10, position=(1, 1), random=random.Random(42)
+    )  # n = 10, so 10 + 1
     grid.add_cell(cell)
     grid.add_connection(cell, grid._cells[0])
     grid.remove_cell(cell)  # this also removes all connections
@@ -593,7 +597,7 @@ def test_network_directed_remove_cell():
 def test_network_directed_connections():
     """add_connection and remove_connection on a directed Network are one-way."""
     grid = Network(nx.DiGraph([(0, 1)]), random=random.Random(42))
-    cell = NetworkCell(2, random=random.Random(42))
+    cell = NetworkCell(2, position=(1, 1), random=random.Random(42))
     grid.add_cell(cell)
 
     grid.add_connection(grid._cells[0], cell)
@@ -615,7 +619,7 @@ def test_network_undirected_remove_cell_unchanged():
     assert list(grid.G.nodes) == [0, 2]
 
 
-@pytest.mark.parametrize("kind", ["directed", "undirected", "voronoi"])
+@pytest.mark.parametrize("kind", ["directed", "undirected"])
 def test_remove_occupied_cell_is_rejected_without_mutation(kind):
     """Occupied cells stay registered, connected, and spatially indexed."""
     if kind == "directed":
@@ -624,14 +628,12 @@ def test_remove_occupied_cell_is_rejected_without_mutation(kind):
             layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
             random=random.Random(42),
         )
-    elif kind == "undirected":
+    else:
         space = Network(
             nx.Graph([(0, 1), (1, 2), (2, 0)]),
             layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
             random=random.Random(42),
         )
-    else:
-        space = VoronoiGrid([(0, 0), (2, 0), (0, 2)], random=random.Random(42))
 
     model = Model(rng=42)
     cell = next(iter(space.all_cells))
@@ -645,7 +647,7 @@ def test_remove_occupied_cell_is_rejected_without_mutation(kind):
         other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
         for other in space.all_cells
     }
-    graph = space.G.copy() if isinstance(space, Network) else None
+    graph = space.G.copy()
     connections = {other: dict(other.connections) for other in space.all_cells}
     cell_agents = list(cell.agents)
 
@@ -664,8 +666,7 @@ def test_remove_occupied_cell_is_rejected_without_mutation(kind):
     assert fixed_agent.cell is cell
     assert cell_agent in model.agents and fixed_agent in model.agents
     assert cell_agent in space.agents and fixed_agent in space.agents
-    if graph is not None:
-        assert nx.utils.graphs_equal(space.G, graph)
+    assert nx.utils.graphs_equal(space.G, graph)
 
 
 def test_voronoigrid():
@@ -896,17 +897,17 @@ def test_cell_missing_exception():
     grid = OrthogonalMooreGrid((10, 10), torus=False, random=random.Random(42))
 
     with pytest.raises(
-        CellMissingException, match=r"cell at coordinate \(100, 100\) does not exist"
+        CellMissingException, match=r"Cell at coordinate \(100, 100\) does not exist"
     ):
         _ = grid[(100, 100)]
 
     with pytest.raises(
-        CellMissingException, match=r"cell at coordinate \(5, 15\) does not exist"
+        CellMissingException, match=r"Cell at coordinate \(5, 15\) does not exist"
     ):
         _ = grid[(5, 15)]
 
     with pytest.raises(
-        CellMissingException, match=r"cell at coordinate \(-1, 0\) does not exist"
+        CellMissingException, match=r"Cell at coordinate \(-1, 0\) does not exist"
     ):
         _ = grid[(-1, 0)]
 
@@ -3234,23 +3235,6 @@ def test_select_random_empty_cell_probe_budget_is_honoured(monkeypatch):
     calls = _spy_on_fallback_scan(monkeypatch)
     assert grid.select_random_empty_cell().is_empty
     assert len(calls) == 1
-
-
-@pytest.mark.parametrize("factory", GRID_FACTORIES)
-def test_grid_add_and_remove_cell_raise(factory) -> None:
-    """A grid has a fixed set of cells, so add_cell and remove_cell raise."""
-    grid = factory(1)
-    cell = grid._cells[(1, 1)]
-    neighbors = list(cell.neighborhood)
-
-    with pytest.raises(TypeError, match="Network or VoronoiGrid"):
-        grid.remove_cell(cell)
-    with pytest.raises(TypeError, match="Network or VoronoiGrid"):
-        grid.add_cell(grid.cell_klass((1, 1), capacity=1, random=grid.random))
-
-    assert grid._cells[(1, 1)] is cell
-    assert list(cell.neighborhood) == neighbors
-    assert len(grid.all_cells) == 16
 
 
 def test_add_connection_keeps_existing_neighbors():
