@@ -12,7 +12,7 @@ import solara
 
 from mesa import Model
 from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid
-from mesa.experimental.data_collection import DataRecorder
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.mesa_signals import (
     ModelSignals,
 )
@@ -100,10 +100,9 @@ def test_entries_match_a_run_without_threads(start):
     [plot] = run.get_history()
 
     model = Walkers(stop_at=30)
-    recorder = DataRecorder(model)
-    model.data_registry.track_model(model, "plot", "x_sum").record(recorder)
+    plot_data = Recorder(model).record(model.states.track_model("plot", "x_sum"))
     model.run_until(30)
-    expected = recorder.get_table_dataframe("plot")
+    expected = plot_data.to_pandas()
 
     assert [batch["time"][0].as_py() for batch in plot] == list(range(31))
     assert [batch["x_sum"][0].as_py() for batch in plot] == list(expected["x_sum"])
@@ -298,8 +297,8 @@ class Savings(Model):
         for at in times:
             self.schedule_event(self.pay, at=at)
         self.schedule_event(self.stop, at=at)
-        self.data_registry.track_model(self, "savings", ["rate", "total"])
-        self.recorder = DataRecorder(self, {"savings": {}})
+        state = self.states.track_model("savings", ["rate", "total"])
+        self.recorded = Recorder(self).record(state)
 
     @property
     def rate(self):
@@ -375,7 +374,7 @@ def test_a_new_value_is_used_after_the_queued_entries(
     assert history == expected
 
     # The model's own recorder, which records at whole times, saw the same
-    recorded = component.model.recorder.get_table_dataframe("savings")
+    recorded = component.model.recorded.to_pandas()
     rows = list(recorded[["time", "rate", "total"]].itertuples(index=False, name=None))
     assert rows == [row for row in expected if row[0] % 1 == 0]
 
@@ -782,7 +781,7 @@ def test_a_live_parameter_changes_the_running_model(make_page):
     page.click("Reset")
     wait_until(lambda: len(page.models) == 2 and page.time == 0)
     assert page.models[1].rate == 3
-    assert page.models[1].recorder.get_table_dataframe("savings")["total"][0] == 7
+    assert page.models[1].recorded.to_pandas()["total"][0] == 7
 
 
 def test_other_parameters_wait_for_a_reset(make_page):
