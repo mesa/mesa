@@ -337,10 +337,23 @@ This will create an interactive visualization of your model, including:
 If your model has more than one space, give each space its own attribute name and tell `SpaceRenderer` which one to draw with the `space` argument:
 
 ```python
+from mesa.visualization.solara_viz import create_space_component
+
 # model.city is a grid and model.park is a continuous space
-city_renderer = SpaceRenderer(model, backend="matplotlib", space="city")
-park_renderer = SpaceRenderer(model, backend="matplotlib", space="park")
+city_renderer = SpaceRenderer(
+    model, backend="matplotlib", space="city"
+).setup_agents(agent_portrayal)
+park_renderer = SpaceRenderer(
+    model, backend="matplotlib", space="park"
+).setup_agents(agent_portrayal)
+
+page = SolaraViz(
+    model, city_renderer, components=[create_space_component(park_renderer)]
+)
+page
 ```
+
+The first renderer is passed to `SolaraViz` as usual; each additional space goes into `components` with `create_space_component`, so both maps appear on the page.
 
 Without `space`, the renderer draws `model.grid`, or `model.space` if the model has no grid. The name must match an attribute of the model; an unknown name raises an `AttributeError`.
 
