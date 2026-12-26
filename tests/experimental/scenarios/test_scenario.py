@@ -822,3 +822,7 @@ def test_scenario_unannotated_defaults_skip_private_methods_and_descriptors():
 
     scenario = MyScenario(rng=1)
     assert dict(scenario) == {"tax": 0.2}
+    assert scenario.helper() == 0.4
+    assert MyScenario.from_tax(0.5).tax == 0.5
+    assert MyScenario.util() == 1
+    assert scenario.label == "city"
