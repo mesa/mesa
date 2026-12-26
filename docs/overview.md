@@ -130,6 +130,8 @@ model.run_until(15)  # Run until absolute time 15
 ```
 By default, the model's `step()` method is scheduled to run every 1.0 time units, so `model.run_for(10)` executes 10 steps.
 
+If your code raises an error during a run, create a new model instead of continuing with this one. The error can leave the model halfway through a change, and Mesa can't undo that. An event that was about to run can also be lost. If that was the next `step()`, time moves on but your agents don't.
+
 #### Agent Activation Patterns
 Mesa provides flexible agent activation through the AgentSet API:
 
