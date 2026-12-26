@@ -62,7 +62,9 @@ now match the names.
 
 - Ref: [Issue #4476](https://github.com/mesa/mesa/issues/4476), [PR #4672](https://github.com/mesa/mesa/pull/4672)
 
-### `ContinuousSpaceAgent` requires a `position`
+### `ContinuousSpaceAgent` takes `model` first and requires a `position`
+`ContinuousSpaceAgent` now takes `(model, space)` instead of `(space, model)`, so `model` comes first as in every other agent class and `create_agents` works.
+
 A new `ContinuousSpaceAgent` used to start with an uninitialized position, or with the position of an agent that was removed earlier, until you set it. It could be returned as a neighbor before it was placed. `position` is now a required keyword-only argument, so an agent has a valid position from the moment it exists. The position is checked (shape, bounds, torus wrapping) before the agent is added to the model or the space, so an invalid position raises and leaves no agent and no row behind.
 
 Subclasses must pass `position` to `super().__init__`, and code that created an agent and then set `agent.position` must pass it at creation.
@@ -77,14 +79,29 @@ class MyAgent(ContinuousSpaceAgent):
         super().__init__(space, model)
 
 # New
-agent = MyAgent(space, model, position=(1.0, 2.0))
+agent = MyAgent(model, space, position=(1.0, 2.0))
 
 class MyAgent(ContinuousSpaceAgent):
-    def __init__(self, space, model, position):
-        super().__init__(space, model, position=position)
+    def __init__(self, model, space, position):
+        super().__init__(model, space, position=position)
 ```
 
-- Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393)
+- Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393), [Issue #5007](https://github.com/mesa/mesa/issues/5007), [PR #5017](https://github.com/mesa/mesa/pull/5017)
+
+### `ContinuousSpaceAgent.position` is a copy
+Reading `agent.position` now gives a copy. It used to be part of the array of the space, so changing one coordinate moved the agent, without a check on the bounds. **Now that does nothing, and gives no error.** Assign a position to move the agent. `agent.position += step` still works.
+
+```python
+# Old
+agent.position[0] += 1
+
+# New
+agent.position += (1, 0)
+```
+
+A position that you saved also doesn't follow the agent anymore. Read `agent.position` again when you need it.
+
+- Ref: [PR #4258](https://github.com/mesa/mesa/pull/4258)
 
 ### Agent tooltip columns and post-processing
 
@@ -197,10 +214,20 @@ except SpaceException:
 
 - Ref: [PR #4032](https://github.com/mesa/mesa/pull/4032)
 
-### Grids don't add or remove cells
-`add_cell` and `remove_cell` on `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid` and `HexGrid` now raise a `TypeError`. A grid assumes a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. Use a `Network` or `VoronoiGrid` if you need to add or remove cells.
+### Only a `Network` can add and remove cells
+`add_cell` and `remove_cell` are now methods of `Network` only. A grid has a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. A cell that was added to a `VoronoiGrid` had no polygon and no neighbors, and after removing a cell the polygons of the others left a hole. Make a new `VoronoiGrid` with other centroids instead.
 
-- Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107)
+`network.add_cell` now raises if the cell has no position, if it isn't of the cell class of the network, or if the network already has a cell for that node. A cell without a position couldn't be drawn, and `find_nearest_cell` never found it. The cell gets the capacity and the random number generator of the network if it has none. `add_connection` raises if one of the cells isn't in the space.
+
+```python
+# Old
+network.add_cell(Cell("new", capacity=5, random=model.random))
+
+# New
+network.add_cell(NetworkCell("new", position=(0.5, 1.0)))
+```
+
+- Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107), [Issue #4319](https://github.com/mesa/mesa/issues/4319)
 
 ### Cell capacity must be an integer
 The `capacity` of `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, `HexGrid`, `Network` and `VoronoiGrid` must now be a Python or NumPy integer, or `None` for no limit. A float raises a `TypeError`, and a negative capacity raises a `ValueError`. A capacity counts agents, so a fraction has no meaning, and `None` is the one way to say there is no limit.
@@ -268,8 +295,38 @@ Two related changes:
 
 - Ref: [PR #4361](https://github.com/mesa/mesa/pull/4361)
 
+### Every discrete space has its own cell class
+The cells of a grid are now of the class `GridCell`, those of a network of the class `NetworkCell`, and those of a Voronoi grid of the class `VoronoiCell`. `Cell` holds what they have in common. A cell class of your own has to be a subclass of the one for your space. Any other class raises a `TypeError`.
+
+```python
+# Old
+class Station(Cell): ...
+
+network = Network(graph, cell_klass=Station, random=model.random)
+
+# New
+class Station(NetworkCell): ...
+
+network = Network(graph, cell_klass=Station, random=model.random)
+```
+
+`Cell.properties` is removed. Only `VoronoiGrid` used it, and its cells now have the attributes `polygon` and `area`. If you kept values of your own in `properties`, use a property layer, or a cell class with an extra attribute.
+
+```python
+# Old
+area = cell.properties["area"]
+cell.properties["temperature"] = 20
+
+# New
+area = cell.area
+grid.create_property_layer("temperature")
+cell.temperature = 20
+```
+
+- Ref: [Issue #4319](https://github.com/mesa/mesa/issues/4319)
+
 ### `VoronoiGrid` uses scipy and clips cells to bounds
-`VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.properties["polygon"]` instead.
+`VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.polygon` instead.
 
 ```python
 # Old
@@ -379,8 +436,35 @@ if model.time >= 100:
 
 - Ref: [PR #3328](https://github.com/mesa/mesa/pull/3328)
 
+### `model.time` can't be set
+Assigning to `model.time` now raises an `AttributeError`. It moved the clock, but not the step schedule or any other scheduled event. A model that set its start time to 100 therefore first ran 100 steps at the times before that, and a model that set its time back to 0 ran no steps at all.
+
+Time now only moves when the model runs. If your model keeps its own time, for example with `self.time += 1` in `step()`, use another name for it, such as `self.hours`. If your model starts at another moment, such as a year, keep that in an attribute of your own. To start over, create a new model.
+
+A model class can't define its own `time` either, for example as a property that returns a date. This raises a `TypeError` when the class is created. Use another name instead.
+
+```python
+# Old
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.time = 2020
+
+# New
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.start_year = 2020
+
+    @property
+    def year(self):
+        return self.start_year + self.time
+```
+
+- Ref: [Issue #4879](https://github.com/mesa/mesa/issues/4879)
+
 ### `model.running` and `Model.run_model()` replaced by `stop()`
-If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Assigning to `self.running` still creates an attribute, but Mesa no longer checks it.
+If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Setting `self.running = False` or reading `model.running` now raises an `AttributeError`. Setting it to `True` does nothing, so you can remove that line.
 
 ```python
 # Old
@@ -415,7 +499,7 @@ model.run_for(100)
 model.stop()
 ```
 
-Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()`, `run_until()` and `step()` raise `RuntimeError`.
+Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()`, `run_until()` and `step()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
 
 Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under the recording policy.
 
@@ -502,7 +586,7 @@ agent.cell = grid[node_id]
 - Ref: [PR #3337](https://github.com/mesa/mesa/pull/3337)
 
 ### `PropertyLayer` and `HasPropertyLayers` removed
-The standalone `PropertyLayer` class and `HasPropertyLayers` mixin are gone. Grids expose property layers directly as NumPy arrays, and cells expose them as attributes.
+The standalone `PropertyLayer` class and `HasPropertyLayers` mixin are gone. Discrete spaces expose property layers directly as NumPy arrays, and cells expose them as attributes.
 
 ```python
 # Old
@@ -517,7 +601,7 @@ grid.create_property_layer("sugar", default_value=0)
 grid.sugar[x, y] = 10  # equivalently: grid.property_layers["sugar"][x, y] = 10
 ```
 
-Reassigning `grid.sugar = new_array` instead of mutating it in place (`grid.sugar[:] = ...`) detaches it from `property_layers` and breaks cell-level access — mutate, don't reassign.
+To give the cells new values, use `grid.sugar[:] = new_array`. `grid.sugar = new_array` now raises an `AttributeError`, because the cells would keep using the old array.
 
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 

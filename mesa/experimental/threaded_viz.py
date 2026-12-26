@@ -9,16 +9,20 @@ pace and draws them, so all components always show the same time, and none is dr
 while events at that time still have to run.
 
 When the queue is full, the model waits. Pausing therefore only means that Solara
-stops taking entries, and a single step means that it takes one. For a model with a
-``step`` method an entry is a step. For an event-driven model it is a time at which
-something happened.
+stops taking entries, and a single step means that it takes one. There is an entry at
+the start and after each time unit, and one for each time in between at which something
+happened.
 
 Stepping back shows an entry that was shown before. The model doesn't go back with it.
 Going forward again first shows the entries that were kept, and then takes new ones.
 
 A parameter that is changed during a run takes effect after the entries that are
-already in the queue. The model thread sets it as the first thing at the next time, so
-no entry shows a new value with a state that was calculated with the old one.
+already in the queue. The model thread sets it at the next time, before the events at
+that time, so they already use the new value. The model's own handlers of ``time`` run
+before that and use it from the time after.
+
+A model can make a copy of itself and run it, for example to compare two plans. The
+copy isn't shown, and doesn't wait for Solara or get changed parameters.
 
 A component has two halves, so that it can work on both threads:
 
@@ -45,7 +49,6 @@ Example:
 from __future__ import annotations
 
 import collections
-import copy
 import functools
 import threading
 import traceback
@@ -55,7 +58,7 @@ from typing import Any, Protocol
 import solara
 from matplotlib.figure import Figure
 
-from mesa.discrete_space import Network, VoronoiGrid
+from mesa.discrete_space import Network
 from mesa.experimental.data_collection import ModelDataSet
 from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
@@ -87,7 +90,7 @@ class LinePlot:
         """Create the plot.
 
         Args:
-            attributes: names of the model attributes to plot.
+            attributes: names of the model attributes to plot, which are numbers.
             window: how many of the last entries to show, or None for all.
         """
         self.attributes = attributes
@@ -95,7 +98,9 @@ class LinePlot:
 
     def connect(self, model):
         """Take a snapshot of the attributes for each entry."""
-        dataset = ModelDataSet("plot", model, list(self.attributes))
+        # Without a type, an attribute that is 0 first could not be 0.5 later
+        schema = dict.fromkeys(self.attributes, float)
+        dataset = ModelDataSet("plot", model, list(self.attributes), schema=schema)
         return lambda: dataset.take_snapshot(model.time)
 
     def draw(self, history):
@@ -146,15 +151,6 @@ class SpaceView:
                     seen = current
                     shared = NetworkSpaceDrawer(renderer.space)
                     shared.graph = shared.graph.copy()
-                structure = shared
-            elif isinstance(renderer.space, VoronoiGrid):
-                # The model can remove cells, so draw a copy, shared until it does
-                current = list(renderer.space.all_cells.cells)
-                if current != seen:
-                    seen = current
-                    shared = copy.copy(renderer.space_drawer)
-                    edges = shared._get_unique_segments()
-                    shared._get_unique_segments = lambda edges=edges: edges
                 structure = shared
             return structure, renderer._map_coordinates(agents)
 
@@ -238,6 +234,9 @@ class ModelRun:
             takes = [component.connect(model) for component in self._components]
 
             def put_entry(signal=None):
+                # A copy of the model has these handlers too, and isn't shown
+                if signal is not None and signal.owner is not model:
+                    return
                 if not self._put(model.time, [take() for take in takes]):
                     model.stop()
 
@@ -246,6 +245,8 @@ class ModelRun:
             model.observe("model", ModelSignals.TIME_ADVANCING, put_entry)
 
             def set_new_values(signal):
+                if signal.owner is not model:
+                    return
                 with self._changed:
                     new_values, self._new_values = self._new_values, {}
                 for name, value in new_values.items():
@@ -256,12 +257,12 @@ class ModelRun:
                         )
                     setattr(model, name, value)
 
-            # Time has just moved on and nothing has run yet at the new time. A
+            # Time has just moved on and no event has run yet at the new time. A
             # handler of TIME_ADVANCING would be too early: others may still have to
             # record the state at the old time.
             model.observe("time", ObservableSignals.CHANGED, set_new_values)
             while not model.stopped:
-                model.step()
+                model.run_for(1)
             put_entry()  # time doesn't move on from the last state
         except Exception as error:
             traceback.print_exception(error)
@@ -304,8 +305,8 @@ class ModelRun:
                 return False
             time, parts = self._queue.popleft()
             # A handler of TIME_ADVANCING can stop the model, and then there are two
-            # entries for the last time
-            replace = time == self.time
+            # entries for the last time. The page can have stepped back during the wait.
+            replace = bool(self._times) and time == self._times[-1]
             for history, part in zip([self._times, *self._history], [time, *parts]):
                 if replace:
                     history.pop()
@@ -375,7 +376,9 @@ def ThreadedViz(
     Args:
         make_model: creates the model, at the start and on every reset. Each
             browser session gets its own model. It is called with the current value
-            of each of the ``model_params``.
+            of each of the ``model_params``. After a reset the old model still
+            finishes the step it is in, so more than one model can run at the same
+            time. They shouldn't write to the same file.
         components: what to show.
         model_params: parameters of the model, in the same form as for ``SolaraViz``.
             A changed value is used from the next reset.
@@ -413,6 +416,11 @@ def ThreadedViz(
     def show_next(wait=False):
         run.take(wait)
         redraw(lambda count: count + 1)
+
+    def step():
+        # In a thread, because waiting for the model here would block the whole page,
+        # also for Reset
+        threading.Thread(target=show_next, args=(True,), daemon=True).start()
 
     def show_previous():
         run.step_back()
@@ -466,7 +474,7 @@ def ThreadedViz(
         solara.Button(
             "Step",
             color="primary",
-            on_click=lambda: show_next(wait=True),
+            on_click=step,
             disabled=playing.value or finished,
         )
         if run.time is not None:

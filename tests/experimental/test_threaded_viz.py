@@ -1,6 +1,6 @@
 """Tests for running a model on its own thread behind a queue."""
 
-import random
+import copy
 import threading
 import time
 
@@ -11,9 +11,11 @@ import pytest
 import solara
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid, VoronoiGrid
+from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid
 from mesa.experimental.data_collection import DataRecorder
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.mesa_signals import (
+    ModelSignals,
+)
 from mesa.experimental.threaded_viz import (
     LinePlot,
     ModelRun,
@@ -22,7 +24,6 @@ from mesa.experimental.threaded_viz import (
 )
 from mesa.time import Schedule
 from mesa.visualization.components import AgentPortrayalStyle
-from mesa.visualization.space_drawers import VoronoiSpaceDrawer
 
 
 class Walkers(Model):
@@ -106,6 +107,22 @@ def test_entries_match_a_run_without_threads(start):
 
     assert [batch["time"][0].as_py() for batch in plot] == list(range(31))
     assert [batch["x_sum"][0].as_py() for batch in plot] == list(expected["x_sum"])
+
+
+def test_a_line_can_start_with_a_whole_number(start):
+    """An average is often 0 until there is something to average."""
+
+    class Harvest(Model):
+        share = 0
+
+        def step(self):
+            self.share += 0.5
+
+    run = start(Harvest, [LinePlot("share")])
+    for _ in range(3):
+        assert run.take(wait=True)
+    [history] = run.get_history()
+    assert [snapshot["share"][0].as_py() for snapshot in history] == [0, 0.5, 1]
 
 
 def test_components_show_the_same_step(start):
@@ -207,80 +224,6 @@ def test_the_space_view_copies_a_network_only_when_it_changes():
     assert [len(s.pos) for s in seen] == [5, 5, 5, 4]
 
 
-def test_space_view_preserves_voronoi_geometry_after_cell_removal(start):
-    """A historical Voronoi snapshot keeps its geometry after later removals."""
-    points = [
-        [8.050029237453803, 8.079407897364938],
-        [5.15325561042142, 2.858013800881416],
-        [0.5393070238165643, 3.8336888078551823],
-        [4.0847320541999865, 0.45275193902445166],
-        [0.4875771072716806, 9.991761150650714],
-        [6.523691115879878, 2.3451020166982395],
-        [4.349475522251421, 9.741861932592554],
-        [8.976776081085488, 8.44231037608741],
-        [3.924046643347782, 4.9302301873174255],
-        [6.766893518310661, 0.6080271295805606],
-        [5.555961169207234, 2.714516045301015],
-        [8.796511733349222, 0.6421443731219101],
-    ]  # 12 cells
-
-    def edge_count(grid):
-        ax = VoronoiSpaceDrawer(grid).draw_matplotlib()
-        return len(ax.collections[0].get_segments())
-
-    # Derive expected geometry from the same deterministic fixture/removal order.
-    reference = VoronoiGrid(points, random=random.Random(1))
-    expected = [edge_count(reference)]
-    for _ in range(3):
-        reference.remove_cell(next(iter(reference.all_cells.cells)))
-        expected.append(edge_count(reference))
-    assert expected[0] == 57  # the example from the discussion: 12 cells -> 57 edges
-
-    class Shrinking(Model):
-        def __init__(self):
-            super().__init__(rng=1)
-            self.grid = VoronoiGrid(points, random=self.random)
-
-        def step(self):
-            cells = list(self.grid.all_cells.cells)
-            if len(cells) > 1:
-                self.grid.remove_cell(cells[0])
-
-    models = []
-
-    def make_model():
-        models.append(Shrinking())
-        return models[-1]
-
-    run = start(make_model, [SpaceView(style)], queue_size=4)
-    snapshots = []
-    for index, expected_edges in enumerate(expected):
-        run.take(wait=True)
-        wait_until(lambda: len(run._queue) == 4)
-        # Queue full: model is blocked after producing 4 snapshots ahead of this one,
-        # so at least 4 subsequent removals have already occurred on the live grid.
-        assert len(run._queue) == 4
-        assert len(list(models[0].grid.all_cells.cells)) <= len(points) - (index + 1)
-
-        [[(structure, _)]] = run.get_history()
-        snapshots.append((structure, expected_edges))
-
-        ax = structure.draw_matplotlib()
-        assert len(ax.collections[0].get_segments()) == expected_edges
-        chart = structure.draw_altair()
-        assert len(chart.data) == expected_edges * 2
-
-    # Mutating live grid polygon coordinates must not affect historical snapshots.
-    live_polygon = next(iter(models[0].grid.all_cells.cells)).properties["polygon"]
-    live_polygon[0][0] = 999999.0
-    live_polygon[0][1] = 999999.0
-    for structure, expected_edges in snapshots:
-        ax = structure.draw_matplotlib()
-        assert len(ax.collections[0].get_segments()) == expected_edges
-        chart = structure.draw_altair()
-        assert len(chart.data) == expected_edges * 2
-
-
 def test_the_space_view_keeps_what_was_shown(start):
     """An entry doesn't change when the model moves on."""
     run = start(Walkers, [SpaceView(style)], queue_size=1)
@@ -379,6 +322,20 @@ class Savings(Model):
         self.total += 1000
 
 
+class Planner(Savings):
+    """Runs a copy of itself to the end before each payment."""
+
+    is_plan = False
+
+    def pay(self):
+        """Look ahead, and add the rate."""
+        if not self.is_plan:
+            plan = copy.deepcopy(self)
+            plan.is_plan = True
+            plan.run_for(100)
+        super().pay()
+
+
 class RateAndTotal:
     """A component that keeps what it got for each time."""
 
@@ -390,13 +347,19 @@ class RateAndTotal:
         return lambda: (model.time, model.rate, model.total)
 
 
+@pytest.mark.parametrize("model_class", [Savings, Planner])
 @pytest.mark.parametrize("queue_size", [1, 4])
 @pytest.mark.parametrize("gap", [1, 0.1])
-def test_a_new_value_is_used_after_the_queued_entries(start, queue_size, gap):
-    """From the first time that wasn't calculated yet, also between whole steps."""
+def test_a_new_value_is_used_after_the_queued_entries(
+    start, model_class, queue_size, gap
+):
+    """From the first time that wasn't calculated yet, also between whole steps.
+
+    A copy that the model makes of itself isn't shown and doesn't get the value.
+    """
     times = [round(gap * i, 1) for i in range(1, 11)]
     component = RateAndTotal()
-    run = start(lambda: Savings(times=times), [component], queue_size=queue_size)
+    run = start(lambda: model_class(times=times), [component], queue_size=queue_size)
     run.take(wait=True)
     wait_until(lambda: len(run._queue) == queue_size)
     run.set_parameter("rate", 5)
@@ -493,6 +456,29 @@ def test_going_forward_again_continues_with_the_queue(start):
         times.append(run.time)
     assert times == [1, 2, 3, 4, 5, 6]
     assert run.get_history() == [list(range(7))]
+
+
+def test_stepping_back_while_waiting_for_the_model(start):
+    """The entries stay in order, and the step goes forward from the earlier one."""
+    models = []
+
+    def make_model():
+        models.append(Stuck())
+        return models[-1]
+
+    run = start(make_model, [Sum()], queue_size=1)
+    run.take(wait=True)
+    run.take(wait=True)
+    waiting = threading.Thread(target=run.take, args=(True,))
+    waiting.start()
+    wait_until(lambda: models[0].time == 2)
+    run.step_back()
+    assert run.time == 0
+    models[0].go_on.set()
+    waiting.join()
+    assert run.time == 1
+    run.take(wait=True)
+    assert run.time == 2
 
 
 def test_steps_back_can_not_be_negative():
@@ -666,6 +652,52 @@ def test_reset_starts_a_new_model(make_page):
     wait_until(lambda: not any(thread.is_alive() for thread in old_threads))
 
 
+class Stuck(Model):
+    """Its second step only ends when the test says so."""
+
+    def __init__(self):
+        """Create the model."""
+        super().__init__(rng=1)
+        self.x_sum = 0
+        self.go_on = threading.Event()
+
+    def step(self):
+        """Wait in the second step."""
+        if self.time == 2:
+            self.go_on.wait(timeout=10)
+
+
+def test_step_does_not_block_the_page(make_page):
+    """Every click still counts, once the model has finished the step."""
+    page = make_page(Stuck)
+    page.click("Step")
+    page.wait_for_time(1)
+    page.click("Step")
+    page.click("Step")
+    [model] = page.models
+    assert model.time == 2  # still in the step
+    assert page.time == 1
+    model.go_on.set()
+    page.wait_for_time(3)
+    time.sleep(0.05)
+    assert page.time == 3
+
+
+def test_reset_during_a_long_step(make_page):
+    """The page goes on with a new model, without waiting for the old one."""
+    page = make_page(Stuck)
+    page.click("Step")
+    page.wait_for_time(1)
+    page.click("Step")
+    page.click("Reset")
+    wait_until(lambda: len(page.models) == 2 and page.time == 0)
+    page.click("Step")
+    page.wait_for_time(1)
+    assert page.models[0].time == 2  # still in the step
+    for model in page.models:
+        model.go_on.set()
+
+
 def test_the_last_step_is_shown_before_the_page_stops(make_page):
     """A model that stops can't be played further, and Reset still works."""
     page = make_page(lambda: Walkers(stop_at=6))
@@ -714,7 +746,7 @@ def test_every_step_is_drawn_once(make_page):
     model = Walkers()
     expected = [model.x_sum]
     for _ in range(8):
-        model.step()
+        model.run_for(1)
         expected.append(model.x_sum)
     assert component.drawn == expected
 
@@ -793,7 +825,7 @@ def test_back_shows_the_previous_step(make_page):
     model = Walkers()
     expected = [model.x_sum]
     for _ in range(8):
-        model.step()
+        model.run_for(1)
         expected.append(model.x_sum)
     assert first_time == expected[:4]
     assert component.drawn == [*expected[:4], expected[2], expected[1], *expected[2:]]

@@ -23,6 +23,7 @@
 ```{eval-rst}
 .. automodule:: mesa.discrete_space.discrete_space
    :members:
+   :inherited-members:
 ```
 
 ```{eval-rst}

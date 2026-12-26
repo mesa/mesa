@@ -195,8 +195,9 @@ def to_arrow_array(values: Any, arrow_type: pa.DataType) -> pa.Array:
     elif isinstance(values, np.ndarray):
         array = _array_from_python(values.tolist())
     else:
-        # Arrow can keep a view of the numbers in a pandas Series, so copy them
-        array = pa.concat_arrays([_decode(_array_from_python(values))])
+        # A pandas Series can hold an Arrow array, so handle the result as one.
+        # That also copies the numbers, of which Arrow can keep a view.
+        return to_arrow_array(_array_from_python(values), arrow_type)
     return _cast(array, arrow_type)
 
 
@@ -227,8 +228,9 @@ def _array_from_python(values: Sequence) -> pa.Array:
         except _ARROW_ERRORS:
             raise TypeError(_reason(error)) from None
     if _has_nan(array):
-        # Only floats can be NaN. Asking Arrow for this on every column is slow.
-        array = pa.array(_name_enums(values), from_pandas=True)
+        # Only floats can be NaN. Keep the float type instead of re-inferring
+        # with from_pandas=True, which would accept NaN in non-float columns.
+        array = _replace_nan(array)
     return array
 
 
