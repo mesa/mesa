@@ -2119,3 +2119,75 @@ def test_partials_still_run_in_a_copy_of_the_model(by_helper, how, recurring):
     ]
     # the copy calls its own agents, not those of the original
     assert all(agent.calls == [] for agent in model.agents)
+
+
+def test_paused_generator_is_garbage_collected_after_agent_removal():
+    import weakref
+
+    class Worker(Agent):
+        def step(self):
+            pass
+
+    model = Model()
+    worker = Worker(model)
+    gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
+    gen.pause()
+
+    gen_ref = weakref.ref(gen)
+
+    worker.remove()
+    del worker
+    del gen
+    gc.collect()
+
+    assert gen_ref() is None
+
+
+def test_retained_paused_generator_can_be_resumed():
+    model = Model()
+    calls = []
+
+    def callback():
+        calls.append(model.time)
+
+    gen = model.schedule_recurring(callback, Schedule(interval=1.0))
+
+    assert gen.pause()
+    assert gen not in model._event_generators
+
+    assert gen.resume()
+    assert gen in model._event_generators
+
+    model.run_for(1.0)
+
+    assert calls == [1.0]
+
+
+def test_paused_generator_can_be_resumed_in_a_copied_model():
+    class Worker(Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.calls = 0
+
+        def step(self):
+            self.calls += 1
+
+    model = Model()
+    worker = Worker(model)
+    model.worker = worker
+    model.gen = model.schedule_recurring(
+        worker.step, Schedule(interval=1.0)
+    )
+
+    assert model.gen.pause()
+
+    copied = copy.deepcopy(model)
+
+    assert copied.gen.is_paused
+    assert copied.gen.resume()
+    assert copied.gen in copied._event_generators
+
+    copied.run_for(1.0)
+
+    assert copied.worker.calls == 1
+    assert model.worker.calls == 0
