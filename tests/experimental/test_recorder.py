@@ -639,6 +639,29 @@ def test_json_recorder_returns_values_with_the_type_they_were_recorded_with(tmp_
     assert file.to_arrow() == memory.to_arrow()
 
 
+def test_json_recorder_writes_infinity_as_text(tmp_path):
+    """The file is valid JSON, and text that looks like infinity stays text."""
+    model = Model()
+    model.states.track_agents(model.agents, "agents", ["distance", "label"])
+    for distance in (1.5, math.inf, -math.inf, math.nan):
+        agent = Agent(model)
+        agent.distance, agent.label = distance, "Infinity"
+    recorder = JSONRecorder(model, output_dir=tmp_path)
+    data = recorder.record(model.states["agents"])
+    model.run_for(1)
+
+    df = data.to_pandas()
+    assert df["distance"].tolist()[:3] == [1.5, math.inf, -math.inf]
+    assert math.isnan(df["distance"].iloc[3])
+    assert df["label"].tolist() == ["Infinity"] * 4
+
+    def refuse(constant):
+        raise ValueError(f"{constant} is not valid JSON")
+
+    rows = json.loads((tmp_path / "agents.json").read_text(), parse_constant=refuse)
+    assert [row["distance"] for row in rows] == [1.5, "Infinity", "-Infinity", None]
+
+
 @pytest.mark.parametrize("recorder_class", [JSONRecorder, ParquetRecorder, SQLRecorder])
 def test_recorders_reject_invalid_if_exists(tmp_path, recorder_class):
     """All persistent recorders validate the output policy."""

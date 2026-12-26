@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import pathlib
 import sqlite3
@@ -552,6 +553,22 @@ def _write_buffers(files: dict[str, _DataFile]) -> None:
             file.write()
 
 
+def _to_json(row: dict[str, Any]) -> str:
+    """Write a row as JSON, with infinite floats as "Infinity" and "-Infinity"."""
+    try:
+        return json.dumps(row, allow_nan=False)
+    except ValueError:  # JSON has no infinity
+        return json.dumps(
+            {
+                name: ("Infinity" if value > 0 else "-Infinity")
+                if isinstance(value, float) and math.isinf(value)
+                else value
+                for name, value in row.items()
+            },
+            allow_nan=False,
+        )
+
+
 class _JSONFile(_DataFile):
     """A JSON file with a list of rows, one per line.
 
@@ -584,7 +601,7 @@ class _JSONFile(_DataFile):
         separator = b",\n" if self.written_rows else b"\n"
         parts = []
         for snapshot in snapshots:
-            rows = b",\n".join(json.dumps(row).encode() for row in snapshot.to_pylist())
+            rows = b",\n".join(_to_json(row).encode() for row in snapshot.to_pylist())
             parts.append(separator + rows)
             separator = b",\n"
         start = self._size - len(self._END)
@@ -626,13 +643,13 @@ class _JSONFile(_DataFile):
 
     def read(self, schema: pa.Schema) -> pa.Table:
         rows = json.loads(self.path.read_bytes())
-        return pa.Table.from_arrays(
-            [
-                pa.array([row[field.name] for row in rows], type=field.type)
-                for field in schema
-            ],
-            schema=schema,
-        )
+        columns = []
+        for column in schema:
+            values = [row[column.name] for row in rows]
+            if pa.types.is_floating(column.type):
+                values = [float(v) if isinstance(v, str) else v for v in values]
+            columns.append(pa.array(values, type=column.type))
+        return pa.Table.from_arrays(columns, schema=schema)
 
 
 class JSONRecorder(_FileRecorder):
@@ -640,11 +657,14 @@ class JSONRecorder(_FileRecorder):
 
     A file holds a list of rows, each with its ``time``, such as
     ``{"time": 0.0, "unique_id": 1, "wealth": 5}``. Missing values are ``null``.
+    JSON has no infinity, so infinite floats are the text ``"Infinity"`` and
+    ``"-Infinity"``. ``to_pandas()`` turns them back into floats.
 
     ``pd.read_json(path)`` guesses the types of the columns, so the text ``"01"``
     becomes the number 1, and it can round the last digits of a float. To get the
     values as they were recorded, use ``pd.read_json(path, dtype=False,
-    precise_float=True)``. pandas 2 also needs ``convert_dates=False``.
+    precise_float=True)``. pandas 2 also needs ``convert_dates=False``. With
+    ``dtype=False``, infinite values stay text.
 
     ``record`` creates the file, and raises if there is already one, so give every run
     its own ``output_dir``. Rows are written in batches. After the run, call
