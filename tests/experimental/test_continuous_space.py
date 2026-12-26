@@ -1,5 +1,6 @@
 """Tests for continuous space."""
 
+import copy
 import pickle
 from unittest.mock import patch
 
@@ -123,6 +124,27 @@ def test_continuous_space_copies_dimensions():
     assert space.torus_correct([29, 5]).tolist() == [9, 5]
     distances, _ = space.calculate_distances([29, 5])
     assert distances.tolist() == [2]
+
+
+def test_continuous_space_dimensions_are_read_only():
+    """Mutating geometry arrays directly is blocked so bounds cannot desync."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=False, random=model.random)
+
+    for obj in (
+        space,
+        pickle.loads(pickle.dumps(space)),  # noqa: S301
+        copy.deepcopy(space),
+    ):
+        for name, index, value in (
+            ("dimensions", (0, 1), 20.0),
+            ("size", 0, 5.0),
+            ("center", 0, 999.0),
+        ):
+            array = getattr(obj, name)
+            assert not array.flags.writeable
+            with pytest.raises(ValueError, match="read-only"):
+                array[index] = value
 
 
 def test_continuous_agent():
