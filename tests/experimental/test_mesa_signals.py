@@ -3500,6 +3500,29 @@ def test_second_name_of_computed_property_keeps_the_first():
     assert Bank().reserves == 10
 
 
+def test_another_class_uses_a_computed_property_under_another_name():
+    """The class that defined it keeps its name, and so the signals of that name."""
+
+    class Person(HasEmitters):
+        hours = Observable(fallback_value=1)
+
+        @computed_property
+        def income(self):
+            return self.hours * 10
+
+    class Shop(HasEmitters):
+        hours = Observable(fallback_value=2)
+        revenue = Person.income
+
+    person, shop = Person(), Shop()
+    handler = Mock()
+    person.observe("income", ObservableSignals.CHANGED, handler)
+    assert (person.income, shop.revenue) == (10, 20)
+    person.hours = shop.hours = 3
+    handler.assert_called_once()
+    assert (person.income, shop.revenue) == (30, 30)
+
+
 class _Owner(_Employee):
     """An ordinary property extends a computed one; defined here so pickle can find it."""
 

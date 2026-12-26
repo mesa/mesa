@@ -512,12 +512,11 @@ class ComputedProperty(property):
     def __set_name__(self, owner: type, name: str) -> None:
         """Use the name of the attribute, which can differ from that of the function."""
         super().__set_name__(owner, name)
-        # A second name for a property (old_name = new_name) leaves the first one alone
-        current = getattr(owner, getattr(self.fget, "name", name), None)
-        if getattr(current, "fget", None) is not self.fget:
-            # On the function, because a property with a setter is a new object
-            self.fget.name = name
-            self.fget.key = f"_computed_{name}"
+        # Only the first name counts, also if another class uses the same property under
+        # another name. On the function, as a property with a setter is a new object.
+        if not self.fget.is_named:
+            self.fget.name, self.fget.key = name, f"_computed_{name}"
+            self.fget.is_named = True
 
 
 def computed_property(
@@ -592,6 +591,7 @@ def computed_property(
 
         wrapper.name = computation_func.__name__
         wrapper.key = f"_computed_{wrapper.name}"
+        wrapper.is_named = False
         return ComputedProperty(wrapper)
 
     if func is None:
