@@ -523,6 +523,43 @@ def test_json_recorder_replaces_existing_file_on_first_save(tmp_path):
     assert saved == [{"time": 1, "data": [{"model_val": 20}]}]
 
 
+@pytest.mark.parametrize(
+    "recorder_class",
+    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+)
+def test_recorders_overwrite_preserves_mismatched_time(tmp_path, recorder_class):
+    """Overwriting at a different time preserves the earlier snapshot."""
+    kwargs = (
+        {"output_dir": tmp_path}
+        if recorder_class in (JSONDataRecorder, ParquetDataRecorder)
+        else {}
+    )
+    recorder = recorder_class(
+        MockModel(n=1), {"model_data": RecordingPolicy()}, **kwargs
+    )
+    recorder.collect()
+    recorder.clear()
+
+    recorder._store_dataset_snapshot("model_data", 1, make_snapshot(1, model_val=[20]))
+    recorder._store_dataset_snapshot(
+        "model_data", 0, make_snapshot(0, model_val=[99]), is_overwrite=True
+    )
+
+    df = recorder.get_table_dataframe("model_data")
+    assert df["time"].tolist() == [1.0, 0.0]
+    assert df["model_val"].tolist() == [20, 99]
+
+    # Overwriting when the latest time matches replaces only that snapshot.
+    recorder._store_dataset_snapshot(
+        "model_data", 0, make_snapshot(0, model_val=[55]), is_overwrite=True
+    )
+    df = recorder.get_table_dataframe("model_data")
+    assert df["time"].tolist() == [1.0, 0.0]
+    assert df["model_val"].tolist() == [20, 55]
+    if isinstance(recorder, SQLDataRecorder):
+        recorder.close()
+
+
 @pytest.mark.parametrize("recorder_class", [JSONDataRecorder, ParquetDataRecorder])
 def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
     """File recorders can reject an existing dataset at construction time."""
