@@ -266,6 +266,40 @@ def test_observe_all_on_an_object_with_emitters():
     other.assert_not_called()
 
 
+@pytest.mark.parametrize("subscribers", [{}, 100])
+def test_subscribers_can_not_be_set(subscribers):
+    """A model that counts its subscribers needs another name, or nothing is recorded."""
+    model = Model()
+    handler = Mock()
+    model.observe("time", ObservableSignals.CHANGED, handler)
+
+    with pytest.raises(AttributeError, match="Use another name"):
+        model.subscribers = subscribers
+
+    model.run_for(2)
+    assert handler.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"), [(Observable, {}), (Observable, 100), (ObservableList, [1])]
+)
+def test_model_with_an_observable_called_subscribers(kind, value):
+    """An Observable is stored as ``_<name>``, which Mesa must not use itself."""
+
+    class StreamingService(Model):
+        subscribers = kind()
+
+    model = StreamingService()
+    handler = Mock()
+    model.observe("time", ObservableSignals.CHANGED, handler)
+
+    model.subscribers = value
+    model.run_for(2)
+
+    assert handler.call_count == 2
+    assert model.subscribers == value
+
+
 def test_ObservableList():
     """Test ObservableList."""
 
