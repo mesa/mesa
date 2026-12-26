@@ -60,6 +60,7 @@ __all__ = [
 
 ObservableName = str | type(ALL) | Iterable[str]
 SignalSpec = str | SignalType | type(ALL) | Iterable[str | SignalType]
+DependencySpec = tuple[str, *tuple[str | SignalType | type(ALL), ...]]
 
 
 _hashable_signal = namedtuple("_HashableSignal", "instance name")
@@ -313,7 +314,7 @@ class ComputedState(_HasOwner):
         owner: HasEmitters,
         name: str,
         func: Callable,
-        dependencies: Iterable[tuple[str, str | SignalType]] | None = None,
+        dependencies: Iterable[DependencySpec] | None = None,
     ):
         """Initialize a ComputedState.
 
@@ -338,7 +339,7 @@ class ComputedState(_HasOwner):
         self._add_dependencies(owner, dependencies or ())
 
     def _add_dependencies(
-        self, owner: HasEmitters, dependencies: Iterable[tuple[str, str | SignalType]]
+        self, owner: HasEmitters, dependencies: Iterable[DependencySpec]
     ) -> None:
         """Depend on signals of owner, next to the Observables that are read."""
         for obs_name, *signal_types in dependencies:
@@ -546,7 +547,7 @@ class ComputedProperty(property):
 def computed_property(
     func: Callable | None = None,
     *,
-    dependencies: Iterable[tuple[str, str | SignalType]] | None = None,
+    dependencies: Iterable[DependencySpec] | None = None,
 ) -> property:
     """Decorator to create a computed property.
 
@@ -566,9 +567,26 @@ def computed_property(
 
     Args:
         func: The function to be decorated.
-        dependencies: Optional iterable of (observable_name, signal_type) tuples to explicitly track.
+        dependencies: Signals to depend on, next to the Observables that are read.
+            Each one is a tuple with the name of an Observable or emitter, followed
+            by the signals to follow. Without a signal, all of them are followed.
+
+            - ``("items", ListSignals.APPENDED)`` follows one signal
+            - ``("items", ListSignals.APPENDED, ListSignals.REMOVED)`` follows both
+            - ``("items",)`` or ``("items", ALL)`` follows every signal of ``items``
+
+    Raises:
+        TypeError: If a dependency is a string instead of a tuple.
     """
+    if isinstance(dependencies, str):
+        dependencies = (dependencies,)
     dependencies = tuple(dependencies or ())
+    for dependency in dependencies:
+        if isinstance(dependency, str):
+            raise TypeError(
+                "Each dependency of a computed property has to be a tuple, such as "
+                f'[("price", ObservableSignals.CHANGED)]. Got {dependency!r}.'
+            )
 
     def decorator(computation_func):
         @functools.wraps(computation_func)
