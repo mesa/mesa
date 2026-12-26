@@ -492,6 +492,73 @@ def test_hexgrid_property_layer_alignment(backend):
         assert cells[max_idx].coordinate == (3, 0)
 
 
+def _draw_heat(space, backend, **structure):
+    """Draw a layer with another value in every cell, and an agent on top of it."""
+    model = mesa.Model(rng=42)
+    model.grid = space
+    space.create_property_layer("heat")
+    space.heat[:] = np.arange(len(space.all_cells))
+    CellAgent(model).cell = next(iter(space))
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_structure(**structure).setup_agents(lambda _: AgentPortrayalStyle())
+    sr.setup_property_layer(PropertyLayerStyle(colormap="viridis", alpha=1))
+    return sr.render()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_layer_fills_the_cells_of_a_voronoi_grid(backend):
+    """Each cell gets the color of its own value, below the structure and the agents."""
+    points = [(0, 0), (4, 0), (0, 4), (4, 4), (2, 2)]
+    grid = VoronoiGrid(points, random=random.Random(42))
+    sr = _draw_heat(grid, backend)
+
+    if backend == "matplotlib":
+        layer = min(sr.canvas.collections, key=lambda artist: artist.get_zorder())
+        drawn = [path.vertices[:-1] for path in layer.get_paths()]
+        colors = colormaps["viridis"](grid.heat / 4)
+        np.testing.assert_allclose(layer.get_facecolors(), colors)
+    else:
+        rows = next(iter(sr.canvas.layer[0].to_dict()["datasets"].values()))
+        drawn = [
+            [(row["x"], row["y"]) for row in rows if row["value"] == value][:-1]
+            for value in grid.heat
+        ]
+    for cell, vertices in zip(grid, drawn, strict=True):
+        np.testing.assert_allclose(vertices, cell.polygon)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_layer_colors_the_nodes_of_a_network(backend):
+    """Each node gets the color of its own value, below the agents."""
+    graph = nx.Graph([("c", "a"), ("a", 7), (7, ("b", 1))])
+    network = Network(graph, random=random.Random(42))
+    size = "node_size" if backend == "matplotlib" else "size"
+    sr = _draw_heat(network, backend, node_kwargs={size: 50})
+    positions = [cell.position for cell in network]
+
+    if backend == "matplotlib":
+        artists = sorted(sr.canvas.collections, key=lambda artist: artist.get_zorder())
+        _edges, nodes, blank, layer, _agents = artists
+        for circles in (nodes, blank, layer):
+            np.testing.assert_allclose(circles.get_offsets(), positions)
+            assert circles.get_sizes().tolist() == [50]
+        colors = colormaps["viridis"](network.heat / 3)
+        np.testing.assert_allclose(layer.get_facecolors(), colors)
+        # so the default color of the nodes doesn't shine through
+        assert blank.get_facecolors().tolist() == [[1, 1, 1, 1]]
+    else:
+        structure, layers, agents = sr.canvas.layer
+        assert structure.layer[1].mark.size == 50
+        spec = layers.to_dict()
+        rows = next(iter(spec["datasets"].values()))
+        assert [row["value"] for row in rows] == network.heat.tolist()
+        np.testing.assert_allclose([(row["x"], row["y"]) for row in rows], positions)
+        blank, layer = spec["layer"]
+        assert blank["encoding"]["color"] == {"value": "white"}
+        assert blank["mark"]["size"] == layer["mark"]["size"] == 50
+        assert agents.to_dict()["mark"]["type"] == "point"
+
+
 def _grid_model(grid_class, shape):
     model = mesa.Model(rng=42)
     model.grid = grid_class(shape, random=model.random)

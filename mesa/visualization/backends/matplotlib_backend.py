@@ -37,6 +37,8 @@ from mesa.visualization.backends.abstract_renderer import (
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
+Network = mesa.discrete_space.Network
+VoronoiGrid = mesa.discrete_space.VoronoiGrid
 
 
 CORRECTION_FACTOR_MARKER_ZOOM = 0.01
@@ -703,24 +705,28 @@ class MatplotlibBackend(AbstractRenderer):
 
         return self.ax
 
-    def draw_property_layer(self, space, property_layers, property_layer_portrayal):
+    def draw_property_layer(
+        self, space, property_layers, property_layer_portrayal, node_size=300
+    ):
         """Draw property layers using matplotlib backend.
 
         Args:
             space: The Mesa space object.
             property_layers (dict): Dictionary of property layers to visualize.
             property_layer_portrayal (Callable): Function that returns PropertyLayerStyle.
+            node_size: The size of the nodes of a network.
 
         Returns:
             tuple: (matplotlib.axes.Axes, colorbar), where colorbar is None if no
             property layer is drawn or no colorbar is created.
         """
-        if not isinstance(space, OrthogonalGrid | HexGrid):
+        if not isinstance(space, OrthogonalGrid | HexGrid | VoronoiGrid | Network):
             raise NotImplementedError(
                 f"Property Layer visualization not implemented for {type(space)}"
             )
 
         cbar = None
+        is_first = True
         # Draw each layer
         for layer_name, layer in property_layers.items():
             if layer_name == "empty":
@@ -734,10 +740,11 @@ class MatplotlibBackend(AbstractRenderer):
             data = layer.astype(float) if layer.dtype == bool else layer
 
             # Check dimensions
-            if (space.width, space.height) != data.shape:
+            shape = self._get_layer_shape(space)
+            if data.shape != shape:
                 warnings.warn(
                     f"Layer {layer_name} dimensions ({data.shape}) "
-                    f"don't match space dimensions ({space.width}, {space.height})",
+                    f"don't match space dimensions {shape}",
                     UserWarning,
                     stacklevel=2,
                 )
@@ -784,9 +791,8 @@ class MatplotlibBackend(AbstractRenderer):
                     )
                 self._drawn_artists.add(image)
             else:
-                hexagons = self.space_drawer.hexagons
                 norm = Normalize(vmin=vmin, vmax=vmax)
-                # hexagons follow space.all_cells, which is x-major like data
+                # one value per cell, in the order of space.all_cells
                 colors = data.ravel()
 
                 if color:
@@ -798,8 +804,30 @@ class MatplotlibBackend(AbstractRenderer):
                     rgba_colors = cmap(norm(np.ma.masked_invalid(colors)))
                     rgba_colors[..., 3] *= alpha
 
-                collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)
-                self._drawn_artists.add(self.ax.add_collection(collection))
+                if isinstance(space, Network):
+                    positions = list(self.space_drawer.pos.values())
+                    draw_nodes = functools.partial(
+                        self.ax.scatter,
+                        [position[0] for position in positions],
+                        [position[1] for position in positions],
+                        s=node_size,
+                        edgecolors="gray",  # keeps a node with a light color visible
+                        linewidths=1,
+                        zorder=0.75,  # on top of the nodes, and below the agents
+                    )
+                    if is_first:
+                        # so the default color of the nodes doesn't shine through
+                        blank = draw_nodes(facecolors=[self.ax.get_facecolor()])
+                        self._drawn_artists.add(blank)
+                    collection = draw_nodes(facecolors=rgba_colors)
+                else:
+                    collection = self.ax.add_collection(
+                        PolyCollection(
+                            self._get_cell_polygons(), facecolors=rgba_colors, zorder=-1
+                        )
+                    )
+                self._drawn_artists.add(collection)
+            is_first = False
 
             # Add colorbar if requested
             if portrayal.colorbar:

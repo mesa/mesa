@@ -11,7 +11,6 @@ from enum import Enum, IntEnum
 from typing import ClassVar
 from unittest.mock import MagicMock
 
-import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
@@ -24,7 +23,7 @@ from matplotlib.markers import MarkerStyle
 from PIL import Image
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, HexGrid, Network, VoronoiGrid
+from mesa.discrete_space import CellAgent, HexGrid
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.visualization import SpaceRenderer
@@ -1818,27 +1817,14 @@ def test_altair_backend_draw_property_layer_returns_none_when_all_skipped():
 
 @pytest.mark.parametrize("backend_cls", [AltairBackend, MatplotlibBackend])
 @pytest.mark.parametrize(
-    "space_factory",
-    [
-        lambda: ContinuousSpace([[0, 10], [0, 10]], random=random.Random(42)),
-        lambda: Network(nx.path_graph(3), random=random.Random(42)),
-        lambda: VoronoiGrid(
-            [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], random=random.Random(42)
-        ),
-    ],
-    ids=["continuous", "network", "voronoi"],
-)
-@pytest.mark.parametrize(
     "portrayal",
     [lambda _: None, lambda _: PropertyLayerStyle(color="red")],
     ids=["none-portrayal", "color-portrayal"],
 )
-def test_backend_draw_property_layer_unsupported_space(
-    backend_cls, space_factory, portrayal
-):
-    """Unsupported space types raise NotImplementedError in both backends."""
+def test_backend_draw_property_layer_unsupported_space(backend_cls, portrayal):
+    """A continuous space has no layers, so both backends raise."""
     backend = backend_cls(space_drawer=MagicMock())
-    space = space_factory()
+    space = ContinuousSpace([[0, 10], [0, 10]], random=random.Random(42))
 
     with pytest.raises(
         NotImplementedError, match="Property Layer visualization not implemented"

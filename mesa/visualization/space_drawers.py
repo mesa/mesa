@@ -764,7 +764,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_kwargs.update(draw_space_kwargs.get("node_kwargs", {}))
         edge_kwargs.update(draw_space_kwargs.get("edge_kwargs", {}))
 
-        node_zorder = node_kwargs.pop("zorder", 1)
+        # Below the agents, with room for a property layer in between
+        node_zorder = node_kwargs.pop("zorder", 0.5)
         edge_zorder = edge_kwargs.pop("zorder", 0)
 
         nodes = nx.draw_networkx_nodes(self.graph, self.pos, ax=ax, **node_kwargs)
