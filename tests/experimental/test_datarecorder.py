@@ -2535,3 +2535,55 @@ def test_state_first_read_by_the_recording_at_the_end():
     data = recorder.get_table_dataframe("batteries")
     assert data["time"].tolist() == [3.0]
     assert data["charge"].tolist() == [10.0]
+
+
+def test_sql_data_recorder_close_and_context_manager(tmp_path):
+    """SQLDataRecorder.close() and context manager close the SQLite connection."""
+    import sqlite3  # noqa: PLC0415
+
+    db_path = str(tmp_path / "test.db")
+    model = Model(rng=1)
+
+    recorder = SQLDataRecorder(model, {}, db_path=db_path)
+    recorder.close()
+    recorder.close()  # idempotent
+    with pytest.raises(sqlite3.ProgrammingError):
+        recorder.conn.execute("SELECT 1")
+
+    with SQLDataRecorder(model, {}, db_path=db_path) as ctx_recorder:
+        assert ctx_recorder.conn.execute("SELECT 1").fetchone() == (1,)
+    with pytest.raises(sqlite3.ProgrammingError):
+        ctx_recorder.conn.execute("SELECT 1")
+
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        SQLDataRecorder(model, {}, db_path=db_path) as err_recorder,
+    ):
+        raise RuntimeError("boom")
+    with pytest.raises(sqlite3.ProgrammingError):
+        err_recorder.conn.execute("SELECT 1")
+
+
+def test_sql_data_recorder_model_continues_after_close(tmp_path):
+    """Model can keep running and stop after SQLDataRecorder.close()."""
+    import sqlite3  # noqa: PLC0415
+
+    db_path = str(tmp_path / "after_close.db")
+    model = Model(rng=1)
+    model.x = 1
+    model.data_registry.track_model(model, "d", "x")
+    recorder = SQLDataRecorder(model, {"d": RecordingPolicy()}, db_path=db_path)
+
+    model.run_for(2)
+    recorder.close()
+
+    model.x = 99
+    model.run_for(2)
+    model.stop()
+
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute("SELECT time, x FROM d ORDER BY time").fetchall()
+    finally:
+        conn.close()
+    assert rows == [(0.0, 1), (1.0, 1)]
