@@ -112,19 +112,21 @@ def test_data_registry_duplicate_preserves_numpy_storage():
     original = registry.track_agents_numpy(TrackedAgent, "state", fields="value")
     agent = TrackedAgent(model)
     agent.value = 7
-    table = model._agent_tables[TrackedAgent]
-    original_data = original.column("value")
+    table = model.agent_tables[TrackedAgent]
+    rows = model.agent_tables._by_class[TrackedAgent]
+    original_data = table["value"]
     original_ids = original.agent_ids.copy()
     with pytest.raises(RuntimeError, match="Dataset 'state' already registered"):
         registry.track_agents_numpy(TrackedAgent, "state", fields="other")
     assert registry["state"] is original
-    assert model._agent_tables[TrackedAgent] is table
+    assert model.agent_tables[TrackedAgent] is table
+    assert model.agent_tables._by_class[TrackedAgent] is rows
     assert agent.value == 7
-    np.testing.assert_array_equal(original.column("value"), original_data)
+    np.testing.assert_array_equal(table["value"], original_data)
     np.testing.assert_array_equal(original.agent_ids, original_ids)
     assert original.active_agents == [agent]
     agent.value = 9
-    assert original.column("value")[0] == 9
+    assert table["value"][0] == 9
 
 
 def test_data_registry_iteration():
@@ -281,7 +283,7 @@ def test_numpy_agent_dataset():
                 MyAgent, "my_data", fields=["first_attribute", "second_attribute"]
             )
             self.dataset = NumpyAgentDataSet(
-                "test", MyAgent, fields="test", tables=self._agent_tables
+                "test", MyAgent, fields="test", tables=self.agent_tables
             )
             self.data_registry.add_dataset(self.dataset)
             MyAgent.create_agents(self, n, self.rng.integers(0, 10, size=n))
@@ -293,7 +295,8 @@ def test_numpy_agent_dataset():
 
     assert isinstance(dataset, DataSet)
 
-    values = dataset.column("test")
+    table = model.agent_tables[MyAgent]
+    values = table["test"]
     assert values.dtype == np.int64
     assert values.shape == (n,)
     assert dataset.active_agents == agents
@@ -303,10 +306,10 @@ def test_numpy_agent_dataset():
     my_data = model.data_registry.get("my_data")
     assert len(my_data) == n
 
-    # column() gives a new array each time
-    a = my_data.column("first_attribute")
+    # the table gives a new array each time
+    a = table["first_attribute"]
     a[:] = -1.0
-    assert np.all(my_data.column("first_attribute") != -1)
+    assert np.all(table["first_attribute"] != -1)
 
     # all declared columns when no fields are given, in declaration order
     everything = model.data_registry.track_agents_numpy(MyAgent, "everything")
@@ -315,11 +318,11 @@ def test_numpy_agent_dataset():
     dataset.close()
     assert dataset._closed
     with pytest.raises(RuntimeError, match="DataSet 'test' has been closed"):
-        dataset.set_column("test", 1)
+        _ = dataset.agent_ids
     with pytest.raises(RuntimeError, match="DataSet 'test' has been closed"):
         _ = dataset.active_agents
     with pytest.raises(RuntimeError, match="DataSet 'test' has been closed"):
-        dataset.column("test")
+        dataset.take_snapshot(0)
     dataset.close()
 
     # closing a dataset leaves the agents' columns in place
@@ -327,7 +330,7 @@ def test_numpy_agent_dataset():
     assert len(my_data) == n
 
     with pytest.raises(ValueError, match="'other' not declared as AgentColumn"):
-        NumpyAgentDataSet("test", MyAgent, fields="other", tables=model._agent_tables)
+        NumpyAgentDataSet("test", MyAgent, fields="other", tables=model.agent_tables)
 
 
 def test_numpy_agent_dataset_remove_agent():
@@ -354,20 +357,20 @@ def test_numpy_agent_dataset_remove_agent():
     agent_to_remove.remove()
 
     assert len(dataset) == 4
-    assert dataset.column("value").tolist() == [0.0, 4.0, 2.0, 3.0]
+    assert model.agent_tables[MyAgent]["value"].tolist() == [0.0, 4.0, 2.0, 3.0]
     assert dataset.active_agents == [agents[0], last_agent, agents[2], agents[3]]
     assert dataset.agent_ids.tolist() == [
         agent.unique_id for agent in dataset.active_agents
     ]
     assert last_agent.value == 4.0
 
-    with pytest.raises(ValueError, match="is not in this table"):
-        model._agent_tables[MyAgent].remove(agent_to_remove)
+    with pytest.raises(ValueError, match="has no row in _ClassTable"):
+        model.agent_tables._by_class[MyAgent].remove(agent_to_remove)
 
     # removing the last agent leaves the other rows in place
     model, dataset, agents = make_model()
     agents[4].remove()
-    assert dataset.column("value").tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert model.agent_tables[MyAgent]["value"].tolist() == [0.0, 1.0, 2.0, 3.0]
 
 
 def test_numpy_agent_dataset_closing_leaves_the_class_unchanged():
@@ -419,7 +422,7 @@ def test_numpy_agent_dataset_is_isolated_per_model():
     # closing one model's registry does not affect another model
     model_1.data_registry.close()
     next(iter(model_2.agents)).value = 3.0
-    assert sorted(model_2.data_registry["test"].column("value").tolist()) == [
+    assert sorted(model_2.agent_tables[MyAgent]["value"].tolist()) == [
         3.0,
         99.0,
         99.0,
@@ -452,11 +455,13 @@ def test_numpy_agent_dataset_in_a_model_without_a_dataset():
     renamed = Model(rng=3)
     herd = renamed.data_registry.track_agents_numpy(Cow, "herd", "energy")
     Cow(renamed, 5.0)
-    assert herd.column("energy").tolist() == [5.0]
+    assert renamed.agent_tables[Cow]["energy"].tolist() == [5.0]
+    assert herd.take_snapshot(0).column("energy").to_pylist() == [5.0]
 
     # the first model is unaffected
     Cow(tracking, 6.0)
-    assert dataset.column("energy").tolist() == [4.0, 6.0]
+    assert tracking.agent_tables[Cow]["energy"].tolist() == [4.0, 6.0]
+    assert dataset.agent_ids.tolist() == [1, 2]
 
 
 def test_numpy_agent_dataset_other_attributes_of_a_tracked_class():
@@ -480,8 +485,10 @@ def test_numpy_agent_dataset_other_attributes_of_a_tracked_class():
     cow_b = Cow(model_b, 5.0, 500.0)
     assert (cow_a.energy, cow_a.weight) == (4.0, 400.0)
     assert (cow_b.energy, cow_b.weight) == (5.0, 500.0)
-    assert energy.column("energy").tolist() == [4.0]
-    assert weight.column("weight").tolist() == [500.0]
+    assert energy.take_snapshot(0).column("energy").to_pylist() == [4.0]
+    assert weight.take_snapshot(0).column("weight").to_pylist() == [500.0]
+    assert energy.columns == ["unique_id", "energy"]
+    assert weight.columns == ["unique_id", "weight"]
 
 
 def test_agent_tables_remove_of_an_agent_without_a_row():
@@ -492,9 +499,9 @@ def test_agent_tables_remove_of_an_agent_without_a_row():
 
     model = Model(rng=1)
     cow = Cow(model)
-    model._agent_tables.remove(cow)
-    assert len(model._agent_tables[Cow]) == 0
-    model._agent_tables.remove(cow)  # no row any more: nothing to do
+    model.agent_tables._remove(cow)
+    assert len(model.agent_tables[Cow]) == 0
+    model.agent_tables._remove(cow)  # no row any more: nothing to do
     cow.remove()
     assert len(model.agents) == 0
 

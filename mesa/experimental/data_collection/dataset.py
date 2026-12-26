@@ -14,9 +14,8 @@ from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
 from mesa.experimental.data_collection import BaseDataRecorder
 from mesa.experimental.data_collection.agent_columns import (
-    AgentColumn,
-    AgentTable,
     AgentTables,
+    _check_rows,
     declared_columns,
 )
 from mesa.experimental.data_collection.recording_policy import RecordingPolicy
@@ -560,24 +559,18 @@ class TableDataSet(BaseDataSet):
 class NumpyAgentDataSet[A: Agent](BaseDataSet):
     """The NumPy columns of agent attributes declared with ``AgentColumn``.
 
-    The columns themselves belong to the model: every agent whose class
-    declares columns has a row from the moment it is created, so it does not
-    matter whether the dataset is created before or after the agents. The
-    dataset selects the columns of ``fields`` for the agents of ``agent_type``
-    and of its subclasses. The type of each column follows from the dtype it
-    was declared with.
+    The dataset records columns; it does not hold them. They belong to the
+    model: every agent whose class declares columns has a row from the moment
+    it is created, so it does not matter whether the dataset is created before
+    or after the agents. The dataset selects the columns of ``fields`` for the
+    agents of ``agent_type`` and of its subclasses. The type of each column
+    follows from the dtype it was declared with.
 
-    Read the values of all agents with :meth:`column` and write them with
-    :meth:`set_column`::
+    To read or change the values of all agents, use the table of the class,
+    with or without a dataset::
 
-        wealth = dataset.column("wealth")
-        dataset.set_column("wealth", wealth + 1)
-
-    The values are in the order of :attr:`agent_ids`, which is not the order
-    of ``model.agents``: the agents of each class are together, and a removed
-    agent's place is taken by the last one of its class. Values are matched to
-    agents by position, so don't create or remove agents between reading a
-    column and writing it back.
+        table = model.agent_tables[MoneyAgent]
+        table.update(lambda t: {"wealth": t["wealth"] + 1})
 
     Args:
         name: Name of the dataset
@@ -605,13 +598,8 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
     ):
         """Initialize the dataset."""
         declared = declared_columns(agent_type)
-        if declared and not getattr(agent_type, "_mesa_has_columns", False):
-            # its agents would get no rows, and the dataset would stay empty
-            raise TypeError(
-                f"{agent_type.__name__} declares AgentColumn attributes, but "
-                "Agent.__init_subclass__ did not run for it; a base class that "
-                "defines __init_subclass__ has to call super().__init_subclass__()"
-            )
+        # its agents would get no rows, and the dataset would stay empty
+        _check_rows(agent_type, declared)
         if fields is None:
             fields = list(declared)
             if not fields:
@@ -644,133 +632,37 @@ class NumpyAgentDataSet[A: Agent](BaseDataSet):
             },
         )
         self.agent_type = agent_type
-        self._agent_tables = tables
-
-    def _tables(self) -> list[AgentTable]:
-        return [
-            table
-            for agent_class, table in self._agent_tables.items()
-            if issubclass(agent_class, self.agent_type) and len(table)
-        ]
-
-    def _declaration(self, field: str) -> AgentColumn:
-        """Return the declaration of a field of the dataset.
-
-        Raises:
-            KeyError: if the field is not in the dataset
-        """
-        try:
-            return self._declared[field]
-        except KeyError:
-            raise KeyError(
-                f"{field!r} is not a field of DataSet {self.name!r}; its fields "
-                f"are {', '.join(map(repr, self._declared))}"
-            ) from None
-
-    def _values(self, field: str, tables: list[AgentTable]) -> np.ndarray:
-        """Return the values of a field; a view when the agents have one class."""
-        if len(tables) == 1:
-            return tables[0].view(field)
-        if not tables:
-            return np.empty(0, dtype=self._declared[field].dtype)
-        return np.concatenate([table.view(field) for table in tables])
-
-    @staticmethod
-    def _ids(tables: list[AgentTable]) -> np.ndarray:
-        """Return the unique ids; a view when the agents have one class."""
-        if len(tables) == 1:
-            return tables[0].unique_ids[: len(tables[0])]
-        if not tables:
-            return np.empty(0, dtype=np.int64)
-        return np.concatenate([t.unique_ids[: len(t)] for t in tables])
-
-    def column(self, field: str) -> np.ndarray:
-        """Return the values of one field as a new array, one entry per agent.
-
-        The array is a copy in the column's dtype, in the order of
-        ``agent_ids``. Changing it does not change the agents: pass the changed
-        values to :meth:`set_column`.
-
-        Raises:
-            KeyError: if the field is not in the dataset
-        """
-        self._check_closed()
-        self._declaration(field)
-        tables = self._tables()
-        values = self._values(field, tables)
-        # values of several classes are already a new array
-        return values.copy() if len(tables) == 1 else values
-
-    def set_column(self, field: str, values: Any) -> None:
-        """Write the values of one field for all agents.
-
-        Args:
-            field: the field to write
-            values: one value per agent, in the order of ``agent_ids``, or a
-                single value for every agent
-
-        The values follow the rules of the column: an int column takes
-        integers within its range and floats with an integral value, a bool
-        column only booleans, a string column strings up to its width.
-
-        Raises:
-            KeyError: if the field is not in the dataset
-            ValueError: if the number of values is not the number of agents
-            TypeError: if a value can't be stored in the column
-
-        Nothing is written when an error is raised, where assigning agent by
-        agent, as ``AgentSet.set`` does, stops at the first value that is
-        refused.
-        """
-        self._check_closed()
-        array = self._declaration(field)._checked_array(values)
-        tables = self._tables()
-        count = sum(map(len, tables))
-        if array.ndim and array.shape != (count,):
-            raise ValueError(
-                f"'{field}' of DataSet '{self.name}' takes one value or "
-                f"{count} values, one per agent; got an array of shape {array.shape}"
-            )
-        start = 0
-        for table in tables:
-            stop = start + len(table)
-            table.view(field)[:] = array[start:stop] if array.ndim else array
-            start = stop
+        self._table = tables[agent_type]
 
     def _collect_columns(self) -> dict[str, Any]:
-        # One array per column, so each keeps its own dtype. Views are fine:
-        # the snapshot copies them.
-        tables = self._tables()
-        columns = {"unique_id": self._ids(tables)}
-        for field in self._declared:
-            columns[field] = self._values(field, tables)
-        return columns
+        # One array per column, so each keeps its own dtype. The live arrays
+        # are fine: the snapshot copies them.
+        return self._table._snapshot_columns(self._declared)
 
     @property
     def agent_ids(self) -> np.ndarray:
-        """Return the unique ids of the agents, in the order of the columns' entries.
+        """Return the unique ids of the agents, in the order they are recorded.
 
         The array is a new one on every access.
         """
-        tables = self._tables()
-        ids = self._ids(tables)
-        return ids.copy() if len(tables) == 1 else ids
+        self._check_closed()
+        return self._table.unique_ids
 
     def close(self):
         """Close the data set. The columns stay with the model and its agents."""
         super().close()
         # a closed dataset that is kept must not keep the model alive
-        self._agent_tables = {}
+        self._table = None
 
     @property
     def active_agents(self) -> list[A]:
-        """Return list of all active agents, in the order of the columns' entries."""
+        """Return list of all active agents, in the order they are recorded."""
         self._check_closed()
-        return [agent for table in self._tables() for agent in table.agents]
+        return self._table.agents
 
     def __len__(self) -> int:
         """Return the number of active agents."""
-        return sum(len(table) for table in self._tables())
+        return 0 if self._table is None else len(self._table)
 
     def __repr__(self) -> str:
         """Return string representation."""
@@ -904,7 +796,7 @@ class DataRegistry:
             name,
             agent_type,
             fields=fields,
-            tables=self.model._agent_tables,
+            tables=self.model.agent_tables,
         )
 
     def close(self):

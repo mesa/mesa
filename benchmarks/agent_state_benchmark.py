@@ -1,6 +1,7 @@
 """Benchmark the ways an agent attribute can be stored and read back in bulk.
 
-The same file runs on any Mesa 4 checkout, so two branches can be compared::
+The same file runs on main and on the branches that change how agent state is
+stored, so they can be compared::
 
     PYTHONPATH=/path/to/checkout python benchmarks/agent_state_benchmark.py
 
@@ -9,10 +10,11 @@ Variants, all on a Boltzmann wealth model:
 * ``plain``: a plain attribute and no dataset. The baseline.
 * ``pull``: a plain attribute and an ``AgentDataSet``, which reads the
   attribute from every agent when asked for data.
-* ``numpy``: the attribute lives in a NumPy array behind a
-  ``NumpyAgentDataSet``. Depending on the checkout the dataset patches a
-  property onto the agent class (``patched``), or the class declares the
-  attribute with ``AgentColumn`` (``declared``).
+* ``numpy``: the attribute lives in a NumPy array. Depending on the checkout
+  a ``NumpyAgentDataSet`` holds the array and patches a property onto the
+  agent class (``patched``), or the class declares the attribute with
+  ``AgentColumn`` and the array is in the model's table of the class, which is
+  read and written through ``model.agent_tables`` (``declared``).
 
 On a checkout that has ``ObservableAgentDataSet`` two more variants run:
 
@@ -129,6 +131,7 @@ class Boltzmann(Model):
         self.grid = OrthogonalMooreGrid((side, side), random=self.random)
         registry = self.data_registry
         self.state = None
+        self.table = None  # the columns of a declared attribute
         agent_class = MoneyAgent
         if variant == "pull":
             self.state = registry.track_agents(self.agents, "wealth", "wealth")
@@ -138,6 +141,7 @@ class Boltzmann(Model):
                 self.state = registry.track_agents_numpy(
                     agent_class, "wealth", "wealth"
                 )
+                self.table = self.agent_tables[agent_class]
             else:
                 self.state = registry.track_agents_numpy(
                     agent_class, "wealth", "wealth", n=n, dtype=int
@@ -181,8 +185,8 @@ class Boltzmann(Model):
             self.snapshots.append(rows)
             wealth = np.fromiter((row["wealth"] for row in rows), float)
         elif self.variant == "numpy" and AgentColumn is not None:
-            wealth = self.state.column("wealth")
-            self.snapshots.append((self.state.agent_ids, wealth))
+            wealth = self.table["wealth"]
+            self.snapshots.append((self.table.unique_ids, wealth))
         else:
             self.snapshots.append((self.state.agent_ids.copy(), self.state.data_copy))
             wealth = self.snapshots[-1][1][:, 0]
@@ -290,6 +294,7 @@ def bench_single_operations(n=1000):
         ns["np"] = np
         ns["agents"] = model.agent_list
         ns["state"] = model.state
+        ns["table"] = model.table
         # only a NumPy column can be written as a whole; an observable's array
         # follows the agents, so its values are still changed one agent at a time
         add = "for a in agents: a.wealth += 1"
@@ -300,8 +305,8 @@ def bench_single_operations(n=1000):
         elif variant == "observable":
             copy = "state.data_copy"
         elif AgentColumn is not None:
-            copy = "state.column('wealth')"
-            add = "state.set_column('wealth', state.column('wealth') + 1)"
+            copy = "table['wealth']"
+            add = "table.update(lambda t: {'wealth': t['wealth'] + 1})"
         else:
             copy = "state.data_copy"
             add = "state.data[:, 0] += 1"

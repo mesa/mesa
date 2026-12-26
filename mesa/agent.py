@@ -94,7 +94,7 @@ class Agent[M: Model]:
         # Only agents whose class declares AgentColumn attributes get a row
         if self._mesa_has_columns:
             try:
-                self.model._agent_tables.add(self)
+                self.model._agent_tables._add(self)
             except Exception:
                 # leave no half-registered agent behind
                 self.model.deregister_agent(self)
@@ -136,7 +136,7 @@ class Agent[M: Model]:
             if self not in self.model.agents:
                 # the agent leaves its class's columns and keeps its values
                 if self._mesa_has_columns and "_mesa_column_row" in self.__dict__:
-                    self.model._agent_tables.remove(self)
+                    self.model._agent_tables._remove(self)
 
                 for location in self._mesa_locations:
                     location._remove(self)

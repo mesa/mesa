@@ -12,10 +12,11 @@ added to the table when they are created. The tables are the state the model
 runs on: they exist whether or not the model has a dataset for them, and
 closing the data registry leaves them as they are.
 
-``agent.wealth`` reads and writes the agent's cell in that array, and
+``agent.wealth`` reads and writes the agent's cell in that array.
+``model.agent_tables[MoneyAgent]`` is the table of the class and its
+subclasses, to read and write a column for all agents at once, and
 ``model.data_registry.track_agents_numpy(MoneyAgent, "wealth", "wealth")`` gives
-a dataset over the columns, to record them and to read and write them for all
-agents at once.
+a dataset that records the columns.
 
 Nothing is installed on or removed from the agent class at run time: the class
 body is the single place that says which attributes are columns.
@@ -23,7 +24,9 @@ body is the single place that says which attributes are columns.
 
 from __future__ import annotations
 
+import contextlib
 import math
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -44,6 +47,9 @@ _EXAMPLE_DEFAULTS = {"b": "False", "i": "0", "u": "0", "U": "''"}
 _BOOLS = (bool, np.bool_)
 _INTS = (int, np.integer, np.bool_)
 _FLOATS = (float, np.floating)
+# from here on a float64 can no longer tell neighbouring integers apart
+_EXACT_FLOATS = 2.0**53
+_INT64_MAX = np.iinfo(np.int64).max
 
 
 class _AlwaysChecked:
@@ -108,7 +114,7 @@ class AgentColumn:
 
         Reading or writing one agent is slower than a plain attribute. A column
         pays off when the values of all agents are read or written at once,
-        through the dataset's ``column`` and ``set_column``.
+        through the table of the class, ``model.agent_tables[MoneyAgent]``.
 
         The value read is a plain Python scalar. A member of an ``IntEnum``
         kept in an ``int`` column comes back as an ``int``: compare it with
@@ -310,7 +316,15 @@ class AgentColumn:
         elif given == "f":
             # NaN and infinity fail the comparison, so they are refused as well
             fits = bool(self._low <= array.min() and array.max() < self._high)
-            if fits:
+            if (
+                fits
+                and not isinstance(values, np.ndarray)
+                and (np.abs(array).max() >= _EXACT_FLOATS)
+            ):
+                # NumPy made floats of a list that has integers too large for
+                # a float, and rounded them: take the values one by one
+                converted = self._checked_one_by_one(values)
+            elif fits:
                 # in range, so the cast is exact for every integral value
                 converted = array.astype(self.dtype)
                 fits = bool((converted == array).all())
@@ -328,10 +342,27 @@ class AgentColumn:
         try:
             # no copy when the values already have the column's dtype
             return array.astype(self.dtype, copy=False)
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             raise TypeError(
                 f"values of dtype {_dtype_name(array.dtype)} cannot be stored in "
                 f"the {self._dtype_name} AgentColumn {self.name!r}"
+            ) from e
+
+    def _checked_one_by_one(self, values: Any) -> np.ndarray:
+        """Return values for an int column, each checked as a single value is.
+
+        Raises:
+            TypeError: if a value would change when stored, or can't be stored
+        """
+        objects = np.asarray(values, dtype=object)
+        checked = [self._checked(value) for value in objects.flat]
+        try:
+            return np.array(checked, dtype=self.dtype).reshape(objects.shape)
+        except OverflowError as e:
+            raise TypeError(
+                f"values do not fit the {self._dtype_name} AgentColumn "
+                f"{self.name!r} without changing; declare the column with the "
+                "dtype of these values, or convert the values"
             ) from e
 
     def __repr__(self) -> str:
@@ -348,7 +379,7 @@ def declared_columns(agent_class: type) -> dict[str, AgentColumn]:
 
     Raises:
         TypeError: if a subclass redefines a column of a base class as
-            something else or with another dtype, since a dataset over the base
+            something else or with another dtype, since the table of the base
             class has one type per column for all its agents; or if a column
             was added to a class after the class was created.
     """
@@ -384,19 +415,30 @@ def declared_columns(agent_class: type) -> dict[str, AgentColumn]:
                     "or give the attribute another name"
                 )
     # cached on the class itself, so subclasses compute their own
-    type.__setattr__(agent_class, "_mesa_declared_columns", columns)
+    # a built-in class such as object takes no attributes; it has no columns
+    with contextlib.suppress(TypeError):
+        type.__setattr__(agent_class, "_mesa_declared_columns", columns)
     return columns
 
 
-class AgentTable:
-    """The columns of one agent class in one model.
+def _check_rows(agent_class: type, declared: dict[str, AgentColumn]) -> None:
+    """Raise if the agents of a class that declares columns would get no rows."""
+    if declared and not getattr(agent_class, "_mesa_has_columns", False):
+        raise TypeError(
+            f"{agent_class.__name__} declares AgentColumn attributes, but "
+            "Agent.__init_subclass__ did not run for it; a base class that "
+            "defines __init_subclass__ has to call super().__init_subclass__()"
+        )
 
-    Rows are kept contiguous from 0 to ``len(table) - 1``: a removed agent's row
-    is filled with the last row. Use the columns through a dataset rather than
-    directly.
+
+class _ClassTable:
+    """The rows of the agents of one exact class in one model.
+
+    This is the storage behind an ``AgentTable``. Rows are kept contiguous from
+    0 to ``len(rows) - 1``: a removed agent's row is filled with the last row.
 
     Args:
-        agent_class: the exact class of the agents in the table
+        agent_class: the exact class of the agents
         capacity: number of rows to allocate up front
     """
 
@@ -404,7 +446,7 @@ class AgentTable:
     _MIN_GROWTH = 100
 
     def __init__(self, agent_class: type[Agent], capacity: int = 100):
-        """Initialize an empty table."""
+        """Initialize without rows."""
         self.agent_class = agent_class
         self.declarations = declared_columns(agent_class)
         capacity = max(capacity, 1)
@@ -414,15 +456,18 @@ class AgentTable:
         }
         self.unique_ids = np.zeros(capacity, dtype=np.int64)
         self.agents: list[Agent] = []
+        # goes up whenever an agent gets or loses a row, so AgentTable.update
+        # can tell that the rows are still the ones it read
+        self.version = 0
 
     def __len__(self) -> int:
-        """Return the number of agents in the table."""
+        """Return the number of agents."""
         return len(self.agents)
 
     def __repr__(self) -> str:
         """Return a string representation."""
         return (
-            f"AgentTable({self.agent_class.__name__}, rows={len(self)}, "
+            f"_ClassTable({self.agent_class.__name__}, rows={len(self)}, "
             f"columns={list(self.columns)})"
         )
 
@@ -451,13 +496,13 @@ class AgentTable:
 
         Raises:
             TypeError: if a value cannot be stored in its column. The agent
-                and the table are then left as they were.
+                and the rows are then left as they were.
         """
         index = len(self.agents)
         if index >= self.capacity:
             self._grow()
         state = agent.__dict__
-        # check every value first, so a bad one leaves agent and table unchanged
+        # check every value first, so a bad one leaves agent and rows unchanged
         values = {}
         for name, column in self.declarations.items():
             value = state.get(name, column.default)
@@ -479,17 +524,18 @@ class AgentTable:
         self.unique_ids[index] = agent.unique_id
         self.agents.append(agent)
         state[_ROW] = (self.columns, index)
+        self.version += 1
 
     def remove(self, agent: Agent) -> None:
         """Remove the agent's row; the agent keeps its values as plain attributes.
 
         Raises:
-            ValueError: if the agent is not in this table
+            ValueError: if the agent has no row here
         """
         state = agent.__dict__
         row = state.get(_ROW)
         if row is None or row[0] is not self.columns:
-            raise ValueError(f"{agent!r} is not in this table")
+            raise ValueError(f"{agent!r} has no row in {self!r}")
         index = row[1]
         for name, array in self.columns.items():
             state[name] = array.item(index)
@@ -507,6 +553,7 @@ class AgentTable:
             self.agents[index] = moved
             moved.__dict__[_ROW] = (self.columns, index)
         self.agents.pop()
+        self.version += 1
 
     def view(self, name: str) -> np.ndarray:
         """Return the live column of an attribute, one entry per agent (no copy)."""
@@ -523,27 +570,373 @@ class AgentTable:
             agent.__dict__[_ROW] = (self.columns, index)
 
 
-class AgentTables(dict):
-    """The tables of one model: its ``AgentTable`` per agent class.
+class AgentTable[A: Agent]:
+    """The columns of the agents of one class, and of its subclasses, in a model.
 
-    A model has one, and ``Agent`` adds and removes the agents whose class
-    declares columns. A table is created when the first agent of a class is.
+    A model has a table for every agent class that declares columns::
+
+        table = model.agent_tables[MoneyAgent]
+
+    ``table["wealth"]`` is a copy of the wealth of all agents as a NumPy
+    array, one entry per agent in the order of :attr:`unique_ids`. That is not
+    the order of ``model.agents``: the agents of each class are together, and
+    a removed agent's place is taken by the last one of its class. Changing
+    the array does not change the agents. To change them, pass a function to
+    :meth:`update`::
+
+        table.update(lambda t: {"wealth": t["wealth"] + 1})
+
+    and write values that were calculated elsewhere with :meth:`set`, which
+    takes the ``unique_id`` each value belongs to.
+
+    The columns are those declared on the class of the table. The table of a
+    subclass holds only the agents of that subclass, with the columns the
+    subclass adds.
     """
 
-    def add(self, agent: Agent) -> None:
-        """Give a new agent a row in the table of its class.
+    # without this Python would try table[0], table[1], ... for `in` and `for`
+    __iter__ = None
+
+    def __init__(self, tables: AgentTables, agent_type: type[A]):
+        """Initialize the table. Use ``model.agent_tables[agent_type]`` instead."""
+        self._tables = tables
+        self.agent_type = agent_type
+        self._declared = declared_columns(agent_type)
+        # the rows of the class and its subclasses, and the number of classes
+        # the model had rows for when they were looked up
+        self._matched: list[_ClassTable] = []
+        self._classes_seen = 0
+
+    @property
+    def fields(self) -> list[str]:
+        """The names of the columns."""
+        return list(self._declared)
+
+    def __len__(self) -> int:
+        """Return the number of agents."""
+        return sum(map(len, self._parts()))
+
+    def __repr__(self) -> str:
+        """Return a string representation."""
+        return (
+            f"AgentTable({self.agent_type.__name__}, agents={len(self)}, "
+            f"columns={self.fields})"
+        )
+
+    def _matching(self) -> list[_ClassTable]:
+        """Return the rows of the class and of each of its subclasses."""
+        by_class = self._tables._by_class
+        # classes are only ever added, so their number tells if one is new
+        if len(by_class) != self._classes_seen:
+            self._matched = [
+                part
+                for agent_class, part in by_class.items()
+                if issubclass(agent_class, self.agent_type)
+            ]
+            self._classes_seen = len(by_class)
+        return self._matched
+
+    def _parts(self) -> list[_ClassTable]:
+        """Return the rows of the class and of each subclass that has agents."""
+        return [part for part in self._matching() if part.agents]
+
+    def _stamp(self) -> list[int]:
+        """Return a value that changes when an agent gets or loses a row."""
+        return [part.version for part in self._matching()]
+
+    def _declaration(self, field: str) -> AgentColumn:
+        try:
+            return self._declared[field]
+        except (KeyError, TypeError):
+            raise KeyError(
+                f"{field!r} is not a column of {self.agent_type.__name__}; its "
+                f"columns are {', '.join(map(repr, self._declared))}"
+            ) from None
+
+    def _view(self, field: str, parts: list[_ClassTable]) -> np.ndarray:
+        """Return the values of a column; the live array if there is one class."""
+        if len(parts) == 1:
+            return parts[0].view(field)
+        if not parts:
+            return np.empty(0, dtype=self._declared[field].dtype)
+        return np.concatenate([part.view(field) for part in parts])
+
+    @staticmethod
+    def _ids(parts: list[_ClassTable]) -> np.ndarray:
+        """Return the unique ids; the live array if there is one class."""
+        if len(parts) == 1:
+            return parts[0].unique_ids[: len(parts[0])]
+        if not parts:
+            return np.empty(0, dtype=np.int64)
+        return np.concatenate([part.unique_ids[: len(part)] for part in parts])
+
+    def _snapshot_columns(self, fields: Iterable[str]) -> dict[str, np.ndarray]:
+        """Return the ids and columns for a dataset, without copying if possible."""
+        parts = self._parts()
+        columns = {"unique_id": self._ids(parts)}
+        for field in fields:
+            columns[field] = self._view(field, parts)
+        return columns
+
+    def __getitem__(self, field: str) -> np.ndarray:
+        """Return the values of one column as a new array, one entry per agent.
+
+        The array is a copy in the column's dtype, in the order of
+        :attr:`unique_ids`.
+
+        Raises:
+            KeyError: if the class of the table has no such column
+        """
+        self._declaration(field)
+        parts = self._parts()
+        values = self._view(field, parts)
+        # values of several classes are already a new array
+        return values.copy() if len(parts) == 1 else values
+
+    @property
+    def unique_ids(self) -> np.ndarray:
+        """The unique ids of the agents, in the order of the columns' entries.
+
+        The array is a new one on every access.
+        """
+        parts = self._parts()
+        ids = self._ids(parts)
+        return ids.copy() if len(parts) == 1 else ids
+
+    @property
+    def agents(self) -> list[A]:
+        """The agents, in the order of the columns' entries, as a new list."""
+        return [agent for part in self._parts() for agent in part.agents]
+
+    def _checked(self, field: str, values: Any, count: int) -> np.ndarray:
+        """Return values for ``count`` agents in the dtype of a column, or raise."""
+        array = self._declaration(field)._checked_array(values)
+        if array.ndim and array.shape != (count,):
+            raise ValueError(
+                f"{field!r} of {self.agent_type.__name__} takes one value or "
+                f"{count} values, one per agent; got an array of shape {array.shape}"
+            )
+        return array
+
+    def update(self, function: Callable[[AgentTable[A]], Mapping[str, Any]]) -> None:
+        """Change columns with a function of the table.
+
+        The function is called with the table and returns the new values by
+        column name: one value per agent, in the order it read them, or a
+        single value for every agent. It can read any column and return one or
+        more::
+
+            table.update(lambda t: {"wealth": t["wealth"] + t["income"]})
+
+        Reading and writing in one call keeps values and agents together: the
+        agents can't change in between.
+
+        The values follow the rules of the columns: an int column takes
+        integers within its range and floats with an integral value, a bool
+        column only booleans, a string column strings up to its width.
+
+        Raises:
+            RuntimeError: if the function created or removed agents of the table
+            TypeError: if the function does not return a mapping, or if a
+                value can't be stored in its column
+            KeyError: if the class of the table has no column of a name returned
+            ValueError: if the number of values is not the number of agents
+
+        Nothing is written when an error is raised.
+        """
+        before = self._stamp()
+        new = function(self)
+        self._check_unchanged(before)
+        if not isinstance(new, Mapping):
+            raise TypeError(
+                "the function passed to update() has to return the new values "
+                "by column name, for example {'wealth': t['wealth'] + 1}; got "
+                f"{type(new).__name__}"
+            )
+        parts = self._parts()
+        count = sum(map(len, parts))
+        # check every column before writing any
+        checked = {
+            field: self._checked(field, values, count) for field, values in new.items()
+        }
+        # values that are only worked out when they are read may have done it
+        self._check_unchanged(before)
+        for field, array in checked.items():
+            start = 0
+            for part in parts:
+                stop = start + len(part)
+                part.view(field)[:] = array[start:stop] if array.ndim else array
+                start = stop
+
+    def _check_unchanged(self, before: list[int]) -> None:
+        """Raise if an agent got or lost a row since the stamp was taken."""
+        if self._stamp() != before:
+            raise RuntimeError(
+                f"the function passed to update() created or removed agents of "
+                f"{self.agent_type.__name__}, so its values no longer belong to "
+                "the agents; nothing was written"
+            )
+
+    def set(self, field: str, values: Any, *, unique_ids: Any) -> None:
+        """Write values of one column for the agents with the given unique ids.
+
+        Use this for values that were calculated outside :meth:`update`. Every
+        value goes to the agent whose ``unique_id`` is at the same position in
+        ``unique_ids``, wherever its row is by now. Agents that are not named
+        keep their value.
+
+        Args:
+            field: the column to write
+            values: one value per unique id, or a single value for all of them
+            unique_ids: the ``unique_id`` of the agent each value belongs to,
+                for example the :attr:`unique_ids` read together with the values
+
+        Raises:
+            KeyError: if the class of the table has no such column, or if the
+                table has no agent with one of the unique ids, for example
+                because it was removed
+            ValueError: if the number of values is not the number of unique
+                ids, or if a unique id is given twice
+            TypeError: if a value can't be stored in the column, or if the
+                unique ids are not integers
+
+        Nothing is written when an error is raised.
+        """
+        ids = np.asarray(unique_ids)
+        if ids.ndim != 1 or (ids.size and ids.dtype.kind not in "iu"):
+            raise TypeError(
+                "unique_ids has to be a list or 1-D array of integers, one "
+                f"unique_id per value; got {_dtype_name(ids.dtype)} values of "
+                f"shape {ids.shape}"
+            )
+        if ids.dtype.kind == "u" and ids.size and int(ids.max()) > _INT64_MAX:
+            raise self._no_agent(ids[ids > _INT64_MAX])
+        ids = ids.astype(np.int64, copy=False)
+        array = self._checked(field, values, len(ids))
+        parts = self._parts()
+        mine = self._ids(parts)
+        if len(ids) == len(mine) and np.array_equal(ids, mine):
+            # the rows are where they were when the ids were read
+            rows = None
+        else:
+            rows = self._rows_of(ids, mine)
+        start = 0
+        for part in parts:
+            stop = start + len(part)
+            if rows is None:
+                part.view(field)[:] = array[start:stop] if array.ndim else array
+            else:
+                here = (rows >= start) & (rows < stop)
+                part.view(field)[rows[here] - start] = (
+                    array[here] if array.ndim else array
+                )
+            start = stop
+
+    def _rows_of(self, ids: np.ndarray, mine: np.ndarray) -> np.ndarray:
+        """Return the position in the table of each unique id.
+
+        Raises:
+            KeyError: if the table has no agent with one of the unique ids
+            ValueError: if a unique id is given twice
+        """
+        if len(mine):
+            order = np.argsort(mine)
+            found = np.searchsorted(mine, ids, sorter=order)
+            found[found == len(mine)] = 0
+            rows = order[found]
+            missing = ids[mine[rows] != ids]
+        else:
+            rows = np.empty(0, dtype=np.intp)
+            missing = ids
+        if len(missing):
+            raise self._no_agent(missing)
+        if len(rows) and np.bincount(rows).max() > 1:
+            raise ValueError(
+                "unique_ids names an agent more than once; nothing was written"
+            )
+        return rows
+
+    def _no_agent(self, missing: np.ndarray) -> KeyError:
+        """Return the error for unique ids the table has no agent for."""
+        shown = ", ".join(map(str, missing[:5].tolist()))
+        more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+        return KeyError(
+            f"{self.agent_type.__name__} has no agent with unique_id "
+            f"{shown}{more}; nothing was written"
+        )
+
+
+class AgentTables:
+    """The agent tables of a model, by agent class: ``model.agent_tables``.
+
+    ``model.agent_tables[MoneyAgent]`` is the :class:`AgentTable` of the
+    agents of ``MoneyAgent`` and of its subclasses. The class has to declare
+    ``AgentColumn`` attributes; it needs no agents yet.
+    """
+
+    # without this Python would try tables[0], tables[1], ... for `in` and `for`
+    __iter__ = None
+
+    def __init__(self):
+        """Initialize without agents."""
+        # the rows of each exact class, made when its first agent is
+        self._by_class: dict[type, _ClassTable] = {}
+        self._tables: dict[type, AgentTable] = {}
+
+    def __getitem__[A: Agent](self, agent_class: type[A]) -> AgentTable[A]:
+        """Return the table of an agent class and its subclasses.
+
+        Raises:
+            KeyError: if ``agent_class`` is not a class that declares
+                ``AgentColumn`` attributes
+            TypeError: if the columns of the class are declared wrongly, see
+                :func:`declared_columns`
+        """
+        try:
+            return self._tables[agent_class]
+        except (KeyError, TypeError):
+            pass
+        if not isinstance(agent_class, type):
+            raise KeyError(
+                f"{agent_class!r} is not an agent class; the tables of a model "
+                "are looked up by class, for example model.agent_tables[MoneyAgent]"
+            )
+        declared = declared_columns(agent_class)
+        if not declared:
+            raise KeyError(
+                f"{agent_class.__name__} declares no AgentColumn attributes, for "
+                "example `wealth = AgentColumn(float)` in the class body"
+            )
+        _check_rows(agent_class, declared)
+        table = self._tables[agent_class] = AgentTable(self, agent_class)
+        return table
+
+    def __repr__(self) -> str:
+        """Return a string representation."""
+        classes = ", ".join(
+            f"{agent_class.__name__}: {len(part)}"
+            for agent_class, part in self._by_class.items()
+        )
+        return f"AgentTables({classes})"
+
+    def _add(self, agent: Agent) -> None:
+        """Give a new agent a row with the agents of its class.
 
         Raises:
             TypeError: if a value the agent already has cannot be stored
         """
         agent_class = type(agent)
-        table = self.get(agent_class)
-        if table is None:
-            table = self[agent_class] = AgentTable(agent_class)
-        table.add(agent)
+        part = self._by_class.get(agent_class)
+        if part is None:
+            # kept only if the agent gets its row
+            part = _ClassTable(agent_class)
+            part.add(agent)
+            self._by_class[agent_class] = part
+        else:
+            part.add(agent)
 
-    def remove(self, agent: Agent) -> None:
-        """Remove an agent from the table of its class; it keeps its values."""
-        table = self.get(type(agent))
-        if table is not None and _ROW in agent.__dict__:
-            table.remove(agent)
+    def _remove(self, agent: Agent) -> None:
+        """Take an agent's row away; the agent keeps its values."""
+        part = self._by_class.get(type(agent))
+        if part is not None and _ROW in agent.__dict__:
+            part.remove(agent)
