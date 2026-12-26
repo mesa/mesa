@@ -131,6 +131,21 @@ def test_change_limit(model):
     assert sheep.fired == [(5, 95), (20, 80)]
 
 
+def test_change_limit_when_it_is_reached(model):
+    """The value stays where it is, and doesn't jump to the new limit."""
+
+    class Hungrier(Sheep):
+        def lower_limit(self):
+            self.hungry.limit = 0.5
+            assert self.energy.value == 1
+
+    sheep = Hungrier(model, energy=3, rate=0, limit=1)
+    model.schedule_event(sheep.lower_limit, at=4)
+    sheep.energy.rate = -0.5
+    model.run_for(8)
+    assert sheep.fired == [(5, 0.5)]
+
+
 def test_cancel(model):
     """A canceled threshold never fires and can't be changed."""
     sheep = Sheep(model)

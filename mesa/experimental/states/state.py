@@ -34,7 +34,8 @@ class ContinuousState:
         self._owner = WeakRef(owner)
         self._thresholds: list[Threshold] = []
         self._event: Event | None = None  # fires the thresholds reached next
-        self._next: Threshold | None = None  # one of those
+        # The limit it reaches then, or None if a change passed one
+        self._next: float | None = None
         self._set(value, rate)
 
     @property
@@ -82,11 +83,11 @@ class ContinuousState:
         if (
             value == old
             and self._event is not None
-            and self._next._is_short(self._value)
+            and self._next is not None
             and math.isclose(self._event.time, now, rel_tol=1e-12)
         ):
             # The rate reaches a limit now, but rounding can leave the value just short
-            value = self._next.limit
+            value = self._next
         self._set(value, rate)
 
         if self._event is not None:
@@ -97,13 +98,14 @@ class ContinuousState:
             short = threshold._is_short(self._value)
             threshold._armed |= short or threshold._is_short(old)
             if not short and threshold._armed:
-                until = 0.0
+                until, reached = 0.0, None
             elif short and self._rate != 0 and (self._rate > 0) == threshold.rising:
-                until = (threshold.limit - self._value) / self._rate
+                reached = threshold.limit
+                until = (reached - self._value) / self._rate
             else:
                 continue
             if until < delay:
-                delay, self._next = until, threshold
+                delay, self._next = until, reached
         # On a stopped model time doesn't advance anymore, so nothing is reached
         if math.isfinite(now + delay) and not self.model.stopped:
             self._event = self.model.schedule_event(
@@ -193,9 +195,9 @@ def _fire(state: ContinuousState) -> None:
     The event holds the state, but not the agents behind the callbacks.
     """
     state._event = None
-    if state._next._is_short(state._value):
+    if state._next is not None:
         # It got here by its rate, and rounding can leave it just short of the limit
-        state._set(state._next.limit, state.rate)
+        state._set(state._next, state.rate)
     value = state.value
     reached = [t for t in state._thresholds if t._armed and not t._is_short(value)]
     for threshold in reached:
