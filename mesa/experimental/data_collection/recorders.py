@@ -28,6 +28,7 @@ import weakref
 from abc import ABC, abstractmethod
 from collections import deque
 from dataclasses import dataclass, field
+from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn
 
 import pandas as pd
@@ -299,6 +300,23 @@ def _raise_replaced(name: str, output: Any) -> NoReturn:
     )
 
 
+def _replace_when_free(source: pathlib.Path, target: pathlib.Path) -> None:
+    """Replace ``target`` by ``source``, and wait up to a second if that isn't allowed.
+
+    Windows doesn't replace a file while another program has it open, for example to
+    read the data during a run.
+    """
+    end = monotonic() + 1
+    while True:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if monotonic() >= end:
+                raise
+            sleep(0.01)
+
+
 @contextlib.contextmanager
 def _replace_file(path: pathlib.Path) -> Iterator[pathlib.Path]:
     """Give a temporary path, whose file replaces ``path`` once it is complete.
@@ -308,7 +326,7 @@ def _replace_file(path: pathlib.Path) -> Iterator[pathlib.Path]:
     temporary = path.with_name(f"{path.name}.tmp")
     try:
         yield temporary
-        os.replace(temporary, path)
+        _replace_when_free(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -621,8 +639,11 @@ class JSONRecorder(_FileRecorder):
 
     A file holds a list of rows, each with its ``time``, such as
     ``{"time": 0.0, "unique_id": 1, "wealth": 5}``. Missing values are ``null``.
-    ``pd.read_json(path)`` gives the same values as :meth:`Dataset.to_pandas`, but
-    pandas chooses the types of the columns itself.
+
+    ``pd.read_json(path)`` guesses the types of the columns, so the text ``"01"``
+    becomes the number 1, and it can round the last digits of a float. To get the
+    values as they were recorded, use ``pd.read_json(path, dtype=False,
+    convert_dates=False, precise_float=True)``.
 
     ``record`` creates the file, and raises if there is already one, so give every run
     its own ``output_dir``. Rows are written in batches. After the run, call

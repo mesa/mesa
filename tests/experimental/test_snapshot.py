@@ -11,6 +11,7 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.data_collection import (
+    AgentColumn,
     AgentState,
     BaseState,
     JSONRecorder,
@@ -78,7 +79,7 @@ def test_snapshot_does_not_change_with_the_model(model):
     """A snapshot is a copy, also for the NumPy agent state."""
 
     class Particle(Agent):
-        pass
+        energy = AgentColumn(float)
 
     state = model.states.track_agents_numpy(Particle, "particles", "energy")
     particle = Particle(model)
@@ -443,27 +444,21 @@ def test_numpy_state_types_follow_its_dtype(model):
     """The columns of a NumPy agent state have the type of its dtype."""
 
     class Particle(Agent):
-        pass
+        charge = AgentColumn(np.int32, default=0)
 
-    state = model.states.track_agents_numpy(
-        Particle, "particles", ["charge"], dtype=np.int32
-    )
+    state = model.states.track_agents_numpy(Particle, "particles", ["charge"])
     Particle(model).charge = 3
     snapshot = state.take_snapshot(0)
     assert snapshot.schema.types == [pa.float64(), pa.int64(), pa.int64()]
     state.close()
 
 
-def test_numpy_state_with_dtype_that_cannot_be_stored_raises(model):
-    """A dtype that snapshots can't store is refused when the state is created."""
-
-    class Particle(Agent):
-        pass
-
-    with pytest.raises(TypeError, match="can't be stored"):
-        model.states.track_agents_numpy(
-            Particle, "particles", ["when"], dtype="datetime64[s]"
-        )
+def test_numpy_state_with_dtype_that_cannot_be_stored_raises():
+    """A dtype that snapshots can't store is refused when the column is declared."""
+    with pytest.raises(
+        TypeError, match=r"an AgentColumn can't have dtype datetime64\[s\]"
+    ):
+        AgentColumn("datetime64[s]", default=np.datetime64(0, "s"))
 
 
 def test_table_row_that_does_not_fit_raises_when_added():

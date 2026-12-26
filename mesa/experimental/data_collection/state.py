@@ -657,288 +657,117 @@ class TableState(BaseState):
         self.rows = None
 
 
-def _attribute_key(attribute_name: str) -> str:
-    """Return the key under which an agent stores the state for an attribute."""
-    return f"_mesa_numpy_{attribute_name}"
-
-
 class NumpyAgentState[A: Agent](BaseState):
-    """A NumPy array state for storing agent data.
+    """The NumPy columns of agent attributes declared with ``AgentColumn``.
 
-    Uses swap-with-last removal to keep data contiguous, allowing views. The
-    types of the columns follow from ``dtype``.
+    The state records columns; it does not hold them. They belong to the
+    model: every agent whose class declares columns has a row from the moment
+    it is created, so it does not matter whether the state is created before
+    or after the agents. The state selects the columns of ``fields`` for the
+    agents of ``agent_type`` and of its subclasses. The type of each column
+    follows from the dtype it was declared with.
+
+    To read or change the values of all agents, use the table of the class,
+    with or without a state::
+
+        table = model.agent_tables[MoneyAgent]
+        table.update(lambda t: {"wealth": t["wealth"] + 1})
+
+    Args:
+        name: Name of the state
+        agent_type: The agent class whose columns to select
+        fields: names of attributes declared with ``AgentColumn`` on the class;
+            all declared attributes if None
+        tables: the tables of the model that hold the columns
+
+    Raises:
+        ValueError: if a field is not declared as an ``AgentColumn`` on the
+            class, or has a reserved name
 
     """
 
     reserved_names = BaseState.reserved_names | {"unique_id"}
     _key_columns: ClassVar[dict[str, pa.DataType]] = {"unique_id": pa.int64()}
 
-    _GROWTH_FACTOR = 2.0
-    _MIN_GROWTH = 100
-
-    # (agent class, attribute) -> number of open states relying on the accessor
-    # installed on that class, so closing one model's state does not strip the
-    # accessor from agents of other models that are still running.
-    _accessor_users: ClassVar[Counter] = Counter()
-
     def __init__(
         self,
         name: str,
         agent_type: type[A],
         fields: str | list[str] | None = None,
-        n: int = 100,
-        dtype: np.dtype | type = np.float64,
+        *,
+        tables: AgentTables,
     ):
-        """Initialize the state.
-
-        Args:
-            name: Name of the state
-            agent_type: The agent class to install properties on
-            fields: attribute names to track
-            n: Initial capacity
-            dtype: NumPy dtype for the array
-
-        Raises:
-            ValueError: if no attributes are specified, or one has a reserved name
-            TypeError: if values of ``dtype`` can't be stored in a snapshot
-
-        """
+        """Initialize the state."""
+        declared = declared_columns(agent_type)
+        # its agents would get no rows, and the state would stay empty
+        _check_rows(agent_type, declared)
+        if fields is None:
+            fields = list(declared)
+            if not fields:
+                raise ValueError(
+                    f"{agent_type.__name__} declares no AgentColumn attributes, "
+                    "for example `wealth = AgentColumn(float)` in the class body"
+                )
         fields = _as_list(fields)
-        column_type = to_arrow_type(dtype)
-        super().__init__(name, fields=fields, schema=dict.fromkeys(fields, column_type))
-        self.dtype = dtype
-        self._index_in_table = f"_index_datatable_{name}"
-
-        # Core data storage - always contiguous from 0 to _n_active-1
-        self._agent_data: np.ndarray = np.empty((n, len(self._attributes)), dtype=dtype)
-        self._agent_ids: np.ndarray = np.zeros(n, dtype=int)
-        self._n_active = 0
-
-        # Mappings - index is always position in _agent_data
-        self._index_to_agent: dict[int, A] = {}
-        self._agent_to_index: dict[A, int] = {}
-        self._attribute_to_index: dict[str, int] = {
-            attr: i for i, attr in enumerate(fields)
-        }
-        # Each agent stores, per tracked attribute, the state that owns its row
-        # and the attribute's column. The accessors on the (shared) agent class
-        # resolve storage through it, so several models, a deepcopy, or states
-        # with different names never read each other's arrays.
-        self._agent_entries = [
-            (_attribute_key(attr), (self, j))
-            for attr, j in self._attribute_to_index.items()
+        # a reserved name is reported as such by the base class
+        missing = [
+            field
+            for field in fields
+            if field not in declared and field not in self.reserved_names
         ]
-
-        # Install properties on the agent class
+        if missing:
+            raise ValueError(
+                f"{', '.join(map(repr, missing))} not declared as AgentColumn on "
+                f"{agent_type.__name__}; declare it in the class body, for example "
+                f"`{missing[0]} = AgentColumn(float)`"
+            )
+        self._declared = {
+            field: declared[field] for field in fields if field in declared
+        }
+        super().__init__(
+            name,
+            fields=fields,
+            schema={
+                field: to_arrow_type(column.dtype)
+                for field, column in self._declared.items()
+            },
+        )
         self.agent_type = agent_type
-        self._install_properties()
-
-    def _make_getter_setter(self, attribute_name: str):
-        """Generate getter and setter for the specified attribute."""
-        key = _attribute_key(attribute_name)
-
-        # An agent of this class that is not in a state, such as one in a
-        # model that does not track the class, keeps the value as a plain
-        # attribute.
-        def getter(agent: A):
-            attributes = agent.__dict__
-            try:
-                state, j = attributes[key]
-            except KeyError:
-                try:
-                    return attributes[attribute_name]
-                except KeyError:
-                    raise AttributeError(
-                        f"{type(agent).__name__!r} object has no attribute "
-                        f"{attribute_name!r}"
-                    ) from None
-            return state._agent_data[attributes[state._index_in_table], j]
-
-        def setter(agent: A, value):
-            attributes = agent.__dict__
-            try:
-                state, j = attributes[key]
-            except KeyError:
-                attributes[attribute_name] = value
-                return
-            state._agent_data[attributes[state._index_in_table], j] = value
-
-        return getter, setter
-
-    def _install_properties(self) -> None:
-        """Install properties on the agent class for all attributes."""
-        for attr in self._attributes:
-            setattr(self.agent_type, attr, property(*self._make_getter_setter(attr)))
-            NumpyAgentState._accessor_users[(self.agent_type, attr)] += 1
-
-    def _expand_storage(self) -> None:
-        """Expand the internal array when out of space."""
-        current_size = self._agent_data.shape[0]
-        growth = max(int(current_size * (self._GROWTH_FACTOR - 1)), self._MIN_GROWTH)
-        new_size = current_size + growth
-
-        new_data = np.empty((new_size, len(self._attributes)), dtype=self.dtype)
-        new_data[:current_size] = self._agent_data
-        self._agent_data = new_data
-
-        new_ids = np.zeros(new_size, dtype=int)
-        new_ids[:current_size] = self._agent_ids
-        self._agent_ids = new_ids
-
-    def add_agent(self, agent: A) -> int:
-        """Add an agent to the state.
-
-        Args:
-            agent: The agent to add
-
-        Returns:
-            The index assigned to the agent
-
-        Raises:
-            RuntimeError if the state has been closed.
-
-        """
-        self._check_closed()
-        index = self._n_active
-
-        # Expand if necessary
-        if index >= self._agent_data.shape[0]:
-            self._expand_storage()
-
-        # Store index and owning state on agent
-        attributes = agent.__dict__
-        attributes[self._index_in_table] = index
-        for key, entry in self._agent_entries:
-            attributes[key] = entry
-
-        # A value set before the agent joined (for example before
-        # super().__init__()) is kept as a plain attribute; move it into the array.
-        for attr, j in self._attribute_to_index.items():
-            if attr in attributes:
-                self._agent_data[index, j] = attributes.pop(attr)
-
-        # Update mappings
-
-        self._agent_ids[index] = agent.unique_id
-        self._agent_to_index[agent] = index
-        self._index_to_agent[index] = agent
-        self._n_active += 1
-
-        return index
-
-    def remove_agent(self, agent: A) -> None:
-        """Remove an agent from the state using swap-with-last.
-
-        Args:
-            agent: The agent to remove
-
-        Raises:
-            ValueError if the agent is not in the state
-
-        """
-        self._check_closed()
-        index = agent.__dict__.get(self._index_in_table)
-        if index is None:
-            raise ValueError("agent not in state")
-
-        last_index = self._n_active - 1
-
-        if index != last_index:
-            # Swap data row with last active row
-            self._agent_data[index] = self._agent_data[last_index]
-            self._agent_ids[index] = self._agent_ids[last_index]
-
-            # Update the swapped agent's index
-            swapped_agent = self._index_to_agent[last_index]
-            swapped_agent.__dict__[self._index_in_table] = index
-
-            self._agent_to_index[swapped_agent] = index
-            self._index_to_agent[index] = swapped_agent
-
-        # Remove the agent
-        del self._agent_to_index[agent]
-        del self._index_to_agent[last_index]
-        attributes = agent.__dict__
-        attributes.pop(self._index_in_table, None)
-        for key, _ in self._agent_entries:
-            attributes.pop(key, None)
-        self._n_active -= 1
-
-    @property
-    def data(self) -> np.ndarray:
-        """Return active agent data as a VIEW (no copy).
-
-        Warning:
-            Modifying the returned array modifies the underlying data.
-
-        """
-        self._check_closed()
-        return self._agent_data[: self._n_active]
-
-    @property
-    def data_copy(self) -> np.ndarray:
-        """Return a copy of active agent data."""
-        self._check_closed()
-        return self._agent_data[: self._n_active].copy()
+        self._table = tables[agent_type]
 
     def _collect_columns(self) -> dict[str, Any]:
-        # Views are fine: the snapshot copies them.
-        data = self._agent_data[: self._n_active]
-        columns = {"unique_id": self._agent_ids[: self._n_active]}
-        for attribute, j in self._attribute_to_index.items():
-            columns[attribute] = data[:, j]
-        return columns
+        # One array per column, so each keeps its own dtype. The live arrays
+        # are fine: the snapshot copies them.
+        return self._table._snapshot_columns(self._declared)
 
     @property
     def agent_ids(self) -> np.ndarray:
-        """Return the agent ids as a view (no copy)."""
-        return self._agent_ids[: self._n_active]
+        """Return the unique ids of the agents, in the order they are recorded.
+
+        The array is a new one on every access.
+        """
+        self._check_closed()
+        return self._table.unique_ids
+
+    def close(self):
+        """Close the state. The columns stay with the model and its agents."""
+        super().close()
+        # a closed state that is kept must not keep the model alive
+        self._table = None
 
     @property
     def active_agents(self) -> list[A]:
-        """Return list of all active agents (order matches data rows)."""
+        """Return list of all active agents, in the order they are recorded."""
         self._check_closed()
-        return [self._index_to_agent[i] for i in range(self._n_active)]
-
-    def _reset(self) -> None:
-        """Reset the state to an empty state."""
-        self._agent_to_index.clear()
-        self._index_to_agent.clear()
-        self._n_active = 0
+        return self._table.agents
 
     def __len__(self) -> int:
         """Return the number of active agents."""
-        return self._n_active
+        return 0 if self._table is None else len(self._table)
 
     def __repr__(self) -> str:
         """Return string representation."""
-        return (
-            f"NumpyAgentState(name={self.name!r}, "
-            f"active={self._n_active}, "
-            f"capacity={self._agent_data.shape[0]})"
-        )
-
-    def close(self) -> None:
-        """Close the state and remove properties from agent class."""
-        if self._closed:
-            return
-
-        self._reset()
-        # Remove properties from agent class once no open state relies on them
-        for attr in self._attributes:
-            key = (self.agent_type, attr)
-            NumpyAgentState._accessor_users[key] -= 1
-            if NumpyAgentState._accessor_users[key] <= 0:
-                del NumpyAgentState._accessor_users[key]
-                with suppress(AttributeError):
-                    delattr(self.agent_type, attr)
-        self._closed = True
-
-    def __setstate__(self, state: dict[str, Any]) -> None:
-        """Restore state and reinstall the accessors on the agent class."""
-        self.__dict__.update(state)
-        if not self._closed:
-            self._install_properties()
+        return f"NumpyAgentState(name={self.name!r}, active={len(self)})"
 
 
 class StateRegistry:
@@ -948,9 +777,7 @@ class StateRegistry:
         """Initialize the registry.
 
         Args:
-            model: the model whose states are registered. A NumpyAgentState is
-                refused if the model already has agents of its class, since the
-                state would not include them.
+            model: the model the registry belongs to.
         """
         self.model = model
         self._states = {}
@@ -972,21 +799,15 @@ class StateRegistry:
 
         """
         self._check_name_is_free(state.name)
-        if isinstance(state, NumpyAgentState):
-            self._check_no_agents_of(state.agent_type)
-        self._register(state)
+        self._states[state.name] = state
 
     def create_state(
         self, state_type, name, *args, fields: str | list[str] | None = None, **kwargs
     ) -> State:
         """Create a state of the specified type and add it to the registry."""
-        # Checked before construction, since a NumpyAgentState changes the
-        # agent class when it is created.
         self._check_name_is_free(name)
-        if isinstance(state_type, type) and issubclass(state_type, NumpyAgentState):
-            self._check_no_agents_of(args[0] if args else kwargs["agent_type"])
         state = state_type(name, *args, fields=fields, **kwargs)
-        self._register(state)
+        self._states[name] = state
         return state
 
     def _check_name_is_free(self, name: str) -> None:
@@ -1135,24 +956,44 @@ class StateRegistry:
         agent_type: type[Agent],
         name: str,
         fields: str | list[str] | None = None,
-        n: int = 100,
-        dtype: np.dtype | type = np.float64,
+        **removed: Any,
     ) -> NumpyAgentState:
-        """Track agent fields using NumPy storage.
+        """Track agent attributes that the agent class declares as ``AgentColumn``.
 
         Args:
-            agent_type: The agent class to install properties on
+            agent_type: The agent class; its subclasses are included
             name: Name of the state
-            fields: Attribute names to track
-            n: Initial capacity
-            dtype: NumPy dtype for the array
+            fields: Names of declared attributes; all of them if None
+            removed: ``n`` and ``dtype`` are no longer accepted
 
         Returns:
             The created NumpyAgentState
 
+        Raises:
+            TypeError: if ``n`` or ``dtype`` is passed: the dtype is declared
+                with the column, for example ``wealth = AgentColumn(int,
+                default=1)``, and tables grow as needed
+
         """
+        for keyword in removed:
+            if keyword not in ("n", "dtype"):
+                raise TypeError(
+                    f"track_agents_numpy() got an unexpected keyword argument "
+                    f"{keyword!r}"
+                )
+        if removed:
+            raise TypeError(
+                f"track_agents_numpy() no longer takes {' and '.join(sorted(removed))}: "
+                "the dtype is declared with each attribute on the agent class, "
+                "for example `wealth = AgentColumn(int, default=1)`, and the "
+                "tables grow as needed"
+            )
         return self.create_state(
-            NumpyAgentState, name, agent_type, fields=fields, n=n, dtype=dtype
+            NumpyAgentState,
+            name,
+            agent_type,
+            fields=fields,
+            tables=self.model.agent_tables,
         )
 
     def close(self):

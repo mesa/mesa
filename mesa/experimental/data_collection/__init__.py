@@ -1,5 +1,6 @@
 """New style data collection."""
 
+from .agent_columns import AgentColumn, AgentTable
 from .baserecorder import BaseRecorder, Dataset
 from .recorders import (
     JSONRecorder,
@@ -20,7 +21,9 @@ from .state import (
 )
 
 __all__ = [
+    "AgentColumn",
     "AgentState",
+    "AgentTable",
     "BaseRecorder",
     "BaseState",
     "Dataset",
