@@ -8,6 +8,35 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
+### Portrayal dictionaries removed
+These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
+
+- Returning a dictionary from an agent portrayal function. Return an `AgentPortrayalStyle`.
+- Passing a dictionary to `setup_property_layer`. Pass a `PropertyLayerStyle`, or a function that gets the name of a layer and returns a `PropertyLayerStyle`, or `None` to leave that layer out.
+- Passing a portrayal to `draw_agents` or `draw_property_layer`. Use `setup_agents` and `setup_property_layer` first.
+
+```python
+# Old
+def agent_portrayal(agent):
+    return {"color": "red", "size": 30}
+
+renderer.draw_agents(agent_portrayal)
+renderer.draw_property_layer({"sugar": {"colormap": "viridis", "colorbar": False}})
+
+# New
+def agent_portrayal(agent):
+    return AgentPortrayalStyle(color="red", size=30)
+
+def property_layer_portrayal(layer):
+    if layer == "sugar":
+        return PropertyLayerStyle(colormap="viridis", colorbar=False)
+
+renderer.setup_agents(agent_portrayal).draw_agents()
+renderer.setup_property_layer(property_layer_portrayal).draw_property_layer()
+```
+
+- Ref: [PR #3144](https://github.com/mesa/mesa/pull/3144) (deprecation)
+
 ### Grid movement directions follow the physical x/y axes
 
 `Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree

@@ -110,15 +110,6 @@ def test_matplotlib_backend_collects_agent_data():
     data = mb.collect_agent_data(DummySpace(), agent_portrayal_style)
     assert "loc" in data and data["loc"].shape[0] == 1
 
-    # Test with dict-based portrayal (deprecated, emits FutureWarning)
-    def agent_portrayal_dict(agent):
-        return {"size": 5, "color": "red", "marker": "o"}
-
-    with pytest.warns(FutureWarning):
-        data = mb.collect_agent_data(DummySpace(), agent_portrayal_dict)
-
-    assert "loc" in data and data["loc"].shape[0] == 1
-
 
 @pytest.mark.parametrize(
     ("field", "expected"),
@@ -149,9 +140,8 @@ def test_none_agent_color_matches_matplotlib():
     styles = [
         AgentPortrayalStyle(color="red"),
         AgentPortrayalStyle(color=None),
-        {"color": None, "edgecolors": "black"},
+        AgentPortrayalStyle(color=None, edgecolors="black"),
         AgentPortrayalStyle(),
-        {},
     ]
     space = types.SimpleNamespace(
         agents=[
@@ -163,11 +153,10 @@ def test_none_agent_color_matches_matplotlib():
     ab.space_drawer.get_viz_limits.return_value = (0, 5, 0, 1)
     mb = MatplotlibBackend(space_drawer=MagicMock())
     mb.initialize_canvas()
-    with pytest.warns(FutureWarning):
-        data = ab.collect_agent_data(space, lambda a: a.style)
-        collection = mb.draw_agents(
-            mb.collect_agent_data(space, lambda a: a.style)
-        ).collections[0]
+    data = ab.collect_agent_data(space, lambda a: a.style)
+    collection = mb.draw_agents(
+        mb.collect_agent_data(space, lambda a: a.style)
+    ).collections[0]
 
     for filled in (True, False):
         data["filled"][1:3] = filled
@@ -266,13 +255,11 @@ def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
         agents: ClassVar[list] = [DummyAgent(0), DummyAgent(1)]
 
     def agent_portrayal(agent):
-        portrayal = {"size": 5, "color": "red", "marker": "o", "alpha": 1.0}
-        if agent.kind == 0:
-            portrayal["edgecolors"] = edgecolor
-        return portrayal
+        return AgentPortrayalStyle(
+            size=5, color="red", edgecolors=edgecolor if agent.kind == 0 else None
+        )
 
-    with pytest.warns(FutureWarning):
-        data = mb.collect_agent_data(DummySpace(), agent_portrayal)
+    data = mb.collect_agent_data(DummySpace(), agent_portrayal)
 
     expected_edgecolor = to_rgba(edgecolor)
     assert data["edgecolors"].tolist() == [expected_edgecolor, None]
@@ -299,13 +286,11 @@ def test_matplotlib_backend_default_color_with_partial_edgecolors():
         agents: ClassVar[list] = [DummyAgent(0), DummyAgent(1)]
 
     def agent_portrayal(agent):
-        portrayal = {"size": 5, "color": None, "marker": "o", "alpha": 1.0}
-        if agent.kind == 0:
-            portrayal["edgecolors"] = "black"
-        return portrayal
+        return AgentPortrayalStyle(
+            size=5, color=None, edgecolors="black" if agent.kind == 0 else None
+        )
 
-    with pytest.warns(FutureWarning):
-        data = mb.collect_agent_data(DummySpace(), agent_portrayal)
+    data = mb.collect_agent_data(DummySpace(), agent_portrayal)
 
     # Should not raise KeyError on 'c' when all agents have color=None
     collection = mb.draw_agents(data).collections[0]
@@ -1638,15 +1623,6 @@ def test_altair_backend_collects_agent_data():
     assert data["color"][0] == "#ff7f0e"
     assert "loc" in data and data["loc"].shape[0] == 1
 
-    # Test with dict-based portrayal (deprecated, emits FutureWarning)
-    def agent_portrayal_dict(agent):
-        return {"size": 5, "color": "red", "marker": "o"}
-
-    with pytest.warns(FutureWarning):
-        data = ab.collect_agent_data(DummySpace(), agent_portrayal_dict)
-
-    assert "loc" in data and data["loc"].shape[0] == 1
-
 
 def test_altair_backend_collects_agent_data_marker_mapping():
     """Test collect_agent_data maps markers to Altair shapes."""
@@ -1922,28 +1898,6 @@ def test_backend_collect_agent_data_projects_3d_continuous_positions(backend_cls
     assert data["loc"].shape == (2, 2)
     np.testing.assert_allclose(data["loc"][:, 0], [0.1, 0.4])
     np.testing.assert_allclose(data["loc"][:, 1], [0.2, 0.5])
-
-
-@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
-def test_backend_collect_agent_data_warns_once_for_dict_portrayal(backend_cls):
-    """The dict portrayal FutureWarning is emitted once per call, not per agent."""
-    backend = backend_cls(space_drawer=MagicMock())
-
-    class DummyAgent:
-        position = (0, 0)
-        cell = types.SimpleNamespace(coordinate=(0, 0))
-
-    class DummySpace:
-        agents: ClassVar[list] = [DummyAgent() for _ in range(5)]
-
-    def agent_portrayal_dict(agent):
-        return {"size": 5, "color": "red", "marker": "o"}
-
-    with pytest.warns(FutureWarning) as record:
-        data = backend.collect_agent_data(DummySpace(), agent_portrayal_dict)
-
-    assert len([w for w in record if issubclass(w.category, FutureWarning)]) == 1
-    assert data["loc"].shape[0] == 5
 
 
 def test_backends_handle_errors():

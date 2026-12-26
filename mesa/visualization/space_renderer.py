@@ -250,13 +250,13 @@ class SpaceRenderer:
         return self
 
     def setup_property_layer(
-        self, property_layer_portrayal: Callable | dict | PropertyLayerStyle
+        self, property_layer_portrayal: Callable | PropertyLayerStyle
     ) -> SpaceRenderer:
         """Setup property layers on the space without drawing.
 
         Args:
-            property_layer_portrayal (Callable | dict | PropertyLayerStyle): A PropertyLayerStyle,
-                a function that produces a PropertyLayerStyle instance, or a dictionary specifying portrayal parameters.
+            property_layer_portrayal (Callable | PropertyLayerStyle): A PropertyLayerStyle,
+                or a function that produces a PropertyLayerStyle instance.
 
         Returns:
             SpaceRenderer: The current instance for method chaining.
@@ -327,26 +327,15 @@ class SpaceRenderer:
         self._structure_enabled = True
         return self.space_mesh
 
-    def draw_agents(self, agent_portrayal=None, **kwargs):
+    def draw_agents(self, **kwargs):
         """Draw agents on the space.
 
         Args:
-            agent_portrayal: (Deprecated) Function that takes an agent and returns AgentPortrayalStyle.
-                            Use setup_agents() instead.
             **kwargs: (Deprecated) Additional keyword arguments for drawing.
 
         Returns:
             The visual representation of the agents.
         """
-        if agent_portrayal is not None:
-            warnings.warn(
-                "Passing agent_portrayal to draw_agents() is deprecated and will be removed in Mesa 4.0. "
-                "Use setup_agents(agent_portrayal, **kwargs) before calling draw_agents()."
-                "See https://mesa.readthedocs.io/latest/migration_guide.html#passing-portrayal-arguments-to-draw-methods",
-                FutureWarning,
-                stacklevel=2,
-            )
-            self.agent_portrayal = agent_portrayal
         if kwargs:
             warnings.warn(
                 "Passing kwargs to draw_agents() is deprecated. "
@@ -376,13 +365,8 @@ class SpaceRenderer:
         )
         return self.agent_mesh
 
-    def draw_property_layer(self, property_layer_portrayal=None):
+    def draw_property_layer(self):
         """Draw property layers on the space.
-
-        Args:
-            property_layer_portrayal: (Deprecated) A PropertyLayerStyle, a function that produces
-            a PropertyLayerStyle instance, or a dictionary specifying portrayal parameters.
-            Use setup_property_layer() instead.
 
         Returns:
             The visual representation of the property layers.
@@ -390,66 +374,13 @@ class SpaceRenderer:
         Raises:
             Exception: If no property layers are found on the space.
         """
-        if property_layer_portrayal is not None:
-            warnings.warn(
-                "Passing property_layer_portrayal to draw_property_layer() is deprecated and will be removed in Mesa 4.0. "
-                "Use setup_property_layer(property_layer_portrayal) before calling draw_property_layer()."
-                "See https://mesa.readthedocs.io/latest/migration_guide.html#passing-portrayal-arguments-to-draw-methods",
-                FutureWarning,
-                stacklevel=2,
-            )
-            self.property_layer_portrayal = property_layer_portrayal
-
         # Import here to avoid circular imports
         from mesa.visualization.components import PropertyLayerStyle  # noqa: PLC0415
-
-        def _dict_to_callable(portrayal_dict):
-            """Convert legacy dict portrayal to callable.
-
-            Args:
-                portrayal_dict (dict): Dictionary with portrayal parameters.
-
-            Returns:
-                Callable: Function that returns PropertyLayerStyle.
-            """
-
-            def style_callable(layer_object):
-                layer_name = layer_object
-                params = portrayal_dict.get(layer_name)
-
-                warnings.warn(
-                    (
-                        "The property_layer_portrayal dict is deprecated and will be removed in Mesa 4.0. "
-                        "Please use a callable that returns a PropertyLayerStyle instance instead. "
-                        "For more information, refer to the migration guide: "
-                        "https://mesa.readthedocs.io/latest/migration_guide.html#defining-portrayal-components"
-                    ),
-                    FutureWarning,
-                    stacklevel=2,
-                )
-
-                if params is None:
-                    return None
-
-                return PropertyLayerStyle(
-                    color=params.get("color"),
-                    colormap=params.get("colormap"),
-                    alpha=params.get("alpha", PropertyLayerStyle.alpha),
-                    vmin=params.get("vmin"),
-                    vmax=params.get("vmax"),
-                    colorbar=params.get("colorbar", PropertyLayerStyle.colorbar),
-                )
-
-            return style_callable
 
         property_layers = self.space.property_layers
 
         # Convert portrayal to callable if needed
-        if isinstance(self.property_layer_portrayal, dict):
-            self.property_layer_portrayal = _dict_to_callable(
-                self.property_layer_portrayal
-            )
-        elif isinstance(self.property_layer_portrayal, PropertyLayerStyle):
+        if isinstance(self.property_layer_portrayal, PropertyLayerStyle):
             # Capture the style instance to avoid circular reference
             style = self.property_layer_portrayal
             self.property_layer_portrayal = lambda _: style
