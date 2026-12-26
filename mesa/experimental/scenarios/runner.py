@@ -541,12 +541,15 @@ def _run(
             if len(failures) > allowed:
                 break
     else:
-        futures = {
-            executor.submit(_safe_call, config, scenario, writer): scenario
-            for scenario in scenarios
-        }
-        unrecorded = set(futures)
+        futures: dict[Future, Scenario] = {}
         try:
+            # Inside the try, because the first runs can start, and an interrupt can
+            # come, before all runs are submitted
+            for scenario in scenarios:
+                futures[executor.submit(_safe_call, config, scenario, writer)] = (
+                    scenario
+                )
+            unrecorded = set(futures)
             for future in _bar(as_completed(futures)):
                 unrecorded.discard(future)
                 _record(futures[future], _get_result(future))
