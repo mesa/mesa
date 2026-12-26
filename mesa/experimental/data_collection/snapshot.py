@@ -1,9 +1,9 @@
-"""Snapshots of datasets and the rules for the values in them.
+"""Snapshots of states and the rules for the values in them.
 
-A snapshot is a copy of a dataset at one moment, stored as a
+A snapshot is a copy of a state at one moment, stored as a
 :class:`pyarrow.RecordBatch`. Its first column is ``time``, the moment the
 snapshot was taken. For agent data the next column is ``unique_id``. After that
-come the fields of the dataset.
+come the fields of the state.
 
 Each cell holds a number, a boolean, a string, or a missing value. Integers are
 stored as int64 and floats as float64. Members of a plain Enum are stored by
@@ -14,8 +14,8 @@ missing in a float column, where it is stored as a missing value, so a snapshot
 never contains NaN. In a column of strings or other non-float values, NaN raises
 a ``TypeError``, so use ``None`` there for a missing value.
 
-The type of each column is fixed by the dataset's schema. A schema is either
-passed when the dataset is created or derived from the data. A column whose
+The type of each column is fixed by the state's schema. A schema is either
+passed when the state is created or derived from the data. A column whose
 values are all missing so far has Arrow's null type, until its first real value
 fixes its type. From then on, a value that doesn't fit that type raises a
 ``TypeError``, so the first snapshot taken decides the type of every column the
@@ -121,8 +121,7 @@ def to_arrow_schema(
     unknown = set(given) - set(columns)
     if unknown:
         raise ValueError(
-            f"the schema has columns that aren't fields of the dataset: "
-            f"{sorted(unknown)}"
+            f"the schema has columns that aren't fields of the state: {sorted(unknown)}"
         )
 
     fields = []

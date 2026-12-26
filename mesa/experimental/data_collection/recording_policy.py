@@ -1,7 +1,7 @@
-"""RecordingPolicy, which decides when a dataset is recorded.
+"""RecordingPolicy, which decides when a state is recorded.
 
 A policy defines a fixed grid of recording times, ``start_time + k * interval``
-for k = 0, 1, 2, ..., up to ``end_time``. Each time is computed from
+for k = 0, 1, 2, ..., up to ``end_time``. Without an interval there are none. Each time is computed from
 ``start_time``, so rounding errors don't build up over a long run.
 
 A recorder asks the policy which grid times are due whenever model time is about
@@ -12,7 +12,7 @@ run pauses, for example between two ``run_until`` calls, therefore doesn't
 change which times are recorded.
 
 A policy doesn't change after it is created, so one policy can be shared by
-several datasets and recorders. What has been recorded so far is kept by the
+several states and recorders. What has been recorded so far is kept by the
 recorder, not by the policy.
 """
 
@@ -30,10 +30,13 @@ _TIME_TOLERANCE = 1e-9
 
 @dataclass(frozen=True)
 class RecordingPolicy:
-    """When to record a dataset.
+    """When to record a state.
 
     Attributes:
-        interval: time between two recordings.
+        interval: time between two recordings, or None to record nothing
+            automatically. The state is then only recorded when you call
+            ``record_now()`` of the recorder, and the other arguments can't be
+            used.
         start_time: the first time to record.
         end_time: the last time that can be recorded, or None to record until
             the run ends.
@@ -49,10 +52,10 @@ class RecordingPolicy:
             recorded until an event has run.
 
     If the run is stopped between two recording times, the rows of a table
-    dataset that aren't recorded yet are stored too, with the time of the stop
+    state that aren't recorded yet are stored too, with the time of the stop
     as their ``time``. This isn't done if the run stops before ``start_time`` or
     after ``end_time``, which drops every row added since the last recording
-    time, also the rows added before ``end_time``: a table dataset doesn't time
+    time, also the rows added before ``end_time``: a table state doesn't time
     its rows, so they can only be given the time of the stop.
 
     Examples:
@@ -64,18 +67,33 @@ class RecordingPolicy:
 
             RecordingPolicy(interval=5, start_time=100, end_time=500)
 
-        Share one policy between datasets::
+        Share one policy between states::
 
             weekly = RecordingPolicy(interval=7)
+
+        Only record when ``recorder.record_now()`` is called::
+
+            RecordingPolicy(interval=None)
     """
 
-    interval: int | float = 1
+    interval: int | float | None = 1
     start_time: int | float = 0
     end_time: int | float | None = None
     repeat_unchanged: bool = True
 
     def __post_init__(self):
         """Check the policy."""
+        if self.interval is None:
+            if (self.start_time, self.end_time, self.repeat_unchanged) != (
+                0,
+                None,
+                True,
+            ):
+                raise ValueError(
+                    "with interval=None nothing is recorded automatically, so "
+                    "start_time, end_time and repeat_unchanged can't be used"
+                )
+            return
         check_time(self.interval, "interval")
         check_time(self.start_time, "start_time")
         if self.end_time is not None:
@@ -114,8 +132,10 @@ class RecordingPolicy:
 
         Returns:
             The due grid times, in order. With ``repeat_unchanged=False``, at most
-            the first of them.
+            the first of them. Without an interval, there are none.
         """
+        if self.interval is None:
+            return []
         tolerance = _TIME_TOLERANCE
 
         # the first grid index at or after current_time, within the tolerance
@@ -154,9 +174,11 @@ class RecordingPolicy:
         """Return the grid time that ``time`` is within the tolerance of, if any.
 
         Otherwise ``time`` itself is returned. Used so that a snapshot taken by
-        ``collect()`` at, say, 0.30000000000000004 has the same time as the grid
+        ``record_now()`` at, say, 0.30000000000000004 has the same time as the grid
         time 0.3, and replaces it or is replaced by it.
         """
+        if self.interval is None:
+            return time
         index = max(0, self._find_index(time))
         grid_time = self._find_time(index)
         if abs(grid_time - time) <= _TIME_TOLERANCE:
