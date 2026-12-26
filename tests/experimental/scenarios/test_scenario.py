@@ -772,3 +772,53 @@ def test_scenario_defaults_exclude_private_and_undefined_attributes():
     assert dict(scenario) == {"speed": 5.0}
     assert "_internal" not in dict(scenario)
     assert "undefined" not in dict(scenario)
+
+
+def test_scenario_unannotated_defaults_are_saved():
+    """Collect unannotated class-level defaults alongside annotated ones."""
+
+    class BaseCity(Scenario):
+        base_tax = 0.1
+
+    class City(BaseCity):
+        people: int = 10
+        tax = 0.2
+
+    scenario = City(rng=1)
+    assert scenario.tax == 0.2
+    assert scenario.base_tax == 0.1
+    assert dict(scenario) == {"base_tax": 0.1, "people": 10, "tax": 0.2}
+    assert scenario.to_dict()["parameters"] == {
+        "base_tax": 0.1,
+        "people": 10,
+        "tax": 0.2,
+    }
+
+    overridden = City(rng=1, tax=0.5)
+    assert dict(overridden) == {"base_tax": 0.1, "people": 10, "tax": 0.5}
+
+
+def test_scenario_unannotated_defaults_skip_private_methods_and_descriptors():
+    """Do not treat private attrs, methods, or descriptors as parameters."""
+
+    class MyScenario(Scenario):
+        tax = 0.2
+        _secret = 99
+
+        def helper(self):
+            return self.tax * 2
+
+        @classmethod
+        def from_tax(cls, tax):
+            return cls(rng=1, tax=tax)
+
+        @staticmethod
+        def util():
+            return 1
+
+        @property
+        def label(self):
+            return "city"
+
+    scenario = MyScenario(rng=1)
+    assert dict(scenario) == {"tax": 0.2}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import types
 import warnings
 from collections import defaultdict
 from functools import partial
@@ -130,6 +131,17 @@ class Scenario:
             for key in annotations:
                 if hasattr(cls, key) and not key.startswith("_"):
                     defaults[key] = getattr(cls, key)
+            for key, value in base.__dict__.items():
+                if (
+                    key in defaults
+                    or key.startswith("_")
+                    or isinstance(
+                        value,
+                        (types.FunctionType, classmethod, staticmethod, property),
+                    )
+                ):
+                    continue
+                defaults[key] = getattr(cls, key)
 
         cls._scenario_defaults = defaults
 
