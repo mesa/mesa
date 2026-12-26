@@ -70,6 +70,8 @@ def _to_json_native(value: Any) -> Any:
     """Return a bit generator state with NumPy arrays and scalars as JSON-native types."""
     if isinstance(value, dict):
         return {key: _to_json_native(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_json_native(item) for item in value]
     if isinstance(value, np.ndarray):
         return value.tolist()
     if isinstance(value, np.generic):
