@@ -1,7 +1,7 @@
-"""RecordingPolicy, which decides when a dataset is recorded.
+"""RecordingPolicy, which decides when a state is recorded.
 
 A policy defines a fixed grid of recording times, ``start_time + k * interval``
-for k = 0, 1, 2, ..., up to ``end_time``. Each time is computed from
+for k = 0, 1, 2, ..., up to ``end_time``. Without an interval there are none. Each time is computed from
 ``start_time``, so rounding errors don't build up over a long run.
 
 A recorder asks the policy which grid times are due whenever model time is about
@@ -12,7 +12,7 @@ run pauses, for example between two ``run_until`` calls, therefore doesn't
 change which times are recorded.
 
 A policy doesn't change after it is created, so one policy can be shared by
-several datasets and recorders. What has been recorded so far is kept by the
+several states and recorders. What has been recorded so far is kept by the
 recorder, not by the policy.
 """
 
@@ -25,15 +25,32 @@ from mesa.utils import check_time
 
 # Tolerance for comparing times with grid times. To be replaced by the shared
 # handling of floating point time (#4145), as is the rounding of grid times.
-_TIME_TOLERANCE = 1e-9
+TIME_TOLERANCE = 1e-9
+
+
+def find_grid_time(index: int, start: float, interval: float) -> float:
+    """Return ``start + index * interval``.
+
+    Rounded to 12 decimals, so that, for example, the time with index 3 and interval
+    0.1 is 0.3 rather than 0.30000000000000004.
+    """
+    return round(float(start + index * interval), 12)
+
+
+def find_first_index(time: float, start: float, interval: float) -> int:
+    """Return the index of the first grid time that doesn't lie before ``time``."""
+    return max(0, math.ceil((time - TIME_TOLERANCE - start) / interval))
 
 
 @dataclass(frozen=True)
 class RecordingPolicy:
-    """When to record a dataset.
+    """When to record a state.
 
     Attributes:
-        interval: time between two recordings.
+        interval: time between two recordings, or None to record nothing
+            automatically. The state is then only recorded when you call
+            ``record_now()`` of the recorder, and the other arguments can't be
+            used.
         start_time: the first time to record.
         end_time: the last time that can be recorded, or None to record until
             the run ends.
@@ -48,12 +65,9 @@ class RecordingPolicy:
             model. A change made by hand while the model is paused is not
             recorded until an event has run.
 
-    If the run is stopped between two recording times, the rows of a table
-    dataset that aren't recorded yet are stored too, with the time of the stop
-    as their ``time``. This isn't done if the run stops before ``start_time`` or
-    after ``end_time``, which drops every row added since the last recording
-    time, also the rows added before ``end_time``: a table dataset doesn't time
-    its rows, so they can only be given the time of the stop.
+    If the run is stopped between two recording times, nothing is recorded for the
+    time of the stop. To keep that state too, call ``record_now()`` on the recorder
+    in a handler of the ``RUN_ENDED`` signal of the model.
 
     Examples:
         Record every time unit, from time 0::
@@ -64,18 +78,33 @@ class RecordingPolicy:
 
             RecordingPolicy(interval=5, start_time=100, end_time=500)
 
-        Share one policy between datasets::
+        Share one policy between states::
 
             weekly = RecordingPolicy(interval=7)
+
+        Only record when ``recorder.record_now()`` is called::
+
+            RecordingPolicy(interval=None)
     """
 
-    interval: int | float = 1
+    interval: int | float | None = 1
     start_time: int | float = 0
     end_time: int | float | None = None
     repeat_unchanged: bool = True
 
     def __post_init__(self):
         """Check the policy."""
+        if self.interval is None:
+            if (self.start_time, self.end_time, self.repeat_unchanged) != (
+                0,
+                None,
+                True,
+            ):
+                raise ValueError(
+                    "with interval=None nothing is recorded automatically, so "
+                    "start_time, end_time and repeat_unchanged can't be used"
+                )
+            return
         check_time(self.interval, "interval")
         check_time(self.start_time, "start_time")
         if self.end_time is not None:
@@ -114,15 +143,13 @@ class RecordingPolicy:
 
         Returns:
             The due grid times, in order. With ``repeat_unchanged=False``, at most
-            the first of them.
+            the first of them. Without an interval, there are none.
         """
-        tolerance = _TIME_TOLERANCE
+        if self.interval is None:
+            return []
+        tolerance = TIME_TOLERANCE
 
-        # the first grid index at or after current_time, within the tolerance
-        index = max(
-            0,
-            math.ceil((current_time - tolerance - self.start_time) / self.interval),
-        )
+        index = find_first_index(current_time, self.start_time, self.interval)
         if last_time is not None:
             index = max(index, self._find_index(last_time) + 1)
 
@@ -143,23 +170,21 @@ class RecordingPolicy:
         return due
 
     def _find_time(self, index: int) -> float:
-        """Return the grid time with the given index.
-
-        Rounded to 12 decimals, so that, for example, the grid time with index 3
-        and interval 0.1 is 0.3 rather than 0.30000000000000004.
-        """
-        return round(float(self.start_time + index * self.interval), 12)
+        """Return the grid time with the given index."""
+        return find_grid_time(index, self.start_time, self.interval)
 
     def _align_time(self, time: float) -> float:
         """Return the grid time that ``time`` is within the tolerance of, if any.
 
         Otherwise ``time`` itself is returned. Used so that a snapshot taken by
-        ``collect()`` at, say, 0.30000000000000004 has the same time as the grid
+        ``record_now()`` at, say, 0.30000000000000004 has the same time as the grid
         time 0.3, and replaces it or is replaced by it.
         """
+        if self.interval is None:
+            return time
         index = max(0, self._find_index(time))
         grid_time = self._find_time(index)
-        if abs(grid_time - time) <= _TIME_TOLERANCE:
+        if abs(grid_time - time) <= TIME_TOLERANCE:
             return grid_time
         return time
 
