@@ -2861,17 +2861,23 @@ def test_clearing_and_recording_by_hand(recorder_cls, tmp_path):
 
 @pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
 @pytest.mark.parametrize("stop_at", [None, 13, 15])
-def test_recording_in_stop_keeps_the_last_rows(recorder_cls, stop_at, tmp_path):
-    """A model can record in stop(), also if it stops itself."""
+def test_recording_when_the_run_ends_keeps_the_last_rows(
+    recorder_cls, stop_at, tmp_path
+):
+    """This also has the rows that are added after stop() in the same step."""
 
-    class _RecordsAtStop(ArrivalModel):
-        def stop(self):
+    class _RecordsAtEnd(ArrivalModel):
+        def step(self):
+            if self.time == self.stop_at:
+                self.stop()
+            super().step()
+
+        def record_end(self, signal):
             self.recorder.record_now()
-            super().stop()
 
-    model = _RecordsAtStop(
-        recorder_cls, tmp_path, Schedule(interval=5), stop_at=stop_at, interval=5
-    )
+    model = _RecordsAtEnd(recorder_cls, tmp_path, Schedule(interval=5), interval=5)
+    model.stop_at = stop_at
+    model.observe("model", ModelSignals.RUN_ENDED, model.record_end)
     model.run_until(17)
     model.stop()
     rows = [nr for group in model.read_rows().values() for nr in group]

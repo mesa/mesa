@@ -140,16 +140,24 @@ The `time` column holds the time of the recording. If you need the time at which
 
 A `Recorder` or `JSONRecorder` can keep only the last snapshots of each dataset with `window_size`. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, call `recorder.record_now()` before `model.stop()`. You can do this in the model itself, which also works if the model stops itself or if you use `run_scenarios`:
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, let the model record when it sends the `RUN_ENDED` signal. This also works with `run_scenarios`:
 
 ```python
+from mesa.experimental.mesa_signals import ModelSignals
+
+
 class MyModel(Model):
-    def stop(self):
-        self.recorder.record_now()
-        super().stop()
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.data_recorder = Recorder(self)
+        ...  # make the states and record them
+        self.observe("model", ModelSignals.RUN_ENDED, self.record_end)
+
+    def record_end(self, signal):
+        self.data_recorder.record_now()
 ```
 
-If a model stops itself, call `self.stop()` as the last thing in the step. Changes after it, such as added rows, are not in this recording.
+Don't call `record_now()` just before `stop()` instead. If an agent stops the model during a step, the rest of that step still runs, and what the other agents do is then not in the recording. `RUN_ENDED` is sent after that step.
 
 The first row, at time 0, is written when time first advances, not when the recorder is created.
 

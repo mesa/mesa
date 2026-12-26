@@ -66,9 +66,8 @@ class RecordingPolicy:
             recorded until an event has run.
 
     If the run is stopped between two recording times, nothing is recorded for the
-    time of the stop. Call ``record_now()`` on the recorder before stopping the
-    model to keep that state too, for example in a ``stop`` method of your model
-    that then calls ``super().stop()``.
+    time of the stop. To keep that state too, call ``record_now()`` on the recorder
+    in a handler of the ``RUN_ENDED`` signal of the model.
 
     Examples:
         Record every time unit, from time 0::

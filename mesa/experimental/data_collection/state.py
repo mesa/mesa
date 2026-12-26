@@ -479,9 +479,13 @@ class TableState(BaseState):
         Also record the rows since the last recording when the run stops::
 
             class MyModel(Model):
-                def stop(self):
+                def __init__(self):
+                    super().__init__()
+                    self.recorder = Recorder(self)
+                    self.observe("model", ModelSignals.RUN_ENDED, self.record_end)
+
+                def record_end(self, signal):
                     self.recorder.record_now()
-                    super().stop()
 
     """
 
