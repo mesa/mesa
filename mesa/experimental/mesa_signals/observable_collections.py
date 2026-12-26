@@ -89,14 +89,6 @@ class SignalingList(_HasOwner, MutableSequence[Any]):
         self.name: str = name
         self.data = list(iterable)
 
-    def __getstate__(self):
-        """Return the state for pickle and deepcopy, which can't copy a weak reference."""
-        return self.owner, self.name, self.data
-
-    def __setstate__(self, state):
-        """Restore the state."""
-        self.owner, self.name, self.data = state
-
     def _snapshot_if_batching(self):
         """Snapshot list state into the batch context before the first mutation."""
         owner = self.owner
