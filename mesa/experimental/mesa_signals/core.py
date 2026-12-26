@@ -39,7 +39,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     SignalType,
     _has_changed,
 )
-from mesa.utils import create_callable_reference
+from mesa.utils import WeakRef, create_callable_reference
 
 from .signal_types import ObservableSignals
 
@@ -290,7 +290,7 @@ class _HasOwner:
 
     @owner.setter
     def owner(self, owner: HasEmitters | None) -> None:
-        self._owner_ref = weakref.ref(owner) if owner is not None else None
+        self._owner_ref = WeakRef(owner) if owner is not None else None
 
 
 class ComputedState(_HasOwner):
