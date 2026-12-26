@@ -29,6 +29,7 @@ from mesa.experimental.data_collection import (
     RecordingPolicy,
     SQLRecorder,
 )
+from mesa.experimental.data_collection.recorders import _JSONFile
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 from mesa.time import Schedule
@@ -2440,15 +2441,76 @@ def test_close_writes_everything_and_stops_recording(recorder_cls, tmp_path):
     model.stop()
     assert _read_output(tmp_path) == [1, 1]
 
-    # also if the recorder was cleared, which deletes its own file
-    fourth = _Run(ParquetRecorder, tmp_path, 4)
-    fourth.run_for(1)
-    fourth.read_runs()
-    fourth.recorder.clear()
-    fourth.run_for(2)
-    del fourth
-    gc.collect()
-    assert _read() == [4, 4]
+
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
+def test_with_block_closes_the_recorder(recorder_cls, tmp_path):
+    """The recorder is closed at the end of a with block, also after an error."""
+    model = _Run(recorder_cls, tmp_path, 1)
+    with pytest.raises(RuntimeError, match="boom"), model.recorder as recorder:
+        assert recorder is model.recorder
+        model.run_for(2)
+        raise RuntimeError("boom")
+    assert _read_output(tmp_path) == [1, 1]
+    with pytest.raises(RuntimeError, match="has been closed"):
+        model.read_runs()
+
+
+@pytest.mark.parametrize("recorder_cls", OUTPUT_RECORDERS)
+@pytest.mark.parametrize(
+    "use",
+    [
+        lambda model: model.read_runs(),
+        lambda model: model.recorder.clear(),
+        lambda model: model.recorder.summary(),
+        lambda model: model.recorder.record_now(),
+        lambda model: model.recorder.record(model.states["runs"], name="again"),
+    ],
+    ids=["read", "clear", "summary", "record_now", "record"],
+)
+def test_closed_recorder_raises(recorder_cls, use, tmp_path):
+    """A closed recorder can't be used, whatever its kind of output."""
+    model = _Run(recorder_cls, tmp_path, 1)
+    model.recorder.close()
+    with pytest.raises(RuntimeError, match="this recorder has been closed"):
+        use(model)
+
+
+@pytest.mark.parametrize("recorder_cls", [JSONRecorder, ParquetRecorder])
+def test_failed_write_leaves_the_file_and_the_rows(recorder_cls, tmp_path, monkeypatch):
+    """If writing fails halfway, nothing is lost and writing can be tried again."""
+    model = _Run(recorder_cls, tmp_path, 1)
+    model.run_for(2)
+    model.read_runs()
+    (path,) = tmp_path.iterdir()
+    before = path.read_bytes()
+    model.run_number = 2
+    model.run_for(1)
+
+    if recorder_cls is JSONRecorder:
+        write_at = _JSONFile._write_at
+
+        def fail(f, start, data):
+            monkeypatch.undo()  # putting back the old end works
+            write_at(f, start, data[: len(data) // 2])
+            raise OSError("disk full")
+
+        monkeypatch.setattr(_JSONFile, "_write_at", staticmethod(fail))
+    else:
+
+        def fail(table, where, **kwargs):
+            Path(where).write_bytes(b"half")
+            raise OSError("disk full")
+
+        monkeypatch.setattr(pq, "write_table", fail)
+
+    with pytest.raises(OSError, match="disk full"):
+        model.recorder.close()
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == before
+
+    model.recorder.close()
+    assert _read_output(tmp_path) == [1, 1, 2]
 
 
 # ============================================================
