@@ -499,12 +499,37 @@ def _grid_model(grid_class, shape):
     return model
 
 
-@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def _continuous_model(shape):
+    model = mesa.Model(rng=42)
+    model.space = ContinuousSpace([[0, side] for side in shape], random=model.random)
+    ContinuousSpaceAgent(model, model.space, position=[1] * len(shape))
+    return model
+
+
+def _voronoi_model(shape):
+    model = mesa.Model(rng=42)
+    width, height = shape
+    centroids = [[0, 0], [width, 0], [0, height], [width, height]]
+    model.grid = VoronoiGrid(centroids, random=model.random)
+    CellAgent(model).cell = model.grid[0]
+    return model
+
+
+@pytest.mark.parametrize(
+    "make_model",
+    [
+        lambda shape: _grid_model(OrthogonalMooreGrid, shape),
+        lambda shape: _grid_model(HexGrid, shape),
+        _continuous_model,
+        _voronoi_model,
+    ],
+    ids=["orthogonal", "hex", "continuous", "voronoi"],
+)
 @pytest.mark.parametrize("shape", [(10, 10), (20, 10), (6, 12)])
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_grid_cells_keep_their_proportions(backend, shape, grid_class):
+def test_spaces_keep_their_proportions(backend, shape, make_model):
     """A unit in x and in y take the same number of pixels in both backends."""
-    model = _grid_model(grid_class, shape)
+    model = make_model(shape)
     sr = SpaceRenderer(model, backend=backend)
     sr.setup_agents(lambda _: AgentPortrayalStyle())
     sr.render()
@@ -526,6 +551,21 @@ def test_grid_cells_keep_their_proportions(backend, shape, grid_class):
         width, height = sizes.pop()
 
     assert width / (xmax - xmin) == pytest.approx(height / (ymax - ymin), rel=0.01)
+
+
+def test_altair_layers_have_the_size_of_the_viz_dims_after_a_reset():
+    """A new space is drawn with the configured dimensions from the first layer on."""
+    shape = (100, 40, 200)
+    sr = SpaceRenderer(_continuous_model(shape), backend="altair")
+    sr.setup_structure(viz_dims=(0, 2)).setup_agents(lambda _: AgentPortrayalStyle())
+    sr.render()
+
+    # As in SolaraViz, which draws and layers the parts itself
+    sr.space = _continuous_model(shape).space
+    layers = [sr.draw_structure(), sr.draw_agents()]
+
+    assert [(layer.width, layer.height) for layer in layers] == [(175, 350)] * 2
+    alt.layer(*layers).to_dict()
 
 
 def test_altair_grid_chart_fits_the_default_box():
@@ -642,8 +682,8 @@ def test_altair_different_chart_sizes_for_structure_and_agents_raise():
         sr.render()
 
 
-def test_altair_chart_size_is_unchanged_for_other_spaces():
-    """Only grids keep their proportions, other spaces fill the default box."""
+def test_altair_network_fills_the_default_box():
+    """A network has no distances to keep in proportion."""
     model = mesa.Model(rng=42)
     network = Network(nx.path_graph(4), random=model.random)
 

@@ -134,7 +134,7 @@ class SpaceRenderer:
         )
 
     def _update_space_drawer(self):
-        """Make a new drawer if the old one may not fit the space anymore.
+        """Make sure the drawer fits the space and the configured dimensions.
 
         After a reset, the model has another space, which can have another size. The
         drawer of a network reads the positions of the nodes when it's made, and nodes
@@ -143,6 +143,12 @@ class SpaceRenderer:
         if isinstance(self.space, Network) or self.space_drawer.space is not self.space:
             self.space_drawer = self._get_space_drawer()
             self.backend_renderer.space_drawer = self.space_drawer
+
+        # setup_structure() only stores viz_dims. Apply it before anything is drawn,
+        # because the size of the chart and the agents' positions depend on it.
+        viz_dims = self.draw_space_kwargs.get("viz_dims")
+        if viz_dims is not None and hasattr(self.space_drawer, "set_viz_dims"):
+            self.space_drawer.set_viz_dims(viz_dims)
 
     def _map_coordinates(self, arguments):
         """Map agent coordinates to appropriate space coordinates.
@@ -357,13 +363,6 @@ class SpaceRenderer:
             self.draw_agent_kwargs.update(kwargs)
 
         self._update_space_drawer()
-
-        # setup_structure() only stores viz_dims; the drawer applies it when the
-        # structure is drawn. Apply it here too so draw_agents() projects onto
-        # the configured dimensions even when draw_structure() was not called.
-        viz_dims = self.draw_space_kwargs.get("viz_dims")
-        if viz_dims is not None and hasattr(self.space_drawer, "set_viz_dims"):
-            self.space_drawer.set_viz_dims(viz_dims)
 
         # Prepare data for agent plotting
         arguments = self.backend_renderer.collect_agent_data(
