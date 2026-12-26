@@ -661,3 +661,27 @@ def test_remove_preserves_membership_when_deregistration_fails(
 
     if space is not None:
         assert agent not in space.agents
+
+
+@pytest.mark.parametrize("kind", ["cell", "fixed", "continuous"])
+def test_remove_again_from_a_removal_handler(kind):
+    """A handler may remove everyone in a household, also the agent just removed."""
+    model = Model(rng=42)
+    if kind == "continuous":
+        space = ContinuousSpace([[0, 5], [0, 5]], random=model.random)
+        members = [
+            ContinuousSpaceAgent(model, space, position=[i, i]) for i in range(3)
+        ]
+    else:
+        space = OrthogonalMooreGrid((3, 3), random=model.random)
+        members = [{"cell": CellAgent, "fixed": FixedAgent}[kind](model) for _ in "abc"]
+        for i, member in enumerate(members):
+            member.cell = space[i, i]
+
+    def dissolve(message):
+        for member in members:
+            member.remove()
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, dissolve)
+    members[1].remove()
+    assert len(model.agents) == len(space.agents) == 0

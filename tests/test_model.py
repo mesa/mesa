@@ -581,43 +581,145 @@ def test_time_advancing_handler_cannot_change_the_events(change):
     assert ran == [1.0, 2.0, 3.0]
 
 
-@pytest.mark.parametrize("call", ["run_for", "run_until", "step"])
-def test_time_advancing_handler_cannot_run_the_model(call):
-    """Running the model in a TIME_ADVANCING handler raises before any event runs.
+def test_running_model_refuses_an_earlier_time_too():
+    """An event can't run the model to an earlier time, however it asks for that."""
+    model = Model()
+    refused = []
 
-    The run that sent the signal has already picked its next event, so a nested
-    run would execute that event a first time and make it skip the one after.
+    def run_back():
+        with pytest.raises(RuntimeError, match="already running"):
+            model.run_until(0.5)
+        with pytest.raises(RuntimeError, match="already running"):
+            model.run_for(-1)
+        refused.append(model.time)
+
+    model.schedule_event(run_back, at=1.5)
+    model.run_until(3)
+    assert refused == [1.5]
+
+    # between runs it is a warning, which points to the line that made the call
+    for run_back_later in (lambda: model.run_until(1), lambda: model.run_for(-1)):
+        with pytest.warns(RuntimeWarning, match="earlier than current time") as caught:
+            run_back_later()
+        assert caught[0].filename == __file__
+    assert model.time == 3
+
+
+@pytest.mark.parametrize("call", ["run_for", "run_until", "step"])
+@pytest.mark.parametrize(
+    "caller", ["event", "time advancing", "time changed", "end of run"]
+)
+def test_running_model_cannot_be_run_again(caller, call):
+    """Running a model that is already running raises before any event runs.
+
+    A nested run would share the event list and the clock with the outer run, so
+    events could run late, twice or not at all, and time could go backwards.
     """
     model = Model()
     model._default_schedule.pause()  # only the events scheduled here
     ran = []
+    refused_at = []
 
-    def first():
-        ran.append(("first", model.time))
+    def run_again(signal=None):
+        if caller == "end of run" and model.time != 3:
+            return
+        if refused_at:
+            return
+        refused_at.append(model.time)
+        calls = {
+            "run_for": lambda: model.run_for(1.5),
+            "run_until": lambda: model.run_until(model.time + 1.5),
+            "step": model.step,
+        }
+        with pytest.raises(RuntimeError, match="already running"):
+            calls[call]()
 
-    def second():
-        ran.append(("second", model.time))
+    def record_time():
+        ran.append(model.time)
 
-    model.schedule_event(first, at=0.5)
-    model.schedule_event(second, at=0.7)
-    calls = {
-        "run_for": lambda: model.run_for(0.6),
-        "run_until": lambda: model.run_until(0.6),
-        "step": model.step,
-    }
+    if caller == "event":
+        model.schedule_event(run_again, at=0.5)
+    elif caller == "time advancing":
+        model.observe("model", ModelSignals.TIME_ADVANCING, run_again)
+    else:
+        model.observe("time", ObservableSignals.CHANGED, run_again)
+    for time in (0.5, 0.7, 3.5):
+        model.schedule_event(record_time, at=time)
 
-    def on_advancing(signal):
-        calls[call]()
-
-    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
-        model.run_until(3)
-    assert model.time == 0.0
-    assert ran == []
-
-    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
     model.run_until(3)
-    assert ran == [("first", 0.5), ("second", 0.7)]
+    assert len(refused_at) == 1
+    assert ran == [0.5, 0.7]
+    assert model.time == 3.0
+
+    # once the run has returned, the model can be run again
+    model.run_until(4)
+    assert ran == [0.5, 0.7, 3.5]
+
+
+def test_model_can_run_again_after_an_error():
+    """An error in an event ends the run, so it doesn't block the next one."""
+    model = Model()
+
+    def fail():
+        raise ValueError("interrupted")
+
+    model.schedule_event(fail, at=1)
+    with pytest.raises(ValueError, match="interrupted"):
+        model.run_until(2)
+    model.run_until(2)
+    assert model.time == 2.0
+
+
+def test_stop_at_the_end_of_a_run_waits_for_the_other_handlers():
+    """RUN_ENDED comes after all handlers of the last time change have run."""
+    model = Model()
+    calls = []
+
+    def stop(signal):
+        if model.time == 2:
+            model.stop()
+
+    def on_time(signal):
+        calls.append(("time", model.time))
+
+    def on_end(signal):
+        calls.append(("ended", model.time))
+
+    model.observe("time", ObservableSignals.CHANGED, stop)
+    model.observe("time", ObservableSignals.CHANGED, on_time)
+    model.observe("model", ModelSignals.RUN_ENDED, on_end)
+    model._default_schedule.pause()
+    model.run_until(2)
+
+    assert calls == [("time", 2.0), ("ended", 2.0)]
+    assert model.stopped
+
+
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_copy_made_during_a_run_is_not_running(method):
+    """A copy made by an event can be run, and stopping it takes effect at once."""
+    model = Model()
+    copies = []
+
+    def make_copies():
+        for _ in range(2):
+            if method == "deepcopy":
+                copies.append(copy.deepcopy(model))
+            else:
+                copies.append(pickle.loads(pickle.dumps(model)))  # noqa: S301
+
+    model.schedule_event(make_copies, at=1.5)
+    model.run_until(3)
+    to_run, to_stop = copies
+
+    to_run.run_until(2)
+    assert to_run.time == 2.0
+
+    ended = Mock()
+    to_stop.observe("model", ModelSignals.RUN_ENDED, ended)
+    to_stop.stop()
+    assert to_stop.stopped
+    ended.assert_called_once()
 
 
 @pytest.mark.parametrize("method", ["deepcopy", "pickle"])
