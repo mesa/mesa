@@ -172,7 +172,8 @@ class FixedAgent(Agent, FixedCell):
         try:
             super().remove()
         finally:
-            if self._removed:
+            # No cell anymore if it's a location, or if a handler removed the agent too
+            if self._removed and self.cell is not None:
                 cell.remove_agent(self)
                 self._mesa_cell = None
 

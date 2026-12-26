@@ -2596,6 +2596,69 @@ def test_state_first_read_by_the_recording_at_the_end():
 
 
 # ============================================================
+# Closing a SQLRecorder
+# ============================================================
+
+
+def test_sql_recorder_close_and_context_manager(tmp_path):
+    """close() and the end of a with block close the connection."""
+    db_path = str(tmp_path / "test.db")
+    model = Model(rng=1)
+
+    recorder = SQLRecorder(model, db_path=db_path)
+    recorder.close()
+    recorder.close()  # closing again does nothing
+    with pytest.raises(sqlite3.ProgrammingError):
+        recorder.conn.execute("SELECT 1")
+
+    with SQLRecorder(model, db_path=db_path) as recorder:
+        assert recorder.conn.execute("SELECT 1").fetchone() == (1,)
+    with pytest.raises(sqlite3.ProgrammingError):
+        recorder.conn.execute("SELECT 1")
+
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        SQLRecorder(model, db_path=db_path) as recorder,
+    ):
+        raise RuntimeError("boom")
+    with pytest.raises(sqlite3.ProgrammingError):
+        recorder.conn.execute("SELECT 1")
+
+
+def test_sql_recorder_model_continues_after_close(tmp_path):
+    """The model can keep running and stop after the recorder is closed."""
+    db_path = str(tmp_path / "after_close.db")
+    model = Model(rng=1)
+    model.x = 1
+    state = model.states.track_model("d", "x")
+    recorder = SQLRecorder(model, db_path=db_path)
+    recorder.record(state)
+
+    model.run_for(2)
+    recorder.close()
+
+    model.x = 99
+    model.run_for(2)
+    model.stop()
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        rows = conn.execute("SELECT time, x FROM d ORDER BY time").fetchall()
+    assert rows == [(0.0, 1), (1.0, 1)]
+
+
+def test_sql_recorder_can_not_record_after_close():
+    """A dataset of a closed recorder would never get a row."""
+    model = Model(rng=1)
+    model.x = 1
+    state = model.states.track_model("d", "x")
+    recorder = SQLRecorder(model)
+    recorder.close()
+    with pytest.raises(RuntimeError, match="this recorder has been closed"):
+        recorder.record(state)
+    assert not recorder.datasets
+
+
+# ============================================================
 # Several runs that write to the same output
 # ============================================================
 

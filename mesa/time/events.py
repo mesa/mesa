@@ -66,14 +66,19 @@ def _track_owner(
 
 
 def _describe(function: Callable[..., Any]) -> str:
-    """Name a callback in a log message: its function, and its agent's id if any.
+    """Name a callback in a log message: its function, and the object it belongs to.
 
-    Only called once DEBUG is enabled, so building the name costs nothing otherwise.
+    The object is only added if its class defines ``__str__``, as agents and actions
+    do. Only called once DEBUG is enabled, so building the name costs nothing otherwise.
     """
     unwrapped, owner = get_owner(function)
     name = _name_of(unwrapped)
-    unique_id = getattr(owner, "unique_id", None)
-    return name if unique_id is None else f"{name} of agent {unique_id}"
+    if type(owner).__str__ is object.__str__:
+        return name
+    try:
+        return f"{name} ({owner})"
+    except Exception:  # for example, a removed agent that shows its cell
+        return f"{name} ({type(owner).__name__})"
 
 
 def _log_debug(message: str, time: float, *args: Any) -> None:
@@ -627,7 +632,8 @@ class EventGenerator:
     def pause(self) -> bool:
         """Hold the generator (ACTIVE -> PAUSED), dropping its scheduled execution.
 
-        Continue it later with resume().
+        Continue it later with resume(). The caller must retain a reference
+        to the generator if it is to be resumed.
 
         Returns:
             True if the generator was paused, False if it wasn't ACTIVE.
@@ -640,6 +646,7 @@ class EventGenerator:
         if self._current_event is not None:
             self._current_event.cancel()
             self._current_event = None
+        self.model._event_generators.discard(self)
         return True
 
     def resume(self) -> bool:
@@ -673,6 +680,7 @@ class EventGenerator:
             self._end(EventGeneratorState.FINISHED)
             return False
         self._state = EventGeneratorState.ACTIVE
+        self.model._event_generators.add(self)
         return self._schedule_following()
 
     def cancel(self) -> bool:

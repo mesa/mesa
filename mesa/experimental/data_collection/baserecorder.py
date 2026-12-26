@@ -230,7 +230,7 @@ class BaseRecorder(ABC):
             ValueError: if the state is not one of the states of this model, the
                 name can't be used, or this recorder already has a dataset with
                 this name
-            RuntimeError: if the state has been closed
+            RuntimeError: if the state or this recorder has been closed
 
         Examples:
             Record a state every 5 time units::
@@ -282,6 +282,14 @@ class BaseRecorder(ABC):
         )
         self.model.observe("model", ModelSignals.RUN_ENDED, self._on_run_ended)
         self.model.observe("time", ObservableSignals.CHANGED, self._on_time_changed)
+
+    def _unsubscribe_from_model(self) -> None:
+        """Stop collecting automatically."""
+        self.model.unobserve(
+            "model", ModelSignals.TIME_ADVANCING, self._on_time_advancing
+        )
+        self.model.unobserve("model", ModelSignals.RUN_ENDED, self._on_run_ended)
+        self.model.unobserve("time", ObservableSignals.CHANGED, self._on_time_changed)
 
     def _on_time_advancing(self, signal) -> None:
         """Take a snapshot for every grid time that time is about to pass.
