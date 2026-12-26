@@ -311,10 +311,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                     break
         finally:
             self._run_active = False
-            # A requested stop is finished here whether the loop ran to its
-            # end, broke out of it, or an exception is on its way out: leaving
-            # it half stopped would keep stopped False and make a later stop()
-            # return without doing anything.
+            # A requested stop is finished here whether the loop ran to its end,
+            # broke out of it, or an exception is on its way out: an event that
+            # asks for a stop and then raises would leave the model half stopped.
             if self._stop_requested:
                 self._finish_stop()
 
