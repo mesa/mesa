@@ -418,6 +418,46 @@ def test_recorder_window_eviction_list():
     assert len(storage.blocks) == 2
 
 
+@pytest.mark.parametrize("fields", [["R", "r"], ["Time"], ["Unique_ID"]])
+def test_sql_recorder_refuses_columns_that_only_differ_in_case(fields):
+    """SQLite can't tell them apart, so this raises before anything is stored."""
+    model = Model()
+    state = model.states.track_agents(model.agents, "people", fields)
+    recorder = SQLRecorder(model)
+    with pytest.raises(ValueError, match="the same column in SQLite"):
+        recorder.record(state)
+    assert not recorder.datasets
+    assert recorder.query("SELECT name FROM sqlite_master").empty
+    recorder.close()
+
+
+@pytest.mark.parametrize(
+    ("recorder_class", "fields"),
+    [
+        (Recorder, ["R", "r"]),
+        (JSONRecorder, ["R", "r"]),
+        (ParquetRecorder, ["R", "r"]),
+        (SQLRecorder, ["É", "é"]),
+    ],
+)
+def test_columns_that_only_differ_in_case(tmp_path, recorder_class, fields):
+    """Other recorders can store them, and SQLite can too for letters such as é."""
+    model = Model()
+    [agent] = Agent.create_agents(model, 1)
+    for value, name in enumerate(fields):
+        setattr(agent, name, value)
+    state = model.states.track_agents(model.agents, "people", fields)
+    if recorder_class in (JSONRecorder, ParquetRecorder):
+        recorder = recorder_class(model, output_dir=tmp_path)
+    else:
+        recorder = recorder_class(model)
+    dataset = recorder.record(state, interval=None)
+    recorder.record_now()
+    assert dataset.to_pandas()[fields].to_numpy().tolist() == [[0, 1]]
+    if isinstance(recorder, SQLRecorder):
+        recorder.close()
+
+
 def test_recorder_window_only_counts_snapshots_with_rows():
     """A recording without agents doesn't push out an older snapshot. See #4087."""
     model = Model()
