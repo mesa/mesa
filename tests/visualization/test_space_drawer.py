@@ -3,12 +3,14 @@
 import random
 import subprocess
 import sys
+from itertools import pairwise
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import altair as alt
 import matplotlib.pyplot as plt
 import networkx as nx
+import numpy as np
 import pytest
 from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex
@@ -181,8 +183,20 @@ class TestHexSpaceDrawer:
     def test_get_unique_edges(self, hex_grid):  # noqa: D102
         drawer = HexSpaceDrawer(hex_grid)
         edges = drawer._get_unique_edges()
-        assert isinstance(edges, set)
-        assert all(isinstance(e, tuple) for e in edges)
+        assert edges.shape[1:] == (2, 2)
+        assert drawer._get_unique_edges() is edges
+
+    def test_unique_edges_match_the_hexagon_sides(self, hex_grid):  # noqa: D102
+        drawer = HexSpaceDrawer(hex_grid)
+        expected = set()
+        for vertices in drawer.hexagons:
+            for v1, v2 in pairwise([*vertices, vertices[0]]):
+                ends = sorted([tuple(np.round(v1, 6)), tuple(np.round(v2, 6))])
+                expected.add(tuple(ends))
+
+        edges = drawer._get_unique_edges()
+        assert len(edges) == len(expected)
+        assert {tuple(map(tuple, edge)) for edge in edges} == expected
 
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, hex_grid):  # noqa: D102

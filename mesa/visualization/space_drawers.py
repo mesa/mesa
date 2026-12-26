@@ -535,6 +535,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         vertices = np.concatenate(self.hexagons)
         x_min, y_min = vertices.min(axis=0)
         x_max, y_max = vertices.max(axis=0)
+        self._unique_edges = None
 
         # Parameters for visualization limits, with equal margins on opposite sides
         self.viz_xmin = x_min - x_margin
@@ -567,17 +568,26 @@ class HexSpaceDrawer(BaseSpaceDrawer):
 
         return hexagons
 
-    def _get_unique_edges(self):
-        """Helper method to extract unique edges from all hexagons."""
-        edges = set()
-        # Generate edges for each hexagon
-        for vertices in self.hexagons:
-            # Edge logic, connecting each vertex to the next
-            for v1, v2 in pairwise([*vertices, vertices[0]]):
-                # Sort vertices to ensure consistent edge representation and avoid duplicates.
-                edge = tuple(sorted([tuple(np.round(v1, 6)), tuple(np.round(v2, 6))]))
-                edges.add(edge)
-        return edges
+    def _get_unique_edges(self) -> np.ndarray:
+        """Return each edge shared by the hexagons once, as an ``(n, 2, 2)`` array.
+
+        The grid never changes, so the edges are computed on the first call and
+        reused by every later frame.
+        """
+        if self._unique_edges is None:
+            vertices = np.asarray(self.hexagons, dtype=float).reshape(-1, 6, 2)
+            # Side i of a hexagon runs from vertex i to vertex i + 1.
+            sides = np.stack([vertices, np.roll(vertices, -1, axis=1)], axis=2)
+            sides = np.round(sides.reshape(-1, 2, 2), 6)
+            # Put the two ends of each side in a fixed order, so a side shared by
+            # two hexagons gives the same row twice.
+            first = np.lexsort((sides[:, :, 1], sides[:, :, 0]), axis=1)[:, :1]
+            swap = first[:, 0] == 1
+            sides[swap] = sides[swap, ::-1]
+            self._unique_edges = np.unique(sides.reshape(-1, 4), axis=0).reshape(
+                -1, 2, 2
+            )
+        return self._unique_edges
 
     def draw_matplotlib(self, ax=None, **draw_space_kwargs):
         """Draw the hexagonal grid using matplotlib.
@@ -621,7 +631,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
         edges = self._get_unique_edges()
-        ax.add_collection(LineCollection(list(edges), **line_kwargs))
+        ax.add_collection(LineCollection(edges, **line_kwargs))
         return ax
 
     def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
@@ -655,15 +665,17 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         }
         chart_props.update(draw_chart_kwargs)
 
-        edge_data = []
         edges = self._get_unique_edges()
-
-        for i, edge_tuple in enumerate(edges):
-            p1, p2 = edge_tuple
-            edge_data.append({"edge_id": i, "point_order": 0, "x": p1[0], "y": p1[1]})
-            edge_data.append({"edge_id": i, "point_order": 1, "x": p2[0], "y": p2[1]})
-
-        source = pd.DataFrame(edge_data)
+        # One row per end of each edge: edge 0 start, edge 0 end, edge 1 start, ...
+        points = edges.reshape(-1, 2)
+        source = pd.DataFrame(
+            {
+                "edge_id": np.repeat(np.arange(len(edges)), 2),
+                "point_order": np.tile([0, 1], len(edges)),
+                "x": points[:, 0],
+                "y": points[:, 1],
+            }
+        )
 
         chart = (
             alt.Chart(source)

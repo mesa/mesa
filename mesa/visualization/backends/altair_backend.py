@@ -855,21 +855,19 @@ class AltairBackend(AbstractRenderer):
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
         values = data.ravel()
 
-        rows = []
-        for cell_id, (vertices, value) in enumerate(zip(hexagons, values)):
-            # Repeat the first vertex so the polygon is closed for filling.
-            for order, (vertex_x, vertex_y) in enumerate([*vertices, vertices[0]]):
-                rows.append(
-                    {
-                        "cell": cell_id,
-                        "order": order,
-                        "x": float(vertex_x),
-                        "y": float(vertex_y),
-                        "value": float(value),
-                    }
-                )
-
-        df = pd.DataFrame(rows)
+        # Repeat the first vertex so each polygon is closed for filling.
+        vertices = np.asarray(hexagons, dtype=float).reshape(-1, 6, 2)
+        closed = np.concatenate([vertices, vertices[:, :1]], axis=1)
+        n_cells, n_points = closed.shape[:2]
+        df = pd.DataFrame(
+            {
+                "cell": np.repeat(np.arange(n_cells), n_points),
+                "order": np.tile(np.arange(n_points), n_cells),
+                "x": closed[:, :, 0].ravel(),
+                "y": closed[:, :, 1].ravel(),
+                "value": np.repeat(values[:n_cells].astype(float), n_points),
+            }
+        )
 
         return (
             alt.Chart(df)
