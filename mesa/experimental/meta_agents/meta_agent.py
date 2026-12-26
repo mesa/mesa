@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copyreg
 import functools
+import weakref
 from collections.abc import Callable, Iterable
 from types import prepare_class
 from typing import Any, cast
@@ -118,25 +119,37 @@ def _picklable_metaclass(metaclass: type) -> type:
     return picklable
 
 
-@functools.cache
+# Weak, so a class is freed once nothing uses it. Group names are often unique
+# (see MetaAgents.create), and a strong cache kept every such class forever.
+_META_AGENT_CLASSES: weakref.WeakValueDictionary[
+    tuple[str, tuple[type[Agent], ...]], type[MetaAgent]
+] = weakref.WeakValueDictionary()
+
+
 def _build_meta_agent_class(
     new_agent_class: str,
     mesa_agent_type: tuple[type[Agent], ...],
 ) -> type[MetaAgent]:
     """Create a dynamic meta-agent class with the requested Mesa base types.
 
-    Cached so that a name and base types always map to the same class: members
-    of one group keep sharing one class after unpickling or deep-copying.
+    A name and base types map to the same class for as long as that class is in
+    use: members of one group keep sharing one class after unpickling or
+    deep-copying.
     """
-    bases = (MetaAgent, *mesa_agent_type)
-    metaclass = prepare_class(new_agent_class, bases)[0]
-    return _picklable_metaclass(metaclass)(
-        new_agent_class,
-        bases,
-        {
-            "unique_id": None,
-        },
-    )
+    key = (new_agent_class, mesa_agent_type)
+    cls = _META_AGENT_CLASSES.get(key)
+    if cls is None:
+        bases = (MetaAgent, *mesa_agent_type)
+        metaclass = prepare_class(new_agent_class, bases)[0]
+        cls = _picklable_metaclass(metaclass)(
+            new_agent_class,
+            bases,
+            {
+                "unique_id": None,
+            },
+        )
+        _META_AGENT_CLASSES[key] = cls
+    return cls
 
 
 def _create_meta_agent_instance(
