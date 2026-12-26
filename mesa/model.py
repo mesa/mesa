@@ -18,7 +18,7 @@ import numpy as np
 from mesa.agent import Agent
 from mesa.agentset import _HardKeyAgentSet
 from mesa.experimental.data_collection.agent_columns import AgentTables
-from mesa.experimental.data_collection.dataset import DataRegistry
+from mesa.experimental.data_collection.state import StateRegistry
 from mesa.experimental.mesa_signals import (
     HasEmitters,
     ModelSignals,
@@ -44,6 +44,12 @@ _TIME_ADVANCING_LOCK_MESSAGE = (
     "TIME_ADVANCING is sent. A handler of TIME_ADVANCING may read and record the "
     "state and may stop the model, but may not change what happens before the "
     "new time."
+)
+
+
+_STATES_MESSAGE = (
+    "Mesa uses model.states for the states that can be recorded. If your model "
+    "keeps states of its own, use another name for them, such as agent_states."
 )
 
 
@@ -135,12 +141,19 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     time = _ModelTime(fallback_value=0.0)
 
     def __init_subclass__(cls, **kwargs):
-        """Refuse a model class with a time of its own, as its runs would never end."""
+        """Refuse a model class with a time or states of its own.
+
+        Its runs would never end, and its agents could not be created.
+        """
         super().__init_subclass__(**kwargs)
         if cls.time is not Model.time:
             raise TypeError(
                 f"{cls.__name__} can't define its own time, because Mesa uses it for "
                 "the time of the model. Use another name, such as date or year."
+            )
+        if cls.states is not Model.states:
+            raise TypeError(
+                f"{cls.__name__} can't define its own states. {_STATES_MESSAGE}"
             )
 
     @property
@@ -237,7 +250,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         # the NumPy columns of agent classes that declare AgentColumn attributes
         self._agent_tables = AgentTables()
 
-        self.data_registry = DataRegistry(model=self)
+        self._states = StateRegistry(self)
 
     def __getstate__(self):
         """Return the state for pickle and deepcopy.
@@ -374,6 +387,15 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """Move the clock to the given time and signal the change."""
         # Model.time refuses assignment, so set it the way Observable does
         Observable.__set__(Model.time, self, float(time))
+
+    @property
+    def states(self) -> StateRegistry:
+        """The states of the model that a recorder can record."""
+        return self._states
+
+    @states.setter
+    def states(self, states: Any) -> None:
+        raise AttributeError(_STATES_MESSAGE)
 
     @property
     def agents(self) -> _HardKeyAgentSet[A]:
@@ -599,8 +621,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             e.g., a SingleGrid, you can either explicitly implement your own agent.remove method or clean this up
             near where you are calling this method.
 
-            Datasets stay open, so a model can replace its whole population and keep
-            recording. Use ``model.data_registry.close()`` to close them.
+            States stay open, so a model can replace its whole population and keep
+            recording. Use ``model.states.close()`` to close them.
 
         Raises:
             RuntimeError: If called by a handler of TIME_ADVANCING.

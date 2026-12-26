@@ -119,10 +119,9 @@ class RunConfiguration:
         """Extract output from model."""
         recorder = getattr(model, self.data_recorder_attr_name)
 
-        if self.outcomes is None:
-            return recorder.get_all_dataframes()
-        else:
-            return {k: recorder.get_table_dataframe(k) for k in self.outcomes}
+        datasets = recorder.datasets
+        outcomes = datasets if self.outcomes is None else self.outcomes
+        return {name: datasets[name].to_pandas() for name in outcomes}
 
     def __call__(self, scenario: Scenario) -> dict[str, pd.DataFrame]:
         """Run the scenario and extract output."""

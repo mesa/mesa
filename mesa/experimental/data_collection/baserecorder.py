@@ -1,9 +1,9 @@
-"""BaseDataRecorder for the Custom Data Recorders.
+"""BaseRecorder for the Custom Data Recorders.
 
 Subclasses must implement:
     - _initialize_dataset_storage: Prepare storage for a dataset
-    - _store_dataset_snapshot: Store a single dataset snapshot
-    - get_table_dataframe: Retrieve stored data as DataFrame
+    - _store_dataset_snapshot: Store a single snapshot in a dataset
+    - _read_table: Return what is stored for a dataset as an Arrow table
     - clear: Clear stored data
     - summary: Return collection status summary
 
@@ -11,22 +11,25 @@ The base class handles:
     - Observable subscription and signal handling
     - Recording at the times a RecordingPolicy gives
     - Enable/disable logic
-    - Asking datasets for snapshots
+    - Asking states for snapshots
 
 
 Key Design Principles:
     1. ABC-based design for custom storage backends
-    2. Separation of concerns: RecordingPolicy (when to record), BaseDataRecorder
+    2. Separation of concerns: RecordingPolicy (when to record), BaseRecorder
        (what has been recorded) and CustomRecorder (storage)
     3. Observable-based collection
 
-A snapshot is a ``pyarrow.RecordBatch`` whose first column is ``time``. All
-recorders store the same snapshots, so their DataFrames agree.
+A state describes what can be observed, and a dataset is its recorded history. A
+snapshot is a ``pyarrow.RecordBatch`` whose first column is ``time``. All
+recorders store the same snapshots, so their datasets agree.
 """
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -41,7 +44,53 @@ from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 if TYPE_CHECKING:
     from mesa import Model
 
-    from .dataset import DataRegistry, DataSet
+    from .state import State
+
+
+def _check_dataset_name(name: str, used_names: Iterable[str]) -> None:
+    """Raise if a recorder can't use this name for a new dataset.
+
+    Depending on the recorder, the name of a dataset is also the name of a file, a
+    folder or a table in a database, on any operating system. The rule is the same
+    for every recorder, so you can switch to another recorder without having to
+    change names:
+
+    - A name consists of letters (of any language), digits, spaces, ``_`` and
+      ``-``. It starts and ends with a letter, a digit or ``_``. So it can't point
+      to another folder, and has no characters that Windows doesn't allow in the
+      name of a file.
+    - It doesn't start with ``sqlite_``, which SQLite keeps for itself.
+    - It differs from the other names in more than upper and lower case, because
+      SQLite, and usually Windows and macOS too, treat such names as the same.
+
+    Args:
+        name: the name to check
+        used_names: the names of the datasets that the recorder already has
+
+    Raises:
+        TypeError: if the name is not a string
+        ValueError: if the name breaks one of the rules, or is already used
+    """
+    if not isinstance(name, str):
+        raise TypeError(f"the name of a dataset must be a string, got {name!r}")
+    if not re.fullmatch(r"\w([\w -]*\w)?", name) or name.lower().startswith("sqlite_"):
+        raise ValueError(
+            f"{name!r} can't be the name of a dataset. Use letters, digits, spaces, "
+            "'_' and '-', start and end with a letter, a digit or '_', and don't "
+            "start with 'sqlite_'. Give the dataset another name with the name "
+            "argument of record"
+        )
+    for used_name in used_names:
+        if name.casefold() == used_name.casefold():
+            reason = (
+                ""
+                if name == used_name
+                else f", which only differs in case from {name!r}"
+            )
+            raise ValueError(
+                f"This recorder already has a dataset named '{used_name}'{reason}. "
+                "Give the new dataset another name with the name argument of record"
+            )
 
 
 @dataclass
@@ -49,11 +98,12 @@ class _Recording:
     """What a recorder keeps for one recorded dataset.
 
     Attributes:
-        policy: when to record the dataset.
+        state: the state that is recorded.
+        policy: when to record the state.
         enabled: whether recording is switched on.
         last_grid_time: the last grid time of the policy that was recorded.
         last_time: the time of the last stored snapshot, whether it was
-            recorded on the policy's grid or by ``collect()``.
+            recorded on the policy's grid or by ``record_now()``.
         pending: snapshots taken when time was announced to advance, as
             ``(time, snapshot)`` pairs, that are stored once time has changed.
         pending_from: the model time at which ``pending`` was taken.
@@ -65,6 +115,7 @@ class _Recording:
         events_run_before_pending: ``events_run`` before ``pending`` was taken.
     """
 
+    state: State
     policy: RecordingPolicy
     enabled: bool = True
     last_grid_time: float | None = None
@@ -76,80 +127,157 @@ class _Recording:
     events_run_before_pending: int | None = None
 
 
-def _to_policy(value: RecordingPolicy | dict[str, Any] | None) -> RecordingPolicy:
-    """Return a RecordingPolicy from a policy, a dict of its arguments, or None.
+@dataclass(frozen=True)
+class Dataset:
+    """The recorded history of a state, as returned by ``recorder.record``.
 
-    Raises:
-        TypeError: if ``value`` is none of these.
+    A dataset reads its data from the recorder, so it can be used during a run and
+    always holds what has been recorded so far. It is empty until time first
+    advances.
+
+    A dataset keeps its recorder in memory, and with it the model and all its
+    agents. If you do many runs and only need the data, keep the result of
+    ``to_pandas()`` or ``to_arrow()`` instead of the dataset.
+
+    Attributes:
+        recorder: the recorder that stores the data.
+        name: the name of the dataset, which is also the name of its file or table
+            in a recorder that writes to files or a database.
     """
-    if value is None:
-        return RecordingPolicy()
-    if isinstance(value, RecordingPolicy):
-        return value
-    if isinstance(value, dict):
-        return RecordingPolicy(**value)
-    raise TypeError(
-        f"a recording policy must be a RecordingPolicy or a dict, got {value!r}"
-    )
+
+    recorder: BaseRecorder
+    name: str
+
+    @property
+    def state(self) -> State:
+        """The state that is recorded."""
+        return self.recorder._recordings[self.name].state
+
+    @property
+    def policy(self) -> RecordingPolicy:
+        """When the state is recorded."""
+        return self.recorder._recordings[self.name].policy
+
+    def to_arrow(self) -> pa.Table:
+        """Return the recorded data as an Arrow table, with ``time`` as first column."""
+        return self.recorder._read_table(self.name)
+
+    def to_pandas(self) -> pd.DataFrame:
+        """Return the recorded data as a DataFrame, with ``time`` as first column."""
+        return self.to_arrow().to_pandas()
+
+    def __repr__(self) -> str:
+        """Return string representation."""
+        return f"Dataset({self.name!r}, {self.policy})"
 
 
-class BaseDataRecorder(ABC):
+class BaseRecorder(ABC):
     """Base class for data recorders."""
 
-    def __init__(
-        self,
-        model: Model,
-        config: dict[str, RecordingPolicy | dict[str, Any]] | None = None,
-    ):
+    def __init__(self, model: Model):
         """Initialize the recorder.
 
         Args:
             model: The model to observe.
-            config: Mapping of dataset names to the policy for recording them.
-                A value can be a RecordingPolicy, or a dict of the arguments of
-                one.
         """
         self.model = model
-        self.registry: DataRegistry = getattr(model, "data_registry", None)
-
-        if self.registry is None:
-            raise AttributeError("Model must have a DataRegistry (model.data_registry)")
-
-        recordings: dict[str, _Recording] = {}
-        for name, value in (config or {}).items():
-            recordings[name] = _Recording(_to_policy(value))
-
-        # Check every dataset before any storage is created for it.
         self._recordings: dict[str, _Recording] = {}
-        for name in recordings:
-            dataset = self.registry.datasets.get(name)
-            if dataset is None:
-                raise ValueError(
-                    f"Dataset '{name}' is not in this model's data registry; "
-                    "register it before recording it"
-                )
-            self._check_dataset(dataset)
 
-        self._recordings = recordings
-
-        # Initialize storage for each dataset
-        for name in self._recordings:
-            self._initialize_dataset_storage(name, self.registry.datasets[name])
-
-        # Append-only datasets (TableDataSet): rows recorded so far per dataset
+        # Append-only states (TableState): rows recorded so far per dataset
         self._rows_recorded: dict[str, int] = {}
 
         self._subscribe_to_model()
 
     @property
-    def policies(self) -> MappingProxyType[str, RecordingPolicy]:
-        """The recording policy of each recorded dataset, by dataset name.
-
-        Read-only: a policy is set when a dataset is added to the recorder.
-        """
+    def datasets(self) -> MappingProxyType[str, Dataset]:
+        """The recorded datasets by name. Read-only, use :meth:`record` to add one."""
         return MappingProxyType(
-            {name: rec.policy for name, rec in self._recordings.items()}
+            {name: Dataset(self, name) for name in self._recordings}
         )
+
+    def record(
+        self,
+        state: State,
+        *,
+        name: str | None = None,
+        policy: RecordingPolicy | None = None,
+        **kwargs: Any,
+    ) -> Dataset:
+        """Record a state from now on, and return the dataset with its history.
+
+        A state can be recorded more than once, for example every day and every
+        month. Each recording gives its own dataset, which needs its own name.
+
+        The name of a dataset can have letters, digits, spaces, ``_`` and ``-``. It
+        starts and ends with a letter, a digit or ``_``, and doesn't start with
+        ``sqlite_``. Two names in one recorder can't differ only in upper and lower
+        case. Some recorders use the name for a file or a table, but the rule is the
+        same for all of them, so you can switch to another recorder without changing
+        names.
+
+        Args:
+            state: the state to record
+            name: the name of the dataset. Without one, it gets the name of the state.
+            policy: when to record the state. A policy can be shared by several
+                states.
+            **kwargs: the arguments of a :class:`RecordingPolicy`, such as
+                ``interval``, to use instead of ``policy``. Without a policy or
+                arguments, the state is recorded every time unit from time 0.
+
+        Returns:
+            the recorded dataset
+
+        Raises:
+            TypeError: if both a policy and arguments for one are given,
+                ``policy`` is not a RecordingPolicy, or the name is not a string
+            ValueError: if the state is not one of the states of this model, the
+                name can't be used, this recorder already has a dataset with
+                this name, or there is already a file or table for it, see
+                ``if_exists`` of the recorder
+            RuntimeError: if the state or this recorder has been closed
+
+        Examples:
+            Record a state every 5 time units::
+
+                wealth = recorder.record(wealth_state, interval=5)
+                model.run_for(100)
+                model.stop()  # also records the final state, at time 100
+                wealth.to_pandas()
+
+            Record the same state every day and every month::
+
+                daily = recorder.record(wealth_state)
+                monthly = recorder.record(wealth_state, name="monthly", interval=30)
+
+            Share one policy::
+
+                weekly = RecordingPolicy(interval=7)
+                recorder.record(economy_state, policy=weekly)
+                recorder.record(wealth_state, policy=weekly)
+
+            Record a state only when you ask for it::
+
+                peaks = recorder.record(wealth_state, name="peaks", interval=None)
+                model.run_until(31)
+                recorder.record_now("peaks")
+        """
+        if policy is None:
+            policy = RecordingPolicy(**kwargs)
+        elif kwargs:
+            raise TypeError(
+                f"give either a policy or arguments for one, got a policy and "
+                f"{', '.join(kwargs)}"
+            )
+        elif not isinstance(policy, RecordingPolicy):
+            raise TypeError(f"policy must be a RecordingPolicy, got {policy!r}")
+
+        self._check_state(state)
+        if name is None:
+            name = state.name
+        _check_dataset_name(name, self._recordings)
+        self._initialize_dataset_storage(name, state)
+        self._recordings[name] = _Recording(state, policy)
+        return Dataset(self, name)
 
     def _subscribe_to_model(self) -> None:
         """Subscribe to the model for automatic collection."""
@@ -215,7 +343,7 @@ class BaseDataRecorder(ABC):
         """Record the final state, and any table rows that came after it.
 
         The state gets a snapshot when the time the run stopped at is a grid
-        time. Rows added to a table dataset after the last recorded one are
+        time. Rows added to a table state after the last recorded one are
         kept as well, under the time the run stopped at, see
         ``_store_remaining_rows``.
         """
@@ -240,7 +368,7 @@ class BaseDataRecorder(ABC):
     def _store_remaining_rows(
         self, name: str, recording: _Recording, current_time: float
     ) -> None:
-        """Store the rows of a table dataset that no snapshot holds yet.
+        """Store the rows of a table state that no snapshot holds yet.
 
         A row is something that happened, so it isn't lost because the run
         ended between two recording times. The rows get the time the run
@@ -253,10 +381,12 @@ class BaseDataRecorder(ABC):
             recording: the recording of that dataset.
             current_time: the time the run stopped at.
         """
-        if not self._is_append_only(self.registry.datasets[name]):
+        if not self._is_append_only(recording.state):
             return
         policy = recording.policy
-        # as with collect(), a time within rounding of a recording time gets
+        if policy.interval is None:  # only recorded by record_now()
+            return
+        # as with record_now(), a time within rounding of a recording time gets
         # that recording time
         time = policy._align_time(current_time)
         if time < policy.start_time:
@@ -294,28 +424,29 @@ class BaseDataRecorder(ABC):
         recording.pending_from = None
 
     def _take_snapshot(self, name: str, time: float) -> Snapshot:
-        """Return a snapshot of a dataset at the given time.
+        """Return a snapshot of a state at the given time.
 
-        An append-only dataset (TableDataSet) only gives the rows that are not
+        An append-only state (TableState) only gives the rows that are not
         yet in a stored or pending snapshot.
         """
-        dataset = self.registry.datasets[name]
-        if self._is_append_only(dataset):
+        recording = self._recordings[name]
+        state = recording.state
+        if self._is_append_only(state):
             recorded = self._rows_recorded.get(name, 0) + sum(
-                snapshot.num_rows for _, snapshot in self._recordings[name].pending
+                snapshot.num_rows for _, snapshot in recording.pending
             )
-            return dataset.take_snapshot(time, since=recorded)
-        return dataset.take_snapshot(time)
+            return state.take_snapshot(time, since=recorded)
+        return state.take_snapshot(time)
 
     def _store(
         self, name: str, recording: _Recording, time: float, snapshot: Snapshot
     ) -> None:
         """Store a snapshot, replacing the last one if it has the same time.
 
-        Appended rows are never replaced: an append-only dataset only gives the
+        Appended rows are never replaced: an append-only state only gives the
         rows that are new, so replacing would lose the rows stored before.
         """
-        append_only = self._is_append_only(self.registry.datasets[name])
+        append_only = self._is_append_only(recording.state)
         is_overwrite = recording.last_time == time and not append_only
         self._store_dataset_snapshot(name, time, snapshot, is_overwrite)
         recording.last_time = time
@@ -327,19 +458,19 @@ class BaseDataRecorder(ABC):
             )
 
     @staticmethod
-    def _is_append_only(dataset: Any) -> bool:
-        """Return whether rows are only ever added to the dataset.
+    def _is_append_only(state: Any) -> bool:
+        """Return whether rows are only ever added to the state.
 
-        Such a dataset (e.g., a TableDataSet) defines ``get_rows_since``, and
+        Such a state (e.g., a TableState) defines ``get_rows_since``, and
         its ``take_snapshot`` takes the number of rows already recorded. The
-        method is looked up on the type, so only dataset classes that define
+        method is looked up on the type, so only state classes that define
         it qualify (not, e.g., objects with dynamic attributes such as mocks).
         """
-        return getattr(type(dataset), "get_rows_since", None) is not None
+        return getattr(type(state), "get_rows_since", None) is not None
 
     @abstractmethod
-    def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
-        """Initialize storage for a specific dataset."""
+    def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
+        """Initialize the storage for the dataset of a state."""
 
     @abstractmethod
     def _store_dataset_snapshot(
@@ -358,19 +489,46 @@ class BaseDataRecorder(ABC):
             is_overwrite: If True, replace the most recently stored
                 snapshot for this dataset instead of appending a new one.
                 Every concrete recorder gets this from both collection
-                paths (the observable-driven one and manual ``collect()``)
+                paths (the observable-driven one and manual ``record_now()``)
                 whenever two snapshots land on the same ``time``.
         """
 
-    def collect(self) -> None:
-        """Record every enabled dataset now, whatever its policy.
+    def record_now(self, names: str | Iterable[str] | None = None) -> None:
+        """Record datasets now, whatever their policy.
 
-        Normally you don't need to call this, because datasets are recorded at
-        the times their policy gives. A snapshot taken here doesn't change those
-        times. If a policy later records the same time, it replaces this
-        snapshot, and a second ``collect()`` at the same time also replaces it.
+        Normally you don't need to call this, because states are recorded at the
+        times their policy gives. A snapshot taken here doesn't change those times.
+        If a policy later records the same time, it replaces this snapshot, and a
+        second ``record_now()`` at the same time also replaces it.
+
+        Args:
+            names: the name of the dataset to record, or several names. Without
+                it, every dataset is recorded. A dataset that is disabled is
+                skipped, also if you name it.
+
+        Raises:
+            KeyError: if this recorder has no dataset with one of the names.
+                Nothing is recorded then.
+
+        Examples:
+            Record one, some or all datasets::
+
+                recorder.record_now("wealth")
+                recorder.record_now(["wealth", "economy"])
+                recorder.record_now()
         """
-        for name, recording in self._recordings.items():
+        if names is None:
+            names = self._recordings
+        elif isinstance(names, str):
+            names = [names]
+        else:
+            names = list(names)
+        for name in names:
+            if name not in self._recordings:
+                raise KeyError(f"Dataset '{name}' not found")
+
+        for name in names:
+            recording = self._recordings[name]
             if recording.enabled:
                 # a time within rounding of a grid time gets that grid time, so
                 # the two replace each other
@@ -393,82 +551,37 @@ class BaseDataRecorder(ABC):
             raise KeyError(f"Dataset '{dataset_name}' not found")
         self._recordings[dataset_name].enabled = False
 
-    def add_dataset(
-        self,
-        dataset: DataSet,
-        policy: RecordingPolicy | dict[str, Any] | None = None,
-    ) -> None:
-        """Add a dataset to the collection.
-
-        Args:
-            dataset (DataSet): Dataset to record
-            policy (RecordingPolicy|dict|None): When to record the dataset, as a
-                RecordingPolicy or a dict of the arguments of one. Without one,
-                the dataset is recorded every time unit from time 0.
-
-        Raises:
-            ValueError: if the dataset is not in this model's data registry, or
-                this recorder already records it.
-
-        """
-        name = dataset.name
-        self._check_dataset(dataset)
-
-        recording = _Recording(_to_policy(policy))
-        self._initialize_dataset_storage(name, dataset)
-        self._recordings[name] = recording
-
-    def _check_dataset(self, dataset: DataSet) -> None:
-        """Refuse a dataset this recorder does not record, or already records.
-
-        Every entry point goes through here (the config passed to the
-        constructor, ``add_dataset`` and ``DataSet.record``), so all recorders
-        agree on what is already being recorded.
-
-        Args:
-            dataset: the dataset this recorder wants to record.
-
-        Raises:
-            ValueError: if the dataset is not in this model's data registry, or
-                this recorder already records it.
-            RuntimeError: if the dataset has been closed.
-        """
-        if self.registry.datasets.get(dataset.name) is not dataset:
+    def _check_state(self, state: State) -> None:
+        """Refuse a state that can't be recorded."""
+        name = state.name
+        if self.model.states.get(name) is not state:
             raise ValueError(
-                f"Dataset '{dataset.name}' is not in this model's data registry; "
-                "register it before recording it"
+                f"State '{name}' is not one of the states of this model; add it to "
+                "model.states before recording it"
             )
-        if not callable(getattr(dataset, "take_snapshot", None)):
+        if not callable(getattr(state, "take_snapshot", None)):
             raise TypeError(
-                f"Dataset '{dataset.name}' has no take_snapshot method, so it "
-                "can't be recorded"
+                f"State '{name}' has no take_snapshot method, so it can't be recorded"
             )
-        check_closed = getattr(dataset, "_check_closed", None)
+        check_closed = getattr(state, "_check_closed", None)
         if check_closed is not None:
             check_closed()
-        if dataset.name in self._recordings:
-            raise ValueError(f"Dataset '{dataset.name}' is already being recorded")
 
     @abstractmethod
-    def get_table_dataframe(self, name: str) -> pd.DataFrame:
-        """Convert stored data to pandas DataFrame."""
+    def _read_table(self, name: str) -> pa.Table:
+        """Return what is stored for a dataset."""
 
-    def get_all_dataframes(self) -> dict[str, pd.DataFrame]:
-        """Get DataFrames for all datasets."""
-        return {name: self.get_table_dataframe(name) for name in self._recordings}
-
-    def _to_dataframe(self, name: str, snapshots: list[Snapshot]) -> pd.DataFrame:
-        """Return the stored snapshots of a dataset as one DataFrame.
+    def _to_table(self, name: str, snapshots: list[Snapshot]) -> pa.Table:
+        """Return the stored snapshots of a dataset as one table.
 
         A column that was missing in early snapshots has the null type there,
-        and gets the type of the later snapshots. Without snapshots, the
-        DataFrame still has the dataset's columns.
+        and gets the type of the later snapshots. Without snapshots, the table
+        still has the columns of the state.
         """
         if not snapshots:
-            dataset = self.registry.datasets[name]
-            schema = dataset.schema.insert(0, TIME_FIELD)
-            return pa.Table.from_batches([], schema=schema).to_pandas()
-        return _concat_snapshots(snapshots).to_pandas()
+            schema = self._recordings[name].state.schema.insert(0, TIME_FIELD)
+            return pa.Table.from_batches([], schema=schema)
+        return _concat_snapshots(snapshots)
 
     @abstractmethod
     def summary(self) -> dict[str, Any]:
@@ -483,7 +596,7 @@ class BaseDataRecorder(ABC):
 def _concat_snapshots(snapshots: list[Snapshot]) -> pa.Table:
     """Join snapshots into one table.
 
-    Snapshots of one dataset only differ in type where a column changed from
+    Snapshots of one state only differ in type where a column changed from
     the null type to its real type, which ``promote_options="default"`` allows.
     """
     groups: list[list[Snapshot]] = []
