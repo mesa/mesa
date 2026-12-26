@@ -8,6 +8,7 @@ If wolves and sheep have enough energy, they reproduce, creating a new wolf or s
 
 The model demonstrates several Mesa concepts and features:
  - Locations (`mesa.experimental.locations`): each animal has a `position` in the continuous meadow, and a grid `cell` that follows it
+ - Drawing two spaces of one model: the grid with the grass, and the meadow with the exact position of each animal
  - Multiple agent types (wolves, sheep, grass)
  - Agents inheriting a behavior (random movement) from an abstract parent
  - Writing a model composed of multiple files.

@@ -10,6 +10,7 @@ from mesa.visualization import (
     make_plot_component,
 )
 from mesa.visualization.components import AgentPortrayalStyle
+from mesa.visualization.solara_viz import create_space_component
 
 
 def wolf_sheep_portrayal(agent):
@@ -96,14 +97,25 @@ def lineplot_component(model):
 
 
 model = WolfSheep(scenario=WolfSheepScenario(rng=42))
+# The grid shows the grass, and on which patch each animal is
 renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(wolf_sheep_portrayal)
 renderer.render()
 renderer.post_process = post_process_space
 
+# The meadow shows where exactly the animals are
+meadow_renderer = SpaceRenderer(model, backend="matplotlib", space="meadow")
+meadow_renderer.setup_agents(wolf_sheep_portrayal)
+meadow_renderer.render()
+meadow_renderer.post_process = post_process_space
+
 page = SolaraViz(
     model,
     renderer,
-    components=[lineplot_component, CommandConsole],
+    components=[
+        create_space_component(meadow_renderer),
+        lineplot_component,
+        CommandConsole,
+    ],
     model_params=model_params,
     name="Wolf Sheep",
 )
