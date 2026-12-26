@@ -33,6 +33,8 @@ class ContinuousState:
         # Weak, so a pending event doesn't keep a removed agent in memory
         self._owner = WeakRef(owner)
         self._thresholds: list[Threshold] = []
+        self._event: Event | None = None  # fires the thresholds reached next
+        self._next: Threshold | None = None  # one of those
         self._set(value, rate)
 
     @property
@@ -74,10 +76,39 @@ class ContinuousState:
         self._value, self._rate, self._since = value, rate, self.model.time
 
     def _change(self, value: float, rate: float) -> None:
+        """Set both, and schedule one event for the thresholds reached next."""
         old = self.value
+        now = self.model.time
+        if (
+            value == old
+            and self._event is not None
+            and self._next._is_short(self._value)
+            and math.isclose(self._event.time, now, rel_tol=1e-12)
+        ):
+            # The rate reaches a limit now, but rounding can leave the value just short
+            value = self._next.limit
         self._set(value, rate)
+
+        if self._event is not None:
+            self._event.cancel()
+            self._event = None
+        delay = math.inf
         for threshold in self._thresholds:
-            threshold._update(old)
+            short = threshold._is_short(self._value)
+            threshold._armed |= short or threshold._is_short(old)
+            if not short and threshold._armed:
+                until = 0.0
+            elif short and self._rate != 0 and (self._rate > 0) == threshold.rising:
+                until = (threshold.limit - self._value) / self._rate
+            else:
+                continue
+            if until < delay:
+                delay, self._next = until, threshold
+        # On a stopped model time doesn't advance anymore, so nothing is reached
+        if math.isfinite(now + delay) and not self.model.stopped:
+            self._event = self.model.schedule_event(
+                _fire, after=delay, function_args=[self]
+            )
 
     def __repr__(self) -> str:
         """Show the current value and rate."""
@@ -95,6 +126,7 @@ class Threshold:
 
     The callback runs as an event at that model time, not inside the assignment. If
     the value is moved back before that event runs, the callback isn't called.
+    Thresholds that are reached together all fire, whatever the first callback does.
 
     As with ``Model.schedule_event``, the callback is held weakly, so it can't be a
     lambda, and a removed agent's method isn't called.
@@ -115,10 +147,9 @@ class Threshold:
         # Never queued itself: Event already handles weak callbacks, removed
         # agents and copying.
         self._callback = Event(state.model.time, callback)
-        self._event: Event | None = None
         self._armed = True  # False after firing, until the value is short of the limit
         state._thresholds.append(self)
-        self._update(state.value)
+        state._change(state.value, state.rate)
 
     @property
     def limit(self) -> float:
@@ -133,16 +164,15 @@ class Threshold:
         value = self.state.value
         self._armed |= self._is_short(value)
         self._limit = limit
-        # Store the value as of now, so _fire can tell that the limit moved past it.
-        self.state._set(value, self.state.rate)
-        self._update(value)
+        self.state._change(value, self.state.rate)
 
     def cancel(self) -> bool:
         """Stop watching for good. Return False if already canceled."""
         if self not in self.state._thresholds:
             return False
         self.state._thresholds.remove(self)
-        self._unschedule()
+        self._callback.cancel()
+        self.state._change(self.state.value, self.state.rate)
         return True
 
     @staticmethod
@@ -156,42 +186,23 @@ class Threshold:
         """Return whether the value still has to move to reach the limit."""
         return value < self._limit if self.rising else value > self._limit
 
-    def _unschedule(self) -> None:
-        if self._event is not None:
-            self._event.cancel()
-            self._event = None
 
-    def _update(self, old: float) -> None:
-        """Reschedule after a change, given the value just before it."""
-        self._unschedule()
-        state = self.state
-        value, rate = state.value, state.rate
-        self._armed |= self._is_short(old) or self._is_short(value)
-        # On a stopped model time doesn't advance anymore, so nothing is reached
-        if not self._armed or state.model.stopped:
+def _fire(state: ContinuousState) -> None:
+    """Call all thresholds reached now, even if the first callback moves the value back.
+
+    The event holds the state, but not the agents behind the callbacks.
+    """
+    state._event = None
+    if state._next._is_short(state._value):
+        # It got here by its rate, and rounding can leave it just short of the limit
+        state._set(state._next.limit, state.rate)
+    value = state.value
+    reached = [t for t in state._thresholds if t._armed and not t._is_short(value)]
+    for threshold in reached:
+        threshold._armed = False
+    state._change(value, state.rate)
+    for threshold in reached:
+        owner = state._owner()
+        if owner is None or getattr(owner, "_removed", False):
             return
-        if not self._is_short(value):
-            delay = 0.0
-        elif rate != 0 and (rate > 0) == self.rising:
-            delay = (self._limit - value) / rate
-        else:
-            return
-        if math.isfinite(state.model.time + delay):
-            self._event = state.model.schedule_event(
-                _fire, after=delay, function_args=[self]
-            )
-
-
-def _fire(threshold: Threshold) -> None:
-    """Event function that holds the threshold, but not the agent behind its callback."""
-    threshold._event = None
-    threshold._armed = False
-    state = threshold.state
-    owner = state._owner()
-    if owner is None or getattr(owner, "_removed", False):
-        return
-    if threshold._is_short(state._value):
-        # It got here by its rate. Put it exactly on the limit, as rounding of the
-        # event time can leave it just short, where it would reach the limit again.
-        state._value, state._since = threshold.limit, state.model.time
-    threshold._callback.execute()
+        threshold._callback.execute()

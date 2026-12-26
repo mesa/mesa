@@ -107,6 +107,8 @@ The first argument is the agent or model that the state belongs to. When an agen
 
 A threshold also fires when the value is already at or past the limit at creation. With `when_below(20, self.rest)` and `when_above(80, self.recover)`, a sheep that starts at 100 calls `recover` right away. If that isn't what you want, check for it in the callback.
 
+Thresholds that are reached together all fire, even if the first callback moves the value back. Put a choice, such as eating a reserve or dying, in one callback.
+
 Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hungry.cancel()`.
 
 Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the state object, while the old one and its thresholds keep running. Data collection accepts `"energy.value"` as a field. `AgentSet` methods such as `agg` don't accept dotted names, so give them a property that returns `self.energy.value`.
