@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import abc
 import operator
-from collections import Counter
 from collections.abc import Callable, Mapping
-from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
@@ -14,6 +12,11 @@ import pyarrow as pa
 
 from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
+from mesa.experimental.data_collection.agent_columns import (
+    AgentTables,
+    _check_rows,
+    declared_columns,
+)
 from mesa.experimental.data_collection.recording_policy import (
     TIME_TOLERANCE,
     find_first_index,
@@ -781,12 +784,8 @@ class StateRegistry:
         """
         self.model = model
         self._states = {}
-        # agent class -> the NumpyAgentStates that new agents of it join
-        self._agent_states: dict[type[Agent], list[NumpyAgentState]] = {}
         # the TableStates that are cleared on a schedule
         self._scheduled_tables: list[TableState] = []
-        # untracked agent classes already checked not to subclass a tracked one
-        self._checked_classes: set[type[Agent]] = set()
 
     def add_state(self, state: State):
         """Add a state to the registry.
@@ -799,7 +798,7 @@ class StateRegistry:
 
         """
         self._check_name_is_free(state.name)
-        self._states[state.name] = state
+        self._register(state)
 
     def create_state(
         self, state_type, name, *args, fields: str | list[str] | None = None, **kwargs
@@ -807,36 +806,18 @@ class StateRegistry:
         """Create a state of the specified type and add it to the registry."""
         self._check_name_is_free(name)
         state = state_type(name, *args, fields=fields, **kwargs)
-        self._states[name] = state
+        self._register(state)
         return state
 
     def _check_name_is_free(self, name: str) -> None:
         if name in self._states:
             raise RuntimeError(f"State '{name}' already registered")
 
-    def _check_no_agents_of(self, agent_type: type[Agent]) -> None:
-        """Refuse to track a class whose agents already exist in the model.
-
-        A NumpyAgentState only includes agents created after it, so the
-        existing agents would silently be missing from it.
-        """
-        for agent_class, agents in self.model.agents_by_type.items():
-            if issubclass(agent_class, agent_type) and len(agents) > 0:
-                raise RuntimeError(
-                    f"Cannot track {agent_type.__name__}: the model already has "
-                    f"{agent_class.__name__} agents, which the state would not "
-                    "include. Create the state before creating the agents."
-                )
-
     def _register(self, state: State) -> None:
         self._states[state.name] = state
         if isinstance(state, TableState) and state.clear_schedule is not None:
             state._start_schedule(self.model)
             self._scheduled_tables.append(state)
-        if isinstance(state, NumpyAgentState):
-            self._agent_states.setdefault(state.agent_type, []).append(state)
-            # a class checked before may subclass the newly tracked one
-            self._checked_classes.clear()
 
     def _move_time(self, new_time: float) -> None:
         """Clear the tables whose schedule says so, just before time changes.
@@ -855,40 +836,6 @@ class StateRegistry:
         for table, (index, time) in zip(due, next_clears, strict=True):
             table.clear()
             table._next_clear_index, table._next_clear_time = index, time
-
-    def add_agent(self, agent: Agent) -> None:
-        """Add a new agent to the states that track its class.
-
-        Raises:
-            RuntimeError: if the agent's class is not tracked but one of its
-                base classes is, since states track the exact class.
-        """
-        agent_class = type(agent)
-        states = self._agent_states.get(agent_class)
-        if states is None:
-            if self._agent_states and agent_class not in self._checked_classes:
-                self._check_not_a_tracked_subclass(agent_class)
-                self._checked_classes.add(agent_class)
-            return
-        for state in states:
-            state.add_agent(agent)
-
-    def _check_not_a_tracked_subclass(self, agent_class: type[Agent]) -> None:
-        for tracked in self._agent_states:
-            if issubclass(agent_class, tracked):
-                raise RuntimeError(
-                    f"{agent_class.__name__} is a subclass of {tracked.__name__}, "
-                    f"which a state tracks. States track the exact class, so "
-                    f"{agent_class.__name__} agents would be missing from it; "
-                    f"track {agent_class.__name__} as well."
-                )
-
-    def remove_agent(self, agent: Agent) -> None:
-        """Remove an agent from the states of its class that include it."""
-        attributes = agent.__dict__
-        for state in self._agent_states.get(type(agent), ()):
-            if state._index_in_table in attributes:
-                state.remove_agent(agent)
 
     def track_agents(
         self,
@@ -1000,9 +947,6 @@ class StateRegistry:
         """Close all states."""
         for state in self._states.values():
             state.close()
-        # agents created after closing are no longer added to any state
-        self._agent_states.clear()
-        self._checked_classes.clear()
         self._scheduled_tables.clear()
 
     def __getitem__(self, name: str) -> State:

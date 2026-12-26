@@ -65,7 +65,7 @@ def test_state_registry_rejects_duplicate_names(method):
     """Every creation path preserves a state already registered under the name."""
     model = Model()
     model.value = 3
-    registry = StateRegistry(model)
+    registry = model.states
     original = registry.track_table("state", "value", clear_schedule=None)
     original.add_row({"value": 7})
 

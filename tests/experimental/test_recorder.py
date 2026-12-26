@@ -2728,3 +2728,36 @@ def test_recording_when_the_run_ends_keeps_the_last_rows(
     rows = [nr for group in model.read_rows().values() for nr in group]
     assert rows == list(range(1, model.nr + 1))
     assert model.nr == (stop_at or 17)
+
+
+@pytest.mark.parametrize("attempts", [3, None])
+def test_parquet_recorder_waits_for_a_file_that_is_being_read(
+    tmp_path, monkeypatch, attempts
+):
+    """Windows can't replace an open file, so try again, and raise if it stays open."""
+    model = MockModel(n=2)
+    recorder = ParquetRecorder(model, output_dir=tmp_path)
+    data = recorder.record(model.states["numpy_data"])
+    model.step()
+
+    replace, clock, refused = os.replace, [0.0], []
+
+    def refuse(source, target):
+        if attempts is None or len(refused) < attempts:
+            refused.append(target)
+            raise PermissionError("the file is open")
+        replace(source, target)
+
+    module = "mesa.experimental.data_collection.recorders"
+    monkeypatch.setattr(f"{module}.os.replace", refuse)
+    monkeypatch.setattr(f"{module}.monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        f"{module}.sleep", lambda duration: clock.__setitem__(0, clock[0] + duration)
+    )
+    if attempts is None:
+        with pytest.raises(PermissionError):
+            data.to_pandas()
+        monkeypatch.undo()  # the rows are still there once the file is free
+    df = data.to_pandas()
+    assert len(df) == 2
+    assert os.listdir(tmp_path) == ["numpy_data.parquet"]
