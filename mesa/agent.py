@@ -265,10 +265,16 @@ class Agent[M: Model]:
         # Get excluded fields (allows subclasses to override)
         excluded = self._repr_excluded_fields
 
+        state = self.__dict__
+        # A registered agent's column values are in its table, not in __dict__
+        if self._mesa_has_columns and "_mesa_column_row" in state:
+            columns, _ = state["_mesa_column_row"]
+            state = state | {name: getattr(self, name) for name in columns}
+
         # Get user-defined attributes (exclude private and Mesa fields)
         user_attrs = {
             k: v
-            for k, v in self.__dict__.items()
+            for k, v in state.items()
             if not k.startswith("_") and k not in excluded
         }
 

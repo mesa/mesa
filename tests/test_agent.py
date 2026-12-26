@@ -679,3 +679,18 @@ def test_remove_again_from_a_removal_handler(kind):
     model.observe("agents", ModelSignals.AGENT_REMOVED, dissolve)
     members[1].remove()
     assert len(model.agents) == len(space.agents) == 0
+
+
+def test_agent_repr_includes_agent_columns():
+    """A registered agent's repr shows the values held in its AgentColumns."""
+
+    class Forager(Agent):
+        wealth = AgentColumn(int, default=1)
+        energy = AgentColumn(float, default=2.5)
+
+    agent = Forager(Model())
+    agent.wealth = 7
+
+    assert repr(agent) == "<Forager id=1 wealth=7, energy=2.5>"
+    agent.remove()
+    assert repr(agent) == "<Forager id=1 wealth=7, energy=2.5>"
