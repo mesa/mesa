@@ -1321,11 +1321,11 @@ def test_agent_tables_of_a_model():
         with pytest.raises(KeyError, match="is not an agent class"):
             model.agent_tables[key]
     # neither the tables nor a table can be looped over by accident
-    with pytest.raises(TypeError, match="not iterable"):
+    with pytest.raises(TypeError, match=r"not (a container or )?iterable"):
         _ = _Wolf in model.agent_tables
-    with pytest.raises(TypeError, match="not iterable"):
+    with pytest.raises(TypeError, match=r"not (a container or )?iterable"):
         _ = "wealth" in animals
-    with pytest.raises(TypeError, match="not iterable"):
+    with pytest.raises(TypeError, match=r"not (a container or )?iterable"):
         list(animals)
     # a key that can't be one is reported like any other
     with pytest.raises(KeyError, match="is not an agent class"):
