@@ -11,7 +11,7 @@ import copyreg
 import functools
 from collections.abc import Callable, Iterable
 from types import prepare_class
-from typing import Any, cast
+from typing import Any
 
 from mesa.agent import Agent
 from mesa.utils import _SerializableMethod
@@ -165,13 +165,17 @@ def _create_meta_agent_instance(
         _apply_meta_methods(meta_agent, meta_methods)
         return meta_agent
 
-    agent_class = cast(
-        type[MetaAgent] | None,
-        extract_class(model.agents_by_type, new_agent_class),
-    )
-    if agent_class is None:
+    if (
+        len(agent_bases) == 1
+        and issubclass(agent_bases[0], MetaAgent)
+        and agent_bases[0].__name__ == new_agent_class
+        and agent_bases[0].__bases__[:1] == (MetaAgent,)
+        and agent_bases[0]
+        is _build_meta_agent_class(new_agent_class, agent_bases[0].__bases__[1:])
+    ):
+        agent_class = agent_bases[0]
+    else:
         agent_class = _build_meta_agent_class(new_agent_class, agent_bases)
-
     meta_agent = agent_class(
         model,
         name=new_agent_class,
