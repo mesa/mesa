@@ -84,7 +84,7 @@ class TestRunUntil:
         model = SimpleModel()
         model.run_for(10)
         with pytest.warns(
-            RuntimeWarning, match=r"end_time 5\.0 is earlier than current time 10\.0"
+            RuntimeWarning, match=r"end time 5\.0 is earlier than current time 10\.0"
         ):
             model.run_until(5.0)  # already past t=5
             assert model.time == 10
@@ -141,7 +141,7 @@ class TestRunUntil:
         assert len(model._event_list) == initial_events
 
     def test_neg_inf_past_time_behavior(self):
-        """-inf is handled as a past time in run_until and schedule_*, and rejected in _advance_time."""
+        """-inf is handled as a past time in schedule_*, and rejected when running."""
         model = SimpleModel()
         model.run_for(2.0)
         initial_events = len(model._event_list)
@@ -155,7 +155,7 @@ class TestRunUntil:
             model._advance_time(neg_inf)
         assert model.time == 2.0
 
-        with pytest.warns(RuntimeWarning, match="earlier than current time"):
+        with pytest.raises(ValueError, match="finite"):
             model.run_until(neg_inf)
         assert model.time == 2.0
 
