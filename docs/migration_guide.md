@@ -623,6 +623,16 @@ grid.create_property_layer("sugar", default_value=0)
 grid.sugar[x, y] = 10  # equivalently: grid.property_layers["sugar"][x, y] = 10
 ```
 
+To make a layer from an array, pass the array to the space. The layer is a copy, like with `PropertyLayer.from_data`.
+
+```python
+# Old
+grid.add_property_layer(PropertyLayer.from_data("sugar", sugar_map))
+
+# New
+grid.add_property_layer("sugar", sugar_map)
+```
+
 To give the cells new values, use `grid.sugar[:] = new_array`. `grid.sugar = new_array` now raises an `AttributeError`, because the cells would keep using the old array.
 
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)

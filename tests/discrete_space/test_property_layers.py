@@ -82,12 +82,16 @@ def test_layer_and_cells_share_values(space):
 
 
 def test_add_existing_array(space):
-    """An array of the right shape is used as it is, another shape raises."""
+    """A layer has the values of the array but doesn't change it, another shape raises."""
     shape = space.create_property_layer("first").shape
     array = np.random.default_rng(42).random(shape)
     space.add_property_layer("rain", array)
-    assert space.rain is array
     assert all(cell.rain == array[cell.layer_index] for cell in space)
+
+    before = array.copy()
+    space.rain += 1
+    next(iter(space)).rain = 5
+    np.testing.assert_array_equal(array, before)
 
     with pytest.raises(ValueError, match="does not match"):
         space.add_property_layer("snow", np.zeros((*shape, 2)))
