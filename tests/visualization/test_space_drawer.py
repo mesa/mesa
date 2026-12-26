@@ -3,6 +3,7 @@
 import random
 import subprocess
 import sys
+import warnings
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
@@ -306,6 +307,86 @@ class TestNetworkSpaceDrawer:
 
         assert isinstance(chart, alt.LayerChart)
         chart.to_dict()
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"node_kwargs": {"color": "red", "size": 30, "alpha": 0.3}},
+            {
+                "edge_kwargs": {
+                    "color": "red",
+                    "linewidth": 2,
+                    "linestyle": ":",
+                    "alpha": 0.3,
+                }
+            },
+        ],
+    )
+    def test_shared_names_work_in_both_backends(self, network_grid, kwargs):
+        """The shared node and edge names draw without warnings in both backends."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            drawer.draw_matplotlib(Figure().add_subplot(), **kwargs)
+            drawer.draw_altair(**kwargs).to_dict()
+
+    def test_shared_names_in_matplotlib(self, network_grid):
+        """Shared names set the same properties as the networkx names."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        ax = drawer.draw_matplotlib(
+            Figure().add_subplot(),
+            node_kwargs={"color": "red", "size": 30, "alpha": 0.3},
+            edge_kwargs={"color": "blue", "linewidth": 2, "alpha": 0.4},
+        )
+        nodes = next(c for c in ax.collections if not isinstance(c, LineCollection))
+        edges = next(c for c in ax.collections if isinstance(c, LineCollection))
+        assert to_hex(nodes.get_facecolor()[0]) == "#ff0000"
+        assert nodes.get_sizes()[0] == 30
+        assert nodes.get_alpha() == 0.3
+        assert to_hex(edges.get_color()[0]) == "#0000ff"
+        assert edges.get_linewidth()[0] == 2
+        assert edges.get_alpha() == 0.4
+
+    def test_shared_names_in_altair(self, network_grid):
+        """Shared names are converted to Vega marks in Matplotlib's units."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        spec = drawer.draw_altair(
+            node_kwargs={"color": "red", "size": 30, "alpha": 0.3},
+            edge_kwargs={"color": "blue", "linewidth": 2, "linestyle": "-"},
+        ).to_dict()
+        edge_mark, node_mark = spec["layer"][0]["mark"], spec["layer"][1]["mark"]
+        assert node_mark["color"] == "#ff0000ff"
+        assert node_mark["size"] == pytest.approx(30 * (100 / 72) ** 2)
+        assert node_mark["opacity"] == 0.3
+        assert edge_mark["color"] == "#0000ffff"
+        assert edge_mark["strokeWidth"] == pytest.approx(2 * 100 / 72)
+        assert edge_mark["strokeDash"] == []
+
+    def test_other_backend_names_are_ignored_with_a_warning(self, network_grid):
+        """A name only the other backend knows is dropped instead of crashing."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        with pytest.warns(UserWarning, match="Matplotlib backend: opacity"):
+            drawer.draw_matplotlib(Figure().add_subplot(), node_kwargs={"opacity": 0.5})
+        with pytest.warns(UserWarning, match="Altair backend: node_color"):
+            drawer.draw_altair(node_kwargs={"node_color": "red"}).to_dict()
+        with pytest.warns(UserWarning, match="Altair backend: edge_color"):
+            drawer.draw_altair(edge_kwargs={"edge_color": "red"}).to_dict()
+
+    def test_native_name_wins_over_shared_name(self, network_grid):
+        """If both names set the same property, the backend's own name is used."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        with pytest.warns(UserWarning, match="color and node_color"):
+            ax = drawer.draw_matplotlib(
+                Figure().add_subplot(),
+                node_kwargs={"color": "red", "node_color": "blue"},
+            )
+        nodes = next(c for c in ax.collections if not isinstance(c, LineCollection))
+        assert to_hex(nodes.get_facecolor()[0]) == "#0000ff"
+        with pytest.warns(UserWarning, match="alpha and opacity"):
+            spec = drawer.draw_altair(
+                edge_kwargs={"alpha": 0.2, "opacity": 0.9}
+            ).to_dict()
+        assert spec["layer"][0]["mark"]["opacity"] == 0.9
 
     def test_altair_node_labels(self):
         """Altair serializes UUID and tuple labels while preserving primitive labels."""
