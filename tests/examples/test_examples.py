@@ -384,6 +384,18 @@ def test_wolf_sheep():  # noqa: D103
     assert ref() is None
 
 
+def test_wolf_sheep_app_draws_animals_at_their_position():
+    """An animal is as far from the middle of its patch as it is in the meadow."""
+    from mesa.examples.advanced.wolf_sheep import app  # noqa: PLC0415
+
+    model = WolfSheep(scenario=WolfSheepScenario(rng=42))
+    model.run_for(5)
+    for animal in [*model.agents_by_type[Sheep], *model.agents_by_type[Wolf]]:
+        portrayal = app.wolf_sheep_portrayal(animal)
+        offset = np.subtract([portrayal.x, portrayal.y], animal.cell.coordinate)
+        assert offset == pytest.approx(animal.position - animal.cell.position)
+
+
 def test_wolf_sheep_defaults_coexist():
     """Wolves and sheep should both survive with the default parameters."""
     model = WolfSheep(scenario=WolfSheepScenario(rng=42))
