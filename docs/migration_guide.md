@@ -463,6 +463,24 @@ class MyModel(Model):
 
 - Ref: [Issue #4879](https://github.com/mesa/mesa/issues/4879)
 
+### Calling `model.step()` raises an error
+`step()` now only says what happens in a step. To advance the model, use `run_for()` or `run_until()`. Calling `model.step()` from your own loop raises a `RuntimeError`.
+
+```python
+# Old
+for _ in range(100):
+    model.step()
+
+# New
+model.run_for(100)
+```
+
+If you do something between the steps, use `model.run_for(1)` in the loop. Defining `step()` in your model doesn't change, and neither does calling `super().step()` in it.
+
+While the model runs, `step()` is now an ordinary method. An event can call it, for example with `self.schedule_event(self.step, at=1.5)` for an extra step.
+
+- Ref: [Discussion #4977](https://github.com/mesa/mesa/discussions/4977)
+
 ### `model.running` and `Model.run_model()` replaced by `stop()`
 If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Setting `self.running = False` or reading `model.running` now raises an `AttributeError`. Setting it to `True` does nothing, so you can remove that line.
 
@@ -499,7 +517,7 @@ model.run_for(100)
 model.stop()
 ```
 
-Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()`, `run_until()` and `step()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
+Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()` and `run_until()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
 
 Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under the recording policy.
 

@@ -1811,7 +1811,7 @@ def test_layered_grid_model_continues_after_round_trip(grid_class, method):
     """A restored model must follow the same trajectory with independent arrays."""
     model = LayeredGridModel(grid_class)
     for _ in range(3):
-        model.step()
+        model.run_for(1)
 
     if method == "deepcopy":
         restored = copy.deepcopy(model)
@@ -1840,8 +1840,8 @@ def test_layered_grid_model_continues_after_round_trip(grid_class, method):
         )
 
     for _ in range(5):
-        model.step()
-        restored.step()
+        model.run_for(1)
+        restored.run_for(1)
         assert restored.time == model.time
         assert agent_states(restored) == agent_states(model)
         assert restored.random.getstate() == model.random.getstate()
