@@ -165,7 +165,17 @@ def _create_meta_agent_instance(
         _apply_meta_methods(meta_agent, meta_methods)
         return meta_agent
 
-    agent_class = _build_meta_agent_class(new_agent_class, agent_bases)
+    if (
+        len(agent_bases) == 1
+        and issubclass(agent_bases[0], MetaAgent)
+        and agent_bases[0].__name__ == new_agent_class
+        and agent_bases[0].__bases__[:1] == (MetaAgent,)
+        and agent_bases[0]
+        is _build_meta_agent_class(new_agent_class, agent_bases[0].__bases__[1:])
+    ):
+        agent_class = agent_bases[0]
+    else:
+        agent_class = _build_meta_agent_class(new_agent_class, agent_bases)
     meta_agent = agent_class(
         model,
         name=new_agent_class,

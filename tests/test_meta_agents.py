@@ -127,6 +127,17 @@ def test_disjoint_groups_with_same_name_respect_agent_type(setup_agents, custom_
     assert not isinstance(default, CustomAgent)
 
 
+def test_create_split_group_reuses_type_of_existing_group(setup_agents):
+    """Passing type(existing_group) with the same name reuses that group class."""
+    model, agents = setup_agents
+    herd = model.meta_agents.create("Herd", [agents[0]], mesa_agent_type=CustomAgent)
+    split = model.meta_agents.create("Herd", [agents[1]], mesa_agent_type=type(herd))
+
+    assert split is not herd
+    assert type(split) is type(herd)
+    assert isinstance(split, CustomAgent)
+
+
 def test_create_reuses_a_name_after_the_last_group_is_dissolved(setup_agents):
     """``create`` reuses a group name whose groups have all been dissolved.
 
