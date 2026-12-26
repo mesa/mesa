@@ -307,9 +307,23 @@ def test_agent_from_dataframe():
         assert agent.extra_attr == 5
 
     # Test that passing a sequence in kwargs raises TypeError
-    for bad in ([1, 2, 3], (1, 2, 3), np.array([1, 2, 3]), pd.Series([1, 2, 3])):
+    for bad in (
+        [1, 2, 3],
+        (1, 2, 3),
+        range(3),
+        collections.deque([1, 2, 3]),
+        np.array([1, 2, 3]),
+        pd.Series([1, 2, 3]),
+        pd.Index([1, 2, 3]),
+        pd.Categorical([1, 2, 3]),
+    ):
         with pytest.raises(TypeError, match="does not support sequence data in kwargs"):
             TestAgent.from_dataframe(model, df, list_attr=bad)
+
+    # Strings, sets and AgentSets are single values, shared by every agent
+    for shared in ("abc", {1, 2, 3}, agents):
+        shared_agents = TestAgent.from_dataframe(model, df, extra_attr=shared)
+        assert all(a.extra_attr is shared for a in shared_agents)
 
     # kwargs should override DataFrame columns on key collision
     agents = TestAgent.from_dataframe(model, df, value=999)
