@@ -2175,9 +2175,7 @@ def test_paused_generator_can_be_resumed_in_a_copied_model():
     model = Model()
     worker = Worker(model)
     model.worker = worker
-    model.gen = model.schedule_recurring(
-        worker.step, Schedule(interval=1.0)
-    )
+    model.gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
 
     assert model.gen.pause()
 
