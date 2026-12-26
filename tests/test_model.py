@@ -1,13 +1,16 @@
 """Tests for model.py."""
 
 import copy
+import gc
 import pickle
+import weakref
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
+from mesa.experimental.data_collection import DataRecorder, RecordingPolicy
 from mesa.experimental.mesa_signals import (
     ModelSignals,
     ObservableSignals,
@@ -661,6 +664,157 @@ def test_time_advancing_to_end_of_run():
     seen.clear()
     model.run_until(4)  # time doesn't change, so nothing is announced
     assert seen == []
+
+
+def test_close_releases_events_and_agents():
+    """close() cancels the schedules, drops pending events and removes agents."""
+
+    class Creature(Agent):
+        def __init__(self, model):
+            super().__init__(model)
+
+    model = Model(rng=42)
+    Creature.create_agents(model, 3)
+    ran = []
+
+    def tick():
+        ran.append(model.time)
+
+    model.schedule_event(tick, at=0.5)
+    generator = model.schedule_recurring(tick, Schedule(interval=1.0, start=0.5))
+    model.schedule_event(model.remove_all_agents, at=5.0)
+    model.run_until(0.6)
+
+    assert ran == [0.5, 0.5]
+    assert generator.is_active
+    assert not model._event_list.is_empty()
+    assert len(model.agents) == 3
+
+    model.close()
+
+    assert generator.state is EventGeneratorState.CANCELED
+    assert len(model._event_generators) == 0
+    assert model._event_list.is_empty()
+    assert len(model.agents) == 0
+
+
+def test_close_twice_does_nothing():
+    """A second close() is a no-op: it does not touch the model again."""
+    model = Model(rng=42)
+    model.close()
+    model.remove_all_agents = Mock()
+
+    model.close()
+
+    model.remove_all_agents.assert_not_called()
+    assert model._closed is True
+
+
+def test_closed_model_raises_at_the_call():
+    """Every way of advancing a closed model fails where it is called."""
+    model = Model(rng=42)
+    model.close()
+
+    with pytest.raises(RuntimeError, match="closed model"):
+        model.step()
+    with pytest.raises(RuntimeError, match="closed model"):
+        model.run_for(1)
+    with pytest.raises(RuntimeError, match="closed model"):
+        model.run_until(5)
+
+
+def test_closed_model_takes_no_new_events():
+    """Scheduling on a closed model fails too, rather than queueing work."""
+    model = Model(rng=42)
+    model.close()
+
+    with pytest.raises(
+        RuntimeError, match="Cannot schedule an event on a closed model"
+    ):
+        model.schedule_event(model.remove_all_agents, at=1.0)
+
+
+def test_closed_property():
+    """``closed`` sits next to ``stopped``, and closing a model stops it."""
+    model = Model(rng=42)
+
+    assert model.closed is False
+    assert model.stopped is False
+
+    model.close()
+
+    assert model.closed is True
+    assert model.stopped is True
+    with pytest.raises(AttributeError):
+        model.closed = False
+
+
+def test_close_ends_the_run_first():
+    """RUN_ENDED sees the final state with all agents, before they are removed."""
+    model = Model(rng=42)
+    Agent.create_agents(model, 3)
+    seen = []
+
+    def on_run_ended(signal):
+        seen.append((model.stopped, len(model.agents)))
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_run_ended)
+    model.run_for(2)
+
+    model.close()
+
+    assert seen == [(True, 3)]
+    assert model.stopped is True
+    assert len(model.agents) == 0
+
+
+def test_close_during_a_run_raises():
+    """close() inside an event fails there instead of dropping the rest of the run."""
+    model = Model(rng=42)
+    seen = []
+
+    def finish_the_run():
+        seen.append(model.time)
+        model.close()
+
+    model.schedule_event(finish_the_run, at=2.0)
+
+    with pytest.raises(RuntimeError, match="while it is running"):
+        model.run_for(5)
+
+    assert seen == [2.0]
+    assert model.closed is False
+    assert model.time == 2.0
+
+    model.run_for(1)
+    assert model.time == 3.0
+
+
+def test_closed_model_is_collected():
+    """Nothing in the model keeps it alive once it is closed and dropped."""
+    model = Model(rng=42)
+    model.step()
+    ref = weakref.ref(model)
+
+    model.close()
+    del model
+    gc.collect()
+
+    assert ref() is None
+
+
+def test_close_keeps_datasets_readable():
+    """A recorder keeps writing into the datasets, so close() leaves them open."""
+    model = Model(rng=42)
+    registry = model.data_registry
+    registry.track_model(model, "stats", fields=["agent_id_counter"])
+    DataRecorder(model, {"stats": RecordingPolicy(interval=1)})
+    Agent.create_agents(model, 3)
+    model.run_until(2)
+
+    model.close()
+
+    assert registry["stats"].data == {"agent_id_counter": 4}
 
 
 def test_agent_removal_callbacks_dedupe():
