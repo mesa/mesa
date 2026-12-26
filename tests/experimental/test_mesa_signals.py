@@ -3337,6 +3337,331 @@ def test_suppressed_object_sends_no_signal_for_its_computed_property():
     assert office.revenue == 100
 
 
+def test_computed_property_signals_keep_order_when_handler_changes_dependency():
+    """Older computed CHANGED signals still arrive before newer ones triggered in a handler."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_income(signal):
+        _ = person.left
+        person.rent = 10
+
+    def on_left(signal):
+        seen.append((signal.additional_kwargs["old"], person.left))
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [(50, 90), (100, 90)]
+
+
+def test_computed_property_signals_keep_order_across_computed_handler():
+    """An upstream computed handler mutating another dependency keeps downstream order."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_tax(signal):
+        _ = person.left
+        person.rent = 10
+
+    def on_left(signal):
+        seen.append((signal.additional_kwargs["old"], person.left))
+
+    person.observe("tax", ObservableSignals.CHANGED, on_tax)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [(50, 90), (100, 90)]
+
+
+def test_computed_property_signals_keep_order_with_batch_in_handler():
+    """A handler opening a batch during notification flushes older computed signals first."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_income(signal):
+        _ = person.left
+        with person.batch():
+            person.rent = 10
+            person.rent = 20
+
+    def on_left(signal):
+        seen.append((signal.additional_kwargs["old"], person.left))
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [(50, 80), (100, 80)]
+
+
+def test_computed_property_handler_exception_clears_queued_signals():
+    """An exception in a handler still keeps prior order and clears unsent signals."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen_left = []
+    seen_tax = []
+
+    def on_income(signal):
+        _ = person.left
+        person.rent = 10
+        raise RuntimeError("handler failed")
+
+    def on_left(signal):
+        seen_left.append((signal.additional_kwargs["old"], person.left))
+
+    def on_tax(signal):
+        seen_tax.append((signal.additional_kwargs["old"], person.tax))
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+    person.observe("tax", ObservableSignals.CHANGED, on_tax)
+
+    with pytest.raises(RuntimeError, match="handler failed"):
+        person.income = 200
+
+    assert seen_left == [(50, 90), (100, 90)]
+    assert seen_tax == []
+    assert not person._unsent
+
+    person.unobserve("income", ObservableSignals.CHANGED, on_income)
+    assert person.tax == 100
+    person.income = 300
+
+    assert seen_tax == [(100, 150)]
+
+
+def test_computed_property_caught_nested_exception_keeps_outer_signal():
+    """Discarding a failed nested signal preserves the outer queued signal."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_rent(signal):
+        if person.rent == 10:
+            raise RuntimeError("rent failed")
+
+    def on_income(signal):
+        _ = person.left
+        with pytest.raises(RuntimeError, match="rent failed"):
+            person.rent = 10
+        _ = person.left
+        person.rent = 20
+
+    def on_left(signal):
+        seen.append((signal.additional_kwargs["old"], person.left))
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("rent", ObservableSignals.CHANGED, on_rent)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [(50, 80), (90, 80)]
+    assert not person._unsent
+
+
+def test_cross_object_computed_exception_during_batch_clears_queued_signals():
+    """A raising cross-object computed handler during batch() clears unsent signals."""
+    person = _Taxpayer()
+
+    class Office(HasEmitters):
+        cost = Observable()
+
+        def __init__(self):
+            super().__init__()
+            self.cost = 0
+
+        @computed_property
+        def revenue(self):
+            return person.tax
+
+        @computed_property
+        def net(self):
+            return self.revenue - self.cost
+
+        @computed_property
+        def bonus(self):
+            return person.tax * 0.1
+
+    office = Office()
+    assert (office.revenue, office.net, office.bonus) == (50, 50, 5)
+    seen_net = []
+
+    def on_revenue(signal):
+        _ = office.net
+        office.cost = 10
+        raise RuntimeError("office failed")
+
+    def on_net(signal):
+        seen_net.append((signal.additional_kwargs["old"], office.net))
+
+    office.observe("revenue", ObservableSignals.CHANGED, on_revenue)
+    office.observe("net", ObservableSignals.CHANGED, on_net)
+    on_bonus = Mock()
+    office.observe("bonus", ObservableSignals.CHANGED, on_bonus)
+
+    with pytest.raises(RuntimeError, match="office failed"), person.batch():
+        person.income = 200
+
+    assert seen_net == [(50, 90), (100, 90)]
+    assert not office._unsent
+
+
+def test_computed_property_signals_keep_order_across_nested_changes():
+    """Multiple nested dependency changes deliver computed signals in order."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_income(signal):
+        _ = person.left
+        person.rent = 10
+
+    def on_rent(signal):
+        if person.rent == 10:
+            _ = person.left
+            person.rent = 20
+
+    def on_left(signal):
+        seen.append((signal.additional_kwargs["old"], person.left))
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("rent", ObservableSignals.CHANGED, on_rent)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [(50, 80), (100, 80), (90, 80)]
+    assert not person._unsent
+
+
+def test_computed_property_signals_keep_order_during_flush_mutation():
+    """Mutating a dependency inside a computed handler keeps remaining signals FIFO."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_income(signal):
+        _ = person.left
+        person.rent = 10
+
+    def on_left(signal):
+        old = signal.additional_kwargs["old"]
+        seen.append((old, person.left))
+        if old == 50:
+            person.rent = 20
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [(50, 90), (100, 80), (90, 80)]
+    assert not person._unsent
+
+
+def test_computed_property_signals_keep_order_when_batch_handler_mutates_dependency():
+    """A batch in a handler queues its signals before draining waiting ones."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_income(signal):
+        if person.rent == 0:
+            _ = person.left
+            with person.batch():
+                person.rent = 10
+                _ = person.left
+
+    def on_left(signal):
+        seen.append(signal.additional_kwargs["old"])
+        if person.rent == 10:
+            person.rent = 20
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [50, 100, 90]
+    assert not person._unsent
+
+
+def test_computed_property_caught_batch_exception_keeps_outer_signal():
+    """An exception while flushing a handler's batch does not drop outer queued signals."""
+    person = _Taxpayer()
+    assert person.left == 50
+    seen = []
+
+    def on_rent(signal):
+        raise RuntimeError("rent failed")
+
+    def on_income(signal):
+        _ = person.left
+        with pytest.raises(RuntimeError, match="rent failed"), person.batch():
+            person.rent = 10
+
+    def on_left(signal):
+        seen.append(signal.additional_kwargs["old"])
+
+    person.observe("income", ObservableSignals.CHANGED, on_income)
+    person.observe("rent", ObservableSignals.CHANGED, on_rent)
+    person.observe("left", ObservableSignals.CHANGED, on_left)
+
+    person.income = 200
+
+    assert seen == [50]
+    assert not person._unsent
+
+
+def test_net_zero_batch_leaves_no_empty_unsent_entries():
+    """A batch whose changes cancel out does not leave empty keys in _unsent."""
+    person = _Taxpayer()
+    seen = []
+
+    def on_change(signal):
+        seen.append(signal.name)
+
+    person.observe("income", ObservableSignals.CHANGED, on_change)
+
+    with person.batch():
+        person.income = 200
+        person.income = 100
+
+    assert seen == []
+    assert not person._unsent
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.items = [1, 2]
+
+    bag = Bag()
+    list_seen = []
+
+    def on_list_change(signal):
+        list_seen.append(signal)
+
+    bag.observe("items", ALL, on_list_change)
+
+    with bag.batch():
+        bag.items.append(3)
+        bag.items.pop()
+
+    assert list_seen == []
+    assert not bag._unsent
+
+
 class _Employee(HasEmitters):
     """Base class with a computed property that _Manager extends with super()."""
 

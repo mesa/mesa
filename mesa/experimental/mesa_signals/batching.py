@@ -247,18 +247,24 @@ class _BatchContext:
                         signal_type = member
                         break
 
-            unsent[name] = aggregate(signal_type, signals, value=value)
+            if aggregated := aggregate(signal_type, signals, value=value):
+                unsent[name] = aggregated
 
         instance = self.instance
-        for name in unsent:  # a handler of an earlier batch may still have some
-            instance._send_batched(name)
-        instance._unsent.update(unsent)
+        for name, signals in unsent.items():
+            instance._unsent.setdefault(name, []).extend(signals)
         try:
             for name in unsent:
                 instance._send_batched(name)
-        finally:
-            for name in unsent:
-                instance._unsent.pop(name, None)
+        except BaseException:
+            instance._discard_queued(
+                [
+                    (instance, name, signal)
+                    for name, signals in unsent.items()
+                    for signal in signals
+                ]
+            )
+            raise
 
     def capture_original_value_once(self, name, value):
         """Store the original value of an observable while batching.

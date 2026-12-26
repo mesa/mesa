@@ -931,8 +931,12 @@ class HasEmitters:
             self._batch_context.capture(signal)
             # Marking a computed property dirty only clears its cached value, so
             # it is not delayed: the batch combines the signals to subscribers.
-            if self._observed_by_computed:
-                self._notify_marked(self._mark_computed_dirty(observable, signal_type))
+            if self._observed_by_computed and (
+                queued := self._queue_marked(
+                    self._mark_computed_dirty(observable, signal_type)
+                )
+            ):
+                self._send_marked(queued)
             return
 
         # because we are using a list of subscribers
@@ -950,8 +954,11 @@ class HasEmitters:
         self._mesa_notify(signal)
 
     def _send_batched(self, name: str) -> None:
-        """Send what a batch still has to send for this name, before anything newer."""
-        for signal in self._unsent.pop(name, ()):
+        """Send unsent signals for this name before anything newer."""
+        while signals := self._unsent.get(name):
+            signal = signals.pop(0)
+            if not signals:
+                del self._unsent[name]
             if self._has_subscribers(name, signal.signal_type):
                 self._mesa_notify(signal, skip_computed=True)
 
@@ -970,19 +977,21 @@ class HasEmitters:
         return marked
 
     @staticmethod
-    def _notify_marked(marked: list[tuple[ComputedState, Any]]) -> None:
-        """Send the CHANGED signals of computed properties that were marked dirty."""
+    def _queue_marked(
+        marked: list[tuple[ComputedState, Any]],
+    ) -> list[tuple[HasEmitters, str, Message]]:
+        """Queue CHANGED signals for marked computed properties before handlers run."""
+        queued: list[tuple[HasEmitters, str, Message]] = []
         for state, old in marked:
             owner = state.owner
             # A handler that ran just before may have removed the owner
             if owner is None or owner._suppress:
                 continue
             batch = owner._batch_context
-            if batch is None:
-                if owner._unsent:
-                    owner._send_batched(state.name)
-                if not owner._has_subscribers(state.name, ObservableSignals.CHANGED):
-                    continue
+            if batch is None and not owner._has_subscribers(
+                state.name, ObservableSignals.CHANGED
+            ):
+                continue
             signal = Message(
                 name=state.name,
                 owner=owner,
@@ -992,8 +1001,30 @@ class HasEmitters:
             if batch is not None:
                 batch.capture(signal)
             else:
-                # What depends on this state is in the list too
-                owner._mesa_notify(signal, skip_computed=True)
+                owner._unsent.setdefault(state.name, []).append(signal)
+                queued.append((owner, state.name, signal))
+        return queued
+
+    @staticmethod
+    def _discard_queued(queued: list[tuple[HasEmitters, str, Message]]) -> None:
+        """Remove any still-pending signals queued by an aborted notification."""
+        for owner, name, signal in queued:
+            if pending := owner._unsent.get(name):
+                remaining = [msg for msg in pending if msg is not signal]
+                if remaining:
+                    owner._unsent[name] = remaining
+                else:
+                    del owner._unsent[name]
+
+    @staticmethod
+    def _send_marked(queued: list[tuple[HasEmitters, str, Message]]) -> None:
+        """Send queued CHANGED signals for computed properties."""
+        try:
+            for owner, name, _ in queued:
+                owner._send_batched(name)
+        except BaseException:
+            HasEmitters._discard_queued(queued)
+            raise
 
     def _mesa_notify(self, signal: Message, *, skip_computed: bool = False):
         """Send out the signal.
@@ -1007,30 +1038,40 @@ class HasEmitters:
         signal must contain name and type attributes because this is how observers are stored.
 
         """
-        marked = None
-        if not skip_computed:
+        queued = None
+        if (
+            not skip_computed
+            and self._observed_by_computed
             # Before any observer runs, so that none of them reads an outdated value
-            if self._observed_by_computed:
-                marked = self._mark_computed_dirty(signal.name, signal.signal_type)
-            if self._unsent:
+            and (marked := self._mark_computed_dirty(signal.name, signal.signal_type))
+        ):
+            queued = self._queue_marked(marked)
+
+        try:
+            if not skip_computed and self._unsent:
                 self._send_batched(signal.name)
 
-        # we put this into a helper method, so we can emit signals with other fields
-        # than the default ones in notify.
-        if _EVALUATIONS:
-            # Observers run while a computation is being evaluated. Their reads
-            # are not the computation's, but their writes are still checked.
-            computed, reads, _ = _EVALUATIONS[-1]
-            _EVALUATIONS.append((computed, reads, False))
-            try:
+            # we put this into a helper method, so we can emit signals with other fields
+            # than the default ones in notify.
+            if _EVALUATIONS:
+                # Observers run while a computation is being evaluated. Their reads
+                # are not the computation's, but their writes are still checked.
+                computed, reads, _ = _EVALUATIONS[-1]
+                _EVALUATIONS.append((computed, reads, False))
+                try:
+                    self._call_observers(signal)
+                finally:
+                    _EVALUATIONS.pop()
+            else:
                 self._call_observers(signal)
-            finally:
-                _EVALUATIONS.pop()
-        else:
-            self._call_observers(signal)
 
-        if marked:
-            self._notify_marked(marked)
+            if queued:
+                for owner, name, _ in queued:
+                    owner._send_batched(name)
+        except BaseException:
+            if queued:
+                self._discard_queued(queued)
+            raise
 
     def _call_observers(self, signal: Message):
         """Call the observers of a signal, except computed properties.
