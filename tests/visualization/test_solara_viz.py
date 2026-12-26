@@ -1029,21 +1029,13 @@ def test_format_command_html_escapes_html_and_preserves_indentation():
     assert "<b>" not in html
 
 
-def test_command_console_markdown_preserves_angle_brackets():
-    """Angle brackets in Python commands must not be stripped or parsed as HTML tags."""
-    entry = ConsoleEntry(command="x<y and y>z", output="True\n")
-    raw_html = format_command_html(entry) + format_output_html(entry)
-    box, rc = solara.render(solara.Markdown(raw_html), handle_error=False)
-    try:
-        widget = box.children[0]
-        # Support both HTML-based and template-based Markdown widgets.
-        rendered = widget.html if hasattr(widget, "html") else widget.template
-
-        assert "x&lt;y" in rendered
-        assert "y&gt;z" in rendered
-        assert "<span>xz</span>" not in rendered
-    finally:
-        rc.close()
+def test_console_entries_escape_angle_brackets():
+    """Commands and output are escaped, because solara.HTML shows them as they are."""
+    entry = ConsoleEntry(command="x<y and y>z", output="<Agent>\n")
+    html = format_command_html(entry) + format_output_html(entry)
+    assert "x&lt;y" in html
+    assert "y&gt;z" in html
+    assert "&lt;Agent&gt;" in html
 
 
 def test_console_entries_readable_in_dark_theme():
@@ -1059,6 +1051,23 @@ def test_console_entries_readable_in_dark_theme():
     assert backgrounds  # commands are still highlighted
     for background in backgrounds:
         assert background.startswith("rgba(") or background == "transparent"
+
+
+def test_console_entries_keep_their_styles(monkeypatch):
+    """The browser gets the inline styles, so errors are red and output is monospaced."""
+    console = ConsoleManager()
+    console.execute_code("1 / 0", lambda _: None)
+    monkeypatch.setattr(command_console, "ConsoleManager", lambda **_: console)
+
+    _, rc = solara.render(CommandConsole(), handle_error=False)
+    try:
+        entries = rc.find(solara.widgets.HTML).widgets
+        rendered = "".join(entry.unsafe_innerHTML or "" for entry in entries)
+        assert "ZeroDivisionError" in rendered
+        assert "color: #ff3860;" in rendered
+        assert "monospace" in rendered
+    finally:
+        rc.close()
 
 
 def test_copy_renderer_keeps_setup_kwargs():

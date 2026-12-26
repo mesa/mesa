@@ -7,6 +7,7 @@ from unittest import mock
 import pytest
 
 from mesa import Agent, Model
+from mesa.experimental.actions import Action, HasActions
 from mesa.time import events
 from mesa.time.events import Schedule
 
@@ -95,13 +96,42 @@ def test_executed_events_name_the_function_its_agent_and_the_time(debug):
     model.run_until(4)
     executed = [m for m in messages(debug) if "executing Walker" in m]
     assert executed == [
-        f"t=2 executing Walker.walk of agent {walker.unique_id}",
-        f"t=3 executing Walker.walk of agent {walker.unique_id}",
+        f"t=2 executing Walker.walk (Walker, agent_id = {walker.unique_id})",
+        f"t=3 executing Walker.walk (Walker, agent_id = {walker.unique_id})",
     ]
     times = [
         r.model_time for r in debug.records if "executing Walker" in r.getMessage()
     ]
     assert times == [2, 3]
+
+
+class Sheep(HasActions, Agent):
+    """An agent that can start actions."""
+
+
+class Graze(Action):
+    """An action that also schedules a method of its own."""
+
+    def on_start(self):
+        """Look around while grazing."""
+        self.model.schedule_event(self.look_around, after=1)
+
+    def look_around(self):
+        """Do nothing; only the call matters."""
+
+
+def test_an_event_of_an_action_names_the_action_and_its_agent(debug):
+    """Actions that end at the same time can be told apart in the log."""
+    model = Model(rng=1)
+    first, second = Sheep(model), Sheep(model)
+    first.start_action(Graze(first, duration=3))
+    second.start_action(Action(second, duration=3, name="move to food"))
+    model.run_until(3)
+    assert [m for m in messages(debug) if " of agent " in m] == [
+        f"t=1.0 executing Graze.look_around (Graze of agent {first.unique_id})",
+        f"t=3.0 executing Action._do_complete (Graze of agent {first.unique_id})",
+        f"t=3.0 executing Action._do_complete (move to food of agent {second.unique_id})",
+    ]
 
 
 def test_a_step_names_the_model_step_not_the_generator(debug):
@@ -169,9 +199,29 @@ def test_an_event_of_a_removed_agent_is_logged_as_dropped(debug):
     walker.remove()  # still referenced here, so its method is alive
     model.run_until(2)
     dropped = [m for m in messages(debug) if "dropped" in m]
-    assert dropped == [
-        f"t=1 dropped Walker.walk of agent {walker.unique_id}: its agent was removed"
-    ]
+    assert dropped == [f"t=1 dropped Walker.walk ({walker}): its agent was removed"]
+
+
+class Located(Walker):
+    """An agent that shows its cell, which it no longer has once it is removed."""
+
+    cell = None
+
+    def __str__(self):
+        """Return the coordinate of the cell."""
+        return f"at {self.cell.coordinate}"
+
+
+def test_a_str_that_fails_does_not_stop_the_run(debug):
+    """The log names the class of the agent instead."""
+    model = Model(rng=1)
+    located = Located(model)
+    model.schedule_event(located.walk, at=1)
+    located.remove()
+    model.run_until(2)
+    assert model.time == 2
+    dropped = [m for m in messages(debug) if "dropped" in m]
+    assert dropped == ["t=1 dropped Walker.walk (Located): its agent was removed"]
 
 
 def test_an_event_of_a_collected_agent_is_logged_as_dropped(debug):
@@ -208,7 +258,7 @@ def test_a_generator_of_a_removed_agent_is_logged_as_dropped(debug):
     counter.remove()
     model.run_until(3)
     assert counter.calls == generator.execution_count == 1
-    name = f"Counter.count of agent {counter.unique_id}"
+    name = f"Counter.count ({counter})"
     assert [m for m in messages(debug) if "Counter.count" in m] == [
         f"t=1.0 executing {name}",
         f"t=2.0 dropped {name}: its agent was removed",
@@ -270,6 +320,6 @@ def test_records_point_at_the_code_that_logged_them(debug):
     assert [(r.getMessage(), r.funcName) for r in executing] == [
         ("t=1.0 executing Clock.step", "_execute_and_reschedule"),
         ("t=2.0 executing Clock.step", "_execute_and_reschedule"),
-        (f"t=2 executing Walker.walk of agent {walker.unique_id}", "execute"),
+        (f"t=2 executing Walker.walk ({walker})", "execute"),
     ]
     assert {r.filename for r in executing} == {"events.py"}
