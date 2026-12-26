@@ -536,7 +536,7 @@ class TestContinuousSpaceDrawer:
 
         assert isinstance(chart, alt.Chart)
         spec = chart.to_dict()
-        assert spec["width"] == 450
+        assert spec["width"] == 350
         assert spec["height"] == 350
 
     def test_draw_altair_ignores_matplotlib_only_options_with_warning(
