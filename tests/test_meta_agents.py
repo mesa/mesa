@@ -311,6 +311,31 @@ def test_create_repeated_instances_with_descriptor_parent():
     assert swarm1.cell == grid[2, 2]
 
 
+def test_create_inherits_step_from_agent_type(setup_agents):
+    """Groups inherit the supplied agent's step or use the default."""
+    model, agents = setup_agents
+
+    class Patrol(Agent):
+        """Count patrol visits."""
+
+        def step(self):
+            """Record one visit."""
+            self.visits += 1
+
+        def report(self):
+            """Return the visit count."""
+            return self.visits
+
+    patrol = model.meta_agents.create(
+        "PatrolGroup", agents[:2], mesa_agent_type=Patrol, meta_attributes={"visits": 0}
+    )
+    patrol.step()
+    assert patrol.report() == 1
+
+    group = model.meta_agents.create("Group", agents[2:])
+    assert group.step() is None
+
+
 def _record_power(self):
     self.recorded_power = sum(
         agent.power for agent in self.model.meta_agents.members_of(self)
