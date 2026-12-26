@@ -3450,6 +3450,21 @@ def test_computed_properties_made_by_a_function_keep_their_own_value():
     assert seen == ["spice_value"]
 
 
+@pytest.mark.parametrize(
+    "dependencies", [["grain"], "grain", ("grain", ObservableSignals.CHANGED)]
+)
+def test_computed_property_asks_for_tuples(dependencies):
+    """A dependency given as a string raises when the class is made."""
+    with pytest.raises(TypeError, match=r"has to be a tuple.* Got 'grain'"):
+
+        class Farm(HasEmitters):
+            grain = Observable(fallback_value=1)
+
+            @computed_property(dependencies=dependencies)
+            def wealth(self):
+                return 10
+
+
 def test_replaced_computed_property_drops_explicit_dependencies():
     """Without super(), the dependencies of the replaced property don't count."""
 
