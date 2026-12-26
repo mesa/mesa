@@ -86,6 +86,7 @@ class ContinuousState(BaseObservable):
     def __set_name__(self, owner: type[HasEmitters], name: str) -> None:
         """Bind the descriptor to the class and create shadow observables."""
         super().__set_name__(owner, name)
+        self._owner = owner
         self.private_state_name = f"_{name}_continuous_state"
         self.rate_name = f"{name}_rate"
 
@@ -127,10 +128,10 @@ class ContinuousState(BaseObservable):
             setattr(instance, self.private_state_name, state)
 
             if callable(self._rate_input):
-
-                def compute_rate(agent):
-                    return self._rate_input(agent)
-
+                # A partial rather than a closure, so the agent can be pickled.
+                compute_rate = functools.partial(
+                    _compute_rate, self._owner, self.public_name
+                )
                 rate_computed = ComputedState(instance, self.rate_name, compute_rate)
                 state["rate_computed"] = rate_computed
 
@@ -329,6 +330,11 @@ class ContinuousState(BaseObservable):
                 old=old_value,
                 new=float(value),
             )
+
+
+def _compute_rate(owner: type[HasEmitters], name: str, instance: Agent) -> float:
+    """Evaluate the rate of continuous state ``name`` of class ``owner``."""
+    return vars(owner)[name]._rate_input(instance)
 
 
 def _snapshot_continuous_state(instance: Agent, name: str, message: Any = None) -> None:
