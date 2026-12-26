@@ -345,6 +345,8 @@ def test_in_bounds_edges_and_dimensions():
     """in_bounds includes the edges, rejects NaN, and needs one value per dimension."""
     space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
 
+    assert space.in_bounds([1.0, 2.0])
+    assert space.in_bounds([np.float64(1.0), np.float64(2.0)])
     assert space.in_bounds(np.array([0.0, 20.0]))
     assert space.in_bounds((10, 0))
     assert not space.in_bounds([10.0000001, 5])
@@ -430,6 +432,21 @@ def test_torus_roundoff_keeps_position_in_bounds():
     batch = np.array([point, [0.0, 1.75]])
     np.testing.assert_array_equal(space.torus_correct(batch), [[0.2, 0.5], [0.0, 0.75]])
     assert np.isnan(space.torus_correct([np.nan, 0.5])[0])
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([[1, 2], [3, 4]], True),
+        ([[1, 2], [3, 30]], False),
+        ([[1, 2], [3, 4], [5, 6]], True),
+    ],
+)
+def test_in_bounds_series_rows(rows, expected):
+    """Each Series in a list represents one point."""
+    space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
+
+    assert space.in_bounds([pd.Series(row) for row in rows]) is expected
 
 
 def test_in_bounds_several_points():
