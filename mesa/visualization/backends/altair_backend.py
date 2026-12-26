@@ -1,4 +1,5 @@
 # noqa: D100
+import datetime
 import warnings
 from collections.abc import Callable
 from dataclasses import fields
@@ -86,6 +87,36 @@ def _sample_colors(cmap: Colormap) -> list[str]:
     """Return the colors of a Matplotlib colormap for a Vega color range."""
     values = np.arange(cmap.N) if cmap.N <= _SAMPLES else np.linspace(0, 1, _SAMPLES)
     return [to_hex(c, keep_alpha=True) for c in cmap(values)]
+
+
+def _format_mixed_datetime_column(series: pd.Series) -> pd.Series:
+    """Convert datetime entries to ISO text when pandas stores the column as object.
+
+    Altair encodes homogeneous datetime columns itself, but leaves object
+    columns untouched, so mixed columns fail ``to_json()`` with ``TypeError``.
+    """
+    if (
+        series.dtype != object
+        or not series.map(
+            lambda value: isinstance(value, datetime.datetime | np.datetime64)
+        ).any()
+    ):
+        return series
+    return series.map(
+        lambda value: (
+            (
+                None
+                if pd.isna(value)
+                else (
+                    value.isoformat()
+                    if isinstance(value, datetime.datetime)
+                    else pd.Timestamp(value).isoformat()
+                )
+            )
+            if isinstance(value, datetime.datetime | np.datetime64)
+            else value
+        )
+    )
 
 
 def _make_color_scale(colors: list[str], vmin, vmax, *, binned=False) -> alt.Scale:
@@ -443,7 +474,9 @@ class AltairBackend(AbstractRenderer):
                     f"Tooltip keys must have distinct string labels: {tooltip_title!r}"
                 )
             tooltip_fields.add(field)
-            df[field] = column_data[key]
+            df[field] = _format_mixed_datetime_column(
+                pd.Series(column_data[key], index=df.index)
+            )
             inferred_type = infer_vegalite_type_for_pandas(df[field])
             if isinstance(inferred_type, tuple):
                 inferred_type = inferred_type[0]
