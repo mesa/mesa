@@ -15,6 +15,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
+import solara
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -37,6 +38,7 @@ from mesa.visualization.backends.abstract_renderer import get_colormap
 from mesa.visualization.backends.altair_backend import _SHAPE_PATHS
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
+from mesa.visualization.solara_viz import SpaceRendererComponent
 from mesa.visualization.space_drawers import HexSpaceDrawer
 
 
@@ -754,6 +756,39 @@ def test_matplotlib_preserves_image_marker_order(tmp_path):
             ] == expected
         finally:
             plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize("colorbar", [False, True])
+@pytest.mark.parametrize("dpi", [72, 100, 200])
+def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
+    """An image of size 100 fills its cell from the first drawing on, at any dpi."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    model = Model(rng=42)
+    # A colorbar only makes the cells of a wide grid smaller
+    model.grid = OrthogonalMooreGrid((12, 3), random=model.random)
+    model.grid.create_property_layer("sugar", default_value=1.0)
+    CellAgent(model).cell = model.grid[1, 1]
+    with plt.rc_context({"figure.dpi": dpi}):
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda agent: AgentPortrayalStyle(marker=str(path), size=100)
+        )
+    renderer.setup_property_layer(
+        PropertyLayerStyle(colormap="viridis", colorbar=colorbar)
+    )
+
+    def draw_in_app():
+        solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+
+    for draw in (renderer.render, renderer.render, draw_in_app):
+        draw()
+        ax = renderer.canvas
+        assert ax.figure.dpi == dpi
+        ax.figure.draw_without_rendering()
+        image = ax.artists[0].offsetbox.get_window_extent()
+        (left, _), (right, _) = ax.transData.transform([(0.5, 1), (1.5, 1)])
+        # The layout of a colorbar is only final after a second drawing
+        assert image.width == pytest.approx(right - left, rel=1e-3)
 
 
 def test_matplotlib_backend_draw_agents():

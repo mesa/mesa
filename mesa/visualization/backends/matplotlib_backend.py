@@ -287,24 +287,20 @@ class MatplotlibBackend(AbstractRenderer):
 
     def _get_zoom_factor(self, ax, img):
         """Calculate zoom factor only once and cache the result."""
-        ax.get_figure().canvas.draw()
-
         bbox = ax.get_window_extent().transformed(
             ax.get_figure().dpi_scale_trans.inverted()
         )
-        width, height = (
-            bbox.width * ax.get_figure().dpi,
-            bbox.height * ax.get_figure().dpi,
-        )
+        # In points, because OffsetImage draws a pixel of the image as one point
+        width, height = bbox.width * 72, bbox.height * 72
 
         xr = ax.get_xlim()
         yr = ax.get_ylim()
 
-        x_pixel_per_data = width / (xr[1] - xr[0])
-        y_pixel_per_data = height / (yr[1] - yr[0])
+        x_points_per_data = width / (xr[1] - xr[0])
+        y_points_per_data = height / (yr[1] - yr[0])
 
-        zoom_x = (x_pixel_per_data / img.width) * CORRECTION_FACTOR_MARKER_ZOOM
-        zoom_y = (y_pixel_per_data / img.height) * CORRECTION_FACTOR_MARKER_ZOOM
+        zoom_x = (x_points_per_data / img.width) * CORRECTION_FACTOR_MARKER_ZOOM
+        zoom_y = (y_points_per_data / img.height) * CORRECTION_FACTOR_MARKER_ZOOM
 
         return min(zoom_x, zoom_y)
 
@@ -398,7 +394,9 @@ class MatplotlibBackend(AbstractRenderer):
             else:
                 regular_markers.append(mark)
 
-        self.ax.get_figure().canvas.draw()
+        if image_markers:
+            # The size of an image depends on the final size of the axes
+            self.ax.get_figure().draw_without_rendering()
 
         # AnnotationBbox only accepts properties it has a setter for, while
         # arguments such as cmap are meant for scatter

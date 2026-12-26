@@ -452,13 +452,14 @@ class SpaceRenderer:
 
         if self.space_mesh is None:
             self.draw_structure()
-        if self.agent_mesh is None and self.agent_portrayal is not None:
-            self.draw_agents()
+        # Before the agents: a colorbar makes the axes smaller, and with them the cells
         if (
             self.property_layer_mesh is None
             and self.property_layer_portrayal is not None
         ):
             self.draw_property_layer()
+        if self.agent_mesh is None and self.agent_portrayal is not None:
+            self.draw_agents()
 
         return self
 
