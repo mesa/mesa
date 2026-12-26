@@ -1,5 +1,6 @@
 # noqa: D100
 import contextlib
+import copy
 import functools
 import os
 import warnings
@@ -528,32 +529,37 @@ class MatplotlibBackend(AbstractRenderer):
                 if numeric_colorizer is not None
                 else kwargs.get("norm")
             )
-            own_norm = not isinstance(numeric_color_norm, Normalize)
-            if own_norm:
+            if isinstance(numeric_color_norm, Normalize):
+                # A copy, so limits the user left open follow the agents in every frame
+                numeric_color_norm = copy.deepcopy(numeric_color_norm)
+                for limit in ("vmin", "vmax"):
+                    given = getattr(numeric_color_norm, limit)
+                    if given is not None:
+                        kwargs[limit] = given
+            else:
                 numeric_color_norm = ScalarMappable(norm=numeric_color_norm).norm
             # Share the scale across groups; image colors do not contribute.
             numeric_color_norm.autoscale_None(np.ma.masked_invalid(numeric_values))
-            if own_norm:
-                # Start from the norm's own limits, because a named norm such as
-                # "log" skips colors it can't show. They are None without colors.
-                numeric_color_norm.vmin, numeric_color_norm.vmax = (
-                    self._resolve_value_range(
-                        np.array(
-                            [numeric_color_norm.vmin, numeric_color_norm.vmax],
-                            dtype=float,
-                        ),
-                        kwargs.get("vmin"),
-                        kwargs.get("vmax"),
-                    )
+            # Start from the norm's own limits, because a norm such as LogNorm skips
+            # colors it can't show. They are None without colors.
+            numeric_color_norm.vmin, numeric_color_norm.vmax = (
+                self._resolve_value_range(
+                    np.array(
+                        [numeric_color_norm.vmin, numeric_color_norm.vmax],
+                        dtype=float,
+                    ),
+                    kwargs.get("vmin"),
+                    kwargs.get("vmax"),
                 )
-                # Widening below vmax by one can cross zero on a log scale.
-                if (
-                    isinstance(numeric_color_norm, LogNorm)
-                    and kwargs.get("vmin") is None
-                    and kwargs.get("vmax") is not None
-                    and numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax
-                ):
-                    numeric_color_norm.vmin = numeric_color_norm.vmax / 2
+            )
+            # Widening below vmax by one can cross zero on a log scale.
+            if (
+                isinstance(numeric_color_norm, LogNorm)
+                and kwargs.get("vmin") is None
+                and kwargs.get("vmax") is not None
+                and numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax
+            ):
+                numeric_color_norm.vmin = numeric_color_norm.vmax / 2
             numeric_color_map = (
                 numeric_colorizer.cmap
                 if numeric_colorizer is not None

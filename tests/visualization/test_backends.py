@@ -19,7 +19,7 @@ from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import PathCollection
-from matplotlib.colors import to_hex, to_rgba
+from matplotlib.colors import LogNorm, to_hex, to_rgba
 from matplotlib.markers import MarkerStyle
 from PIL import Image
 
@@ -2858,6 +2858,19 @@ def _numeric_agent_renderer(backend, colors=(0, 1, 2), **kwargs):
     return renderer
 
 
+@pytest.mark.parametrize("vmax, expected", [(None, (1, 100)), (1000, (1, 1000))])
+def test_norm_object_follows_the_agents_in_every_frame(vmax, expected):
+    """Limits left open in a norm come from the current agents, given ones are kept."""
+    renderer = _numeric_agent_renderer("matplotlib", (1, 1, 1), norm=LogNorm(vmax=vmax))
+    for agent, value in zip(renderer.space.agents, (1, 10, 100)):
+        agent.value = value
+    renderer.render()
+
+    collection = renderer.canvas.collections[-1]
+    assert (collection.norm.vmin, collection.norm.vmax) == expected
+    assert len(np.unique(collection.get_facecolors(), axis=0)) == 3
+
+
 def _altair_fill_domain(spec):
     """Return the domain of the first fill scale in a Vega-Lite spec."""
     if isinstance(spec, dict):
@@ -2980,9 +2993,14 @@ def test_altair_nonfinite_agent_color_preserves_explicit_outline(
         ({"vmax": 1}, (0.5, 1)),
     ],
 )
-def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(bounds, expected):
+@pytest.mark.parametrize("how", ["name", "object", "object next to the limits"])
+def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(how, bounds, expected):
     """A color of 0 doesn't become the lower limit of a log norm."""
-    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), norm="log", **bounds)
+    if how == "object":
+        kwargs = {"norm": LogNorm(**bounds)}
+    else:
+        kwargs = {"norm": "log" if how == "name" else LogNorm(), **bounds}
+    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), **kwargs)
     try:
         (collection,) = (
             c for c in renderer.canvas.collections if isinstance(c, PathCollection)
