@@ -266,6 +266,17 @@ class SpaceRenderer:
 
         return self
 
+    def _get_draw_kwargs(self, kwargs):
+        """Keep unspecified Altair dimensions from overriding the shared size."""
+        if self.backend != "altair":
+            return kwargs
+        dimensions = ("width", "height", "chart_width", "chart_height")
+        return {
+            key: value
+            for key, value in kwargs.items()
+            if value is not None or key not in dimensions
+        } | self._get_altair_chart_size()
+
     def _get_altair_chart_size(self):
         """Chart size for the Altair backend, or no arguments for other backends.
 
@@ -328,7 +339,7 @@ class SpaceRenderer:
 
         self._update_space_drawer()
         self.space_mesh = self.backend_renderer.draw_structure(
-            **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
+            **self._get_draw_kwargs(self.draw_space_kwargs)
         )
         self._structure_enabled = True
         return self.space_mesh
@@ -367,7 +378,7 @@ class SpaceRenderer:
         arguments = self._map_coordinates(arguments)
 
         self.agent_mesh = self.backend_renderer.draw_agents(
-            arguments, **{**self._get_altair_chart_size(), **self.draw_agent_kwargs}
+            arguments, **self._get_draw_kwargs(self.draw_agent_kwargs)
         )
         return self.agent_mesh
 
