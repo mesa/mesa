@@ -463,8 +463,37 @@ class MyModel(Model):
 
 - Ref: [Issue #4879](https://github.com/mesa/mesa/issues/4879)
 
+### `model.data_registry` is now `model.states`
+The experimental data collection has new names. `model.data_registry` is now `model.states`, and `track_model` no longer takes the model. `DataRecorder` is now `Recorder`, `JSONDataRecorder` is `JSONRecorder`, and so on. You now start a recording with `recorder.record`. It returns a dataset, and that is where you get the data from.
+
+```python
+# Old
+recorder = DataRecorder(model)
+model.data_registry.track_agents(model.agents, "agent_data", "wealth").record(recorder)
+model.data_registry.track_model(model, "model_data", "gini").record(
+    recorder, configuration=DatasetConfig(start_time=4, interval=2)
+)
+...
+recorder.get_table_dataframe("model_data")
+
+# New
+recorder = Recorder(model)
+agent_data = recorder.record(
+    model.states.track_agents(model.agents, "agent_data", "wealth")
+)
+model_data = recorder.record(
+    model.states.track_model("model_data", "gini"), start_time=4, interval=2
+)
+...
+model_data.to_pandas()
+```
+
+`JSONRecorder`, `ParquetRecorder` and `SQLRecorder` now raise if there is already a file or table for a dataset, so you can't lose the data of an earlier run by accident. Use `if_exists="replace"` to replace it, as before.
+
+- Ref: [PR #5168](https://github.com/mesa/mesa/pull/5168)
+
 ### `model.states` is used by Mesa
-Every model now has the attribute `states`, with the states that can be recorded by the new data collection. Assigning to `self.states` raises an `AttributeError`, and a model class that defines its own `states` raises a `TypeError`. If your model keeps states of its own, use another name for them.
+Your model can't have an attribute `states` of its own anymore. Assigning to `self.states` raises an `AttributeError`, and a model class that defines its own `states` raises a `TypeError`. If your model keeps states of its own, use another name for them.
 
 ```python
 # Old

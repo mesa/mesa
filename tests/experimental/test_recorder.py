@@ -603,6 +603,24 @@ def test_json_recorder_file_is_the_recorded_table(tmp_path):
     pd.testing.assert_frame_equal(pd.read_json(path), df, check_dtype=False)
 
 
+def test_json_file_gives_the_recorded_values_with_the_documented_arguments(tmp_path):
+    """By default, pandas turns text into numbers and rounds floats."""
+    model = Model(rng=1)
+    model.code = "01102"
+    model.share = 0.0
+    recorder = JSONRecorder(model, output_dir=tmp_path)
+    data = recorder.record(model.states.track_model("model", ["code", "share"]))
+    for _ in range(200):
+        model.share = model.random.random() * 1e-5
+        model.run_for(1)
+
+    df = data.to_pandas()
+    read = pd.read_json(
+        tmp_path / "model.json", dtype=False, convert_dates=False, precise_float=True
+    )
+    assert read.to_dict("records") == df.to_dict("records")
+
+
 def test_json_recorder_returns_values_with_the_type_they_were_recorded_with(tmp_path):
     """Reading the file gives the same values and types as a recorder in memory."""
     model = Model()
@@ -2610,3 +2628,36 @@ def test_failed_write_leaves_the_file_and_the_rows(recorder_cls, tmp_path, monke
 
     model.recorder.close()
     assert _read_output(tmp_path) == [1, 1, 2]
+
+
+@pytest.mark.parametrize("attempts", [3, None])
+def test_parquet_recorder_waits_for_a_file_that_is_being_read(
+    tmp_path, monkeypatch, attempts
+):
+    """Windows can't replace an open file, so try again, and raise if it stays open."""
+    model = MockModel(n=2)
+    recorder = ParquetRecorder(model, output_dir=tmp_path)
+    data = recorder.record(model.states["numpy_data"])
+    model.step()
+
+    replace, clock, refused = os.replace, [0.0], []
+
+    def refuse(source, target):
+        if attempts is None or len(refused) < attempts:
+            refused.append(target)
+            raise PermissionError("the file is open")
+        replace(source, target)
+
+    module = "mesa.experimental.data_collection.recorders"
+    monkeypatch.setattr(f"{module}.os.replace", refuse)
+    monkeypatch.setattr(f"{module}.monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        f"{module}.sleep", lambda duration: clock.__setitem__(0, clock[0] + duration)
+    )
+    if attempts is None:
+        with pytest.raises(PermissionError):
+            data.to_pandas()
+        monkeypatch.undo()  # the rows are still there once the file is free
+    df = data.to_pandas()
+    assert len(df) == 2
+    assert os.listdir(tmp_path) == ["numpy_data.parquet"]
