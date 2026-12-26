@@ -219,65 +219,22 @@ class MatplotlibBackend(AbstractRenderer):
         class_default_size = style_fields.get("size")
 
         # Warn only once per call instead of once per agent
-        dict_portrayal_warned = False
         tooltip_warned = False
 
         for agent in space.agents:
-            portray_input = agent_portrayal(agent)
-            if portray_input is None:
+            aps = agent_portrayal(agent)
+            if aps is None:
                 continue  # a portrayal of None hides the agent
 
-            if isinstance(portray_input, dict):
-                if not dict_portrayal_warned:
-                    warnings.warn(
-                        (
-                            "Returning a dict from agent_portrayal is deprecated and will be removed in Mesa 4.0. "
-                            "Please return an AgentPortrayalStyle instance instead. "
-                            "For more information, refer to the migration guide: "
-                            "https://mesa.readthedocs.io/latest/migration_guide.html#defining-portrayal-components"
-                        ),
-                        FutureWarning,
-                        stacklevel=2,
-                    )
-                    dict_portrayal_warned = True
-                # Handle legacy dict input
-                dict_data = portray_input.copy()
-                agent_x, agent_y = self._get_agent_pos(agent, space)
-
-                # Extract values with defaults
-                aps = AgentPortrayalStyle(
-                    x=agent_x,
-                    y=agent_y,
-                    size=dict_data.pop("size", style_fields.get("size")),
-                    color=dict_data.pop("color", style_fields.get("color")),
-                    marker=dict_data.pop("marker", style_fields.get("marker")),
-                    zorder=dict_data.pop("zorder", style_fields.get("zorder")),
-                    alpha=dict_data.pop("alpha", style_fields.get("alpha")),
-                    edgecolors=dict_data.pop("edgecolors", None),
-                    linewidths=dict_data.pop(
-                        "linewidths", style_fields.get("linewidths")
-                    ),
+            if aps.tooltip is not None and not tooltip_warned:
+                warnings.warn(
+                    "The 'tooltip' attribute in AgentPortrayalStyle is "
+                    "only supported by the Altair backend. "
+                    "Tooltips will be ignored when using the Matplotlib backend.",
+                    UserWarning,
+                    stacklevel=2,
                 )
-
-                # Warn about unused keys
-                if dict_data:
-                    ignored_keys = list(dict_data.keys())
-                    warnings.warn(
-                        f"The following keys were ignored: {', '.join(ignored_keys)}",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-            else:
-                aps = portray_input
-                if aps.tooltip is not None and not tooltip_warned:
-                    warnings.warn(
-                        "The 'tooltip' attribute in AgentPortrayalStyle is "
-                        "only supported by the Altair backend. "
-                        "Tooltips will be ignored when using the Matplotlib backend.",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-                    tooltip_warned = True
+                tooltip_warned = True
 
             # Determine final position without mutating aps in-place
             if aps.x is None or aps.y is None:
