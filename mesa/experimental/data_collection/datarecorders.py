@@ -17,6 +17,7 @@ Every recorder stores snapshots, which are ``pyarrow.RecordBatch`` objects with
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import pathlib
@@ -36,6 +37,7 @@ from .recording_policy import RecordingPolicy
 from .snapshot import TIME_FIELD, Snapshot
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Self
 
     from mesa.model import Model
@@ -313,12 +315,28 @@ class JSONDataRecorder(BaseDataRecorder):
                 f.write(text)
 
 
+# Recorders are numbered in the order they are created. For every Parquet file
+# written in this process, _file_owners has the number of the recorder whose rows
+# the file holds.
+_recorder_numbers = itertools.count()
+_file_owners: dict[pathlib.Path, int] = {}
+
+
 class ParquetDataRecorder(BaseDataRecorder):
     """Store collected data in Parquet files.
 
     For each dataset, the first non-empty flush replaces an existing file.
     Later flushes from the same recorder append to that file. Creating a
     recorder or flushing an empty buffer leaves existing files untouched.
+
+    A file holds the rows of one run, so give every recorder its own
+    ``output_dir`` to keep several runs. If two recorders use the same file,
+    the one that starts writing last replaces the rows of the other, and the
+    other then raises a ``RuntimeError`` when it records, reads, clears or
+    summarizes. Rows that a recorder has not written yet when it is deleted,
+    or when Python exits, are dropped if another recorder has replaced its
+    file, or if the file holds the rows of a recorder that was created later.
+    This is only checked between recorders in the same Python process.
     """
 
     def __init__(
@@ -337,10 +355,18 @@ class ParquetDataRecorder(BaseDataRecorder):
         self.buffers: dict[str, list] = {}
         self._buffered_rows: dict[str, int] = {}
         self._has_written: dict[str, bool] = {}
+        self._resolved_paths: dict[str, pathlib.Path] = {}
+        self._creation_order = next(_recorder_numbers)
         self.buffer_size = 1000  # Write every N rows
         # Write what is still buffered when the recorder is collected or Python exits.
         weakref.finalize(
-            self, _write_buffers, self.buffers, self.output_dir, self._has_written
+            self,
+            _write_buffers,
+            self.buffers,
+            self.output_dir,
+            self._has_written,
+            self._resolved_paths,
+            self._creation_order,
         )
 
         super().__init__(model, config)
@@ -353,6 +379,21 @@ class ParquetDataRecorder(BaseDataRecorder):
         self.buffers[dataset_name] = []
         self._buffered_rows[dataset_name] = 0
         self._has_written[dataset_name] = False
+        self._resolved_paths[dataset_name] = filepath.resolve()
+
+    def _check_not_replaced(self, dataset_name: str) -> None:
+        """Raise if another recorder replaced the file this recorder wrote."""
+        if not self._has_written[dataset_name]:
+            return
+        # No owner: the file was written in another process, by a recorder that
+        # was pickled and loaded here.
+        path = self._resolved_paths[dataset_name]
+        if _file_owners.get(path, self._creation_order) != self._creation_order:
+            filepath = self.output_dir / f"{dataset_name}.parquet"
+            raise RuntimeError(
+                f"{filepath} was replaced by another recorder, so it holds the "
+                "rows of another run. Give every recorder its own output_dir"
+            )
 
     def _store_dataset_snapshot(
         self,
@@ -362,6 +403,7 @@ class ParquetDataRecorder(BaseDataRecorder):
         is_overwrite: bool = False,
     ) -> None:
         """Buffer the snapshot and write to Parquet when the buffer is full."""
+        self._check_not_replaced(dataset_name)
         buffer = self.buffers[dataset_name]
 
         if is_overwrite:
@@ -378,6 +420,7 @@ class ParquetDataRecorder(BaseDataRecorder):
                 and filepath.exists()
             ):
                 table = pq.read_table(filepath, partitioning=None)
+                self._check_not_replaced(dataset_name)  # see _write_buffer
                 table = table.filter(pc.not_equal(table[TIME_FIELD.name], float(time)))
                 pq.write_table(table, filepath, compression="snappy")
 
@@ -398,15 +441,18 @@ class ParquetDataRecorder(BaseDataRecorder):
             buffer,
             self.output_dir / f"{dataset_name}.parquet",
             append=self._has_written[dataset_name],
+            check=lambda: self._check_not_replaced(dataset_name),
         )
         self._buffered_rows[dataset_name] = 0
         self._has_written[dataset_name] = True
+        _file_owners[self._resolved_paths[dataset_name]] = self._creation_order
 
     def get_table_dataframe(self, name: str) -> pd.DataFrame:
         """Read data from Parquet file."""
         if name not in self.buffers:
             raise KeyError(f"Dataset '{name}' not found")
 
+        self._check_not_replaced(name)
         # Flush any remaining buffered data first
         self._flush_buffer(name)
 
@@ -414,7 +460,9 @@ class ParquetDataRecorder(BaseDataRecorder):
         if not self._has_written[name] or not filepath.exists():
             return self._to_dataframe(name, [])
 
-        return pq.read_table(filepath, partitioning=None).to_pandas()
+        table = pq.read_table(filepath, partitioning=None)
+        self._check_not_replaced(name)  # see _write_buffer
+        return table.to_pandas()
 
     def clear(self, dataset_name: str | None = None) -> None:
         """Clear recorded data by deleting the Parquet file(s).
@@ -430,6 +478,9 @@ class ParquetDataRecorder(BaseDataRecorder):
             names = [dataset_name]
 
         for name in names:
+            self._check_not_replaced(name)
+
+        for name in names:
             filepath = self.output_dir / f"{name}.parquet"
             if filepath.exists():  # pragma: no cover
                 filepath.unlink()
@@ -443,6 +494,9 @@ class ParquetDataRecorder(BaseDataRecorder):
             "datasets": len(self.buffers),
             "output_dir": str(self.output_dir),
         }
+
+        for name in self.buffers:
+            self._check_not_replaced(name)
 
         for name in self.buffers:
             row_count = self._buffered_rows[name]
@@ -463,19 +517,26 @@ class ParquetDataRecorder(BaseDataRecorder):
         return summary_data
 
 
-def _write_buffer(buffer: list, filepath: pathlib.Path, append: bool = True) -> None:
+def _write_buffer(
+    buffer: list,
+    filepath: pathlib.Path,
+    append: bool = True,
+    check: Callable[[], None] | None = None,
+) -> None:
     """Write buffered snapshots to Parquet and empty the buffer.
 
     When ``append`` is false, an existing file is replaced by this buffer.
+    ``check`` is called once the existing file has been read. A recorder can be
+    collected, and write its last rows, at any moment before that.
     """
     if not buffer:
         return
     table = _concat_snapshots([snapshot for _, snapshot in buffer])
     if append and filepath.exists():
-        table = pa.concat_tables(
-            [pq.read_table(filepath, partitioning=None), table],
-            promote_options="default",
-        )
+        existing = pq.read_table(filepath, partitioning=None)
+        if check is not None:
+            check()
+        table = pa.concat_tables([existing, table], promote_options="default")
     pq.write_table(table, filepath, compression="snappy")
     buffer.clear()
 
@@ -484,17 +545,28 @@ def _write_buffers(
     buffers: dict[str, list],
     output_dir: pathlib.Path,
     has_written: dict[str, bool],
+    resolved_paths: dict[str, pathlib.Path],
+    creation_order: int,
 ) -> None:
-    """Write all buffers of a ParquetDataRecorder that is collected or at exit."""
+    """Write all buffers of a ParquetDataRecorder that is collected or at exit.
+
+    A buffer is not written when another recorder replaced this recorder's
+    rows, or when the file holds the rows of a recorder created after this one.
+    """
     for name, buffer in buffers.items():
+        filepath = output_dir / f"{name}.parquet"
+        owner = _file_owners.get(resolved_paths[name], creation_order)
+        if has_written[name]:
+            is_stale = owner != creation_order
+        else:
+            is_stale = owner > creation_order and filepath.exists()
+        if is_stale:
+            continue
         with contextlib.suppress(OSError):  # the output directory may be gone by now
             if buffer:
-                _write_buffer(
-                    buffer,
-                    output_dir / f"{name}.parquet",
-                    append=has_written[name],
-                )
+                _write_buffer(buffer, filepath, append=has_written[name])
                 has_written[name] = True
+                _file_owners[resolved_paths[name]] = creation_order
 
 
 _SQL_TYPES = {

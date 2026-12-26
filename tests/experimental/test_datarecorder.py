@@ -1,7 +1,9 @@
 """Tests for DataRecorders."""
 
+import gc
 import json
 import os
+import pickle
 import sqlite3
 import subprocess
 import sys
@@ -27,6 +29,7 @@ from mesa.experimental.data_collection import (
     RecordingPolicy,
     SQLDataRecorder,
     TableDataSet,
+    datarecorders,
 )
 from mesa.model import Model
 
@@ -1063,6 +1066,165 @@ def test_parquet_recorder_writes_buffers_at_exit(tmp_path):
 
     df = pd.read_parquet(tmp_path / "agents.parquet")
     assert df["time"].tolist() == [t for t in range(11) for _ in range(3)]
+
+
+class RunModel(Model):
+    """A model that records its run number, to tell the rows of two runs apart."""
+
+    def __init__(self, run, output_dir, buffer_size=1000):
+        """Initialize the model."""
+        super().__init__(rng=1)
+        self.run = run
+        self.data_registry.track_model(self, "runs", fields=["run"])
+        self.recorder = ParquetDataRecorder(self, {"runs": {}}, output_dir=output_dir)
+        self.recorder.buffer_size = buffer_size
+
+    def recorded_runs(self):
+        """Return the run numbers in the rows this model's recorder returns."""
+        return self.recorder.get_table_dataframe("runs")["run"].unique().tolist()
+
+
+@pytest.mark.parametrize("buffer_size", [1000, 3], ids=["unwritten", "written"])
+def test_parquet_recorder_cleanup_keeps_newer_run(tmp_path, buffer_size):
+    """Rows written when an old recorder is collected do not end up in a newer run."""
+    for run in (1, 2):
+        model = RunModel(run, tmp_path, buffer_size)
+        model.run_for(5)
+
+    assert model.recorded_runs() == [2]
+    gc.collect()  # collects the first model, which still had rows in its buffer
+
+    assert model.recorded_runs() == [2]
+    assert len(model.recorder.get_table_dataframe("runs")) == 5
+    assert pd.read_parquet(tmp_path / "runs.parquet")["run"].tolist() == [2] * 5
+
+
+def test_parquet_recorder_cleanup_replaces_older_run(tmp_path):
+    """A recorder that is collected still replaces the rows of an older one."""
+    first = RunModel(1, tmp_path)
+    first.run_for(5)
+    assert first.recorded_runs() == [1]
+
+    second = RunModel(2, tmp_path)
+    second.run_for(5)
+    del second
+    gc.collect()
+
+    assert pd.read_parquet(tmp_path / "runs.parquet")["run"].tolist() == [2] * 5
+    with pytest.raises(RuntimeError, match="was replaced by another recorder"):
+        first.recorded_runs()
+
+
+def test_parquet_recorder_exit_keeps_newest_run(tmp_path):
+    """After a script with several runs in one folder, the file holds the last run."""
+    script = textwrap.dedent("""
+        from mesa import Model
+        from mesa.experimental.data_collection import ParquetDataRecorder
+
+        class Run(Model):
+            def __init__(self, run):
+                super().__init__(rng=1)
+                self.run = run
+                self.data_registry.track_model(self, "runs", fields=["run"])
+                self.recorder = ParquetDataRecorder(self, {"runs": {}})
+
+        models = []
+        for run in (1, 2, 3):
+            models.append(Run(run))
+            models[-1].run_for(5)
+    """)
+    subprocess.run([sys.executable, "-c", script], cwd=tmp_path, check=True)
+
+    assert pd.read_parquet(tmp_path / "runs.parquet")["run"].tolist() == [3] * 5
+
+
+def test_parquet_recorder_raises_when_file_was_replaced(tmp_path):
+    """A recorder whose file another recorder replaced raises, and changes nothing."""
+    first = RunModel(1, tmp_path)
+    second = RunModel(2, tmp_path)
+    first.run_for(3)
+    second.run_for(3)
+    assert first.recorded_runs() == [1]
+    assert second.recorded_runs() == [2]  # replaces the file of the first
+
+    message = "runs.parquet was replaced by another recorder"
+    with pytest.raises(RuntimeError, match=message):
+        first.recorder.get_table_dataframe("runs")
+    with pytest.raises(RuntimeError, match=message):
+        first.recorder.summary()
+    with pytest.raises(RuntimeError, match=message):
+        first.recorder.clear()
+    with pytest.raises(RuntimeError, match=message):
+        first.run_for(1)
+
+    assert second.recorded_runs() == [2]
+    assert len(second.recorder.get_table_dataframe("runs")) == 3
+
+    second.recorder.clear()  # the first recorder stays replaced
+    with pytest.raises(RuntimeError, match=message):
+        first.recorder.clear()
+
+
+def test_parquet_recorder_that_starts_writing_last_replaces_the_file(tmp_path):
+    """Of two recorders with one file, the one that starts writing last keeps it."""
+    first = RunModel(1, tmp_path)
+    second = RunModel(2, tmp_path)
+    first.run_for(3)
+    second.run_for(3)
+    assert second.recorded_runs() == [2]
+    assert first.recorded_runs() == [1]  # the first write of the older recorder
+
+    with pytest.raises(RuntimeError, match="was replaced by another recorder"):
+        second.recorded_runs()
+    assert first.recorded_runs() == [1]
+
+
+def test_parquet_recorder_cleanup_writes_when_newer_file_is_gone(tmp_path):
+    """Rows of an older recorder are written when the newer file was removed."""
+    first = RunModel(1, tmp_path)
+    second = RunModel(2, tmp_path)
+    second.run_for(3)
+    assert second.recorded_runs() == [2]
+    (tmp_path / "runs.parquet").rename(tmp_path / "second.parquet")
+
+    first.run_for(3)
+    del first
+    gc.collect()
+
+    assert pd.read_parquet(tmp_path / "runs.parquet")["run"].tolist() == [1] * 3
+
+
+def test_parquet_recorder_continues_after_loading_in_another_process(
+    tmp_path, monkeypatch
+):
+    """A pickled model that is loaded in another process keeps its rows."""
+    model = RunModel(1, tmp_path)
+    model.run_for(5)
+    assert model.recorded_runs() == [1]  # writes the file
+    saved = pickle.dumps(model)
+    del model
+    gc.collect()
+
+    monkeypatch.setattr(datarecorders, "_file_owners", {})  # as in a new process
+    loaded = pickle.loads(saved)  # noqa: S301
+    loaded.run_for(5)
+
+    assert loaded.recorded_runs() == [1]
+    assert len(loaded.recorder.get_table_dataframe("runs")) == 10
+
+
+def test_parquet_recorders_in_separate_folders_keep_their_rows(tmp_path):
+    """Recorders with their own output_dir do not affect each other."""
+    models = [RunModel(run, tmp_path / str(run), buffer_size=3) for run in (1, 2)]
+    for _ in range(2):
+        for model in models:
+            model.run_for(5)
+
+    assert [model.recorded_runs() for model in models] == [[1], [2]]
+    assert [len(model.recorder.get_table_dataframe("runs")) for model in models] == [
+        10,
+        10,
+    ]
 
 
 def test_parquet_recorder_dict_data_storage():
