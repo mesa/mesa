@@ -993,7 +993,7 @@ def test_matplotlib_render_again_replaces_colorbars():
     sr.render()
     sr.render()
 
-    assert _colorbar_labels(sr) == ["Wealth", "food"]
+    assert _colorbar_labels(sr) == ["food", "Wealth"]
     assert len(sr.canvas.figure.axes) == 3  # the space and two colorbars
 
 

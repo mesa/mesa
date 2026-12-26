@@ -395,10 +395,11 @@ def SpaceRendererComponent(
 
         if renderer._structure_enabled:
             renderer.draw_structure()
-        if renderer.agent_portrayal is not None:
-            renderer.draw_agents()
+        # The same order as in SpaceRenderer.render()
         if renderer.property_layer_portrayal is not None:
             renderer.draw_property_layer()
+        if renderer.agent_portrayal is not None:
+            renderer.draw_agents()
 
         if renderer.post_process:
             renderer.post_process(renderer.canvas)
