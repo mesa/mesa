@@ -957,3 +957,47 @@ def test_agent_removal_callbacks_dedupe():
     first = Agent(model)
     first.remove()
     assert calls == [first]
+
+
+def test_stop_from_time_observer_skips_due_event():
+    """Calling model.stop() in a time observer prevents the due event from running."""
+    model = Model()
+    model._default_schedule.pause()
+    ran = []
+
+    def on_time_changed(signal):
+        if signal.additional_kwargs["new"] >= 2.0:
+            model.stop()
+
+    def scheduled():
+        ran.append(model.time)
+
+    model.observe("time", ObservableSignals.CHANGED, on_time_changed)
+    model.schedule_event(scheduled, at=2.0)
+    model.run_until(5.0)
+
+    assert model.stopped
+    assert model.time == 2.0
+    assert ran == []
+
+
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_copy_after_stop_during_run_is_stopped(method):
+    """A copy made after model.stop() during an active run stays stopped."""
+    model = Model()
+    copies = []
+
+    def stop_and_copy():
+        model.stop()
+        if method == "deepcopy":
+            copies.append(copy.deepcopy(model))
+        else:
+            copies.append(pickle.loads(pickle.dumps(model)))  # noqa: S301
+
+    model.schedule_event(stop_and_copy, at=1.5)
+    model.run_until(3.0)
+
+    snap = copies[0]
+    assert snap.stopped
+    with pytest.raises(RuntimeError, match="Cannot advance a stopped model"):
+        snap.run_for(1.0)
