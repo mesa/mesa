@@ -13,6 +13,7 @@ from mesa.agent import Agent
 from mesa.agentset import AgentSet
 from mesa.discrete_space import CellAgent, FixedAgent, OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.data_collection import AgentColumn
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 
@@ -495,7 +496,7 @@ def test_agent_remove_cleans_up_datasets():
     """Test that remove() removes the agent from every dataset it belongs to."""
 
     class DatasetAgent(AgentTest):
-        pass
+        x = AgentColumn(float)
 
     model = Model()
     dataset = model.data_registry.track_agents_numpy(
@@ -503,12 +504,14 @@ def test_agent_remove_cleans_up_datasets():
     )
 
     agent = DatasetAgent(model)
+    agent.x = 3.0
     assert agent in dataset.active_agents
 
     agent.remove()
 
     assert agent not in dataset.active_agents
     assert len(dataset) == 0
+    assert agent.x == 3.0  # the removed agent keeps its value
 
 
 def test_agent_advance_is_noop():
@@ -570,7 +573,7 @@ def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
     """Removal handler failures must not strand deregistered agents."""
 
     class TestAgent(agent_cls):
-        pass
+        x = AgentColumn(float)
 
     model = Model(rng=42)
     dataset = model.data_registry.track_agents_numpy(
@@ -580,7 +583,7 @@ def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
 
     if agent_cls is ContinuousSpaceAgent:
         space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
-        agent = TestAgent(space, model, position=(0.5, 0.5))
+        agent = TestAgent(model, space, position=(0.5, 0.5))
     else:
         agent = TestAgent(model)
         if agent_cls is not Agent:
@@ -615,7 +618,7 @@ def test_remove_preserves_membership_when_deregistration_fails(
     """An incomplete deregistration must leave the agent and its memberships intact."""
 
     class TestAgent(agent_cls):
-        pass
+        x = AgentColumn(float)
 
     model = Model(rng=42)
     dataset = model.data_registry.track_agents_numpy(
@@ -625,7 +628,7 @@ def test_remove_preserves_membership_when_deregistration_fails(
 
     if agent_cls is ContinuousSpaceAgent:
         space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
-        agent = TestAgent(space, model, position=(0.5, 0.5))
+        agent = TestAgent(model, space, position=(0.5, 0.5))
     else:
         agent = TestAgent(model)
         if agent_cls is not Agent:
@@ -658,3 +661,27 @@ def test_remove_preserves_membership_when_deregistration_fails(
 
     if space is not None:
         assert agent not in space.agents
+
+
+@pytest.mark.parametrize("kind", ["cell", "fixed", "continuous"])
+def test_remove_again_from_a_removal_handler(kind):
+    """A handler may remove everyone in a household, also the agent just removed."""
+    model = Model(rng=42)
+    if kind == "continuous":
+        space = ContinuousSpace([[0, 5], [0, 5]], random=model.random)
+        members = [
+            ContinuousSpaceAgent(model, space, position=[i, i]) for i in range(3)
+        ]
+    else:
+        space = OrthogonalMooreGrid((3, 3), random=model.random)
+        members = [{"cell": CellAgent, "fixed": FixedAgent}[kind](model) for _ in "abc"]
+        for i, member in enumerate(members):
+            member.cell = space[i, i]
+
+    def dissolve(message):
+        for member in members:
+            member.remove()
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, dissolve)
+    members[1].remove()
+    assert len(model.agents) == len(space.agents) == 0

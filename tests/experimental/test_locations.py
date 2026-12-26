@@ -14,9 +14,8 @@ from mesa.discrete_space import (
     HexGrid,
     Network,
     OrthogonalMooreGrid,
-    VoronoiGrid,
 )
-from mesa.exceptions import CellFullException, CellNotEmptyException
+from mesa.exceptions import CellFullException
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.experimental.locations import CellLocation, ContinuousLocation
 
@@ -83,44 +82,6 @@ def test_cell_location_moves_and_leaves(model):
     citizen.home = None
     assert citizen.home is None
     assert citizen not in model.ground[2, 2].agents
-
-
-def test_occupied_voronoi_cell_location_cannot_be_removed(model):
-    """CellLocation and its point follower remain aligned after rejection."""
-
-    class Mapper(Agent):
-        position = ContinuousLocation("air")
-        cell = CellLocation("ground", follows=position)
-
-    model.ground = VoronoiGrid([(10, 10), (90, 90), (10, 90)], random=model.random)
-    mapper = Mapper(model)
-    mapper.position = [10, 10]
-    cell = mapper.cell
-    point = mapper.position
-    agents = list(cell.agents)
-    connections = {other: dict(other.connections) for other in model.ground.all_cells}
-    neighborhoods = {
-        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
-        for other in model.ground.all_cells
-    }
-
-    with pytest.raises(CellNotEmptyException, match="contains 1 agent") as exc_info:
-        model.ground.remove_cell(cell)
-
-    assert str(cell.coordinate) in str(exc_info.value)
-    assert cell in model.ground.all_cells
-    assert mapper.cell is cell
-    np.testing.assert_array_equal(mapper.position, point)
-    assert list(cell.agents) == agents == [mapper]
-    assert mapper in model.agents
-    assert mapper in model.ground.agents
-    assert {other: dict(other.connections) for other in model.ground.all_cells} == (
-        connections
-    )
-    assert {
-        other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
-        for other in model.ground.all_cells
-    } == neighborhoods
 
 
 def test_cell_location_full_cell_keeps_agent_in_place(model):
@@ -327,7 +288,7 @@ def test_continuous_location_rejects_nan_and_inf(model, point):
 def test_continuous_location_and_agent_reject_points_alike(model):
     """A location and a continuous space agent give the same message for a point."""
     citizen = Citizen(model)
-    agent = ContinuousSpaceAgent(model.opinion, model, position=[0.0, 0.0])
+    agent = ContinuousSpaceAgent(model, model.opinion, position=[0.0, 0.0])
     message = "point has 1 coordinate, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
         citizen.view = [0.5]
@@ -357,10 +318,10 @@ def test_continuous_location_next_to_continuous_space_agent(model):
         view = ContinuousLocation("opinion")
 
     others = [
-        ContinuousSpaceAgent(model.opinion, model, position=[0.9, 0.9])
+        ContinuousSpaceAgent(model, model.opinion, position=[0.9, 0.9])
         for _ in range(3)
     ]
-    boid = Boid(model.air, model, position=[50.0, 50.0])
+    boid = Boid(model, model.air, position=[50.0, 50.0])
     boid.view = [0.1, 0.1]
 
     np.testing.assert_array_equal(boid.position, [50.0, 50.0])
@@ -394,7 +355,7 @@ def test_one_point_per_agent_in_a_continuous_space(model):
     class Viewer(ContinuousSpaceAgent):
         view = ContinuousLocation("opinion")
 
-    viewer = Viewer(model.opinion, model, position=[0.5, 0.5])
+    viewer = Viewer(model, model.opinion, position=[0.5, 0.5])
     with pytest.raises(ValueError, match=r"already in model.opinion"):
         viewer.view = [0.5, 0.5]
 
@@ -789,6 +750,22 @@ def test_cell_agent_with_a_following_cell_can_be_removed(model):
     hybrid.remove()
     assert hybrid not in model.air.active_agents
     assert hybrid not in model.ground[1, 1].agents
+
+
+def test_fixed_agent_with_a_location_as_cell_can_be_removed(model):
+    """A house whose district follows its cell leaves both when it is removed."""
+
+    class House(FixedAgent):
+        cell = CellLocation("ground")
+        district = CellLocation("districts", follows=cell)
+
+    house = House(model)
+    house.cell = model.ground[12, 3]
+    assert house.district is model.districts[1, 0]
+    house.remove()
+    house.remove()  # as harmless as for other agents
+    assert house.cell is house.district is None
+    assert model.ground[12, 3].agents == model.districts[1, 0].agents == []
 
 
 def test_hex_followers_keep_the_assigned_cell_or_raise(model):

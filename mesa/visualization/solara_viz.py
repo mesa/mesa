@@ -45,7 +45,7 @@ from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
-from mesa.visualization.user_param import Slider, UserParam
+from mesa.visualization.user_param import Slider
 from mesa.visualization.utils import (
     _MARKER_ZOOM,
     force_update,
@@ -58,7 +58,6 @@ if TYPE_CHECKING:
 
 _mesa_logger = create_module_logger()
 
-_SUPPORTED_MODEL_PARAM_TYPES = (UserParam, dict, int, float, bool, str)
 _NON_KEYWORD_PARAM_KINDS = (
     inspect.Parameter.POSITIONAL_ONLY,
     inspect.Parameter.VAR_POSITIONAL,
@@ -66,12 +65,14 @@ _NON_KEYWORD_PARAM_KINDS = (
 
 
 def _validate_model_params(model_params: dict) -> None:
+    # Any value that isn't a user-adjustable parameter is a fixed parameter and is
+    # passed to the model as it is, so only raw Solara components are rejected.
     for key, val in model_params.items():
-        if not isinstance(val, _SUPPORTED_MODEL_PARAM_TYPES):
+        if isinstance(val, solara.Element):
             raise TypeError(
                 f"model_params['{key}'] has unsupported type '{type(val).__name__}'. "
-                "Use Mesa's Slider wrapper or a primitive (int, float, bool, str) "
-                "from mesa.visualization instead of raw Solara components."
+                "Use Mesa's Slider wrapper from mesa.visualization instead of raw "
+                "Solara components."
             )
 
 
@@ -114,7 +115,9 @@ def SolaraViz(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
             When checked, the model will utilize multiple threads,adjust based on system capabilities.
         model_params (dict, optional): Parameters for (re-)instantiating a model.
-            Can include user-adjustable parameters and fixed parameters. Defaults to None.
+            Can include user-adjustable parameters and fixed parameters. A fixed value
+            is passed on as it is. If the model changes it, make a copy in `__init__`,
+            or Reset won't start from the original. Defaults to None.
         name (str | None, optional): Name of the visualization. Defaults to the model's class name.
         **console_kwargs (dict, optional): Arguments to pass to the command console.
             Currently supported arguments:
@@ -364,7 +367,7 @@ def SpaceRendererComponent(
     update_counter.get()
 
     # update renderer's space according to the model's space/grid
-    renderer.space = getattr(model, "grid", getattr(model, "space", None))
+    renderer.space = renderer._find_space(model)
 
     viz_dependencies = [update_counter.value]
     if dependencies:
@@ -1077,7 +1080,9 @@ def make_initial_grid_layout(num_components):
 
 def copy_renderer(renderer: SpaceRenderer, model: Model):
     """Create a new renderer instance with the same configuration as the original."""
-    new_renderer = type(renderer)(model=model, backend=renderer.backend)
+    # A subclass may have its own __init__, without the space option
+    space = {} if renderer.space_name is None else {"space": renderer.space_name}
+    new_renderer = type(renderer)(model=model, backend=renderer.backend, **space)
 
     attributes_to_copy = [
         "agent_portrayal",

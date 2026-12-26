@@ -660,6 +660,10 @@ class Action:
         else:
             self._settle(ActionState.FAILED, self.on_fail)
 
+    def __str__(self) -> str:
+        """Return the name of the action and its agent."""
+        return f"{self.name} of agent {self.agent.unique_id}"
+
     def __repr__(self) -> str:
         """Return string representation."""
         return (

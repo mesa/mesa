@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
 from mesa.mesa_logging import create_module_logger
-from mesa.utils import check_time, create_callable_reference, get_owner
+from mesa.utils import WeakRef, check_time, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -62,18 +62,23 @@ def _track_owner(
         # A method of the agent only dies with the agent, so it never warns.
         return True, None, None
     # A partial of an agent's method can die while the agent is still active.
-    return True, _name_of(unwrapped), ref(owner)
+    return True, _name_of(unwrapped), WeakRef(owner)
 
 
 def _describe(function: Callable[..., Any]) -> str:
-    """Name a callback in a log message: its function, and its agent's id if any.
+    """Name a callback in a log message: its function, and the object it belongs to.
 
-    Only called once DEBUG is enabled, so building the name costs nothing otherwise.
+    The object is only added if its class defines ``__str__``, as agents and actions
+    do. Only called once DEBUG is enabled, so building the name costs nothing otherwise.
     """
     unwrapped, owner = get_owner(function)
     name = _name_of(unwrapped)
-    unique_id = getattr(owner, "unique_id", None)
-    return name if unique_id is None else f"{name} of agent {unique_id}"
+    if type(owner).__str__ is object.__str__:
+        return name
+    try:
+        return f"{name} ({owner})"
+    except Exception:  # for example, a removed agent that shows its cell
+        return f"{name} ({type(owner).__name__})"
 
 
 def _log_debug(message: str, time: float, *args: Any) -> None:
@@ -253,21 +258,21 @@ class Event:
         state = self.__dict__.copy()
         # Convert weak reference back to strong reference for pickling
         fn = self.fn() if self.fn is not None else None
+        # Before the callable: if deepcopy reaches the object of a method through its
+        # partial, it makes a second copy of that partial there, and this one is lost.
+        state["_method_strong"] = get_owner(fn)[0]
         state["_fn_strong"] = fn
         state["fn"] = None  # Don't pickle the weak reference
-        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
-        state["_agent_ref"] = None
         state["_owner"] = None  # Weak references cannot be pickled
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state after unpickling."""
+        state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
-        agent = state.pop("_agent_strong")
         # In a cycle, EventList.__setstate__ may already have restored the owner.
         owner = getattr(self, "_owner", None)
         self.__dict__.update(state)
-        self._agent_ref = ref(agent) if agent is not None else None
         self._owner = owner
 
         # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
@@ -512,6 +517,25 @@ class EventGenerator:
                 # surfaces, with the callback's as its context.
                 self._schedule_following()
 
+    def _continue_in_copy(self) -> None:
+        """Schedule the next execution if the model was copied during this one.
+
+        That normally happens once the callback has returned, but a copy doesn't
+        have the call that is running, so there it never returns.
+        """
+        if self._state is EventGeneratorState.ACTIVE and self._current_event is None:
+            fn = self.function() if self.function is not None else None
+            if self._count_used_up():
+                self._end(EventGeneratorState.FINISHED)
+            elif (
+                _is_owner_gone(self._agent_owned, self._agent_ref)
+                if fn is None  # nothing else in the copy refers to a removed agent
+                else _is_owner_removed(fn)
+            ):
+                self._end(EventGeneratorState.CANCELED)
+            else:
+                self._schedule_following()
+
     def _schedule_following(self) -> bool:
         """Schedule the next execution at now + interval, not before schedule.start.
 
@@ -605,7 +629,8 @@ class EventGenerator:
     def pause(self) -> bool:
         """Hold the generator (ACTIVE -> PAUSED), dropping its scheduled execution.
 
-        Continue it later with resume().
+        Continue it later with resume(). The caller must retain a reference
+        to the generator if it is to be resumed.
 
         Returns:
             True if the generator was paused, False if it wasn't ACTIVE.
@@ -618,6 +643,7 @@ class EventGenerator:
         if self._current_event is not None:
             self._current_event.cancel()
             self._current_event = None
+        self.model._event_generators.discard(self)
         return True
 
     def resume(self) -> bool:
@@ -651,6 +677,7 @@ class EventGenerator:
             self._end(EventGeneratorState.FINISHED)
             return False
         self._state = EventGeneratorState.ACTIVE
+        self.model._event_generators.add(self)
         return self._schedule_following()
 
     def cancel(self) -> bool:
@@ -673,17 +700,16 @@ class EventGenerator:
         """Prepare state for pickling."""
         state = self.__dict__.copy()
         fn = self.function() if self.function is not None else None
+        state["_method_strong"] = get_owner(fn)[0]  # see Event.__getstate__
         state["_fn_strong"] = fn
         state["function"] = None
-        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
-        state["_agent_ref"] = None
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore state after unpickling."""
         # Keep strong references alive during entire method
+        state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
-        agent = state.pop("_agent_strong")
         # Generators pickled before arguments were supported have none
         state.setdefault("function_args", [])
         state.setdefault("function_kwargs", {})
@@ -693,7 +719,6 @@ class EventGenerator:
 
         # Now recreate weak references
         self.function = create_callable_reference(fn) if fn is not None else None
-        self._agent_ref = ref(agent) if agent is not None else None
 
 
 class EventList:

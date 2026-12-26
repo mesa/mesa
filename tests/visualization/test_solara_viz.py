@@ -11,6 +11,7 @@ import altair as alt
 import ipyvue
 import ipyvuetify as vw
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import pytest
 import solara
@@ -431,6 +432,26 @@ def test_slider():
     assert slider_dtype_float.is_float_slider
 
 
+def test_slider_numpy_float_types():
+    """Test that NumPy floating-point scalars are detected as float sliders."""
+    for dtype in (np.float16, np.float32, np.float64):
+        slider = Slider(
+            "Rate",
+            dtype(0.5),
+            dtype(0),
+            dtype(1),
+            dtype(0.25),
+        )
+        assert slider.is_float_slider, dtype.__name__
+
+
+def test_slider_numpy_integer_types():
+    """Test that NumPy integer scalars are detected as integer sliders."""
+    slider = Slider("Number", np.int64(5), np.int64(1), np.int64(10), np.int64(1))
+    assert not slider.is_float_slider
+    assert type(slider.value) is int
+
+
 def test_model_param_checks():
     """Test the model parameter checks."""
 
@@ -682,24 +703,41 @@ def test_raw_solara_component_in_model_params():  # noqa: D103
         _validate_model_params({"raw_param": solara.SliderInt("Raw", 10)})
 
 
-def test_unsupported_type_rejected():  # noqa: D103
-    with pytest.raises(
-        TypeError, match="model_params\\['agents'\\] has unsupported type 'list'"
-    ):
-        _validate_model_params({"agents": [1, 2, 3]})
+class _CityMap:
+    """Stands in for a fixed object a model is built from, like a graph or a map."""
 
-    class MyObj:
-        pass
 
-    with pytest.raises(
-        TypeError, match="model_params\\['obj'\\] has unsupported type 'MyObj'"
-    ):
-        _validate_model_params({"obj": MyObj()})
+class ModelWithFixedParam(mesa.Model):
+    """Model that keeps the fixed parameter it was created with."""
 
-    with pytest.raises(
-        TypeError, match="model_params\\['x'\\] has unsupported type 'NoneType'"
-    ):
-        _validate_model_params({"x": None})
+    def __init__(self, n=10, fixed=None):  # noqa: D107
+        super().__init__(rng=42)
+        self.n = n
+        self.fixed = fixed
+
+
+@pytest.mark.parametrize(
+    "fixed",
+    [(20, 20), [1, 2, 3], None, _CityMap()],
+    ids=["tuple", "list", "None", "object"],
+)
+def test_fixed_model_params_of_any_type_reach_the_model(fixed):
+    """Fixed model_params are passed to the model as they are, whatever their type."""
+    original = ModelWithFixedParam()
+    model = solara.reactive(original)
+    model_params = {"n": Slider("N", 10, 1, 50, 1), "fixed": fixed}
+
+    @solara.component
+    def Page():
+        # The controls are in the sidebar, which needs an AppLayout
+        with solara.AppLayout():
+            SolaraViz(model, components=[], model_params=model_params)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    rc.find(vw.Btn, children=["Reset"]).widget.click()
+
+    assert model.value is not original  # Reset built a new model
+    assert model.value.fixed is fixed
 
 
 def test_valid_model_params_types_accepted():  # noqa: D103
@@ -991,21 +1029,13 @@ def test_format_command_html_escapes_html_and_preserves_indentation():
     assert "<b>" not in html
 
 
-def test_command_console_markdown_preserves_angle_brackets():
-    """Angle brackets in Python commands must not be stripped or parsed as HTML tags."""
-    entry = ConsoleEntry(command="x<y and y>z", output="True\n")
-    raw_html = format_command_html(entry) + format_output_html(entry)
-    box, rc = solara.render(solara.Markdown(raw_html), handle_error=False)
-    try:
-        widget = box.children[0]
-        # Support both HTML-based and template-based Markdown widgets.
-        rendered = widget.html if hasattr(widget, "html") else widget.template
-
-        assert "x&lt;y" in rendered
-        assert "y&gt;z" in rendered
-        assert "<span>xz</span>" not in rendered
-    finally:
-        rc.close()
+def test_console_entries_escape_angle_brackets():
+    """Commands and output are escaped, because solara.HTML shows them as they are."""
+    entry = ConsoleEntry(command="x<y and y>z", output="<Agent>\n")
+    html = format_command_html(entry) + format_output_html(entry)
+    assert "x&lt;y" in html
+    assert "y&gt;z" in html
+    assert "&lt;Agent&gt;" in html
 
 
 def test_console_entries_readable_in_dark_theme():
@@ -1021,6 +1051,23 @@ def test_console_entries_readable_in_dark_theme():
     assert backgrounds  # commands are still highlighted
     for background in backgrounds:
         assert background.startswith("rgba(") or background == "transparent"
+
+
+def test_console_entries_keep_their_styles(monkeypatch):
+    """The browser gets the inline styles, so errors are red and output is monospaced."""
+    console = ConsoleManager()
+    console.execute_code("1 / 0", lambda _: None)
+    monkeypatch.setattr(command_console, "ConsoleManager", lambda **_: console)
+
+    _, rc = solara.render(CommandConsole(), handle_error=False)
+    try:
+        entries = rc.find(solara.widgets.HTML).widgets
+        rendered = "".join(entry.unsafe_innerHTML or "" for entry in entries)
+        assert "ZeroDivisionError" in rendered
+        assert "color: #ff3860;" in rendered
+        assert "monospace" in rendered
+    finally:
+        rc.close()
 
 
 def test_copy_renderer_keeps_setup_kwargs():

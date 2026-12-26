@@ -17,6 +17,7 @@ import numpy as np
 
 from mesa.agent import Agent
 from mesa.agentset import _HardKeyAgentSet
+from mesa.experimental.data_collection.agent_columns import AgentTables
 from mesa.experimental.data_collection.dataset import DataRegistry
 from mesa.experimental.mesa_signals import (
     HasEmitters,
@@ -82,6 +83,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         random: a seeded python.random number generator.
         rng: a seeded numpy.random.Generator
         scenario: the scenario instance containing model parameters
+        agent_tables: the NumPy columns of agent classes that declare
+            ``AgentColumn`` attributes (experimental);
+            ``model.agent_tables[MoneyAgent]`` is the table of a class
 
     Signals:
         The model sends these signals, which can be observed with ``observe``.
@@ -98,11 +102,22 @@ class Model[A: Agent, S: Scenario](HasEmitters):
           current time. It may not schedule or cancel events or run the
           model, since that would change what happens before ``new_time``.
           Doing so raises a ``RuntimeError``.
+        - ``("time", ObservableSignals.CHANGED)`` when time has moved, before the
+          event at the new time runs. Use it to react to the new time, and avoid
+          scheduling or canceling events in a handler. An event scheduled at the
+          current time runs after the one that is about to run, whatever its
+          priority. At the end of a run, it waits until the model is run again.
         - ``("model", ModelSignals.RUN_ENDED)`` when ``stop()`` ends the run,
           sent after the event that stopped it has finished. Together with
           ``TIME_ADVANCING`` it gives the state at the last time of a run.
           ``run_for`` and ``run_until`` do not send it: a call that returns is
-          a pause, and the run is over only once it has been stopped.
+          a pause, and the run is over only once it has been stopped. The
+          model can't run anymore at that point, so scheduling an event in a
+          handler raises a ``RuntimeError``.
+
+        A model that is running can't be run again from an event or from a
+        handler of one of these signals. ``run_for``, ``run_until`` and ``step``
+        then raise a ``RuntimeError``.
 
     Notes:
         Model.agents returns the AgentSet containing all agents registered with the model. Changing
@@ -174,6 +189,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._stopped: bool = False
         self._stop_requested: bool = False
         self._run_active: bool = False
+        # whether this is a copy, or comes from a pickle, and has not run yet
+        self._restored: bool = False
         # number of events run so far, so a recorder can tell whether anything
         # happened between two recordings
         self._events_run: int = 0
@@ -217,30 +234,55 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         # Employ this callback if you need to be notified of agent_removal regardless of signal state.
         self._agent_removal_callbacks: list[Callable[[A], None]] = []
 
+        # the NumPy columns of agent classes that declare AgentColumn attributes
+        self._agent_tables = AgentTables()
+
         self.data_registry = DataRegistry(model=self)
+
+    def __getstate__(self):
+        """Return the state for pickle and deepcopy.
+
+        A copy made by an event or a signal handler is not itself running, so it
+        can be run and stopped.
+        """
+        state = super().__getstate__()
+        instance_state = state[0] if isinstance(state, tuple) else state
+        instance_state["_run_active"] = False
+        return state
+
+    def __setstate__(self, state) -> None:
+        """Restore the model in a copy, or from a pickle."""
+        super().__setstate__(state)
+        self._restored = True
 
     def _wrapped_step(self) -> None:
         """Advance time by one unit, processing any scheduled events.
 
         Raises:
-            RuntimeError: If the model has been stopped.
+            RuntimeError: If the model has been stopped, or is already running.
         """
         self._advance_time(self.time + 1)
 
-    def _advance_time(self, until: float) -> None:
+    def _advance_time(self, until: float, *, log_run: bool = False) -> None:
         """Advance time to the given point, processing events along the way.
 
         Args:
             until: The time to advance to
+            log_run: Whether to log an INFO message before and after the run.
+                Nothing is logged if the run is refused.
 
         Raises:
             ValueError: If until is not a finite number.
-            RuntimeError: If the model has been stopped, or if called by a
-                handler of TIME_ADVANCING.
+            RuntimeError: If the model has been stopped, or is already running.
         """
         check_time(until, "until")
-        # A nested run would execute the event that the outer run is about to run
-        self._event_list._check_unlocked()
+        # Two runs would share one event list and one clock, so events could run
+        # late, twice or not at all, and time could go backwards
+        if self._run_active:
+            raise RuntimeError(
+                "The model is already running, so an event or a signal handler "
+                "can't run it. To let something happen later, schedule an event."
+            )
         if self._stopped:
             raise RuntimeError(
                 "Cannot advance a stopped model. model.stop() ends the run for "
@@ -250,10 +292,23 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
                 RuntimeWarning,
-                stacklevel=2,
+                stacklevel=3,  # the line that calls run_for or run_until
+            )
+            return
+
+        if log_run:
+            _mesa_logger.info(
+                "t=%s running until t=%s",
+                self.time,
+                until,
+                extra={"model_time": self.time},
             )
 
-            return
+        if self._restored:
+            # Not in __setstate__, because the generators may not be restored yet then
+            self._restored = False
+            for generator in list(self._event_generators):
+                generator._continue_in_copy()
 
         event_list = self._event_list
         signal = ModelSignals.TIME_ADVANCING
@@ -296,14 +351,24 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 # nothing still due at this time runs
                 if self._stop_requested:
                     break
+
+            # Still part of the run, as handlers of the time change are called
+            if not self._stop_requested:
+                self._set_time(until)
         finally:
             self._run_active = False
 
         if self._stop_requested:
             self._finish_stop()
-            return
 
-        self._set_time(until)
+        if log_run:
+            # Returning is a pause: only stop() ends the run, and logs that itself
+            _mesa_logger.info(
+                "t=%s returned from running until t=%s",
+                self.time,
+                until,
+                extra={"model_time": self.time},
+            )
 
     def _set_time(self, time: float) -> None:
         """Move the clock to the given time and signal the change."""
@@ -342,6 +407,24 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             "You are trying to set model.agents. In Mesa 3.0 and higher, this attribute is "
             "used by Mesa itself, so you cannot use it directly anymore."
             "Please adjust your code to use a different attribute name for custom agent storage."
+        )
+
+    @property
+    def agent_tables(self) -> AgentTables:
+        """The NumPy columns of agent classes that declare ``AgentColumn`` attributes.
+
+        ``model.agent_tables[MoneyAgent]`` is the table of the agents of a class
+        and of its subclasses, to read and write a column for all of them at
+        once. Experimental.
+        """
+        return self._agent_tables
+
+    @agent_tables.setter
+    def agent_tables(self, tables: Any) -> None:
+        raise AttributeError(
+            "You are trying to set model.agent_tables. This attribute is used by "
+            "Mesa itself for agents that declare AgentColumn attributes. Please "
+            "use a different attribute name."
         )
 
     @property
@@ -472,6 +555,24 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     def stopped(self) -> bool:
         """Whether ``stop()`` has ended the run."""
         return self._stopped
+
+    # TODO: remove in Mesa 4.1. Only here because assigning to a removed attribute
+    # gives no error by itself.
+    @property
+    def running(self) -> bool:
+        """Removed in Mesa 4.0, use ``stop()`` and ``stopped`` instead."""
+        raise AttributeError(
+            "model.running was removed in Mesa 4.0. Check model.stopped instead."
+        )
+
+    @running.setter
+    def running(self, value: bool) -> None:
+        # True was set by many Mesa 3 models and never ended a run, so ignore it
+        if not value:
+            raise AttributeError(
+                "model.running was removed in Mesa 4.0, so setting it to False "
+                "doesn't end the run. Call model.stop() instead."
+            )
 
     def _finish_stop(self) -> None:
         """Mark the model stopped and tell its observers the run is over."""
@@ -625,9 +726,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Raises:
             ValueError: If duration or resulting target time is not finite.
-            RuntimeError: If the model has been stopped.
+            RuntimeError: If the model has been stopped, or is already running.
         """
-        self._run(self.time + duration)
+        self._advance_time(self.time + duration, log_run=True)
 
     def run_until(self, end_time: float | int) -> None:
         """Run the model until the specified time.
@@ -639,32 +740,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Raises:
             ValueError: If end_time is not finite.
-            RuntimeError: If the model has been stopped.
+            RuntimeError: If the model has been stopped, or is already running.
 
-        If model.time is larger than end_time, the method returns directly.
+        If model.time is larger than end_time, the method warns and returns directly.
 
         """
-        if self.time > end_time:
-            warnings.warn(
-                f"end_time {end_time} is earlier than current time {self.time}",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-            return
-
-        self._run(end_time)
-
-    def _run(self, end_time: float | int) -> None:
-        """Advance to end_time, with an INFO message before and after."""
-        start = self.time
-        _mesa_logger.info(
-            "t=%s running until t=%s", start, end_time, extra={"model_time": start}
-        )
-        self._advance_time(end_time)
-        # Returning is a pause: only stop() ends the run, and logs that itself.
-        _mesa_logger.info(
-            "t=%s returned from running until t=%s",
-            self.time,
-            end_time,
-            extra={"model_time": self.time},
-        )
+        self._advance_time(end_time, log_run=True)

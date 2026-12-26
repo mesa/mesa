@@ -74,6 +74,8 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```python
    # Create a network-based space
    network = mesa.discrete_space.Network(graph, random=model.random)
+
+   cell = network["a"]  # the cell of a node in the graph
    ```
 
 3. **Voronoi Space:**
@@ -83,13 +85,18 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```
 
 #### Property Layers
-Discrete spaces support PropertyLayers - efficient numpy-based arrays for storing cell-level property_layers:
+All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.layer_index]`, and the cell has it as an attribute:
 
 ```python
 # Create and use a property layer
 grid.create_property_layer("elevation", default_value=10)
 high_ground = grid.property_layers["elevation"] > 50
+cell = grid[3, 4]
+cell.elevation = 60  # the same as grid.elevation[cell.layer_index] = 60
+grid.elevation[:] = 0  # gives every cell a new value
 ```
+
+In a grid and a `VoronoiGrid`, the layer index is the same as the coordinate of the cell. In a `Network`, the coordinate is the node, and the values of a layer are in the order of `network.all_cells`. A `Network` can't add or remove cells while it has property layers.
 
 #### Continuous Space
 For models requiring continuous movement:
@@ -101,7 +108,7 @@ from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceA
 space = ContinuousSpace([[0, x_max], [0, y_max]], torus=True, random=model.random)
 
 # Place an agent in the space at specific coordinates
-agent = ContinuousSpaceAgent(space, model, position=(x, y))
+agent = ContinuousSpaceAgent(model, space, position=(x, y))
 
 # Move it
 agent.position = (new_x, new_y)
