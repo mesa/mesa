@@ -88,6 +88,21 @@ class MyAgent(ContinuousSpaceAgent):
 
 - Ref: [Issue #4390](https://github.com/mesa/mesa/issues/4390), [PR #4393](https://github.com/mesa/mesa/pull/4393), [Issue #5007](https://github.com/mesa/mesa/issues/5007), [PR #5017](https://github.com/mesa/mesa/pull/5017)
 
+### `ContinuousSpaceAgent.position` is a copy
+Reading `agent.position` now gives a copy. It used to be part of the array of the space, so changing one coordinate moved the agent, without a check on the bounds. **Now that does nothing, and gives no error.** Assign a position to move the agent. `agent.position += step` still works.
+
+```python
+# Old
+agent.position[0] += 1
+
+# New
+agent.position += (1, 0)
+```
+
+A position that you saved also doesn't follow the agent anymore. Read `agent.position` again when you need it.
+
+- Ref: [PR #4258](https://github.com/mesa/mesa/pull/4258)
+
 ### Agent tooltip columns and post-processing
 
 In the Altair backend, agent tooltip values are stored in columns named
@@ -422,7 +437,7 @@ self.agent_states = ["susceptible", "infected", "recovered"]
 - Ref: [PR #5168](https://github.com/mesa/mesa/pull/5168)
 
 ### `model.running` and `Model.run_model()` replaced by `stop()`
-If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Assigning to `self.running` still creates an attribute, but Mesa no longer checks it.
+If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Setting `self.running = False` or reading `model.running` now raises an `AttributeError`. Setting it to `True` does nothing, so you can remove that line.
 
 ```python
 # Old

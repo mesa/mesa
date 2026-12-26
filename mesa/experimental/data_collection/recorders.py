@@ -36,6 +36,8 @@ from .baserecorder import BaseRecorder, _concat_snapshots
 from .snapshot import TIME_FIELD, Snapshot
 
 if TYPE_CHECKING:
+    from typing import Self
+
     from mesa.model import Model
 
 IfExists = Literal["replace", "fail"]
@@ -593,7 +595,7 @@ class SQLRecorder(BaseRecorder):
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         # Finalize the connection independently of object-cycle collection;
         # newer Python versions report delayed SQLite cleanup as a warning.
-        weakref.finalize(self, sqlite3.Connection.close, self.conn)
+        self._finalizer = weakref.finalize(self, sqlite3.Connection.close, self.conn)
         self.metadata: dict[str, dict] = {}
         self._id = uuid.uuid4().hex
         super().__init__(model)
