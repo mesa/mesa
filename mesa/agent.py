@@ -18,7 +18,11 @@ import pandas as pd
 if TYPE_CHECKING:
     from mesa.model import Model
 
-from mesa.agentset import AgentSet, _resolve_per_agent_values
+from mesa.agentset import (
+    AgentSet,
+    _is_per_agent_sequence,
+    _resolve_per_agent_values,
+)
 
 
 def _collect_locations(cls: type) -> tuple:
@@ -236,7 +240,7 @@ class Agent[M: Model]:
             to the DataFrame before calling this method.
         """
         for key, value in kwargs.items():
-            if isinstance(value, (list, np.ndarray, tuple, pd.Series)):
+            if _is_per_agent_sequence(value):
                 raise TypeError(
                     f"from_dataframe does not support sequence data in kwargs ('{key}'). "
                     "Please add this data to the DataFrame before calling from_dataframe."
