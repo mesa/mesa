@@ -9,7 +9,7 @@ It contains:
   fractions, and converting numpy scalars to plain Python values.
 - A check that a time value is not NaN or infinite.
 - Type aliases for seeds and random number generators.
-- Weak references to callbacks, as used by events and signals.
+- Weak references to objects and callbacks, as used by events and signals.
 
 It only depends on the standard library and numpy, so any Mesa module can
 import it without creating an import cycle.
@@ -35,6 +35,7 @@ __all__ = [
     "NUMPY_NUMBER_TYPES",
     "RNGLike",
     "SeedLike",
+    "WeakRef",
     "check_time",
     "convert_numpy_scalar",
     "create_callable_reference",
@@ -108,12 +109,13 @@ def fraction_to_count(fraction: float, size: int) -> int:
     return math.floor(product)
 
 
-def resolve_at_most(at_most: Any, size: int) -> int | float:
-    """Turn an ``at_most`` argument into a maximum count.
+def resolve_at_most(at_most: Any, size: int, name: str = "at_most") -> int | float:
+    """Turn an argument such as ``at_most`` into a maximum count.
 
     Args:
         at_most: a non-negative integer, a fraction in (0.0, 1.0], or infinity
         size: the number of items the fraction applies to
+        name: the name of the argument, used in the error messages
 
     Returns:
         The maximum number of items to select; infinity if there is no limit.
@@ -122,11 +124,11 @@ def resolve_at_most(at_most: Any, size: int) -> int | float:
         TypeError: If at_most is not an integer or float, or is a boolean.
         ValueError: If at_most is a negative integer, or a float not in the range (0.0, 1.0].
     """
-    at_most = normalize_count(at_most, "at_most")
+    at_most = normalize_count(at_most, name)
 
     if isinstance(at_most, int):
         if at_most < 0:
-            raise ValueError(f"Integer at_most must be non-negative, got {at_most}.")
+            raise ValueError(f"Integer {name} must be non-negative, got {at_most}.")
         return at_most
 
     if at_most == float("inf"):
@@ -134,7 +136,7 @@ def resolve_at_most(at_most: Any, size: int) -> int | float:
 
     if not (0.0 < at_most <= 1.0):  # also rejects NaN
         raise ValueError(
-            f"Fractional at_most must be in the range (0.0, 1.0], got {at_most}."
+            f"Fractional {name} must be in the range (0.0, 1.0], got {at_most}."
         )
     return fraction_to_count(at_most, size)
 
@@ -155,6 +157,24 @@ def convert_numpy_scalar(value: Any) -> int | float | bool:
     if isinstance(value, np.bool_):
         return bool(value)
     raise TypeError(f"{type(value).__name__} is not a numpy scalar")
+
+
+class WeakRef(ref):
+    """A weak reference that refers to the copied object after deepcopy or pickle."""
+
+    __slots__ = ()
+
+    def __reduce__(self):
+        """Copy or pickle the object itself."""
+        return _restore_weak_ref, (self(),)
+
+
+def _restore_weak_ref(obj: Any) -> Callable[[], Any]:
+    return WeakRef(obj) if obj is not None else _dead_ref
+
+
+def _dead_ref() -> None:
+    """Stand in for a dead reference, which Python can't create."""
 
 
 class _SerializableMethod:

@@ -214,10 +214,20 @@ except SpaceException:
 
 - Ref: [PR #4032](https://github.com/mesa/mesa/pull/4032)
 
-### Grids don't add or remove cells
-`add_cell` and `remove_cell` on `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid` and `HexGrid` now raise a `TypeError`. A grid assumes a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. Use a `Network` or `VoronoiGrid` if you need to add or remove cells.
+### Only a `Network` can add and remove cells
+`add_cell` and `remove_cell` are now methods of `Network` only. A grid has a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. A cell that was added to a `VoronoiGrid` had no polygon and no neighbors, and after removing a cell the polygons of the others left a hole. Make a new `VoronoiGrid` with other centroids instead.
 
-- Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107)
+`network.add_cell` now raises if the cell has no position, if it isn't of the cell class of the network, or if the network already has a cell for that node. A cell without a position couldn't be drawn, and `find_nearest_cell` never found it. The cell gets the capacity and the random number generator of the network if it has none. `add_connection` raises if one of the cells isn't in the space.
+
+```python
+# Old
+network.add_cell(Cell("new", capacity=5, random=model.random))
+
+# New
+network.add_cell(NetworkCell("new", position=(0.5, 1.0)))
+```
+
+- Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107), [Issue #4319](https://github.com/mesa/mesa/issues/4319)
 
 ### Cell capacity must be an integer
 The `capacity` of `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, `HexGrid`, `Network` and `VoronoiGrid` must now be a Python or NumPy integer, or `None` for no limit. A float raises a `TypeError`, and a negative capacity raises a `ValueError`. A capacity counts agents, so a fraction has no meaning, and `None` is the one way to say there is no limit.
@@ -285,8 +295,38 @@ Two related changes:
 
 - Ref: [PR #4361](https://github.com/mesa/mesa/pull/4361)
 
+### Every discrete space has its own cell class
+The cells of a grid are now of the class `GridCell`, those of a network of the class `NetworkCell`, and those of a Voronoi grid of the class `VoronoiCell`. `Cell` holds what they have in common. A cell class of your own has to be a subclass of the one for your space. Any other class raises a `TypeError`.
+
+```python
+# Old
+class Station(Cell): ...
+
+network = Network(graph, cell_klass=Station, random=model.random)
+
+# New
+class Station(NetworkCell): ...
+
+network = Network(graph, cell_klass=Station, random=model.random)
+```
+
+`Cell.properties` is removed. Only `VoronoiGrid` used it, and its cells now have the attributes `polygon` and `area`. If you kept values of your own in `properties`, use a property layer, or a cell class with an extra attribute.
+
+```python
+# Old
+area = cell.properties["area"]
+cell.properties["temperature"] = 20
+
+# New
+area = cell.area
+grid.create_property_layer("temperature")
+cell.temperature = 20
+```
+
+- Ref: [Issue #4319](https://github.com/mesa/mesa/issues/4319)
+
 ### `VoronoiGrid` uses scipy and clips cells to bounds
-`VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.properties["polygon"]` instead.
+`VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.polygon` instead.
 
 ```python
 # Old
@@ -423,6 +463,66 @@ class MyModel(Model):
 
 - Ref: [Issue #4879](https://github.com/mesa/mesa/issues/4879)
 
+### Calling `model.step()` raises an error
+`step()` now only says what happens in a step. To advance the model, use `run_for()` or `run_until()`. Calling `model.step()` from your own loop raises a `RuntimeError`.
+
+```python
+# Old
+for _ in range(100):
+    model.step()
+
+# New
+model.run_for(100)
+```
+
+If you do something between the steps, use `model.run_for(1)` in the loop. Defining `step()` in your model doesn't change, and neither does calling `super().step()` in it.
+
+While the model runs, `step()` is now an ordinary method. An event can call it, for example with `self.schedule_event(self.step, at=1.5)` for an extra step.
+
+- Ref: [Discussion #4977](https://github.com/mesa/mesa/discussions/4977)
+
+### `model.data_registry` is now `model.states`
+The experimental data collection has new names. `model.data_registry` is now `model.states`, and `track_model` no longer takes the model. `DataRecorder` is now `Recorder`, `JSONDataRecorder` is `JSONRecorder`, and so on. You now start a recording with `recorder.record`. It returns a dataset, and that is where you get the data from.
+
+```python
+# Old
+recorder = DataRecorder(model)
+model.data_registry.track_agents(model.agents, "agent_data", "wealth").record(recorder)
+model.data_registry.track_model(model, "model_data", "gini").record(
+    recorder, configuration=DatasetConfig(start_time=4, interval=2)
+)
+...
+recorder.get_table_dataframe("model_data")
+
+# New
+recorder = Recorder(model)
+agent_data = recorder.record(
+    model.states.track_agents(model.agents, "agent_data", "wealth")
+)
+model_data = recorder.record(
+    model.states.track_model("model_data", "gini"), start_time=4, interval=2
+)
+...
+model_data.to_pandas()
+```
+
+`JSONRecorder`, `ParquetRecorder` and `SQLRecorder` now raise if there is already a file or table for a dataset, so you can't lose the data of an earlier run by accident. Use `if_exists="replace"` to replace it, as before.
+
+- Ref: [PR #5168](https://github.com/mesa/mesa/pull/5168)
+
+### `model.states` is used by Mesa
+Your model can't have an attribute `states` of its own anymore. Assigning to `self.states` raises an `AttributeError`, and a model class that defines its own `states` raises a `TypeError`. If your model keeps states of its own, use another name for them.
+
+```python
+# Old
+self.states = ["susceptible", "infected", "recovered"]
+
+# New
+self.agent_states = ["susceptible", "infected", "recovered"]
+```
+
+- Ref: [PR #5168](https://github.com/mesa/mesa/pull/5168)
+
 ### `model.running` and `Model.run_model()` replaced by `stop()`
 If your model ended its own run by setting `self.running = False`, call `self.stop()` instead. Setting `self.running = False` or reading `model.running` now raises an `AttributeError`. Setting it to `True` does nothing, so you can remove that line.
 
@@ -459,11 +559,33 @@ model.run_for(100)
 model.stop()
 ```
 
-Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()`, `run_until()` and `step()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
+Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()` and `run_until()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
 
 Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under the recording policy.
 
 - Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
+
+### A running model can't be run again
+Calling `run_for()`, `run_until()` or `step()` on a model that is already running now raises a `RuntimeError`. This happens when you call them in `step()` itself, in a method of an agent, in a scheduled event, or in a handler of a signal. The two runs used to share one event list and one clock, so events could run late or not at all, and time could go backwards.
+
+To let something happen later, schedule an event instead.
+
+```python
+# Old
+class MyModel(Model):
+    def step(self):
+        self.start_treatment()
+        self.run_for(2)
+        self.end_treatment()
+
+# New
+class MyModel(Model):
+    def step(self):
+        self.start_treatment()
+        self.schedule_event(self.end_treatment, after=2)
+```
+
+- Ref: [PR #5029](https://github.com/mesa/mesa/pull/5029)
 
 ### Any sized sequence is spread across agents
 `create_agents()` and `AgentSet.set()` used to spread only `list`, `tuple`, `numpy.ndarray` and `pandas.Series`, and broadcast everything else as one shared value. Any sized, ordered sequence is now spread, which adds `range`, `collections.deque`, `array.array` and `pandas.Index`. The length check applies to all of them, so a mismatch raises instead of silently broadcasting.
@@ -502,6 +624,18 @@ from mesa.experimental.scenarios import RunConfiguration, Scenario, run_scenario
 scenarios = Scenario.from_dataframe(param_df, replications=5)  # one row per n_agents value
 config = RunConfiguration(MyModel, until=100)
 store = run_scenarios(scenarios, config)
+```
+
+A run that fails doesn't stop the sweep. You get a warning at the end, and `store.failed()` tells you what went wrong. Use `max_failures` to stop earlier, after a number of failed runs or a fraction of all runs. `run_scenarios` then raises a `TooManyFailuresException` and doesn't return its store. Create the store yourself if you want to keep the results in that case, or when you interrupt a sweep.
+
+```python
+from mesa.experimental.scenarios import InMemoryStore, TooManyFailuresException
+
+store = InMemoryStore()
+try:
+    run_scenarios(scenarios, config, store=store, max_failures=3)
+except TooManyFailuresException:
+    print(store.failed())
 ```
 
 See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porting a large sweep — `Store` supports distributed execution and partial-failure handling that `batch_run` didn't have. When persisting to disk with `DiskStore`, use a `ProcessPoolExecutor` or run sequentially: thread-backed executors (`ThreadPoolExecutor`) can silently corrupt the output. On a cluster, pass an `mpi4py.futures.MPIPoolExecutor` (launched e.g. with `mpiexec -n 8 python -m mpi4py.futures script.py`) together with a `DiskStore` whose directory is on a filesystem that every rank can reach; workers write their own output and only small references travel back to rank 0. Pairing an MPI executor with the default in-memory store works but warns, because every outcome is then pickled through MPI to rank 0. Pass `durability="fsync"` to `DiskStore` if node crashes are a concern or the filesystem is NFS-style. Use the store as a context manager (`with DiskStore("results") as store:`), or call `store.close()`, so its files are closed when the sweep is done.
@@ -546,7 +680,7 @@ agent.cell = grid[node_id]
 - Ref: [PR #3337](https://github.com/mesa/mesa/pull/3337)
 
 ### `PropertyLayer` and `HasPropertyLayers` removed
-The standalone `PropertyLayer` class and `HasPropertyLayers` mixin are gone. Grids expose property layers directly as NumPy arrays, and cells expose them as attributes.
+The standalone `PropertyLayer` class and `HasPropertyLayers` mixin are gone. Discrete spaces expose property layers directly as NumPy arrays, and cells expose them as attributes.
 
 ```python
 # Old
@@ -561,7 +695,7 @@ grid.create_property_layer("sugar", default_value=0)
 grid.sugar[x, y] = 10  # equivalently: grid.property_layers["sugar"][x, y] = 10
 ```
 
-Reassigning `grid.sugar = new_array` instead of mutating it in place (`grid.sugar[:] = ...`) detaches it from `property_layers` and breaks cell-level access — mutate, don't reassign.
+To give the cells new values, use `grid.sugar[:] = new_array`. `grid.sugar = new_array` now raises an `AttributeError`, because the cells would keep using the old array.
 
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 

@@ -10,7 +10,7 @@ check whether a threshold has been crossed.
 from mesa import Model
 from mesa.datacollection import DataCollector
 from mesa.examples.experimental.tram_model.agents import Tram
-from mesa.experimental.data_collection import DataRecorder
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
 
 
@@ -64,10 +64,11 @@ class TransitSystem(Model):
             dwell_time=scenario.dwell_time,
         )
 
-        self.recorder = DataRecorder(self)
-        self.data_registry.track_agents(
+        self.recorder = Recorder(self)
+        tram_state = self.states.track_agents(
             self.agents, "tram_data", ["position", "speed", "acceleration"]
-        ).record(self.recorder)
+        )
+        self.tram_data = self.recorder.record(tram_state)
 
         # The DataCollector is kept alongside only to feed the plots in
         # app.py, since make_plot_component reads model.datacollector.
@@ -109,7 +110,7 @@ if __name__ == "__main__":
 
     model.run_until(2000.0)
 
-    print(model.recorder.get_table_dataframe("tram_data").to_string())
+    print(model.tram_data.to_pandas().to_string())
 
     print(f"\nFinal time:     {model.time:.2f}")
     print(f"Final position: {model.tram.position:.2f} m")
