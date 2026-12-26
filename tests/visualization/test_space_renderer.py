@@ -8,6 +8,7 @@ import altair as alt
 import networkx as nx
 import numpy as np
 import pytest
+import solara
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -15,17 +16,20 @@ from matplotlib.collections import PathCollection
 from PIL import Image
 
 import mesa
+from mesa import Agent
 from mesa.discrete_space import (
-    Cell,
     CellAgent,
     HexGrid,
     Network,
+    NetworkCell,
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.locations import CellLocation, ContinuousLocation
 from mesa.visualization.backends import altair_backend, matplotlib_backend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
+from mesa.visualization.solara_viz import SpaceRendererComponent, copy_renderer
 from mesa.visualization.space_drawers import (
     NetworkSpaceDrawer,
     OrthogonalSpaceDrawer,
@@ -108,9 +112,7 @@ def test_voronoi_renderer_limits_contain_cell_polygons(points, bounds, backend):
     model.grid = grid
     renderer = SpaceRenderer(model, backend=backend)
 
-    polygons = np.concatenate(
-        [np.asarray(cell.properties["polygon"]) for cell in grid.all_cells]
-    )
+    polygons = np.concatenate([np.asarray(cell.polygon) for cell in grid.all_cells])
     x_min, x_max = grid.bounds[0]
     y_min, y_max = grid.bounds[1]
     x_padding = (x_max - x_min) / 20
@@ -657,7 +659,7 @@ def _layer_encodings(spec):
 
 
 def _add_and_remove_a_node(network):
-    new_cell = Cell(4, position=(2, 2), random=network.random)
+    new_cell = NetworkCell(4, position=(2, 2), random=network.random)
     network.add_cell(new_cell)
     network.add_connection(new_cell, network[0])
     network.remove_cell(network[3])
@@ -665,7 +667,7 @@ def _add_and_remove_a_node(network):
 
 def _replace_a_node(network):
     network.remove_cell(network[3])
-    network.add_cell(Cell(3, position=(9, 9), random=network.random))
+    network.add_cell(NetworkCell(3, position=(9, 9), random=network.random))
 
 
 @pytest.mark.parametrize("change", [_add_and_remove_a_node, _replace_a_node])
@@ -699,7 +701,7 @@ def test_altair_frame_fits_new_nodes_when_only_agents_are_drawn():
     renderer.setup_agents(lambda _: AgentPortrayalStyle())
     renderer.draw_agents()
 
-    new_cell = Cell(4, position=(9, 9), random=model.random)
+    new_cell = NetworkCell(4, position=(9, 9), random=model.random)
     network.add_cell(new_cell)
     CellAgent(model).cell = new_cell
 
@@ -1009,3 +1011,85 @@ def test_matplotlib_render_again_keeps_artists_of_the_user():
 
     assert line in sr.canvas.lines
     assert text in sr.canvas.texts
+
+
+class _Citizen(Agent):
+    """Someone with a place in two spaces, as in the docs of the locations."""
+
+    home = CellLocation("city")
+    view = ContinuousLocation("opinion")
+
+
+class _Town(mesa.Model):
+    """A model whose spaces have names of their own."""
+
+    def __init__(self, size=5):
+        super().__init__(rng=42)
+        self.city = OrthogonalMooreGrid((size, size), random=self.random)
+        self.opinion = ContinuousSpace([[-1, 1], [-1, 1]], random=self.random)
+        citizen = _Citizen(self)
+        citizen.home = self.city[size - 1, 0]
+        citizen.view = (0.5, -0.5)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(
+    ("space", "place"), [("city", (4, 0)), ("opinion", (0.5, -0.5))]
+)
+def test_space_with_its_own_name_is_drawn(backend, space, place):
+    """The renderer draws the space it was given the name of."""
+    model = _Town()
+    renderer = SpaceRenderer(model, backend=backend, space=space)
+    renderer.setup_agents(lambda _: AgentPortrayalStyle()).setup_structure().render()
+
+    assert renderer.space is getattr(model, space)
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        (agents,) = (c for c in collections if isinstance(c, PathCollection))
+        drawn = agents.get_offsets()[0]
+    else:
+        drawn = renderer.agent_mesh.data[["x", "y"]].iloc[0]
+    np.testing.assert_allclose(np.asarray(drawn, dtype=float), place)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_renderer_follows_a_new_model(backend):
+    """On Reset, a renderer finds the space with the same name, and fits its frame."""
+    renderer = SpaceRenderer(_Town(5), backend=backend, space="city")
+    renderer.setup_agents(lambda _: AgentPortrayalStyle())
+    new_model = _Town(9)
+
+    assert copy_renderer(renderer, new_model).space is new_model.city
+
+    solara.render(SpaceRendererComponent(new_model, renderer), handle_error=False)
+    assert renderer.space is new_model.city
+    assert renderer.space_drawer.get_viz_limits() == (-0.5, 8.5, -0.5, 8.5)
+
+
+def test_renderer_with_only_a_layer_follows_a_new_model():
+    """A map that shows only a property layer draws every cell of a larger grid."""
+
+    def heat_model(size):
+        model = mesa.Model(rng=42)
+        model.grid = HexGrid((size, size), random=model.random)
+        model.grid.create_property_layer("heat")
+        return model
+
+    renderer = SpaceRenderer(heat_model(4))
+    renderer.setup_property_layer(PropertyLayerStyle(colormap="viridis"))
+    solara.render(SpaceRendererComponent(heat_model(6), renderer), handle_error=False)
+
+    (hexagons,) = renderer.canvas.collections
+    assert len(hexagons.get_paths()) == 36
+
+
+def test_copy_renderer_of_a_subclass_with_its_own_init():
+    """A subclass that doesn't know the space option can still be reset."""
+
+    class MyRenderer(SpaceRenderer):
+        def __init__(self, model, backend="matplotlib"):
+            super().__init__(model, backend)
+
+    model = _grid_model(OrthogonalMooreGrid, (4, 4))
+    new_model = _grid_model(OrthogonalMooreGrid, (6, 6))
+    assert copy_renderer(MyRenderer(model), new_model).space is new_model.grid

@@ -25,12 +25,13 @@ from mesa.discrete_space.cell_collection import CellCollection
 from mesa.discrete_space.discrete_space import DiscreteSpace
 from mesa.discrete_space.grid import (
     Grid,
+    GridCell,
     HexGrid,
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
-from mesa.discrete_space.network import Network
-from mesa.discrete_space.voronoi import VoronoiGrid
+from mesa.discrete_space.network import Network, NetworkCell
+from mesa.discrete_space.voronoi import VoronoiCell, VoronoiGrid
 
 __all__ = [
     "Cell",
@@ -40,10 +41,13 @@ __all__ = [
     "FixedAgent",
     "Grid",
     "Grid2DMovingAgent",
+    "GridCell",
     "HexGrid",
     "HexGridMovingAgent",
     "Network",
+    "NetworkCell",
     "OrthogonalMooreGrid",
     "OrthogonalVonNeumannGrid",
+    "VoronoiCell",
     "VoronoiGrid",
 ]
