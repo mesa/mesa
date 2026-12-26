@@ -52,6 +52,46 @@ def test_value_and_rate(model):
     assert (energy.value, energy.rate) == (19, -1)
 
 
+def test_value_at(model):
+    """The value at another time follows from the last change."""
+    energy = ContinuousState(model, 10, rate=-2)
+    model.run_for(1)
+    assert [energy.value_at(time) for time in (0, 1.5, 4)] == [10, 7, 2]
+    energy.rate = 1
+    assert [energy.value_at(time) for time in (1 - 1e-15, 3)] == [pytest.approx(8), 10]
+    with pytest.raises(ValueError, match="last changed at 1"):
+        energy.value_at(0.5)
+
+
+class Tide(ContinuousState):
+    """A value that doesn't follow a straight line, and turns around by itself."""
+
+    def _value_at(self, time):
+        """Return the height of the water, between -1 and 1."""
+        return math.cos(math.pi * time)
+
+    def _rate_at(self, time):
+        """Return how fast the water rises."""
+        return -math.pi * math.sin(math.pi * time)
+
+    def _delay_to(self, limit, *, rising):
+        """Return when the water next rises or falls to 0, the only limit used here."""
+        return ((1.5 if rising else 0.5) - self._since) % 2 or 2
+
+
+def test_other_equation(model):
+    """A limit is reached again and again without a change, and changes keep the rate."""
+    sheep = Sheep(model)
+    tide = Tide(model, 1)
+    tide.when_below(0, sheep.on_hungry)
+    tide.when_below(0, sheep.on_hungry)
+    tide.when_above(0, sheep.on_hungry)
+    model.run_for(4.25)
+    assert [time for time, _ in sheep.fired] == [0, 0.5, 0.5, 1.5, 2.5, 2.5, 3.5]
+    tide.value = 0.5
+    assert (tide.value, tide._rate) == (0.5, pytest.approx(-math.pi * math.sqrt(0.5)))
+
+
 def test_fires_once_per_crossing(model):
     """A threshold fires again only after the value was back on the other side."""
     sheep = Sheep(model)
