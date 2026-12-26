@@ -16,7 +16,7 @@ changes in collections of agents, resources, or other model elements.
 from collections.abc import Iterable, MutableSequence
 from typing import Any
 
-from .core import BaseObservable, HasEmitters
+from .core import BaseObservable, HasEmitters, _HasOwner
 from .signal_types import ListSignals
 from .signals_util import SignalType
 
@@ -70,10 +70,10 @@ class ObservableList(BaseObservable):
         )
 
 
-class SignalingList(MutableSequence[Any]):
+class SignalingList(_HasOwner, MutableSequence[Any]):
     """A standard list that emits signals on changes to the underlying list."""
 
-    __slots__ = ["data", "name", "owner"]
+    __slots__ = ["data", "name"]
     __hash__ = None
 
     def __init__(self, iterable: Iterable, owner: HasEmitters, name: str):
@@ -85,13 +85,22 @@ class SignalingList(MutableSequence[Any]):
             name: the attribute name to which this list is assigned
 
         """
-        self.owner: HasEmitters | None = owner
+        self.owner = owner
         self.name: str = name
         self.data = list(iterable)
 
+    def __getstate__(self):
+        """Return the state for pickle and deepcopy, which can't copy a weak reference."""
+        return self.owner, self.name, self.data
+
+    def __setstate__(self, state):
+        """Restore the state."""
+        self.owner, self.name, self.data = state
+
     def _snapshot_if_batching(self):
         """Snapshot list state into the batch context before the first mutation."""
-        ctx = self.owner._batch_context if self.owner is not None else None
+        owner = self.owner
+        ctx = owner._batch_context if owner is not None else None
         # Copy only before the first change: later copies would be thrown away,
         # and copying on every change makes a batch quadratic in the list length.
         if ctx is not None and self.name not in ctx._captured_values:
@@ -99,8 +108,9 @@ class SignalingList(MutableSequence[Any]):
 
     def _notify(self, signal_type, **kwargs):
         """Emit a mutation only while this list is attached to its owner."""
-        if self.owner is not None:
-            self.owner.notify(self.name, signal_type, **kwargs)
+        owner = self.owner
+        if owner is not None:
+            owner.notify(self.name, signal_type, **kwargs)
 
     def __setitem__(self, index: int | slice, value: Any) -> None:
         """Set item(s) by index or slice.
