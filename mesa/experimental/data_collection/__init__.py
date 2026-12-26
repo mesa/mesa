@@ -1,40 +1,41 @@
 """New style data collection."""
 
 from .agent_columns import AgentColumn, AgentTable
-from .basedatarecorder import BaseDataRecorder
-from .datarecorders import (
-    DataRecorder,
-    JSONDataRecorder,
-    ParquetDataRecorder,
-    SQLDataRecorder,
-)
-from .dataset import (
-    AgentDataSet,
-    BaseDataSet,
-    DataRegistry,
-    DataSet,
-    ModelDataSet,
-    NumpyAgentDataSet,
-    TableDataSet,
+from .baserecorder import BaseRecorder, Dataset
+from .recorders import (
+    JSONRecorder,
+    ParquetRecorder,
+    Recorder,
+    SQLRecorder,
 )
 from .recording_policy import RecordingPolicy
 from .snapshot import Snapshot
+from .state import (
+    AgentState,
+    BaseState,
+    ModelState,
+    NumpyAgentState,
+    State,
+    StateRegistry,
+    TableState,
+)
 
 __all__ = [
     "AgentColumn",
-    "AgentDataSet",
+    "AgentState",
     "AgentTable",
-    "BaseDataRecorder",
-    "BaseDataSet",
-    "DataRecorder",
-    "DataRegistry",
-    "DataSet",
-    "JSONDataRecorder",
-    "ModelDataSet",
-    "NumpyAgentDataSet",
-    "ParquetDataRecorder",
+    "BaseRecorder",
+    "BaseState",
+    "Dataset",
+    "JSONRecorder",
+    "ModelState",
+    "NumpyAgentState",
+    "ParquetRecorder",
+    "Recorder",
     "RecordingPolicy",
-    "SQLDataRecorder",
+    "SQLRecorder",
     "Snapshot",
-    "TableDataSet",
+    "State",
+    "StateRegistry",
+    "TableState",
 ]
