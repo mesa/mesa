@@ -1,6 +1,7 @@
 """Tests for the Scenario class and the rescale_samples utility."""
 
 import copy
+import json
 import pickle
 
 import numpy as np
@@ -54,6 +55,17 @@ def test_scenario():
     # test we can correctly rebuild the scenario from the to_dict information.
     scenario = Scenario(rng=42, scenario_id=3)
     rebuilt = Scenario.from_dict(scenario.to_dict())
+
+    assert [scenario.rng.random() for _ in range(5)] == [
+        rebuilt.rng.random() for _ in range(5)
+    ]
+
+
+@pytest.mark.parametrize("seed", [[np.int64(1), 2], (np.int64(1), 2)])
+def test_scenario_json_round_trip_numpy_seed_sequence(seed):
+    """A scenario seeded with NumPy integers in a list or tuple survives JSON."""
+    scenario = Scenario(rng=seed)
+    rebuilt = Scenario.from_dict(json.loads(json.dumps(scenario.to_dict())))
 
     assert [scenario.rng.random() for _ in range(5)] == [
         rebuilt.rng.random() for _ in range(5)
