@@ -39,7 +39,11 @@ def find_grid_time(index: int, start: float, interval: float) -> float:
 
 def find_first_index(time: float, start: float, interval: float) -> int:
     """Return the index of the first grid time that doesn't lie before ``time``."""
-    return max(0, math.ceil((time - TIME_TOLERANCE - start) / interval))
+    # Compare on the grid: subtracting a large start can put an exact hit just past it.
+    index = max(0, math.floor((time - start - TIME_TOLERANCE) / interval))
+    if time - find_grid_time(index, start, interval) > TIME_TOLERANCE:
+        index += 1
+    return index
 
 
 @dataclass(frozen=True)

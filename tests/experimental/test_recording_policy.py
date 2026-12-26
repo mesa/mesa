@@ -163,6 +163,22 @@ class Jumper(Model):
         self.value += 1
 
 
+@pytest.mark.parametrize("start", [0.0, 1e9])
+def test_pause_on_fractional_grid_time(start):
+    """Pausing on a grid time keeps that recording even at large timestamps."""
+
+    def run(paused):
+        model = Jumper([])
+        recorder = Recorder(model)
+        recorder.record(model.states["state"], start_time=start, interval=0.1)
+        if paused:
+            model.run_until(start + 0.1)
+        model.run_until(start + 0.2)
+        return _rows(recorder, field="value")
+
+    assert run(True) == run(False) == [(start, 0), (start + 0.1, 0)]
+
+
 @pytest.mark.parametrize(
     ("repeat_unchanged", "expected"),
     [
