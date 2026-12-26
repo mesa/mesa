@@ -203,9 +203,9 @@ def test_base_recorder_manual_collect_distinct_times_append():
     recorder.clear()
 
     recorder.record_now()
-    model.step()
+    model.run_for(1)
     recorder.record_now()
-    model.step()
+    model.run_for(1)
     recorder.record_now()
 
     storage = recorder.storage["agent_data"]
@@ -235,7 +235,7 @@ def test_datasets_by_name():
         for name in ("model_data", "agent_data", "numpy_data")
     }
 
-    model.step()
+    model.run_for(1)
 
     assert recorder.datasets == recorded
     assert all(len(dataset.to_pandas()) > 0 for dataset in recorded.values())
@@ -366,7 +366,7 @@ def test_recorder_empty_numpy_array():
     recorder.clear()
 
     # Try to collect with empty array
-    model.step()
+    model.run_for(1)
 
     # Should handle gracefully
     df = recorder.datasets["numpy_data"].to_pandas()
@@ -384,7 +384,7 @@ def test_recorder_empty_list():
         model.states.track_agents(model.agents, "empty_agents", fields=["value"])
     )
 
-    model.step()
+    model.run_for(1)
 
     df = recorder.datasets["empty_agents"].to_pandas()
     assert len(df) == 0
@@ -398,9 +398,9 @@ def test_recorder_window_eviction_numpy():
     recorder.clear()
 
     # Fill window
-    model.step()  # 1
-    model.step()  # 2
-    model.step()  # 3 - should evict first
+    model.run_for(1)  # 1
+    model.run_for(1)  # 2
+    model.run_for(1)  # 3 - should evict first
 
     storage = recorder.storage["numpy_data"]
     assert len(storage.blocks) == 2
@@ -414,9 +414,9 @@ def test_recorder_window_eviction_list():
     recorder.clear()
 
     # Fill window
-    model.step()  # 1
-    model.step()  # 2
-    model.step()  # 3 - should evict first
+    model.run_for(1)  # 1
+    model.run_for(1)  # 2
+    model.run_for(1)  # 3 - should evict first
 
     storage = recorder.storage["agent_data"]
     assert len(storage.blocks) == 2
@@ -488,9 +488,9 @@ def test_recorder_window_eviction_dict():
     recorder.clear()
 
     # Fill window
-    model.step()  # 1
-    model.step()  # 2
-    model.step()  # 3 - should evict first
+    model.run_for(1)  # 1
+    model.run_for(1)  # 2
+    model.run_for(1)  # 3 - should evict first
 
     storage = recorder.storage["model_data"]
 
@@ -525,7 +525,7 @@ def test_recorder_clear_single_dataset():
     recorder.record(model.states["model_data"])
     recorder.record(model.states["agent_data"])
 
-    model.step()
+    model.run_for(1)
 
     # Clear only model_data
     recorder.clear("model_data")
@@ -546,7 +546,7 @@ def test_recorder_clear_all_datasets():
     recorder.record(model.states["agent_data"])
     recorder.record(model.states["numpy_data"])
 
-    model.step()
+    model.run_for(1)
 
     # Clear all
     recorder.clear()
@@ -591,7 +591,7 @@ def test_json_recorder_file_is_the_recorded_table(tmp_path):
     assert json.loads(path.read_text()) == []
 
     for _ in range(3):  # each read adds rows to the file
-        model.step()
+        model.run_for(1)
         df = data.to_pandas()
         assert json.loads(path.read_text()) == df.to_dict("records")
     assert json.loads(path.read_text())[1] == {
@@ -657,7 +657,7 @@ def test_json_recorder_numpy_dataset_keeps_agent_ids_and_field_names(tmp_path):
     recorder = JSONRecorder(model, output_dir=tmp_path)
     recorder.record(model.states["numpy_data"])
 
-    model.step()
+    model.run_for(1)
 
     df = recorder.datasets["numpy_data"].to_pandas()
     assert list(df.columns) == ["time", "unique_id", "value", "other_value"]
@@ -682,7 +682,7 @@ def test_json_recorder_numpy_dataset_ids_stay_aligned_after_removal(tmp_path):
     # overwrite of the first. Auto-collection is disabled across the step so
     # it doesn't fire its own snapshot at the old time and clobber "before".
     recorder.disable_dataset("numpy_data")
-    model.step()
+    model.run_for(1)
     recorder.enable_dataset("numpy_data")
     recorder.record_now()
 
@@ -714,7 +714,7 @@ def test_json_recorder_clear():
         recorder.record(model.states["agent_data"])
         recorder.record(model.states["numpy_data"])
 
-        model.step()
+        model.run_for(1)
 
         # Clear specific dataset
         recorder.clear("model_data")
@@ -733,10 +733,10 @@ def test_json_recorder_keeps_recording_after_clear():
         recorder = JSONRecorder(model, output_dir=temp_dir)
         recorder.record(model.states["model_data"])
 
-        model.step()
+        model.run_for(1)
         recorder.clear()
-        model.step()
-        model.step()
+        model.run_for(1)
+        model.run_for(1)
 
         assert not recorder.datasets["model_data"].to_pandas().empty
 
@@ -757,7 +757,7 @@ def test_json_recorder_summary():
         model = MockModel(n=2)
         recorder = JSONRecorder(model, output_dir=temp_dir)
 
-        model.step()
+        model.run_for(1)
 
         summary = recorder.summary()
         assert "datasets" in summary
@@ -773,19 +773,19 @@ def test_file_recorders_write_in_batches(tmp_path, recorder_class):
     data = recorder.record(model.states["agent_data"])
     (path,) = tmp_path.iterdir()
 
-    model.step()
+    model.run_for(1)
     assert len(_read_file(path)) == 0
     assert recorder.summary()["agent_data"]["rows"] == 5
-    model.step()
+    model.run_for(1)
     assert len(_read_file(path)) == 10
-    model.step()
+    model.run_for(1)
     assert len(_read_file(path)) == 10
     assert len(data.to_pandas()) == len(_read_file(path)) == 15
     assert recorder.summary()["agent_data"]["rows"] == 15
 
     recorder.clear("agent_data")
     assert len(_read_file(path)) == recorder.summary()["agent_data"]["rows"] == 0
-    model.step()
+    model.run_for(1)
     assert data.to_pandas()["time"].tolist() == [3.0] * 5
 
 
@@ -803,10 +803,10 @@ def test_parquet_recorder_append_to_existing():
         recorder.clear()
 
         # First write
-        model.step()
+        model.run_for(1)
 
         # Second write (should append)
-        model.step()
+        model.run_for(1)
 
         df = recorder.datasets["model_data"].to_pandas()
         assert len(df) >= 2
@@ -820,7 +820,7 @@ def test_parquet_recorder_ignores_partition_keys_in_path(tmp_path, directory):
     recorder = ParquetRecorder(model, output_dir=output_dir)
     recorder.record(model.states["model_data"])
 
-    model.step()
+    model.run_for(1)
     recorder.record_now()
     recorder.datasets["model_data"].to_pandas()  # Flush both times to disk.
 
@@ -889,7 +889,7 @@ def test_parquet_recorder_summary_with_files():
         recorder.buffer_size = 1
         recorder.clear()
 
-        model.step()
+        model.run_for(1)
 
         summary = recorder.summary()
 
@@ -929,7 +929,7 @@ def test_parquet_recorder_cleanup_on_delete():
         recorder.buffer_size = 100
         recorder.clear()
 
-        model.step()
+        model.run_for(1)
 
         del recorder
 
@@ -981,7 +981,7 @@ def test_parquet_recorder_dict_data_storage():
         recorder.buffer_size = 1
         recorder.clear()
 
-        model.step()
+        model.run_for(1)
 
         # Check dict was stored correctly
         df = recorder.datasets["model_data"].to_pandas()
@@ -1001,7 +1001,7 @@ def test_parquet_recorder_list_data_storage():
         recorder.record(model.states["numpy_data"])
         recorder.clear()
 
-        model.step()
+        model.run_for(1)
         recorder.record_now()  # force collect after step
 
         # Check list was stored correctly
@@ -1019,7 +1019,7 @@ def test_sql_recorder_store_empty_numpy():
     recorder.record(model.states["agent_data"])
     recorder.record(model.states["numpy_data"])
 
-    model.step()
+    model.run_for(1)
 
     # Should handle gracefully
     df = recorder.datasets["numpy_data"].to_pandas()
@@ -1035,7 +1035,7 @@ def test_sql_recorder_store_empty_list():
         model.states.track_agents(model.agents, "empty_agents", fields=["value"])
     )
 
-    model.step()
+    model.run_for(1)
 
     # Should handle gracefully (no table created)
     df = recorder.datasets["empty_agents"].to_pandas()
@@ -1070,7 +1070,7 @@ def test_sql_recorder_numpy_with_time_column():
     recorder.record(model.states["agent_data"])
     recorder.record(model.states["numpy_data"])
 
-    model.step()
+    model.run_for(1)
 
     df = recorder.datasets["numpy_data"].to_pandas()
     assert not df.empty
@@ -1103,7 +1103,7 @@ def test_sql_recorder_returns_values_with_the_type_they_were_recorded_with():
     recorder.record(model.states["model_data"])
     recorder.record(model.states["agent_data"])
 
-    model.step()
+    model.run_for(1)
 
     agent_df = recorder.datasets["agent_data"].to_pandas()
     assert agent_df["zip_code"].tolist() == ["01123"]
@@ -1122,7 +1122,7 @@ def test_sql_recorder_numpy_agent_id_is_integer():
     recorder = SQLRecorder(model, db_path=":memory:")
     recorder.record(model.states["numpy_data"])
 
-    model.step()
+    model.run_for(1)
 
     df = recorder.datasets["numpy_data"].to_pandas()
     assert pd.api.types.is_integer_dtype(df["unique_id"])
@@ -1150,7 +1150,7 @@ def test_sql_recorder_get_empty_dataset():
     df = recorder.datasets["model_data"].to_pandas()
     assert len(df) == 0
 
-    model.step()
+    model.run_for(1)
     recorder.clear()
     df = recorder.datasets["model_data"].to_pandas()
     assert len(df) == 0
@@ -1218,7 +1218,7 @@ def test_sql_recorder_with_file_database():
         recorder.record(model.states["agent_data"])
         recorder.record(model.states["numpy_data"])
 
-        model.step()
+        model.run_for(1)
 
         df = recorder.datasets["model_data"].to_pandas()
         assert len(df) > 0
@@ -1262,7 +1262,7 @@ def test_recorder_with_disabled_dataset():
     recorder.disable_dataset("model_data")
     recorder.clear()
 
-    model.step()
+    model.run_for(1)
 
     # Disabled dataset should have no data
     assert len(recorder.storage["model_data"].blocks) == 0
@@ -1280,9 +1280,9 @@ def test_recorder_end_time_behavior():
     recorder.clear()
 
     # Step through time
-    model.step()  # t=1
-    model.step()  # t=2
-    model.step()  # t=3 (should not collect)
+    model.run_for(1)  # t=1
+    model.run_for(1)  # t=2
+    model.run_for(1)  # t=3 (should not collect)
 
     # Should only have data from t=1 -> t=2
     df = recorder.datasets["model_data"].to_pandas()
@@ -1303,9 +1303,9 @@ def test_recorder_start_time_behavior():
     assert len(recorder.storage["model_data"].blocks) == 0
 
     # Step to start_time
-    model.step()  # t=1 (should not collect)
-    model.step()  # t=2 (should not collect)
-    model.step()  # the change to t=3 triggers a single collect for t=2
+    model.run_for(1)  # t=1 (should not collect)
+    model.run_for(1)  # t=2 (should not collect)
+    model.run_for(1)  # the change to t=3 triggers a single collect for t=2
 
     df = recorder.datasets["model_data"].to_pandas()
     times = df["time"].unique()
@@ -2022,11 +2022,11 @@ def test_value_that_cannot_be_recorded_raises_at_collection(tmp_path):
     model.states.track_model("state", fields=["value"])
     recorder = JSONRecorder(model, output_dir=tmp_path)
     recorder.record(model.states["state"])
-    model.step()
+    model.run_for(1)
     model.value = object()
 
     with pytest.raises(TypeError, match="column 'value' of State 'state' at time"):
-        model.step()
+        model.run_for(1)
 
     recorder.close()
     saved = json.loads((tmp_path / "state.json").read_text())
@@ -2100,7 +2100,7 @@ def test_name_of_a_dataset_is_used_once(kind, tmp_path):
     model, state = _model_with_state()
     recorder = _recorder_for(kind, model, tmp_path)
     dataset = recorder.record(state)
-    model.step()
+    model.run_for(1)
 
     with pytest.raises(ValueError, match="already has a dataset named 'agents'"):
         recorder.record(state, interval=5)
@@ -2299,7 +2299,7 @@ def test_state_of_another_model_is_refused(kind, tmp_path):
         recorder.record(_state_of_another_model())
 
     assert "foreign" not in recorder.datasets
-    model.step()
+    model.run_for(1)
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
@@ -2308,7 +2308,7 @@ def test_two_recorders_record_the_same_state(kind, tmp_path):
     model, state = _model_with_state()
     first = _recorder_for(kind, model, tmp_path).record(state)
     second = _recorder_for(kind, model, tmp_path / "second").record(state)
-    model.step()
+    model.run_for(1)
 
     assert first.name == second.name
     assert first.to_pandas()["time"].tolist() == [0.0]
@@ -2636,7 +2636,7 @@ def test_parquet_recorder_waits_for_a_file_that_is_being_read(
     model = MockModel(n=2)
     recorder = ParquetRecorder(model, output_dir=tmp_path)
     data = recorder.record(model.states["numpy_data"])
-    model.step()
+    model.run_for(1)
 
     replace, clock, refused = os.replace, [0.0], []
 

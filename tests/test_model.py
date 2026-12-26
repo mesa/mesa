@@ -25,7 +25,7 @@ def test_model_set_up():
     assert model.stopped is False
     assert model.time == 0.0
 
-    model.step()
+    model.run_for(1)
     assert model.time == 1.0
 
 
@@ -34,7 +34,7 @@ def test_model_time_increment():
     model = Model()
 
     for i in range(5):
-        model.step()
+        model.run_for(1)
         assert model.time == float(i + 1)
 
 
@@ -57,7 +57,7 @@ def test_stop_ends_the_run():
     with pytest.raises(RuntimeError, match="stopped"):
         model.run_until(20)
     with pytest.raises(RuntimeError, match="stopped"):
-        model.step()
+        model.run_for(1)
 
 
 def test_run_ended_is_only_sent_by_stop():
@@ -236,11 +236,11 @@ def test_step_continues_after_exception():
                 raise RuntimeError("boom")
 
     model = FailOnce()
-    model.step()
+    model.run_for(1)
     with pytest.raises(RuntimeError, match="boom"):
-        model.step()
+        model.run_for(1)
     for _ in range(3):
-        model.step()
+        model.run_for(1)
 
     assert model.steps_run == 5
     assert model.time == 5.0
@@ -431,7 +431,7 @@ def test_creating_a_model_sends_no_time_signal():
     Pasture.observe_class("time", ObservableSignals.CHANGED, on_time)
     model = Pasture()
     assert model.time == 0.0
-    model.step()
+    model.run_for(1)
 
     assert calls == [({"old": 0.0, "new": 1.0}, 1)]
 
@@ -632,7 +632,35 @@ def test_running_model_refuses_an_earlier_time_too():
     assert model.time == 3
 
 
-@pytest.mark.parametrize("call", ["run_for", "run_until", "step"])
+def test_calling_step_to_advance_raises():
+    """An old loop with model.step() raises instead of running without the clock."""
+    model = Model()
+    with pytest.raises(RuntimeError, match=r"run_for\(1\)"):
+        model.step()
+    model.run_for(1)
+    with pytest.raises(RuntimeError, match=r"run_for\(1\)"):
+        model.step()
+    assert model.time == 1
+
+
+def test_step_can_be_scheduled():
+    """While the model runs, step is an ordinary method that an event can call."""
+
+    class ExtraStep(Model):
+        def __init__(self):
+            super().__init__()
+            self.stepped_at = []
+            self.schedule_event(self.step, at=1.5)
+
+        def step(self):
+            self.stepped_at.append(self.time)
+
+    model = ExtraStep()
+    model.run_until(3)
+    assert model.stepped_at == [1, 1.5, 2, 3]
+
+
+@pytest.mark.parametrize("call", ["run_for", "run_until"])
 @pytest.mark.parametrize(
     "caller", ["event", "time advancing", "time changed", "end of run"]
 )
@@ -656,7 +684,6 @@ def test_running_model_cannot_be_run_again(caller, call):
         calls = {
             "run_for": lambda: model.run_for(1.5),
             "run_until": lambda: model.run_until(model.time + 1.5),
-            "step": model.step,
         }
         with pytest.raises(RuntimeError, match="already running"):
             calls[call]()
