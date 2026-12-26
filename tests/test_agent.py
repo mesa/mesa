@@ -13,6 +13,7 @@ from mesa.agent import Agent
 from mesa.agentset import AgentSet
 from mesa.discrete_space import CellAgent, FixedAgent, OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.data_collection import AgentColumn
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 
@@ -495,18 +496,20 @@ def test_agent_remove_cleans_up_datasets():
     """Test that remove() removes the agent from every dataset it belongs to."""
 
     class DatasetAgent(AgentTest):
-        pass
+        x = AgentColumn(float)
 
     model = Model()
     dataset = model.states.track_agents_numpy(DatasetAgent, "my_dataset", fields="x")
 
     agent = DatasetAgent(model)
+    agent.x = 3.0
     assert agent in dataset.active_agents
 
     agent.remove()
 
     assert agent not in dataset.active_agents
     assert len(dataset) == 0
+    assert agent.x == 3.0  # the removed agent keeps its value
 
 
 def test_agent_advance_is_noop():
@@ -568,7 +571,7 @@ def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
     """Removal handler failures must not strand deregistered agents."""
 
     class TestAgent(agent_cls):
-        pass
+        x = AgentColumn(float)
 
     model = Model(rng=42)
     dataset = model.states.track_agents_numpy(TestAgent, "tracked_agents", fields="x")
@@ -611,7 +614,7 @@ def test_remove_preserves_membership_when_deregistration_fails(
     """An incomplete deregistration must leave the agent and its memberships intact."""
 
     class TestAgent(agent_cls):
-        pass
+        x = AgentColumn(float)
 
     model = Model(rng=42)
     dataset = model.states.track_agents_numpy(TestAgent, "tracked_agents", fields="x")

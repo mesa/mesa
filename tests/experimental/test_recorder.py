@@ -22,6 +22,7 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.experimental.data_collection import (
+    AgentColumn,
     BaseState,
     JSONRecorder,
     ParquetRecorder,
@@ -36,6 +37,9 @@ from mesa.model import Model
 
 class MockAgent(Agent):
     """A simple agent for testing."""
+
+    value = AgentColumn(float)
+    other_value = AgentColumn(float)
 
     def __init__(self, model, value):
         """Initialize the agent."""
@@ -56,7 +60,7 @@ class MockModel(Model):
         self.states.track_model("model_data", fields=["model_val"])
 
         self.states.track_agents_numpy(
-            MockAgent, "numpy_data", fields=["value", "other_value"], n=n, dtype=float
+            MockAgent, "numpy_data", fields=["value", "other_value"]
         )
         agents = MockAgent.create_agents(self, n, list(range(n)))
 
@@ -1494,12 +1498,22 @@ def test_numpy_agent_dataset_keeps_integer_precision(
     tmp_path, recorder_class, dtype, first_id, value
 ):
     """Ids and values are separate columns, so neither loses digits (#4510)."""
+
+    class TypedAgent(Agent):
+        value = AgentColumn(dtype, default=0)
+        other_value = AgentColumn(dtype, default=0)
+
+        def __init__(self, model, value):
+            super().__init__(model)
+            self.value = value
+            self.other_value = value * 2
+
     model = Model(rng=42)
     model.agent_id_counter = first_id
     state = model.states.track_agents_numpy(
-        MockAgent, "numpy_data", fields=["value", "other_value"], dtype=dtype
+        TypedAgent, "numpy_data", fields=["value", "other_value"]
     )
-    MockAgent.create_agents(model, 2, value)
+    TypedAgent.create_agents(model, 2, value)
     kwargs = (
         {"output_dir": tmp_path}
         if recorder_class in (JSONRecorder, ParquetRecorder)
@@ -1520,11 +1534,13 @@ def test_numpy_agent_dataset_keeps_integer_precision(
 
 def test_numpy_agent_dataset_refuses_unsigned_values_beyond_int64():
     """Columns hold signed 64-bit integers, so a larger uint64 raises."""
+
+    class UnsignedAgent(Agent):
+        value = AgentColumn(np.uint64, default=0)
+
     model = Model(rng=42)
-    state = model.states.track_agents_numpy(
-        MockAgent, "numpy_data", fields="value", dtype=np.uint64
-    )
-    agent = MockAgent(model, 0)
+    state = model.states.track_agents_numpy(UnsignedAgent, "numpy_data", fields="value")
+    agent = UnsignedAgent(model)
     recorder = Recorder(model)
     recorder.record(model.states["numpy_data"])
     try:
@@ -1874,6 +1890,8 @@ def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
     class TrackedAgent(Agent):
         """Keep NumPy field descriptors local to this test."""
 
+        value = AgentColumn(float)
+
         def __init__(self, model):
             super().__init__(model)
             self.value = 1
@@ -1910,7 +1928,7 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
     model = Model()
 
     class TrackedAgent(Agent):
-        pass
+        value = AgentColumn(float)
 
     if storage == "numpy":
         model.states.track_agents_numpy(TrackedAgent, "state", fields="value")

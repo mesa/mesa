@@ -9,6 +9,7 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.data_collection import (
+    AgentColumn,
     AgentState,
     ModelState,
     NumpyAgentState,
@@ -56,13 +57,14 @@ def test_state_registry_rejects_duplicate_names(method):
     """Every creation path preserves a state already registered under the name."""
     model = Model()
     model.value = 3
-    registry = StateRegistry(model)
+    registry = model.states
     original = registry.create_state(TableState, "state", fields="value")
     original.add_row({"value": 7})
 
     class TrackedAgent(Agent):
-        pass
+        value = AgentColumn(float)
 
+    declared = TrackedAgent.__dict__["value"]
     calls = {
         "create_state": lambda: registry.create_state(
             TableState, "state", fields="value"
@@ -80,8 +82,7 @@ def test_state_registry_rejects_duplicate_names(method):
 
     assert registry["state"] is original
     assert original.data == [{"value": 7}]
-    assert "value" not in TrackedAgent.__dict__
-    assert TrackedAgent not in registry._agent_states
+    assert TrackedAgent.__dict__["value"] is declared
 
 
 def test_state_registry_duplicate_does_not_construct_state():
@@ -98,38 +99,32 @@ def test_state_registry_duplicate_does_not_construct_state():
 
 
 def test_state_registry_duplicate_preserves_numpy_storage():
-    """Rejected NumPy tracking must not replace properties on the agent class."""
+    """A rejected duplicate leaves the existing NumPy state and columns alone."""
 
     class TrackedAgent(Agent):
-        pass
+        value = AgentColumn(int, default=0)
+        other = AgentColumn(float)
 
     model = Model()
     registry = model.states
-    original = registry.track_agents_numpy(
-        TrackedAgent, "state", fields="value", n=2, dtype=np.int64
-    )
-    assert original._agent_data.shape == (2, 1)
-    assert original.dtype == np.int64
+    original = registry.track_agents_numpy(TrackedAgent, "state", fields="value")
     agent = TrackedAgent(model)
     agent.value = 7
-    original_property = TrackedAgent.value
-    original_data = original.data_copy
+    table = model.agent_tables[TrackedAgent]
+    rows = model.agent_tables._by_class[TrackedAgent]
+    original_data = table["value"]
     original_ids = original.agent_ids.copy()
-    try:
-        with pytest.raises(RuntimeError, match="State 'state' already registered"):
-            registry.track_agents_numpy(
-                TrackedAgent, "state", fields="value", n=5, dtype=np.float32
-            )
-        assert registry["state"] is original
-        assert TrackedAgent.value is original_property
-        assert agent.value == 7
-        np.testing.assert_array_equal(original.data, original_data)
-        np.testing.assert_array_equal(original.agent_ids, original_ids)
-        assert original.active_agents == [agent]
-        agent.value = 9
-        assert original.data[0, 0] == 9
-    finally:
-        original.close()
+    with pytest.raises(RuntimeError, match="State 'state' already registered"):
+        registry.track_agents_numpy(TrackedAgent, "state", fields="other")
+    assert registry["state"] is original
+    assert model.agent_tables[TrackedAgent] is table
+    assert model.agent_tables._by_class[TrackedAgent] is rows
+    assert agent.value == 7
+    np.testing.assert_array_equal(table["value"], original_data)
+    np.testing.assert_array_equal(original.agent_ids, original_ids)
+    assert original.active_agents == [agent]
+    agent.value = 9
+    assert table["value"][0] == 9
 
 
 def test_state_registry_iteration():
@@ -266,9 +261,13 @@ def test_agent_state():
 
 
 def test_numpy_agent_state():
-    """Test NumpyAgentState."""
+    """Test NumpyAgentState over declared columns."""
 
     class MyAgent(Agent):
+        test = AgentColumn(int, default=0)
+        first_attribute = AgentColumn(float)
+        second_attribute = AgentColumn(float)
+
         def __init__(self, model, value):
             super().__init__(model)
             self.test = value
@@ -281,17 +280,11 @@ def test_numpy_agent_state():
             self.states.track_agents_numpy(
                 MyAgent, "my_data", fields=["first_attribute", "second_attribute"]
             )
-            self.state = NumpyAgentState("test", MyAgent, fields="test", dtype=int)
-            self.states.add_state(self.state)
-            MyAgent.create_agents(
-                self,
-                n,
-                self.rng.integers(
-                    0,
-                    10,
-                    size=n,
-                ),
+            self.state = NumpyAgentState(
+                "test", MyAgent, fields="test", tables=self.agent_tables
             )
+            self.states.add_state(self.state)
+            MyAgent.create_agents(self, n, self.rng.integers(0, 10, size=n))
 
     n = 150
     model = MyModel(n=n)
@@ -300,182 +293,122 @@ def test_numpy_agent_state():
 
     assert isinstance(state, State)
 
-    values = state.data
-    assert values.shape == (n, 1)
-
-    for agent in agents:
-        index = agent.__dict__[state._index_in_table]
-        assert state._agent_ids[index] == agent.unique_id
-        assert state.data[index, 0] == agent.test
+    table = model.agent_tables[MyAgent]
+    values = table["test"]
+    assert values.dtype == np.int64
+    assert values.shape == (n,)
+    assert state.active_agents == agents
+    assert state.agent_ids.tolist() == [agent.unique_id for agent in agents]
+    assert values.tolist() == [agent.test for agent in agents]
 
     my_data = model.states.get("my_data")
-    values = my_data.data
-    assert values.shape == (n, 2)
+    assert len(my_data) == n
 
-    active = state.active_agents
-    assert len(active) == len(agents)
-    assert set(active) == set(agents)
+    # the table gives a new array each time
+    a = table["first_attribute"]
+    a[:] = -1.0
+    assert np.all(table["first_attribute"] != -1)
 
-    # let's get a copy of the data and mutate it to ensure it's truly a copy
-    a = my_data.data_copy
-    a[:, 0] = -1.0
-    assert np.all(my_data.data[:, 0] != -1)
+    # all declared columns when no fields are given, in declaration order
+    everything = model.states.track_agents_numpy(MyAgent, "everything")
+    assert everything._attributes == ["test", "first_attribute", "second_attribute"]
 
     state.close()
     assert state._closed
-    with pytest.raises(RuntimeError):
-        _ = state.data
-
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="State 'test' has been closed"):
+        _ = state.agent_ids
+    with pytest.raises(RuntimeError, match="State 'test' has been closed"):
         _ = state.active_agents
-
-    with pytest.raises(RuntimeError):
-        _ = state.add_agent(MyAgent(model, 2))
-
-    with pytest.raises(RuntimeError):
-        state.remove_agent(MyAgent(model, 2))
-
+    with pytest.raises(RuntimeError, match="State 'test' has been closed"):
+        state.take_snapshot(0)
     state.close()
 
-    with pytest.raises(ValueError, match="please pass one or more fields to collect"):
-        NumpyAgentState("test", MyAgent)
+    # closing a state leaves the agents' columns in place
+    assert agents[0].test == values[0]
+    assert len(my_data) == n
+
+    with pytest.raises(ValueError, match="'other' not declared as AgentColumn"):
+        NumpyAgentState("test", MyAgent, fields="other", tables=model.agent_tables)
 
 
 def test_numpy_agent_state_remove_agent():
-    """Test NumpyAgentState.remove_agent with swap-with-last semantics."""
+    """Removing an agent fills its row with the last row (swap-with-last)."""
 
     class MyAgent(Agent):
+        value = AgentColumn(float)
+
         def __init__(self, model, value):
             super().__init__(model)
             self.value = value
 
-    class MyModel(Model):
-        def __init__(self):
-            super().__init__()
-            self.state = NumpyAgentState("test", MyAgent, fields="value", dtype=float)
-            self.states.add_state(self.state)
+    def make_model():
+        model = Model()
+        model.states.track_agents_numpy(MyAgent, "test", "value")
+        MyAgent.create_agents(model, 5, [0.0, 1.0, 2.0, 3.0, 4.0])
+        return model, model.states["test"], model.agents.to_list()
 
-            MyAgent.create_agents(self, 5, [0.0, 1.0, 2.0, 3.0, 4.0])
-
-    model = MyModel()
-    state = model.state
-    agents = model.agents.to_list()
-
+    model, state, agents = make_model()
     assert len(state) == 5
 
-    # Remove agent at index 1 (value=1.0)
-    # The last agent (value=4.0) should be swapped into its position
     agent_to_remove = agents[1]
     last_agent = agents[4]
-
-    state.remove_agent(agent_to_remove)
-
-    for agent in agents:
-        if agent is agent_to_remove:
-            continue
-        index = agent.__dict__[state._index_in_table]
-        assert state._agent_ids[index] == agent.unique_id
-        assert state.data[index, 0] == agent.value
+    agent_to_remove.remove()
 
     assert len(state) == 4
-    # The last agent should now be at index 1
-    assert state.data[1, 0] == 4.0
-    # Verify the agent's internal index was updated
-    assert last_agent.__dict__[state._index_in_table] == 1
+    assert model.agent_tables[MyAgent]["value"].tolist() == [0.0, 4.0, 2.0, 3.0]
+    assert state.active_agents == [agents[0], last_agent, agents[2], agents[3]]
+    assert state.agent_ids.tolist() == [
+        agent.unique_id for agent in state.active_agents
+    ]
+    assert last_agent.value == 4.0
 
-    with pytest.raises(ValueError):
-        state.remove_agent(agent_to_remove)
+    with pytest.raises(ValueError, match="has no row in _ClassTable"):
+        model.agent_tables._by_class[MyAgent].remove(agent_to_remove)
 
-    model = MyModel()
-    state = model.state
-    agents = model.agents.to_list()
-
-    # Remove the last agent
-    state.remove_agent(agents[4])
-
-    assert len(state) == 4
-    assert state.data[0, 0] == 0.0
-    assert state.data[1, 0] == 1.0
+    # removing the last agent leaves the other rows in place
+    model, state, agents = make_model()
+    agents[4].remove()
+    assert model.agent_tables[MyAgent]["value"].tolist() == [0.0, 1.0, 2.0, 3.0]
 
 
-def test_numpy_agent_state_expand_storage():
-    """Test NumpyAgentState auto-expansion when exceeding initial capacity."""
+def test_numpy_agent_state_closing_leaves_the_class_unchanged():
+    """Closing a state or a registry never changes the agent class."""
 
     class MyAgent(Agent):
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.value = value
+        value = AgentColumn(float)
 
-    class MyModel(Model):
-        def __init__(self):
-            super().__init__()
-            # Start with small capacity
-            self.state = NumpyAgentState(
-                "test", MyAgent, fields="value", n=5, dtype=float
-            )
-            self.states.add_state(self.state)
-            # Add more agents than initial capacity
-            for i in range(20):
-                MyAgent(self, value=float(i))
+    declared = MyAgent.__dict__["value"]
+    model = Model()
+    state = model.states.track_agents_numpy(MyAgent, "test", "value")
+    agent = MyAgent(model)
+    agent.value = 2.0
 
-    model = MyModel()
-    state = model.state
+    state.close()
+    assert MyAgent.__dict__["value"] is declared
+    assert agent.value == 2.0
 
-    assert len(state) == 20
-    assert state._agent_data.shape[0] >= 20
-    # Verify all data is correct after expansion
-    for i in range(20):
-        assert state.data[i, 0] == float(i)
-
-    # Agent ids must stay integer-typed after expansion, independent of the data
-    # dtype. Regression: expansion previously recreated _agent_ids with the data
-    # dtype (here float), silently turning agent ids into floats.
-    assert np.issubdtype(state._agent_ids.dtype, np.integer)
-    assert list(state.agent_ids) == [agent.unique_id for agent in state.active_agents]
-
-
-def test_numpy_agent_state_property_cleanup_on_close():
-    """Test that properties are removed from agent class on close."""
-
-    class MyAgent(Agent):
-        pass
-
-    class MyModel(Model):
-        def __init__(self):
-            super().__init__()
-            self.state = NumpyAgentState("test", MyAgent, fields="value", dtype=float)
-            self.states.add_state(self.state)
-
-    model = MyModel()
-
-    # Property should exist
-    assert hasattr(MyAgent, "value")
-    assert isinstance(getattr(MyAgent.__class__, "value", None), property) or hasattr(
-        MyAgent, "value"
-    )
-
-    model.state.close()
-
-    # Property should be removed
-    assert not hasattr(MyAgent, "value")
+    model.states.close()
+    assert MyAgent.__dict__["value"] is declared
+    assert agent.value == 2.0
 
 
 def test_numpy_agent_state_is_isolated_per_model():
-    """Agents of different models never share NumpyAgentState storage."""
+    """Agents of different models never share column storage."""
 
     class MyAgent(Agent):
+        value = AgentColumn(float)
+
         def __init__(self, model, value):
             super().__init__(model)
             self.value = value
 
     def make_model(seed, value):
         model = Model(rng=seed)
-        model.states.track_agents_numpy(MyAgent, "test", "value", n=2)
+        model.states.track_agents_numpy(MyAgent, "test", "value")
         for _ in range(3):
             MyAgent(model, value)
         return model
 
-    # a second model must not redirect the first model's agents
     model_1 = make_model(1, 10.0)
     model_2 = make_model(2, 99.0)
     assert [agent.value for agent in model_1.agents] == [10.0, 10.0, 10.0]
@@ -484,64 +417,22 @@ def test_numpy_agent_state_is_isolated_per_model():
         agent.value = 0.0
     assert [agent.value for agent in model_2.agents] == [99.0, 99.0, 99.0]
 
-    # a copy must not write into the original
-    clone = copy.deepcopy(model_2)
-    for agent in clone.agents:
-        agent.value = -1.0
-    assert [agent.value for agent in clone.agents] == [-1.0, -1.0, -1.0]
-    assert [agent.value for agent in model_2.agents] == [99.0, 99.0, 99.0]
-
-    # closing one model's states must not detach the accessors of another
+    # closing one model's registry does not affect another model
     model_1.states.close()
     next(iter(model_2.agents)).value = 3.0
-    assert sorted(model_2.states["test"].data[:, 0].tolist()) == [
+    assert sorted(model_2.agent_tables[MyAgent]["value"].tolist()) == [
         3.0,
         99.0,
         99.0,
     ]
 
 
-def test_numpy_agent_state_field_order_per_model():
-    """Models that track the same fields in a different order keep their own columns.
-
-    Regression test for #4415: a second model tracking the fields in reverse
-    order made the first model's agents read and write the wrong columns.
-    """
-
-    class Forager(Agent):
-        def __init__(self, model, energy, wealth):
-            super().__init__(model)
-            self.energy = energy
-            self.wealth = wealth
-
-    def make_model(fields, energy, wealth):
-        model = Model(rng=7)
-        model.states.track_agents_numpy(Forager, "state", fields=fields)
-        Forager(model, energy, wealth)
-        return model
-
-    first = make_model(["energy", "wealth"], 10.0, 20.0)
-    second = make_model(["wealth", "energy"], 30.0, 40.0)
-    forager_1 = next(iter(first.agents))
-    forager_2 = next(iter(second.agents))
-
-    # reading goes to each model's own columns
-    assert (forager_1.energy, forager_1.wealth) == (10.0, 20.0)
-    assert (forager_2.energy, forager_2.wealth) == (30.0, 40.0)
-
-    # and so does writing
-    forager_1.energy = 11.0
-    forager_2.wealth = 41.0
-    assert first.states["state"].data.tolist() == [[11.0, 20.0]]
-    assert second.states["state"].data.tolist() == [[41.0, 30.0]]
-    assert (forager_1.energy, forager_1.wealth) == (11.0, 20.0)
-    assert (forager_2.energy, forager_2.wealth) == (30.0, 41.0)
-
-
-def test_numpy_agent_state_in_a_model_that_does_not_track_the_class():
-    """A model that does not track an agent class is unaffected by one that does."""
+def test_numpy_agent_state_in_a_model_without_a_state():
+    """Agents with declared columns work in a model that tracks nothing."""
 
     class Cow(Agent):
+        energy = AgentColumn(float)
+
         def __init__(self, model, energy):
             super().__init__(model)
             self.energy = energy
@@ -550,125 +441,34 @@ def test_numpy_agent_state_in_a_model_that_does_not_track_the_class():
     state = tracking.states.track_agents_numpy(Cow, "cows", "energy")
     Cow(tracking, 4.0)
 
-    # the class has the accessor, but these agents are in no state
     other = Model(rng=2)
     cow = Cow(other, 7.0)
     assert cow.energy == 7.0
     cow.energy = 8.0
     assert cow.energy == 8.0
     cow.remove()
+    assert cow.energy == 8.0
 
     # a model tracking the class under another name has its own state
     renamed = Model(rng=3)
     herd = renamed.states.track_agents_numpy(Cow, "herd", "energy")
     Cow(renamed, 5.0)
-    assert herd.data[:, 0].tolist() == [5.0]
+    assert renamed.agent_tables[Cow]["energy"].tolist() == [5.0]
+    assert herd.take_snapshot(0).column("energy").to_pylist() == [5.0]
 
     # the first model is unaffected
     Cow(tracking, 6.0)
-    assert state.data[:, 0].tolist() == [4.0, 6.0]
-
-
-def test_numpy_agent_state_refuses_agents_that_already_exist():
-    """A state is refused if the model already has agents of its class."""
-
-    class Sheep(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
-
-    class Lamb(Sheep):
-        pass
-
-    for existing in (Sheep, Lamb):
-        model = Model(rng=1)
-        flock = [existing(model, 4.0) for _ in range(3)]
-        with pytest.raises(RuntimeError, match="already has"):
-            model.states.track_agents_numpy(Sheep, "sheep", "energy")
-
-        # nothing changed: no state, no accessor, and the agents still work
-        assert "sheep" not in model.states
-        assert "energy" not in Sheep.__dict__
-        assert flock[0].energy == 4.0
-        flock[0].remove()
-        assert len(model.agents) == 2
-
-
-def test_numpy_agent_state_refuses_a_subclass_of_the_tracked_class():
-    """An instance of a subclass is refused, since it would be missing from the state."""
-
-    class Cow(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
-
-    class Calf(Cow):
-        pass
-
-    model = Model(rng=1)
-    state = model.states.track_agents_numpy(Cow, "cows", "energy")
-    Cow(model, 4.0)
-    with pytest.raises(RuntimeError, match="subclass of Cow"):
-        Calf(model, 1.0)
-
-    # the refused agent is not left behind in the model
-    assert len(model.agents) == 1
-    assert state.data[:, 0].tolist() == [4.0]
-
-    # refused again on a second attempt
-    with pytest.raises(RuntimeError, match="subclass of Cow"):
-        Calf(model, 1.0)
-
-    # tracking the subclass as well makes it work
-    calves = model.states.track_agents_numpy(Calf, "calves", "energy")
-    Calf(model, 1.0)
-    assert calves.data[:, 0].tolist() == [1.0]
-
-
-def test_numpy_agent_state_checks_classes_again_after_a_new_state():
-    """A class checked before is checked again when a base class becomes tracked."""
-
-    class Animal(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
-
-    class Dog(Animal):
-        pass
-
-    class Plant(Agent):
-        pass
-
-    model = Model(rng=1)
-    model.states.track_agents_numpy(Plant, "plants", "size")
-    Dog(model, 1.0).remove()  # checked: Dog is not a subclass of Plant
-
-    model.states.track_agents_numpy(Animal, "animals", "energy")
-    with pytest.raises(RuntimeError, match="subclass of Animal"):
-        Dog(model, 1.0)
-
-
-def test_numpy_agent_state_value_set_before_the_agent_joins():
-    """A tracked value set before super().__init__() ends up in the state."""
-
-    class Cow(Agent):
-        def __init__(self, model, energy):
-            self.energy = energy
-            super().__init__(model)
-
-    model = Model(rng=1)
-    state = model.states.track_agents_numpy(Cow, "cows", "energy")
-    cow = Cow(model, 4.0)
-    assert state.data[:, 0].tolist() == [4.0]
-    assert "energy" not in cow.__dict__
-    cow.energy = 5.0
-    assert state.data[:, 0].tolist() == [5.0]
+    assert tracking.agent_tables[Cow]["energy"].tolist() == [4.0, 6.0]
+    assert state.agent_ids.tolist() == [1, 2]
 
 
 def test_numpy_agent_state_other_attributes_of_a_tracked_class():
-    """A model tracking one attribute leaves another model's tracked attribute alone."""
+    """Models selecting different columns of a class each see their own selection."""
 
     class Cow(Agent):
+        energy = AgentColumn(float)
+        weight = AgentColumn(float)
+
         def __init__(self, model, energy, weight):
             super().__init__(model)
             self.energy = energy
@@ -683,38 +483,23 @@ def test_numpy_agent_state_other_attributes_of_a_tracked_class():
     cow_b = Cow(model_b, 5.0, 500.0)
     assert (cow_a.energy, cow_a.weight) == (4.0, 400.0)
     assert (cow_b.energy, cow_b.weight) == (5.0, 500.0)
-    assert energy.data[:, 0].tolist() == [4.0]
-    assert weight.data[:, 0].tolist() == [500.0]
+    assert energy.take_snapshot(0).column("energy").to_pylist() == [4.0]
+    assert weight.take_snapshot(0).column("weight").to_pylist() == [500.0]
+    assert energy.columns == ["unique_id", "energy"]
+    assert weight.columns == ["unique_id", "weight"]
 
 
-def test_agent_with_a_numpy_state_can_be_removed_twice():
-    """Removing a tracked agent twice works, as it does for any agent."""
-
-    class Sheep(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
-
-    model = Model(rng=1)
-    state = model.states.track_agents_numpy(Sheep, "sheep", "energy")
-    sheep = Sheep(model, 4.0)
-    sheep.remove()
-    sheep.remove()
-    assert len(state) == 0
-
-
-def test_state_registry_remove_agent_skips_states_without_the_agent():
-    """Removing an agent that is not in a state of its class works."""
+def test_agent_tables_remove_of_an_agent_without_a_row():
+    """The model's tables ignore an agent that no longer has a row."""
 
     class Cow(Agent):
-        def __init__(self, model, energy):
-            super().__init__(model)
-            self.energy = energy
+        energy = AgentColumn(float)
 
     model = Model(rng=1)
-    state = model.states.track_agents_numpy(Cow, "cows", "energy")
-    cow = Cow(model, 4.0)
-    state.remove_agent(cow)
+    cow = Cow(model)
+    model.agent_tables._remove(cow)
+    assert len(model.agent_tables[Cow]) == 0
+    model.agent_tables._remove(cow)  # no row any more: nothing to do
     cow.remove()
     assert len(model.agents) == 0
 
@@ -731,39 +516,17 @@ def test_state_registry_keeps_its_model_after_copying():
 
     restored = pickle.loads(pickle.dumps(model))  # noqa: S301
     assert restored.states.model is restored
-
-    # leave no accessor behind on the shared agent class
-    for registry in (model.states, clone.states, restored.states):
-        registry.close()
-    assert not hasattr(_RestoredAgent, "value")
+    assert [agent.value for agent in restored.agents] == [4.0]
 
 
 class _RestoredAgent(Agent):
     """Module-level agent so models using it can be pickled."""
 
+    value = AgentColumn(float)
+
     def __init__(self, model, value):
         super().__init__(model)
         self.value = value
-
-
-def test_numpy_agent_state_unpickle_reinstalls_accessors():
-    """Unpickling a model restores the accessors, as needed in a fresh process."""
-    model = Model(rng=42)
-    model.states.track_agents_numpy(_RestoredAgent, "test", "value")
-    _RestoredAgent(model, 4.0)
-    state = pickle.dumps(model)
-
-    # closing the only state removes the accessor, like a fresh interpreter
-    model.states.close()
-    assert not hasattr(_RestoredAgent, "value")
-
-    restored = pickle.loads(state)  # noqa: S301
-    assert [agent.value for agent in restored.agents] == [4.0]
-
-    # agents created after loading are added to the restored state
-    _RestoredAgent(restored, 7.0)
-    assert sorted(agent.value for agent in restored.agents) == [4.0, 7.0]
-    assert sorted(restored.states["test"].data[:, 0].tolist()) == [4.0, 7.0]
 
 
 def test_model_state():
