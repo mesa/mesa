@@ -120,7 +120,7 @@ deaths = model.states.track_table(
 deaths.add_row({"agent_id": agent.unique_id, "cause": "hunger"})
 recorder.record(deaths)
 
-# The model decides which rows are in the table
+# The model decides which rows are in the table, and every recording holds all of them
 regions = model.states.track_table("regions", ["region", "sales"], clear_schedule=None)
 regions.remove_rows(lambda row: row["sales"] == 0)
 regions.clear()

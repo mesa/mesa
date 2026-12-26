@@ -459,8 +459,10 @@ class TableState(BaseState):
         name: the name of the state
         fields: string or list of strings specifying the columns
         clear_schedule: the :class:`~mesa.time.Schedule` for clearing the table, or
-            None to keep the rows until the model removes them. It has no default,
-            because either choice gives wrong data for some tables.
+            None to keep the rows until the model removes them. With None, every
+            recording holds the whole table again, so use a Schedule for events such
+            as trades or deaths. It has no default, because either choice gives
+            wrong data for some tables.
         schema: the types of the fields, see :class:`BaseState`
 
     Examples:
@@ -887,7 +889,8 @@ class StateRegistry:
             name: name of the state
             fields: the names of the columns
             clear_schedule: when to clear the table, or None to keep its rows until
-                the model removes them, see :class:`TableState`
+                the model removes them. With None, every recording holds the whole
+                table again. Use a Schedule for events, see :class:`TableState`.
             schema: the types of the fields, see :class:`BaseState`
         """
         return self.create_state(
