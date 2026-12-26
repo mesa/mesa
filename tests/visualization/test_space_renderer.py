@@ -909,6 +909,29 @@ def test_property_layer_colorbar_label(backend, label, expected):
     assert _colorbar_labels(sr) == [expected]
 
 
+def test_uniform_property_layer_colorbar_matches_image():
+    """A uniform layer shows one color and tick until its values diverge."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    model.grid.create_property_layer("temperature", default_value=20.0)
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_property_layer(
+        lambda _: PropertyLayerStyle(colormap="viridis", colorbar=True)
+    )
+    sr.render()
+
+    (bar,) = sr.backend_renderer._active_colorbars
+    image = sr.backend_renderer.ax.images[0]
+    np.testing.assert_array_equal(bar.mappable.to_rgba(20.0), image.to_rgba(20.0))
+    np.testing.assert_array_equal(bar.get_ticks(), [20.0])
+    assert bar.cmap.N == 1
+
+    model.grid.temperature[0, 0] = 25.0
+    sr.render()
+    (bar,) = sr.backend_renderer._active_colorbars
+    assert (bar.vmin, bar.vmax) == (20.0, 25.0)
+    assert bar.cmap.name == "viridis"
+
+
 def _pixels(sr):
     """Draw a Matplotlib renderer's figure and return its pixels."""
     canvas = FigureCanvasAgg(sr.canvas.figure)
