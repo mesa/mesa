@@ -12,8 +12,10 @@ import weakref
 import pytest
 
 from mesa import Agent, Model
+from mesa.discrete_space import FixedAgent, OrthogonalMooreGrid
 from mesa.experimental.actions import Action, ActionState, HasActions
 from mesa.experimental.actions.actions import _FINAL_STATES as _FINAL
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.experimental.mesa_signals import HasEmitters, ModelSignals
 from mesa.time import Priority
 
@@ -1023,6 +1025,35 @@ class TestAgentRemoval:
         assert second.state is ActionState.CANCELED
         assert pending.state is ActionState.PENDING
 
+    def test_remove_skips_actions_already_canceled_by_a_hook(self, mocker):
+        model, agent = make_model_and_agent()
+
+        class CancelsOther(Action):
+            def on_cancel(self):
+                other.cancel()
+
+        first = agent.start_action(CancelsOther(agent))
+        first.interrupt()
+        other = agent.start_action(TrackedAction(agent))
+        other.interrupt()
+        on_cancel = mocker.spy(other, "on_cancel")
+
+        agent.remove()
+
+        assert first.state is ActionState.CANCELED
+        assert other.state is ActionState.CANCELED
+        on_cancel.assert_called_once_with()
+        assert agent not in model.agents
+
+        started_actions = mocker.spy(agent._started_actions, "values")
+        base_remove = mocker.spy(Agent, "remove")
+        agent.remove()
+
+        started_actions.assert_not_called()
+        base_remove.assert_called_once_with(agent)
+        on_cancel.assert_called_once_with()
+        assert agent not in model.agents
+
     def test_dropped_interrupted_action_is_not_kept_alive(self):
         model, agent = make_model_and_agent()
         action = agent.start_action(TrackedAction(agent))
@@ -1075,11 +1106,102 @@ class TestAgentRemoval:
             def on_cancel(self):
                 calls.append(self)
                 self.agent.remove()
+                assert self.agent in model.agents
 
         agent.start_action(RemovesAgain(agent))
         agent.remove()
 
         assert len(calls) == 1
+        assert agent not in model.agents
+
+    @pytest.mark.parametrize("base", [FixedAgent, ContinuousSpaceAgent])
+    def test_removal_handler_cannot_remove_spatial_action_agent_twice(self, base):
+        model = Model(rng=1)
+
+        class SpatialAgent(HasActions, base):
+            pass
+
+        if base is FixedAgent:
+            grid = OrthogonalMooreGrid((3, 3), random=model.random)
+            cell = grid[0, 0]
+            agent = SpatialAgent(model)
+            agent.cell = cell
+        else:
+            space = ContinuousSpace([[0, 3], [0, 3]], random=model.random)
+            agent = SpatialAgent(model, space, position=[0.5, 0.5])
+
+        def on_removed(signal):
+            agent.remove()
+
+        model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+        agent.start_action(Action(agent))
+        agent.remove()
+
+        assert agent not in model.agents
+        if base is FixedAgent:
+            assert agent.cell is None
+            assert not cell.agents
+        else:
+            assert agent.space is None
+            assert not space.active_agents
+            assert len(space.agent_positions) == 0
+
+    def test_remove_guard_resets_after_superclass_removal_raises(self, mocker):
+        model, agent = make_model_and_agent()
+        error = RuntimeError("removal handler failed")
+
+        def on_removed(signal):
+            raise error
+
+        model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+        base_remove = mocker.spy(Agent, "remove")
+
+        with pytest.raises(RuntimeError, match="removal handler failed") as exc:
+            agent.remove()
+
+        assert exc.value is error
+        assert agent not in model.agents
+
+        agent.remove()
+
+        assert base_remove.call_count == 2
+
+    def test_remove_can_retry_after_cancel_hook_raises(self):
+        model, agent = make_model_and_agent()
+
+        error = RuntimeError("could not release reservation")
+        cancel_calls = []
+
+        class BrokenCleanup(Action):
+            def on_cancel(self):
+                cancel_calls.append(self)
+                raise error
+
+        suspended = agent.start_action(TrackedAction(agent))
+        assert suspended.interrupt()
+        active = agent.start_action(BrokenCleanup(agent))
+
+        with pytest.raises(RuntimeError, match="could not release reservation") as exc:
+            agent.remove()
+
+        assert exc.value is error
+
+        assert active.state is ActionState.CANCELED
+        assert suspended.state is ActionState.INTERRUPTED
+        assert agent in model.agents
+        pending = Action(agent)
+        with pytest.raises(ValueError, match="was removed"):
+            agent.start_action(pending)
+        with pytest.raises(ValueError, match="was removed"):
+            suspended.resume()
+        with pytest.raises(ValueError, match="was removed"):
+            agent.interrupt_for(pending)
+
+        agent.remove()
+
+        assert cancel_calls == [active]
+        assert suspended.canceled
+        assert suspended.state is ActionState.CANCELED
         assert agent not in model.agents
 
     def test_on_complete_may_remove_the_agent(self):

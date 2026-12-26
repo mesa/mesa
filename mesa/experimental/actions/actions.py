@@ -730,6 +730,7 @@ class HasActions:
         self._guarded_in: str | None = None
         # Set when removal begins: no new attempts, no wakes.
         self._actions_closed: bool = False
+        self._canceling_for_removal = False
         # Actions this agent started that haven't ended, by id, in start order.
         # Weak, so an interrupted action the model dropped isn't kept alive.
         self._started_actions = _StartedActions()
@@ -770,20 +771,24 @@ class HasActions:
                 decision callable of this agent's actions.
         """
         self._check_lifecycle_call()
-        if self._actions_closed and not getattr(self, "_removed", False):
-            return  # a hook removed the agent while its removal was running
-        if not self._actions_closed:
-            self._actions_closed = True
-            if self._wake_event is not None:
-                self._wake_event.cancel()
-                self._wake_event = None
-                self._wake_previous = None
-            if self._current_action is not None:
-                self._current_action._cancel()
-            for action in list(self._started_actions.values()):
-                if action.state is ActionState.INTERRUPTED:
-                    action._cancel()
-        super().remove()
+        if self._canceling_for_removal:
+            return  # a hook or removal handler called remove() again
+        self._canceling_for_removal = True
+        try:
+            if not getattr(self, "_removed", False):
+                self._actions_closed = True
+                if self._wake_event is not None:
+                    self._wake_event.cancel()
+                    self._wake_event = None
+                    self._wake_previous = None
+                if self._current_action is not None:
+                    self._current_action._cancel()
+                for action in list(self._started_actions.values()):
+                    if action.state is ActionState.INTERRUPTED:
+                        action._cancel()
+            super().remove()
+        finally:
+            self._canceling_for_removal = False
 
     def start_action(self, action: Action) -> Action:
         """Start a PENDING action.
