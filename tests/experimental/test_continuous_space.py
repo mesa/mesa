@@ -1403,3 +1403,21 @@ def test_continuous_space_agent_swapped_model_and_space():
 
     assert len(model.agents) == 0
     assert len(space.agents) == 0
+
+
+def test_in_bounds_batch_of_array_like_rows():
+    """A list of array-like rows is checked as a batch of points."""
+    model = Model(rng=42)
+    space = ContinuousSpace([(0, 10), (0, 10)], random=model.random)
+
+    rows = [pd.Series({"x": 1, "y": 2}), pd.Series({"x": 3, "y": 4})]
+    assert space.in_bounds(rows)
+    assert space.in_bounds([tuple(row) for row in rows])
+    assert space.in_bounds(np.asarray(rows))
+
+    outside = [pd.Series({"x": 1, "y": 2}), pd.Series({"x": 30, "y": 4})]
+    assert not space.in_bounds(outside)
+
+    # a single point still goes through the scalar path
+    assert space.in_bounds([1, 2])
+    assert not space.in_bounds([1, 30])

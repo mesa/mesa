@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from itertools import compress
 from random import Random
 from typing import TYPE_CHECKING
@@ -480,7 +480,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # Only lists and tuples use positional indexing directly.
         if not isinstance(point, np.ndarray) and (
             type(point) not in (list, tuple)
-            or (point and isinstance(point[0], Sequence | np.ndarray))
+            or (point and not np.isscalar(point[0]))
         ):
             point = np.asarray(point)
 
