@@ -39,7 +39,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     SignalType,
     _has_changed,
 )
-from mesa.utils import create_callable_reference
+from mesa.utils import _SerializableMethod, create_callable_reference
 
 from .signal_types import ObservableSignals
 
@@ -480,7 +480,7 @@ def _handler_key(handler: Callable) -> Hashable:
     held only weakly, so an identity may be reused once its object is gone;
     observe then replaces the dead entry under that key.
     """
-    if isinstance(handler, MethodType):
+    if isinstance(handler, (MethodType, _SerializableMethod)):
         return id(handler.__self__), handler.__func__
     return id(handler)
 
