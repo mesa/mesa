@@ -757,6 +757,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Returning is a pause, not the end of the run: only ``stop()`` ends it.
 
+        If an event or a signal handler raises an exception, create a new model
+        instead of running this one again. The exception can leave the model
+        halfway through a change, and Mesa can't undo that.
+
         Args:
             duration: Time units to advance
 
@@ -770,6 +774,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """Run the model until the specified time.
 
         Returning is a pause, not the end of the run: only ``stop()`` ends it.
+
+        If an event or a signal handler raises an exception, create a new model
+        instead of running this one again. The exception can leave the model
+        halfway through a change, and Mesa can't undo that.
 
         Args:
             end_time: Absolute time to run until
