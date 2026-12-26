@@ -638,6 +638,7 @@ class HasEmitters:
     subscribed as the same function; for pickle it must be importable by name.
 
     Attributes:
+        subscribers: mapping of observables/emitters and signal type to subscribers
         observables: mapping of every observable and emitter name to the frozenset
             of signal types it sends, combined over the class and its parents
 
@@ -678,6 +679,19 @@ class HasEmitters:
         self._suppress = False
         # Set by observe once a computed property depends on this object
         self._observed_by_computed = False
+
+    @property
+    def subscribers(self) -> dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]:
+        """The subscribed handlers, by name and signal type. Only for inspection."""
+        return self._mesa_subscribers
+
+    @subscribers.setter
+    def subscribers(self, value) -> None:
+        raise AttributeError(
+            f"subscribers of a {type(self).__name__} can't be set, it holds the "
+            "handlers that listen to its signals. Use another name for your own "
+            "attribute."
+        )
 
     def __getstate__(self):
         """Return the state for pickle and deepcopy.

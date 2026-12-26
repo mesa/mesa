@@ -1120,15 +1120,13 @@ class TestAgentRemoval:
         model = Model()
         agent = agent_class(model)
         agent.watcher = Watcher()
-        agent._mesa_subscribers["key"]["watcher"] = weakref.WeakMethod(
-            agent.watcher.handler
-        )
+        agent.subscribers["key"]["watcher"] = weakref.WeakMethod(agent.watcher.handler)
         agent.kept = agent.start_action(TrackedAction(agent))
         agent.kept.interrupt()
 
         agent2 = next(iter(copier(model).agents))
 
-        assert len(agent2._mesa_subscribers["key"]) == 1
+        assert len(agent2.subscribers["key"]) == 1
         assert list(agent2._started_actions.items()) == [(id(agent2.kept), agent2.kept)]
 
     def test_remove_with_explicit_cleanup(self):
