@@ -3,6 +3,7 @@
 import random
 import subprocess
 import sys
+import warnings
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
@@ -993,3 +994,41 @@ def test_visualization_imports_without_networkx():
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_network_setup_structure_accepts_axis_labels(network_grid, backend):
+    """Network SpaceRenderer accepts xlabel and ylabel in both backends without error."""
+    model = Model(rng=42)
+    model.grid = network_grid
+    renderer = SpaceRenderer(model, backend=backend).setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    result = renderer.draw_structure()
+    assert result is not None
+
+
+@pytest.mark.parametrize(
+    "space_fixture",
+    [
+        "orthogonal_grid",
+        "hex_grid",
+        "network_grid",
+        "continuous_space",
+        "voronoi_space",
+    ],
+)
+def test_matplotlib_setup_structure_sets_title_without_warning(space_fixture, request):
+    """SpaceRenderer(..., backend='matplotlib').setup_structure(title=...) sets ax title cleanly."""
+    model = Model(rng=42)
+    model.grid = request.getfixturevalue(space_fixture)
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+        title="My Title"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        renderer.render()
+
+    assert not recorded
+    assert renderer.backend_renderer.ax.get_title() == "My Title"

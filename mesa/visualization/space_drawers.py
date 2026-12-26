@@ -321,6 +321,8 @@ class BaseSpaceDrawer:
 
     @staticmethod
     def _apply_matplotlib_labels(ax, draw_space_kwargs: dict) -> None:
+        if "title" in draw_space_kwargs:
+            ax.set_title(draw_space_kwargs.pop("title"))
         if "xlabel" in draw_space_kwargs:
             ax.set_xlabel(draw_space_kwargs.pop("xlabel"))
         if "ylabel" in draw_space_kwargs:
@@ -754,6 +756,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        self._apply_matplotlib_labels(ax, draw_space_kwargs)
+        _drop_altair_only_kwargs(draw_space_kwargs)
         ax.set_axis_off()
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -826,6 +830,7 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
         edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
 
+        self._pop_altair_labels(draw_chart_kwargs)
         _drop_matplotlib_only_kwargs(draw_chart_kwargs)
 
         chart_props = {
