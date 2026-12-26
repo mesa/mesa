@@ -2192,3 +2192,50 @@ def test_solaraviz_rejects_model_and_renderer_classes():
 
     with pytest.raises(TypeError, match="SpaceRenderer"):
         solara.render(SolaraViz(mesa.Model(), SpaceRenderer), handle_error=False)
+
+
+def test_solaraviz_reset_calls_renderer_factory_with_new_model():
+    """Reset recreates the renderer via renderer_factory so closures bind the new model."""
+    factory_models = []
+
+    class SimpleModel(mesa.Model):
+        def __init__(self, rng=42):
+            super().__init__(rng=rng)
+            self.grid = OrthogonalMooreGrid((4, 4), random=self.random)
+            CellAgent(self).cell = self.grid[(0, 0)]
+
+    def make_renderer(m):
+        factory_models.append(m)
+        r = SpaceRenderer(m, backend="altair").setup_agents(
+            lambda _a: AgentPortrayalStyle(color="red" if m.time else "blue")
+        )
+        r.render()
+        return r
+
+    def agent_colors(rc):
+        spec = rc.find(VegaLite).widget.spec
+        datasets = spec.get("datasets", {})
+        return [
+            row["viz_fill_color"]
+            for rows in datasets.values()
+            for row in rows
+            if "viz_fill_color" in row
+        ]
+
+    page = SolaraViz(lambda: SimpleModel(rng=42), make_renderer)
+    _, rc = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        assert len(factory_models) == 1
+        assert agent_colors(rc) == ["#0000ff"]
+
+        _button(rc, "Step").click()
+        assert factory_models[0].time == 1.0
+        assert agent_colors(rc) == ["#ff0000"]
+
+        _button(rc, "Reset").click()
+        assert len(factory_models) == 2
+        assert factory_models[1] is not factory_models[0]
+        assert factory_models[1].time == 0.0
+        assert agent_colors(rc) == ["#0000ff"]
+    finally:
+        rc.close()

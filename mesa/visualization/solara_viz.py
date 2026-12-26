@@ -190,10 +190,11 @@ def SolaraViz(
     # Make a copy of the components to avoid modifying the original list
     display_components = list(components)
     # Create space component based on the renderer
+    renderer_factory = renderer if callable(renderer) else None
     if renderer is not None:
-        if callable(renderer):
+        if renderer_factory is not None:
             renderer_instance = solara.use_memo(  # noqa: RUF100  # noqa: SH102
-                lambda: renderer(model.value), dependencies=[]
+                lambda: renderer_factory(model.value), dependencies=[]
             )
             renderer = solara.use_reactive(renderer_instance)  # noqa: RUF100  # noqa: SH102
         elif isinstance(renderer, SpaceRenderer):
@@ -241,6 +242,7 @@ def SolaraViz(
             ModelController(
                 model,
                 renderer=renderer,
+                renderer_factory=renderer_factory,
                 model_parameters=reactive_model_parameters,
                 play_interval=reactive_play_interval,
                 render_interval=reactive_render_interval,
@@ -653,6 +655,7 @@ def ModelController(
     model: solara.Reactive[Model],
     *,
     renderer: solara.Reactive[SpaceRenderer] | None = None,
+    renderer_factory: Callable[[Model], SpaceRenderer] | None = None,
     model_parameters: dict | solara.Reactive[dict] = None,
     play_interval: int | solara.Reactive[int] = 100,
     render_interval: int | solara.Reactive[int] = 1,
@@ -663,6 +666,8 @@ def ModelController(
     Args:
         model: Reactive model instance
         renderer: SpaceRenderer instance to render the model's space.
+        renderer_factory: Optional callable taking a Model and returning a new
+            SpaceRenderer on reset.
         model_parameters: Reactive parameters for (re-)instantiating a model.
         play_interval: Interval for playing the model steps in milliseconds.
         render_interval: Controls how often the plots are updated during simulation steps.Higher value reduce update frequency.
@@ -792,7 +797,11 @@ def ModelController(
         model.value = new_model
         running.value = not new_model.stopped
         if renderer is not None:
-            renderer.value = copy_renderer(renderer.value, model.value)
+            renderer.value = (
+                renderer_factory(model.value)
+                if renderer_factory is not None
+                else copy_renderer(renderer.value, model.value)
+            )
             force_update()
 
     @function_logger(__name__)
