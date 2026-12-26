@@ -374,7 +374,9 @@ def run_scenarios(
     scenarios = list(scenarios)
     allowed = _resolve_max_failures(max_failures, scenarios)
     store.write_scenarios(scenarios, config)
-    return _run(scenarios, config, store, executor, progress, allowed)
+    return _run(
+        scenarios, config, store, executor, progress, allowed, is_own_store=is_own_store
+    )
 
 
 def resume_scenarios(
@@ -527,12 +529,14 @@ def _run(
     executor: Executor | None,
     progress: bool,
     allowed: int | float,
+    is_own_store: bool = False,
 ) -> Store:
     """Run scenarios that are pending in the store, and record the results.
 
     Shared by ``run_scenarios`` and ``resume_scenarios``, which describe the
     arguments, the exception and the warning. ``allowed`` is the number of runs
-    that may fail.
+    that may fail, and ``is_own_store`` is whether ``run_scenarios`` made the store,
+    so the caller can't get to it if this raises.
     """
     writer = store.writer()
     failures: list[FailureInfo] = []
