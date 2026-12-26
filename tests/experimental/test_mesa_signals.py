@@ -3893,6 +3893,43 @@ def test_computed_properties_made_by_a_function_keep_their_own_value():
     assert seen == ["spice_value"]
 
 
+@pytest.mark.parametrize(
+    "dependencies", [["grain"], "grain", ("grain", ObservableSignals.CHANGED)]
+)
+def test_computed_property_asks_for_tuples(dependencies):
+    """A dependency given as a string raises in the decorator, so when the class is made."""
+    with pytest.raises(TypeError, match=r"has to be a tuple.* Got 'grain'"):
+        computed_property(dependencies=dependencies)
+
+
+def test_computed_property_follows_several_signals_of_a_dependency():
+    """Each signal in the tuple counts, and the other signals of that name don't."""
+
+    class Shop(HasEmitters):
+        queue = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.queue = []
+            self.times_counted = 0
+
+        @computed_property(
+            dependencies=[("queue", ListSignals.APPENDED, ListSignals.REMOVED)]
+        )
+        def count(self):
+            self.times_counted += 1
+            return self.times_counted
+
+    shop = Shop()
+    assert shop.count == 1
+    shop.queue.append("Ana")
+    assert shop.count == 2
+    shop.queue[0] = "Ben"  # sends REPLACED
+    assert shop.count == 2
+    shop.queue.remove("Ben")
+    assert shop.count == 3
+
+
 def test_replaced_computed_property_drops_explicit_dependencies():
     """Without super(), the dependencies of the replaced property don't count."""
 
