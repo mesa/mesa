@@ -18,12 +18,13 @@ from mesa.experimental.scenarios.exceptions import (
     ModelRunException,
     OutcomeExtractionException,
     RunStageException,
+    TooManyFailuresException,
 )
 from mesa.experimental.scenarios.store import InMemoryStore, RunId
-from mesa.utils import normalize_count
+from mesa.utils import normalize_count, resolve_at_most
 
 if TYPE_CHECKING:
-    from concurrent.futures import Executor
+    from concurrent.futures import Executor, Future
 
     import numpy as np
 
@@ -203,6 +204,28 @@ def _safe_call(
     return ref, None
 
 
+def _get_result(
+    future: Future,
+) -> tuple[Reference, None] | tuple[None, FailureInfo]:
+    """Return what _safe_call returned in the worker, or why that didn't arrive.
+
+    Raises:
+        BrokenExecutor: if the executor can't run anything anymore
+    """
+    try:
+        return future.result()
+    except BrokenExecutor:
+        raise
+    except Exception as e:
+        # pickling failure or CancelledError on the return trip; record as failed and continue
+        return None, FailureInfo(
+            origin=FailureOrigin.WRITING,
+            exception_type=type(e).__name__,
+            message=str(e),
+            traceback="".join(traceback.format_exception(e)),
+        )
+
+
 def _is_mpi_executor(executor: Executor | None) -> bool:
     """Whether ``executor`` comes from mpi4py (e.g. ``MPIPoolExecutor``).
 
@@ -222,6 +245,7 @@ def run_scenarios(
     executor: Executor | None = None,
     store: Store | None = None,
     progress: bool = True,
+    max_failures: int | float | None = None,
 ) -> Store:
     """Run the scenarios and return a Store object.
 
@@ -252,16 +276,44 @@ def run_scenarios(
             a filesystem every rank can reach; workers then write their own
             output and only small references travel to rank 0.
         store: the Storage backend to use
+            If None, a new ``InMemoryStore`` is created, which you only get once
+            this function returns. To keep the results when the sweep doesn't
+            finish, because of ``max_failures`` or because you interrupt it,
+            create the store yourself and pass it in. If you interrupt it,
+            runs that haven't started yet are canceled and stay pending.
         progress: whether to display the progress
             Display a progress bar via ``tqdm`` if installed.
+        max_failures: how many runs may fail before the sweep is stopped
+            An integer is a number of runs, and a float in (0.0, 1.0] is a
+            fraction of all scenarios. With 0, the first failure stops the sweep.
+            If None, the sweep always continues to the end. When more runs have
+            failed, runs that have started are finished and recorded, and the
+            others stay pending. Aborted runs don't count.
 
     Returns: a Store instance
+
+    Raises:
+        TooManyFailuresException: if more runs failed than max_failures allows.
+            Pass your own store to keep what was recorded until then.
+        TypeError: if max_failures is not an integer or float, or is a boolean.
+        ValueError: if max_failures is a negative integer, or a float not in the
+            range (0.0, 1.0].
 
     Warns:
         UserWarning: if any run failed or was aborted. The other runs are kept.
 
+    Examples:
+        Stop when more than 10 runs have failed, and look at what went wrong::
+
+            store = InMemoryStore()
+            try:
+                run_scenarios(scenarios, config, store=store, max_failures=10)
+            except TooManyFailuresException:
+                print(store.failed())
+
     """
-    if store is None:
+    is_own_store = store is None
+    if is_own_store:
         store = InMemoryStore()
 
     if _is_mpi_executor(executor) and isinstance(store, InMemoryStore):
@@ -275,6 +327,11 @@ def run_scenarios(
         )
 
     scenarios = list(scenarios)
+    allowed = (
+        math.inf
+        if max_failures is None
+        else resolve_at_most(max_failures, len(scenarios), "max_failures")
+    )
     writer = store.writer()
     store.write_scenarios(scenarios, config)
     failures: list[FailureInfo] = []
@@ -304,30 +361,27 @@ def run_scenarios(
         # Sequential: run in the loop so the bar advances per scenario.
         for scenario in _bar(scenarios):
             _record(scenario, _safe_call(config, scenario, writer))
+            if len(failures) > allowed:
+                break
     else:
-        futures = {
-            executor.submit(_safe_call, config, scenario, writer): scenario
-            for scenario in scenarios
-        }
+        futures: dict[Future, Scenario] = {}
         try:
+            # Inside the try, because the first runs can start, and an interrupt can
+            # come, before all runs are submitted
+            for scenario in scenarios:
+                futures[executor.submit(_safe_call, config, scenario, writer)] = (
+                    scenario
+                )
+            unrecorded = set(futures)
             for future in _bar(as_completed(futures)):
-                scenario = futures[future]
-                try:
-                    result = future.result()
-                except BrokenExecutor:
-                    raise
-                except Exception as e:
-                    # pickling failure or CancelledError on the return trip; record as failed and continue
-                    result = (
-                        None,
-                        FailureInfo(
-                            origin=FailureOrigin.WRITING,
-                            exception_type=type(e).__name__,
-                            message=str(e),
-                            traceback="".join(traceback.format_exception(e)),
-                        ),
-                    )
-                _record(scenario, result)
+                unrecorded.discard(future)
+                _record(futures[future], _get_result(future))
+                if len(failures) > allowed:
+                    # A run that has started can't be canceled, so wait for those
+                    started = [f for f in unrecorded if not f.cancel()]
+                    for other in as_completed(started):
+                        _record(futures[other], _get_result(other))
+                    break
         except BrokenExecutor as e:
             failure = FailureInfo(
                 origin=FailureOrigin.ABORTED,
@@ -335,9 +389,30 @@ def run_scenarios(
                 message=str(e),
                 traceback="".join(traceback.format_exception(e)),
             )
-            for entry in list(store.pending()):
-                store.mark_aborted(entry, failure)
+            # Runs that were canceled above never started, so those stay pending
+            canceled = {
+                RunId(scenario.scenario_id, scenario.replication_id)
+                for future, scenario in futures.items()
+                if future.cancelled()
+            }
+            for run_id in store.pending().keys() - canceled:
+                store.mark_aborted(run_id, failure)
                 failures.append(failure)
+        finally:
+            # After an error or an interrupt, the executor would still do the runs
+            # that are waiting, and nothing would record them
+            for future in futures:
+                future.cancel()
+
+    n_failed = sum(f.origin is not FailureOrigin.ABORTED for f in failures)
+    if n_failed > allowed:
+        raise TooManyFailuresException(
+            n_failed,
+            len(scenarios),
+            len(store.pending()),
+            failures[0],
+            results_lost=is_own_store,
+        )
 
     if failures:
         first = failures[0]
