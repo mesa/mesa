@@ -2131,6 +2131,7 @@ def test_paused_generator_is_garbage_collected_after_agent_removal():
 
     model = Model()
     worker = Worker(model)
+    worker.step()
     gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
     gen.pause()
 
