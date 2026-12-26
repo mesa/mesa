@@ -1880,7 +1880,7 @@ def test_continuous_state_recorded_at_its_own_time():
     class Battery(Agent):
         def __init__(self, model):
             super().__init__(model)
-            self.energy = ContinuousState(model, 100.0, rate=-1.0)
+            self.energy = ContinuousState(self, 100.0, rate=-1.0)
 
         @property
         def charge(self):

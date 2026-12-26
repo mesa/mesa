@@ -7,9 +7,10 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from mesa.time import Event
+from mesa.utils import WeakRef
 
 if TYPE_CHECKING:
-    from mesa import Model
+    from mesa import Agent, Model
 
 
 class ContinuousState:
@@ -19,15 +20,18 @@ class ContinuousState:
     the other keeps its current value.
     """
 
-    def __init__(self, model: Model, value: float, rate: float = 0.0) -> None:
+    def __init__(self, owner: Agent | Model, value: float, rate: float = 0.0) -> None:
         """Start at the current model time.
 
         Args:
-            model: The model whose time the state follows
+            owner: The agent or model it belongs to. Its thresholds stop firing
+                when that agent is removed
             value: The value at the current model time
             rate: The change in value per unit of time
         """
-        self.model = model
+        self.model: Model = getattr(owner, "model", owner)
+        # Weak, so a pending event doesn't keep a removed agent in memory
+        self._owner = WeakRef(owner)
         self._thresholds: list[Threshold] = []
         self._set(value, rate)
 
@@ -183,6 +187,9 @@ def _fire(threshold: Threshold) -> None:
     threshold._event = None
     threshold._armed = False
     state = threshold.state
+    owner = state._owner()
+    if owner is None or getattr(owner, "_removed", False):
+        return
     if threshold._is_short(state._value):
         # It got here by its rate. Put it exactly on the limit, as rounding of the
         # event time can leave it just short, where it would reach the limit again.
