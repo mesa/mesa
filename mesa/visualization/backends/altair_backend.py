@@ -2,6 +2,7 @@
 import warnings
 from collections.abc import Callable
 from dataclasses import fields
+from functools import partial
 
 import altair as alt
 import numpy as np
@@ -30,6 +31,7 @@ from mesa.visualization.utils import (
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
 Network = mesa.discrete_space.Network
+VoronoiGrid = mesa.discrete_space.VoronoiGrid
 
 # SVG paths (a box from -1 to 1 centered on the origin) for Matplotlib markers
 # that have no named Vega shape. Vega scales a custom path to the mark size.
@@ -663,6 +665,7 @@ class AltairBackend(AbstractRenderer):
         property_layer_portrayal: Callable,
         chart_width: int = 450,
         chart_height: int = 350,
+        node_size: float = 500,
     ):
         """Draw property layers using Altair backend.
 
@@ -673,13 +676,14 @@ class AltairBackend(AbstractRenderer):
                 that contains the visualization parameters.
             chart_width: The width of the chart.
             chart_height: The height of the chart.
+            node_size: The size of the nodes of a network.
 
         Returns:
             alt.LayerChart | None: All property layers combined into one chart, or
                 None if no layers were drawn. Each layer's legend is part of this
                 chart, there is no separate color bar chart.
         """
-        if not isinstance(space, OrthogonalGrid | HexGrid):
+        if not isinstance(space, OrthogonalGrid | HexGrid | VoronoiGrid | Network):
             raise NotImplementedError(
                 f"Property Layer visualization not implemented for {type(space)}"
             )
@@ -698,10 +702,11 @@ class AltairBackend(AbstractRenderer):
             data = layer.astype(float) if layer.dtype == bool else layer
 
             # Check dimensions
-            if (space.width, space.height) != data.shape:
+            shape = self._get_layer_shape(space)
+            if data.shape != shape:
                 warnings.warn(
                     f"Property Layer {layer_name} dimensions ({data.shape}) "
-                    f"don't match space dimensions ({space.width}, {space.height})",
+                    f"don't match space dimensions {shape}",
                     UserWarning,
                     stacklevel=2,
                 )
@@ -743,17 +748,29 @@ class AltairBackend(AbstractRenderer):
                 if portrayal.colorbar
                 else None
             )
-            # Square and hex cells share this encoding, so the resolve_scale below
-            # keeps each layer's scale separate on every grid type.
+            # All kinds of cells share this encoding, so the resolve_scale below
+            # keeps each layer's scale separate in every space.
             color_encoding = alt.Color(
                 "value:Q", scale=color_scale, title=layer_name, legend=legend
             )
 
-            draw_layer = (
-                self._draw_hex_property_layer
-                if isinstance(space, HexGrid)
-                else self._draw_square_property_layer
-            )
+            if isinstance(space, OrthogonalGrid):
+                draw_layer = self._draw_square_property_layer
+            elif isinstance(space, Network):
+                draw_layer = partial(self._draw_node_property_layer, size=node_size)
+                if not main_charts:
+                    # so the default color of the nodes doesn't shine through
+                    main_charts.append(
+                        draw_layer(
+                            data=data,
+                            color=alt.value("white"),
+                            opacity=1,
+                            chart_width=chart_width,
+                            chart_height=chart_height,
+                        )
+                    )
+            else:
+                draw_layer = self._draw_polygon_property_layer
             main_charts.append(
                 draw_layer(
                     data=data,
@@ -821,7 +838,51 @@ class AltairBackend(AbstractRenderer):
             .properties(width=chart_width, height=chart_height)
         )
 
-    def _draw_hex_property_layer(
+    def _draw_node_property_layer(
+        self,
+        *,
+        data: np.ndarray,
+        color: alt.Color,
+        opacity: float,
+        chart_width: int,
+        chart_height: int,
+        size: float,
+    ) -> alt.Chart:
+        """Render a property layer of a network as one circle per node.
+
+        Args:
+            data: The property layer values, with one value per node.
+            color: The Altair color encoding of the node values.
+            opacity: The opacity of the circles.
+            chart_width: The width of the chart.
+            chart_height: The height of the chart.
+            size: The size of the circles.
+
+        Returns:
+            An Altair chart of the circles for the property layer.
+        """
+        xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
+        positions = list(self.space_drawer.pos.values())
+        df = pd.DataFrame(
+            {
+                "x": [float(position[0]) for position in positions],
+                "y": [float(position[1]) for position in positions],
+                "value": data,
+            }
+        )
+        return (
+            alt.Chart(df)
+            # The outline keeps a node with a light color visible
+            .mark_circle(size=size, fillOpacity=opacity, stroke="gray", strokeWidth=1)
+            .encode(
+                x=alt.X("x:Q", scale=alt.Scale(domain=[xmin, xmax]), axis=None),
+                y=alt.Y("y:Q", scale=alt.Scale(domain=[ymin, ymax]), axis=None),
+                color=color,
+            )
+            .properties(width=chart_width, height=chart_height)
+        )
+
+    def _draw_polygon_property_layer(
         self,
         *,
         data: np.ndarray,
@@ -830,33 +891,32 @@ class AltairBackend(AbstractRenderer):
         chart_width: int,
         chart_height: int,
     ) -> alt.Chart:
-        """Render a hex grid property layer as filled hexagons.
+        """Render a property layer of a hex or Voronoi grid as filled cells.
 
-        The default ``mark_rect`` path draws a square grid, which does not match a
-        hexagonal space. This reuses the hexagon geometry already computed by the
-        space drawer for the grid structure and fills each cell polygon with its
-        property value, so the layer aligns with the hex structure and agents.
+        The default ``mark_rect`` path draws a square grid, which does not match
+        these spaces. This fills the outline of each cell, which is also what the
+        structure of the space draws, so the layer aligns with the structure and the
+        agents.
 
-        Cell values are ordered to match ``HexSpaceDrawer.hexagons``, which iterates
-        ``space.all_cells``. This is the same ordering the Matplotlib backend uses
-        (``data.ravel()``).
+        The outlines are in the order of ``space.all_cells``, and so are the values of
+        ``data.ravel()``. The Matplotlib backend uses the same order.
 
         Args:
-            data: The property layer values with shape ``(space.width, space.height)``.
+            data: The property layer values, with one value per cell.
             color: The Altair color encoding of the cell values.
             opacity: The fill opacity.
             chart_width: The width of the chart.
             chart_height: The height of the chart.
 
         Returns:
-            An Altair chart of the filled hexagons for the property layer.
+            An Altair chart of the filled cells for the property layer.
         """
-        hexagons = self.space_drawer.hexagons
+        polygons = self._get_cell_polygons()
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
         values = data.ravel()
 
         rows = []
-        for cell_id, (vertices, value) in enumerate(zip(hexagons, values)):
+        for cell_id, (vertices, value) in enumerate(zip(polygons, values)):
             # Repeat the first vertex so the polygon is closed for filling.
             for order, (vertex_x, vertex_y) in enumerate([*vertices, vertices[0]]):
                 rows.append(
@@ -873,10 +933,10 @@ class AltairBackend(AbstractRenderer):
 
         return (
             alt.Chart(df)
-            # filled=True makes the color encoding fill each closed hexagon
+            # filled=True makes the color encoding fill each closed polygon
             .mark_line(filled=True, stroke=None, fillOpacity=opacity)
             .encode(
-                # follow the axes of the hex grid drawn underneath
+                # follow the axes of the structure drawn on top
                 x=alt.X("x:Q", scale=alt.Scale(domain=[xmin, xmax], zero=False)),
                 y=alt.Y("y:Q", scale=alt.Scale(domain=[ymin, ymax], zero=False)),
                 color=color,

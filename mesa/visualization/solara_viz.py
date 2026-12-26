@@ -422,7 +422,7 @@ def SpaceRendererComponent(
         if renderer.property_layer_portrayal is not None:
             props = renderer.draw_property_layer()
 
-        spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
+        spatial_charts_list = renderer._stack_charts(structure, props, agents)
 
         final_chart = None
         if spatial_charts_list:

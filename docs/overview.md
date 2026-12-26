@@ -98,6 +98,8 @@ grid.elevation[:] = 0  # gives every cell a new value
 
 In a grid and a `VoronoiGrid`, the layer index is the same as the coordinate of the cell. In a `Network`, the coordinate is the node, and the values of a layer are in the order of `network.all_cells`. A `Network` can't add or remove cells while it has property layers.
 
+`SpaceRenderer` can draw the layers of every discrete space. A layer fills the cells of a grid or a `VoronoiGrid`, and colors the nodes of a `Network`.
+
 #### Continuous Space
 For models requiring continuous movement:
 

@@ -254,6 +254,9 @@ class SpaceRenderer:
     ) -> SpaceRenderer:
         """Setup property layers on the space without drawing.
 
+        A layer fills the cells of a grid or a VoronoiGrid, and colors the nodes of a
+        Network.
+
         Args:
             property_layer_portrayal (Callable | dict | PropertyLayerStyle): A PropertyLayerStyle,
                 a function that produces a PropertyLayerStyle instance, or a dictionary specifying portrayal parameters.
@@ -460,13 +463,24 @@ class SpaceRenderer:
             raise Exception("No property layers were found on the space.")
 
         self._update_space_drawer()
+        kwargs = self._get_altair_chart_size()
+        if isinstance(self.space, Network):
+            # A layer colors the nodes, so it has the size of the nodes
+            size = "size" if self.backend == "altair" else "node_size"
+            node_kwargs = self.draw_space_kwargs.get("node_kwargs", {})
+            if size in node_kwargs:
+                kwargs["node_size"] = node_kwargs[size]
         self.property_layer_mesh = self.backend_renderer.draw_property_layer(
-            self.space,
-            property_layers,
-            self.property_layer_portrayal,
-            **self._get_altair_chart_size(),
+            self.space, property_layers, self.property_layer_portrayal, **kwargs
         )
         return self.property_layer_mesh
+
+    def _stack_charts(self, structure, property_layers, agents) -> list:
+        """Return the Altair charts that exist, from the bottom to the top."""
+        charts = [property_layers, structure, agents]
+        if isinstance(self.space, Network):
+            charts = [structure, property_layers, agents]  # a layer colors the nodes
+        return [chart for chart in charts if chart]
 
     def render(self, agent_portrayal=None, property_layer_portrayal=None, **kwargs):
         """Render the complete space with structure, agents, and property layers.
@@ -552,9 +566,7 @@ class SpaceRenderer:
             if self.property_layer_portrayal is not None:
                 prop_layers = self.draw_property_layer()
 
-            spatial_charts_list = [
-                chart for chart in [prop_layers, structure, agents] if chart
-            ]
+            spatial_charts_list = self._stack_charts(structure, prop_layers, agents)
 
             final_chart = None
             if spatial_charts_list:
