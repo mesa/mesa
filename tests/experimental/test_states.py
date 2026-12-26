@@ -5,6 +5,7 @@ import gc
 import math
 import pickle
 import weakref
+from functools import partial
 
 import pytest
 
@@ -107,6 +108,16 @@ def test_past_the_limit_at_creation(model):
     assert sheep.fired == [(0, 20), (15, 20)]
 
 
+def test_created_later(model):
+    """A threshold that is created past its limit leaves the value alone."""
+    sheep = Sheep(model, limit=-math.inf)
+    model.run_for(50)
+    sheep.energy.when_below(60, sheep.on_hungry)
+    model.run_for(1)
+    assert sheep.fired == [(50, 50)]
+    assert sheep.energy.value == 49
+
+
 def test_change_limit(model):
     """A new limit moves the crossing, and fires if it passes the value."""
     sheep = Sheep(model)
@@ -168,6 +179,31 @@ def test_two_thresholds_at_the_same_limit(model):
     assert sheep.fired == [(80, 20), (80, 20)]
 
 
+@pytest.mark.parametrize("recharge_first", [True, False])
+@pytest.mark.parametrize("rate", [-1, 0])
+def test_thresholds_reached_together(model, rate, recharge_first):
+    """All fire, by the rate or a jump, even if the first moves the value back."""
+    robot = Sheep(model, rate=rate, limit=-math.inf)
+    callbacks = [partial(setattr, robot.energy, "value", 100), robot.on_hungry]
+    for callback in callbacks if recharge_first else reversed(callbacks):
+        robot.energy.when_below(10, callback)
+    for _ in range(100):
+        if rate == 0:
+            robot.energy.value -= 1
+        model.run_for(1)
+    assert len(robot.fired) == 1
+
+
+def test_rate_changes_at_the_crossing():
+    """It fires once, however the event time and the value are rounded."""
+    for i in range(1, 100):
+        model = Model(rng=1)
+        sheep = Sheep(model, energy=20 + i * 0.7, rate=-0.7)
+        model.schedule_event(setattr, at=i, function_args=[sheep.energy, "rate", 0])
+        model.run_for(i + 1)
+        assert len(sheep.fired) == 1
+
+
 def test_removed_agent(model):
     """A removed agent isn't called, warned about, or kept in memory."""
     sheep = Sheep(model)
@@ -221,7 +257,7 @@ def test_stopped_model(model):
     sheep.hungry.limit = 30
     assert (sheep.energy.value, sheep.energy.rate) == (50, -2)
     assert Sheep(model).energy.value == 100
-    assert sheep.hungry._event is None
+    assert sheep.energy._event is None
 
 
 def test_validation(model):
