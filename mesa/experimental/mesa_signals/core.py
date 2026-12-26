@@ -530,6 +530,29 @@ def computed_property(
     is computed the next time the property is read, not when the dependency
     changes.
 
+    So the signal means that a value you have read may have changed. To be told
+    about every change, a handler has to read the property each time it is called.
+    Also read it once before that, when everything it uses exists. Otherwise the
+    handler is only called again after something else has read the property, such as
+    a data recorder, and then recording the property changes what the model does::
+
+        class Sheep(Agent, HasEmitters):
+            energy = Observable()
+
+            @computed_property
+            def hungry(self):
+                return self.energy < 5
+
+            def __init__(self, model):
+                super().__init__(model)
+                self.energy = 10
+                self.observe("hungry", ObservableSignals.CHANGED, self.eat)
+                self.hungry  # read it once
+
+            def eat(self, signal):
+                if self.hungry:  # and in the handler
+                    self.energy += 6
+
     A computed property must not assign to an Observable it depends on; doing
     so raises ValueError (cyclical dependency).
 
