@@ -19,29 +19,32 @@ import warnings
 from abc import ABC, abstractmethod
 from functools import cached_property
 from random import Random
-from typing import TypeVar
+from typing import Any, ClassVar, TypeVar
 
 import numpy as np
 
 from mesa.agent import AgentSet
 from mesa.discrete_space.cell import Cell
 from mesa.discrete_space.cell_collection import CellCollection
-from mesa.exceptions import CellMissingException, CellNotEmptyException, SpaceException
+from mesa.discrete_space.property_layers import PropertyLayersMixin
+from mesa.exceptions import CellMissingException, SpaceException
 from mesa.utils import INT_TYPES
 
 T = TypeVar("T", bound=Cell)
 
 
-class DiscreteSpace[T: Cell](ABC):
+class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
     """Base class for all discrete spaces.
 
     Attributes:
         capacity (int): The capacity of the cells in the discrete space
         all_cells (CellCollection): The cells composing the discrete space
         random (Random): The random number generator
-        cell_klass (Type) : the type of cell class
+        cell_klass (Type) : the class of the cells of this space. Every space has its own, which is a subclass
+            of the class that was passed.
         empties (CellCollection) : collection of all cells that are empty
-        property_layers (dict[str, np.ndarray]): property_layer of the discrete space
+        property_layers (dict[str, np.ndarray]): the property layers of the discrete space, by name. The value
+            of a cell is at ``array[cell.layer_index]``.
 
     Notes:
         A `UserWarning` is issued if `random=None`. You can resolve this warning by explicitly
@@ -49,6 +52,9 @@ class DiscreteSpace[T: Cell](ABC):
         generator in the model. So, you would do `random=self.random` in a `Model` or `Agent` instance.
 
     """
+
+    # The class that the cells of this kind of space have to be based on
+    _cell_base: ClassVar[type[Cell]] = Cell
 
     @staticmethod
     def _check_capacity(capacity: int | np.integer) -> int:
@@ -73,14 +79,21 @@ class DiscreteSpace[T: Cell](ABC):
         Args:
             capacity: the maximum number of agents in a cell, as a Python or NumPy
                 integer, or None for no limit
-            cell_klass: base class for all cells
+            cell_klass: the class for all cells
             random: random number generator
 
         Raises:
-            TypeError: if capacity is not an integer or None
+            TypeError: if capacity is not an integer or None, or if cell_klass is
+                not a cell class for this kind of space
             ValueError: if capacity is negative
         """
         super().__init__()
+        if not issubclass(cell_klass, self._cell_base):
+            raise TypeError(
+                f"The cells of a {type(self).__name__} must be based on "
+                f"{self._cell_base.__name__}, but {cell_klass.__name__} is not a "
+                "subclass of it."
+            )
         self.capacity = None if capacity is None else self._check_capacity(capacity)
         self._cells: dict[tuple[int, ...], T] = {}
         if random is None:
@@ -91,7 +104,9 @@ class DiscreteSpace[T: Cell](ABC):
             )
             random = Random()
         self.random = random
-        self.cell_klass = cell_klass
+        self.cell_klass = self._create_cell_class(cell_klass)
+        self.property_layers: dict[str, np.ndarray] = {}
+        self._read_only_layers: set[str] = set()
 
         self._empties: dict[tuple[int, ...], None] = {}
 
@@ -111,6 +126,17 @@ class DiscreteSpace[T: Cell](ABC):
     def find_nearest_cell(self, position: np.ndarray) -> T:
         """Find the cell at or nearest to the given position."""
 
+    @property
+    def _layer_shape(self) -> tuple[int, ...]:
+        """One value per cell, for a space whose cells aren't on a grid."""
+        return (len(self._cells),)
+
+    def _register_cell(self, cell: T) -> None:
+        """Make a cell part of this space, and give it the next layer index."""
+        cell.layer_index = len(self._cells)
+        self._cells[cell.coordinate] = cell
+        self.__dict__.pop("all_cells", None)
+
     def _cell_of(self, agent) -> T | None:
         """Return a cell of this space that the agent is in, or None.
 
@@ -128,60 +154,6 @@ class DiscreteSpace[T: Cell](ABC):
                 return cell
         return None
 
-    def add_cell(self, cell: T):
-        """Add a cell to the space.
-
-        Args:
-            cell: cell to add
-
-        Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
-
-        Warning:
-            Coordinate Collision: If a cell already exists at the specified
-            coordinates (e.g., cell1), it will be overwritten silently by the
-            new cell (cell2).
-
-            Ensure the target coordinates are vacant before calling this method.
-        """
-        self.__dict__.pop("all_cells", None)
-        self._cells[cell.coordinate] = cell
-
-    def remove_cell(self, cell: T):
-        """Remove a cell from the space.
-
-        Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
-
-        Raises:
-            CellMissingException: If the cell does not belong to this space.
-            CellNotEmptyException: If the cell contains one or more agents.
-
-        """
-        self._validate_cell_removal(cell)
-        neighbors = cell.neighborhood
-        self._cells.pop(cell.coordinate)
-
-        self.__dict__.pop("all_cells", None)
-
-        # iterate over all neighbors
-        for neighbor in neighbors.cells:
-            neighbor.disconnect(cell)
-            cell.disconnect(neighbor)
-
-    def _validate_cell_removal(self, cell: T) -> None:
-        """Ensure a cell belongs to this space and is empty before removal."""
-        if self._cells.get(cell.coordinate) is not cell:
-            raise CellMissingException(cell.coordinate)
-        if not cell.is_empty:
-            raise CellNotEmptyException(cell.coordinate, len(cell.agents))
-
     def add_connection(self, cell1: T, cell2: T):
         """Add a connection between the two cells.
 
@@ -191,9 +163,25 @@ class DiscreteSpace[T: Cell](ABC):
             if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
             correctly if you are adding or removing cells and connections at runtime.
 
+        Raises:
+            ValueError: If one of the cells is not in this space.
+
         """
+        self._check_in_space(cell1, cell2)
         cell1.connect(cell2)
         cell2.connect(cell1)
+
+    def _check_in_space(self, *cells: T) -> None:
+        """Raise if a cell is not in this space.
+
+        Connections are stored by coordinate, so a cell of another space would
+        replace the neighbor that has the same coordinate.
+        """
+        for cell in cells:
+            if self._cells.get(cell.coordinate) is not cell:
+                raise ValueError(
+                    f"{cell} is not in this space, so it can't be connected here."
+                )
 
     def remove_connection(self, cell1: T, cell2: T):
         """Remove a connection between the two cells.
@@ -244,14 +232,30 @@ class DiscreteSpace[T: Cell](ABC):
             )
         return self.random.choice(empties)
 
+    def __getstate__(self) -> dict[str, Any]:
+        """Return the state, with the class that the cells are based on."""
+        state = dict(super().__getstate__())
+        # The class of the cells is made at run time, so it can't be pickled
+        state["cell_klass"] = self.cell_klass.__bases__[0]
+        return state
+
     def __setstate__(self, state):
-        """Set the state of the discrete space and rebuild the connections."""
+        """Set the state of the discrete space and rebuild the connections.
+
+        The cells are restored as instances of the class they are based on. They
+        move to a new class for this space, which gets the accessors of the
+        property layers.
+        """
         self.__dict__ = state
 
-        if self._cells:
-            self.cell_klass = type(next(iter(self._cells.values())))
+        self.cell_klass = self._create_cell_class(self.cell_klass)
+        self.cell_klass._restored_cells = self._cells
+        for name in self.property_layers:
+            self._set_layer_accessor(name)
 
         for cell in self._cells.values():
-            cell.connections = {
-                key: self._cells[coord] for key, coord in cell.connections.items()
-            }
+            cell.__class__ = self.cell_klass
+            # If the copy started at a cell, that cell has no state yet. It then
+            # restores its own connections, see Cell.__setstate__.
+            if hasattr(cell, "connections"):
+                cell._restore_connections(self._cells)
