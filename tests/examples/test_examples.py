@@ -186,7 +186,7 @@ def test_virus_on_network_spreads_from_start_of_tick():
     for _ in range(10):
         infected = {a for a in model.agents if a.state is State.INFECTED}
         susceptible = {a for a in model.agents if a.state is State.SUSCEPTIBLE}
-        model.step()
+        model.run_for(1)
         for agent in susceptible:
             if agent.state is not State.SUSCEPTIBLE:
                 assert any(n in infected for n in agent.cell.neighborhood.agents)
@@ -295,7 +295,7 @@ def test_pd_grid_first_step_copies_best_neighbor():
             for other in agent.cell.neighborhood.agents
         )
 
-    model.step()
+    model.run_for(1)
 
     for agent in model.agents:
         players = [*agent.cell.neighborhood.agents, agent]
@@ -397,7 +397,7 @@ def test_wolf_sheep_grass_disabled():
     """Regression test for #3597: grass=False must not raise StopIteration."""
     model = WolfSheep(scenario=WolfSheepScenario(grass=False, rng=42))
     for _ in range(10):
-        model.step()
+        model.run_for(1)
     df = model.datacollector.get_model_vars_dataframe()
     assert df.shape[0] == 11
     assert "Grass" not in df.columns
@@ -511,7 +511,7 @@ def test_tram_model():  # noqa: D103
     assert list(df.columns) == ["Position", "Speed", "Acceleration"]
     assert df["Speed"].max() <= scenario.cruise_speed + 1e-9
 
-    recorded = model.recorder.get_table_dataframe("tram_data")
+    recorded = model.recorder.datasets["tram_data"].to_pandas()
     assert list(recorded.columns) == [
         "time",
         "unique_id",
@@ -788,7 +788,7 @@ def test_sugarscape_traders_move_only_in_cardinal_directions():
     model = SugarscapeG1mt(SugarScapeScenario(rng=42))
     start = {agent.unique_id: agent.cell.coordinate for agent in model.agents}
 
-    model.step()
+    model.run_for(1)
 
     assert all(
         start[agent.unique_id][0] == agent.cell.coordinate[0]

@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
 from mesa.mesa_logging import create_module_logger
-from mesa.utils import check_time, create_callable_reference, get_owner
+from mesa.utils import WeakRef, check_time, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -62,7 +62,7 @@ def _track_owner(
         # A method of the agent only dies with the agent, so it never warns.
         return True, None, None
     # A partial of an agent's method can die while the agent is still active.
-    return True, _name_of(unwrapped), ref(owner)
+    return True, _name_of(unwrapped), WeakRef(owner)
 
 
 def _describe(function: Callable[..., Any]) -> str:
@@ -263,8 +263,6 @@ class Event:
         state["_method_strong"] = get_owner(fn)[0]
         state["_fn_strong"] = fn
         state["fn"] = None  # Don't pickle the weak reference
-        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
-        state["_agent_ref"] = None
         state["_owner"] = None  # Weak references cannot be pickled
         return state
 
@@ -272,11 +270,9 @@ class Event:
         """Restore state after unpickling."""
         state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
-        agent = state.pop("_agent_strong")
         # In a cycle, EventList.__setstate__ may already have restored the owner.
         owner = getattr(self, "_owner", None)
         self.__dict__.update(state)
-        self._agent_ref = ref(agent) if agent is not None else None
         self._owner = owner
 
         # Keep new event IDs ahead of restored IDs to preserve tie-breaking.
@@ -309,7 +305,7 @@ class Schedule:
     def __post_init__(self):
         """Validate schedule parameters."""
         if not callable(self.interval):
-            _check_interval(self.interval)
+            check_interval(self.interval)
 
         if self.count is not None and self.count <= 0:
             raise ValueError(
@@ -328,10 +324,11 @@ class Schedule:
             )
 
 
-def _check_interval(interval: float | int) -> None:
-    """Raise ValueError unless the interval is finite and > 0."""
+def check_interval(interval: float | int) -> float | int:
+    """Return the interval, or raise ValueError unless it is finite and > 0."""
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError(f"Schedule interval must be finite and > 0, got {interval}")
+    return interval
 
 
 class EventGeneratorState(IntEnum):
@@ -453,9 +450,7 @@ class EventGenerator:
     def _get_interval(self) -> float | int:
         """Get the next interval value."""
         if callable(self.schedule.interval):
-            interval = self.schedule.interval(self.model)
-            _check_interval(interval)
-            return interval
+            return check_interval(self.schedule.interval(self.model))
         return self.schedule.interval
 
     def _count_used_up(self) -> bool:
@@ -633,7 +628,8 @@ class EventGenerator:
     def pause(self) -> bool:
         """Hold the generator (ACTIVE -> PAUSED), dropping its scheduled execution.
 
-        Continue it later with resume().
+        Continue it later with resume(). The caller must retain a reference
+        to the generator if it is to be resumed.
 
         Returns:
             True if the generator was paused, False if it wasn't ACTIVE.
@@ -646,6 +642,7 @@ class EventGenerator:
         if self._current_event is not None:
             self._current_event.cancel()
             self._current_event = None
+        self.model._event_generators.discard(self)
         return True
 
     def resume(self) -> bool:
@@ -679,6 +676,7 @@ class EventGenerator:
             self._end(EventGeneratorState.FINISHED)
             return False
         self._state = EventGeneratorState.ACTIVE
+        self.model._event_generators.add(self)
         return self._schedule_following()
 
     def cancel(self) -> bool:
@@ -704,8 +702,6 @@ class EventGenerator:
         state["_method_strong"] = get_owner(fn)[0]  # see Event.__getstate__
         state["_fn_strong"] = fn
         state["function"] = None
-        state["_agent_strong"] = self._agent_ref() if self._agent_ref else None
-        state["_agent_ref"] = None
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -713,7 +709,6 @@ class EventGenerator:
         # Keep strong references alive during entire method
         state.pop("_method_strong", None)
         fn = state.pop("_fn_strong")
-        agent = state.pop("_agent_strong")
         # Generators pickled before arguments were supported have none
         state.setdefault("function_args", [])
         state.setdefault("function_kwargs", {})
@@ -723,7 +718,6 @@ class EventGenerator:
 
         # Now recreate weak references
         self.function = create_callable_reference(fn) if fn is not None else None
-        self._agent_ref = ref(agent) if agent is not None else None
 
 
 class EventList:

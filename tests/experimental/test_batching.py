@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from mesa import Model
-from mesa.experimental.data_collection import DataRecorder
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.mesa_signals import (
     HasEmitters,
     ListSignals,
@@ -1243,10 +1243,8 @@ def test_batch_flush_handler_runs_model_without_missing_recorder_times():
 
         def __init__(self):
             super().__init__()
-            self.recorder = DataRecorder(self)
-            self.data_registry.track_model(self, "model_data", "x").record(
-                self.recorder
-            )
+            self.recorder = Recorder(self)
+            self.recorder.record(self.states.track_model("model_data", "x"))
 
     model = TrackedModel()
 
@@ -1259,5 +1257,5 @@ def test_batch_flush_handler_runs_model_without_missing_recorder_times():
     with model.batch():
         model.x = 1
 
-    df = model.recorder.get_table_dataframe("model_data")
+    df = model.recorder.datasets["model_data"].to_pandas()
     assert df["time"].tolist() == [0.0, 1.0, 2.0, 3.0]
