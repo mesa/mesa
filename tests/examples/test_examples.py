@@ -25,7 +25,11 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
-from mesa.examples.advanced.epstein_civil_violence.agents import Citizen
+from mesa.examples.advanced.epstein_civil_violence.agents import (
+    Citizen,
+    CitizenState,
+    Cop,
+)
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
@@ -537,6 +541,20 @@ def test_epstein_defaults_show_outbursts():
     active = model.datacollector.get_model_vars_dataframe()["active"][20:]
     assert active.max() > 40
     assert active.min() < 10
+
+
+def test_epstein_arrest_probability_floors_cop_ratio():
+    """With more actives than cops in view, the estimated arrest probability is 0."""
+    model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
+    citizen, *others = model.agents_by_type[Citizen]
+    cops = list(model.agents_by_type[Cop])[:2]
+    for other in others[:2]:
+        other.state = CitizenState.ACTIVE
+
+    # 2 cops and 3 actives, the citizen included
+    citizen.update_estimated_arrest_probability(cops + others[:2])
+
+    assert citizen.arrest_probability == 0
 
 
 @pytest.mark.parametrize("max_iters", [10, 100])
