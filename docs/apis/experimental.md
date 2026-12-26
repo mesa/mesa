@@ -89,7 +89,7 @@ from mesa.experimental.states import ContinuousState
 class Sheep(Agent):
     def __init__(self, model):
         super().__init__(model)
-        self.energy = ContinuousState(model, 100, rate=-1)
+        self.energy = ContinuousState(self, 100, rate=-1)
         self.hungry = self.energy.when_below(20, self.rest)
         self.energy.when_below(0, self.remove)
 
@@ -102,6 +102,8 @@ class Sheep(Agent):
     def eat(self, amount):
         self.energy.value += amount
 ```
+
+The first argument is the agent or model that the state belongs to. When an agent is removed, the thresholds on its states stop firing.
 
 Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hungry.cancel()`.
 

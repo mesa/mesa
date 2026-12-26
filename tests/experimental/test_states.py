@@ -21,7 +21,7 @@ class Sheep(Agent):
         super().__init__(model)
         self.fired = []
         self.new_rate = None
-        self.energy = ContinuousState(model, energy, rate=rate)
+        self.energy = ContinuousState(self, energy, rate=rate)
         self.hungry = self.energy.when_below(limit, self.on_hungry)
 
     def on_hungry(self):
@@ -182,6 +182,14 @@ def test_removed_agent(model):
     kept.remove()
     model.run_for(100)
     assert kept.fired == []
+
+    # Also when the callback belongs to another agent
+    other = Sheep(model, rate=0)
+    eaten = Sheep(model, limit=-math.inf)
+    eaten.energy.when_below(20, other.on_hungry)
+    eaten.remove()
+    model.run_for(100)
+    assert other.fired == []
 
 
 @pytest.mark.parametrize(
