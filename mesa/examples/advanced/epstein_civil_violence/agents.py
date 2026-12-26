@@ -13,19 +13,12 @@ class CitizenState(Enum):
 class EpsteinAgent(mesa.discrete_space.CellAgent):
     vision: int
 
-    def update_neighbors(self):
-        """
-        Look around and see who my neighbors are
-        """
-        self.neighborhood = self.cell.get_neighborhood(radius=self.vision)
-        self.neighbors = self.neighborhood.agents
-        self.empty_neighbors = [c for c in self.neighborhood if c.is_empty]
-
-    def move(self):
-        """Move to a random empty neighboring cell if movement is enabled."""
-        if self.scenario.movement and self.empty_neighbors:
-            new_pos = self.random.choice(self.empty_neighbors)
-            self.move_to(new_pos)
+    def move(self, neighborhood):
+        """Move to a random empty cell in the neighborhood if movement is enabled."""
+        if self.scenario.movement:
+            empty = [cell for cell in neighborhood if cell.is_empty]
+            if empty:
+                self.move_to(self.random.choice(empty))
 
 
 class Citizen(EpsteinAgent):
@@ -61,9 +54,6 @@ class Citizen(EpsteinAgent):
         self.jail_sentence = 0
         self.grievance = self.hardship * (1 - self.scenario.legitimacy)
         self.arrest_probability = None
-        self.neighborhood = []
-        self.neighbors = []
-        self.empty_neighbors = []
 
     @property
     def vision(self) -> int:
@@ -77,8 +67,8 @@ class Citizen(EpsteinAgent):
         if self.jail_sentence:
             self.jail_sentence -= 1
             return  # no other changes or movements if agent is in jail.
-        self.update_neighbors()
-        self.update_estimated_arrest_probability()
+        neighborhood = self.cell.get_neighborhood(radius=self.vision)
+        self.update_estimated_arrest_probability(neighborhood.agents)
 
         net_risk = self.risk_aversion * self.arrest_probability
         if (self.grievance - net_risk) > self.scenario.active_threshold:
@@ -86,16 +76,19 @@ class Citizen(EpsteinAgent):
         else:
             self.state = CitizenState.QUIET
 
-        self.move()
+        self.move(neighborhood)
 
-    def update_estimated_arrest_probability(self):
+    def update_estimated_arrest_probability(self, neighbors):
         """
         Based on the ratio of cops to actives in my neighborhood, estimate the
         p(Arrest | I go active).
+
+        Args:
+            neighbors: the agents in the neighborhood seen this step
         """
         cops_in_vision = 0
         actives_in_vision = 1  # citizen counts herself
-        for neighbor in self.neighbors:
+        for neighbor in neighbors:
             if isinstance(neighbor, Cop):
                 cops_in_vision += 1
             elif neighbor.state == CitizenState.ACTIVE:
@@ -139,9 +132,9 @@ class Cop(EpsteinAgent):
         Inspect local vision and arrest a random active agent. Move if
         applicable.
         """
-        self.update_neighbors()
+        neighborhood = self.cell.get_neighborhood(radius=self.vision)
         active_neighbors = []
-        for agent in self.neighbors:
+        for agent in neighborhood.agents:
             if isinstance(agent, Citizen) and agent.state == CitizenState.ACTIVE:
                 active_neighbors.append(agent)
         if active_neighbors:
@@ -149,4 +142,4 @@ class Cop(EpsteinAgent):
             arrestee.jail_sentence = self.random.randint(0, self.scenario.max_jail_term)
             arrestee.state = CitizenState.ARRESTED
 
-        self.move()
+        self.move(neighborhood)

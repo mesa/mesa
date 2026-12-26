@@ -39,7 +39,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     SignalType,
     _has_changed,
 )
-from mesa.utils import create_callable_reference
+from mesa.utils import WeakRef, create_callable_reference
 
 from .signal_types import ObservableSignals
 
@@ -273,7 +273,27 @@ class Observable(BaseObservable):
             )
 
 
-class ComputedState:
+class _HasOwner:
+    """Refers to the object that holds it, without keeping that object alive.
+
+    A normal reference back to the owner would make a cycle. Python then doesn't free a
+    removed agent until its garbage collector runs. Until then, the agent's handlers are
+    still called, so the results of a model would depend on when that happens.
+    """
+
+    __slots__ = ["_owner_ref"]
+
+    @property
+    def owner(self) -> HasEmitters | None:
+        """The object that holds this, or None if there is none (anymore)."""
+        return self._owner_ref() if self._owner_ref is not None else None
+
+    @owner.setter
+    def owner(self, owner: HasEmitters | None) -> None:
+        self._owner_ref = WeakRef(owner) if owner is not None else None
+
+
+class ComputedState(_HasOwner):
     """Internal class to hold the state of a computed property for a specific instance."""
 
     __slots__ = [
@@ -283,7 +303,6 @@ class ComputedState:
         "func",
         "is_dirty",
         "name",
-        "owner",
         "parents",
         "value",
     ]
@@ -341,12 +360,12 @@ class ComputedState:
         Returns:
             The states that were not dirty yet, each with its old value.
         """
-        if self.is_dirty:
+        owner = self.owner
+        # A handler may have removed the owner while a signal still has to reach this
+        if self.is_dirty or owner is None:
             return []
         self.is_dirty = True
-        dependents = self.owner._mark_computed_dirty(
-            self.name, ObservableSignals.CHANGED
-        )
+        dependents = owner._mark_computed_dirty(self.name, ObservableSignals.CHANGED)
         return [(self, self.value), *dependents]
 
     def _set_dirty_from_explicit_dependency(self) -> list[tuple[ComputedState, Any]]:
@@ -445,7 +464,8 @@ class ComputedState:
         return {
             "owner": self.owner,
             "name": self.name,
-            "func": None if is_computed_prop else self.func,
+            # Without an owner, the function is never called again
+            "func": None if is_computed_prop or self.owner is None else self.func,
             "_from_computed_property": is_computed_prop,
             "value": self.value,
             "is_dirty": self.is_dirty,
@@ -933,7 +953,8 @@ class HasEmitters:
         """Send the CHANGED signals of computed properties that were marked dirty."""
         for state, old in marked:
             owner = state.owner
-            if owner._suppress:
+            # A handler that ran just before may have removed the owner
+            if owner is None or owner._suppress:
                 continue
             batch = owner._batch_context
             if batch is None:
