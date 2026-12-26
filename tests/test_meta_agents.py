@@ -75,21 +75,6 @@ def test_create_records_attributes_and_methods(setup_agents):
     assert set(model.meta_agents.members_of(meta_agent)) == set(agents)
 
 
-@pytest.mark.parametrize("name", ["MetaAgentClass", "NewMetaAgentClass"])
-def test_create_rejects_noncallable_methods(setup_agents, name):
-    """Invalid methods fail immediately and leave existing bindings intact."""
-    model, agents = setup_agents
-    team = model.meta_agents.create(
-        "MetaAgentClass", agents, meta_methods={"record": _record_power}
-    )
-    previous = team.record
-
-    with pytest.raises(TypeError, match="first argument must be callable"):
-        model.meta_agents.create(name, agents, meta_methods={"record": None})
-
-    assert team.record is previous
-
-
 def test_create_reuses_existing_class_for_new_instance(setup_agents):
     """Same class name with disjoint members creates a second instance."""
     model, agents = setup_agents
@@ -202,7 +187,9 @@ def test_invalid_meta_methods_do_not_register_group(setup_agents):
     model, agents = setup_agents
     types_before = set(model.agents_by_type)
 
-    with pytest.raises(TypeError, match="must be callable"):
+    with pytest.raises(
+        TypeError, match=r"meta_methods\['record'\] must be callable, got NoneType"
+    ):
         model.meta_agents.create("Team", agents, meta_methods={"record": None})
 
     assert set(model.agents) == set(agents)
@@ -219,20 +206,23 @@ def test_invalid_meta_methods_leave_reused_group_unchanged(setup_agents):
         "Team",
         agents[:1],
         meta_attributes={"status": "original"},
-        meta_methods={"record": Agent.step},
+        meta_methods={"record": _record_power, "update": Agent.step},
     )
-    original = team.record
+    original_record, original_update = team.record, team.update
 
-    with pytest.raises(TypeError, match="must be callable"):
+    with pytest.raises(
+        TypeError, match=r"meta_methods\['update'\] must be callable, got int"
+    ):
         model.meta_agents.create(
             "Team",
             agents,
             meta_attributes={"status": "changed"},
-            meta_methods={"record": CustomAgent.custom_method, "bad": None},
+            meta_methods={"record": CustomAgent.custom_method, "update": 42},
         )
 
     assert team.status == "original"
-    assert team.record is original
+    assert team.record is original_record
+    assert team.update is original_update
     assert set(model.meta_agents.members_of(team)) == {agents[0]}
 
 

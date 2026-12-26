@@ -262,7 +262,7 @@ class MetaAgents:
         for name, method in (meta_methods or {}).items():
             if not callable(method):
                 raise TypeError(
-                    f"Cannot bind meta_methods[{name!r}]: first argument must be callable"
+                    f"meta_methods[{name!r}] must be callable, got {type(method).__name__}"
                 )
 
         meta_agent = _create_meta_agent_instance(
