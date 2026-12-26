@@ -567,7 +567,13 @@ def computed_property(
                 else:
                     for parent, observations in state.parents.items():
                         for attr, old_val in observations.items():
-                            current_val = getattr(parent, attr)
+                            try:
+                                current_val = getattr(parent, attr)
+                            except Exception:
+                                # Maybe it isn't needed anymore, so compute the value
+                                # again. If it still is, that raises the same error.
+                                changed = True
+                                break
                             if _has_changed(old_val, current_val):
                                 changed = True
                                 break

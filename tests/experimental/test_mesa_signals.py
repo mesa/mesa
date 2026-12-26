@@ -2773,6 +2773,51 @@ def test_handler_removes_agent_and_pickles_the_model():
     assert restored.agents.get("profit") == [-1]
 
 
+def test_computed_property_ignores_errors_in_values_it_no_longer_needs():
+    """Only the values it needs now can make a computed property fail."""
+
+    class Firm(HasEmitters):
+        budget = Observable()
+        staff = Observable()
+
+        @computed_property
+        def pay(self):
+            return self.budget / self.staff
+
+        def __init__(self):
+            super().__init__()
+            self.budget = 100
+            self.staff = 1
+
+    class Worker(HasEmitters):
+        employed = Observable()
+
+        @computed_property
+        def wage(self):
+            return firm.pay if firm.budget > 0 and self.employed else 0
+
+        def __init__(self):
+            super().__init__()
+            self.employed = True
+
+    firm = Firm()
+    worker = Worker()
+    assert worker.wage == 100
+
+    # The last worker leaves, so the firm can't calculate what it pays per worker
+    worker.employed = False
+    firm.staff = 0
+    assert worker.wage == 0
+
+    # With a worker again it is needed, so the error is raised every time
+    worker.employed = True
+    for _ in range(2):
+        with pytest.raises(ZeroDivisionError):
+            _ = worker.wage
+    firm.staff = 2
+    assert worker.wage == 50
+
+
 def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
     """A dirty computed property whose parents are unchanged is not recomputed."""
     calls = []
