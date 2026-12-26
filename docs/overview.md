@@ -74,6 +74,8 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```python
    # Create a network-based space
    network = mesa.discrete_space.Network(graph, random=model.random)
+
+   cell = network["a"]  # the cell of a node in the graph
    ```
 
 3. **Voronoi Space:**
@@ -83,13 +85,18 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```
 
 #### Property Layers
-Discrete spaces support PropertyLayers - efficient numpy-based arrays for storing cell-level property_layers:
+All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.layer_index]`, and the cell has it as an attribute:
 
 ```python
 # Create and use a property layer
 grid.create_property_layer("elevation", default_value=10)
 high_ground = grid.property_layers["elevation"] > 50
+cell = grid[3, 4]
+cell.elevation = 60  # the same as grid.elevation[cell.layer_index] = 60
+grid.elevation[:] = 0  # gives every cell a new value
 ```
+
+In a grid and a `VoronoiGrid`, the layer index is the same as the coordinate of the cell. In a `Network`, the coordinate is the node, and the values of a layer are in the order of `network.all_cells`. A `Network` can't add or remove cells while it has property layers.
 
 #### Continuous Space
 For models requiring continuous movement:
@@ -101,7 +108,7 @@ from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceA
 space = ContinuousSpace([[0, x_max], [0, y_max]], torus=True, random=model.random)
 
 # Place an agent in the space at specific coordinates
-agent = ContinuousSpaceAgent(space, model, position=(x, y))
+agent = ContinuousSpaceAgent(model, space, position=(x, y))
 
 # Move it
 agent.position = (new_x, new_y)
@@ -188,6 +195,24 @@ num_agents = len(model.agents)
 # Iterate over all agents
 for agent in model.agents:
     print(agent.unique_id)
+```
+
+#### Removing agents
+Three things decide whether a removed agent is really gone:
+
+1. **The agent itself.** `agent.remove()` deregisters the agent from the model: it leaves `model.agents`, `model.agents_by_type`, and its cell or position. It does not touch any other reference to the agent.
+2. **Weak-reference AgentSets.** An AgentSet you created yourself, such as the one `create_agents` returns or the result of `select`, holds [weak references](https://docs.python.org/3/library/weakref.html) to its agents. It drops an agent only once Python has freed it, not when `remove()` is called.
+3. **Strong references.** Python frees an object as soon as nothing refers to it anymore. Any strong (normal) reference, whether an attribute on another agent, an entry in a list or dict, or any other variable in your model, keeps the agent alive and prevents it from leaving the weak AgentSets. Objects that only refer to each other, such as two agents that are each other's partner, are freed later when the [garbage collector](https://docs.python.org/3/library/gc.html) runs.
+
+So `agent.remove()` alone is not always enough. As long as something in your model still refers to the removed agent, it stays alive and stays in every AgentSet you created yourself. When you call `do` or `shuffle_do` on those sets, the removed agent is still called. If the agent is part of a reference cycle, when it disappears depends on when the garbage collector runs, so the same seed can give different results. Clean up the references to an agent when you remove it, for example in its `remove` method:
+
+```python
+class Cow(Agent):
+    def remove(self):
+        if self.partner is not None:
+            self.partner.partner = None
+        self.model.herd.discard(self)
+        super().remove()
 ```
 
 #### AgentSet Features

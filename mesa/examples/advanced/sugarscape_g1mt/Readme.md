@@ -16,7 +16,7 @@ This code generally matches the code in the Complexity Explorer Tutorial, but in
   The interactive view shows the sugar layer in blue and the spice layer in red.
 - **Traders**: Trader agents have the following attributes: (1) metabolism for sugar, (2) metabolism for spice, (3) vision,
   (4) initial sugar endowment and (5) initial spice endowment. They traverse the landscape harvesting sugar and spice and
-trading with other agents. If they run out of sugar or spice then they are removed from the model. (red circle if you do the interactive run)
+trading with other agents. If they run out of sugar or spice then they are removed from the model. (black circle if you do the interactive run)
 
 The trader agents traverse the landscape according to rule **M**:
 - Look out as far as vision permits in the four principal lattice directions and identify the unoccupied site(s).
@@ -41,7 +41,7 @@ The model demonstrates several Mesa concepts and features:
  - Property layers for sugar and spice
  - Dynamically removing agents from the grid and the model when they die
  - Data Collection at the model and agent level
- - custom solara matplotlib space visualization
+ - custom Solara visualization with an Altair-rendered space and Matplotlib plots
 
 
 ## How to Run
@@ -58,7 +58,7 @@ Open the displayed local URL in your browser.
 ## Files
 
 * `model.py`: The Sugarscape Constant Growback with Traders model.
-* `agents.py`: Defines the Trader agent class and the Resource agent class which contains an amount of sugar and spice.
+* `agents.py`: Defines the Trader agent class. Sugar and spice are property layers of the grid, see `model.py`.
 * `app.py`: Runs a visualization server via Solara (`solara run app.py`).
 * `sugar-map.txt`: Provides sugar and spice landscape in raster type format.
 

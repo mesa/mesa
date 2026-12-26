@@ -159,6 +159,14 @@ class BaseDataRecorder(ABC):
         self.model.observe("model", ModelSignals.RUN_ENDED, self._on_run_ended)
         self.model.observe("time", ObservableSignals.CHANGED, self._on_time_changed)
 
+    def _unsubscribe_from_model(self) -> None:
+        """Stop collecting automatically."""
+        self.model.unobserve(
+            "model", ModelSignals.TIME_ADVANCING, self._on_time_advancing
+        )
+        self.model.unobserve("model", ModelSignals.RUN_ENDED, self._on_run_ended)
+        self.model.unobserve("time", ObservableSignals.CHANGED, self._on_time_changed)
+
     def _on_time_advancing(self, signal) -> None:
         """Take a snapshot for every grid time that time is about to pass.
 
@@ -169,10 +177,11 @@ class BaseDataRecorder(ABC):
         ``RecordingPolicy.repeat_unchanged``).
 
         The snapshots are kept until time has actually changed, see
-        ``_on_time_changed``. Another handler of this signal can still schedule
-        an event at the current time or before the new time. The model then
-        announces again from the same time, and the snapshots taken here are
-        discarded and taken again.
+        ``_on_time_changed``. Another handler of this signal can still stop the
+        model, and the run then ends at the current time without time moving
+        on. The snapshots taken here are then discarded, see ``_on_run_ended``.
+        They are also discarded if an error interrupts the run before time
+        moves on, and time is later announced again from the same time.
 
         A state computed from model.time, such as a ContinuousState, is read at
         the current time, also for a snapshot under a later grid time.
@@ -203,22 +212,60 @@ class BaseDataRecorder(ABC):
             self._resolve_pending(name, recording)
 
     def _on_run_ended(self, signal) -> None:
-        """Record the final state if the time the run stopped at is a grid time."""
+        """Record the final state, and any table rows that came after it.
+
+        The state gets a snapshot when the time the run stopped at is a grid
+        time. Rows added to a table dataset after the last recorded one are
+        kept as well, under the time the run stopped at, see
+        ``_store_remaining_rows``.
+        """
         current_time = self.model.time
 
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
-            if not recording.enabled or not self._has_changed(recording):
+            if not recording.enabled:
                 continue
-            for time in recording.policy.find_due_times(
-                recording.last_grid_time,
-                current_time,
-                current_time,
-                include_new_time=True,
-            ):
-                self._store(name, recording, time, self._take_snapshot(name, time))
-                recording.last_grid_time = time
-                recording.events_run = self.model._events_run
+            if self._has_changed(recording):
+                for time in recording.policy.find_due_times(
+                    recording.last_grid_time,
+                    current_time,
+                    current_time,
+                    include_new_time=True,
+                ):
+                    self._store(name, recording, time, self._take_snapshot(name, time))
+                    recording.last_grid_time = time
+                    recording.events_run = self.model._events_run
+            self._store_remaining_rows(name, recording, current_time)
+
+    def _store_remaining_rows(
+        self, name: str, recording: _Recording, current_time: float
+    ) -> None:
+        """Store the rows of a table dataset that no snapshot holds yet.
+
+        A row is something that happened, so it isn't lost because the run
+        ended between two recording times. The rows get the time the run
+        stopped at, whatever the interval and ``repeat_unchanged`` say. They are
+        not stored if the run stopped before ``start_time`` or after
+        ``end_time``.
+
+        Args:
+            name: name of the dataset.
+            recording: the recording of that dataset.
+            current_time: the time the run stopped at.
+        """
+        if not self._is_append_only(self.registry.datasets[name]):
+            return
+        policy = recording.policy
+        # as with collect(), a time within rounding of a recording time gets
+        # that recording time
+        time = policy._align_time(current_time)
+        if time < policy.start_time:
+            return
+        if policy.end_time is not None and time > policy.end_time:
+            return
+        snapshot = self._take_snapshot(name, time)
+        if snapshot.num_rows:
+            self._store(name, recording, time, snapshot)
 
     def _has_changed(self, recording: _Recording) -> bool:
         """Return whether the state may have changed since the last recording.
@@ -236,7 +283,8 @@ class BaseDataRecorder(ABC):
     def _resolve_pending(self, name: str, recording: _Recording) -> None:
         """Keep pending snapshots only if the announced advance took place."""
         if recording.pending_from == self.model.time:
-            # Time was announced again or the run ended at the same time.
+            # The advance didn't take place: the run ended at this time, or
+            # an error interrupted it and time is announced again from here.
             recording.last_grid_time = recording.last_grid_time_before_pending
             recording.events_run = recording.events_run_before_pending
         else:
@@ -366,8 +414,9 @@ class BaseDataRecorder(ABC):
         name = dataset.name
         self._check_dataset(dataset)
 
-        self._recordings[name] = _Recording(_to_policy(policy))
+        recording = _Recording(_to_policy(policy))
         self._initialize_dataset_storage(name, dataset)
+        self._recordings[name] = recording
 
     def _check_dataset(self, dataset: DataSet) -> None:
         """Refuse a dataset this recorder does not record, or already records.

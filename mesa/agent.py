@@ -58,10 +58,17 @@ class Agent[M: Model]:
     _repr_excluded_fields: ClassVar[set[str]] = {"model", "current_action", "unique_id"}
     # Locations declared on the class, see mesa.experimental.locations
     _mesa_locations: ClassVar[tuple] = ()
+    # True for a class that declares NumPy columns with AgentColumn
+    _mesa_has_columns: ClassVar[bool] = False
 
     def __init_subclass__(cls, **kwargs):
         """Called when Agent is subclassed, collecting its declared locations."""
         super().__init_subclass__(**kwargs)
+        # AgentColumn marks the class that declares it. Look at every base: a
+        # mixin listed after Agent would otherwise be hidden by Agent's False.
+        cls._mesa_has_columns = any(
+            vars(base).get("_mesa_has_columns", False) for base in cls.__mro__
+        )
         cls._mesa_locations = _collect_locations(cls)
         for location in cls._mesa_locations:
             location._check_declaration(cls)
@@ -84,11 +91,10 @@ class Agent[M: Model]:
         self.unique_id = None
         self.model.register_agent(self)
 
-        # Only models with agent datasets pay for the registry call
-        registry = self.model.data_registry
-        if registry._agent_datasets:
+        # Only agents whose class declares AgentColumn attributes get a row
+        if self._mesa_has_columns:
             try:
-                registry.add_agent(self)
+                self.model._agent_tables._add(self)
             except Exception:
                 # leave no half-registered agent behind
                 self.model.deregister_agent(self)
@@ -96,6 +102,22 @@ class Agent[M: Model]:
 
     def remove(self) -> None:
         """Remove and delete the agent from the model.
+
+        Deregisters the agent from ``model.agents`` and ``model.agents_by_type``,
+        and takes it out of its locations. It does not touch any other reference
+        to the agent. As long as something still refers to it, such as another
+        agent's attribute, a list or a dict, Python cannot free the agent. It then
+        also stays in every ``AgentSet`` you created yourself, and ``do`` and
+        ``shuffle_do`` on such a set still call it.
+
+        Cleaning up those references when an agent is removed is part of
+        implementing the model, for example::
+
+            def remove(self):
+                if self.partner is not None:
+                    self.partner.partner = None
+                self.model.herd.discard(self)
+                super().remove()
 
         Handlers the agent subscribed with ``observe`` are not unsubscribed. They
         keep running for as long as anything still holds the agent, so an agent
@@ -112,9 +134,9 @@ class Agent[M: Model]:
             # A removal handler may raise after deregistration has succeeded.
             # Finish cleanup without suppressing that exception.
             if self not in self.model.agents:
-                registry = self.model.data_registry
-                if registry._agent_datasets:
-                    registry.remove_agent(self)
+                # the agent leaves its class's columns and keeps its values
+                if self._mesa_has_columns and "_mesa_column_row" in self.__dict__:
+                    self.model._agent_tables._remove(self)
 
                 for location in self._mesa_locations:
                     location._remove(self)

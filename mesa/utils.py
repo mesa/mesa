@@ -9,7 +9,7 @@ It contains:
   fractions, and converting numpy scalars to plain Python values.
 - A check that a time value is not NaN or infinite.
 - Type aliases for seeds and random number generators.
-- Weak references to callbacks, as used by events and signals.
+- Weak references to objects and callbacks, as used by events and signals.
 
 It only depends on the standard library and numpy, so any Mesa module can
 import it without creating an import cycle.
@@ -35,6 +35,7 @@ __all__ = [
     "NUMPY_NUMBER_TYPES",
     "RNGLike",
     "SeedLike",
+    "WeakRef",
     "check_time",
     "convert_numpy_scalar",
     "create_callable_reference",
@@ -156,6 +157,24 @@ def convert_numpy_scalar(value: Any) -> int | float | bool:
     if isinstance(value, np.bool_):
         return bool(value)
     raise TypeError(f"{type(value).__name__} is not a numpy scalar")
+
+
+class WeakRef(ref):
+    """A weak reference that refers to the copied object after deepcopy or pickle."""
+
+    __slots__ = ()
+
+    def __reduce__(self):
+        """Copy or pickle the object itself."""
+        return _restore_weak_ref, (self(),)
+
+
+def _restore_weak_ref(obj: Any) -> Callable[[], Any]:
+    return WeakRef(obj) if obj is not None else _dead_ref
+
+
+def _dead_ref() -> None:
+    """Stand in for a dead reference, which Python can't create."""
 
 
 class _SerializableMethod:

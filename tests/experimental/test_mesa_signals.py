@@ -266,6 +266,40 @@ def test_observe_all_on_an_object_with_emitters():
     other.assert_not_called()
 
 
+@pytest.mark.parametrize("subscribers", [{}, 100])
+def test_subscribers_can_not_be_set(subscribers):
+    """A model that counts its subscribers needs another name, or nothing is recorded."""
+    model = Model()
+    handler = Mock()
+    model.observe("time", ObservableSignals.CHANGED, handler)
+
+    with pytest.raises(AttributeError, match="Use another name"):
+        model.subscribers = subscribers
+
+    model.run_for(2)
+    assert handler.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"), [(Observable, {}), (Observable, 100), (ObservableList, [1])]
+)
+def test_model_with_an_observable_called_subscribers(kind, value):
+    """An Observable is stored as ``_<name>``, which Mesa must not use itself."""
+
+    class StreamingService(Model):
+        subscribers = kind()
+
+    model = StreamingService()
+    handler = Mock()
+    model.observe("time", ObservableSignals.CHANGED, handler)
+
+    model.subscribers = value
+    model.run_for(2)
+
+    assert handler.call_count == 2
+    assert model.subscribers == value
+
+
 def test_ObservableList():
     """Test ObservableList."""
 
@@ -850,6 +884,127 @@ def test_computed_property_dependencies():
 
     assert agent.reactive_state_all == "Processed ALL: World"
     assert agent.count_all == 3
+
+
+class CrowdModel(Model):
+    """A model with a computed property that has an explicit and a dynamic dependency."""
+
+    capacity = Observable()
+
+    def __init__(self):  # noqa: D107
+        super().__init__()
+        self.capacity = 10
+
+    @computed_property(dependencies=[("agents", ModelSignals.AGENT_ADDED)])
+    def pressure(self):  # noqa: D102
+        return len(self.agents) / self.capacity
+
+
+def test_explicit_emit_dependency_recomputes_with_dynamic_dependency():
+    """Test recomputation with an explicit model signal and a dynamic Observable dependency."""
+    model = CrowdModel()
+
+    Agent.create_agents(model, 3)
+    assert model.pressure == pytest.approx(0.3)
+
+    Agent.create_agents(model, 2)
+    assert model.pressure == pytest.approx(0.5)
+
+
+def test_handler_reads_the_new_value_with_an_explicit_dependency():
+    """An explicit dependency also reaches the computed property before the handlers."""
+    model = CrowdModel()
+    seen = []
+
+    def on_change(signal):
+        seen.append((signal.name, model.pressure))
+
+    model.observe("agents", ModelSignals.AGENT_ADDED, on_change)
+    assert model.pressure == 0
+    model.observe("pressure", ObservableSignals.CHANGED, on_change)
+    Agent(model)
+
+    assert seen == [("agents", 0.1), ("pressure", 0.1)]
+
+
+def test_dynamic_dependency_recomputes():
+    """Test that changes to dynamically tracked dependencies trigger recomputation."""
+
+    class Model(HasEmitters):
+        a = Observable()
+        b = Observable()
+
+        @computed_property
+        def total(self):
+            return self.a + self.b
+
+    model = Model()
+    model.a = 1
+    model.b = 2
+
+    assert model.total == 3
+
+    model.b = 5
+
+    assert model.total == 6
+
+
+def test_computed_property_skips_recompute_when_dependency_changes_back():
+    """Test recomputation when a dependency changes and returns to its original value."""
+    evaluations = []
+
+    class Model(HasEmitters):
+        a = Observable()
+
+        @computed_property
+        def total(self):
+            evaluations.append(1)
+            return self.a * 2
+
+    model = Model()
+    model.a = 1
+
+    assert model.total == 2
+    assert len(evaluations) == 1
+
+    model.a = 2
+    model.a = 1
+
+    assert model.total == 2
+    assert len(evaluations) == 1
+
+
+def test_computed_property_chain_stops_at_unchanged_value():
+    """A level that returns the same value doesn't cause a new evaluation above it."""
+    evaluations = []
+
+    class Chain(HasEmitters):
+        a = Observable()
+
+        @computed_property
+        def first(self):
+            evaluations.append("first")
+            return self.a * 2
+
+        @computed_property
+        def second(self):
+            evaluations.append("second")
+            return self.first > 0
+
+        @computed_property
+        def third(self):
+            evaluations.append("third")
+            return not self.second
+
+    chain = Chain()
+    chain.a = 1
+    assert chain.third is False
+    assert sorted(evaluations) == ["first", "second", "third"]
+
+    evaluations.clear()
+    chain.a = 2
+    assert chain.third is False
+    assert evaluations == ["first", "second"]
 
 
 def test_ObservableList_negative_index_normalization():
@@ -2021,6 +2176,23 @@ def _pickle_round_trip(obj):
     return pickle.loads(pickle.dumps(obj))  # noqa: S301
 
 
+@pytest.mark.parametrize("copy_model", [copy.deepcopy, _pickle_round_trip])
+@pytest.mark.parametrize("signal_before_copy", [True, False])
+def test_explicit_dependency_after_copy(copy_model, signal_before_copy):
+    """A copy recomputes for an explicit dependency that signals before or after copying."""
+    model = CrowdModel()
+    Agent.create_agents(model, 3)
+    assert model.pressure == pytest.approx(0.3)
+
+    if signal_before_copy:
+        Agent.create_agents(model, 2)
+    copied = copy_model(model)
+    if not signal_before_copy:
+        Agent.create_agents(copied, 2)
+
+    assert copied.pressure == pytest.approx(0.5)
+
+
 copiers = pytest.mark.parametrize(
     "copier", [copy.deepcopy, _pickle_round_trip], ids=["deepcopy", "pickle"]
 )
@@ -2486,13 +2658,153 @@ def test_computed_state_pickle_without_computed_property():
     state = ComputedState(holder, "manual", _manual_computation)
     assert state.evaluate() == 6
 
-    restored = pickle.loads(pickle.dumps(state))  # noqa: S301
+    # A state doesn't keep its owner alive, so the owner is pickled along with it
+    restored_holder, restored = pickle.loads(pickle.dumps((holder, state)))  # noqa: S301
     assert restored.func is _manual_computation
     assert restored.value == 6
-    assert restored.owner.value == 3
+    assert restored.owner is restored_holder
 
-    restored.owner.value = 4
+    restored_holder.value = 4
     assert restored.evaluate() == 8
+
+
+class ListHolder(HasEmitters):
+    """Holder of a list; defined here so pickle can find it."""
+
+    items = ObservableList()
+
+    def __init__(self):
+        """Create the holder."""
+        super().__init__()
+        self.items = [1]
+
+
+@copiers
+def test_observable_list_follows_the_copy_of_its_owner(copier):
+    """The list of a copied object sends its signals through the copy."""
+    holder = ListHolder()
+    holder_copy = copier(holder)
+    holder_copy.items.append(2)
+
+    assert holder.items == [1]
+    assert holder_copy.items == [1, 2]
+    assert holder_copy.items.owner is holder_copy
+
+
+@pytest.mark.parametrize("uses", ["computed_property", "ObservableList"])
+def test_removed_agent_stops_reacting_without_garbage_collector(uses):
+    """Mesa itself doesn't keep a removed agent alive, so its handlers stop.
+
+    Otherwise they are called until Python's garbage collector runs, and the results
+    of a model depend on when that happens.
+    """
+
+    class Citizen(Agent, HasEmitters):
+        trips = ObservableList()
+
+        def __init__(self, model):
+            super().__init__(model)
+            model.observe("news", ObservableSignals.CHANGED, self.react)
+            if uses == "ObservableList":
+                self.trips = []
+            else:
+                assert self.mood == 0
+
+        @computed_property
+        def mood(self):
+            return self.model.news * 2
+
+        def react(self, signal):
+            reactions.append(self.unique_id)
+
+    class Country(Model):
+        news = Observable(fallback_value=0)
+
+    reactions = []
+    model = Country(rng=42)
+    Citizen.create_agents(model, 2)
+
+    gc.disable()
+    try:
+        next(iter(model.agents)).remove()
+        model.news = 1
+    finally:
+        gc.enable()
+    assert reactions == [2]
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_handler_removes_agent_before_its_computed_property_is_marked(batched):
+    """An agent can be freed between its handler and its computed property."""
+
+    class Citizen(Agent, HasEmitters):
+        def __init__(self, model):
+            super().__init__(model)
+            model.observe("legitimacy", ObservableSignals.CHANGED, self.leave)
+            assert self.grievance == 0
+
+        @computed_property
+        def grievance(self):
+            return 1 - self.model.legitimacy
+
+        def leave(self, signal):
+            self.remove()
+
+    class Country(Model):
+        legitimacy = Observable(fallback_value=1)
+
+    model = Country(rng=42)
+    Citizen.create_agents(model, 2)
+    with model.batch() if batched else contextlib.nullcontext():
+        model.legitimacy = 0.5
+    assert len(model.agents) == 0
+
+
+class Firm(Agent, HasEmitters):
+    """Agent with a computed property; defined here so pickle can find it."""
+
+    @computed_property
+    def profit(self):
+        """Depends on two values of the model."""
+        return self.model.price - self.model.wage
+
+
+class Economy(Model):
+    """Model whose handler removes agents and then does something else."""
+
+    price = Observable(fallback_value=2)
+    wage = Observable(fallback_value=1)
+
+    def close_firms(self, signal):
+        """Remove the firms with a loss, and change a value they depended on."""
+        self.agents.select(lambda firm: firm.profit < 0).do("remove")
+        self.wage = 0
+
+    def close_and_save(self, signal):
+        """Remove a firm and pickle the model."""
+        next(iter(self.agents)).remove()
+        self.saved = pickle.dumps(self)
+
+
+def test_handler_removes_agents_and_changes_another_value():
+    """The computed property of a freed agent can still get a signal."""
+    model = Economy(rng=42)
+    Firm.create_agents(model, 2)
+    model.observe("price", ObservableSignals.CHANGED, model.close_firms)
+    assert model.agents.get("profit") == [1, 1]
+    model.price = 0
+    assert len(model.agents) == 0
+
+
+def test_handler_removes_agent_and_pickles_the_model():
+    """The computed property of a freed agent doesn't get in the way of pickle."""
+    model = Economy(rng=42)
+    Firm.create_agents(model, 2)
+    model.observe("price", ObservableSignals.CHANGED, model.close_and_save)
+    assert model.agents.get("profit") == [1, 1]
+    model.price = 0
+    restored = pickle.loads(model.saved)  # noqa: S301
+    assert restored.agents.get("profit") == [-1]
 
 
 def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
@@ -2774,6 +3086,53 @@ def test_replaced_observable_list_no_longer_emits(batched):
     assert list(owner.items) == [3, 8]
 
 
+def test_signaling_list_atomic_reverse_and_clear():
+    """Reverse and clear emit a single atomic signal and preserve list identity."""
+
+    class Bag(HasEmitters):
+        items = ObservableList()
+
+        def __init__(self, initial):
+            super().__init__()
+            self.items = initial
+
+    bag = Bag([1, 2, 3, 4])
+    items = bag.items
+    seen_states = []
+
+    def on_signal(msg):
+        seen_states.append((msg.signal_type, msg.additional_kwargs, list(bag.items)))
+
+    bag.observe("items", ALL, on_signal)
+
+    bag.items.reverse()
+    assert bag.items is items
+    assert bag.items == [4, 3, 2, 1]
+    assert seen_states == [
+        (
+            ListSignals.REPLACED,
+            {"index": slice(0, 4, 1), "old": [1, 2, 3, 4], "new": [4, 3, 2, 1]},
+            [4, 3, 2, 1],
+        )
+    ]
+
+    seen_states.clear()
+    bag.items.clear()
+    assert bag.items is items
+    assert bag.items == []
+    assert seen_states == [
+        (
+            ListSignals.REMOVED,
+            {"index": slice(0, 4, 1), "old": [4, 3, 2, 1]},
+            [],
+        )
+    ]
+
+    seen_states.clear()
+    bag.items.clear()
+    assert seen_states == []
+
+
 class _Listener:  # noqa: PLW1641, it is meant to be unhashable
     """Records the signals it gets; defining __eq__ makes it unhashable."""
 
@@ -2861,3 +3220,364 @@ def test_observe_replaces_a_dead_handler_under_the_same_key():
     emitter.value = 1
 
     assert log == [(later, 1), (listener, 1)]
+
+
+class _Taxpayer(HasEmitters):
+    """Two computed properties that depend on the same Observable."""
+
+    income = Observable()
+
+    @computed_property
+    def tax(self):
+        return self.income * 0.5
+
+    @computed_property
+    def savings(self):
+        return self.income - self.tax
+
+    rent = Observable()
+
+    @computed_property
+    def left(self):
+        return self.savings - self.rent
+
+    def __init__(self):
+        super().__init__()
+        self.income = 100
+        self.rent = 0
+        self.seen = []
+
+    def on_change(self, signal):
+        self.seen.append((signal.name, self.income, self.tax, self.savings))
+
+
+@pytest.mark.parametrize("read_between", [False, True])
+@pytest.mark.parametrize("observed", ["income", "tax", "savings"])
+def test_handler_reads_the_new_value_of_computed_properties(observed, read_between):
+    """A handler never reads an outdated value, whoever read or subscribed first."""
+    person = _Taxpayer()
+    person.observe(observed, ObservableSignals.CHANGED, person.on_change)
+    expected = []
+    for income in (200, 300, 400):
+        if read_between or observed != "income":
+            assert person.savings == person.income * 0.5
+        person.income = income
+        expected.append((observed, income, income * 0.5, income * 0.5))
+
+    assert person.seen == expected
+
+
+def test_computed_property_sends_one_signal_with_the_old_value():
+    """Also when a handler that ran earlier has read the new value already."""
+    person = _Taxpayer()
+    assert person.savings == 50
+    signals = []
+
+    def on_computed(signal):
+        signals.append((signal.name, signal.additional_kwargs["old"]))
+
+    person.observe("income", ObservableSignals.CHANGED, person.on_change)
+    for name in ("tax", "savings"):
+        person.observe(name, ObservableSignals.CHANGED, on_computed)
+    person.income = 200
+
+    assert person.seen == [("income", 200, 100, 100)]
+    assert sorted(signals) == [("savings", 50), ("tax", 50)]
+
+
+def test_change_while_a_batch_is_sent():
+    """The older signals still come first, and their handlers read the new values."""
+    person = _Taxpayer()
+    person.rent = 10
+    assert (person.savings, person.left) == (50, 40)
+
+    def raise_income(signal):
+        if person.income == 200:
+            assert (person.savings, person.left) == (100, 80)
+            person.income = 300
+
+    seen = []
+
+    def on_change(signal):
+        old = signal.additional_kwargs["old"]
+        seen.append((signal.name, old, person.savings, person.left))
+
+    person.observe("rent", ObservableSignals.CHANGED, raise_income)
+    for name in ("income", "left"):
+        person.observe(name, ObservableSignals.CHANGED, on_change)
+    with person.batch():
+        person.rent = 20
+        person.income = 200
+
+    assert seen == [
+        ("income", 100, 150, 130),
+        ("income", 200, 150, 130),
+        ("left", 40, 150, 130),
+        ("left", 80, 150, 130),
+    ]
+
+
+def test_suppressed_object_sends_no_signal_for_its_computed_property():
+    """Its computed property is still recalculated when another object changes."""
+    person = _Taxpayer()
+
+    class Office(HasEmitters):
+        @computed_property
+        def revenue(self):
+            return person.tax
+
+    office = Office()
+    handler = Mock()
+    office.observe("revenue", ObservableSignals.CHANGED, handler)
+    assert office.revenue == 50
+    with office.suppress():
+        person.income = 200
+
+    handler.assert_not_called()
+    assert office.revenue == 100
+
+
+class _Employee(HasEmitters):
+    """Base class with a computed property that _Manager extends with super()."""
+
+    hours = Observable()
+
+    @computed_property
+    def income(self):
+        return self.hours * 10
+
+    def __init__(self):
+        super().__init__()
+        self.hours = 0
+
+
+class _Manager(_Employee):
+    """Defined here so pickle can find it."""
+
+    bonus = Observable()
+
+    @computed_property
+    def income(self):
+        if self.hours == 0:
+            return self.bonus
+        return super().income + self.bonus
+
+    def __init__(self):
+        super().__init__()
+        self.bonus = 5
+
+
+@pytest.mark.parametrize(
+    "copier",
+    [lambda x: x, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))],  # noqa: S301
+    ids=["original", "deepcopy", "pickle"],
+)
+def test_computed_property_extends_its_parent_with_super(copier):
+    """A computed property can use the one it overrides, and depends on what that reads."""
+    manager = _Manager()
+    assert manager.income == 5
+    manager = copier(manager)
+
+    seen = []
+
+    def on_income(signal):
+        seen.append(signal.additional_kwargs["old"])
+
+    manager.observe("income", ObservableSignals.CHANGED, on_income)
+    manager.hours = 8
+    assert manager.income == 85
+    manager.hours = 9
+    assert manager.income == 95
+    manager.bonus = 7
+    assert manager.income == 97
+    assert seen == [5, 85, 95]
+
+    employee = _Employee()
+    employee.hours = 3
+    assert employee.income == 30
+
+
+def test_overridden_computed_property_keeps_explicit_dependencies():
+    """super() also brings the explicit dependencies of the overridden property."""
+
+    class Crowd(HasEmitters):
+        moved = Observable(fallback_value=0)
+        size = 1  # not observable, so it needs an explicit dependency
+
+        @computed_property(dependencies=[("moved", ObservableSignals.CHANGED)])
+        def pressure(self):
+            return self.size
+
+    class Panic(Crowd):
+        @computed_property
+        def pressure(self):
+            return super().pressure * 2
+
+    panic = Panic()
+    assert panic.pressure == 2
+    panic.size = 4
+    panic.moved += 1
+    assert panic.pressure == 8
+
+
+def test_computed_properties_made_by_a_function_keep_their_own_value():
+    """The name of the attribute counts, not the name of the decorated function."""
+
+    def value_of(good, price):
+        @computed_property
+        def value(self):
+            return getattr(self, good) * price
+
+        return value
+
+    class Trader(HasEmitters):
+        sugar = Observable(fallback_value=10)
+        spice = Observable(fallback_value=10)
+        sugar_value = value_of("sugar", price=1)
+        spice_value = value_of("spice", price=5)
+
+    trader = Trader()
+    assert (trader.sugar_value, trader.spice_value) == (10, 50)
+
+    seen = []
+
+    def on_change(signal):
+        seen.append(signal.name)
+
+    trader.observe("spice_value", ObservableSignals.CHANGED, on_change)
+    trader.spice = 20
+    assert (trader.sugar_value, trader.spice_value) == (10, 100)
+    assert seen == ["spice_value"]
+
+
+def test_replaced_computed_property_drops_explicit_dependencies():
+    """Without super(), the dependencies of the replaced property don't count."""
+
+    class Household(HasEmitters):
+        price = Observable(fallback_value=1)
+        income = 50
+
+        @computed_property(dependencies=[("price", ObservableSignals.CHANGED)])
+        def budget(self):
+            return self.income / self.price
+
+    class Subsidized(Household):
+        @computed_property
+        def budget(self):
+            return 100
+
+    class Fixed(Subsidized):
+        price = 1  # not an Observable, so nothing can depend on its signals
+
+    home = Subsidized()
+    handler = Mock()
+    home.observe("budget", ObservableSignals.CHANGED, handler)
+    assert home.budget == 100
+    home.price = 2
+    handler.assert_not_called()
+    assert Fixed().budget == 100
+
+
+def test_computed_property_reads_another_one_with_super():
+    """The explicit dependencies count for the property that reads it with super()."""
+
+    class Crowd(HasEmitters):
+        moved = Observable(fallback_value=0)
+        size = 1
+
+        @computed_property(dependencies=[("moved", ObservableSignals.CHANGED)])
+        def pressure(self):
+            return self.size
+
+    class Panic(Crowd):
+        @computed_property
+        def pressure(self):
+            return super().pressure * 2
+
+        @computed_property
+        def calm_pressure(self):
+            return super().pressure
+
+    panic = Panic()
+    assert (panic.pressure, panic.calm_pressure) == (2, 1)
+    panic.size = 4
+    panic.moved += 1
+    assert (panic.pressure, panic.calm_pressure) == (8, 4)
+
+
+def test_second_name_of_computed_property_keeps_the_first():
+    """A property with two names sends its signals under the first one."""
+
+    class Farm(HasEmitters):
+        grain = Observable(fallback_value=1)
+
+        @computed_property
+        def wealth(self):
+            return self.grain * 10
+
+        gold = wealth
+
+        @computed_property
+        def tax(self):
+            return self.wealth / 5
+
+    class Bank(Farm):
+        reserves = Farm.wealth
+
+    farm = Farm()
+    handler = Mock()
+    farm.observe("wealth", ObservableSignals.CHANGED, handler)
+    assert (farm.wealth, farm.gold, farm.tax) == (10, 10, 2)
+    farm.grain = 2
+    assert (farm.wealth, farm.gold, farm.tax) == (20, 20, 4)
+    handler.assert_called_once()
+    assert Bank().reserves == 10
+
+
+def test_another_class_uses_a_computed_property_under_another_name():
+    """The class that defined it keeps its name, and so the signals of that name."""
+
+    class Person(HasEmitters):
+        hours = Observable(fallback_value=1)
+
+        @computed_property
+        def income(self):
+            return self.hours * 10
+
+    class Shop(HasEmitters):
+        hours = Observable(fallback_value=2)
+        revenue = Person.income
+
+    person, shop = Person(), Shop()
+    handler = Mock()
+    person.observe("income", ObservableSignals.CHANGED, handler)
+    assert (person.income, shop.revenue) == (10, 20)
+    person.hours = shop.hours = 3
+    handler.assert_called_once()
+    assert (person.income, shop.revenue) == (30, 30)
+
+
+class _Owner(_Employee):
+    """An ordinary property extends a computed one; defined here so pickle can find it."""
+
+    @property
+    def income(self):
+        return super().income + 5
+
+    @computed_property
+    def tax(self):
+        return self.income / 5
+
+
+@pytest.mark.parametrize(
+    "copier",
+    [lambda x: x, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))],  # noqa: S301
+    ids=["original", "deepcopy", "pickle"],
+)
+def test_ordinary_property_extends_computed_property(copier):
+    """An ordinary property can use super() too, and others can depend on it."""
+    owner = _Owner()
+    assert (owner.income, owner.tax) == (5, 1)
+    owner = copier(owner)
+    owner.hours = 2
+    assert (owner.income, owner.tax) == (25, 5)
