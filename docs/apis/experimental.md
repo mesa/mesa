@@ -109,7 +109,9 @@ A threshold also fires when the value is already at or past the limit at creatio
 
 Thresholds that are reached together all fire, even if the first callback moves the value back. Put a choice, such as eating a reserve or dying, in one callback.
 
-Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hungry.cancel()`.
+A callback runs as an event at the current time. If the value changes inside `Model.step`, that is after the whole step. The order of events at the same time isn't fixed.
+
+Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hungry.cancel()`. `sheep.energy.value_at(time)` gives the value at another time, if nothing changes until then.
 
 Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the state object, while the old one and its thresholds keep running. Data collection accepts `"energy.value"` as a field. `AgentSet` methods such as `agg` don't accept dotted names, so give them a property that returns `self.energy.value`.
 
