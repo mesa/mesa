@@ -367,7 +367,7 @@ def SpaceRendererComponent(
     update_counter.get()
 
     # update renderer's space according to the model's space/grid
-    renderer.space = getattr(model, "grid", getattr(model, "space", None))
+    renderer.space = renderer._find_space(model)
 
     viz_dependencies = [update_counter.value]
     if dependencies:
@@ -1080,7 +1080,9 @@ def make_initial_grid_layout(num_components):
 
 def copy_renderer(renderer: SpaceRenderer, model: Model):
     """Create a new renderer instance with the same configuration as the original."""
-    new_renderer = type(renderer)(model=model, backend=renderer.backend)
+    # A subclass may have its own __init__, without the space option
+    space = {} if renderer.space_name is None else {"space": renderer.space_name}
+    new_renderer = type(renderer)(model=model, backend=renderer.backend, **space)
 
     attributes_to_copy = [
         "agent_portrayal",

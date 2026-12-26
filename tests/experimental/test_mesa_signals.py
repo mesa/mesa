@@ -2672,13 +2672,153 @@ def test_computed_state_pickle_without_computed_property():
     state = ComputedState(holder, "manual", _manual_computation)
     assert state.evaluate() == 6
 
-    restored = pickle.loads(pickle.dumps(state))  # noqa: S301
+    # A state doesn't keep its owner alive, so the owner is pickled along with it
+    restored_holder, restored = pickle.loads(pickle.dumps((holder, state)))  # noqa: S301
     assert restored.func is _manual_computation
     assert restored.value == 6
-    assert restored.owner.value == 3
+    assert restored.owner is restored_holder
 
-    restored.owner.value = 4
+    restored_holder.value = 4
     assert restored.evaluate() == 8
+
+
+class ListHolder(HasEmitters):
+    """Holder of a list; defined here so pickle can find it."""
+
+    items = ObservableList()
+
+    def __init__(self):
+        """Create the holder."""
+        super().__init__()
+        self.items = [1]
+
+
+@copiers
+def test_observable_list_follows_the_copy_of_its_owner(copier):
+    """The list of a copied object sends its signals through the copy."""
+    holder = ListHolder()
+    holder_copy = copier(holder)
+    holder_copy.items.append(2)
+
+    assert holder.items == [1]
+    assert holder_copy.items == [1, 2]
+    assert holder_copy.items.owner is holder_copy
+
+
+@pytest.mark.parametrize("uses", ["computed_property", "ObservableList"])
+def test_removed_agent_stops_reacting_without_garbage_collector(uses):
+    """Mesa itself doesn't keep a removed agent alive, so its handlers stop.
+
+    Otherwise they are called until Python's garbage collector runs, and the results
+    of a model depend on when that happens.
+    """
+
+    class Citizen(Agent, HasEmitters):
+        trips = ObservableList()
+
+        def __init__(self, model):
+            super().__init__(model)
+            model.observe("news", ObservableSignals.CHANGED, self.react)
+            if uses == "ObservableList":
+                self.trips = []
+            else:
+                assert self.mood == 0
+
+        @computed_property
+        def mood(self):
+            return self.model.news * 2
+
+        def react(self, signal):
+            reactions.append(self.unique_id)
+
+    class Country(Model):
+        news = Observable(fallback_value=0)
+
+    reactions = []
+    model = Country(rng=42)
+    Citizen.create_agents(model, 2)
+
+    gc.disable()
+    try:
+        next(iter(model.agents)).remove()
+        model.news = 1
+    finally:
+        gc.enable()
+    assert reactions == [2]
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_handler_removes_agent_before_its_computed_property_is_marked(batched):
+    """An agent can be freed between its handler and its computed property."""
+
+    class Citizen(Agent, HasEmitters):
+        def __init__(self, model):
+            super().__init__(model)
+            model.observe("legitimacy", ObservableSignals.CHANGED, self.leave)
+            assert self.grievance == 0
+
+        @computed_property
+        def grievance(self):
+            return 1 - self.model.legitimacy
+
+        def leave(self, signal):
+            self.remove()
+
+    class Country(Model):
+        legitimacy = Observable(fallback_value=1)
+
+    model = Country(rng=42)
+    Citizen.create_agents(model, 2)
+    with model.batch() if batched else contextlib.nullcontext():
+        model.legitimacy = 0.5
+    assert len(model.agents) == 0
+
+
+class Firm(Agent, HasEmitters):
+    """Agent with a computed property; defined here so pickle can find it."""
+
+    @computed_property
+    def profit(self):
+        """Depends on two values of the model."""
+        return self.model.price - self.model.wage
+
+
+class Economy(Model):
+    """Model whose handler removes agents and then does something else."""
+
+    price = Observable(fallback_value=2)
+    wage = Observable(fallback_value=1)
+
+    def close_firms(self, signal):
+        """Remove the firms with a loss, and change a value they depended on."""
+        self.agents.select(lambda firm: firm.profit < 0).do("remove")
+        self.wage = 0
+
+    def close_and_save(self, signal):
+        """Remove a firm and pickle the model."""
+        next(iter(self.agents)).remove()
+        self.saved = pickle.dumps(self)
+
+
+def test_handler_removes_agents_and_changes_another_value():
+    """The computed property of a freed agent can still get a signal."""
+    model = Economy(rng=42)
+    Firm.create_agents(model, 2)
+    model.observe("price", ObservableSignals.CHANGED, model.close_firms)
+    assert model.agents.get("profit") == [1, 1]
+    model.price = 0
+    assert len(model.agents) == 0
+
+
+def test_handler_removes_agent_and_pickles_the_model():
+    """The computed property of a freed agent doesn't get in the way of pickle."""
+    model = Economy(rng=42)
+    Firm.create_agents(model, 2)
+    model.observe("price", ObservableSignals.CHANGED, model.close_and_save)
+    assert model.agents.get("profit") == [1, 1]
+    model.price = 0
+    restored = pickle.loads(model.saved)  # noqa: S301
+    assert restored.agents.get("profit") == [-1]
 
 
 def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():

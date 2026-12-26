@@ -48,21 +48,27 @@ class SpaceRenderer:
     The renderer captures the model's space during initialization. If the
     model's grid or space is replaced afterward, the renderer will continue
     using the originally captured space. Create a new SpaceRenderer instance
-    to render the replacement space.
+    to render the replacement space. In SolaraViz this isn't needed, because it
+    looks up the space again every time it draws.
     """
 
     def __init__(
         self,
         model: mesa.Model,
         backend: Literal["matplotlib", "altair"] | None = "matplotlib",
+        *,
+        space: str | None = None,
     ):
         """Initialize the space renderer.
 
         Args:
             model (mesa.Model): The Mesa model to render.
             backend (Literal["matplotlib", "altair"] | None): The visualization backend to use.
+            space: The name of the model attribute with the space to draw, such as
+                "city" for model.city. By default model.grid, or else model.space.
         """
-        self.space = getattr(model, "grid", getattr(model, "space", None))
+        self.space_name = space
+        self.space = self._find_space(model)
 
         self.space_drawer = self._get_space_drawer()
 
@@ -94,6 +100,12 @@ class SpaceRenderer:
 
         self.backend_renderer.initialize_canvas()
 
+    def _find_space(self, model: mesa.Model):
+        """Return the space of the model to draw."""
+        if self.space_name is not None:
+            return getattr(model, self.space_name)
+        return getattr(model, "grid", getattr(model, "space", None))
+
     def _get_space_drawer(self):
         """Get appropriate space drawer based on space type.
 
@@ -121,13 +133,14 @@ class SpaceRenderer:
             "Supported types are OrthogonalGrid, HexGrid, ContinuousSpace, VoronoiGrid, and Network."
         )
 
-    def _update_network_drawer(self):
-        """Make a new drawer for a network.
+    def _update_space_drawer(self):
+        """Make a new drawer if the old one may not fit the space anymore.
 
-        The drawer reads the positions of the nodes when it's made, and nodes can be
-        added, removed or replaced during a run.
+        After a reset, the model has another space, which can have another size. The
+        drawer of a network reads the positions of the nodes when it's made, and nodes
+        can be added, removed or replaced during a run.
         """
-        if isinstance(self.space, Network):
+        if isinstance(self.space, Network) or self.space_drawer.space is not self.space:
             self.space_drawer = self._get_space_drawer()
             self.backend_renderer.space_drawer = self.space_drawer
 
@@ -307,7 +320,7 @@ class SpaceRenderer:
             )
             self.setup_structure(**(self.draw_space_kwargs | kwargs))
 
-        self._update_network_drawer()
+        self._update_space_drawer()
         self.space_mesh = self.backend_renderer.draw_structure(
             **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
         )
@@ -343,7 +356,7 @@ class SpaceRenderer:
             )
             self.draw_agent_kwargs.update(kwargs)
 
-        self._update_network_drawer()
+        self._update_space_drawer()
 
         # setup_structure() only stores viz_dims; the drawer applies it when the
         # structure is drawn. Apply it here too so draw_agents() projects onto
@@ -446,6 +459,7 @@ class SpaceRenderer:
         if number_of_props < 1:
             raise Exception("No property layers were found on the space.")
 
+        self._update_space_drawer()
         self.property_layer_mesh = self.backend_renderer.draw_property_layer(
             self.space,
             property_layers,
