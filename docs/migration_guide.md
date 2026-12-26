@@ -470,6 +470,8 @@ class MyModel(Model):
         self.schedule_event(self.end_treatment, after=2)
 ```
 
+- Ref: [PR #5029](https://github.com/mesa/mesa/pull/5029)
+
 ### Any sized sequence is spread across agents
 `create_agents()` and `AgentSet.set()` used to spread only `list`, `tuple`, `numpy.ndarray` and `pandas.Series`, and broadcast everything else as one shared value. Any sized, ordered sequence is now spread, which adds `range`, `collections.deque`, `array.array` and `pandas.Index`. The length check applies to all of them, so a mismatch raises instead of silently broadcasting.
 
