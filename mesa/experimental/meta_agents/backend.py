@@ -20,6 +20,7 @@ class MembershipBackend:
     def __init__(self) -> None:
         """Initialize empty triplet storage and bidirectional indexes."""
         self._triplets: set[Triplet] = set()
+        self._stored_entities: dict[Hashable, Hashable] = {}
         self._by_agent: dict[Hashable, set[tuple[Hashable, RelationKey]]] = defaultdict(
             set
         )
@@ -35,6 +36,8 @@ class MembershipBackend:
         if triplet in self._triplets:
             return
         self._triplets.add(triplet)
+        self._stored_entities.setdefault(agent, agent)
+        self._stored_entities.setdefault(group, group)
         self._by_agent[agent].add((group, relation))
         self._by_group[group].add((agent, relation))
 
@@ -55,10 +58,14 @@ class MembershipBackend:
         self._by_agent[agent].discard((group, relation))
         if not self._by_agent[agent]:
             del self._by_agent[agent]
+            if agent not in self._by_group:
+                self._stored_entities.pop(agent, None)
 
         self._by_group[group].discard((agent, relation))
         if not self._by_group[group]:
             del self._by_group[group]
+            if group not in self._by_agent:
+                self._stored_entities.pop(group, None)
 
     def replace_relation(
         self,
@@ -113,6 +120,26 @@ class MembershipBackend:
             if linked_group == group
         }
 
+    def triplets_of(
+        self, entity: Hashable, relation: RelationKey | None = None
+    ) -> Iterable[Triplet]:
+        """Yield triplets incident to an entity, using the existing indexes.
+
+        Preserves the exact stored object references so querying with an equal
+        but distinct object (such as across a deepcopy) still returns the
+        backend's own endpoints. An entity can appear as both agent and group,
+        so both indexes are consulted with self-membership yielded once.
+        """
+        stored = self._stored_entities.get(entity)
+        if stored is None:
+            return
+        for group, rel in self._by_agent.get(entity, ()):
+            if relation is None or rel == relation:
+                yield (stored, group, rel)
+        for agent, rel in self._by_group.get(entity, ()):
+            if agent != stored and (relation is None or rel == relation):
+                yield (agent, stored, rel)
+
     def as_triplets(self) -> set[Triplet]:
         """Return all memberships as canonical triplets."""
         return set(self._triplets)
@@ -133,3 +160,7 @@ class MembershipBackend:
         for group, edges in self._by_group.items():
             for agent, relation in edges:
                 assert (agent, group, relation) in self._triplets
+
+        assert self._stored_entities.keys() == (
+            self._by_agent.keys() | self._by_group.keys()
+        )
