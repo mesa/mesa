@@ -231,8 +231,9 @@ class BaseRecorder(ABC):
             TypeError: if both a policy and arguments for one are given,
                 ``policy`` is not a RecordingPolicy, or the name is not a string
             ValueError: if the state is not one of the states of this model, the
-                name can't be used, or this recorder already has a dataset with
-                this name
+                name can't be used, this recorder already has a dataset with
+                this name, or there is already a file or table for it, see
+                ``if_exists`` of the recorder
             RuntimeError: if the state or this recorder has been closed
 
         Examples:

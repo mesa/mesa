@@ -54,7 +54,22 @@ The name of a dataset is also the name of its file or table, in a recorder that 
 
 These rules are the same for every recorder, also if it only keeps data in memory. You can therefore switch to another recorder without changing any names. If a state has a name that doesn't fit, give the dataset another one with `name`.
 
-Give every run its own files or database, for example with an `output_dir` or `db_path` per seed. If a later run writes to the same output, it replaces the data. The dataset of the earlier run then raises a `RuntimeError`, instead of returning the data of the later run.
+A `Recorder` keeps its data in memory. A `JSONRecorder`, `ParquetRecorder` or `SQLRecorder` writes it to disk, in a JSON or Parquet file for every dataset, or in a table of a SQLite database. All of them have the same columns. Give every run its own output:
+
+```python
+for seed in range(10):
+    model = MoneyModel(rng=seed)
+    with ParquetRecorder(model, output_dir=f"results/{seed}") as recorder:
+        recorder.record(model.states["wealth"])
+        model.run_for(100)
+        model.stop()
+
+pd.read_parquet("results/0/wealth.parquet")
+```
+
+- **`record` creates the file or table right away, and raises if there is already one.** You can't lose the data of an earlier run by accident. To replace it on purpose, use `if_exists="replace"`. If you still have the dataset of the earlier run, using it then raises a `RuntimeError`.
+- **Files are written in batches.** The last rows are in the file once the recorder is closed, at the end of a `with` block or with `recorder.close()`. They are also written when you read a dataset and when Python exits.
+- **A closed recorder can't be used anymore.** Read the data before you close it, or read the file or database.
 
 Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
 
@@ -82,7 +97,7 @@ recorder.record(economy_state, policy=weekly)
 recorder.record(wealth_state, policy=weekly)
 ```
 
-A `Recorder` or `JSONRecorder` can keep only the last snapshots of each dataset with `window_size`. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
+A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
 The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created.
 

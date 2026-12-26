@@ -12,6 +12,8 @@ Architecture:
 
 Every recorder stores snapshots, which are ``pyarrow.RecordBatch`` objects with
 ``time`` as their first column. They only differ in where the snapshots go.
+A :class:`Recorder` keeps them in memory. The others write them to files or to a
+database, and treat existing output, closing and changes by others in the same way.
 """
 
 from __future__ import annotations
@@ -23,9 +25,10 @@ import pathlib
 import sqlite3
 import uuid
 import weakref
+from abc import ABC, abstractmethod
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, NoReturn
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn
 
 import pandas as pd
 import pyarrow as pa
@@ -36,11 +39,12 @@ from .baserecorder import BaseRecorder, _concat_snapshots
 from .snapshot import TIME_FIELD, Snapshot
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from typing import Self
 
     from mesa.model import Model
 
-IfExists = Literal["replace", "fail"]
+IfExists = Literal["fail", "replace"]
 
 
 def _quote_identifier(name: str) -> str:
@@ -64,24 +68,16 @@ def _check_if_exists(if_exists: str) -> IfExists:
     """Return ``if_exists`` if it is a valid value, and raise otherwise.
 
     Args:
-        if_exists: what to do with existing output, ``"replace"`` or ``"fail"``
+        if_exists: what to do with existing output, ``"fail"`` or ``"replace"``
 
     Raises:
-        ValueError: if ``if_exists`` is not ``"replace"`` or ``"fail"``
+        ValueError: if ``if_exists`` is not ``"fail"`` or ``"replace"``
     """
-    if if_exists not in ("replace", "fail"):
+    if if_exists not in ("fail", "replace"):
         raise ValueError(
-            f"if_exists must be either 'replace' or 'fail', got {if_exists!r}"
+            f"if_exists must be either 'fail' or 'replace', got {if_exists!r}"
         )
     return if_exists
-
-
-def _raise_replaced(name: str, output: Any) -> NoReturn:
-    """Raise because the data of a dataset is no longer that of this recorder."""
-    raise RuntimeError(
-        f"The data of dataset '{name}' in {output} was replaced by another recorder, "
-        "so it belongs to another run. Give every run its own file or database"
-    )
 
 
 @dataclass
@@ -209,165 +205,250 @@ class Recorder(BaseRecorder):
         )
 
 
-class JSONRecorder(BaseRecorder):
-    """Store data as JSON files.
+class _OutputRecorder(BaseRecorder):
+    """What the recorders that write to files or a database have in common.
 
-    JSON files are written only when :meth:`save_to_json` is called. Saving
-    overwrites the files for the recorded datasets; creating a recorder or
-    recording with it does not change existing files.
-
-    Each file holds a list of snapshots, each as ``{"time": ..., "data": [...]}``
-    with one dict per row. Missing values are written as ``null``.
+    ``record`` creates the file or table right away, so that the recorder of another
+    run always finds it, however late the rows are written.
     """
+
+    def __init__(self, model: Model, if_exists: IfExists):
+        """Initialize the recorder."""
+        self.if_exists = _check_if_exists(if_exists)
+        self._id = uuid.uuid4().hex
+        self._closed = False
+        super().__init__(model)
+
+    def close(self) -> None:
+        """Stop recording, write what is left, and close the output.
+
+        The model can keep running, but nothing is recorded anymore. Call
+        ``model.stop()`` first if you need the row at the end of the run, and
+        close the recorder after the run has returned rather than from a step
+        or signal handler. A closed recorder can't be read, so read the data
+        before that, or read its file or database. Closing again does nothing.
+        """
+        if self._closed:
+            return
+        self._unsubscribe_from_model()
+        self._close_output()
+        self._closed = True  # so closing can be tried again if writing failed
+
+    def __enter__(self) -> Self:
+        """Return the recorder, so it can be used in a ``with`` block."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Close the recorder at the end of a ``with`` block."""
+        self.close()
+
+    @abstractmethod
+    def _close_output(self) -> None:
+        """Write what is left and close the files or the database."""
+
+    def _check_open(self) -> None:
+        """Raise if the recorder has been closed."""
+        if self._closed:
+            raise RuntimeError("this recorder has been closed")
+
+    def _find_names(self, name: str | None) -> list[str]:
+        """Return the given name, or the names of all datasets."""
+        if name is None:
+            return list(self._recordings)
+        if name not in self._recordings:
+            raise KeyError(f"Dataset '{name}' not found")
+        return [name]
+
+    def _get_schema(self, name: str) -> pa.Schema:
+        """Return the schema of the rows of a dataset, as far as it is known."""
+        return self._recordings[name].state.schema.insert(0, TIME_FIELD)
+
+
+def _raise_exists(name: str, output: Any) -> NoReturn:
+    """Raise because there is already output for a dataset."""
+    raise ValueError(
+        f"There is already data for dataset '{name}' in {output}. Give every run its "
+        "own output, or use if_exists='replace' to replace the existing data"
+    )
+
+
+def _raise_replaced(name: str, output: Any) -> NoReturn:
+    """Raise because the output of a dataset is no longer that of this recorder."""
+    raise RuntimeError(
+        f"The data of dataset '{name}' in {output} was replaced, changed or deleted "
+        "by something else than this recorder. Give every run its own output"
+    )
+
+
+@contextlib.contextmanager
+def _replace_file(path: pathlib.Path) -> Iterator[pathlib.Path]:
+    """Give a temporary path, whose file replaces ``path`` once it is complete.
+
+    If Python is stopped while it writes, the old file is therefore still there.
+    """
+    temporary = path.with_name(f"{path.name}.tmp")
+    try:
+        yield temporary
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class _DataFile(ABC):
+    """The file of one dataset, and the snapshots that still have to go into it.
+
+    Attributes:
+        name: the name of the dataset
+        path: the path of the file
+        recorder_id: the id of the recorder that the file belongs to
+        buffer: ``(time, snapshot)`` pairs that are not written yet
+        buffered_rows: the number of rows in the buffer
+        written_rows: the number of rows in the file
+        last_time: the time of the last snapshot in the file
+    """
+
+    suffix: ClassVar[str]
+
+    def __init__(self, folder: pathlib.Path, name: str, recorder_id: str):
+        """Initialize without a file, see :meth:`create`."""
+        self.name = name
+        self.path = folder / f"{name}{self.suffix}"
+        self.recorder_id = recorder_id
+        self._reset()
+
+    def _reset(self) -> None:
+        self.buffer: list[tuple[float, Snapshot]] = []
+        self.buffered_rows = 0
+        self.written_rows = 0
+        self.last_time: float | None = None
+
+    def create(self, schema: pa.Schema, if_exists: IfExists) -> None:
+        """Create the file without rows.
+
+        Raises:
+            ValueError: if there is already a file and it may not be replaced
+        """
+        if if_exists == "replace":
+            with _replace_file(self.path) as path:
+                self._write_empty(path, schema)
+        else:
+            try:
+                # Fails if there is a file, also if it was made just now by another
+                # process
+                self.path.touch(exist_ok=False)
+            except FileExistsError:
+                _raise_exists(self.name, self.path)
+            try:
+                self._write_empty(self.path, schema)
+            except BaseException:
+                self.path.unlink()
+                raise
+        self._claim()
+        self._reset()
+
+    def add(self, time: float, snapshot: Snapshot) -> None:
+        """Add a snapshot to the buffer."""
+        self.buffer.append((time, snapshot))
+        self.buffered_rows += snapshot.num_rows
+
+    def remove(self, time: float) -> None:
+        """Remove the last snapshot, if it has the given time."""
+        if self.buffer:
+            if self.buffer[-1][0] == time:
+                self.buffered_rows -= self.buffer.pop()[1].num_rows
+        elif self.last_time == time:
+            self.check()
+            self._remove_last()
+            self.last_time = None
+
+    def write(self) -> None:
+        """Write the buffer to the file. If that fails, the buffer stays as it was."""
+        if not self.buffer:
+            return
+        self.check()
+        self._append([snapshot for _, snapshot in self.buffer])
+        self.written_rows += self.buffered_rows
+        self.last_time = self.buffer[-1][0]
+        self.buffer.clear()
+        self.buffered_rows = 0
+
+    def clear(self, schema: pa.Schema) -> None:
+        """Remove all rows, also from the file."""
+        self.check()
+        self.create(schema, "replace")
+
+    def check(self) -> None:
+        """Raise if the file is not as this recorder left it."""
+        if not self._is_unchanged():
+            _raise_replaced(self.name, self.path)
+
+    def _claim(self) -> None:  # noqa: B027
+        """Remember that the file belongs to this recorder."""
+
+    @abstractmethod
+    def _write_empty(self, path: pathlib.Path, schema: pa.Schema) -> None:
+        """Write a file without rows."""
+
+    @abstractmethod
+    def _append(self, snapshots: list[Snapshot]) -> None:
+        """Add the rows of the snapshots to the file."""
+
+    @abstractmethod
+    def _remove_last(self) -> None:
+        """Remove the rows of the last snapshot from the file."""
+
+    @abstractmethod
+    def _is_unchanged(self) -> bool:
+        """Return whether the file is as this recorder left it."""
+
+    @abstractmethod
+    def read(self, schema: pa.Schema) -> pa.Table:
+        """Return the rows in the file."""
+
+
+class _FileRecorder(_OutputRecorder):
+    """What the recorders that write one file per dataset have in common.
+
+    Snapshots are first kept in memory, and written once there are ``buffer_size``
+    rows. What is left is written when a dataset is read, and when the recorder is
+    closed or cleaned up, or Python exits.
+    """
+
+    _file_class: ClassVar[type[_DataFile]]
 
     def __init__(
         self,
-        model,
-        output_dir=".",
-        if_exists: IfExists = "replace",
-        window_size: int | None = None,
+        model: Model,
+        output_dir: str | os.PathLike = ".",
+        if_exists: IfExists = "fail",
     ):
-        """Initialize JSON Recorder.
+        """Initialize the recorder.
 
         Args:
-            model: The model to observe.
-            output_dir: The directory to write the files to.
-            if_exists: What to do with existing files.
-            window_size: The number of snapshots to keep per dataset, or None
-                to keep all of them.
+            model: the model to observe
+            output_dir: the folder for the files, one for every dataset
+            if_exists: what ``record`` does if there is already a file for the
+                dataset. ``"fail"`` raises a ``ValueError``, ``"replace"`` replaces
+                the file right away.
         """
-        self.window_size = _check_window_size(window_size)
-        self.if_exists = _check_if_exists(if_exists)
         self.output_dir = pathlib.Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.data: dict[str, deque] = {}
-        super().__init__(model)
-
-    def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
-        """Initialize an empty deque, bounded by the recorder's window_size."""
-        filepath = self.output_dir / f"{dataset_name}.json"
-        if self.if_exists == "fail" and filepath.exists():
-            raise ValueError(f"Dataset file already exists: {filepath}")
-        self.data[dataset_name] = deque(maxlen=self.window_size)
-
-    def _store_dataset_snapshot(
-        self,
-        dataset_name: str,
-        time: int | float,
-        snapshot: Snapshot,
-        is_overwrite: bool = False,
-    ) -> None:
-        """Store the snapshot, replacing the last one if it has the same time."""
-        snapshots = self.data[dataset_name]
-        if is_overwrite and snapshots and snapshots[-1][0] == time:
-            snapshots.pop()
-        snapshots.append((time, snapshot))
-
-    def _read_table(self, name: str) -> pa.Table:
-        """Return the stored snapshots as one table."""
-        return self._to_table(name, [snapshot for _, snapshot in self.data[name]])
-
-    def clear(self, dataset_name: str | None = None) -> None:
-        """Clear recorded data, keeping the datasets so recording can continue.
-
-        Files already written by :meth:`save_to_json` are left on disk. The next
-        ``save_to_json()`` overwrites them.
-        """
-        if dataset_name is None:
-            for snapshots in self.data.values():
-                snapshots.clear()
-        else:
-            if dataset_name not in self.data:
-                raise KeyError(f"Dataset '{dataset_name}' not found")
-            self.data[dataset_name].clear()
-
-    def summary(self) -> dict[str, Any]:
-        """Get summary."""
-        return {
-            "datasets": len(self.data),
-            "output_dir": str(self.output_dir),
-            "details": {
-                name: {
-                    "snapshots": len(snapshots),
-                    "enabled": self._recordings[name].enabled,
-                }
-                for name, snapshots in self.data.items()
-            },
-        }
-
-    def save_to_json(self):
-        """Save all data to JSON files, replacing existing files."""
-        for name, snapshots in self.data.items():
-            filepath = self.output_dir / f"{name}.json"
-            records = [
-                {
-                    "time": time,
-                    "data": snapshot.drop_columns(TIME_FIELD.name).to_pylist(),
-                }
-                for time, snapshot in snapshots
-            ]
-            # Encode first, so a value that cannot be encoded fails before the
-            # existing file is opened and truncated.
-            text = json.dumps(records, indent=2)
-            with open(filepath, "w") as f:
-                f.write(text)
-
-
-class ParquetRecorder(BaseRecorder):
-    """Store collected data in Parquet files.
-
-    For each dataset, the first non-empty flush replaces an existing file.
-    Later flushes from the same recorder append to that file. Creating a
-    recorder or flushing an empty buffer leaves existing files untouched.
-
-    Give every run its own ``output_dir``. The metadata of a file holds the id of
-    the recorder that wrote it. If another recorder has replaced the file, reading,
-    adding to or clearing the dataset raises a ``RuntimeError``.
-    """
-
-    def __init__(
-        self,
-        model,
-        output_dir: str = ".",
-        if_exists: IfExists = "replace",
-    ):
-        """Initialize Parquet storage backend."""
-        self.if_exists = _check_if_exists(if_exists)
-        self.output_dir = pathlib.Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-
-        # Buffers of (time, snapshot) pairs for batching writes
-        self.buffers: dict[str, list] = {}
-        self._buffered_rows: dict[str, int] = {}
-        self._has_written: dict[str, bool] = {}
-        self.buffer_size = 1000  # Write every N rows
-
-        self._id = uuid.uuid4().hex
-        # The recorder whose file was there when a dataset was made or cleared
-        self._previous_ids: dict[str, str | None] = {}
-
+        self.buffer_size = 1000
+        self._files: dict[str, _DataFile] = {}
+        super().__init__(model, if_exists)
         # Write what is still buffered when the recorder is collected or Python exits.
-        weakref.finalize(
-            self,
-            _write_buffers,
-            self.buffers,
-            self.output_dir,
-            self._has_written,
-            self._id,
-            self._previous_ids,
-        )
+        weakref.finalize(self, _write_buffers, self._files)
 
-        super().__init__(model)
+    def _close_output(self) -> None:
+        for file in self._files.values():
+            file.write()
 
     def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
-        """Initialize the buffer for a dataset."""
-        filepath = self.output_dir / f"{dataset_name}.parquet"
-        if self.if_exists == "fail" and filepath.exists():
-            raise ValueError(f"Dataset file already exists: {filepath}")
-        self.buffers[dataset_name] = []
-        self._buffered_rows[dataset_name] = 0
-        self._has_written[dataset_name] = False
-        self._previous_ids[dataset_name] = _read_recorder_id(filepath)
+        """Create the file for a dataset."""
+        self._check_open()
+        file = self._file_class(self.output_dir, dataset_name, self._id)
+        file.create(state.schema.insert(0, TIME_FIELD), self.if_exists)
+        self._files[dataset_name] = file
 
     def _store_dataset_snapshot(
         self,
@@ -376,185 +457,228 @@ class ParquetRecorder(BaseRecorder):
         snapshot: Snapshot,
         is_overwrite: bool = False,
     ) -> None:
-        """Buffer the snapshot and write to Parquet when the buffer is full."""
-        buffer = self.buffers[dataset_name]
-
+        """Buffer the snapshot, and write the buffer when it is full."""
+        self._check_open()
+        file = self._files[dataset_name]
         if is_overwrite:
-            removed_from_buffer = False
-            while buffer and buffer[-1][0] == time:
-                self._buffered_rows[dataset_name] -= buffer.pop()[1].num_rows
-                removed_from_buffer = True
-
-            # If the buffer held nothing at this time, the rows are in the file
-            filepath = self.output_dir / f"{dataset_name}.parquet"
-            if (
-                self._has_written[dataset_name]
-                and not removed_from_buffer
-                and filepath.exists()
-            ):
-                table = _read_parquet(filepath, self._id)
-                table = table.filter(pc.not_equal(table[TIME_FIELD.name], float(time)))
-                _write_parquet(table, filepath, self._id)
-
+            file.remove(time)
         if snapshot.num_rows > 0:
-            buffer.append((time, snapshot))
-            self._buffered_rows[dataset_name] += snapshot.num_rows
-
-        if self._buffered_rows[dataset_name] >= self.buffer_size:
-            self._flush_buffer(dataset_name)
-
-    def _flush_buffer(self, dataset_name: str):
-        """Write buffer to Parquet file."""
-        buffer = self.buffers[dataset_name]
-        if not buffer:
-            return
-
-        _write_buffer(
-            buffer,
-            self.output_dir / f"{dataset_name}.parquet",
-            self._id,
-            append=self._has_written[dataset_name],
-        )
-        self._buffered_rows[dataset_name] = 0
-        self._has_written[dataset_name] = True
+            file.add(time, snapshot)
+        if file.buffered_rows >= self.buffer_size:
+            file.write()
 
     def _read_table(self, name: str) -> pa.Table:
         """Return the rows in the file, after writing what is still buffered."""
-        # Flush any remaining buffered data first
-        self._flush_buffer(name)
-
-        filepath = self.output_dir / f"{name}.parquet"
-        if not self._has_written[name] or not filepath.exists():
+        self._check_open()
+        file = self._files[name]
+        file.write()
+        file.check()
+        if not file.written_rows:
             return self._to_table(name, [])
-
-        return _read_parquet(filepath, self._id)
+        return file.read(self._get_schema(name))
 
     def clear(self, dataset_name: str | None = None) -> None:
-        """Clear recorded data by deleting the Parquet file(s).
+        """Remove the recorded data, also from the files.
 
-        This recorder keeps its data in the Parquet files, not in memory, so
-        clearing a dataset deletes its file and empties its write buffer. A file
-        that this recorder hasn't written to is left on disk.
+        The files stay, without rows, so recording can continue.
         """
-        if dataset_name is None:
-            names = list(self.buffers)
-        elif dataset_name not in self.buffers:
-            raise KeyError(f"Dataset '{dataset_name}' not found")
-        else:
-            names = [dataset_name]
-
-        for name in names:
-            filepath = self.output_dir / f"{name}.parquet"
-            if self._has_written[name] and filepath.exists():
-                if _read_recorder_id(filepath) != self._id:
-                    _raise_replaced(name, filepath)
-                filepath.unlink()
-            self._previous_ids[name] = _read_recorder_id(filepath)
-            self.buffers[name].clear()
-            self._buffered_rows[name] = 0
-            self._has_written[name] = False
+        self._check_open()
+        for name in self._find_names(dataset_name):
+            self._files[name].clear(self._get_schema(name))
 
     def summary(self) -> dict[str, Any]:
         """Get collection status summary."""
+        self._check_open()
         summary_data = {
-            "datasets": len(self.buffers),
+            "datasets": len(self._files),
             "output_dir": str(self.output_dir),
         }
-
-        for name in self.buffers:
-            row_count = self._buffered_rows[name]
-            size_mb = 0
-            filepath = self.output_dir / f"{name}.parquet"
-            if self._has_written[name] and filepath.exists():
-                if _read_recorder_id(filepath) != self._id:
-                    _raise_replaced(name, filepath)
-                size_mb = os.path.getsize(filepath) / (1024 * 1024)
-                row_count += pq.read_metadata(filepath).num_rows
-
+        for name, file in self._files.items():
+            file.check()
+            recording = self._recordings[name]
             summary_data[name] = {
-                "enabled": self._recordings[name].enabled,
-                "interval": self._recordings[name].policy.interval,
-                "rows": row_count,
-                "size_mb": size_mb,
-                "last_recorded": self._recordings[name].last_time,
+                "enabled": recording.enabled,
+                "interval": recording.policy.interval,
+                "rows": file.written_rows + file.buffered_rows,
+                "size_mb": os.path.getsize(file.path) / (1024 * 1024),
+                "last_recorded": recording.last_time,
             }
-
         return summary_data
 
 
-# Where the id of the recorder is kept in the metadata of a Parquet file
-_RECORDER_ID_KEY = b"mesa_recorder_id"
-
-
-def _read_recorder_id(filepath: pathlib.Path) -> str | None:
-    """Return the id of the recorder that wrote a Parquet file.
-
-    None if there is no such file, or if it wasn't written by a recorder.
-    """
-    try:
-        metadata = pq.read_schema(filepath).metadata or {}
-    except (OSError, pa.ArrowInvalid):
-        return None
-    recorder_id = metadata.get(_RECORDER_ID_KEY)
-    return None if recorder_id is None else recorder_id.decode()
-
-
-def _write_parquet(table: pa.Table, filepath: pathlib.Path, recorder_id: str) -> None:
-    """Write a table to a Parquet file, with the id of the recorder."""
-    table = table.replace_schema_metadata({_RECORDER_ID_KEY: recorder_id})
-    pq.write_table(table, filepath, compression="snappy")
-
-
-def _read_parquet(filepath: pathlib.Path, recorder_id: str) -> pa.Table:
-    """Return the table in a Parquet file, and raise if another recorder wrote it."""
-    table = pq.read_table(filepath, partitioning=None)
-    if (table.schema.metadata or {}).get(_RECORDER_ID_KEY) != recorder_id.encode():
-        _raise_replaced(filepath.stem, filepath)
-    return table.replace_schema_metadata(None)
-
-
-def _write_buffer(
-    buffer: list, filepath: pathlib.Path, recorder_id: str, append: bool = True
-) -> None:
-    """Write buffered snapshots to Parquet and empty the buffer.
-
-    When ``append`` is false, an existing file is replaced by this buffer.
-    """
-    if not buffer:
-        return
-    table = _concat_snapshots([snapshot for _, snapshot in buffer])
-    if append and filepath.exists():
-        table = pa.concat_tables(
-            [_read_parquet(filepath, recorder_id), table],
-            promote_options="default",
-        )
-    _write_parquet(table, filepath, recorder_id)
-    buffer.clear()
-
-
-def _write_buffers(
-    buffers: dict[str, list],
-    output_dir: pathlib.Path,
-    has_written: dict[str, bool],
-    recorder_id: str,
-    previous_ids: dict[str, str | None],
-) -> None:
-    """Write all buffers of a ParquetRecorder that is collected or at exit.
-
-    That can be long after its run has ended. If another recorder has written the
-    file in the meantime, its data is newer, so the buffer is dropped.
-    """
-    for name, buffer in buffers.items():
-        if not buffer:
-            continue
-        filepath = output_dir / f"{name}.parquet"
-        expected_id = recorder_id if has_written[name] else previous_ids[name]
-        if _read_recorder_id(filepath) not in (None, expected_id):
-            continue
-        # the output directory may be gone by now, or hold a file of something else
+def _write_buffers(files: dict[str, _DataFile]) -> None:
+    """Write all buffers of a recorder that is cleaned up, or when Python exits."""
+    for file in files.values():
+        # The folder may be gone by now, or the file may belong to a newer recorder
         with contextlib.suppress(OSError, RuntimeError):
-            _write_buffer(buffer, filepath, recorder_id, append=has_written[name])
-            has_written[name] = True
+            file.write()
+
+
+class _JSONFile(_DataFile):
+    """A JSON file with a list of rows, one per line.
+
+    Rows are added by writing them over the end of the list, followed by a new end.
+    """
+
+    suffix = ".json"
+
+    _END = b"\n]"
+
+    # The id of the recorder that created each file last, as far as this process knows.
+    # A list of rows has no place for it.
+    _owners: ClassVar[dict[pathlib.Path, str]] = {}
+
+    def _reset(self) -> None:
+        super()._reset()
+        self._size = len(b"[" + self._END)
+        # Where the rows of the last snapshot start, and how many there are
+        self._last_start = 0
+        self._last_rows = 0
+
+    def _claim(self) -> None:
+        self._owners[self.path.resolve()] = self.recorder_id
+
+    def _write_empty(self, path: pathlib.Path, schema: pa.Schema) -> None:
+        path.write_bytes(b"[" + self._END)
+
+    def _append(self, snapshots: list[Snapshot]) -> None:
+        # Encode everything first, so an error there leaves the file alone
+        separator = b",\n" if self.written_rows else b"\n"
+        parts = []
+        for snapshot in snapshots:
+            rows = b",\n".join(json.dumps(row).encode() for row in snapshot.to_pylist())
+            parts.append(separator + rows)
+            separator = b",\n"
+        start = self._size - len(self._END)
+        self._replace_end(start, b"".join(parts) + self._END)
+        self._last_start = start + sum(map(len, parts[:-1]))
+        self._last_rows = snapshots[-1].num_rows
+
+    def _remove_last(self) -> None:
+        self._replace_end(self._last_start, self._END)
+        self.written_rows -= self._last_rows
+
+    def _replace_end(self, start: int, data: bytes) -> None:
+        """Replace the end of the file from ``start`` on, or leave it if that fails."""
+        with open(self.path, "rb+", buffering=0) as f:
+            f.seek(start)
+            old = f.read()
+            try:
+                self._write_at(f, start, data)
+            except BaseException:
+                self._write_at(f, start, old)
+                raise
+        self._size = start + len(data)
+
+    @staticmethod
+    def _write_at(f, start: int, data: bytes) -> None:
+        f.seek(start)
+        view = memoryview(data)
+        while view:  # a write to a file without a buffer can be partial
+            view = view[f.write(view) :]
+        f.truncate()
+
+    def _is_unchanged(self) -> bool:
+        try:
+            size = os.path.getsize(self.path)
+        except OSError:
+            return False
+        owner = self._owners.get(self.path.resolve(), self.recorder_id)
+        return size == self._size and owner == self.recorder_id
+
+    def read(self, schema: pa.Schema) -> pa.Table:
+        rows = json.loads(self.path.read_bytes())
+        return pa.Table.from_arrays(
+            [
+                pa.array([row[field.name] for row in rows], type=field.type)
+                for field in schema
+            ],
+            schema=schema,
+        )
+
+
+class JSONRecorder(_FileRecorder):
+    """Store collected data in JSON files, one for every dataset.
+
+    A file holds a list of rows, each with its ``time``, such as
+    ``{"time": 0.0, "unique_id": 1, "wealth": 5}``. Missing values are ``null``.
+    ``pd.read_json(path)`` gives the same table as :meth:`Dataset.to_pandas`.
+
+    ``record`` creates the file, and raises if there is already one, so give every run
+    its own ``output_dir``. Rows are written in batches. After the run, call
+    :meth:`close` or use the recorder in a ``with`` block to have all of them in the
+    file. If something else changes the file, using the dataset raises a
+    ``RuntimeError``.
+    """
+
+    _file_class = _JSONFile
+
+
+class _ParquetFile(_DataFile):
+    """A Parquet file, with the id of its recorder in the metadata.
+
+    Rows can't be added to a Parquet file, so it is written again each time.
+    """
+
+    suffix = ".parquet"
+
+    _ID_KEY = b"mesa_recorder_id"
+
+    def _write_empty(self, path: pathlib.Path, schema: pa.Schema) -> None:
+        self._write_table(schema.empty_table(), path)
+
+    def _append(self, snapshots: list[Snapshot]) -> None:
+        table = _concat_snapshots(snapshots)
+        if self.written_rows:
+            table = pa.concat_tables(
+                [self._read_file(), table], promote_options="default"
+            )
+        self._replace_table(table)
+
+    def _remove_last(self) -> None:
+        table = self._read_file()
+        table = table.filter(pc.not_equal(table[TIME_FIELD.name], self.last_time))
+        self._replace_table(table)
+        self.written_rows = table.num_rows
+
+    def _replace_table(self, table: pa.Table) -> None:
+        with _replace_file(self.path) as path:
+            self._write_table(table, path)
+
+    def _write_table(self, table: pa.Table, path: pathlib.Path) -> None:
+        table = table.replace_schema_metadata({self._ID_KEY: self.recorder_id})
+        pq.write_table(table, path, compression="snappy")
+
+    def _read_file(self) -> pa.Table:
+        # Without partitioning=None, a folder such as "seed=1" becomes a column
+        return pq.read_table(self.path, partitioning=None)
+
+    def _is_unchanged(self) -> bool:
+        try:
+            metadata = pq.read_metadata(self.path)
+        except (OSError, pa.ArrowInvalid):
+            return False
+        recorder_id = (metadata.metadata or {}).get(self._ID_KEY)
+        return (
+            recorder_id == self.recorder_id.encode()
+            and metadata.num_rows == self.written_rows
+        )
+
+    def read(self, schema: pa.Schema) -> pa.Table:
+        return self._read_file().replace_schema_metadata(None)
+
+
+class ParquetRecorder(_FileRecorder):
+    """Store collected data in Parquet files, one for every dataset.
+
+    ``record`` creates the file, and raises if there is already one, so give every run
+    its own ``output_dir``. Rows are written in batches. After the run, call
+    :meth:`close` or use the recorder in a ``with`` block to have all of them in the
+    file. If something else changes the file, using the dataset raises a
+    ``RuntimeError``.
+    """
+
+    _file_class = _ParquetFile
 
 
 _SQL_TYPES = {
@@ -565,83 +689,65 @@ _SQL_TYPES = {
 }
 
 
-class SQLRecorder(BaseRecorder):
-    """Store collected data in SQLite database.
+class SQLRecorder(_OutputRecorder):
+    """Store collected data in a SQLite database, with a table for every dataset.
 
-    For each recorded dataset, an existing table is replaced in the same
-    transaction as the first non-empty snapshot written by this recorder.
-    Constructing a recorder or collecting an empty snapshot leaves the table
-    untouched; later snapshots append as usual.
+    ``record`` creates the table, and raises if there is already one with that name,
+    so give every run its own ``db_path``. Rows are written right away. The definition
+    of a table holds the id of its recorder, as a comment. If something else replaces
+    or deletes the table, using the dataset raises a ``RuntimeError``.
 
     Columns are declared with the type of the first stored snapshot. SQLite has
     no boolean type, so boolean columns are stored as 0 and 1 and turned back
     into booleans by :meth:`Dataset.to_arrow`, using the schema of the state.
 
-    Give every run its own ``db_path``. The definition of a table holds the id of
-    the recorder that made it, as a comment. If another recorder has replaced the
-    table, reading, adding to or clearing the dataset raises a ``RuntimeError``.
+    A database in memory is lost when the recorder is closed.
     """
 
     def __init__(
         self,
         model,
         db_path: str = ":memory:",
-        if_exists: IfExists = "replace",
+        if_exists: IfExists = "fail",
     ):
-        """Initialize SQL storage backend."""
+        """Initialize the recorder and open the database.
+
+        Args:
+            model: the model to observe
+            db_path: the path of the database, or ``":memory:"`` for one in memory
+            if_exists: what ``record`` does if there is already a table for the
+                dataset. ``"fail"`` raises a ``ValueError``, ``"replace"`` replaces
+                the table right away.
+        """
+        _check_if_exists(if_exists)  # before a database is created
         self.db_path = db_path
-        self.if_exists = _check_if_exists(if_exists)
         # __del__ can run in any thread that triggers garbage collection
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         # Finalize the connection independently of object-cycle collection;
         # newer Python versions report delayed SQLite cleanup as a warning.
         self._finalizer = weakref.finalize(self, sqlite3.Connection.close, self.conn)
-        self.metadata: dict[str, dict] = {}
-        self._id = uuid.uuid4().hex
-        super().__init__(model)
+        self._has_written: dict[str, bool] = {}
+        super().__init__(model, if_exists)
 
-    def close(self) -> None:
-        """Stop recording and close the database.
-
-        The model can keep running, but nothing is recorded anymore. Call
-        ``model.stop()`` first if you need the row at the end of the run, and
-        close the recorder after the run has returned rather than from a step
-        or signal handler. A database in memory is lost when it is closed.
-        Closing again does nothing.
-        """
-        self._unsubscribe_from_model()
+    def _close_output(self) -> None:
         self._finalizer()
 
-    def __enter__(self) -> Self:
-        """Return the recorder, so it can be used in a ``with`` block."""
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        """Close the recorder at the end of a ``with`` block."""
-        self.close()
-
     def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
-        """Initialize SQL table metadata.
-
-        Raises:
-            RuntimeError: if the recorder has been closed
-        """
-        if not self._finalizer.alive:
-            raise RuntimeError(
-                f"can't record {dataset_name!r}, because this recorder has been closed"
-            )
-        if self.if_exists == "fail":
+        """Create the table for a dataset."""
+        self._check_open()
+        with self.conn:
+            # Nobody else can create the table between the check and the creation
+            self.conn.execute("BEGIN IMMEDIATE")
+            # Names of tables in SQLite don't differ in upper and lower case only
             exists = self.conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                "AND name = ? COLLATE NOCASE",
                 (dataset_name,),
             ).fetchone()
-            if exists:
-                raise ValueError(f"Dataset table already exists: {dataset_name}")
-        self.metadata[dataset_name] = {
-            "table_created": False,
-            "columns": [],
-            "has_written": False,
-        }
+            if exists and self.if_exists == "fail":
+                _raise_exists(dataset_name, self.db_path)
+            self._create_table(dataset_name, state.schema.insert(0, TIME_FIELD))
+        self._has_written[dataset_name] = False
 
     def _store_dataset_snapshot(
         self,
@@ -650,60 +756,36 @@ class SQLRecorder(BaseRecorder):
         snapshot: Snapshot,
         is_overwrite: bool = False,
     ) -> None:
-        """Store a snapshot, replacing prior table contents on the first actual write."""
-        metadata = self.metadata[dataset_name]
-        if metadata["table_created"]:
-            self._check_table(dataset_name)
-        if snapshot.num_rows == 0:
-            if is_overwrite and metadata["has_written"] and metadata["table_created"]:
-                with self.conn:
-                    self.conn.execute(
-                        f"DELETE FROM {_quote_identifier(dataset_name)} WHERE time = ?",  # noqa: S608
-                        (time,),
-                    )
+        """Store the rows of a snapshot in the table."""
+        self._check_open()
+        has_written = self._has_written[dataset_name]
+        if not snapshot.num_rows and not (is_overwrite and has_written):
             return
-
-        previous_metadata = metadata.copy()
-        try:
-            with self.conn:
-                if not metadata["has_written"]:
-                    # Replace only when this recorder performs its first real
-                    # write, so opening a recorder never changes old output.
-                    if not self.conn.in_transaction:
-                        self.conn.execute("BEGIN")
-                    if self.if_exists == "replace":
-                        self.conn.execute(
-                            f"DROP TABLE IF EXISTS {_quote_identifier(dataset_name)}"
-                        )
-                    metadata["table_created"] = False
-                    metadata["columns"] = []
-                elif is_overwrite and metadata["table_created"]:
-                    self.conn.execute(
-                        f"DELETE FROM {_quote_identifier(dataset_name)} WHERE time = ?",  # noqa: S608
-                        (time,),
-                    )
-
-                if not metadata["table_created"]:
-                    self._create_table(dataset_name, snapshot.schema)
-                self._insert(dataset_name, snapshot)
-        except Exception:
-            metadata.update(previous_metadata)
-            raise
-        else:
-            metadata["has_written"] = True
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self._check_table(dataset_name)
+            if not has_written:
+                # The first rows can decide the types of the columns
+                self._create_table(dataset_name, snapshot.schema)
+            elif is_overwrite:
+                self.conn.execute(
+                    f"DELETE FROM {_quote_identifier(dataset_name)} WHERE time = ?",  # noqa: S608
+                    (time,),
+                )
+            self._insert(dataset_name, snapshot)
+        self._has_written[dataset_name] = True
 
     def _create_table(self, dataset_name: str, schema: pa.Schema) -> None:
-        """Create the table for a dataset, with column types from the schema."""
+        """Create an empty table for a dataset, in place of the one that is there."""
         col_defs = ", ".join(
             f"{_quote_identifier(field.name)} {_SQL_TYPES.get(field.type, '')}".rstrip()
             for field in schema
         )
+        self.conn.execute(f"DROP TABLE IF EXISTS {_quote_identifier(dataset_name)}")
         self.conn.execute(
             f"CREATE TABLE {_quote_identifier(dataset_name)} "
             f"({col_defs} /* mesa_recorder_id {self._id} */)"
         )
-        self.metadata[dataset_name]["table_created"] = True
-        self.metadata[dataset_name]["columns"] = schema.names
 
     def _check_table(self, dataset_name: str) -> None:
         """Raise if the table of a dataset isn't the one this recorder made."""
@@ -726,11 +808,12 @@ class SQLRecorder(BaseRecorder):
 
     def _read_table(self, name: str) -> pa.Table:
         """Return the rows in the database, with the column types of the state."""
-        if not self.metadata[name]["table_created"]:
+        self._check_open()
+        self._check_table(name)
+        if not self._has_written[name]:
             return self._to_table(name, [])
 
-        self._check_table(name)
-        schema = self._recordings[name].state.schema.insert(0, TIME_FIELD)
+        schema = self._get_schema(name)
         names = ", ".join(_quote_identifier(column) for column in schema.names)
         rows = self.conn.execute(
             f"SELECT {names} FROM {_quote_identifier(name)}"  # noqa: S608
@@ -755,48 +838,34 @@ class SQLRecorder(BaseRecorder):
         return pd.read_sql(sql, self.conn)
 
     def clear(self, dataset_name: str | None = None) -> None:
-        """Clear stored data by dropping tables.
+        """Remove the recorded data, also from the database.
 
-        A table that this recorder hasn't written to is left in the database.
+        The tables stay, without rows, so recording can continue.
         """
-        if dataset_name is None:
-            names = list(self.metadata)
-        elif dataset_name not in self.metadata:
-            raise KeyError(f"Dataset '{dataset_name}' not found")
-        else:
-            names = [dataset_name]
-
-        for name in names:
-            if self.metadata[name]["table_created"]:
+        self._check_open()
+        names = self._find_names(dataset_name)
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            for name in names:
                 self._check_table(name)
-                self.conn.execute(f"DROP TABLE {_quote_identifier(name)}")
-            self.metadata[name]["table_created"] = False
-            self.metadata[name]["columns"] = []
-            self.metadata[name]["has_written"] = False
-
-        self.conn.commit()
+                self._create_table(name, self._get_schema(name))
+        self._has_written.update(dict.fromkeys(names, False))
 
     def summary(self) -> dict[str, Any]:
         """Get collection status summary."""
-        summary_data = {"datasets": len(self.metadata), "database": self.db_path}
-
-        for name, meta in self.metadata.items():
-            if meta["table_created"]:
-                self._check_table(name)
-                cursor = self.conn.execute(
-                    f"SELECT COUNT(*) FROM {_quote_identifier(name)}"  # noqa: S608
-                )
-                row_count = cursor.fetchone()[0]
-            else:
-                row_count = 0
-
+        self._check_open()
+        summary_data = {"datasets": len(self._recordings), "database": self.db_path}
+        for name, recording in self._recordings.items():
+            self._check_table(name)
+            (rows,) = self.conn.execute(
+                f"SELECT COUNT(*) FROM {_quote_identifier(name)}"  # noqa: S608
+            ).fetchone()
             summary_data[name] = {
-                "enabled": self._recordings[name].enabled,
-                "interval": self._recordings[name].policy.interval,
-                "rows": row_count,
-                "last_recorded": self._recordings[name].last_time,
+                "enabled": recording.enabled,
+                "interval": recording.policy.interval,
+                "rows": rows,
+                "last_recorded": recording.last_time,
             }
-
         return summary_data
 
     def __del__(self):  # pragma : no cover
