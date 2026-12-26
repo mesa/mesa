@@ -214,6 +214,8 @@ except SpaceException:
 
 - Ref: [PR #4032](https://github.com/mesa/mesa/pull/4032)
 
+% The warnings of Mesa 3.5 link to the old title of this section
+(grids-don-t-add-or-remove-cells)=
 ### Only a `Network` can add and remove cells
 `add_cell` and `remove_cell` are now methods of `Network` only. A grid has a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. A cell that was added to a `VoronoiGrid` had no polygon and no neighbors, and after removing a cell the polygons of the others left a hole. Make a new `VoronoiGrid` with other centroids instead.
 
@@ -330,13 +332,15 @@ cell.temperature = 20
 
 ```python
 # Old
-grid = VoronoiGrid(centroids, capacity=round_float)  # huge capacity on the hull
+grid = VoronoiGrid(centroids, capacity_function=round_float)  # huge capacity on the hull
 
 # New
 grid = VoronoiGrid(centroids, capacity=round_float, bounds=[[0, 100], [0, 100]])
 ```
 
-- Ref: [PR #4219](https://github.com/mesa/mesa/pull/4219)
+The `capacity_function` argument is removed; pass the function as `capacity`. It used to default to `round_float`, so `VoronoiGrid(centroids)` gave each cell a capacity based on its area. Now the cells have no limit unless you pass a `capacity`.
+
+- Ref: [PR #3544](https://github.com/mesa/mesa/pull/3544), [PR #4219](https://github.com/mesa/mesa/pull/4219)
 
 ### Experimental meta-agents API reworked
 
@@ -365,7 +369,7 @@ model.meta_agents.members_of("Team")
 
 ```python
 # Old
-from mesa.experimental.meta_agents import find_combinations
+from mesa.experimental.meta_agents.meta_agent import find_combinations
 
 combinations = find_combinations(model, agents, size=2, evaluation_func=score)
 
@@ -420,6 +424,21 @@ model = MyModel(rng=42)
 ```
 
 - Ref: [PR #3318](https://github.com/mesa/mesa/pull/3318)
+
+### `Model.reset_rng()` and `Model.reset_randomizer()` removed
+To repeat a run, create a new model with the same `rng`. To reseed a model during a run, set its generators directly.
+
+```python
+# Old
+model.reset_rng(42)
+model.reset_randomizer(42)
+
+# New
+model.rng = np.random.default_rng(42)
+model.random.seed(42)
+```
+
+- Ref: [PR #3318](https://github.com/mesa/mesa/pull/3318), [PR #3493](https://github.com/mesa/mesa/pull/3493)
 
 ### `model.steps` removed
 The integer step counter is gone in favor of the time-centric model. Use `model.time`, which Mesa now advances directly.
@@ -628,7 +647,7 @@ To give the cells new values, use `grid.sugar[:] = new_array`. `grid.sugar = new
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 
 ### `NetworkSpaceDrawer` no longer takes `layout_alg` and `layout_kwargs`
-`NetworkSpaceDrawer` had `layout_alg` and `layout_kwargs` arguments, but it hasn't used them since node positions moved to `Network`. They are removed. Choose the layout on the network instead; it defaults to `nx.circular_layout`.
+`NetworkSpaceDrawer` no longer computes a layout. It draws each cell at its `position`, so choose the layout on the network instead. The default layout of `Network` is now `nx.circular_layout` instead of an unseeded spring layout, which also changes `cell.position` and `network.find_nearest_cell`. The example below draws the network as Mesa 3.5 did by default.
 
 ```python
 # Old
@@ -638,7 +657,7 @@ drawer = NetworkSpaceDrawer(space, layout_alg=nx.spring_layout, layout_kwargs={"
 space = Network(graph, layout=lambda g: nx.spring_layout(g, seed=0), random=model.random)
 ```
 
-- Ref: [#4440](https://github.com/mesa/mesa/issues/4440)
+- Ref: [PR #3345](https://github.com/mesa/mesa/pull/3345), [PR #3355](https://github.com/mesa/mesa/pull/3355), [#4440](https://github.com/mesa/mesa/issues/4440)
 
 ### Grid lines use the same arguments in both backends
 `setup_structure` now takes `color`, `linestyle`, `linewidth` and `alpha` for orthogonal, hexagonal and Voronoi grids with both the `matplotlib` and the `altair` backend. They have Matplotlib's meaning, so `linewidth` is in points. The Altair-only names `grid_color`, `grid_dash`, `grid_width` and `grid_opacity` still work, but give a `FutureWarning`.
@@ -650,6 +669,19 @@ renderer.setup_structure(grid_color="black", grid_dash=[6, 2], grid_opacity=0.3)
 # New
 renderer.setup_structure(color="black", linestyle="--", alpha=0.3)
 ```
+
+### `propertylayer` is now `property_layer` in `SpaceRenderer`
+`setup_propertylayer` and `draw_propertylayer` are renamed to `setup_property_layer` and `draw_property_layer`, and the `propertylayer_portrayal` argument of `render` to `property_layer_portrayal`.
+
+```python
+# Old
+renderer.setup_propertylayer(portrayal).draw_propertylayer()
+
+# New
+renderer.setup_property_layer(portrayal).draw_property_layer()
+```
+
+- Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340)
 
 ### Legacy space drawing API removed
 The space drawing API from before Mesa 3.3 is gone; draw spaces with `SpaceRenderer` instead. This removes `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `SpaceMatplotlib`, `SpaceAltair`, the `make_space_matplotlib` and `make_space_altair` aliases, and the `mesa.visualization.mpl_space_drawing` module (`draw_space` and the per-space helpers such as `draw_orthogonal_grid`). From Mesa 3.5.3, the 3.5 series warns when you use them.
