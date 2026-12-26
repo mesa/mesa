@@ -620,6 +620,8 @@ def _build_model_init_kwargs(
             # A model takes its rng from the scenario when it gets one.
             if "rng" in kwargs:
                 scenario_kwargs["rng"] = kwargs.pop("rng")
+            if isinstance(model_parameters.get("scenario"), Scenario):
+                scenario_kwargs.setdefault("rng", scenario.rng)
             kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
