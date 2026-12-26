@@ -301,6 +301,8 @@ class Cell:
         while preserving the connection keys.
         """
         state = super().__getstate__()
+        # Grid cells update the empty layer, but standalone copies use the slot.
+        state[1]["_empty"] = self.is_empty
         # Neighborhoods are derived from connections and must not be serialized.
         # Store empty cache state for multiprocessing.
         state[1]["_neighborhood_cache"] = {}

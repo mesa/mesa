@@ -1057,6 +1057,25 @@ def test_cell_empty_attribute_initialized():
     assert cell.empty is True
 
 
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+@pytest.mark.parametrize("occupied", [False, True])
+def test_standalone_grid_cell_occupancy(method, occupied):
+    """A cell copied without its grid retains its occupancy."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    cell = grid[0, 0]
+    if occupied:
+        CellAgent(model).cell = cell
+
+    if method == "deepcopy":
+        restored = copy.deepcopy(cell)
+    else:
+        restored = pickle.loads(pickle.dumps(cell))  # noqa: S301
+
+    assert len(restored.agents) == len(cell.agents)
+    assert bool(restored.empty) == restored.is_empty
+
+
 def test_cell_deepcopy():
     """Verify that Cell deepcopy correctly handles circular references via coordinates."""
     rng = random.Random(42)
