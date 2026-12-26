@@ -479,8 +479,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         """
         # Only lists and tuples use positional indexing directly.
         if not isinstance(point, np.ndarray) and (
-            type(point) not in (list, tuple)
-            or (point and not np.isscalar(point[0]))
+            type(point) not in (list, tuple) or (point and not np.isscalar(point[0]))
         ):
             point = np.asarray(point)
 
