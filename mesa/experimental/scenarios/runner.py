@@ -313,7 +313,8 @@ def run_scenarios(
                 print(store.failed())
 
     """
-    if store is None:
+    is_own_store = store is None
+    if is_own_store:
         store = InMemoryStore()
 
     if _is_mpi_executor(executor) and isinstance(store, InMemoryStore):
@@ -407,7 +408,11 @@ def run_scenarios(
     n_failed = sum(f.origin is not FailureOrigin.ABORTED for f in failures)
     if n_failed > allowed:
         raise TooManyFailuresException(
-            n_failed, len(scenarios), len(store.pending()), failures[0]
+            n_failed,
+            len(scenarios),
+            len(store.pending()),
+            failures[0],
+            results_lost=is_own_store,
         )
 
     if failures:

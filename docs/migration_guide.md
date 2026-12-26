@@ -573,7 +573,7 @@ from mesa.experimental.scenarios import InMemoryStore, TooManyFailuresException
 
 store = InMemoryStore()
 try:
-    run_scenarios(scenarios, config, store=store, max_failures=0.05)
+    run_scenarios(scenarios, config, store=store, max_failures=3)
 except TooManyFailuresException:
     print(store.failed())
 ```

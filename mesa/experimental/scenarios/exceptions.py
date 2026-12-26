@@ -52,7 +52,12 @@ class TooManyFailuresException(MesaException):
     """Raised when more runs failed than ``max_failures`` of run_scenarios allows."""
 
     def __init__(
-        self, n_failed: int, n_scenarios: int, n_pending: int, first: FailureInfo
+        self,
+        n_failed: int,
+        n_scenarios: int,
+        n_pending: int,
+        first: FailureInfo,
+        results_lost: bool = False,
     ):
         """Initialize a too-many-failures exception.
 
@@ -61,13 +66,22 @@ class TooManyFailuresException(MesaException):
             n_scenarios: the number of scenarios in the sweep
             n_pending: the number of runs that were not started
             first: the diagnostics of the first run that failed
+            results_lost: whether run_scenarios made the store itself, so the caller
+                can't get to the results. The message then says how to keep them.
         """
-        super().__init__(
+        message = (
             f"{n_failed} of {n_scenarios} runs failed, which is more than "
             f"max_failures allows, and {n_pending} runs were not started. First "
             f"error (while {first.origin.value}): {first.exception_type}: "
             f"{first.message}"
         )
+        if results_lost:
+            message += (
+                "\nThe results of this sweep are lost. To keep them next time, create "
+                "the store yourself and pass it in, for example with "
+                "store=InMemoryStore()."
+            )
+        super().__init__(message)
         self.n_failed = n_failed
         self.n_scenarios = n_scenarios
         self.n_pending = n_pending
