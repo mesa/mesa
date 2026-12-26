@@ -17,6 +17,7 @@ import numpy as np
 
 from mesa.agent import Agent
 from mesa.agentset import _HardKeyAgentSet
+from mesa.experimental.data_collection.agent_columns import AgentTables
 from mesa.experimental.data_collection.dataset import DataRegistry
 from mesa.experimental.mesa_signals import (
     HasEmitters,
@@ -82,6 +83,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         random: a seeded python.random number generator.
         rng: a seeded numpy.random.Generator
         scenario: the scenario instance containing model parameters
+        agent_tables: the NumPy columns of agent classes that declare
+            ``AgentColumn`` attributes (experimental);
+            ``model.agent_tables[MoneyAgent]`` is the table of a class
 
     Signals:
         The model sends these signals, which can be observed with ``observe``.
@@ -229,6 +233,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         # Employ this callback if you need to be notified of agent_removal regardless of signal state.
         self._agent_removal_callbacks: list[Callable[[A], None]] = []
+
+        # the NumPy columns of agent classes that declare AgentColumn attributes
+        self._agent_tables = AgentTables()
 
         self.data_registry = DataRegistry(model=self)
 
@@ -400,6 +407,24 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             "You are trying to set model.agents. In Mesa 3.0 and higher, this attribute is "
             "used by Mesa itself, so you cannot use it directly anymore."
             "Please adjust your code to use a different attribute name for custom agent storage."
+        )
+
+    @property
+    def agent_tables(self) -> AgentTables:
+        """The NumPy columns of agent classes that declare ``AgentColumn`` attributes.
+
+        ``model.agent_tables[MoneyAgent]`` is the table of the agents of a class
+        and of its subclasses, to read and write a column for all of them at
+        once. Experimental.
+        """
+        return self._agent_tables
+
+    @agent_tables.setter
+    def agent_tables(self, tables: Any) -> None:
+        raise AttributeError(
+            "You are trying to set model.agent_tables. This attribute is used by "
+            "Mesa itself for agents that declare AgentColumn attributes. Please "
+            "use a different attribute name."
         )
 
     @property
