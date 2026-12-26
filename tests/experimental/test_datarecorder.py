@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from mesa.agent import Agent
@@ -543,6 +544,72 @@ def test_file_recorders_reject_existing_output(tmp_path, recorder_class):
 
 
 @pytest.mark.parametrize(
+    ("recorder_class", "suffix", "storage_attributes"),
+    [
+        (JSONDataRecorder, "json", ("data",)),
+        (
+            ParquetDataRecorder,
+            "parquet",
+            ("buffers", "_buffered_rows", "_has_written"),
+        ),
+        (SQLDataRecorder, "sqlite", ("metadata",)),
+    ],
+)
+def test_failed_add_dataset_preserves_existing_output(
+    tmp_path, recorder_class, suffix, storage_attributes
+):
+    """A storage collision leaves a live recorder unchanged."""
+    model = MockModel(n=1)
+    model.model_val = 10
+    dataset = model.data_registry.datasets["model_data"]
+    path = tmp_path / f"model_data.{suffix}"
+    storage_options = (
+        {"db_path": str(path)}
+        if recorder_class is SQLDataRecorder
+        else {"output_dir": tmp_path}
+    )
+
+    original = recorder_class(
+        model, {"model_data": RecordingPolicy()}, **storage_options
+    )
+    original.collect()
+    assert original.get_table_dataframe("model_data")["model_val"].tolist() == [10]
+    if recorder_class is JSONDataRecorder:
+        original.save_to_json()
+    before = path.read_bytes()
+
+    recorder = recorder_class(model, if_exists="fail", **storage_options)
+    model.model_val = 99
+    for _ in range(2):
+        with pytest.raises(ValueError, match="already exists"):
+            recorder.add_dataset(dataset)
+
+    recorder.collect()
+    assert recorder.get_all_dataframes() == {}
+    if recorder_class is JSONDataRecorder:
+        recorder.save_to_json()
+    assert path.read_bytes() == before
+    assert all(not getattr(recorder, attr) for attr in storage_attributes)
+
+    valid_dataset = model.data_registry.track_model(
+        model, "other_data", fields=["model_val"]
+    )
+    recorder.add_dataset(valid_dataset)
+    recorder.collect()
+    frames = recorder.get_all_dataframes()
+    assert set(frames) == {"other_data"}
+    assert frames["other_data"]["model_val"].tolist() == [99]
+    if recorder_class is SQLDataRecorder:
+        assert original.get_table_dataframe("model_data").to_dict("records") == [
+            {"time": 0.0, "model_val": 10}
+        ]
+    else:
+        if recorder_class is JSONDataRecorder:
+            recorder.save_to_json()
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
     "recorder_class", [JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder]
 )
 def test_recorders_reject_invalid_if_exists(tmp_path, recorder_class):
@@ -794,6 +861,26 @@ def test_parquet_recorder_append_to_existing():
 
         df = recorder.get_table_dataframe("model_data")
         assert len(df) >= 2
+
+
+@pytest.mark.parametrize("directory", ["plain", "scenario=baseline", "model_val=1"])
+def test_parquet_recorder_ignores_partition_keys_in_path(tmp_path, directory):
+    """Directory names must not add or override columns on read or rewrite."""
+    model = MockModel(n=1)
+    output_dir = tmp_path / directory
+    recorder = ParquetDataRecorder(model, {"model_data": {}}, output_dir=output_dir)
+
+    model.step()
+    recorder.collect()
+    recorder.get_table_dataframe("model_data")  # Flush both times to disk.
+
+    model.model_val = 42
+    recorder.collect()  # Replace the snapshot at time 1.
+    df = recorder.get_table_dataframe("model_data")
+
+    expected = pa.table({"time": [0.0, 1.0], "model_val": [0, 42]})
+    assert pq.read_schema(output_dir / "model_data.parquet") == expected.schema
+    pd.testing.assert_frame_equal(df, expected.to_pandas())
 
 
 def test_parquet_recorder_replaces_existing_file_on_first_write(tmp_path):
@@ -1070,6 +1157,25 @@ def test_sql_recorder_store_empty_list():
     # Should handle gracefully (no table created)
     df = recorder.get_table_dataframe("empty_agents")
     assert len(df) == 0
+
+
+def test_sql_recorder_dataset_name_with_double_quote():
+    """A dataset name containing a double quote is escaped in SQL identifiers."""
+    model = Model()
+    MockAgent.create_agents(model, 2, [1.0, 2.0])
+    for agent in model.agents:
+        setattr(agent, 'siz"e', 3)
+    model.data_registry.track_agents(model.agents, 'we"ird', fields=["value", 'siz"e'])
+
+    recorder = SQLDataRecorder(model, {'we"ird': RecordingPolicy()}, db_path=":memory:")
+    recorder.collect()
+
+    df = recorder.get_table_dataframe('we"ird')
+    assert sorted(df["value"].tolist()) == [1.0, 2.0]
+    assert df['siz"e'].tolist() == [3, 3]
+    assert recorder.summary()['we"ird']["rows"] == 2
+    recorder.clear('we"ird')
+    assert len(recorder.get_table_dataframe('we"ird')) == 0
 
 
 def test_sql_recorder_numpy_with_time_column():
@@ -1929,6 +2035,175 @@ def test_table_dataset_overwrite_keeps_recorded_rows(recorder_cls, tmp_path):
     assert list(df["what"]) == list(df["time"])
 
 
+class StoppingModel(Model):
+    """Add a table row each step and stop at a chosen time."""
+
+    def __init__(
+        self, recorder_cls, output_dir, stop_at, policy=None, row_at_stop=True
+    ):
+        """Create the dataset, the recorder, and the event that stops the run."""
+        super().__init__(rng=42)
+        self.value = 0
+        self.events = self.data_registry.create_dataset(
+            TableDataSet, "events", fields=["what"]
+        )
+        self.data_registry.track_model(self, "state", fields=["value"])
+        kwargs = {
+            JSONDataRecorder: {"output_dir": output_dir},
+            ParquetDataRecorder: {"output_dir": output_dir},
+        }.get(recorder_cls, {})
+        config = {"events": policy or {}, "state": {}}
+        self.recorder = recorder_cls(self, config=config, **kwargs)
+        self.row_at_stop = row_at_stop
+        self.schedule_event(self._stop, at=stop_at)
+
+    def step(self):
+        """Add a row and change the tracked value."""
+        self.value += 1
+        self.events.add_row({"what": self.time})
+
+    def _stop(self):
+        """Add a row at the stop time, unless the test says not to, and end the run."""
+        if self.row_at_stop:
+            self.events.add_row({"what": self.time})
+        self.stop()
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_kept_when_the_run_stops_between_recording_times(
+    recorder_cls, tmp_path
+):
+    """A row added after the last recording time is kept at the stop time."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3, 3.5]
+    assert list(df["time"]) == [1, 2, 3, 3.5]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_kept_when_the_run_stops_before_the_run_until_time(
+    recorder_cls, tmp_path
+):
+    """Stopping early keeps the rows at the stop time, not at the run_until time."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.run_until(5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3, 3.5]
+    assert list(df["time"]) == [1, 2, 3, 3.5]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_kept_with_an_interval_longer_than_the_run(recorder_cls, tmp_path):
+    """The stop keeps the rows when no recording time comes after them."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5, policy={"interval": 5})
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3, 3.5]
+    assert list(df["time"]) == [3.5] * 4
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_not_kept_when_the_run_stops_before_start_time(
+    recorder_cls, tmp_path
+):
+    """Rows are not kept when the run stopped before the first recording time."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5, policy={"start_time": 5})
+    model.run_until(3.5)
+
+    assert len(model.recorder.get_table_dataframe("events")) == 0
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_not_kept_when_the_run_stops_after_end_time(recorder_cls, tmp_path):
+    """Rows added after end_time are not kept when the run stops past it."""
+    model = StoppingModel(
+        recorder_cls, tmp_path, stop_at=5, policy={"interval": 1, "end_time": 2}
+    )
+    model.run_until(5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2]
+    assert list(df["time"]) == [1, 2]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_keeps_no_extra_model_data(recorder_cls, tmp_path):
+    """Stopping between recording times adds no row for tracked model data."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("state")
+    assert list(df["time"]) == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_between_recording_times_with_no_new_rows_stores_nothing(
+    recorder_cls, tmp_path
+):
+    """A stop that comes with no new rows adds no row of its own."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5, row_at_stop=False)
+    model.run_until(3.5)
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1, 2, 3]
+    assert list(df["time"]) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_disabled_table_dataset_stores_nothing_at_the_stop(recorder_cls, tmp_path):
+    """A dataset disabled before the run ends keeps none of its rows."""
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.recorder.disable_dataset("events")
+    model.run_until(3.5)
+
+    assert len(model.recorder.get_table_dataframe("events")) == 0
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_at_a_recording_time_with_no_change_adds_no_rows(recorder_cls, tmp_path):
+    """With repeat_unchanged off, a stop at a recorded time stores nothing extra."""
+    model = StoppingModel(
+        recorder_cls,
+        tmp_path,
+        stop_at=99,
+        policy={"repeat_unchanged": False},
+        row_at_stop=False,
+    )
+    model.run_until(2)
+    model.stop()
+
+    df = model.recorder.get_table_dataframe("events")
+    assert list(df["what"]) == [1.0, 2.0]
+    assert list(df["time"]) == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_before_anything_ran_stores_no_rows(recorder_cls, tmp_path):
+    """With repeat_unchanged off, a stop at the first advance stores nothing."""
+    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+
+    model = StoppingModel(
+        recorder_cls,
+        tmp_path,
+        stop_at=99,
+        policy={"repeat_unchanged": False},
+        row_at_stop=False,
+    )
+
+    def on_advancing(signal):
+        model.stop()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.run_until(3)
+
+    assert model.time == 0.0
+    assert len(model.recorder.get_table_dataframe("events")) == 0
+
+
 @pytest.mark.parametrize("numpy_dataset", [False, True])
 def test_sql_empty_overwrite_survives_reopen(tmp_path, numpy_dataset):
     """An empty overwrite stays deleted after the database connection closes."""
@@ -2252,3 +2527,83 @@ def test_parquet_summary_counts_buffered_rows(tmp_path, existing_file):
     recorder.clear("agent_data")
 
     assert recorder.summary()["agent_data"]["rows"] == 0
+
+
+def test_state_first_read_by_the_recording_at_the_end():
+    """The final row is stored if it is the first read of a state with a threshold.
+
+    That read sets up the threshold, which can't schedule its event anymore.
+    """
+    from mesa.experimental.mesa_signals import HasEmitters  # noqa: PLC0415
+    from mesa.experimental.states import ContinuousState, Threshold  # noqa: PLC0415
+
+    class Battery(Agent, HasEmitters):
+        charge = ContinuousState(fallback_value=10.0, rate=-1.0)
+        empty = Threshold(charge, 0.0, "remove", "falling")
+
+    class Fleet(Model):
+        def deliver(self):
+            Battery(self)
+            self.stop()
+
+    model = Fleet(rng=1)
+    model.data_registry.track_agents(model.agents, "batteries", fields=["charge"])
+    recorder = DataRecorder(model, {"batteries": RecordingPolicy()})
+    model.schedule_event(model.deliver, at=3)
+    model.run_for(10)
+
+    data = recorder.get_table_dataframe("batteries")
+    assert data["time"].tolist() == [3.0]
+    assert data["charge"].tolist() == [10.0]
+
+
+def test_sql_data_recorder_close_and_context_manager(tmp_path):
+    """SQLDataRecorder.close() and context manager close the SQLite connection."""
+    import sqlite3  # noqa: PLC0415
+
+    db_path = str(tmp_path / "test.db")
+    model = Model(rng=1)
+
+    recorder = SQLDataRecorder(model, {}, db_path=db_path)
+    recorder.close()
+    recorder.close()  # idempotent
+    with pytest.raises(sqlite3.ProgrammingError):
+        recorder.conn.execute("SELECT 1")
+
+    with SQLDataRecorder(model, {}, db_path=db_path) as ctx_recorder:
+        assert ctx_recorder.conn.execute("SELECT 1").fetchone() == (1,)
+    with pytest.raises(sqlite3.ProgrammingError):
+        ctx_recorder.conn.execute("SELECT 1")
+
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        SQLDataRecorder(model, {}, db_path=db_path) as err_recorder,
+    ):
+        raise RuntimeError("boom")
+    with pytest.raises(sqlite3.ProgrammingError):
+        err_recorder.conn.execute("SELECT 1")
+
+
+def test_sql_data_recorder_model_continues_after_close(tmp_path):
+    """Model can keep running and stop after SQLDataRecorder.close()."""
+    import sqlite3  # noqa: PLC0415
+
+    db_path = str(tmp_path / "after_close.db")
+    model = Model(rng=1)
+    model.x = 1
+    model.data_registry.track_model(model, "d", "x")
+    recorder = SQLDataRecorder(model, {"d": RecordingPolicy()}, db_path=db_path)
+
+    model.run_for(2)
+    recorder.close()
+
+    model.x = 99
+    model.run_for(2)
+    model.stop()
+
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute("SELECT time, x FROM d ORDER BY time").fetchall()
+    finally:
+        conn.close()
+    assert rows == [(0.0, 1), (1.0, 1)]

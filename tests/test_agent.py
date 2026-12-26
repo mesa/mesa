@@ -583,7 +583,7 @@ def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
 
     if agent_cls is ContinuousSpaceAgent:
         space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
-        agent = TestAgent(space, model, position=(0.5, 0.5))
+        agent = TestAgent(model, space, position=(0.5, 0.5))
     else:
         agent = TestAgent(model)
         if agent_cls is not Agent:
@@ -628,7 +628,7 @@ def test_remove_preserves_membership_when_deregistration_fails(
 
     if agent_cls is ContinuousSpaceAgent:
         space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
-        agent = TestAgent(space, model, position=(0.5, 0.5))
+        agent = TestAgent(model, space, position=(0.5, 0.5))
     else:
         agent = TestAgent(model)
         if agent_cls is not Agent:

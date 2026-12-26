@@ -9,7 +9,11 @@ import pytest
 
 from mesa.agent import Agent, AgentSet
 from mesa.experimental.data_collection import AgentColumn
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.mesa_signals import (
+    ModelSignals,
+    ObservableSignals,
+    computed_property,
+)
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
 from mesa.time import EventGeneratorState, Priority, Schedule
@@ -95,6 +99,47 @@ def test_stop_outside_a_run_ends_it_immediately():
     assert ended == [1]
 
 
+def test_explicit_stop_after_step_requests_stop_and_raises():
+    """A failed step must not disable an explicit stop."""
+
+    class FailingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("step failed")
+
+    model = FailingModel()
+    on_ended = Mock()
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    with pytest.raises(ValueError, match="step failed"):
+        model.run_for(10)
+
+    model.stop()
+    assert model.stopped
+    assert model.time == 1.0
+    model.stop()
+    on_ended.assert_called_once()
+
+
+def test_running_points_to_stop():
+    """A Mesa 3 model that sets running to False raises instead of running on."""
+
+    class SelfStopping(Model):
+        def __init__(self):
+            super().__init__()
+            self.running = True
+
+        def step(self):
+            self.running = False
+
+    model = SelfStopping()
+    with pytest.raises(AttributeError, match=r"model\.stop\(\)"):
+        model.run_for(10)
+    assert model.time == 1
+    with pytest.raises(AttributeError, match=r"model\.stopped"):
+        _ = model.running
+
+
 def test_stop_skips_the_rest_of_the_current_time():
     """An event still due at the stopping time does not run."""
     model = Model()
@@ -137,6 +182,44 @@ def test_stopped_model_stays_readable():
     assert model.time == 2.0
     assert len(model.agents) == 3
     assert model.agents[0].model is model
+
+
+def test_scheduling_on_a_stopped_model_raises():
+    """Nothing can be scheduled on a stopped model, because it would never run."""
+    model = Model()
+    generator = model.schedule_recurring(model.remove_all_agents, Schedule(interval=5))
+    generator.pause()
+    model.stop()
+    n_events = len(model._event_list)
+
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.schedule_event(model.remove_all_agents, after=1)
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.schedule_recurring(model.remove_all_agents, Schedule())
+    with pytest.raises(RuntimeError, match="stopped model"):
+        generator.resume()
+
+    assert len(model._event_list) == n_events
+    assert generator.is_paused
+    generator.cancel()  # cleaning up still works
+    model.remove_all_agents()
+
+
+def test_event_that_stops_the_model_can_still_schedule():
+    """The event that calls stop() finishes normally; what it schedules never runs."""
+    model = Model()
+    later = Mock()
+
+    def last_event():
+        model.stop()
+        model.schedule_event(later, after=0)
+
+    model.schedule_event(last_event, at=2)
+    model.run_for(5)
+
+    assert model.stopped
+    assert model.time == 2.0
+    later.assert_not_called()
 
 
 def test_step_continues_after_exception():
@@ -351,6 +434,71 @@ def test_creating_a_model_sends_no_time_signal():
     model.step()
 
     assert calls == [({"old": 0.0, "new": 1.0}, 1)]
+
+
+def test_model_time_cannot_be_set():
+    """Assigning model.time raises, and leaves the time as it is."""
+
+    class LateStart(Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.time = 100
+
+    with pytest.raises(AttributeError, match="can't be set"):
+        LateStart()
+
+    model = Model()
+    model.run_until(2)
+    with pytest.raises(AttributeError, match="can't be set"):
+        model.time = 0
+    with pytest.raises(AttributeError, match="can't be set"):
+        model.time += 1
+    assert model.time == 2.0
+
+
+def test_model_class_cannot_define_its_own_time():
+    """A model class with its own time is refused, also if a parent class defines it."""
+
+    class Dated:
+        time = 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class OwnAttribute(Model):
+            time = 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class OwnProperty(Model):
+            @property
+            def time(self):
+                return 0
+
+    with pytest.raises(TypeError, match="can't define its own time"):
+
+        class FromParent(Dated, Model):
+            pass
+
+    class OnlyAnnotated(Model):
+        time: float
+
+    model = OnlyAnnotated(rng=1)
+    model.run_for(2)
+    assert model.time == 2
+
+
+def test_computed_property_follows_model_time():
+    """A computed property that reads model.time is updated when time moves."""
+
+    class Clock(Model):
+        @computed_property
+        def year(self):
+            return 2020 + self.time
+
+    model = Clock()
+    assert model.year == 2020.0
+    model.run_until(3)
+    assert model.year == 2023.0
 
 
 def test_time_advancing_is_sent_before_time_changes():

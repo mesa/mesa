@@ -103,6 +103,22 @@ class Agent[M: Model]:
     def remove(self) -> None:
         """Remove and delete the agent from the model.
 
+        Deregisters the agent from ``model.agents`` and ``model.agents_by_type``,
+        and takes it out of its locations. It does not touch any other reference
+        to the agent. As long as something still refers to it, such as another
+        agent's attribute, a list or a dict, Python cannot free the agent. It then
+        also stays in every ``AgentSet`` you created yourself, and ``do`` and
+        ``shuffle_do`` on such a set still call it.
+
+        Cleaning up those references when an agent is removed is part of
+        implementing the model, for example::
+
+            def remove(self):
+                if self.partner is not None:
+                    self.partner.partner = None
+                self.model.herd.discard(self)
+                super().remove()
+
         Handlers the agent subscribed with ``observe`` are not unsubscribed. They
         keep running for as long as anything still holds the agent, so an agent
         that observes something should stop observing it when it is removed::

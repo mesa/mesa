@@ -255,6 +255,12 @@ class ContinuousState(BaseObservable):
         """Re-evaluate the rate and second-order rate together so they never drift."""
         comp_state = state.get("rate_computed")
         if comp_state is not None and comp_state.is_dirty:
+            # The old rate applied until now. A rate without a value was never
+            # evaluated, and applies from the start.
+            if comp_state.value is not None:
+                now = instance.model.peek("time", 0.0)
+                state["base_value"] = self._extrapolate(state, now - state["last_time"])
+                state["last_time"] = now
             state["current_rate"] = self._evaluate_rate(instance)
             state["second_order_rate"] = self._find_chained_rate(comp_state, instance)
 
@@ -580,7 +586,8 @@ class Threshold:
 
             future_crossings.append((t, v_cross))
 
-        if not future_crossings:
+        # On a stopped model time doesn't advance anymore, so nothing is crossed
+        if not future_crossings or instance.model.stopped:
             self._never_crosses(instance)
         else:
             time_to_cross, v_cross = min(future_crossings)

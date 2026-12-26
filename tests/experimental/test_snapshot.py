@@ -22,7 +22,11 @@ from mesa.experimental.data_collection import (
     SQLDataRecorder,
     TableDataSet,
 )
-from mesa.experimental.data_collection.snapshot import to_arrow_array, to_arrow_type
+from mesa.experimental.data_collection.snapshot import (
+    ColumnTypeError,
+    to_arrow_array,
+    to_arrow_type,
+)
 
 
 class Color(enum.Enum):
@@ -172,6 +176,62 @@ def test_nan_in_numpy_and_arrow_columns_is_missing():
     values = np.array([1.0, np.nan])
     assert to_arrow_array(values, pa.null()).to_pylist() == [1.0, None]
     assert to_arrow_array(pa.array(values), pa.null()).to_pylist() == [1.0, None]
+
+
+@pytest.mark.parametrize("target", [pa.string(), pa.int64(), pa.bool_()])
+def test_nan_only_python_column_is_rejected_for_non_float_schema(target):
+    """A Python column of only NaN still has float type, so non-float schemas reject it."""
+    with pytest.raises(ColumnTypeError):
+        to_arrow_array([math.nan], target)
+    with pytest.raises(ColumnTypeError):
+        to_arrow_array([None, math.nan], target)
+
+
+def test_python_ints_with_nan_keep_float_type():
+    """Mixing ints with NaN infers float64 instead of silently narrowing to int64."""
+    array = to_arrow_array([1, math.nan], pa.null())
+    assert array.type == pa.float64()
+    assert array.to_pylist() == [1.0, None]
+
+    with pytest.raises(ColumnTypeError):
+        to_arrow_array([1, math.nan], pa.int64())
+
+
+def test_python_float32_nan_becomes_missing():
+    """A Python list with np.float32 NaN becomes a missing value instead of NaN."""
+    array = to_arrow_array([np.float32("nan")], pa.null())
+    assert array.type == pa.float64()
+    assert array.null_count == 1
+    assert array.to_pylist() == [None]
+
+
+def test_int_column_turning_nan_mentions_none(model):
+    """When an integer attribute becomes NaN, the error message mentions None."""
+    first = next(iter(model.agents))
+    first.wealth = 1
+    dataset = AgentDataSet("walkers", model.agents, fields="wealth")
+    dataset.take_snapshot(0)
+
+    first.wealth = math.nan
+    with pytest.raises(TypeError, match="use None for a missing value"):
+        dataset.take_snapshot(1)
+
+
+def test_python_ints_with_nan_allow_later_float_in_dataset(model):
+    """An untyped dataset column starting with int and NaN accepts floats later."""
+    first, second, third = model.agents
+    first.wealth = 1
+    second.wealth = math.nan
+    third.wealth = None
+    dataset = AgentDataSet("walkers", model.agents, fields="wealth")
+
+    initial = dataset.take_snapshot(0)
+    assert initial.schema.field("wealth").type == pa.float64()
+    assert initial.column("wealth").to_pylist() == [1.0, None, None]
+
+    first.wealth = 1.5
+    later = dataset.take_snapshot(1)
+    assert later.column("wealth").to_pylist() == [1.5, None, None]
 
 
 def test_column_with_only_missing_values_gets_its_type_later(model):

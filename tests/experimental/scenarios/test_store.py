@@ -54,6 +54,24 @@ def test_store_mark_succeeded(populated_store):
     assert "results" in output
 
 
+def test_store_retrieve_output_returns_copy(populated_store):
+    """Mutating a retrieved dict or DataFrame does not mutate stored output."""
+    store, scenarios = populated_store
+    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
+    writer = store.writer()
+    outcome = {"results": pd.DataFrame({"x": [1]})}
+    ref = writer.to_reference(run_id, outcome)
+    store.mark_succeeded(ref)
+
+    output = store.retrieve_output(run_id)
+    output["results"]["x"] = 999
+    output["extra"] = pd.DataFrame({"y": [2]})
+
+    reloaded = store.retrieve_output(run_id)
+    assert list(reloaded.keys()) == ["results"]
+    assert reloaded["results"]["x"].tolist() == [1]
+
+
 def test_store_retrieve_output_pending_raises(populated_store):
     """Test the retrieve output of the store while status is pending."""
     store, scenarios = populated_store
