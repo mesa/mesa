@@ -103,13 +103,33 @@ def test_write_scenarios_fails_if_store_json_already_exists(
         disk_store.write_scenarios(scenario_list, basic_config)
 
 
+def test_write_scenarios_refuses_the_status_log_of_another_sweep(
+    tmp_path, scenario_list, basic_config
+):
+    """Old results don't count for a new sweep if only the log was left behind."""
+    with DiskStore(tmp_path) as store:
+        run_scenarios(scenario_list, basic_config, store=store, progress=False)
+    (tmp_path / store_metadata.STORE_MANIFEST).unlink()
+    (tmp_path / store_metadata.SCENARIOS_MANIFEST).unlink()
+
+    with (
+        DiskStore(tmp_path) as store,
+        pytest.raises(FileExistsError, match="resume_scenarios"),
+    ):
+        run_scenarios(scenario_list, basic_config, store=store, progress=False)
+    assert not (tmp_path / store_metadata.SCENARIOS_MANIFEST).exists()
+
+
 def test_write_scenarios_records_provenance(disk_store, scenario_list, basic_config):
     """Provenance in store.json is populated via config.model_class."""
     disk_store.write_scenarios(scenario_list, basic_config)
 
     manifest = store_metadata.read_store_manifest(disk_store.store_dir)
-    assert "mesa_version" in manifest["provenance"]
-    assert "created_at" in manifest["provenance"]
+    (session,) = manifest["sessions"]
+    assert session["id"] == disk_store.session
+    assert "mesa_version" in session["provenance"]
+    assert "created_at" in session["provenance"]
+    assert manifest["config"] == basic_config.describe()
 
 
 # ============================================================
@@ -136,7 +156,7 @@ def test_mark_succeeded_writes_through_to_status_log(populated_disk_store):
     assert store.check_status(run_id) == Status.SUCCEEDED
     logged = store_metadata.read_status(store.store_dir)
     assert logged[run_id] == store_metadata.StatusEntry(
-        Status.SUCCEEDED, None, store.session
+        Status.SUCCEEDED, None, store.session, {"results": 1}
     )
 
 
@@ -149,7 +169,7 @@ def test_mark_failed_writes_through_to_status_log(populated_disk_store):
     store.mark_failed(run_id, failure)
 
     assert store.check_status(run_id) == Status.FAILED
-    logged_status, logged_failure, logged_session = store_metadata.read_status(
+    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
         store.store_dir
     )[run_id]
     assert logged_status == Status.FAILED
@@ -166,7 +186,7 @@ def test_mark_aborted_writes_through_to_status_log(populated_disk_store):
     store.mark_aborted(run_id, failure)
 
     assert store.check_status(run_id) == Status.ABORTED
-    logged_status, logged_failure, logged_session = store_metadata.read_status(
+    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
         store.store_dir
     )[run_id]
     assert logged_status == Status.ABORTED
@@ -410,7 +430,7 @@ def test_from_directory_rejects_mismatched_store_format_version(
 # If test_store_layout only passes after changing this, the storage format has
 # changed, so raise STORE_FORMAT_VERSION (and "version" here) as well.
 STORE_LAYOUT = {
-    "version": 4,
+    "version": 5,
     "files": {
         "store.json",
         "scenarios.json",
@@ -420,8 +440,11 @@ STORE_LAYOUT = {
     "store.json": {
         "store_format_version",
         "sessions",
+        "sessions.id",
+        "sessions.provenance",
         "durability",
-        "provenance",
+        "config",
+        "schemas",
     },
     "scenarios.json": {
         "scenario_id",
@@ -449,6 +472,8 @@ STORE_LAYOUT = {
         "replication_id",
         "status",
         "session",
+        "rows",
+        "rows.results",
         "failure",
         "failure.origin",
         "failure.exception_type",
@@ -481,8 +506,11 @@ def test_store_layout(tmp_path):
         run_scenarios(scenarios, config, store=store)
 
     manifest = json.loads((tmp_path / "store.json").read_text())
+    (manifest["sessions"],) = manifest["sessions"]
     # informational only, and what it holds depends on where the model lives
-    manifest["provenance"] = None
+    manifest["sessions"]["provenance"] = None
+    # depends on the attributes of the RunConfiguration
+    manifest["config"] = None
     entries = json.loads((tmp_path / "scenarios.json").read_text())
     lines = (tmp_path / "status.log").read_text().splitlines()
     (worker_file,) = tmp_path.glob("outputs/results/*")

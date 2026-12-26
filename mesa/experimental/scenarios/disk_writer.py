@@ -48,7 +48,7 @@ uuid whenever the writer's current file already exists. A writer can therefore
 leave several files per output, which the reader handles like any other files
 of the session.
 
-Data is written where it is produced; only a key-only ``DiskReference`` crosses back
+Data is written where it is produced; only a small ``DiskReference`` crosses back
 to the root. That is the whole point of a worker-side writer.
 
 The module-level stream registry (``_STREAMS``/``_SINKS``/``_SCHEMAS`` below)
@@ -139,7 +139,7 @@ import re
 import socket
 import uuid
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -400,14 +400,16 @@ def _close_session_streams(session: str) -> None:
 
 @dataclass(frozen=True)
 class DiskReference:
-    """Key-only reference to a run's persisted outcome.
+    """Small reference to a run's persisted outcome.
 
-    Carries no path and no payload: the data lives in this worker's Arrow
+    Carries only the run's identity and the number of rows it wrote to each
+    output, but no path and no payload: the data lives in this worker's Arrow
     files, and retrieval is a filter on the whole-sweep read by ``run_id``.
     Pickleable and tiny, so returning the data as payload to the root is redundant.
     """
 
     run_id: RunId
+    rows: dict[str, int] = field(default_factory=dict, hash=False)
 
     @property
     def payload(self) -> None:
@@ -501,7 +503,7 @@ class DiskStreamWriter:
     def to_reference(
         self, run_id: RunId, outcome: dict[str, pd.DataFrame]
     ) -> DiskReference:
-        """Persist a run's outcome and return a key-only reference.
+        """Persist a run's outcome and return a small reference.
 
         Validates every named output first, then writes every output — the
         check is atomic across the whole outcome, so a run either contributes a
@@ -561,7 +563,7 @@ class DiskStreamWriter:
             for name in batches:
                 self._sync_stream(name)
 
-        return DiskReference(run_id)
+        return DiskReference(run_id, {n: b.num_rows for n, b in batches.items()})
 
     @staticmethod
     def _validate_name(name: str) -> None:
@@ -766,6 +768,9 @@ class DiskStreamWriter:
 
     def _append(self, name: str, batch: pa.RecordBatch) -> None:
         """Append one batch to this worker's stream for ``name``.
+
+        A run is always written as one batch per output. ``DiskStore`` relies
+        on that when it counts the rows of each run.
 
         Opens the stream lazily on first write, fixing the per-worker schema to
         this batch's schema. Schema stability was already checked in

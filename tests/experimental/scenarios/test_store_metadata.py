@@ -7,6 +7,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+from enum import Enum, IntEnum, StrEnum
 
 import numpy as np
 import pytest
@@ -78,8 +79,7 @@ def test_write_and_read_store_manifest(tmp_path):
     assert (tmp_path / STORE_MANIFEST).exists()
     manifest = read_store_manifest(tmp_path)
     assert manifest["store_format_version"] == STORE_FORMAT_VERSION
-    assert manifest["sessions"] == ["s1"]
-    assert manifest["provenance"] == {"note": "hello"}
+    assert manifest["sessions"] == [{"id": "s1", "provenance": {"note": "hello"}}]
 
 
 def test_write_store_manifest_defaults_provenance_to_empty_dict(tmp_path):
@@ -87,7 +87,7 @@ def test_write_store_manifest_defaults_provenance_to_empty_dict(tmp_path):
     write_store_manifest(tmp_path, session="s1")
 
     manifest = read_store_manifest(tmp_path)
-    assert manifest["provenance"] == {}
+    assert manifest["sessions"] == [{"id": "s1", "provenance": {}}]
 
 
 def test_write_store_manifest_fails_if_already_exists(tmp_path):
@@ -98,7 +98,7 @@ def test_write_store_manifest_fails_if_already_exists(tmp_path):
         write_store_manifest(tmp_path, session="s2")
 
     # the original manifest is untouched
-    assert read_store_manifest(tmp_path)["sessions"] == ["s1"]
+    assert [s["id"] for s in read_store_manifest(tmp_path)["sessions"]] == ["s1"]
 
 
 def test_add_session_appends_and_preserves_rest_of_manifest(tmp_path):
@@ -106,12 +106,15 @@ def test_add_session_appends_and_preserves_rest_of_manifest(tmp_path):
     write_store_manifest(tmp_path, session="s1", provenance={"note": "hello"})
 
     add_session(tmp_path, "s2")
-    add_session(tmp_path, "s3")
+    add_session(tmp_path, "s3", {"note": "bye"})
 
     manifest = read_store_manifest(tmp_path)
-    assert manifest["sessions"] == ["s1", "s2", "s3"]
+    assert manifest["sessions"] == [
+        {"id": "s1", "provenance": {"note": "hello"}},
+        {"id": "s2", "provenance": {}},
+        {"id": "s3", "provenance": {"note": "bye"}},
+    ]
     assert manifest["store_format_version"] == STORE_FORMAT_VERSION
-    assert manifest["provenance"] == {"note": "hello"}
 
     # the atomic-rewrite temp file never lingers
     assert not (tmp_path / (STORE_MANIFEST + ".tmp")).exists()
@@ -404,6 +407,69 @@ def test_scenarios_manifest_casts_numpy_scalars_to_python_native(tmp_path):
     assert restored.count == 3
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        (1, 2),
+        (),
+        [(1, 2), [3, (4,)]],
+        {1: 0.5, 2: 0.9},
+        {1: "number", "1": "text"},
+        {True: 1, None: 2, 1.5: 3},
+        {(0, 1): {"a": (1,)}},
+        {"a": [1, 2], "b": {}},
+        {"__tuple__": 1},
+        {"__dict__": [[1, 2]]},
+    ],
+    ids=str,
+)
+def test_scenarios_manifest_keeps_tuples_and_dict_keys(tmp_path, value):
+    """Parameters that JSON would change come back with the same types."""
+    write_scenarios_manifest(tmp_path, [Scenario(rng=1, value=value)])
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+    # repr also sees the difference between 1 and True, and the order of a dict
+    assert repr(restored.value) == repr(value)
+
+
+def test_scenarios_manifest_converts_numpy_scalars_inside_parameters(tmp_path):
+    """NumPy scalars become Python numbers, also in tuples and as keys."""
+    value = {np.int64(1): (np.float64(0.5), np.int32(2))}
+    write_scenarios_manifest(tmp_path, [Scenario(rng=1, value=value)])
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+    assert repr(restored.value) == "{1: (0.5, 2)}"
+
+
+class _Policy(StrEnum):
+    LOCKDOWN = "lockdown"
+
+
+class _Level(IntEnum):
+    HIGH = 3
+
+
+class _Color(Enum):
+    RED = "red"
+
+
+@pytest.mark.parametrize("member", [_Policy.LOCKDOWN, _Level.HIGH, _Color.RED], ids=str)
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda member: member,
+        lambda member: [1, member],
+        lambda member: (member,),
+        lambda member: {member: 1},
+        lambda member: {"a": {"b": member}},
+    ],
+    ids=["itself", "list", "tuple", "key", "nested"],
+)
+def test_scenarios_manifest_rejects_enum_members(tmp_path, member, wrap):
+    """They would come back as text or a number, so the model could act differently."""
+    with pytest.raises(TypeError, match="is a member of an enum"):
+        write_scenarios_manifest(tmp_path, [Scenario(rng=1, value=wrap(member))])
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_scenarios_manifest_rejects_numpy_array_parameters(tmp_path):
     """Array entropy support does not change parameter serialization."""
     scenario = Scenario(rng=42, values=np.array([1, 2]))
@@ -461,7 +527,7 @@ def test_append_and_read_status_basic(tmp_path):
     result = read_status(tmp_path)
 
     assert result[run_ok] == StatusEntry(Status.SUCCEEDED, None, "s0")
-    status, recovered_failure, _ = result[run_bad]
+    status, recovered_failure, _, _ = result[run_bad]
     assert status == Status.FAILED
     assert recovered_failure == failure
 
@@ -496,6 +562,17 @@ def test_read_status_tolerates_torn_final_line(tmp_path):
     assert result[RunId(0, -1)] == StatusEntry(Status.SUCCEEDED, None, "s0")
     assert result[RunId(1, -1)].status == Status.FAILED
     assert RunId(2, -1) not in result
+
+
+def test_read_status_drops_a_last_line_without_newline(tmp_path):
+    """Such a line is dropped even if it's complete, as opening the log does."""
+    append_status(tmp_path, RunId(0, -1), Status.SUCCEEDED)
+    append_status(tmp_path, RunId(1, -1), Status.SUCCEEDED)
+    path = tmp_path / STATUS_LOG
+    path.write_bytes(path.read_bytes().removesuffix(b"\n"))
+
+    with pytest.warns(UserWarning, match="torn"):
+        assert set(read_status(tmp_path)) == {RunId(0, -1)}
 
 
 def test_status_log_cuts_off_a_torn_tail_before_appending(tmp_path):

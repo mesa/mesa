@@ -52,6 +52,28 @@ class RunRecord:
     failure: FailureInfo | None = None
 
 
+def check_same_config(stored: dict[str, Any], current: dict[str, Any]) -> None:
+    """Raise if a store with runs of one config is used with another config.
+
+    Args:
+        stored: ``RunConfiguration.describe()`` of the config of the sweep.
+        current: ``RunConfiguration.describe()`` of the config to use now.
+
+    Raises:
+        ValueError: if the two differ.
+    """
+    differences = [
+        f"{name} was {stored.get(name)!r} and is now {current.get(name)!r}"
+        for name in {**stored, **current}
+        if stored.get(name) != current.get(name)
+    ]
+    if differences:
+        raise ValueError(
+            "a store can only hold the results of one config, but "
+            + "; ".join(differences)
+        )
+
+
 @runtime_checkable
 class Writer(Protocol):
     """Worker-side handle that produces references.
@@ -107,6 +129,24 @@ class Store(Protocol):
 
     def read_scenarios(self) -> list[Scenario]:
         """Return the recorded scenarios."""
+        ...
+
+    def start_session(self, config: RunConfiguration) -> None:
+        """Prepare the store for resuming a sweep, before any run is repeated.
+
+        Raises a ``ValueError``, without changing the store, if ``config``
+        differs from the one the sweep was started with (see
+        ``check_same_config``). A store that can lose the data of runs that
+        succeeded should mark those runs as pending here.
+        """
+        ...
+
+    def mark_pending(self, run_id: RunId) -> None:
+        """Record that a run still has to be done, so it can be repeated.
+
+        For a run to be marked, the scenario should first have been registered via write_scenarios.
+
+        """
         ...
 
     def mark_succeeded(self, ref: Reference) -> None:
@@ -195,6 +235,7 @@ class InMemoryStore:
     def __init__(self):
         """Initialize in-memory store."""
         self._runs: dict[RunId, RunRecord] = {}
+        self._config: dict[str, Any] = {}
 
     def _get_record(self, run_id: RunId) -> RunRecord:
         """Look up a record or raise ScenarioNotFoundException."""
@@ -231,10 +272,26 @@ class InMemoryStore:
     ) -> None:
         """Record the full ensemble of scenarios before dispatch.
 
-        ``config`` is unused: the in-memory store records nothing durable and
-        so has no provenance to derive from it. Accepted only to satisfy the
-        ``Store`` protocol.
+        Only a description of ``config`` is kept, to check that the sweep is
+        resumed with the same one.
+
+        You can add scenarios to a store that already holds others, for example
+        more replications, as long as you use the same config.
+
+        Raises:
+            ValueError: if the store already holds one of the scenarios, or
+                scenarios of another config.
         """
+        description = config.describe()
+        if self._runs:
+            check_same_config(self._config, description)
+        run_ids = {RunId(s.scenario_id, s.replication_id) for s in scenarios}
+        if known := run_ids & self._runs.keys():
+            raise ValueError(
+                f"the store already holds {len(known)} of these scenarios. Use "
+                "resume_scenarios to continue a sweep, or a new store to start again"
+            )
+        self._config = description
         for scenario in scenarios:
             key = RunId(scenario.scenario_id, scenario.replication_id)
             self._runs[key] = RunRecord(scenario=scenario)
@@ -242,6 +299,22 @@ class InMemoryStore:
     def read_scenarios(self) -> list[Scenario]:
         """Return the recorded scenarios."""
         return [r.scenario for r in self._runs.values()]
+
+    def start_session(self, config: RunConfiguration) -> None:
+        """Prepare the store for resuming a sweep, before any run is repeated.
+
+        Raises:
+            ValueError: if ``config`` differs from the one the sweep was
+                started with.
+        """
+        check_same_config(self._config, config.describe())
+
+    def mark_pending(self, run_id: RunId) -> None:
+        """Record that a run still has to be done, so it can be repeated."""
+        record = self._get_record(run_id)
+        record.status = Status.PENDING
+        record.output = None
+        record.failure = None
 
     def mark_succeeded(self, ref: Reference) -> None:
         """Record that a run completed and its outcome was received."""
