@@ -98,13 +98,13 @@ def test_jump_undone_before_the_event(model):
 
 
 def test_past_the_limit_at_creation(model):
-    """A threshold waits for the value to reach the limit from the other side."""
+    """A threshold fires at creation, and again at the next crossing."""
     sheep = Sheep(model, energy=20)
     model.run_for(5)
-    assert sheep.fired == []
+    assert sheep.fired == [(0, 20)]
     sheep.energy.value = 30
     model.run_for(20)
-    assert sheep.fired == [(15, 20)]
+    assert sheep.fired == [(0, 20), (15, 20)]
 
 
 def test_change_limit(model):
