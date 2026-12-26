@@ -889,6 +889,133 @@ def test_scenario_post_init():
         scenario.area = 5
 
 
+def test_scenario_copies_start_from_the_given_values():
+    """__post_init__ gets the value that was given, not its own result."""
+
+    class City(Scenario):
+        tax: float = 20
+        people: int = 10
+
+        def __post_init__(self):
+            self.tax = self.tax / 100
+            if self.people > 5:
+                self.crowded = True
+
+        @functools.cached_property
+        def double(self):
+            return 2 * self.people
+
+    for scenario in (City(rng=42), City(rng=42, tax=20)):
+        assert scenario.double == 20
+        loaded = City.from_dict(json.loads(json.dumps(scenario.to_dict())))
+        for item in (scenario, copy.deepcopy(scenario), loaded):
+            assert dict(item) == {
+                "tax": 0.2,
+                "people": 10,
+                "crowded": True,
+                "double": 20,
+            }
+            first, second = item.spawn_replications(2)
+            assert first.tax == second.tax == 0.2
+            assert copy.deepcopy(first).tax == 0.2
+
+
+def test_scenario_copies_do_not_share_a_default_that_can_change():
+    """The default_factory is called again for each replication."""
+
+    class City(Scenario):
+        roads: list = dataclasses.field(default_factory=list)
+
+        def __post_init__(self):
+            self.roads.append("main road")
+
+    scenario = City(rng=42)
+    loaded = City.from_dict(json.loads(json.dumps(scenario.to_dict())))
+    copies = [*scenario.spawn_replications(2), loaded, *loaded.spawn_replications(2)]
+    copies[0].roads.append("A1")
+
+    assert copies[0].roads == ["main road", "A1"]
+    for item in (scenario, *copies[1:]):
+        assert item.roads == ["main road"]
+
+
+def test_scenario_loads_random_numbers_of_post_init():
+    """A loaded scenario has the values of the run, and its next random numbers."""
+
+    class City(Scenario):
+        size: int = 10
+
+        def __post_init__(self):
+            self.start = self.rng.random(self.size).tolist()
+
+    scenario = City(rng=42)
+    data = json.loads(json.dumps(scenario.to_dict()))
+    loaded = City.from_dict(data)
+    assert loaded.start == scenario.start
+    assert loaded.rng.random() == scenario.rng.random()
+
+    first, second = scenario.spawn_replications(2)
+    assert first.start != second.start
+    assert [r.start for r in loaded.spawn_replications(2)] == [
+        first.start,
+        second.start,
+    ]
+
+
+@pytest.mark.parametrize("name", ["rng", "seed", "scenario_id", "seed_sequence"])
+@pytest.mark.parametrize("hint", [True, False])
+def test_scenario_reserved_names(name, hint):
+    """A subclass can't replace what Mesa uses, or have a seed that does nothing."""
+    body = {name: 42, "__annotations__": {name: int} if hint else {}}
+    with pytest.raises(TypeError, match=f"City can't have an attribute '{name}'"):
+        type("City", (Scenario,), body)
+
+    parent = type("Parent", (), body)
+    if hint:
+        with pytest.raises(TypeError, match=f"City can't have an attribute '{name}'"):
+            type("City", (parent, Scenario), {})
+
+
+def test_scenario_seed_is_no_parameter():
+    """It would be ignored, so the error says to use rng."""
+
+    class City(Scenario):
+        people: int = 10
+
+    for scenario_class in (Scenario, City):
+        with pytest.raises(TypeError, match=r"no parameter 'seed'. Use rng"):
+            scenario_class(seed=42)
+
+    data = Scenario(rng=42).to_dict()
+    data["parameters"]["seed"] = 1
+    assert dict(Scenario.from_dict(data)) == {"seed": 1}
+
+
+def test_scenario_with_dataclass_decorator():
+    """The decorator would replace __init__, so the error says to remove it."""
+
+    @dataclasses.dataclass(kw_only=True)
+    class City(Scenario):
+        people: int = 10
+
+    class Town(City):
+        pass
+
+    for scenario_class in (City, Town):
+        with pytest.raises(TypeError, match="City has the @dataclass decorator"):
+            scenario_class(rng=42)
+
+    @dataclasses.dataclass
+    class Moving:
+        speed: float = 1.0
+
+    class Fast(Moving, Scenario):
+        pass
+
+    with pytest.raises(TypeError, match="Moving has the @dataclass decorator"):
+        Fast(rng=42)
+
+
 def test_scenario_loads_a_removed_parameter():
     """A saved scenario keeps a value that its class doesn't declare anymore."""
 

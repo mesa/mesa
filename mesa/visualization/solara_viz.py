@@ -611,7 +611,10 @@ def _build_model_init_kwargs(
                 scenario_kwargs["rng"] = kwargs.pop("rng")
             if isinstance(model_parameters.get("scenario"), Scenario):
                 scenario_kwargs.setdefault("rng", scenario.rng)
-            kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
+            rng = scenario_kwargs.pop("rng", None)
+            kwargs["scenario"] = scenario_class._create_from(
+                {**scenario._given, **scenario_kwargs}, rng=rng
+            )
     else:
         kwargs = {**model_parameters}
 

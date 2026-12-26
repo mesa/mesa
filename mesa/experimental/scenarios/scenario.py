@@ -118,8 +118,13 @@ class Scenario:
     - Use ``dataclasses.field(default_factory=list)`` for a default that can be
       changed, such as a list, so that scenarios don't share it.
     - ``__post_init__`` is called at the end of initialisation, to check values or to
-      set attributes that follow from them. It is also called for each replication.
+      set attributes that follow from them. It is also called for each replication,
+      which starts from the values that were given.
     - Any other parameter raises an error.
+
+    The names ``rng``, ``scenario_id``, ``replication_id`` and ``seed_sequence`` are used
+    by Mesa, so a subclass can't use them. The same holds for ``seed``, because it would
+    not seed anything. Give the seed when you create a scenario, as ``rng=42``.
 
     There are three differences. You don't add the ``@dataclass`` decorator, all
     parameters are keyword-only, and a subclass can change an inherited default without
@@ -145,6 +150,7 @@ class Scenario:
         "__dict__",
         "_frozen",
         "_generator_class",
+        "_given",
         "_replications_spawned",
         "replication_id",
         "rng",
@@ -159,7 +165,37 @@ class Scenario:
         cls._declare_inherited_parameters()
         # Scenario keeps its own __init__, so this only collects the fields
         dataclasses.dataclass(cls, init=False, repr=False, eq=False, kw_only=True)
+        cls._check_reserved_names()
         cls._warn_for_ignored_attributes()
+
+    def __new__(cls, *args, **kwargs):
+        """Explain what is wrong if the ``__init__`` of a dataclass is in the way."""
+        owner = next(base for base in cls.__mro__ if "__init__" in vars(base))
+        params = vars(owner).get("__dataclass_params__")
+        if params is not None and params.init:
+            raise TypeError(
+                f"{owner.__name__} has the @dataclass decorator, which replaces the "
+                f"__init__ of Scenario. Remove the decorator, because every subclass "
+                f"of Scenario already is a dataclass."
+            )
+        return super().__new__(cls)
+
+    @classmethod
+    def _check_reserved_names(cls):
+        """Raise an error for a name that Mesa uses, or that looks like the seed."""
+        used = {name for name in Scenario.__slots__ if not name.startswith("_")}
+        for name in (*cls.__dataclass_fields__, *vars(cls)):
+            if name in ("rng", "seed"):
+                raise TypeError(
+                    f"{cls.__name__} can't have an attribute '{name}', because it would "
+                    f"not seed the model. Give the seed when you create a scenario, "
+                    f"for example {cls.__name__}(rng=42)."
+                )
+            if name in used:
+                raise TypeError(
+                    f"{cls.__name__} can't have an attribute '{name}', because Mesa "
+                    f"uses that name."
+                )
 
     @classmethod
     def _declare_inherited_parameters(cls):
@@ -245,6 +281,7 @@ class Scenario:
             TypeError: If scenario_id or replication_id is not an integer, or is a boolean.
             TypeError: If a subclass doesn't have one of the parameters, or if a
                 parameter without a default is missing.
+            TypeError: If seed is given instead of rng.
         """
         # NumPy integers, e.g. from np.arange, can't be written as JSON
         if scenario_id is not None:
@@ -266,6 +303,16 @@ class Scenario:
         self._generator_class = self.rng.bit_generator.__class__.__name__
 
         self.__dict__.update(self._fill_parameters(kwargs))
+        # Copies start from these values, as __post_init__ may change them. A
+        # default_factory is called again for each copy.
+        made = {
+            f.name
+            for f in self._get_fields()
+            if f.default_factory is not dataclasses.MISSING
+        }
+        self._given = {
+            k: v for k, v in self.__dict__.items() if k in kwargs or k not in made
+        }
         if hasattr(self, "__post_init__"):
             self.__post_init__()
         self._frozen = True
@@ -277,11 +324,15 @@ class Scenario:
 
     def _fill_parameters(self, given: dict[str, Any]) -> dict[str, Any]:
         """Check the parameters that were given and add the defaults of the others."""
+        name = type(self).__name__
+        if "seed" in given:
+            raise TypeError(
+                f"{name} has no parameter 'seed'. Use rng, for example {name}(rng=42)."
+            )
         fields = self._get_fields()
         if not fields:
             return given
 
-        name = type(self).__name__
         accepted = [f.name for f in fields if f.init]
         if unknown := [key for key in given if key not in accepted]:
             raise TypeError(
@@ -315,10 +366,13 @@ class Scenario:
         """
         fields = cls._get_fields()
         accepted = {f.name for f in fields if f.init} if fields else set(parameters)
+        # A scenario that was saved earlier can have a seed, which did nothing
+        accepted.discard("seed")
         scenario = cls(
             **{k: v for k, v in parameters.items() if k in accepted}, **kwargs
         )
         for name, value in parameters.items():
+            scenario._given.setdefault(name, value)
             scenario.__dict__.setdefault(name, value)
         return scenario
 
@@ -357,6 +411,7 @@ class Scenario:
             self._generator_class,
             self._replications_spawned,
             self.seed_sequence.n_children_spawned,
+            self._given,
             # Preserve the Generator object itself. Pickle memoization keeps it
             # shared with Model.rng when both attributes refer to the same object.
             self.rng,
@@ -373,6 +428,7 @@ class Scenario:
             gen_class,
             replications_spawned,
             n_children_spawned,
+            self._given,
             rng,
         ) = state
         self._frozen = False
@@ -453,7 +509,8 @@ class Scenario:
             ``replications_spawned``, ``parameters`` and ``rng``. Mesa's own
             values are JSON-native. The values in ``parameters`` are returned
             unchanged and may need conversion before you can serialize the
-            dict to JSON.
+            dict to JSON. If they aren't all as they were given, for example
+            because of ``__post_init__``, the dict also has ``given``.
         """
         rng = {
             "generator_class": self._generator_class,
@@ -466,13 +523,18 @@ class Scenario:
         if state != fresh_state:
             rng["generator_state"] = state
 
-        return {
+        data = {
             "scenario_id": self.scenario_id,
             "replication_id": self.replication_id,
             "replications_spawned": self._replications_spawned,
             "parameters": dict(self.__dict__),
             "rng": rng,
         }
+        if self.__dict__.keys() != self._given.keys() or any(
+            value is not self._given[name] for name, value in self.__dict__.items()
+        ):
+            data["given"] = dict(self._given)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Scenario:
@@ -501,7 +563,7 @@ class Scenario:
             bit_generator.state = rng["generator_state"]
 
         scenario = cls._create_from(
-            data["parameters"],
+            data.get("given", data["parameters"]),
             # a Generator is passed through as it is, so the bit generator
             # class is kept rather than replaced by PCG64
             rng=np.random.Generator(bit_generator),
@@ -511,6 +573,9 @@ class Scenario:
         object.__setattr__(
             scenario, "_replications_spawned", data["replications_spawned"]
         )
+        # __post_init__ may have drawn other random numbers than the first time
+        scenario.__dict__.update(data["parameters"])
+        scenario.rng.bit_generator.state = bit_generator.state
         return scenario
 
     def spawn_replications(self, n: int) -> list[Scenario]:
@@ -543,7 +608,7 @@ class Scenario:
         start = self._replications_spawned
         replications = [
             self._create_from(
-                self.__dict__,
+                self._given,
                 rng=np.random.Generator(bit_generator(seed)),
                 scenario_id=self.scenario_id,
                 replication_id=i,

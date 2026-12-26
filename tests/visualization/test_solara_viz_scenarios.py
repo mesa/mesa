@@ -407,9 +407,11 @@ def test_reset_computes_derived_attributes_again():
 
     class AreaScenario(Scenario):
         size: int = 10
+        tax: float = 20
 
         def __post_init__(self):
             self.area = self.size**2
+            self.tax = self.tax / 100
 
     class AreaModel(mesa.Model):
         def __init__(self, scenario):
@@ -423,3 +425,4 @@ def test_reset_computes_derived_attributes_again():
     )
 
     assert kwargs["scenario"].area == 400
+    assert kwargs["scenario"].tax == 0.2
