@@ -1245,19 +1245,33 @@ class LeavingAgent(Agent):
         model.schedule_event(self.remove, at=leave_at)
 
 
-def test_recorder_overwrite_keeps_earlier_snapshot():
+@pytest.mark.parametrize("read_first", [False, True])
+@pytest.mark.parametrize(
+    "recorder_class",
+    [Recorder, JSONRecorder, ParquetRecorder, SQLRecorder],
+)
+def test_overwrite_keeps_earlier_snapshot(tmp_path, recorder_class, read_first):
     """Recording a time again after it stored nothing keeps the earlier times."""
     model = Model()
     LeavingAgent.create_agents(model, 2, leave_at=2.5)
     model.states.track_agents(model.agents, "agents", fields=["value"])
-    recorder = Recorder(model)
-    recorder.record(model.states["agents"])
+    kwargs = (
+        {"output_dir": tmp_path}
+        if recorder_class in (JSONRecorder, ParquetRecorder)
+        else {}
+    )
+    recorder = recorder_class(model, **kwargs)
+    dataset = recorder.record(model.states["agents"])
 
     model.run_for(3)  # no agents left when the run ends at 3
-    model.run_for(1)  # 3 is recorded again
+    recorder.record_now()
+    if read_first:  # the recorders that write files then have the rows in the file
+        dataset.to_pandas()
+    recorder.record_now()  # 3 is recorded again
 
-    df = recorder.datasets["agents"].to_pandas()
-    assert df["time"].tolist() == [0, 0, 1, 1, 2, 2]
+    assert dataset.to_pandas()["time"].tolist() == [0, 0, 1, 1, 2, 2]
+    if isinstance(recorder, SQLRecorder):
+        recorder.close()
 
 
 def test_json_recorder_skips_empty_snapshots(tmp_path):
