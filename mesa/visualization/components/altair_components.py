@@ -111,7 +111,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     chart = (
         alt.Chart(df_long)
-        .mark_line()
+        .mark_line(point=len(df) == 1)
         .encode(
             x=alt.X(
                 "Step:Q",
