@@ -76,9 +76,10 @@ class DataSet(Protocol):
 
 def _as_list(fields: str | list[str] | None) -> list[str]:
     """Return the fields as a list, and raise if there are none."""
-    if fields is None:
+    fields = [fields] if isinstance(fields, str) else list(fields or [])
+    if not fields:
         raise ValueError("please pass one or more fields to collect")
-    return [fields] if isinstance(fields, str) else list(fields)
+    return fields
 
 
 class BaseDataSet(abc.ABC):
@@ -261,13 +262,16 @@ class BaseDataSet(abc.ABC):
         )
         if name in self._key_columns:
             return "This column always has this type."
+        missing = ""
+        if pa.types.is_floating(error.source):
+            missing = " NaN is a float as well, so use None for a missing value."
         if origin == "the schema of the dataset":
             explanation = "Its type was given in the schema of the dataset."
             if fractions:
                 explanation += (
                     " If it should hold fractions, give it the type float instead."
                 )
-            return explanation
+            return explanation + missing
         explanation = (
             f"The schema of the dataset doesn't give it a type, so its type was "
             f"fixed by its first value, in {origin}."
@@ -282,7 +286,7 @@ class BaseDataSet(abc.ABC):
                 " A column holds values of one type, so either keep its values of "
                 "that type or give it a type in the schema of the dataset."
             )
-        return explanation
+        return explanation + missing
 
     def _set_schema(self, schema: pa.Schema, origin: str) -> None:
         """Set the schema, and the schema of snapshots that follows from it.
@@ -431,6 +435,9 @@ class TableDataSet(BaseDataSet):
     Rows are added with :meth:`add_row`. A snapshot holds the rows added since
     a given row, and its ``time`` column is the time of the snapshot, not of the
     rows. A table that needs its own times uses a field such as ``event_time``.
+
+    Rows added before the run is stopped are kept even when the stop falls
+    between two recording times, with the time of the stop as their ``time``.
 
     The type of each field is fixed by the schema, or else by the first row in
     which the field has a value. A row that doesn't fit raises when it is added.

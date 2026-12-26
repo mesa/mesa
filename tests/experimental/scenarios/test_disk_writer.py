@@ -261,6 +261,22 @@ def test_frame_with_identity_column_raises(tmp_path, column, in_index):
         writer.to_reference(RunId(7, 2), {"results": frame})
 
 
+@pytest.mark.parametrize("schema", [None, pa.schema([("state", pa.string())])])
+def test_chunked_text_column_is_written(tmp_path, schema):
+    """A text column in several chunks, as a DataRecorder returns it, is written."""
+    chunks = pa.chunked_array([["susceptible"], ["infected", None]])
+    frame = pa.table({"state": chunks}).to_pandas(
+        types_mapper={pa.string(): pd.ArrowDtype(pa.string())}.get
+    )
+    writer = DiskStreamWriter(
+        tmp_path, "s1", schemas=None if schema is None else {"results": schema}
+    )
+
+    batch = writer._to_batch(RunId(0, 0), "results", frame)
+
+    assert batch.column("state").to_pylist() == ["susceptible", "infected", None]
+
+
 def test_frame_with_multiindex_columns_raises(tmp_path):
     """Columns with several levels are rejected instead of stored unreadably."""
     writer = DiskStreamWriter(tmp_path, session="s1")
@@ -358,7 +374,7 @@ def test_flush_durability_never_fsyncs(tmp_path, mocker):
 
 def test_fsync_durability_syncs_the_data_and_new_directory_entries(tmp_path, mocker):
     """Fsync mode syncs the new file's directories once, and the data after every run."""
-    fsync = mocker.patch("os.fsync")
+    fsync = mocker.spy(os, "fsync")
     writer = DiskStreamWriter(tmp_path, session="s1", durability="fsync")
     frame = pd.DataFrame({"x": [1]})
     directory_syncs = 0 if os.name == "nt" else 2  # outputs/results and outputs
@@ -368,6 +384,10 @@ def test_fsync_durability_syncs_the_data_and_new_directory_entries(tmp_path, moc
 
     writer.to_reference(RunId(1, -1), {"results": frame})  # stream already open
     assert fsync.call_count == directory_syncs + 2
+
+    with writer._file_for("results").open("rb") as source:
+        table = pa.ipc.open_stream(source).read_all()
+    assert table["scenario_id"].to_pylist() == [0, 1]
 
 
 def test_failed_directory_sync_leaves_no_stream_behind(tmp_path, mocker):

@@ -2,16 +2,18 @@
 
 import gc
 import json
+import re
 import warnings
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.ipc
 import pytest
-from conftest import _VariableRowsModel
+from conftest import _ConditionalConfig, _DummyModel, _VariableRowsModel
 
 from mesa.experimental.scenarios import (
     DiskStore,
@@ -404,6 +406,106 @@ def test_from_directory_rejects_mismatched_store_format_version(
         DiskStore.from_directory(tmp_path, Scenario)
 
 
+# The files of a store and the keys in them, for the current format version.
+# If test_store_layout only passes after changing this, the storage format has
+# changed, so raise STORE_FORMAT_VERSION (and "version" here) as well.
+STORE_LAYOUT = {
+    "version": 4,
+    "files": {
+        "store.json",
+        "scenarios.json",
+        "status.log",
+        "outputs/results/worker-<session>-<host>-<uuid>.arrow",
+    },
+    "store.json": {
+        "store_format_version",
+        "sessions",
+        "durability",
+        "provenance",
+    },
+    "scenarios.json": {
+        "scenario_id",
+        "replication_id",
+        "replications_spawned",
+        "parameters",
+        "parameters.should_fail",
+        "rng",
+        "rng.generator_class",
+        "rng.seed_sequence",
+        "rng.seed_sequence.entropy",
+        "rng.seed_sequence.spawn_key",
+        "rng.seed_sequence.pool_size",
+        "rng.seed_sequence.n_children_spawned",
+        "rng.generator_state",
+        "rng.generator_state.bit_generator",
+        "rng.generator_state.state",
+        "rng.generator_state.state.state",
+        "rng.generator_state.state.inc",
+        "rng.generator_state.has_uint32",
+        "rng.generator_state.uinteger",
+    },
+    "status.log": {
+        "scenario_id",
+        "replication_id",
+        "status",
+        "session",
+        "failure",
+        "failure.origin",
+        "failure.exception_type",
+        "failure.message",
+        "failure.traceback",
+    },
+    "results": {"scenario_id", "replication_id", "x"},
+}
+
+
+def _keys(data, prefix=""):
+    """Return every key in nested dicts, as dotted paths."""
+    keys = set()
+    if isinstance(data, dict):
+        for key, value in data.items():
+            keys |= {prefix + key} | _keys(value, f"{prefix}{key}.")
+    return keys
+
+
+def test_store_layout(tmp_path):
+    """The layout of a store only changes together with its format version."""
+    used_rng = np.random.default_rng(1)
+    used_rng.random()  # the state of a generator is only stored once it was used
+    scenarios = [
+        Scenario(rng=used_rng, should_fail=False),
+        Scenario(rng=2, should_fail=True),
+    ]
+    config = _ConditionalConfig(_DummyModel, until=1)
+    with DiskStore(tmp_path) as store, pytest.warns(match="did not succeed"):
+        run_scenarios(scenarios, config, store=store)
+
+    manifest = json.loads((tmp_path / "store.json").read_text())
+    # informational only, and what it holds depends on where the model lives
+    manifest["provenance"] = None
+    entries = json.loads((tmp_path / "scenarios.json").read_text())
+    lines = (tmp_path / "status.log").read_text().splitlines()
+    (worker_file,) = tmp_path.glob("outputs/results/*")
+
+    files = set()
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            name = path.relative_to(tmp_path).as_posix()
+            name = name.replace(
+                f"-{store.session}-{disk_writer._HOST}-", "-<session>-<host>-"
+            )
+            files.add(re.sub(r"[0-9a-f]{32}", "<uuid>", name))
+
+    assert {
+        "version": store_metadata.STORE_FORMAT_VERSION,
+        "files": files,
+        "store.json": _keys(manifest),
+        "scenarios.json": set().union(*map(_keys, entries)),
+        "status.log": set().union(*(_keys(json.loads(line)) for line in lines)),
+        "results": set(DiskStore._read_stream_file(worker_file).column_names),
+    } == STORE_LAYOUT
+
+
 # ============================================================
 # Truncated file tolerance
 # ============================================================
@@ -535,6 +637,7 @@ def test_run_scenarios_disk_store_schema_survives_real_parallel_execution(tmp_pa
     assert list(full_output["results"]["value"]) == [0, 1, 2, 3, 4]
 
 
+@pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
 def test_run_scenarios_disk_store_without_schema_hits_corner_case(tmp_path):
     """Without an explicit schema, the same corner case is a real, reproducible failure.
 
@@ -550,7 +653,10 @@ def test_run_scenarios_disk_store_without_schema_hits_corner_case(tmp_path):
     scenarios = [Scenario(n_rows=0), Scenario(n_rows=5)]
     store = DiskStore(tmp_path)
 
-    with ProcessPoolExecutor(max_workers=1) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.warns(UserWarning, match="1 of 2 runs"),
+    ):
         run_scenarios(
             scenarios,
             RunConfiguration(_VariableRowsModel, until=1),

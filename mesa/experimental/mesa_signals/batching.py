@@ -230,17 +230,35 @@ class _BatchContext:
 
     def _flush(self):
         """Aggregate buffered signals and dispatch them."""
+        unsent: dict[str, list[Message]] = {}
         for name, signals in self.buffer.items():
             if not signals:
                 continue
 
             signal_type = signals[0].signal_type
             value = self._captured_values.get(name, None)
-            aggregated = aggregate(signal_type, signals, value=value)
 
-            for signal in aggregated:
-                if self.instance._has_subscribers(signal.name, signal.signal_type):
-                    self.instance._mesa_notify(signal, skip_computed=True)
+            # A plain string is replaced by the declared member with the same
+            # value, so it is aggregated the same way. A signal type that isn't
+            # declared stays a string.
+            if not isinstance(signal_type, SignalType):
+                for member in type(self.instance).observables.get(name, ()):
+                    if member == signal_type:
+                        signal_type = member
+                        break
+
+            unsent[name] = aggregate(signal_type, signals, value=value)
+
+        instance = self.instance
+        for name in unsent:  # a handler of an earlier batch may still have some
+            instance._send_batched(name)
+        instance._unsent.update(unsent)
+        try:
+            for name in unsent:
+                instance._send_batched(name)
+        finally:
+            for name in unsent:
+                instance._unsent.pop(name, None)
 
     def capture_original_value_once(self, name, value):
         """Store the original value of an observable while batching.
