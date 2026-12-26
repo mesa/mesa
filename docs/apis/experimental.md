@@ -110,7 +110,7 @@ recorder.record(wealth_state, policy=weekly)
 
 A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. That number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. The first row, at time 0, is written when time first advances, not when the recorder is created.
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. Rows added to a `TableDataSet` since its last recording are stored as well, with the time of the stop, unless the run stops before `start_time` or after `end_time`. The first row, at time 0, is written when time first advances, not when the recorder is created.
 
 To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them. Use `interval=None` for a dataset that should only be recorded in this way:
 
