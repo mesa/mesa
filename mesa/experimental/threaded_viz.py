@@ -49,7 +49,6 @@ Example:
 from __future__ import annotations
 
 import collections
-import copy
 import functools
 import threading
 import traceback
@@ -59,7 +58,7 @@ from typing import Any, Protocol
 import solara
 from matplotlib.figure import Figure
 
-from mesa.discrete_space import Network, VoronoiGrid
+from mesa.discrete_space import Network
 from mesa.experimental.data_collection import ModelDataSet
 from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
@@ -152,15 +151,6 @@ class SpaceView:
                     seen = current
                     shared = NetworkSpaceDrawer(renderer.space)
                     shared.graph = shared.graph.copy()
-                structure = shared
-            elif isinstance(renderer.space, VoronoiGrid):
-                # The model can remove cells, so draw a copy, shared until it does
-                current = list(renderer.space.all_cells.cells)
-                if current != seen:
-                    seen = current
-                    shared = copy.copy(renderer.space_drawer)
-                    edges = shared._get_unique_segments()
-                    shared._get_unique_segments = lambda edges=edges: edges
                 structure = shared
             return structure, renderer._map_coordinates(agents)
 
