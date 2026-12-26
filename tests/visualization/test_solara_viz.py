@@ -886,6 +886,25 @@ def _button(rc, label):
     return rc.find(vw.Btn, children=[label]).widget
 
 
+@pytest.mark.parametrize(
+    ("settings", "expected_time"),
+    [
+        ({}, 1.0),
+        ({"play_interval": 100, "render_interval": 2, "use_threads": False}, 2.0),
+    ],
+)
+def test_model_controller_step_with_plain_playback_settings(settings, expected_time):
+    """Step advances by the default or supplied render interval."""
+    model = solara.reactive(DummyModel())
+    _, rc = solara.render(ModelController(model, **settings), handle_error=False)
+    try:
+        _button(rc, "Step").click()
+        assert model.value.time == expected_time
+        assert not rc.find(vw.Alert).widgets
+    finally:
+        rc.close()
+
+
 def test_model_controller_shows_error_from_step_button():
     """An error after clicking Step is shown, and only Reset goes on from there."""
     model = FailingModel()
