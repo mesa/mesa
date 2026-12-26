@@ -18,10 +18,10 @@ from PIL import Image
 import mesa
 from mesa import Agent
 from mesa.discrete_space import (
-    Cell,
     CellAgent,
     HexGrid,
     Network,
+    NetworkCell,
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
@@ -112,9 +112,7 @@ def test_voronoi_renderer_limits_contain_cell_polygons(points, bounds, backend):
     model.grid = grid
     renderer = SpaceRenderer(model, backend=backend)
 
-    polygons = np.concatenate(
-        [np.asarray(cell.properties["polygon"]) for cell in grid.all_cells]
-    )
+    polygons = np.concatenate([np.asarray(cell.polygon) for cell in grid.all_cells])
     x_min, x_max = grid.bounds[0]
     y_min, y_max = grid.bounds[1]
     x_padding = (x_max - x_min) / 20
@@ -299,17 +297,6 @@ def test_property_layer_style_instance():
     portrayal_arg = call_args[0][2]
     assert callable(portrayal_arg)
     assert portrayal_arg("any_layer") == style
-
-
-def test_empty_property_layer_portrayal_returns_none_colorbar():
-    """An empty legacy portrayal skips all layers and returns no colorbar."""
-    sr = SpaceRenderer(CustomModel(), backend="matplotlib")
-
-    with pytest.warns(FutureWarning):
-        result = sr.setup_property_layer({}).draw_property_layer()
-
-    assert result[0] is sr.backend_renderer.ax
-    assert result[1] is None
 
 
 def test_none_property_layer_portrayal_returns_none_colorbar():
@@ -626,6 +613,34 @@ def test_altair_container_width_passes_through():
     assert sr.draw_structure().width == "container"
 
 
+@pytest.mark.parametrize("side", ["width", "height"])
+def test_altair_container_size_is_used_for_every_layer(side):
+    """A container size must not clash with the default size of other layers."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_structure(**{side: "container"})
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {node[side] for node in [canvas, *canvas.get("layer", [])] if side in node}
+    assert sizes == {"container"}
+
+
+@pytest.mark.parametrize("side", ["width", "height"])
+def test_altair_container_chart_size_via_setup_agents(side):
+    """A container chart size given to setup_agents is used for every layer."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_structure()
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), **{f"chart_{side}": "container"})
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {node[side] for node in [canvas, *canvas.get("layer", [])] if side in node}
+    assert sizes == {"container"}
+
+
 def test_matplotlib_structure_width_is_unchanged():
     """Only Altair treats width as a chart dimension."""
     sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="matplotlib")
@@ -661,7 +676,7 @@ def _layer_encodings(spec):
 
 
 def _add_and_remove_a_node(network):
-    new_cell = Cell(4, position=(2, 2), random=network.random)
+    new_cell = NetworkCell(4, position=(2, 2), random=network.random)
     network.add_cell(new_cell)
     network.add_connection(new_cell, network[0])
     network.remove_cell(network[3])
@@ -669,7 +684,7 @@ def _add_and_remove_a_node(network):
 
 def _replace_a_node(network):
     network.remove_cell(network[3])
-    network.add_cell(Cell(3, position=(9, 9), random=network.random))
+    network.add_cell(NetworkCell(3, position=(9, 9), random=network.random))
 
 
 @pytest.mark.parametrize("change", [_add_and_remove_a_node, _replace_a_node])
@@ -703,7 +718,7 @@ def test_altair_frame_fits_new_nodes_when_only_agents_are_drawn():
     renderer.setup_agents(lambda _: AgentPortrayalStyle())
     renderer.draw_agents()
 
-    new_cell = Cell(4, position=(9, 9), random=model.random)
+    new_cell = NetworkCell(4, position=(9, 9), random=model.random)
     network.add_cell(new_cell)
     CellAgent(model).cell = new_cell
 

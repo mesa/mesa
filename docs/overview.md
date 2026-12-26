@@ -74,6 +74,8 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```python
    # Create a network-based space
    network = mesa.discrete_space.Network(graph, random=model.random)
+
+   cell = network["a"]  # the cell of a node in the graph
    ```
 
 3. **Voronoi Space:**
@@ -83,13 +85,18 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```
 
 #### Property Layers
-Discrete spaces support PropertyLayers - efficient numpy-based arrays for storing cell-level property_layers:
+All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.layer_index]`, and the cell has it as an attribute:
 
 ```python
 # Create and use a property layer
 grid.create_property_layer("elevation", default_value=10)
 high_ground = grid.property_layers["elevation"] > 50
+cell = grid[3, 4]
+cell.elevation = 60  # the same as grid.elevation[cell.layer_index] = 60
+grid.elevation[:] = 0  # gives every cell a new value
 ```
+
+In a grid and a `VoronoiGrid`, the layer index is the same as the coordinate of the cell. In a `Network`, the coordinate is the node, and the values of a layer are in the order of `network.all_cells`. A `Network` can't add or remove cells while it has property layers.
 
 #### Continuous Space
 For models requiring continuous movement:
@@ -122,6 +129,8 @@ model.run_for(10)     # Run for 10 time units
 model.run_until(15)  # Run until absolute time 15
 ```
 By default, the model's `step()` method is scheduled to run every 1.0 time units, so `model.run_for(10)` executes 10 steps.
+
+If your code raises an error during a run, create a new model instead of continuing with this one. The error can leave the model halfway through a change, and Mesa can't undo that. An event that was about to run can also be lost. If that was the next `step()`, time moves on but your agents don't.
 
 #### Agent Activation Patterns
 Mesa provides flexible agent activation through the AgentSet API:
@@ -333,6 +342,29 @@ This will create an interactive visualization of your model, including:
 - A grid visualization of agents
 - A plot of a model metric over time
 - A slider to adjust the number of agents
+
+If your model has more than one space, give each space its own attribute name and tell `SpaceRenderer` which one to draw with the `space` argument:
+
+```python
+from mesa.visualization.solara_viz import create_space_component
+
+# model.city is a grid and model.park is a continuous space
+city_renderer = SpaceRenderer(
+    model, backend="matplotlib", space="city"
+).setup_agents(agent_portrayal)
+park_renderer = SpaceRenderer(
+    model, backend="matplotlib", space="park"
+).setup_agents(agent_portrayal)
+
+page = SolaraViz(
+    model, city_renderer, components=[create_space_component(park_renderer)]
+)
+page
+```
+
+The first renderer is passed to `SolaraViz` as usual; each additional space goes into `components` with `create_space_component`, so both maps appear on the page.
+
+Without `space`, the renderer draws `model.grid`, or `model.space` if the model has no grid. The name must match an attribute of the model; an unknown name raises an `AttributeError`.
 
 ```{toctree}
 :hidden: true

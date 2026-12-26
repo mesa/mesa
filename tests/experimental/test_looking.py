@@ -9,7 +9,7 @@ import random
 import pytest
 
 from mesa import Agent, Model
-from mesa.experimental.data_collection import DataRecorder
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.mesa_signals import HasEmitters, Observable, computed_property
 from mesa.time import Schedule
 
@@ -121,9 +121,9 @@ def run(seed, look):
     """Run a model for 10 time units and return everything that happened in it."""
     model = Country(seed)
     if look == "recorder":
-        model.recorder = DataRecorder(model)
-        dataset = model.data_registry.track_agents(model.agents, "citizens", VALUES)
-        dataset.record(model.recorder)
+        citizens = model.states.track_agents(model.agents, "citizens", VALUES)
+        model.recorder = Recorder(model)
+        model.recorder.record(citizens)
     for time in range(1, 11):
         model.run_until(time)
         if look == "read":

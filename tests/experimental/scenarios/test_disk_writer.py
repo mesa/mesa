@@ -263,7 +263,7 @@ def test_frame_with_identity_column_raises(tmp_path, column, in_index):
 
 @pytest.mark.parametrize("schema", [None, pa.schema([("state", pa.string())])])
 def test_chunked_text_column_is_written(tmp_path, schema):
-    """A text column in several chunks, as a DataRecorder returns it, is written."""
+    """A text column in several chunks, as a Recorder returns it, is written."""
     chunks = pa.chunked_array([["susceptible"], ["infected", None]])
     frame = pa.table({"state": chunks}).to_pandas(
         types_mapper={pa.string(): pd.ArrowDtype(pa.string())}.get
