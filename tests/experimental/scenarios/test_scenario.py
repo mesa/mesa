@@ -772,3 +772,13 @@ def test_scenario_defaults_exclude_private_and_undefined_attributes():
     assert dict(scenario) == {"speed": 5.0}
     assert "_internal" not in dict(scenario)
     assert "undefined" not in dict(scenario)
+
+
+def test_scenario_warns_on_misspelled_parameter():
+    """Warn when an undeclared parameter closely matches a declared one."""
+
+    class MyScenario(Scenario):
+        citizen_density: float = 0.7
+
+    with pytest.warns(UserWarning, match="did you mean 'citizen_density'"):
+        MyScenario(rng=42, citizen_densty=0.3)

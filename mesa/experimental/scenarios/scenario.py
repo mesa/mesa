@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import warnings
 from collections import defaultdict
+from difflib import get_close_matches
 from functools import partial
 from itertools import count
 from typing import Any, ClassVar
@@ -174,6 +175,18 @@ class Scenario:
         self.rng = np.random.default_rng(rng)
         self.seed_sequence = self.rng.bit_generator.seed_seq
         self._generator_class = self.rng.bit_generator.__class__.__name__
+
+        # Extra parameters are allowed, but warn if one looks like a typo
+        for name in kwargs.keys() - self._scenario_defaults.keys():
+            matches = get_close_matches(name, self._scenario_defaults, n=1, cutoff=0.8)
+            if matches:
+                warnings.warn(
+                    f"{type(self).__name__} has no declared parameter '{name}'; "
+                    f"did you mean '{matches[0]}'? "
+                    "If it is a separate parameter, declare it in the class.",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
         self.__dict__.update(self._scenario_defaults)
         self.__dict__.update(kwargs)
