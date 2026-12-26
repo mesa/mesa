@@ -6,6 +6,7 @@ import gc
 import math
 import pickle
 import warnings
+import weakref
 from collections.abc import Callable
 from functools import partial
 from itertools import count
@@ -2122,7 +2123,7 @@ def test_partials_still_run_in_a_copy_of_the_model(by_helper, how, recurring):
 
 
 def test_paused_generator_is_garbage_collected_after_agent_removal():
-    import weakref
+    """Test garbage collection after the owning agent is removed."""
 
     class Worker(Agent):
         def step(self):
@@ -2144,6 +2145,7 @@ def test_paused_generator_is_garbage_collected_after_agent_removal():
 
 
 def test_retained_paused_generator_can_be_resumed():
+    """Test that a retained paused generator can be resumed."""
     model = Model()
     calls = []
 
@@ -2164,6 +2166,8 @@ def test_retained_paused_generator_can_be_resumed():
 
 
 def test_paused_generator_can_be_resumed_in_a_copied_model():
+    """Test resuming a paused generator in a copied model."""
+
     class Worker(Agent):
         def __init__(self, model):
             super().__init__(model)
