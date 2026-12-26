@@ -185,9 +185,6 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     This class defines the minimal interface that all AgentSet implementations must follow.
     Subclasses are free to override methods with optimized implementations based on their
     storage mechanism (weak references vs strong references).
-
-    Attributes:
-        model (Model): The ABM model instance to which this AbstractAgentSet belongs.
     """
 
     @abstractmethod
