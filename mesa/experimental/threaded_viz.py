@@ -1,6 +1,6 @@
 """Run a model on its own thread and show it in Solara through a small queue.
 
-Pathfinding for https://github.com/mesa/mesa/discussions/4484.
+The design comes from https://github.com/mesa/mesa/discussions/4484.
 
 The model thread is the only one that touches the model. Each time the model's time
 is about to move on, it puts one entry in a bounded queue, with what each component
@@ -55,12 +55,12 @@ import traceback
 from collections.abc import Callable, Collection
 from typing import Any, Protocol
 
+import pyarrow as pa
 import solara
 from matplotlib.figure import Figure
 
 from mesa.discrete_space import Network
 from mesa.experimental.data_collection import ModelState
-from mesa.experimental.data_collection.baserecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
@@ -105,7 +105,7 @@ class LinePlot:
 
     def draw(self, history):
         """Draw the lines."""
-        data = _concat_snapshots(history).to_pandas()
+        data = pa.Table.from_batches(history).to_pandas()
         ax = Figure().add_subplot()
         for name in self.attributes:
             ax.plot(data["time"], data[name], label=name)
@@ -172,6 +172,7 @@ class ModelRun:
 
     Attributes:
         error: the exception that ended the run, if any.
+        taken: how many entries came from the queue.
     """
 
     def __init__(
@@ -194,6 +195,7 @@ class ModelRun:
         if steps_back < 0:
             raise ValueError(f"steps_back can't be negative, got {steps_back}")
         self.error: Exception | None = None
+        self.taken = 0
         self._make_model = make_model
         self._components = components
         self._queue_size = queue_size
@@ -311,6 +313,7 @@ class ModelRun:
                 if replace:
                     history.pop()
                 history.append(part)
+            self.taken += 1
             self._changed.notify_all()
             return True
 
@@ -349,11 +352,12 @@ class ModelRun:
 
 
 @solara.component
-def _Entries(run: ModelRun, components: list[Component], time: float):
+def _Entries(run: ModelRun, components: list[Component], time: float, taken: int):
     """Draw what was shown so far.
 
     Separate from the controls, because Solara only draws a component again when an
-    argument changes. ``time`` changes with every entry, a click on a button doesn't.
+    argument changes. ``time`` and ``taken`` only change when another entry is shown.
+    There can be two entries for the last time, so ``time`` alone isn't enough.
     """
     with solara.Columns():
         for component, history in zip(components, run.get_history()):
@@ -484,4 +488,4 @@ def ThreadedViz(
         solara.Error(f"error in model: {run.error}")
 
     if run.time is not None:
-        _Entries(run, components, run.time)
+        _Entries(run, components, run.time, run.taken)

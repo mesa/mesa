@@ -548,8 +548,18 @@ class Page:
 
         Another thread may still be drawing the page after the previous click.
         """
-        wait_until(lambda: self.button(*labels) and not self.button(*labels).disabled)
-        self.button(*labels).click()
+
+        def clicked():
+            button = self.button(*labels)
+            if button is None or button.disabled:
+                return False
+            try:
+                button.click()
+            except ValueError:  # Solara is replacing its handler
+                return False
+            return True
+
+        wait_until(clicked)
 
     def texts(self):
         """Return all texts on the page."""
@@ -707,6 +717,38 @@ def test_the_last_step_is_shown_before_the_page_stops(make_page):
     page.click("Reset")
     wait_until(lambda: page.time == 0)
     assert not page.button("Step").disabled
+
+
+class Epidemic(Model):
+    """Ends once nobody is sick, in a handler that runs after that of the page."""
+
+    def __init__(self):
+        """Start with three sick people."""
+        super().__init__(rng=1)
+        self.x_sum = 3
+        self.schedule_event(self.watch, at=0.5)
+
+    def watch(self):
+        """Look at the number of sick people at the end of each time."""
+        self.observe("model", ModelSignals.TIME_ADVANCING, self.check)
+
+    def step(self):
+        """Let one person recover."""
+        self.x_sum -= 1
+
+    def check(self, signal):
+        """Stop, and change the state as well."""
+        if self.x_sum == 0:
+            self.x_sum = -1
+            self.stop()
+
+
+def test_the_page_ends_with_the_last_state(make_page):
+    """The second entry for the last time is drawn too."""
+    page = make_page(Epidemic)
+    page.click("▶")
+    wait_until(lambda: "Sum: -1" in page.texts())
+    assert page.time == 3
 
 
 def test_an_error_is_shown_on_the_page(make_page):
