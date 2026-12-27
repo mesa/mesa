@@ -404,38 +404,16 @@ def test_reset_with_explicit_rng_and_custom_scenario():
     assert reset_model.scenario.seed_sequence.entropy == 7
 
 
-def test_reset_computes_derived_attributes_again():
-    """An attribute from __post_init__ follows the new parameters after a reset."""
-
-    class AreaScenario(Scenario):
-        size: int = 10
-
-        def __post_init__(self):
-            self.area = self.size**2
-
-    class AreaModel(mesa.Model):
-        def __init__(self, scenario):
-            super().__init__(scenario=scenario)
-
-    kwargs = _build_model_init_kwargs(
-        AreaModel(scenario=AreaScenario(rng=42)),
-        {"size": 20, "rng": 1},
-        add_scenario_when_empty=False,
-        require_model_accepts_scenario=False,
-    )
-
-    assert kwargs["scenario"].area == 400
-
-
 @pytest.mark.parametrize("declares_parameter", [True, False])
-def test_reset_computes_a_cached_property_again(declares_parameter):
-    """A cached_property follows the new parameters after a reset."""
+@pytest.mark.parametrize("kind", [property, functools.cached_property])
+def test_reset_computes_a_property_again(kind, declares_parameter):
+    """A property, cached or not, follows the new parameters after a reset."""
 
     class City(Scenario):
         if declares_parameter:
             people: int = 10
 
-        @functools.cached_property
+        @kind
         def double(self):
             return 2 * self.people
 

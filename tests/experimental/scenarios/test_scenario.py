@@ -857,59 +857,84 @@ def test_scenario_default_that_can_change():
             roads: list = []  # noqa: RUF012
 
 
-def test_scenario_post_init():
-    """It can check values and add attributes, which copies keep or compute again."""
+def test_scenario_post_init_checks_values():
+    """It is called for a new scenario and its replications, but not when loading."""
+    checked = []
 
     class City(Scenario):
         size: int = 10
-        area: int = dataclasses.field(init=False)
 
         def __post_init__(self):
             if self.size < 1:
                 raise ValueError("size must be positive")
-            self.area = self.size**2
-            self.label = f"city of {self.size}"
+            checked.append(self.replication_id)
 
     scenario = City(rng=42, size=3)
-    expected = {"size": 3, "area": 9, "label": "city of 3"}
+    City.from_dict(scenario.to_dict())
+    scenario.spawn_replications(2)
+    assert checked == [-1, 0, 1]
+
+    with pytest.raises(ValueError, match="size must be positive"):
+        City(rng=42, size=0)
+
+
+@pytest.mark.parametrize("name", ["tax", "tax_rate"])
+def test_scenario_post_init_cannot_set_values(name):
+    """The scenario is frozen, so replications always have the same parameters."""
+
+    class City(Scenario):
+        tax: float = 20
+
+        def __post_init__(self):
+            setattr(self, name, self.tax / 100)
+
+    with pytest.raises(TypeError, match=f"cannot set '{name}'.*use a property"):
+        City(rng=42)
+
+
+@pytest.mark.parametrize("declares_parameter", [True, False])
+@pytest.mark.parametrize("kind", [property, functools.cached_property])
+def test_scenario_property_is_no_parameter(kind, declares_parameter):
+    """A value that follows from the parameters is computed and not saved."""
+
+    class City(Scenario):
+        if declares_parameter:
+            size: int = 10
+
+        @kind
+        def area(self):
+            return self.size**2
+
+    scenario = City(rng=42, size=3)
+    assert scenario.area == 9
+    assert dict(scenario) == {"size": 3}
+    assert len(scenario) == 1
+    assert scenario.to_dict()["parameters"] == {"size": 3}
+    assert "area" not in repr(scenario)
+
     copies = [
-        scenario,
         copy.deepcopy(scenario),
+        City(rng=42, **dict(scenario)),
         City.from_dict(scenario.to_dict()),
         *scenario.spawn_replications(2),
     ]
     for item in copies:
-        assert dict(item) == expected
-
-    with pytest.raises(ValueError, match="size must be positive"):
-        City(rng=42, size=0)
-    with pytest.raises(TypeError, match="no parameter 'area'"):
-        City(rng=42, area=5)
-    with pytest.raises(TypeError, match="frozen"):
-        scenario.area = 5
+        assert item.area == 9
+        assert dict(item) == {"size": 3}
 
 
-def test_scenario_loads_random_numbers_of_post_init():
-    """A loaded scenario has the values of the run, and its next random numbers."""
+def test_scenario_field_without_init():
+    """It is saved with the others, but you can't give another value."""
 
     class City(Scenario):
         size: int = 10
+        version: int = dataclasses.field(default=1, init=False)
 
-        def __post_init__(self):
-            self.start = self.rng.random(self.size).tolist()
-
-    scenario = City(rng=42)
-    data = json.loads(json.dumps(scenario.to_dict()))
-    loaded = City.from_dict(data)
-    assert loaded.start == scenario.start
-    assert loaded.rng.random() == scenario.rng.random()
-
-    first, second = scenario.spawn_replications(2)
-    assert first.start != second.start
-    assert [r.start for r in loaded.spawn_replications(2)] == [
-        first.start,
-        second.start,
-    ]
+    scenario = City(rng=42, size=3)
+    for item in (scenario, City.from_dict(scenario.to_dict())):
+        assert dict(item) == {"size": 3, "version": 1}
+    with pytest.raises(TypeError, match="no parameter 'version'"):
+        City(rng=42, version=2)
 
 
 @pytest.mark.parametrize("name", ["rng", "seed", "scenario_id", "seed_sequence"])
@@ -978,6 +1003,37 @@ def test_scenario_loads_a_removed_parameter():
     restored = City.from_dict(data)
     assert dict(restored) == {"people": 20, "removed": 1}
     assert dict(restored.spawn_replications(1)[0]) == {"people": 20, "removed": 1}
+
+
+def test_scenario_loads_without_checking():
+    """What was saved is a record, so later rules of the class don't apply to it."""
+
+    class Old(Scenario):
+        people: int = 10
+
+    class City(Scenario):
+        people: int = 10
+        roads: int
+        tax: float = 0.2
+
+        def __post_init__(self):
+            if self.people < 1:
+                raise ValueError("people must be positive")
+
+    old = Old(rng=42, people=0)
+    old.spawn_replications(2)
+    old.rng.random()
+    restored = City.from_dict(json.loads(json.dumps(old.to_dict())))
+
+    assert type(restored) is City
+    assert dict(restored) == {"people": 0}
+    assert restored.to_dict() == old.to_dict()
+    assert restored.rng.random() == old.rng.random()
+    with pytest.raises(TypeError, match="frozen"):
+        restored.people = 1
+    # A replication is a new scenario, so it has to follow the rules
+    with pytest.raises(TypeError, match="needs a value for 'roads'"):
+        restored.spawn_replications(1)
 
 
 def test_scenario_new_default_without_type_hint():

@@ -117,13 +117,11 @@ class Scenario:
       Mark a constant as ``ClassVar``, for example ``max_speed: ClassVar[int] = 5``.
     - Use ``dataclasses.field(default_factory=list)`` for a default that can be
       changed, such as a list, so that scenarios don't share it.
-    - ``__post_init__`` is called at the end of initialisation, to check values or to
-      set attributes that follow from them. It is called again for each replication, and
-      when a scenario is loaded or reset, with the values that the scenario has then.
-      So don't change a parameter in a way that gives another result the second time,
-      such as ``self.tax = self.tax / 100``. Store the result under a new name instead.
-    - Replications share the values of their parent. So don't change a list in place, in
-      ``__post_init__`` or while a model runs, because it then changes for all of them.
+    - ``__post_init__`` is called at the end of initialisation, to check values. The
+      scenario is already frozen then, as in a frozen dataclass, so it can't set them.
+      Use a ``property`` for a value that follows from the parameters.
+    - Replications share the values of their parent. So don't change a list in place,
+      because it then changes for all of them.
     - Any other parameter raises an error.
 
     The names ``rng``, ``scenario_id``, ``replication_id`` and ``seed_sequence`` are used
@@ -306,9 +304,9 @@ class Scenario:
         self._generator_class = self.rng.bit_generator.__class__.__name__
 
         self.__dict__.update(self._fill_parameters(kwargs))
+        self._frozen = True
         if hasattr(self, "__post_init__"):
             self.__post_init__()
-        self._frozen = True
 
     @classmethod
     def _get_fields(cls) -> tuple[dataclasses.Field, ...]:
@@ -353,17 +351,9 @@ class Scenario:
     def _create_from(cls, parameters: dict[str, Any], **kwargs) -> Scenario:
         """Create a scenario with the parameters of another one.
 
-        These can have names that ``__init__`` doesn't accept, for example attributes
-        that were set by ``__post_init__``, or a parameter that the class had when the
-        scenario was saved. Those are kept, unless ``__post_init__`` sets them again.
+        These can have names that ``__init__`` doesn't accept, for example a parameter
+        that the class only had when the scenario was saved. Those are kept.
         """
-        # The value of a cached_property is computed again if it is needed, because the
-        # parameters that it uses may have changed
-        parameters = {
-            name: value
-            for name, value in parameters.items()
-            if not isinstance(getattr(cls, name, None), cached_property)
-        }
         fields = cls._get_fields()
         accepted = {f.name for f in fields if f.init} if fields else set(parameters)
         # A scenario that was saved earlier can have a seed, which did nothing
@@ -375,21 +365,34 @@ class Scenario:
             scenario.__dict__.setdefault(name, value)
         return scenario
 
+    def _get_parameters(self) -> dict[str, Any]:
+        """Return the parameters, without the values of a ``cached_property``.
+
+        Python stores those in ``__dict__`` as well, once they have been used.
+        """
+        return {
+            name: value
+            for name, value in self.__dict__.items()
+            if not isinstance(getattr(type(self), name, None), cached_property)
+        }
+
     def __repr__(self) -> str:
         """Return the class, the ids and the parameters, much like a dataclass."""
         ids = {
             "scenario_id": self.scenario_id,
             "replication_id": self.replication_id,
         }
-        values = ", ".join(f"{k}={v!r}" for k, v in {**ids, **self.__dict__}.items())
+        values = {**ids, **self._get_parameters()}
+        values = ", ".join(f"{k}={v!r}" for k, v in values.items())
         return f"{type(self).__name__}({values})"
 
     def __setattr__(self, name: str, value: object) -> None:
         """Prevent any modification after initialisation."""
         if getattr(self, "_frozen", False):
             raise TypeError(
-                f"Scenario is frozen; cannot set '{name}'. "
-                "Create a new Scenario instance instead."
+                f"Scenario is frozen; cannot set '{name}'. Create a new Scenario "
+                "instance instead, or use a property for a value that follows from "
+                "the parameters."
             )
         super().__setattr__(name, value)
 
@@ -473,11 +476,11 @@ class Scenario:
 
     def __iter__(self):
         """Iterate over (key, value) pairs of the user specified parameters (excluding rng)."""
-        return iter(self.__dict__.items())
+        return iter(self._get_parameters().items())
 
     def __len__(self):
         """Return number of user defined parameters (excluding rng)."""
-        return len(self.__dict__)
+        return len(self._get_parameters())
 
     def to_dict(self) -> dict[str, Any]:
         """Return a dict representation of the scenario, as stored in a manifest.
@@ -523,13 +526,17 @@ class Scenario:
             "scenario_id": self.scenario_id,
             "replication_id": self.replication_id,
             "replications_spawned": self._replications_spawned,
-            "parameters": dict(self.__dict__),
+            "parameters": self._get_parameters(),
             "rng": rng,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Scenario:
         """Rebuild a scenario from the dict that ``to_dict`` returns.
+
+        The saved parameters are a record of what ran, so they are restored as they are,
+        like a pickled scenario. They are not checked against the current class, and
+        ``__post_init__`` isn't called.
 
         Args:
             data: a dict as returned by ``to_dict``.
@@ -553,20 +560,20 @@ class Scenario:
         if "generator_state" in rng:
             bit_generator.state = rng["generator_state"]
 
-        scenario = cls._create_from(
-            data["parameters"],
-            # a Generator is passed through as it is, so the bit generator
-            # class is kept rather than replaced by PCG64
-            rng=np.random.Generator(bit_generator),
-            scenario_id=data["scenario_id"],
-            replication_id=data["replication_id"],
+        scenario = cls.__new__(cls)
+        scenario.__setstate__(
+            (
+                data["parameters"],
+                data["scenario_id"],
+                data["replication_id"],
+                seed_sequence.entropy,
+                seed_sequence.spawn_key,
+                rng["generator_class"],
+                data["replications_spawned"],
+                seed_sequence.n_children_spawned,
+                np.random.Generator(bit_generator),
+            )
         )
-        object.__setattr__(
-            scenario, "_replications_spawned", data["replications_spawned"]
-        )
-        # __post_init__ was called again, so put the saved values back
-        scenario.__dict__.update(data["parameters"])
-        scenario.rng.bit_generator.state = bit_generator.state
         return scenario
 
     def spawn_replications(self, n: int) -> list[Scenario]:
@@ -599,7 +606,7 @@ class Scenario:
         start = self._replications_spawned
         replications = [
             self._create_from(
-                self.__dict__,
+                self._get_parameters(),
                 rng=np.random.Generator(bit_generator(seed)),
                 scenario_id=self.scenario_id,
                 replication_id=i,

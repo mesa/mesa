@@ -212,6 +212,46 @@ Model(rng=14375).random.random() == Model(rng=53572).random.random()  # False
 
 - Ref: [Issue #4920](https://github.com/mesa/mesa/issues/4920)
 
+### Subclasses of `Scenario` are dataclasses
+Python's rules for dataclasses now decide what is a parameter of a `Scenario` subclass. You don't add the `@dataclass` decorator yourself. Several mistakes that went unnoticed before now raise an error:
+
+- A class with parameters only accepts those, so a wrong name raises a `TypeError`. `Scenario(rng=42, density=0.8)` still accepts any parameter.
+- A parameter without a default has to be given.
+- A list, dictionary, set or NumPy array can't be a default, because all scenarios would share it. Use `dataclasses.field(default_factory=...)` instead.
+- `seed` isn't accepted as a parameter, because it didn't seed anything. Use `rng`. A class can't use `rng`, `scenario_id`, `replication_id` or `seed_sequence` as the name of an attribute either.
+
+An attribute without a type hint isn't a parameter and gives a warning. A constant that is marked as `ClassVar` is no longer saved as a parameter.
+
+```python
+# Old
+class City(Scenario):
+    people: int = 10
+    max_tax: float = 1.0  # a constant, but saved as a parameter
+    roads: list = []      # shared by all scenarios
+
+City(rng=42, persons=20)  # no error, and people is still 10
+
+# New
+class City(Scenario):
+    people: int = 10
+    max_tax: ClassVar[float] = 1.0
+    roads: list = field(default_factory=list)
+
+    @property
+    def households(self):
+        return self.people / 2
+
+    def __post_init__(self):
+        if self.people < 1:
+            raise ValueError("people must be positive")
+
+City(rng=42, persons=20)  # TypeError: City has no parameter 'persons'
+```
+
+`__post_init__` is new. It can check the values, but it can't set them, because the scenario is already frozen. Use a `property` for a value that follows from the parameters.
+
+- Ref: [PR #5255](https://github.com/mesa/mesa/pull/5255)
+
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
 Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
 
