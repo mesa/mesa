@@ -655,10 +655,9 @@ def test_json_recorder_writes_infinity_as_text(tmp_path):
     assert math.isnan(df["distance"].iloc[3])
     assert df["label"].tolist() == ["Infinity"] * 4
 
-    def refuse(constant):
-        raise ValueError(f"{constant} is not valid JSON")
-
-    rows = json.loads((tmp_path / "agents.json").read_text(), parse_constant=refuse)
+    # parse_constant is only called for Infinity, -Infinity and NaN, which aren't JSON
+    text = (tmp_path / "agents.json").read_text()
+    rows = json.loads(text, parse_constant=pytest.fail)
     assert [row["distance"] for row in rows] == [1.5, "Infinity", "-Infinity", None]
 
 
