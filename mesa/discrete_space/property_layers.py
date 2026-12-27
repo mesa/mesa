@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from itertools import chain
 from typing import Any, ClassVar
+from weakref import WeakSet
 
 import numpy as np
 
@@ -93,6 +94,7 @@ class PropertyLayersMixin:
                 # class and its layers in memory
                 "__reduce__": _reduce_cell,
                 "property_layers": set(),
+                "_cells_with_cache": WeakSet(),
             },
         )
 

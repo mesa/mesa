@@ -94,13 +94,14 @@ class Citizen(EpsteinAgent):
             elif neighbor.state == CitizenState.ACTIVE:
                 actives_in_vision += 1
 
-        # there is a body of literature on this equation
-        # the round is not in the pnas paper but without it, its impossible to replicate
-        # the dynamics shown there.
+        # Epstein (2002) doesn't round this ratio, but then there are no outbursts.
+        # As in NetLogo's Rebellion model, it is rounded down, so citizens no longer
+        # fear arrest once there are more actives than cops. There is a body of
+        # literature on this equation, see the Readme.
         self.arrest_probability = 1 - math.exp(
             -1
             * self.scenario.arrest_prob_constant
-            * round(cops_in_vision / actives_in_vision)
+            * math.floor(cops_in_vision / actives_in_vision)
         )
 
 

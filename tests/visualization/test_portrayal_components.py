@@ -155,3 +155,19 @@ def test_property_layer_style_vmin_greater_than_vmax_error(colors):
     PropertyLayerStyle(**colors, vmin=0.5, vmax=0.5)
     PropertyLayerStyle(**colors, vmin=1.0)
     PropertyLayerStyle(**colors, vmax=0.0)
+
+
+def test_agent_portrayal_style_allows_negative_scalar_colors():
+    """Negative scalar color values are valid for colormapped data (e.g. centered around 0)."""
+    int_style = AgentPortrayalStyle(color=-1)
+    float_style = AgentPortrayalStyle(color=-2.5)
+    assert int_style.color == -1
+    assert float_style.color == -2.5
+
+
+def test_agent_portrayal_style_negative_size_error():
+    """Negative size values continue to raise ValueError."""
+    with pytest.raises(
+        ValueError, match=re.escape("Size must be a non-negative number")
+    ):
+        AgentPortrayalStyle(size=-1)

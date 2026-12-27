@@ -42,6 +42,7 @@ __all__ = [
     "fraction_to_count",
     "get_owner",
     "normalize_count",
+    "normalize_integer",
     "resolve_at_most",
 ]
 
@@ -76,6 +77,13 @@ def normalize_count(value: Any, name: str) -> int | float:
             f"{name} must be an integer or float, got {type(value).__name__}."
         )
     return int(value) if isinstance(value, INT_TYPES) else float(value)
+
+
+def normalize_integer(value: Any, name: str) -> int:
+    """Check that value is an integer and return it as a plain Python int."""
+    if isinstance(value, bool) or not isinstance(value, INT_TYPES):
+        raise TypeError(f"{name} must be an integer, got {type(value).__name__}.")
+    return int(value)
 
 
 def check_time(

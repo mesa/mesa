@@ -917,6 +917,16 @@ def test_grid_validate_parameters():
     with pytest.raises(
         ValueError, match="Dimensions must be a list of positive integers"
     ):
+        OrthogonalMooreGrid([], torus=False, random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((), torus=False, random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
         OrthogonalMooreGrid((0,), torus=False, random=random.Random(42))
 
     with pytest.raises(
@@ -1351,14 +1361,12 @@ def test_empty_cell_collection():
     # Test initializing with empty collection
     collection = CellCollection([], random=rng)
     assert len(collection) == 0
-    assert collection._capacity is None
     assert list(collection.cells) == []
     assert list(collection.agents) == []
 
     # Test selecting from empty collection
     selected = collection.select(lambda cell: True)
     assert len(selected) == 0
-    assert selected._capacity is None
 
     # Test filtering to empty collection
     n = 10
@@ -1370,12 +1378,10 @@ def test_empty_cell_collection():
     # Filter to empty collection
     empty_result = full_collection.select(lambda cell: False)
     assert len(empty_result) == 0
-    assert empty_result._capacity is None
 
     # Test at_most with empty collection
     at_most_result = full_collection.select(lambda cell: False, at_most=5)
     assert len(at_most_result) == 0
-    assert at_most_result._capacity is None
 
 
 def test_cell_collection_select_preserves_mapping():
@@ -2603,6 +2609,43 @@ def test_neighborhood_cache_is_invalidated_by_topology_changes():
 
     second.disconnect(third)
     assert set(first.get_neighborhood(radius=2)) == {second}
+
+
+def test_neighborhood_caches_of_spaces_are_independent():
+    """Changing or making one space must not clear the neighborhoods of another."""
+    first, second = (Network(nx.path_graph(4), random=random.Random(42)) for _ in "ab")
+    assert set(first[0].get_neighborhood(radius=2)) == {first[1], first[2]}
+    near, far = second[0].neighborhood, second[0].get_neighborhood(radius=2)
+
+    first.add_connection(first[0], first[3])
+    OrthogonalMooreGrid((3, 3), random=random.Random(42))
+
+    assert set(first[0].neighborhood) == {first[1], first[3]}
+    assert set(first[0].get_neighborhood(radius=2)) == {first[1], first[2], first[3]}
+    assert second[0].neighborhood is near
+    assert second[0].get_neighborhood(radius=2) is far
+
+    # A copy is a space of its own as well
+    copied = copy.deepcopy(second)
+    copied_near = copied[0].neighborhood
+    second.remove_connection(second[0], second[1])
+    assert len(second[0].neighborhood) == 0
+    assert copied[0].neighborhood is copied_near
+    copied.remove_connection(copied[0], copied[1])
+    assert len(copied[0].neighborhood) == 0
+
+
+def test_neighborhood_cache_of_cell_that_joins_a_network():
+    """A cell can have cached neighborhoods from before it is part of a network."""
+    network = Network(nx.path_graph(2), random=random.Random(42))
+    cell = NetworkCell(2, position=(0, 0), random=random.Random(42))
+    assert len(cell.neighborhood) == len(cell.get_neighborhood(radius=2)) == 0
+
+    network.add_cell(cell)
+    network.add_connection(network[1], cell)
+
+    assert set(cell.neighborhood) == {network[1]}
+    assert set(cell.get_neighborhood(radius=2)) == {network[0], network[1]}
 
 
 def test_pickling_cell_after_warming_neighborhood_cache():
