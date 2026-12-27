@@ -273,6 +273,19 @@ class TestScheduleEvent:
         with pytest.raises(ValueError, match="Cannot schedule event in the past"):
             model.schedule_event(noop, at=5)
 
+    def test_rejects_inline_partial(self):
+        """An inline partial is already dead, so it must fail at scheduling time."""
+        model = SimpleModel()
+        log = []
+
+        with pytest.raises(ValueError, match="alive"):
+            model.schedule_event(partial(log.append, "x"), at=1.0)
+
+        callback = partial(log.append, "x")  # a partial kept in a variable still works
+        model.schedule_event(callback, at=1.0)
+        model.run_for(2)
+        assert log == ["x"]
+
 
 # --- schedule_recurring ---
 class TestScheduleRecurring:

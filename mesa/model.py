@@ -687,20 +687,15 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
-        time = at if at is not None else self.time + after
+        now = self.time
+        time = at if at is not None else now + after
 
         # Enforce monotonic time progression
-        if time < self.time:
+        if time < now:
             raise ValueError(
                 f"Cannot schedule event in the past. "
-                f"Scheduled time is {time}, but current time is {self.time}"
+                f"Scheduled time is {time}, but current time is {now}"
             )
-
-        callback_ref = create_callable_reference(function)
-        function = None
-        function = callback_ref()
-        if function is None:
-            raise ValueError("function must be alive at Event creation.")
 
         event = Event(
             time,
@@ -709,6 +704,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             function_args=function_args,
             function_kwargs=function_kwargs,
         )
+        # The event only holds a weak reference. Without this argument, a function
+        # that nothing else keeps alive, such as an inline partial, is gone.
+        del function
+        if event.fn() is None:
+            raise ValueError("function must be alive at Event creation.")
         self._event_list.add_event(event)
         return event
 
