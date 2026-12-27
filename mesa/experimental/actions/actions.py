@@ -67,10 +67,10 @@ from enum import IntEnum, auto
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
+from mesa.agent import Agent
 from mesa.time import Priority
 
 if TYPE_CHECKING:
-    from mesa.agent import Agent
     from mesa.model import Model
     from mesa.time import Event
 
@@ -701,7 +701,9 @@ class HasActions:
     Whenever an action ends and nothing replaces it, the on_idle() wake
     fires.
 
-    Action instances require their agent to inherit from this mixin.
+    Action instances require their agent to inherit from this mixin. List it
+    before the agent class: ``Agent.remove()`` doesn't call ``super().remove()``,
+    so the other order triggers a ``UserWarning``.
 
     Example::
 
@@ -719,6 +721,19 @@ class HasActions:
         # Supplied by the Agent class this mixin is combined with.
         model: Model
         unique_id: int
+
+    def __init_subclass__(cls, **kwargs):
+        """Warn about an agent class that lists this mixin after Agent."""
+        super().__init_subclass__(**kwargs)
+        mro = cls.__mro__
+        if Agent in mro and mro.index(Agent) < mro.index(HasActions):
+            warnings.warn(
+                f"{cls.__name__} should list HasActions before its agent class, for "
+                f"example class {cls.__name__}(HasActions, Agent). Otherwise "
+                "Agent.remove() doesn't cancel the agent's actions.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     def __init__(self, *args, **kwargs) -> None:
         """Initialize the action slot."""

@@ -12,6 +12,7 @@ import weakref
 import pytest
 
 from mesa import Agent, Model
+from mesa.discrete_space import CellAgent, FixedAgent
 from mesa.experimental.actions import Action, ActionState, HasActions
 from mesa.experimental.actions.actions import _FINAL_STATES as _FINAL
 from mesa.experimental.mesa_signals import HasEmitters, ModelSignals
@@ -2898,3 +2899,41 @@ def test_action_can_end_on_a_stopped_model(call):
     assert action.progress == pytest.approx(0.4)
     assert not agent.is_busy
     assert agent._wake_event is None
+
+
+@pytest.mark.parametrize("agent_base", [Agent, CellAgent, FixedAgent])
+def test_has_actions_after_agent_warns(agent_base):
+    """Agent.remove() ends the chain, so actions would outlive a removed agent."""
+    with pytest.warns(UserWarning, match="HasActions before"):
+        type("Worker", (agent_base, HasActions), {})
+
+
+def test_has_actions_after_an_agent_subclass_warns():
+    """The order also matters when Agent comes in through another base class."""
+
+    class Base(Agent):
+        pass
+
+    class ActionMixin(HasActions):
+        pass
+
+    with pytest.warns(UserWarning, match="HasActions before"):
+
+        class Worker(Base, ActionMixin):
+            pass
+
+
+def test_has_actions_before_agent_is_accepted():
+    """The documented order works, also for subclasses and spatial agents."""
+
+    class Worker(HasActions, CellAgent):
+        pass
+
+    class SpecialWorker(Worker):
+        pass
+
+    class Mixin(HasActions):
+        """A mixin on its own, without an agent."""
+
+    class MixedWorker(Mixin, Agent):
+        pass
