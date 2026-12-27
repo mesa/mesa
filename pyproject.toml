@@ -98,7 +98,7 @@ repository = "https://github.com/mesa/mesa"
 doctest_optionflags = ["ELLIPSIS", "NORMALIZE_WHITESPACE"]
 
 [tool.codespell]
-ignore-words-list = ["ist", "hart", "nD"]
+ignore-words-list = ["ist", "hart", "nD", "thron"]
 
 [tool.coverage.run]
 source = ["."]

@@ -70,7 +70,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         but you can control the initial size explicitly by passing n_agents.
 
         Raises:
-            ValueError: If a lower bound is not less than its upper bound.
+            ValueError: If dimensions is not a non-empty (n_dims, 2) array-like, if a
+                lower bound is not less than its upper bound, or if n_agents is negative.
+            TypeError: If n_agents is not an integer.
 
         """
         if random is None:
@@ -157,7 +159,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         """Helper method for adding an agent to the space.
 
         This method manages the numpy array with the agent positions and ensuring it is
-        enlarged if and when needed. It is called automatically by ContinousSpaceAgent when created.
+        enlarged if and when needed. It is called automatically by ContinuousSpaceAgent when created.
 
         Args:
             agent: the agent to add
@@ -224,7 +226,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.agent_positions = self._agent_positions[0 : self._n_agents]
 
     def calculate_difference_vector(self, point: np.ndarray, agents=None) -> np.ndarray:
-        """Calculate the difference vector between the point and all agenents.
+        """Calculate the difference vector between the point and all agents.
 
         Args:
             point: the point to calculate the difference vector for
@@ -280,8 +282,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         the calculated distances, even if space membership later changes.
 
         Args:
-            point: the point to calculate the difference vector for
-            agents: the agents to calculate the difference vector of point with. By default,
+            point: the point the distances are calculated from
+            agents: the agents to calculate the distances to. By default,
                     all agents are considered.
             _in_bounds: internal, True if the point is known to be inside the space, which
                     skips the bounds check on a torus. Agents use it with their own position.
@@ -377,7 +379,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             point: the point to search around
             radius: the radius to search within
             exclude: an agent to leave out of the result, typically the one asking
-            _in_bounds: internal, True if the point is known to be inside the space
+
+        Notes:
+            The order of the returned agents is unspecified; in
+            particular, it is not guaranteed to be sorted by distance.
+
         """
         distances, agents = self.calculate_distances(
             point, _in_bounds=_in_bounds, _snapshot_agents=False

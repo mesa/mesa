@@ -221,10 +221,58 @@ recorder.record_now("peaks")
    :members:
 ```
 
-## States
+## Continuous values
+
+A `ContinuousValue` holds a value that changes at a constant rate, such as the energy of a sheep. Set `rate` whenever the behaviour of the agent changes. `when_below` and `when_above` call a method when the value reaches a limit, without checking it every step.
+
+```python
+from mesa import Agent
+from mesa.experimental.continuous_values import ContinuousValue
+
+
+class Sheep(Agent):
+    def __init__(self, model):
+        super().__init__(model)
+        self.energy = ContinuousValue(self, 100, rate=-1)
+        self.hungry = self.energy.when_below(20, self.rest)
+        self.energy.when_below(0, self.remove)
+
+    def run(self):
+        self.energy.rate = -5
+
+    def rest(self):
+        self.energy.rate = -0.5
+
+    def eat(self, amount):
+        self.energy.value += amount
+```
+
+The first argument is the agent or model that the value belongs to. When an agent is removed, the thresholds on its values stop firing.
+
+A threshold also fires when the value is already at or past the limit at creation. With `when_below(20, self.rest)` and `when_above(80, self.recover)`, a sheep that starts at 100 calls `recover` at the start of the run, or after the current event if it's created during the run. If that isn't what you want, check for it in the callback.
+
+Thresholds that are reached together all fire, even if the first callback moves the value back. Put a choice, such as eating a reserve or dying, in one callback.
+
+A callback runs as an event at the current time. If the value changes inside `Model.step`, that is after the whole step. The order of events at the same time isn't fixed.
+
+Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hungry.cancel()`. `sheep.energy.value_at(time)` gives the value at another time, if nothing changes until then.
+
+Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the whole object, while the old one and its thresholds keep running.
+
+To collect the value or use it in `AgentSet` methods such as `agg`, add a property to the agent:
+
+```python
+@property
+def energy_level(self):
+    return self.energy.value
+```
+
+Use a normal `@property` for anything that is calculated from a value. A `computed_property` keeps its old result when the value or rate changes, until time moves on.
+
+A rate is a number, so it doesn't follow the attributes it was calculated from. Assign it again when they change. For motion under acceleration, see the [tram example](https://mesa.readthedocs.io/latest/examples/experimental/tram_model.html).
 
 ```{eval-rst}
-.. automodule:: experimental.states.state
+.. automodule:: experimental.continuous_values.continuous_value
    :members:
 ```
 
@@ -232,7 +280,7 @@ recorder.record_now("peaks")
 
 Signals let objects react to changes in other objects. Declare an `Observable` as a class attribute of a `HasEmitters` subclass; assigning a new value to it emits a signal to every subscribed handler. `ObservableList` does the same for a list and also signals changes made in place, and `computed_property` derives a cached value from observables.
 
-Signals are not thread-safe. Computed properties and the rates of a `ContinuousState` must not be evaluated in several threads of one process at the same time, for example by stepping two models in parallel threads. Models in separate processes, or several models used in turn in one thread, are fine.
+Signals are not thread-safe. Computed properties must not be evaluated in several threads of one process at the same time, for example by stepping two models in parallel threads. Models in separate processes, or several models used in turn in one thread, are fine.
 
 A class declares the signals it sends in the class attribute `emitted_signals`, which maps an emitter name to an enum of signal types or to a set of them. A signal that is sent directly with `notify` must be declared there. A method decorated with `emit` sends a signal each time it is called and declares that signal itself. Declarations under the same name are combined, also with those of parent classes, so a subclass adds signals by declaring a new enum. Signals are compared by their value, so two enums under one name can't have members with the same value. An emitter name can't also be the name of an observable.
 

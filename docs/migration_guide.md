@@ -8,6 +8,49 @@ Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing 
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
 
+### Portrayal dictionaries removed
+These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
+
+- Returning a dictionary from an agent portrayal function. Return an `AgentPortrayalStyle`.
+- Passing a dictionary to `setup_property_layer`. Pass a `PropertyLayerStyle`, or a function that gets the name of a layer and returns a `PropertyLayerStyle`, or `None` to leave that layer out.
+- Passing a portrayal to `draw_agents` or `draw_property_layer`. Use `setup_agents` and `setup_property_layer` first.
+
+```python
+# Old
+def agent_portrayal(agent):
+    return {"color": "red", "size": 30}
+
+renderer.draw_agents(agent_portrayal)
+renderer.draw_property_layer({"sugar": {"colormap": "viridis", "colorbar": False}})
+
+# New
+def agent_portrayal(agent):
+    return AgentPortrayalStyle(color="red", size=30)
+
+def property_layer_portrayal(layer):
+    if layer == "sugar":
+        return PropertyLayerStyle(colormap="viridis", colorbar=False)
+
+renderer.setup_agents(agent_portrayal).draw_agents()
+renderer.setup_property_layer(property_layer_portrayal).draw_property_layer()
+```
+
+- Ref: [PR #3144](https://github.com/mesa/mesa/pull/3144) (deprecation)
+
+### `make_plot_measure` removed
+
+It was renamed to `make_plot_component` in Mesa 3.0, and gives a `FutureWarning` in Mesa 3.5:
+
+```python
+# Old
+from mesa.visualization.components.matplotlib_components import make_plot_measure
+
+# New
+from mesa.visualization import make_plot_component
+```
+
+- Ref: [PR #2446](https://github.com/mesa/mesa/pull/2446) (deprecation)
+
 ### Grid movement directions follow the physical x/y axes
 
 `Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree
@@ -168,6 +211,46 @@ Model(rng=14375).random.random() == Model(rng=53572).random.random()  # False
 ```
 
 - Ref: [Issue #4920](https://github.com/mesa/mesa/issues/4920)
+
+### Subclasses of `Scenario` are dataclasses
+Python's rules for dataclasses now decide what is a parameter of a `Scenario` subclass. You don't add the `@dataclass` decorator yourself. Several mistakes that went unnoticed before now raise an error:
+
+- A class with parameters only accepts those, so a wrong name raises a `TypeError`. `Scenario(rng=42, density=0.8)` still accepts any parameter.
+- A parameter without a default has to be given.
+- A list, dictionary, set or NumPy array can't be a default, because all scenarios would share it. Use `dataclasses.field(default_factory=...)` instead.
+- `seed` isn't accepted as a parameter, because it didn't seed anything. Use `rng`. A class can't use `rng`, `scenario_id`, `replication_id` or `seed_sequence` as the name of an attribute either.
+
+An attribute without a type hint isn't a parameter and gives a warning. A constant that is marked as `ClassVar` is no longer saved as a parameter.
+
+```python
+# Old
+class City(Scenario):
+    people: int = 10
+    max_tax: float = 1.0  # a constant, but saved as a parameter
+    roads: list = []      # shared by all scenarios
+
+City(rng=42, persons=20)  # no error, and people is still 10
+
+# New
+class City(Scenario):
+    people: int = 10
+    max_tax: ClassVar[float] = 1.0
+    roads: list = field(default_factory=list)
+
+    @property
+    def households(self):
+        return self.people / 2
+
+    def __post_init__(self):
+        if self.people < 1:
+            raise ValueError("people must be positive")
+
+City(rng=42, persons=20)  # TypeError: City has no parameter 'persons'
+```
+
+`__post_init__` is new. It can check the values, but it can't set them, because the scenario is already frozen. Use a `property` for a value that follows from the parameters.
+
+- Ref: [PR #5255](https://github.com/mesa/mesa/pull/5255)
 
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
 Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
@@ -636,6 +719,17 @@ try:
     run_scenarios(scenarios, config, store=store, max_failures=3)
 except TooManyFailuresException:
     print(store.failed())
+```
+
+Use `resume_scenarios` to continue a sweep that stopped early. It does the runs that are missing, and also repeats runs that failed because the executor broke or because their results couldn't be written. Use `retry` to choose which failures are repeated. You get a warning if runs that failed before were not repeated. The configuration has to be the same as before.
+
+```python
+from mesa.experimental.scenarios import DiskStore, FailureOrigin, resume_scenarios
+
+with DiskStore.from_directory("results", Scenario) as store:
+    resume_scenarios(config, store)
+    # or, after fixing a bug in the model
+    resume_scenarios(config, store, retry=FailureOrigin)
 ```
 
 See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porting a large sweep — `Store` supports distributed execution and partial-failure handling that `batch_run` didn't have. When persisting to disk with `DiskStore`, use a `ProcessPoolExecutor` or run sequentially: thread-backed executors (`ThreadPoolExecutor`) can silently corrupt the output. On a cluster, pass an `mpi4py.futures.MPIPoolExecutor` (launched e.g. with `mpiexec -n 8 python -m mpi4py.futures script.py`) together with a `DiskStore` whose directory is on a filesystem that every rank can reach; workers write their own output and only small references travel back to rank 0. Pairing an MPI executor with the default in-memory store works but warns, because every outcome is then pickled through MPI to rank 0. Pass `durability="fsync"` to `DiskStore` if node crashes are a concern or the filesystem is NFS-style. Use the store as a context manager (`with DiskStore("results") as store:`), or call `store.close()`, so its files are closed when the sweep is done.
@@ -1290,7 +1384,7 @@ SolaraViz(model, components=[make_space_component(agent_portrayal)])
 
 #### Plotting "measures"
 
-"Measure" plots also need to be made explicit here. Previously, measure could either be 1) A function that receives a model and returns a solara component or 2) A string or list of string of variables that are collected by the datacollector and are to be plotted as a line plot. 1) still works, but you can pass that function to "components" directly. 2) needs to explicitly call the `make_plot_measure()`function.
+"Measure" plots also need to be made explicit here. Previously, measure could either be 1) A function that receives a model and returns a solara component or 2) A string or list of string of variables that are collected by the datacollector and are to be plotted as a line plot. 1) still works, but you can pass that function to "components" directly. 2) needs to explicitly call the `make_plot_component()` function.
 
 ```python
 # old

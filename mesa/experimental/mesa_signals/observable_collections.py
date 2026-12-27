@@ -25,6 +25,22 @@ __all__ = [
 ]
 
 
+def _slice_signal_index(index: slice, length: int) -> slice:
+    """Return a slice that selects the same items as ``index`` on a list of ``length``.
+
+    ``slice.indices`` rewrites a reverse slice that reaches the first item so
+    that its stop is -1. Using that rewritten slice again reads -1 as the last
+    item, so the signal would report an index that selects nothing. A stop of
+    ``None`` keeps those items. An empty reverse slice is rewritten with a
+    start of -1, which is also read as the last item, so it becomes an empty
+    slice instead.
+    """
+    start, stop, step = index.indices(length)
+    if start < 0:
+        return slice(0, 0, step)
+    return slice(start, None if stop < 0 else stop, step)
+
+
 class ObservableList(BaseObservable):
     """An ObservableList that emits signals on changes to the underlying list."""
 
@@ -114,8 +130,8 @@ class SignalingList(_HasOwner, MutableSequence[Any]):
         """
         self._snapshot_if_batching()
         if isinstance(index, slice):
-            # Normalized bounds are for the signal, not for slicing again.
-            normalized_index = slice(*index.indices(len(self.data)))
+            # The signal index must select the same items on the list as it was.
+            normalized_index = _slice_signal_index(index, len(self.data))
             old_value = self.data[index]
             new_value = list(value)
             self.data[index] = new_value
@@ -143,7 +159,7 @@ class SignalingList(_HasOwner, MutableSequence[Any]):
         """
         self._snapshot_if_batching()
         if isinstance(index, slice):
-            normalized_index = slice(*index.indices(len(self.data)))
+            normalized_index = _slice_signal_index(index, len(self.data))
             old_value = self.data[index]
         else:
             if index < 0:

@@ -25,7 +25,11 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
-from mesa.examples.advanced.epstein_civil_violence.agents import Citizen
+from mesa.examples.advanced.epstein_civil_violence.agents import (
+    Citizen,
+    CitizenState,
+    Cop,
+)
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
@@ -384,6 +388,18 @@ def test_wolf_sheep():  # noqa: D103
     assert ref() is None
 
 
+def test_wolf_sheep_app_draws_animals_at_their_position():
+    """An animal is as far from the middle of its patch as it is in the meadow."""
+    from mesa.examples.advanced.wolf_sheep import app  # noqa: PLC0415
+
+    model = WolfSheep(scenario=WolfSheepScenario(rng=42))
+    model.run_for(5)
+    for animal in [*model.agents_by_type[Sheep], *model.agents_by_type[Wolf]]:
+        portrayal = app.wolf_sheep_portrayal(animal)
+        offset = np.subtract([portrayal.x, portrayal.y], animal.cell.coordinate)
+        assert offset == pytest.approx(animal.position - animal.cell.position)
+
+
 def test_wolf_sheep_defaults_coexist():
     """Wolves and sheep should both survive with the default parameters."""
     model = WolfSheep(scenario=WolfSheepScenario(rng=42))
@@ -423,12 +439,32 @@ def test_alliance_formation_model():  # noqa: D103
     assert ref() is None
 
 
+def test_tram_motion_between_events():
+    """Sample each phase on a 100 m segment with a speed cap of 10 m/s."""
+    scenario = TramScenario(
+        n_stations=2,
+        station_spacing=100,
+        cruise_speed=10,
+        acceleration_rate=2,
+        deceleration_rate=2,
+        rng=42,
+    )
+    model = TransitSystem(scenario=scenario)
+    for time, position, speed in [
+        (2.5, 6.25, 5),
+        (7.5, 50, 10),
+        (12.5, 93.75, 5),
+        (15, 100, 0),
+    ]:
+        model.run_until(time)
+        assert model.tram.position == pytest.approx(position)
+        assert model.tram.speed == pytest.approx(speed)
+
+
 def test_tram_model_reaches_every_stop_across_parameters():
     """The tram must stop exactly on each station for any app slider setting.
 
-    Guards two failures: a cruise speed the thresholds ignored, and a brake
-    point computed from cruise speed that falls outside a short segment, so
-    the rising threshold never fires and the tram runs away.
+    On short segments the tram must start braking before it reaches cruise speed.
     """
     for cruise_speed, acceleration, deceleration, spacing in [
         (5.0, 2.0, 3.0, 200.0),
@@ -537,6 +573,20 @@ def test_epstein_defaults_show_outbursts():
     active = model.datacollector.get_model_vars_dataframe()["active"][20:]
     assert active.max() > 40
     assert active.min() < 10
+
+
+def test_epstein_arrest_probability_floors_cop_ratio():
+    """With more actives than cops in view, the estimated arrest probability is 0."""
+    model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
+    citizen, *others = model.agents_by_type[Citizen]
+    cops = list(model.agents_by_type[Cop])[:2]
+    for other in others[:2]:
+        other.state = CitizenState.ACTIVE
+
+    # 2 cops and 3 actives, the citizen included
+    citizen.update_estimated_arrest_probability(cops + others[:2])
+
+    assert citizen.arrest_probability == 0
 
 
 @pytest.mark.parametrize("max_iters", [10, 100])

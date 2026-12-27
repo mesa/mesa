@@ -314,6 +314,42 @@ def test_max_failures_stops_the_sweep(max_failures, n_failed):
     assert len(store.pending()) == e.value.n_pending == 8 - 2 * n_failed
 
 
+@pytest.mark.parametrize("breaks", [False, True])
+def test_pending_runs_of_an_earlier_sweep_are_left_alone(breaks):
+    """A second sweep in the same store only counts and records its own runs."""
+    store = InMemoryStore()
+    config = _ConditionalConfig(_DummyModel, until=3)
+    for start in (0, 10):
+        scenarios = [
+            Scenario(x=i, should_fail=i == start, scenario_id=i)
+            for i in range(start, start + 4)
+        ]
+        if start == 0 or not breaks:
+            with pytest.raises(TooManyFailuresException) as e:
+                run_scenarios(
+                    scenarios, config, store=store, progress=False, max_failures=0
+                )
+            assert e.value.n_pending == 3
+        else:
+
+            class _BrokenExecutor(ThreadPoolExecutor):
+                def submit(self, *args, **kwargs):
+                    raise BrokenExecutor
+
+            with (
+                _BrokenExecutor() as executor,
+                pytest.warns(match="4 of 4 runs did not succeed"),
+            ):
+                run_scenarios(
+                    scenarios, config, store=store, progress=False, executor=executor
+                )
+            assert {run_id.scenario_id for run_id in store.aborted()} == {
+                *range(10, 14)
+            }
+
+    assert {run_id.scenario_id for run_id in store.pending()} >= {1, 2, 3}
+
+
 @pytest.mark.parametrize("store", [None, InMemoryStore()])
 def test_max_failures_says_how_to_keep_the_results(store):
     """Without a store of your own, the message says that you need one."""
@@ -854,3 +890,39 @@ def test_in_memory_store_with_regular_executor_does_not_warn(
     with ThreadPoolExecutor(max_workers=1) as executor, warnings.catch_warnings():
         warnings.simplefilter("error")
         run_scenarios(scenario_list, basic_config, executor=executor, progress=False)
+
+
+def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
+    """Recorder dataset names with spaces or Unicode letters work with DiskStore.
+
+    The recorder name rules allow these names, so switching the store to
+    DiskStore should not fail every run at the writing stage.
+    """
+    names = ["agents-per day_2", "Zürich", "羊"]
+
+    class WealthModel(Model):
+        def __init__(self, scenario=None):
+            super().__init__(scenario=scenario)
+            self.wealth = 10.0
+            self.data_recorder = Recorder(self)
+            for name in names:
+                state = self.states.track_model(name, "wealth")
+                self.data_recorder.record(state)
+
+    store_dir = tmp_path / "store"
+    with DiskStore(store_dir) as store:
+        run_scenarios(
+            [Scenario(rng=1, scenario_id=0)],
+            RunConfiguration(WealthModel, until=2),
+            store=store,
+            progress=False,
+        )
+        assert len(store.succeeded()) == 1
+        output = store.retrieve_output(RunId(0, -1))
+        for name in names:
+            assert len(output[name]) == 3
+
+    reloaded = DiskStore.from_directory(store_dir, Scenario)
+    output = reloaded.retrieve_output(RunId(0, -1))
+    for name in names:
+        assert len(output[name]) == 3
