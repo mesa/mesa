@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from mesa.time import Event
-from mesa.utils import WeakRef, get_owner
+from mesa.utils import WeakRef, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Agent, Model
@@ -89,6 +89,7 @@ class ContinuousValue:
 
         See Threshold for when the callback runs.
         """
+        callback = create_callable_reference(callback)
         return Threshold(self, limit, callback, rising=False)
 
     def when_above(self, limit: float, callback: Callable[[], None]) -> Threshold:
@@ -96,6 +97,7 @@ class ContinuousValue:
 
         See Threshold for when the callback runs.
         """
+        callback = create_callable_reference(callback)
         return Threshold(self, limit, callback, rising=True)
 
     def _set(self, value: float, rate: float) -> None:
@@ -168,14 +170,14 @@ class Threshold:
     Thresholds that are reached together all fire, whatever the first callback does.
 
     As with ``Model.schedule_event``, the callback is held weakly, so it can't be a
-    lambda, and a removed agent's method isn't called.
+    lambda or a temporary partial, and a removed agent's method isn't called.
     """
 
     def __init__(
         self,
         watched: ContinuousValue,
         limit: float,
-        callback: Callable[[], None],
+        callback: Callable[[], Callable[[], None] | None],
         *,
         rising: bool,
     ) -> None:
@@ -184,6 +186,10 @@ class Threshold:
         self.watched = watched
         self.rising = rising
         self._limit = self._check(limit)
+        # A weak reference, so a callback that nothing else keeps is already gone here
+        callback = callback()
+        if callback is None:
+            raise ValueError("callback must be kept alive, for example as a method")
         # Never queued itself: Event already handles weak callbacks, removed
         # agents and copying.
         self._callback = Event(watched.model.time, callback)

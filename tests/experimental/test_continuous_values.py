@@ -337,3 +337,11 @@ def test_validation(model):
         sheep.energy.when_below(math.nan, sheep.on_hungry)
     model.run_for(100)
     assert sheep.fired == [(80, 20)]
+
+
+@pytest.mark.parametrize("name", ["when_below", "when_above"])
+def test_temporary_callback(model, name):
+    """A callback that nothing else keeps alive is refused at creation."""
+    energy = ContinuousValue(model, 10)
+    with pytest.raises(ValueError, match="kept alive"):
+        getattr(energy, name)(5, partial(setattr, energy, "rate", 0))
