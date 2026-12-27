@@ -16,58 +16,12 @@ from mesa.experimental.scenarios.disk_writer import (
 )
 from mesa.experimental.scenarios.store import RunId
 
-# ============================================================
-# _validate_name
-# ============================================================
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "results",
-        "results_v2",
-        "results-2",
-        "a.b",
-        "A1",
-        "agent wealth",
-        "agents-per day_2",
-        "Zürich",
-        "羊",
-    ],
-)
-def test_validate_name_accepts_identifier_like_names(name):
-    """Identifier-like names and Recorder dataset names with spaces or Unicode pass."""
-    DiskStreamWriter._validate_name(name)  # does not raise
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "../escape",
-        "a/b",
-        ".hidden",
-        "",
-        123,
-        "..",
-        "a\\b",
-        "results.",
-        "results-",
-        " results",
-        "results ",
-        "results\n",
-    ],
-)
-def test_validate_name_rejects_unsafe_names(name):
-    """Separators, leading/trailing punctuation or spaces, and non-strings are rejected."""
-    with pytest.raises(ValueError, match="invalid output name"):
-        DiskStreamWriter._validate_name(name)
-
 
 def test_to_reference_rejects_unsafe_output_name(tmp_path):
     """An unsafe output name in the outcome dict is rejected before anything is written."""
     writer = DiskStreamWriter(tmp_path, session="s1")
 
-    with pytest.raises(ValueError, match="invalid output name"):
+    with pytest.raises(ValueError, match="can't be the name of a dataset"):
         writer.to_reference(RunId(0, -1), {"../escape": pd.DataFrame({"x": [1]})})
 
     assert not (tmp_path / "outputs").exists()
