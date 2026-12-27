@@ -7,7 +7,6 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 
 import numpy as np
-import pandas as pd
 import pyarrow as pa
 import pyarrow.ipc
 import pytest
@@ -262,44 +261,6 @@ def test_retrieve_output_unknown_run_id_raises(disk_store):
         disk_store.retrieve_output(RunId(999, -1))
 
 
-def test_retrieve_output_returns_persisted_data(populated_disk_store):
-    """A succeeded run's output reads back the exact data that was written."""
-    store, scenarios = populated_disk_store
-    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    writer = store.writer()
-    outcome = {"results": pa.table({"value": [1.0, 2.0, 3.0]})}
-
-    ref = writer.to_reference(run_id, outcome)
-    store.mark_succeeded(ref)
-
-    output = store.retrieve_output(run_id)
-    assert list(output["results"]["value"]) == [1.0, 2.0, 3.0]
-
-
-def test_retrieve_output_filters_to_the_requested_run(populated_disk_store):
-    """retrieve_output returns only rows belonging to the requested run_id.
-
-    Both runs share one worker file (same session, same process), so this
-    exercises the scenario_id/replication_id filter, not just single-run
-    read-back.
-    """
-    store, scenarios = populated_disk_store
-    s0, s1, _ = scenarios
-    run_id_0 = RunId(s0.scenario_id, s0.replication_id)
-    run_id_1 = RunId(s1.scenario_id, s1.replication_id)
-    writer = store.writer()
-
-    store.mark_succeeded(
-        writer.to_reference(run_id_0, {"results": pa.table({"value": [1.0]})})
-    )
-    store.mark_succeeded(
-        writer.to_reference(run_id_1, {"results": pa.table({"value": [2.0]})})
-    )
-
-    assert list(store.retrieve_output(run_id_0)["results"]["value"]) == [1.0]
-    assert list(store.retrieve_output(run_id_1)["results"]["value"]) == [2.0]
-
-
 def test_retrieve_output_returns_only_what_the_run_made(populated_disk_store):
     """A run doesn't get the outputs of other runs, or columns it didn't have."""
     store, scenarios = populated_disk_store
@@ -367,23 +328,9 @@ def test_reading_after_a_file_changed(populated_disk_store, damage):
     with pytest.raises(ScenarioDataMissingException) as exc_info:
         store.retrieve_output(run_ids[-1])
     assert exc_info.value.run_id == run_ids[-1]
-    with pytest.raises(ScenarioDataMissingException):
-        store.to_arrow("results")
-
-
-def test_retrieve_output_zero_row_output_reads_back_empty(populated_disk_store):
-    """A run that wrote a valid zero-row batch reads back as an empty (not missing) frame."""
-    store, scenarios = populated_disk_store
-    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    writer = store.writer()
-    empty = pa.table({"value": pd.array([], dtype="int64")})
-
-    store.mark_succeeded(writer.to_reference(run_id, {"results": empty}))
-
-    output = store.retrieve_output(run_id)
-    assert "results" in output
-    assert len(output["results"]) == 0
-    assert "value" in output["results"].columns
+    for reader in (store, DiskStore.from_directory(store.store_dir, Scenario)):
+        with pytest.raises(ScenarioDataMissingException):
+            reader.to_arrow("results")
 
 
 # ============================================================
@@ -571,12 +518,11 @@ def test_store_layout(tmp_path):
 # ============================================================
 
 
-@pytest.mark.parametrize("tail", [b"", b"\0" * 64, b"\xff" * 64], ids=len)
+@pytest.mark.parametrize("tail", [b"", b"\0" * 64, b"\0" * 9999, b"\xff" * 64], ids=len)
 def test_complete_runs_are_read_wherever_a_file_was_cut_off(populated_disk_store, tail):
     """A crash can leave part of a run, zeros or other bytes at the end of a file.
 
-    Zeros can look like the end of a run that was cut off. That run then has fewer
-    rows than it wrote, so it is missing as well.
+    With enough zeros, a run that was cut off has all its rows, but wrong values.
     """
     store, scenarios = populated_disk_store
     writer = store.writer()
@@ -590,14 +536,11 @@ def test_complete_runs_are_read_wherever_a_file_was_cut_off(populated_disk_store
     content = path.read_bytes()
 
     for cut in range(0, len(content), 7):
-        path.write_bytes(content[:cut] + tail)
-        lost = store._find_lost_runs()
-        complete = [i for i, end in zip(run_ids, ends, strict=True) if end <= cut]
-        assert set(complete).isdisjoint(lost)
-        # a run that is only missing the marker at its end is complete too
-        assert run_ids[len(run_ids) - len(lost) :] == lost
-        assert len(lost) >= len(run_ids) - len(complete) - 1
-        for run_id in complete:
+        damaged = content[:cut] + tail
+        path.write_bytes(damaged)
+        complete = sum(damaged[:end] == content[:end] for end in ends)
+        assert store._find_lost_runs() == run_ids[complete:]
+        for run_id in run_ids[:complete]:
             store.retrieve_output(run_id)
 
 

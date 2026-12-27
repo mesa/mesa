@@ -420,8 +420,7 @@ class DiskStreamWriter:
         ids = {column: str(getattr(run_id, column)) for column in ID_COLUMNS}
         try:
             with pa.ipc.new_stream(sink, table.schema.with_metadata(ids)) as stream:
-                # A column of a recorder has one chunk per snapshot
-                stream.write_table(table.combine_chunks())
+                stream.write_table(table)
             sink.flush()
         except BaseException:
             _evict([key])

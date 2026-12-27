@@ -112,6 +112,10 @@ def _new_session() -> str:
     return uuid.uuid4().hex[:12]
 
 
+# The bytes that Arrow writes at the end of every stream
+_END_OF_STREAM = b"\xff\xff\xff\xff\0\0\0\0"
+
+
 class _Location(NamedTuple):
     """Where one output of one run is."""
 
@@ -701,6 +705,11 @@ class DiskStore:
                 size = source.size()
                 while (offset := source.tell()) < size:
                     table = pa_ipc.open_stream(source).read_all()
+                    # A crash can leave zeros at the end of a file. These would be
+                    # read as values, so check that the stream has its end.
+                    source.seek(source.tell() - len(_END_OF_STREAM))
+                    if source.read(len(_END_OF_STREAM)) != _END_OF_STREAM:
+                        break
                     ids = table.schema.metadata
                     run_id = RunId(*(int(ids[name.encode()]) for name in ID_COLUMNS))
                     runs.append((run_id, _Location(path, offset, table.num_rows)))

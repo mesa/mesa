@@ -202,9 +202,13 @@ class RunConfiguration:
             names = list(output) if isinstance(output, Mapping) else self.outcomes
             raise OutcomeExtractionException(run_id, names) from e
 
-        # The metadata that pandas adds describes the DataFrame the table came from,
-        # and could differ between runs
-        return {n: table.replace_schema_metadata(None) for n, table in output.items()}
+        # A column of a recorder has one chunk per snapshot, which takes a lot of time
+        # and memory to send to another process. The metadata that pandas adds describes
+        # the DataFrame the table came from, and could differ between runs.
+        return {
+            name: table.combine_chunks().replace_schema_metadata(None)
+            for name, table in output.items()
+        }
 
 
 def _check_output(output: Any) -> None:
