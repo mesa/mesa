@@ -535,7 +535,7 @@ class DiskStreamWriter:
         # output must not leave earlier outputs half-written for this run.)
         batches: dict[str, pa.RecordBatch] = {}
         for name, frame in outcome.items():
-            check_dataset_name(name)
+            check_dataset_name(name, batches)
             batches[name] = self._to_batch(run_id, name, frame)
 
         # schema stability is part of validation: check every output's schema

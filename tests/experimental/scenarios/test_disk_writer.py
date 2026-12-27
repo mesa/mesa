@@ -27,6 +27,24 @@ def test_to_reference_rejects_unsafe_output_name(tmp_path):
     assert not (tmp_path / "outputs").exists()
 
 
+def test_to_reference_rejects_output_names_differing_only_in_case(tmp_path):
+    """Two outputs differing only in case collide on Windows and macOS.
+
+    A recorder rejects such dataset names, so the writer must too, before
+    writing either of them.
+    """
+    writer = DiskStreamWriter(tmp_path, session="s1")
+    outcome = {
+        "wealth": pd.DataFrame({"v": [1.0]}),
+        "Wealth": pd.DataFrame({"v": [2.0]}),
+    }
+
+    with pytest.raises(ValueError, match="only differs in case"):
+        writer.to_reference(RunId(0, -1), outcome)
+
+    assert not (tmp_path / "outputs").exists()
+
+
 # ============================================================
 # _validate_schemas / reserved identity columns
 # ============================================================
