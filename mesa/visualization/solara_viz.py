@@ -376,9 +376,7 @@ def SpaceRendererComponent(
         ]
 
         # Remove duplicate colorbars from the canvas
-        for cbar in renderer.backend_renderer._active_colorbars:
-            cbar.remove()
-        renderer.backend_renderer._active_colorbars.clear()
+        renderer.backend_renderer._remove_colorbars()
 
         # Chain them together into a single iterable
         for artist in itertools.chain.from_iterable(all_artists):

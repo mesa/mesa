@@ -166,14 +166,22 @@ class MatplotlibBackend(AbstractRenderer):
 
     def clear(self):
         """Remove what this backend drew, keeping artists added by the user."""
-        for colorbar in self._active_colorbars:
-            colorbar.remove()
-        self._active_colorbars.clear()
+        self._remove_colorbars()
 
         for artist in self.ax.get_children():
             if artist in self._drawn_artists:
                 artist.remove()
         self._drawn_artists.clear()
+
+    def _remove_colorbars(self):
+        """Remove the colorbars and give the axes their space back."""
+        for colorbar in self._active_colorbars:
+            colorbar.remove()
+        # Matplotlib only makes the axes smaller for a colorbar, and not larger again
+        # when it is removed. The layout can't correct that if it runs out of space.
+        if self._active_colorbars and (spec := self.ax.get_subplotspec()):
+            self.ax.set_subplotspec(spec)
+        self._active_colorbars.clear()
 
     def draw_structure(self, **kwargs):
         """Draw the space structure using matplotlib.

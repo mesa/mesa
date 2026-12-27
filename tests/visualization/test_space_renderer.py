@@ -921,6 +921,28 @@ def test_uniform_agent_colorbar_matches_scatter(limits):
         assert bar.cmap.name == "plasma"
 
 
+def test_space_with_colorbars_keeps_its_size_when_drawn_again():
+    """The space gets back what the old colorbars took, so new ones take the same."""
+    model = _grid_model(OrthogonalMooreGrid, (10, 10))
+    for name in ("sugar", "spice", "water"):
+        model.grid.create_property_layer(name, default_value=1.0)
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_property_layer(PropertyLayerStyle(colormap="viridis", colorbar=True))
+
+    def draw_in_app():
+        solara.render(SpaceRendererComponent(model, sr), handle_error=False)
+
+    widths = []
+    for draw in (sr.render, sr.render, draw_in_app, draw_in_app):
+        draw()
+        assert _colorbar_labels(sr) == ["sugar", "spice", "water"]
+        sr.canvas.figure.draw_without_rendering()
+        widths.append(sr.canvas.get_window_extent().width)
+    # The app has already drawn the figure once
+    assert widths[1] == pytest.approx(widths[0])
+    assert widths[3] == pytest.approx(widths[2])
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 @pytest.mark.parametrize(("color", "colorbar"), [(3, False), ("red", True)])
 def test_agents_colorbar_only_with_the_option_and_number_colors(
