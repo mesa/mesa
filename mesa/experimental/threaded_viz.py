@@ -30,11 +30,16 @@ A component has two halves, so that it can work on both threads:
   component, so it shouldn't keep a chart or a widget on ``self`` either.
 
 Example:
-    >>> from mesa.examples import BoltzmannWealth
+    >>> from mesa.examples.basic.boltzmann_wealth_model.model import (
+    ...     BoltzmannScenario,
+    ...     BoltzmannWealth,
+    ... )
+    >>> from mesa.visualization import Slider
     >>> from mesa.visualization.components import AgentPortrayalStyle
     >>> page = ThreadedViz(  # doctest: +SKIP
-    ...     lambda: BoltzmannWealth(),
+    ...     lambda **params: BoltzmannWealth(scenario=BoltzmannScenario(**params)),
     ...     [SpaceView(lambda agent: AgentPortrayalStyle()), LinePlot("gini")],
+    ...     {"n": Slider("Number of agents", value=50, min=10, max=100, step=1)},
     ... )
 """
 
@@ -309,7 +314,8 @@ def ThreadedViz(
     Args:
         make_model: creates the model, at the start and on every reset. Each
             browser session gets its own model. It is called with the current value
-            of each of the ``model_params``. After a reset the old model still
+            of each of the ``model_params`` as keyword arguments, so for a model with
+            a ``Scenario`` it also creates the scenario. After a reset the old model still
             finishes the step it is in, so more than one model can run at the same
             time. They shouldn't write to the same file.
         components: what to show.

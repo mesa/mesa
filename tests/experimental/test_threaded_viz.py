@@ -343,7 +343,7 @@ class Page:
         page = ThreadedViz(
             make,
             [Sum()] if components is None else components,
-            play_interval=1,
+            play_interval=0,
             **kwargs,
         )
         # The layout is what shows the sidebar
@@ -589,8 +589,8 @@ def test_pause_works_when_drawing_is_slower_than_playing(make_page):
 
 
 def test_every_step_is_drawn_once(make_page):
-    """Clicks and Solara's own updates don't draw a step again."""
-    component = Sum()
+    """Also when drawing takes longer than the time between two steps."""
+    component = Sum(draw_time=0.05)
     page = make_page(lambda: Walkers(stop_at=8), components=[component])
     page.click("Step")
     page.wait_for_time(1)
