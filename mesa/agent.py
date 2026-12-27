@@ -245,7 +245,19 @@ class Agent[M: Model]:
         Note:
             If you need to pass variable data or sequences, add them as columns
             to the DataFrame before calling this method.
+
+        Raises:
+            TypeError: If a DataFrame column or keyword argument is named ``model``
+                or ``unique_id``, or if a keyword argument holds sequence data.
         """
+        for name in [*df.columns, *kwargs]:
+            if name in ("model", "unique_id"):
+                raise TypeError(
+                    f"from_dataframe does not accept '{name}' as a DataFrame column or "
+                    "keyword argument, because Mesa sets it on every agent. "
+                    "Please rename it before calling from_dataframe."
+                )
+
         for key, value in kwargs.items():
             if isinstance(value, np.ndarray) and value.ndim == 0:
                 # It has no length, so share the NumPy scalar it holds

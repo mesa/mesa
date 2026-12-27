@@ -378,6 +378,51 @@ def test_from_dataframe_shares_zero_dimensional_array_value():
     assert not any(isinstance(agent.value, np.ndarray) for agent in agents)
 
 
+class _ReservedNameAgent(Agent):
+    """Stores every keyword argument, so a unique_id would replace Mesa's."""
+
+    def __init__(self, model, **kwargs):
+        super().__init__(model)
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+
+
+@pytest.mark.parametrize("name", ["model", "unique_id"])
+def test_from_dataframe_rejects_reserved_column(name):
+    """A column Mesa manages is refused before any agent is created."""
+    model = Model(rng=42)
+    df = pd.DataFrame({"value": [1, 2], name: [7, 7]})
+
+    with pytest.raises(TypeError, match=f"does not accept '{name}'"):
+        _ReservedNameAgent.from_dataframe(model, df)
+
+    assert len(model.agents) == 0
+
+
+@pytest.mark.parametrize(
+    "unique_id", [pytest.param(7, id="scalar"), pytest.param([7, 8], id="sequence")]
+)
+def test_from_dataframe_rejects_reserved_kwarg(unique_id):
+    """The reserved-name error comes first, even when the value is a sequence."""
+    model = Model(rng=42)
+    df = pd.DataFrame({"value": [1, 2]})
+
+    with pytest.raises(TypeError, match="does not accept 'unique_id'"):
+        _ReservedNameAgent.from_dataframe(model, df, unique_id=unique_id)
+
+    assert len(model.agents) == 0
+
+
+def test_from_dataframe_accepts_own_id_column():
+    """An id under another name is kept, and Mesa still assigns unique_id."""
+    df = pd.DataFrame({"person_id": [7, 7]})
+
+    agents = _ReservedNameAgent.from_dataframe(Model(rng=42), df)
+
+    assert [agent.person_id for agent in agents] == [7, 7]
+    assert [agent.unique_id for agent in agents] == [1, 2]
+
+
 def test_agent_str():
     """Test __str__ returns human-readable string."""
     model = Model()
