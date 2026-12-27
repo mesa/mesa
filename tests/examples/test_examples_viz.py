@@ -403,9 +403,11 @@ def test_long_slider_label_leaves_room_for_the_slider(
 ):
     """A long label wraps, instead of pushing the slider out of the sidebar."""
     short, long = "Short label", "Mean time between an agent's arrivals, in days"
+    no_spaces = "probability_of_infection_per_contact"
     params = {
         "short": Slider(short, value, 0, 10),
         "long": Slider(long, value, 0, 10),
+        "no_spaces": Slider(no_spaces, value, 0, 10),
     }
 
     # about the width of the Model Parameters card
@@ -420,9 +422,10 @@ def test_long_slider_label_leaves_room_for_the_slider(
     page_session.wait_for_function(
         """() => {
             const tracks = [...document.querySelectorAll(".v-slider-track__background")];
-            return tracks.length === 2
+            return tracks.length === 3
                 && tracks.every((track) => track.getBoundingClientRect().width > 50);
         }""",
         timeout=10_000,
     )
     assert width(short) > width(long)
+    assert width(short) > width(no_spaces)

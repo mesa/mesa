@@ -1057,6 +1057,7 @@ _SLIDER_LABEL_CSS = """
 }
 .v-input.v-slider .v-slider__label {
     white-space: normal;
+    overflow-wrap: anywhere;
 }
 """
 
