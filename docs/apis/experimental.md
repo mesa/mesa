@@ -282,3 +282,10 @@ class Sheep(Agent):
 
 .. autofunction:: experimental.mesa_signals.aggregate
 ```
+
+## Threaded visualization
+
+```{eval-rst}
+.. automodule:: experimental.threaded_viz
+   :members: ThreadedViz, Component, LinePlot, SpaceView
+```
