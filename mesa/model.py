@@ -263,9 +263,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         state = super().__getstate__()
         instance_state = state[0] if isinstance(state, tuple) else state
         instance_state["_run_active"] = False
-        if instance_state.get("_stop_requested"):
-            instance_state["_stop_requested"] = False
-            instance_state["_stopped"] = True
         return state
 
     def __setstate__(self, state) -> None:
