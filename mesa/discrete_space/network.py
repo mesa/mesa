@@ -44,6 +44,9 @@ class Network(DiscreteSpace[NetworkCell]):
     The coordinate of a cell is its node in the graph, so ``network["home"]`` is the
     cell of the node ``"home"``. The values of a property layer are in the order of
     the cells, and ``cell.layer_index`` says where those of a cell are.
+
+    See :class:`~mesa.discrete_space.discrete_space.DiscreteSpace` for the attributes that all
+    discrete spaces share.
     """
 
     _cell_base = NetworkCell
