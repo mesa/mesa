@@ -1,6 +1,7 @@
 """Tests for mesa.experimental.scenarios."""
 
 import pickle
+import warnings
 
 import numpy as np
 import pytest
@@ -59,6 +60,37 @@ def test_scenario():
     assert (
         model.rng is gen
     )  # fixme we might want to spawn a generator (in essence a copy)
+
+
+def test_scenario_warns_about_a_seed_that_does_nothing():
+    """People know seed from Model(seed=42), but a scenario only uses rng."""
+    with pytest.warns(FutureWarning, match=r"'seed'.*Scenario\(rng=42\)") as record:
+        scenario = Scenario(seed=42)
+    assert record[0].filename == __file__
+    assert scenario.seed == 42
+
+    with pytest.warns(FutureWarning, match=r"attribute 'seed'.*Town\(rng=42\)"):
+
+        class Town(Scenario):
+            seed: int = 42
+
+    with pytest.warns(
+        FutureWarning, match=r"attribute 'rng'.*City\(rng=42\)"
+    ) as record:
+
+        class City(Scenario):
+            rng = 42
+
+    assert record[0].filename == __file__
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+
+        class Village(Scenario):
+            people: int = 10
+
+        first, second = (Model(scenario=Village(rng=42)) for _ in range(2))
+    assert first.random.random() == second.random.random()
 
 
 def test_scenario_serialization():

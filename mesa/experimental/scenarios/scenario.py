@@ -1,5 +1,6 @@
 """Base Scenario class."""
 
+import warnings
 from collections import defaultdict
 from collections.abc import Sequence
 from functools import partial
@@ -41,6 +42,8 @@ class Scenario[M: Model]:
         All parameters are accessible via attribute access (scenario.param).
         Class-level attributes in subclasses serve as default values.
         Scenario parameters cannot be modified during model execution.
+        Give the seed as ``rng`` when you create a scenario. A parameter called ``seed``,
+        or an attribute ``rng`` in a subclass, doesn't seed the model.
     """
 
     _ids: ClassVar[defaultdict] = defaultdict(partial(count, 0))
@@ -63,6 +66,16 @@ class Scenario[M: Model]:
         # Cache on the class itself
         cls._scenario_defaults = defaults
 
+        for name in ("rng", "seed"):
+            if name in vars(cls):
+                warnings.warn(
+                    f"{cls.__name__} has an attribute '{name}', which doesn't seed the "
+                    f"model. Give the seed when you create a scenario, for example "
+                    f"{cls.__name__}(rng=42). In Mesa 4.0 this attribute raises an error.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+
     @classmethod
     def _reset_counter(cls):
         """Reset the scenario counter for this class."""
@@ -75,6 +88,14 @@ class Scenario[M: Model]:
             rng: Random number generator or valid seed value
             **kwargs: All other scenario parameters (override class-level defaults)
         """
+        if "seed" in kwargs:
+            name = type(self).__name__
+            warnings.warn(
+                f"{name} got a 'seed', which doesn't seed the model. Use rng, for example "
+                f"{name}(rng=42). In Mesa 4.0 'seed' raises an error.",
+                FutureWarning,
+                stacklevel=2,
+            )
         self.model: M | None = None
         self._scenario_id: int = (
             next(self._ids[self.__class__])
