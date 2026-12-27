@@ -2163,6 +2163,36 @@ def test_use_threads_is_unlocked_when_model_stops_itself():
         rc.close()
 
 
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(
+    "measure",
+    ["Wolves", ["Wolves", "Sheep"], {"Wolves": "red", "Sheep": "blue"}],
+)
+def test_single_collected_point_is_drawn(backend, measure):
+    """A line needs two points, so the first collected values are drawn as dots."""
+    model = mesa.Model(rng=42)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Wolves": lambda m: 10, "Sheep": lambda m: 100}
+    )
+
+    def has_dots():
+        model.datacollector.collect(model)
+        plots = []
+
+        def keep(plot):
+            plots.append(plot)
+            return plot
+
+        component = PLOT_COMPONENTS[backend](model, measure, post_process=keep)
+        solara.render(component, handle_error=False)
+        if backend == "altair":
+            return plots[0].to_dict()["mark"].get("point", False)
+        return all(line.get_marker() == "o" for line in plots[0].lines)
+
+    assert has_dots()
+    assert not has_dots()
+
+
 def _collected_model(measures, steps):
     """A model that has collected the given number of rows for each measure."""
     model = mesa.Model(rng=1)
