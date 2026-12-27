@@ -1425,3 +1425,30 @@ def test_continuous_space_agent_swapped_model_and_space():
 
     assert len(model.agents) == 0
     assert len(space.agents) == 0
+
+
+@pytest.mark.parametrize(
+    ("torus", "start", "target", "distance", "expected"),
+    [
+        (False, (10, 50), (90, 50), 5, (15, 50)),
+        (True, (10, 50), (90, 50), 15, (95, 50)),  # across the edge is shorter
+        (False, (10, 50), (13, 54), 100, (13, 54)),  # not past the target
+        (False, (10, 50), (10, 50), 0, (10, 50)),  # already there
+    ],
+)
+def test_towards(torus, start, target, distance, expected):
+    """A step to a target takes the shortest way, and stops at the target."""
+    random = Model(rng=42).random
+    space = ContinuousSpace([[0, 100], [0, 100]], torus=torus, random=random)
+    target = np.array(target, dtype=float)
+    point = space.towards(start, target, distance)
+    np.testing.assert_allclose(point, expected)
+    assert not np.shares_memory(point, target)
+
+
+@pytest.mark.parametrize("distance", [-1, np.nan])
+def test_towards_invalid_distance(distance):
+    """A negative or NaN distance raises, also at the target."""
+    space = ContinuousSpace([[0, 100], [0, 100]], random=Model(rng=42).random)
+    with pytest.raises(ValueError, match="distance"):
+        space.towards((1, 1), (1, 1), distance)
