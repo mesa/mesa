@@ -506,7 +506,9 @@ def CommandConsole(model=None, additional_imports=None):
                 with solara.Div():
                     command_html = format_command_html(entry)
                     output_html = format_output_html(entry)
-                    solara.Markdown(command_html + output_html)
+                    # Not Markdown, which removes inline styles since Solara 1.67. The
+                    # text of the entry is escaped by the two functions above.
+                    solara.HTML(unsafe_innerHTML=command_html + output_html)
 
         # Input row that adapts to content above it
         with solara.Row(

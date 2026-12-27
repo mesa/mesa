@@ -1,4 +1,4 @@
-"""Tests for snapshots and the schema of datasets."""
+"""Tests for snapshots and the schema of states."""
 
 import enum
 import math
@@ -11,18 +11,19 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.data_collection import (
-    AgentDataSet,
-    BaseDataSet,
-    DataRecorder,
-    JSONDataRecorder,
-    ModelDataSet,
-    ParquetDataRecorder,
-    RecordingPolicy,
-    SQLDataRecorder,
-    TableDataSet,
+    AgentColumn,
+    AgentState,
+    BaseState,
+    JSONRecorder,
+    ModelState,
+    ParquetRecorder,
+    Recorder,
+    SQLRecorder,
+    TableState,
 )
 from mesa.experimental.data_collection.snapshot import (
     ColumnTypeError,
+    is_plain_value,
     to_arrow_array,
     to_arrow_type,
 )
@@ -57,8 +58,8 @@ def model():
 
 def test_agent_snapshot_has_time_and_unique_id_first(model):
     """Time is the first column, unique_id the second, then the fields."""
-    dataset = AgentDataSet("walkers", model.agents, fields=["wealth", "happy"])
-    snapshot = dataset.take_snapshot(2)
+    state = AgentState("walkers", model.agents, fields=["wealth", "happy"])
+    snapshot = state.take_snapshot(2)
     assert isinstance(snapshot, pa.RecordBatch)
     assert snapshot.schema.names == ["time", "unique_id", "wealth", "happy"]
     assert snapshot.schema.types == [pa.float64(), pa.int64(), pa.int64(), pa.bool_()]
@@ -69,32 +70,32 @@ def test_agent_snapshot_has_time_and_unique_id_first(model):
 def test_model_snapshot_has_one_row(model):
     """A model snapshot has one row, with time first."""
     model.gini = 0.25
-    dataset = ModelDataSet("stats", model, fields=["gini"])
-    snapshot = dataset.take_snapshot(1.5)
+    state = ModelState("stats", model, fields=["gini"])
+    snapshot = state.take_snapshot(1.5)
     assert snapshot.to_pylist() == [{"time": 1.5, "gini": 0.25}]
 
 
 def test_snapshot_does_not_change_with_the_model(model):
-    """A snapshot is a copy, also for the NumPy agent dataset."""
+    """A snapshot is a copy, also for the NumPy agent state."""
 
     class Particle(Agent):
-        pass
+        energy = AgentColumn(float)
 
-    dataset = model.data_registry.track_agents_numpy(Particle, "particles", "energy")
+    state = model.states.track_agents_numpy(Particle, "particles", "energy")
     particle = Particle(model)
     particle.energy = 1.0
-    snapshot = dataset.take_snapshot(0)
+    snapshot = state.take_snapshot(0)
     particle.energy = 5.0
     assert snapshot.column("energy").to_pylist() == [1.0]
-    dataset.close()
+    state.close()
 
 
 def test_enums_are_recorded_by_name(model):
     """Enum members are stored as their names."""
     walker = next(iter(model.agents))
     walker.color = Color.BLUE
-    dataset = AgentDataSet("walkers", model.agents, fields="color")
-    snapshot = dataset.take_snapshot(0)
+    state = AgentState("walkers", model.agents, fields="color")
+    snapshot = state.take_snapshot(0)
     assert snapshot.schema.field("color").type == pa.string()
     assert sorted(snapshot.column("color").to_pylist()) == ["BLUE", "RED", "RED"]
 
@@ -148,8 +149,8 @@ def test_none_and_nan_are_missing(model):
     first, second, _ = model.agents
     first.wealth = math.nan
     second.wealth = None
-    dataset = AgentDataSet("walkers", model.agents, fields="wealth")
-    snapshot = dataset.take_snapshot(0)
+    state = AgentState("walkers", model.agents, fields="wealth")
+    snapshot = state.take_snapshot(0)
     assert snapshot.column("wealth").null_count == 2
     assert snapshot.column("wealth").to_pylist() == [None, None, 1]
 
@@ -160,13 +161,13 @@ def test_missing_string_requires_none(model):
     first.status = "active"
     second.status = math.nan
     third.status = "inactive"
-    dataset = AgentDataSet("walkers", model.agents, fields="status")
+    state = AgentState("walkers", model.agents, fields="status")
 
-    with pytest.raises(TypeError, match="column 'status' of DataSet 'walkers'"):
-        dataset.take_snapshot(0)
+    with pytest.raises(TypeError, match="column 'status' of State 'walkers'"):
+        state.take_snapshot(0)
 
     second.status = None
-    snapshot = dataset.take_snapshot(1)
+    snapshot = state.take_snapshot(1)
     assert snapshot.column("status").to_pylist() == ["active", None, "inactive"]
 
 
@@ -208,71 +209,71 @@ def test_int_column_turning_nan_mentions_none(model):
     """When an integer attribute becomes NaN, the error message mentions None."""
     first = next(iter(model.agents))
     first.wealth = 1
-    dataset = AgentDataSet("walkers", model.agents, fields="wealth")
-    dataset.take_snapshot(0)
+    state = AgentState("walkers", model.agents, fields="wealth")
+    state.take_snapshot(0)
 
     first.wealth = math.nan
     with pytest.raises(TypeError, match="use None for a missing value"):
-        dataset.take_snapshot(1)
+        state.take_snapshot(1)
 
 
-def test_python_ints_with_nan_allow_later_float_in_dataset(model):
-    """An untyped dataset column starting with int and NaN accepts floats later."""
+def test_python_ints_with_nan_allow_later_float_in_state(model):
+    """An untyped state column starting with int and NaN accepts floats later."""
     first, second, third = model.agents
     first.wealth = 1
     second.wealth = math.nan
     third.wealth = None
-    dataset = AgentDataSet("walkers", model.agents, fields="wealth")
+    state = AgentState("walkers", model.agents, fields="wealth")
 
-    initial = dataset.take_snapshot(0)
+    initial = state.take_snapshot(0)
     assert initial.schema.field("wealth").type == pa.float64()
     assert initial.column("wealth").to_pylist() == [1.0, None, None]
 
     first.wealth = 1.5
-    later = dataset.take_snapshot(1)
+    later = state.take_snapshot(1)
     assert later.column("wealth").to_pylist() == [1.5, None, None]
 
 
 def test_column_with_only_missing_values_gets_its_type_later(model):
     """A column that starts missing has the null type until its first value."""
-    dataset = AgentDataSet("walkers", model.agents, fields="partner")
-    first = dataset.take_snapshot(0)
+    state = AgentState("walkers", model.agents, fields="partner")
+    first = state.take_snapshot(0)
     assert first.schema.field("partner").type == pa.null()
-    assert dataset.schema.field("partner").type == pa.null()
+    assert state.schema.field("partner").type == pa.null()
 
     next(iter(model.agents)).partner = 7
-    second = dataset.take_snapshot(1)
+    second = state.take_snapshot(1)
     assert second.schema.field("partner").type == pa.int64()
-    assert dataset.schema.field("partner").type == pa.int64()
+    assert state.schema.field("partner").type == pa.int64()
 
     next(iter(model.agents)).partner = "Bob"
     with pytest.raises(TypeError, match="column 'partner'"):
-        dataset.take_snapshot(2)
+        state.take_snapshot(2)
 
 
 def test_column_type_is_fixed_by_its_first_value(model):
     """Once a column has a type, values that don't fit raise."""
     model.count = 1
-    dataset = ModelDataSet("stats", model, fields="count")
-    dataset.take_snapshot(0)
+    state = ModelState("stats", model, fields="count")
+    state.take_snapshot(0)
     model.count = "many"
     with pytest.raises(
         TypeError,
-        match=r"Can't store column 'count' of DataSet 'stats' at time 1: "
+        match=r"Can't store column 'count' of State 'stats' at time 1: "
         r"values of type string don't fit a column of type int64\. The schema of "
-        r"the dataset doesn't give it a type, so its type was fixed by its first "
+        r"the state doesn't give it a type, so its type was fixed by its first "
         r"value, in the snapshot at time 0",
     ):
-        dataset.take_snapshot(1)
+        state.take_snapshot(1)
 
 
 def test_int_in_float_column_is_fine(model):
     """An int fits a float column and is stored as a float."""
     model.value = 1.5
-    dataset = ModelDataSet("stats", model, fields="value")
-    dataset.take_snapshot(0)
+    state = ModelState("stats", model, fields="value")
+    state.take_snapshot(0)
     model.value = 2
-    snapshot = dataset.take_snapshot(1)
+    snapshot = state.take_snapshot(1)
     assert snapshot.schema.field("value").type == pa.float64()
     assert snapshot.column("value").to_pylist() == [2.0]
 
@@ -280,34 +281,34 @@ def test_int_in_float_column_is_fine(model):
 def test_int_a_float_cannot_hold_exactly_raises(model):
     """An int beyond 2**53 doesn't fit a float column."""
     model.value = 1.5
-    dataset = ModelDataSet("stats", model, fields="value")
-    dataset.take_snapshot(0)
+    state = ModelState("stats", model, fields="value")
+    state.take_snapshot(0)
     model.value = 2**53 + 1
     with pytest.raises(TypeError, match="column 'value'"):
-        dataset.take_snapshot(1)
+        state.take_snapshot(1)
 
 
 @pytest.mark.parametrize("value", [1.5, 2.0, True])
 def test_float_or_bool_in_int_column_raises(model, value):
     """A float, even a whole one, or a bool doesn't fit an int column."""
     model.value = 1
-    dataset = ModelDataSet("stats", model, fields="value")
-    dataset.take_snapshot(0)
+    state = ModelState("stats", model, fields="value")
+    state.take_snapshot(0)
     model.value = value
     with pytest.raises(TypeError, match="column 'value'"):
-        dataset.take_snapshot(1)
+        state.take_snapshot(1)
 
 
 def test_narrow_numpy_values_are_widened_to_64_bits(model):
     """Values of 32-bit NumPy types are stored as int64 and float64."""
     model.count = np.int32(3)
     model.share = np.float32(0.5)
-    dataset = ModelDataSet("stats", model, fields=["count", "share"])
-    snapshot = dataset.take_snapshot(0)
+    state = ModelState("stats", model, fields=["count", "share"])
+    snapshot = state.take_snapshot(0)
     assert snapshot.schema.types[1:] == [pa.int64(), pa.float64()]
     model.count = 4
     model.share = 0.25
-    assert dataset.take_snapshot(1).column("count").to_pylist() == [4]
+    assert state.take_snapshot(1).column("count").to_pylist() == [4]
 
 
 @pytest.mark.parametrize(
@@ -326,18 +327,18 @@ def test_narrow_numpy_values_are_widened_to_64_bits(model):
 def test_values_that_cannot_be_stored_raise(model, value):
     """A cell holds a number, a boolean, a string, or a missing value."""
     model.thing = value
-    dataset = ModelDataSet("stats", model, fields="thing")
-    with pytest.raises(TypeError, match="column 'thing' of DataSet 'stats'"):
-        dataset.take_snapshot(0)
+    state = ModelState("stats", model, fields="thing")
+    with pytest.raises(TypeError, match="column 'thing' of State 'stats'"):
+        state.take_snapshot(0)
 
 
 def test_property_layer_through_a_model_field_raises(model):
     """A grid layer as one value raises; record it with one row per cell instead."""
     model.sugar = np.ones((3, 3))
-    dataset = ModelDataSet("layer", model, fields="sugar")
-    recorder = DataRecorder(model)
-    model.data_registry.add_dataset(dataset)
-    dataset.record(recorder)
+    state = ModelState("layer", model, fields="sugar")
+    recorder = Recorder(model)
+    model.states.add_state(state)
+    recorder.record(state)
     with pytest.raises(TypeError, match="column 'sugar'"):
         model.run_for(1)
 
@@ -346,13 +347,13 @@ def test_rejected_snapshot_leaves_the_schema_unchanged(model):
     """If one column doesn't fit, no other column gets its type."""
     model.first = None
     model.second = 1
-    dataset = ModelDataSet("stats", model, fields=["first", "second"])
-    dataset.take_snapshot(0)
+    state = ModelState("stats", model, fields=["first", "second"])
+    state.take_snapshot(0)
     model.first = 1.5
     model.second = "x"
     with pytest.raises(TypeError, match="column 'second'"):
-        dataset.take_snapshot(1)
-    assert dataset.schema.field("first").type == pa.null()
+        state.take_snapshot(1)
+    assert state.schema.field("first").type == pa.null()
 
 
 @pytest.mark.parametrize(
@@ -387,30 +388,30 @@ def test_explicit_types_that_cannot_be_stored_raise(given):
 
 def test_explicit_schema_fixes_types_from_the_start(model):
     """With an explicit schema, a column that starts missing already has its type."""
-    dataset = AgentDataSet(
+    state = AgentState(
         "walkers", model.agents, fields=["partner", "wealth"], schema={"partner": int}
     )
-    snapshot = dataset.take_snapshot(0)
+    snapshot = state.take_snapshot(0)
     assert snapshot.schema.field("partner").type == pa.int64()
     assert snapshot.schema.field("wealth").type == pa.int64()
-    assert dataset.schema.field("unique_id").type == pa.int64()
+    assert state.schema.field("unique_id").type == pa.int64()
 
 
 def test_explicit_schema_as_arrow_schema(model):
     """A pa.Schema can be passed as well."""
     model.share = 1
-    dataset = ModelDataSet(
+    state = ModelState(
         "stats", model, "share", schema=pa.schema([("share", pa.float64())])
     )
-    assert dataset.take_snapshot(0).column("share").to_pylist() == [1.0]
+    assert state.take_snapshot(0).column("share").to_pylist() == [1.0]
 
 
 def test_explicit_schema_must_match_the_fields(model):
-    """A schema that names other columns raises when the dataset is created."""
+    """A schema that names other columns raises when the state is created."""
     with pytest.raises(ValueError, match="aren't fields"):
-        ModelDataSet("stats", model, "value", schema={"other": int})
+        ModelState("stats", model, "value", schema={"other": int})
     with pytest.raises(ValueError, match="unique_id"):
-        AgentDataSet(
+        AgentState(
             "walkers", model.agents, fields="wealth", schema={"unique_id": float}
         )
 
@@ -419,88 +420,73 @@ def test_explicit_schema_must_match_the_fields(model):
 def test_reserved_names_are_refused_when_created(model, name):
     """A field can't have a reserved name."""
     with pytest.raises(ValueError, match="reserved"):
-        ModelDataSet("stats", model, name)
+        ModelState("stats", model, name)
     with pytest.raises(ValueError, match="reserved"):
-        TableDataSet("table", ["event", name])
+        TableState("table", ["event", name], clear_schedule=None)
 
 
-def test_unique_id_is_reserved_for_agent_datasets(model):
-    """Agent datasets add unique_id themselves."""
+def test_unique_id_is_reserved_for_agent_states(model):
+    """Agent states add unique_id themselves."""
 
     class Particle(Agent):
         pass
 
     with pytest.raises(ValueError, match="reserved"):
-        AgentDataSet("walkers", model.agents, fields=["unique_id", "wealth"])
+        AgentState("walkers", model.agents, fields=["unique_id", "wealth"])
     with pytest.raises(ValueError, match="reserved"):
-        model.data_registry.track_agents_numpy(Particle, "particles", ["unique_id"])
+        model.states.track_agents_numpy(Particle, "particles", ["unique_id"])
     assert not hasattr(Particle, "unique_id")
-    assert "unique_id" in AgentDataSet.reserved_names
-    assert "unique_id" not in ModelDataSet.reserved_names
+    assert "unique_id" in AgentState.reserved_names
+    assert "unique_id" not in ModelState.reserved_names
 
 
-def test_numpy_dataset_types_follow_its_dtype(model):
-    """The columns of a NumPy agent dataset have the type of its dtype."""
+def test_numpy_state_types_follow_its_dtype(model):
+    """The columns of a NumPy agent state have the type of its dtype."""
 
     class Particle(Agent):
-        pass
+        charge = AgentColumn(np.int32, default=0)
 
-    dataset = model.data_registry.track_agents_numpy(
-        Particle, "particles", ["charge"], dtype=np.int32
-    )
+    state = model.states.track_agents_numpy(Particle, "particles", ["charge"])
     Particle(model).charge = 3
-    snapshot = dataset.take_snapshot(0)
+    snapshot = state.take_snapshot(0)
     assert snapshot.schema.types == [pa.float64(), pa.int64(), pa.int64()]
-    dataset.close()
+    state.close()
 
 
-def test_numpy_dataset_with_dtype_that_cannot_be_stored_raises(model):
-    """A dtype that snapshots can't store is refused when the dataset is created."""
-
-    class Particle(Agent):
-        pass
-
-    with pytest.raises(TypeError, match="can't be stored"):
-        model.data_registry.track_agents_numpy(
-            Particle, "particles", ["when"], dtype="datetime64[s]"
-        )
+def test_numpy_state_with_dtype_that_cannot_be_stored_raises():
+    """A dtype that snapshots can't store is refused when the column is declared."""
+    with pytest.raises(
+        TypeError, match=r"an AgentColumn can't have dtype datetime64\[s\]"
+    ):
+        AgentColumn("datetime64[s]", default=np.datetime64(0, "s"))
 
 
 def test_table_row_that_does_not_fit_raises_when_added():
     """The first value of a field fixes its type, and later rows must fit."""
-    table = TableDataSet("events", ["kind", "size"])
+    table = TableState("events", ["kind", "size"], clear_schedule=None)
     table.add_row({"kind": "birth", "size": 1})
     with pytest.raises(TypeError, match="column 'size'"):
         table.add_row({"kind": "death", "size": "big"})
     assert len(table.rows) == 1
 
 
-def test_table_snapshot_holds_the_rows_since_a_given_row():
-    """A table snapshot has the time of the snapshot and the requested rows."""
-    table = TableDataSet("events", ["kind", "event_time"], schema={"event_time": float})
+def test_table_snapshot_copies_the_rows():
+    """A snapshot has its own time, and later changes to the table don't affect it."""
+    table = TableState(
+        "events",
+        ["kind", "event_time"],
+        clear_schedule=None,
+        schema={"event_time": float},
+    )
     table.add_row({"kind": "birth", "event_time": 0.5})
     table.add_row({"kind": "death", "event_time": 1.5})
-    snapshot = table.take_snapshot(2, since=1)
-    assert snapshot.to_pylist() == [{"time": 2.0, "kind": "death", "event_time": 1.5}]
-
-
-def test_table_rows_are_recorded_again_after_a_failed_store(model):
-    """Rows a recorder failed to store are included in its next snapshot."""
-    table = model.data_registry.create_dataset(TableDataSet, "events", fields="kind")
-    recorder = DataRecorder(model, {"events": RecordingPolicy()})
-    table.add_row({"kind": "birth"})
-
-    original = recorder._store_dataset_snapshot
-
-    def fail(*args, **kwargs):
-        raise OSError("disk full")
-
-    recorder._store_dataset_snapshot = fail
-    with pytest.raises(OSError):
-        recorder.collect()
-    recorder._store_dataset_snapshot = original
-    model.run_for(1)
-    assert recorder.get_table_dataframe("events")["kind"].tolist() == ["birth"]
+    snapshot = table.take_snapshot(2)
+    table.clear()
+    assert snapshot.to_pylist() == [
+        {"time": 2.0, "kind": "birth", "event_time": 0.5},
+        {"time": 2.0, "kind": "death", "event_time": 1.5},
+    ]
+    assert table.take_snapshot(3).num_rows == 0
 
 
 class Person(Agent):
@@ -514,7 +500,7 @@ class Person(Agent):
 
 @pytest.mark.parametrize(
     "recorder_class",
-    [DataRecorder, JSONDataRecorder, ParquetDataRecorder, SQLDataRecorder],
+    [Recorder, JSONRecorder, ParquetRecorder, SQLRecorder],
 )
 def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     """Booleans, missing values, strings, and enums come back the same from all recorders."""
@@ -526,28 +512,26 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     model.color = Color.RED
     kwargs = (
         {"output_dir": tmp_path}
-        if recorder_class in (JSONDataRecorder, ParquetDataRecorder)
+        if recorder_class in (JSONRecorder, ParquetRecorder)
         else {}
     )
     recorder = recorder_class(model, **kwargs)
-    model.data_registry.track_agents(model.agents, "people", "vaccinated").record(
-        recorder
+    recorder.record(model.states.track_agents(model.agents, "people", "vaccinated"))
+    recorder.record(
+        model.states.track_model("summary", fields=["active", "count", "color"])
     )
-    model.data_registry.track_model(
-        model, "summary", fields=["active", "count", "color"]
-    ).record(recorder)
     model.run_for(1)
     model.active = False
     model.count = None
     model.run_for(1)
     model.stop()
 
-    people = recorder.get_table_dataframe("people")
+    people = recorder.datasets["people"].to_pandas()
     assert pd.api.types.is_bool_dtype(people["vaccinated"])
     assert people["vaccinated"].tolist() == [True, False] * 3
     assert len(people[people["vaccinated"]]) == 3
 
-    summary = recorder.get_table_dataframe("summary")
+    summary = recorder.datasets["summary"].to_pandas()
     assert list(summary.columns) == ["time", "active", "count", "color"]
     assert pd.api.types.is_bool_dtype(summary["active"])
     assert summary["active"].tolist() == [True, False, False]
@@ -555,7 +539,7 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     assert summary["count"].iloc[0] == 1
     assert summary["count"].iloc[1:].isna().all()
     assert summary["color"].tolist() == ["RED"] * 3
-    if recorder_class is SQLDataRecorder:
+    if recorder_class is SQLRecorder:
         recorder.conn.close()
 
 
@@ -563,10 +547,9 @@ def test_sql_recorder_declares_column_types(tmp_path):
     """SQL columns are declared with the type of the snapshot."""
     model = Model(rng=1)
     Person(model, True)
-    model.data_registry.track_agents(model.agents, "people", "vaccinated")
-    recorder = SQLDataRecorder(
-        model, {"people": RecordingPolicy()}, db_path=tmp_path / "people.db"
-    )
+    model.states.track_agents(model.agents, "people", "vaccinated")
+    recorder = SQLRecorder(model, db_path=tmp_path / "people.db")
+    recorder.record(model.states["people"])
     model.run_for(1)
     columns = recorder.conn.execute('PRAGMA table_info("people")').fetchall()
     assert [(column[1], column[2]) for column in columns] == [
@@ -581,16 +564,15 @@ def test_parquet_recorder_joins_snapshots_where_a_column_gets_its_type(tmp_path)
     """A column that starts missing is stored with its later type."""
     model = Model(rng=1)
     model.partner = None
-    model.data_registry.track_model(model, "stats", "partner")
-    recorder = ParquetDataRecorder(
-        model, {"stats": RecordingPolicy()}, output_dir=tmp_path
-    )
+    model.states.track_model("stats", "partner")
+    recorder = ParquetRecorder(model, output_dir=tmp_path)
+    recorder.record(model.states["stats"])
     recorder.buffer_size = 1
     model.run_for(1)
     model.partner = 3
     model.run_for(1)
     model.stop()
-    df = recorder.get_table_dataframe("stats")
+    df = recorder.datasets["stats"].to_pandas()
     assert df["partner"].tolist()[1:] == [3, 3]
     assert pd.isna(df["partner"].iloc[0])
 
@@ -611,8 +593,8 @@ def test_arrays_from_numpy_and_arrow_are_checked_as_well():
         to_arrow_type("not a type")
 
 
-class Columns(BaseDataSet):
-    """A dataset that returns the columns it is given."""
+class Columns(BaseState):
+    """A state that returns the columns it is given."""
 
     def __init__(self, name, columns):
         """Init."""
@@ -625,16 +607,16 @@ class Columns(BaseDataSet):
 
 def test_columns_of_unequal_length_raise():
     """All columns of a snapshot have one value per row."""
-    dataset = Columns("columns", {"a": [1, 2], "b": [1]})
+    state = Columns("columns", {"a": [1, 2], "b": [1]})
     with pytest.raises(ValueError, match="unequal length"):
-        dataset.take_snapshot(0)
-    assert dataset.schema.field("a").type == pa.null()
+        state.take_snapshot(0)
+    assert state.schema.field("a").type == pa.null()
 
 
 def test_fields_with_the_same_name_raise():
     """Each field is a column, so names can't repeat."""
     with pytest.raises(ValueError, match="same name"):
-        TableDataSet("table", ["a", "a"])
+        TableState("table", ["a", "a"], clear_schedule=None)
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.int64, np.float32, np.bool_])
@@ -643,8 +625,8 @@ def test_snapshot_does_not_share_memory_with_an_array(dtype, as_arrow):
     """Changing an array in place doesn't change a snapshot built from it."""
     values = np.zeros(3, dtype=dtype)
     column = pa.array(values) if as_arrow else values
-    dataset = Columns("columns", {"value": column})
-    snapshot = dataset.take_snapshot(0)
+    state = Columns("columns", {"value": column})
+    snapshot = state.take_snapshot(0)
     values[:] = 1
     assert snapshot.column("value").to_pylist() == [0, 0, 0]
 
@@ -652,33 +634,33 @@ def test_snapshot_does_not_share_memory_with_an_array(dtype, as_arrow):
 def test_int_column_getting_floats_suggests_a_schema(model):
     """A counter that starts at 0 and later holds fractions points to the schema."""
     model.total = 0
-    dataset = ModelDataSet("stats", model, fields="total")
-    dataset.take_snapshot(0)
+    state = ModelState("stats", model, fields="total")
+    state.take_snapshot(0)
     model.total = 0.5
     with pytest.raises(
         TypeError, match=r"schema=\{'total': float\}, or start it at 0\.0 instead of 0"
     ):
-        dataset.take_snapshot(1)
+        state.take_snapshot(1)
 
 
 def test_int_column_given_in_the_schema_getting_floats(model):
     """An int column given in the schema says so, and points to float."""
     model.total = 0
-    dataset = ModelDataSet("stats", model, fields="total", schema={"total": int})
+    state = ModelState("stats", model, fields="total", schema={"total": int})
     model.total = 0.5
     with pytest.raises(
         TypeError,
         match=re.escape(
-            "Its type was given in the schema of the dataset. If it should hold "
+            "Its type was given in the schema of the state. If it should hold "
             "fractions, give it the type float instead."
         ),
     ):
-        dataset.take_snapshot(0)
+        state.take_snapshot(0)
 
 
 def test_column_typed_by_an_added_row():
     """A type fixed by an added row says so."""
-    table = TableDataSet("table", fields="count")
+    table = TableState("table", fields="count", clear_schedule=None)
     table.add_row({"count": 1})
     with pytest.raises(TypeError, match="fixed by its first value, in an added row"):
         table.add_row({"count": "many"})
@@ -687,17 +669,17 @@ def test_column_typed_by_an_added_row():
 def test_inspecting_first_fixes_the_type_for_recording(model):
     """A snapshot taken only to look at the data also fixes the types."""
     model.total = 0
-    dataset = ModelDataSet("stats", model, fields="total")
-    dataset.take_snapshot(0)  # for example to show it in the UI
+    state = ModelState("stats", model, fields="total")
+    state.take_snapshot(0)  # for example to show it in the UI
     model.total = 0.5
     with pytest.raises(TypeError, match="fixed by its first value"):
-        dataset.take_snapshot(1)
+        state.take_snapshot(1)
 
     model.total = 0
-    dataset = ModelDataSet("other", model, fields="total", schema={"total": float})
-    dataset.take_snapshot(0)
+    state = ModelState("other", model, fields="total", schema={"total": float})
+    state.take_snapshot(0)
     model.total = 0.5
-    assert dataset.take_snapshot(1).column("total").to_pylist() == [0.5]
+    assert state.take_snapshot(1).column("total").to_pylist() == [0.5]
 
 
 @pytest.mark.parametrize(
@@ -715,8 +697,8 @@ def test_snapshot_from_a_pandas_series_doesnt_change_with_it(series, arrow_type)
     """A snapshot built from a pandas Series is a copy of its values."""
     expected = series.tolist()
     expected = [None if pd.isna(value) else value for value in expected]
-    dataset = Columns("columns", {"value": series})
-    snapshot = dataset.take_snapshot(0)
+    state = Columns("columns", {"value": series})
+    snapshot = state.take_snapshot(0)
     series.iloc[:] = series.iloc[-1]
     column = snapshot.column("value")
     assert column.type == arrow_type
@@ -752,10 +734,10 @@ def test_snapshot_replaces_nan_in_an_arrow_backed_series():
 )
 def test_collected_columns_must_match_the_fields(columns):
     """A column that isn't a field, or a field without a column, raises."""
-    dataset = Columns("columns", {"value": [2]})
-    dataset.values = columns
-    with pytest.raises(ValueError, match="DataSet 'columns' collected the columns"):
-        dataset.take_snapshot(0)
+    state = Columns("columns", {"value": [2]})
+    state.values = columns
+    with pytest.raises(ValueError, match="State 'columns' collected the columns"):
+        state.take_snapshot(0)
 
 
 @pytest.mark.parametrize(
@@ -788,7 +770,30 @@ def test_collected_columns_must_match_the_fields(columns):
 )
 def test_categories_are_stored_as_their_values(values, expected, arrow_type):
     """A categorical Series or a dictionary array is stored as its values."""
-    dataset = Columns("columns", {"value": values})
-    snapshot = dataset.take_snapshot(0)
+    state = Columns("columns", {"value": values})
+    snapshot = state.take_snapshot(0)
     assert snapshot.column("value").type == arrow_type
     assert snapshot.column("value").to_pylist() == expected
+
+
+@pytest.mark.parametrize(
+    ("column_type", "plain"),
+    [
+        (int, [None, 0, 2**63 - 1, -(2**63), np.int64(3)]),
+        (float, [None, 1.5, math.inf, np.float64(2.5)]),
+        (str, [None, "", "a"]),
+        (bool, [None, True]),
+    ],
+)
+def test_plain_values_are_stored_as_they_are(column_type, plain):
+    """Only values that Arrow surely stores unchanged skip the full check."""
+    refused = [2**63, -(2**63) - 1, "\ud800", np.uint8(3), Color.RED, b"x", [1]]
+    values = [None, 0, 2**63 - 1, -(2**63), np.int64(3), 1.5, math.inf]
+    values += [np.float64(2.5), "", "a", True, *refused]
+    arrow_type = to_arrow_type(column_type)
+
+    accepted = [value for value in values if is_plain_value(value, arrow_type)]
+    assert accepted == plain
+    array = to_arrow_array(accepted, arrow_type)
+    assert array.type == arrow_type
+    assert array.to_pylist() == plain

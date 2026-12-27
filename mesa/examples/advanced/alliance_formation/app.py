@@ -1,7 +1,6 @@
-import matplotlib.pyplot as plt
-import networkx as nx
+import altair as alt
+import pandas as pd
 import solara
-from matplotlib.figure import Figure
 
 from mesa.examples.advanced.alliance_formation.model import (
     AllianceScenario,
@@ -44,26 +43,66 @@ model_params = {
 @solara.component
 def plot_network(model):
     update_counter.get()
-    g = model.network
-    pos = nx.multipartite_layout(g, subset_key="level", align="horizontal")
-    fig = Figure()
-    ax = fig.subplots()
-    labels = {agent.unique_id: agent.unique_id for agent in model.agents}
-    node_sizes = [g.nodes[node]["size"] for node in g.nodes]
-    node_colors = [g.nodes[node]["level"] for node in g.nodes()]
 
-    nx.draw(
-        g,
-        pos,
-        node_size=node_sizes,
-        node_color=node_colors,
-        cmap=plt.cm.coolwarm,
-        labels=labels,
-        ax=ax,
+    # Draw each level in rows of at most 15 agents, with the lowest level at the bottom
+    agents_per_row = 15
+    nodes = []
+    y = 0
+    for level, agents in sorted(model.agents.groupby("level")):
+        for i, agent in enumerate(agents):
+            row, column = divmod(i, agents_per_row)
+            row_length = min(agents_per_row, len(agents) - row * agents_per_row)
+            nodes.append(
+                {
+                    "id": agent.unique_id,
+                    "x": column - (row_length - 1) / 2,
+                    "y": y + row,
+                    "level": level,
+                    "size": model.network.nodes[agent.unique_id]["size"],
+                    "power": round(agent.power, 3),
+                    "position": round(agent.position, 3),
+                }
+            )
+        y = nodes[-1]["y"] + 2
+
+    nodes = pd.DataFrame(nodes)
+    locations = nodes.set_index("id")[["x", "y"]]
+    edges = pd.DataFrame(
+        [
+            [*locations.loc[source], *locations.loc[target]]
+            for source, target in model.network.edges
+        ],
+        columns=["x", "y", "x2", "y2"],
     )
-    ax.set_axis_off()
 
-    solara.FigureMatplotlib(fig)
+    x = alt.X("x:Q", axis=None, scale=alt.Scale(padding=20))
+    y = alt.Y("y:Q", axis=None, scale=alt.Scale(padding=20))
+    edges_chart = (
+        alt.Chart(edges)
+        .mark_rule(color="gray", opacity=0.5)
+        .encode(x=x, y=y, x2="x2:Q", y2="y2:Q")
+    )
+    nodes_chart = (
+        alt.Chart(nodes)
+        .mark_circle(opacity=1)
+        .encode(
+            x=x,
+            y=y,
+            # A categorical scheme, so a level keeps its color during the run
+            color=alt.Color("level:N", scale=alt.Scale(scheme="set2"), title="Level"),
+            size=alt.Size("size:Q", scale=alt.Scale(range=[250, 600]), legend=None),
+            tooltip=["id:N", "level:N", "power:Q", "position:Q"],
+        )
+    )
+    labels_chart = alt.Chart(nodes).mark_text(fontSize=10).encode(x=x, y=y, text="id:N")
+
+    chart = (
+        alt.layer(edges_chart, nodes_chart, labels_chart)
+        .properties(width=460, height=360)
+        .configure_view(strokeWidth=0)
+        .interactive()
+    )
+    solara.FigureAltair(chart)
 
 
 # Create initial model instance
