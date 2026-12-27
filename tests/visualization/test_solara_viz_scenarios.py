@@ -1,5 +1,7 @@
 """Test Solara visualizations with Scenarios."""
 
+import functools
+
 import ipyvuetify as vw
 import numpy as np
 import pytest
@@ -216,6 +218,12 @@ def test_reset_preserves_existing_scenario_parameters(model_parameters, expected
         rc.close()
 
 
+class PopulationScenario(Scenario):
+    """A scenario that declares its population."""
+
+    population: int = 100
+
+
 class PopulationModel(mesa.Model):
     """A population model configured through a scenario."""
 
@@ -225,9 +233,9 @@ class PopulationModel(mesa.Model):
         mesa.Agent.create_agents(self, scenario.population)
 
 
-@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+@pytest.mark.parametrize("scenario_class", [Scenario, PopulationScenario])
 def test_dynamic_scenario_parameter_validation(scenario_class):
-    """Accept parameters supplied directly to a scenario instance."""
+    """Accept the parameters of a scenario, declared or not."""
     model = PopulationModel(scenario=scenario_class(rng=42, population=50))
 
     _check_model_params(
@@ -236,9 +244,9 @@ def test_dynamic_scenario_parameter_validation(scenario_class):
     )
 
 
-@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+@pytest.mark.parametrize("scenario_class", [Scenario, PopulationScenario])
 def test_reset_with_dynamic_scenario_parameters(scenario_class):
-    """Route instance-defined scenario parameters correctly on reset."""
+    """Route the parameters of a scenario, declared or not, correctly on reset."""
     model = solara.reactive(
         PopulationModel(scenario=scenario_class(rng=42, population=50))
     )
@@ -394,3 +402,32 @@ def test_reset_with_explicit_rng_and_custom_scenario():
     assert isinstance(reset_model.scenario, CustomScenario)
     assert reset_model.scenario.n == 9
     assert reset_model.scenario.seed_sequence.entropy == 7
+
+
+@pytest.mark.parametrize("declares_parameter", [True, False])
+@pytest.mark.parametrize("kind", [property, functools.cached_property])
+def test_reset_computes_a_property_again(kind, declares_parameter):
+    """A property, cached or not, follows the new parameters after a reset."""
+
+    class City(Scenario):
+        if declares_parameter:
+            people: int = 10
+
+        @kind
+        def double(self):
+            return 2 * self.people
+
+    class Town(mesa.Model):
+        def __init__(self, scenario):
+            super().__init__(scenario=scenario)
+
+    model = Town(City(rng=42, people=10))
+    assert model.scenario.double == 20
+
+    kwargs = _build_model_init_kwargs(
+        model,
+        {"people": 50, "rng": 1},
+        add_scenario_when_empty=False,
+        require_model_accepts_scenario=False,
+    )
+    assert kwargs["scenario"].double == 100

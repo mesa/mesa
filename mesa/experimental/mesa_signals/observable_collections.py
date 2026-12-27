@@ -16,13 +16,29 @@ changes in collections of agents, resources, or other model elements.
 from collections.abc import Iterable, MutableSequence
 from typing import Any
 
-from .core import BaseObservable, HasEmitters
+from .core import BaseObservable, HasEmitters, _HasOwner
 from .signal_types import ListSignals
 from .signals_util import SignalType
 
 __all__ = [
     "ObservableList",
 ]
+
+
+def _slice_signal_index(index: slice, length: int) -> slice:
+    """Return a slice that selects the same items as ``index`` on a list of ``length``.
+
+    ``slice.indices`` rewrites a reverse slice that reaches the first item so
+    that its stop is -1. Using that rewritten slice again reads -1 as the last
+    item, so the signal would report an index that selects nothing. A stop of
+    ``None`` keeps those items. An empty reverse slice is rewritten with a
+    start of -1, which is also read as the last item, so it becomes an empty
+    slice instead.
+    """
+    start, stop, step = index.indices(length)
+    if start < 0:
+        return slice(0, 0, step)
+    return slice(start, None if stop < 0 else stop, step)
 
 
 class ObservableList(BaseObservable):
@@ -70,10 +86,10 @@ class ObservableList(BaseObservable):
         )
 
 
-class SignalingList(MutableSequence[Any]):
+class SignalingList(_HasOwner, MutableSequence[Any]):
     """A standard list that emits signals on changes to the underlying list."""
 
-    __slots__ = ["data", "name", "owner"]
+    __slots__ = ["data", "name"]
     __hash__ = None
 
     def __init__(self, iterable: Iterable, owner: HasEmitters, name: str):
@@ -85,13 +101,14 @@ class SignalingList(MutableSequence[Any]):
             name: the attribute name to which this list is assigned
 
         """
-        self.owner: HasEmitters | None = owner
+        self.owner = owner
         self.name: str = name
         self.data = list(iterable)
 
     def _snapshot_if_batching(self):
         """Snapshot list state into the batch context before the first mutation."""
-        ctx = self.owner._batch_context if self.owner is not None else None
+        owner = self.owner
+        ctx = owner._batch_context if owner is not None else None
         # Copy only before the first change: later copies would be thrown away,
         # and copying on every change makes a batch quadratic in the list length.
         if ctx is not None and self.name not in ctx._captured_values:
@@ -99,8 +116,9 @@ class SignalingList(MutableSequence[Any]):
 
     def _notify(self, signal_type, **kwargs):
         """Emit a mutation only while this list is attached to its owner."""
-        if self.owner is not None:
-            self.owner.notify(self.name, signal_type, **kwargs)
+        owner = self.owner
+        if owner is not None:
+            owner.notify(self.name, signal_type, **kwargs)
 
     def __setitem__(self, index: int | slice, value: Any) -> None:
         """Set item(s) by index or slice.
@@ -112,8 +130,8 @@ class SignalingList(MutableSequence[Any]):
         """
         self._snapshot_if_batching()
         if isinstance(index, slice):
-            # Normalized bounds are for the signal, not for slicing again.
-            normalized_index = slice(*index.indices(len(self.data)))
+            # The signal index must select the same items on the list as it was.
+            normalized_index = _slice_signal_index(index, len(self.data))
             old_value = self.data[index]
             new_value = list(value)
             self.data[index] = new_value
@@ -141,7 +159,7 @@ class SignalingList(MutableSequence[Any]):
         """
         self._snapshot_if_batching()
         if isinstance(index, slice):
-            normalized_index = slice(*index.indices(len(self.data)))
+            normalized_index = _slice_signal_index(index, len(self.data))
             old_value = self.data[index]
         else:
             if index < 0:

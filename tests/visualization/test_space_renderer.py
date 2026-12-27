@@ -8,6 +8,7 @@ import altair as alt
 import networkx as nx
 import numpy as np
 import pytest
+import solara
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -15,17 +16,20 @@ from matplotlib.collections import PathCollection
 from PIL import Image
 
 import mesa
+from mesa import Agent
 from mesa.discrete_space import (
-    Cell,
     CellAgent,
     HexGrid,
     Network,
+    NetworkCell,
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.locations import CellLocation, ContinuousLocation
 from mesa.visualization.backends import altair_backend, matplotlib_backend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
+from mesa.visualization.solara_viz import SpaceRendererComponent, copy_renderer
 from mesa.visualization.space_drawers import (
     NetworkSpaceDrawer,
     OrthogonalSpaceDrawer,
@@ -108,9 +112,7 @@ def test_voronoi_renderer_limits_contain_cell_polygons(points, bounds, backend):
     model.grid = grid
     renderer = SpaceRenderer(model, backend=backend)
 
-    polygons = np.concatenate(
-        [np.asarray(cell.properties["polygon"]) for cell in grid.all_cells]
-    )
+    polygons = np.concatenate([np.asarray(cell.polygon) for cell in grid.all_cells])
     x_min, x_max = grid.bounds[0]
     y_min, y_max = grid.bounds[1]
     x_padding = (x_max - x_min) / 20
@@ -295,17 +297,6 @@ def test_property_layer_style_instance():
     portrayal_arg = call_args[0][2]
     assert callable(portrayal_arg)
     assert portrayal_arg("any_layer") == style
-
-
-def test_empty_property_layer_portrayal_returns_none_colorbar():
-    """An empty legacy portrayal skips all layers and returns no colorbar."""
-    sr = SpaceRenderer(CustomModel(), backend="matplotlib")
-
-    with pytest.warns(FutureWarning):
-        result = sr.setup_property_layer({}).draw_property_layer()
-
-    assert result[0] is sr.backend_renderer.ax
-    assert result[1] is None
 
 
 def test_none_property_layer_portrayal_returns_none_colorbar():
@@ -497,12 +488,37 @@ def _grid_model(grid_class, shape):
     return model
 
 
-@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def _continuous_model(shape):
+    model = mesa.Model(rng=42)
+    model.space = ContinuousSpace([[0, side] for side in shape], random=model.random)
+    ContinuousSpaceAgent(model, model.space, position=[1] * len(shape))
+    return model
+
+
+def _voronoi_model(shape):
+    model = mesa.Model(rng=42)
+    width, height = shape
+    centroids = [[0, 0], [width, 0], [0, height], [width, height]]
+    model.grid = VoronoiGrid(centroids, random=model.random)
+    CellAgent(model).cell = model.grid[0]
+    return model
+
+
+@pytest.mark.parametrize(
+    "make_model",
+    [
+        lambda shape: _grid_model(OrthogonalMooreGrid, shape),
+        lambda shape: _grid_model(HexGrid, shape),
+        _continuous_model,
+        _voronoi_model,
+    ],
+    ids=["orthogonal", "hex", "continuous", "voronoi"],
+)
 @pytest.mark.parametrize("shape", [(10, 10), (20, 10), (6, 12)])
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_grid_cells_keep_their_proportions(backend, shape, grid_class):
+def test_spaces_keep_their_proportions(backend, shape, make_model):
     """A unit in x and in y take the same number of pixels in both backends."""
-    model = _grid_model(grid_class, shape)
+    model = make_model(shape)
     sr = SpaceRenderer(model, backend=backend)
     sr.setup_agents(lambda _: AgentPortrayalStyle())
     sr.render()
@@ -526,6 +542,21 @@ def test_grid_cells_keep_their_proportions(backend, shape, grid_class):
     assert width / (xmax - xmin) == pytest.approx(height / (ymax - ymin), rel=0.01)
 
 
+def test_altair_layers_have_the_size_of_the_viz_dims_after_a_reset():
+    """A new space is drawn with the configured dimensions from the first layer on."""
+    shape = (100, 40, 200)
+    sr = SpaceRenderer(_continuous_model(shape), backend="altair")
+    sr.setup_structure(viz_dims=(0, 2)).setup_agents(lambda _: AgentPortrayalStyle())
+    sr.render()
+
+    # As in SolaraViz, which draws and layers the parts itself
+    sr.space = _continuous_model(shape).space
+    layers = [sr.draw_structure(), sr.draw_agents()]
+
+    assert [(layer.width, layer.height) for layer in layers] == [(175, 350)] * 2
+    alt.layer(*layers).to_dict()
+
+
 def test_altair_grid_chart_fits_the_default_box():
     """The chart is as large as possible inside 450 by 350 pixels."""
     wide = OrthogonalSpaceDrawer(_grid_model(OrthogonalMooreGrid, (20, 10)).grid)
@@ -544,6 +575,10 @@ def test_altair_grid_chart_fits_the_default_box():
         ({"chart_width": 600, "chart_height": 300}, (600, 300)),
         ({"chart_width": 600}, (600, 600)),
         ({"chart_height": 300}, (300, 300)),
+        ({"chart_width": None, "chart_height": 300}, (300, 300)),
+        ({"chart_height": None, "chart_width": 600}, (600, 600)),
+        ({"width": None, "chart_height": 300}, (300, 300)),
+        ({"height": None, "chart_width": 600}, (600, 600)),
     ],
 )
 def test_altair_chart_size_given_by_the_user_is_used_for_every_layer(
@@ -598,6 +633,16 @@ def test_altair_missing_chart_side_follows_the_proportions_of_the_space(
     assert sizes == {expected}
 
 
+def test_altair_none_dimensions_use_the_other_layer_size():
+    """Each layer supplies one side of the shared chart."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (10, 10)), backend="altair")
+    sr.setup_structure(width=600, chart_height=None)
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), chart_width=None, chart_height=250)
+    sr.render()
+    canvas = sr.canvas.to_dict()
+    assert (canvas["width"], canvas["height"]) == (600, 250)
+
+
 def test_altair_conflicting_structure_widths_raise():
     """Reject conflicting names for the same dimension."""
     sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
@@ -622,26 +667,72 @@ def test_altair_container_width_passes_through():
     assert sr.draw_structure().width == "container"
 
 
-def test_matplotlib_structure_width_is_unchanged():
-    """Only Altair treats width as a chart dimension."""
+@pytest.mark.parametrize("side", ["width", "height"])
+def test_altair_container_size_is_used_for_every_layer(side):
+    """A container size must not clash with the default size of other layers."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_structure(**{side: "container"})
+    sr.setup_agents(lambda _: AgentPortrayalStyle())
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {node[side] for node in [canvas, *canvas.get("layer", [])] if side in node}
+    assert sizes == {"container"}
+
+
+@pytest.mark.parametrize("side", ["width", "height"])
+def test_altair_container_chart_size_via_setup_agents(side):
+    """A container chart size given to setup_agents is used for every layer."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
+    sr.setup_structure()
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), **{f"chart_{side}": "container"})
+
+    sr.render()
+
+    canvas = sr.canvas.to_dict()
+    sizes = {node[side] for node in [canvas, *canvas.get("layer", [])] if side in node}
+    assert sizes == {"container"}
+
+
+@pytest.mark.parametrize("width", [None, 600])
+@pytest.mark.parametrize("layer", ["structure", "agents"])
+def test_matplotlib_ignores_chart_width(layer, width, recwarn):
+    """Matplotlib warns only when a chart width is specified."""
     sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="matplotlib")
-    sr.setup_structure(width=600)
-    assert sr.draw_space_kwargs == {"width": 600}
+    if layer == "structure":
+        sr.setup_structure(width=width)
+        kwargs = sr.draw_space_kwargs
+        sr.draw_structure()
+    else:
+        sr.setup_agents(lambda _: AgentPortrayalStyle(), width=width)
+        kwargs = sr.draw_agent_kwargs
+        sr.draw_agents()
+
+    if width is None:
+        assert kwargs == {}
+    else:
+        assert kwargs == {"chart_width": width}
+        assert "unused with the Matplotlib backend: chart_width" in str(
+            recwarn.pop(UserWarning).message
+        )
+    assert not recwarn
 
 
-def test_altair_different_chart_sizes_for_structure_and_agents_raise():
+@pytest.mark.parametrize("side", ["chart_width", "chart_height"])
+def test_altair_different_chart_sizes_for_structure_and_agents_raise(side):
     """setup_structure and setup_agents must agree on the chart size."""
     model = _grid_model(OrthogonalMooreGrid, (10, 10))
     sr = SpaceRenderer(model, backend="altair")
-    sr.setup_structure(chart_width=300, chart_height=250)
-    sr.setup_agents(lambda _: AgentPortrayalStyle(), chart_width=300, chart_height=200)
+    sr.setup_structure(**{side: 250})
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), **{side: 200})
 
-    with pytest.raises(ValueError, match="chart_height"):
+    with pytest.raises(ValueError, match=side):
         sr.render()
 
 
-def test_altair_chart_size_is_unchanged_for_other_spaces():
-    """Only grids keep their proportions, other spaces fill the default box."""
+def test_altair_network_fills_the_default_box():
+    """A network has no distances to keep in proportion."""
     model = mesa.Model(rng=42)
     network = Network(nx.path_graph(4), random=model.random)
 
@@ -657,7 +748,7 @@ def _layer_encodings(spec):
 
 
 def _add_and_remove_a_node(network):
-    new_cell = Cell(4, position=(2, 2), random=network.random)
+    new_cell = NetworkCell(4, position=(2, 2), random=network.random)
     network.add_cell(new_cell)
     network.add_connection(new_cell, network[0])
     network.remove_cell(network[3])
@@ -665,7 +756,7 @@ def _add_and_remove_a_node(network):
 
 def _replace_a_node(network):
     network.remove_cell(network[3])
-    network.add_cell(Cell(3, position=(9, 9), random=network.random))
+    network.add_cell(NetworkCell(3, position=(9, 9), random=network.random))
 
 
 @pytest.mark.parametrize("change", [_add_and_remove_a_node, _replace_a_node])
@@ -699,7 +790,7 @@ def test_altair_frame_fits_new_nodes_when_only_agents_are_drawn():
     renderer.setup_agents(lambda _: AgentPortrayalStyle())
     renderer.draw_agents()
 
-    new_cell = Cell(4, position=(9, 9), random=model.random)
+    new_cell = NetworkCell(4, position=(9, 9), random=model.random)
     network.add_cell(new_cell)
     CellAgent(model).cell = new_cell
 
@@ -862,6 +953,28 @@ def test_uniform_agent_colorbar_matches_scatter(limits):
         assert bar.cmap.name == "plasma"
 
 
+def test_space_with_colorbars_keeps_its_size_when_drawn_again():
+    """The space gets back what the old colorbars took, so new ones take the same."""
+    model = _grid_model(OrthogonalMooreGrid, (10, 10))
+    for name in ("sugar", "spice", "water"):
+        model.grid.create_property_layer(name, default_value=1.0)
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_property_layer(PropertyLayerStyle(colormap="viridis", colorbar=True))
+
+    def draw_in_app():
+        solara.render(SpaceRendererComponent(model, sr), handle_error=False)
+
+    widths = []
+    for draw in (sr.render, sr.render, draw_in_app, draw_in_app):
+        draw()
+        assert _colorbar_labels(sr) == ["sugar", "spice", "water"]
+        sr.canvas.figure.draw_without_rendering()
+        widths.append(sr.canvas.get_window_extent().width)
+    # The app has already drawn the figure once
+    assert widths[1] == pytest.approx(widths[0])
+    assert widths[3] == pytest.approx(widths[2])
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 @pytest.mark.parametrize(("color", "colorbar"), [(3, False), ("red", True)])
 def test_agents_colorbar_only_with_the_option_and_number_colors(
@@ -993,7 +1106,7 @@ def test_matplotlib_render_again_replaces_colorbars():
     sr.render()
     sr.render()
 
-    assert _colorbar_labels(sr) == ["Wealth", "food"]
+    assert _colorbar_labels(sr) == ["food", "Wealth"]
     assert len(sr.canvas.figure.axes) == 3  # the space and two colorbars
 
 
@@ -1009,3 +1122,91 @@ def test_matplotlib_render_again_keeps_artists_of_the_user():
 
     assert line in sr.canvas.lines
     assert text in sr.canvas.texts
+
+
+class _Citizen(Agent):
+    """Someone with a place in two spaces, as in the docs of the locations."""
+
+    home = CellLocation("city")
+    view = ContinuousLocation("opinion")
+
+
+class _Town(mesa.Model):
+    """A model whose spaces have names of their own."""
+
+    def __init__(self, size=5):
+        super().__init__(rng=42)
+        self.city = OrthogonalMooreGrid((size, size), random=self.random)
+        self.opinion = ContinuousSpace([[-1, 1], [-1, 1]], random=self.random)
+        citizen = _Citizen(self)
+        citizen.home = self.city[size - 1, 0]
+        citizen.view = (0.5, -0.5)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(
+    ("space", "place"), [("city", (4, 0)), ("opinion", (0.5, -0.5))]
+)
+def test_space_with_its_own_name_is_drawn(backend, space, place):
+    """The renderer draws the space it was given the name of."""
+    model = _Town()
+    renderer = SpaceRenderer(model, backend=backend, space=space)
+    renderer.setup_agents(lambda _: AgentPortrayalStyle()).setup_structure().render()
+
+    assert renderer.space is getattr(model, space)
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        (agents,) = (c for c in collections if isinstance(c, PathCollection))
+        drawn = agents.get_offsets()[0]
+    else:
+        drawn = renderer.agent_mesh.data[["x", "y"]].iloc[0]
+    np.testing.assert_allclose(np.asarray(drawn, dtype=float), place)
+
+
+def test_space_with_its_own_name_needs_the_option():
+    """Without grid or space, the error says how to draw a space with another name."""
+    with pytest.raises(ValueError, match=r'SpaceRenderer\(model, space="city"\)'):
+        SpaceRenderer(_Town(5))
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_renderer_follows_a_new_model(backend):
+    """On Reset, a renderer finds the space with the same name, and fits its frame."""
+    renderer = SpaceRenderer(_Town(5), backend=backend, space="city")
+    renderer.setup_agents(lambda _: AgentPortrayalStyle())
+    new_model = _Town(9)
+
+    assert copy_renderer(renderer, new_model).space is new_model.city
+
+    solara.render(SpaceRendererComponent(new_model, renderer), handle_error=False)
+    assert renderer.space is new_model.city
+    assert renderer.space_drawer.get_viz_limits() == (-0.5, 8.5, -0.5, 8.5)
+
+
+def test_renderer_with_only_a_layer_follows_a_new_model():
+    """A map that shows only a property layer draws every cell of a larger grid."""
+
+    def heat_model(size):
+        model = mesa.Model(rng=42)
+        model.grid = HexGrid((size, size), random=model.random)
+        model.grid.create_property_layer("heat")
+        return model
+
+    renderer = SpaceRenderer(heat_model(4))
+    renderer.setup_property_layer(PropertyLayerStyle(colormap="viridis"))
+    solara.render(SpaceRendererComponent(heat_model(6), renderer), handle_error=False)
+
+    (hexagons,) = renderer.canvas.collections
+    assert len(hexagons.get_paths()) == 36
+
+
+def test_copy_renderer_of_a_subclass_with_its_own_init():
+    """A subclass that doesn't know the space option can still be reset."""
+
+    class MyRenderer(SpaceRenderer):
+        def __init__(self, model, backend="matplotlib"):
+            super().__init__(model, backend)
+
+    model = _grid_model(OrthogonalMooreGrid, (4, 4))
+    new_model = _grid_model(OrthogonalMooreGrid, (6, 6))
+    assert copy_renderer(MyRenderer(model), new_model).space is new_model.grid

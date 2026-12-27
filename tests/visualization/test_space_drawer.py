@@ -3,6 +3,8 @@
 import random
 import subprocess
 import sys
+import warnings
+from enum import IntEnum, StrEnum
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
@@ -330,6 +332,22 @@ class TestNetworkSpaceDrawer:
         ]
         assert labels == [str(node), "(2, 3)", 4, "5"]
 
+    @pytest.mark.parametrize("enum_type", [IntEnum, StrEnum])
+    def test_altair_enum_node_labels(self, enum_type):
+        """Enum nodes show their name, and edges still find their positions."""
+        kind = enum_type("Kind", ["DEPOT", "SHOP"])
+        grid = Network(nx.path_graph(list(kind)), random=random.Random(42))
+        drawer = NetworkSpaceDrawer(grid)
+
+        datasets = drawer.draw_altair().to_dict()["datasets"].values()
+        rows = [row for dataset in datasets for row in dataset]
+
+        assert [row["node"] for row in rows if "node" in row] == ["DEPOT", "SHOP"]
+        (edge,) = (row for row in rows if "x_source" in row)
+        source, target = drawer.pos.values()
+        assert (edge["x_source"], edge["y_source"]) == pytest.approx(tuple(source))
+        assert (edge["x_target"], edge["y_target"]) == pytest.approx(tuple(target))
+
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
         limits = drawer.get_viz_limits()
@@ -536,7 +554,7 @@ class TestContinuousSpaceDrawer:
 
         assert isinstance(chart, alt.Chart)
         spec = chart.to_dict()
-        assert spec["width"] == 450
+        assert spec["width"] == 350
         assert spec["height"] == 350
 
     def test_draw_altair_ignores_matplotlib_only_options_with_warning(
@@ -993,3 +1011,41 @@ def test_visualization_imports_without_networkx():
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_network_setup_structure_accepts_axis_labels(network_grid, backend):
+    """Network SpaceRenderer accepts xlabel and ylabel in both backends without error."""
+    model = Model(rng=42)
+    model.grid = network_grid
+    renderer = SpaceRenderer(model, backend=backend).setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    result = renderer.draw_structure()
+    assert result is not None
+
+
+@pytest.mark.parametrize(
+    "space_fixture",
+    [
+        "orthogonal_grid",
+        "hex_grid",
+        "network_grid",
+        "continuous_space",
+        "voronoi_space",
+    ],
+)
+def test_matplotlib_setup_structure_sets_title_without_warning(space_fixture, request):
+    """SpaceRenderer(..., backend='matplotlib').setup_structure(title=...) sets ax title cleanly."""
+    model = Model(rng=42)
+    model.grid = request.getfixturevalue(space_fixture)
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+        title="My Title"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        renderer.render()
+
+    assert not recorded
+    assert renderer.backend_renderer.ax.get_title() == "My Title"
