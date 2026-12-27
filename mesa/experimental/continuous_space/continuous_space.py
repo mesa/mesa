@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import warnings
 from collections.abc import Iterable
 from itertools import compress
@@ -475,6 +476,41 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         agents = [agents[i] for i in indices]
         return agents, dists[indices]
+
+    def towards(
+        self, point: ArrayLike, target: ArrayLike, distance: float
+    ) -> np.ndarray:
+        """Return the point you reach by going from a point straight to a target.
+
+        It stops at the target, and on a torus it takes the shortest way. It doesn't
+        move anyone, so assign the result::
+
+            self.position = self.model.space.towards(self.position, target, 1)
+
+        Args:
+            point: where to start
+            target: where to go
+            distance: how far to go at most
+
+        Raises:
+            ValueError: If distance is negative or NaN, or if a point is not in the
+                space. A torus wraps points instead.
+        """
+        if not distance >= 0:
+            raise ValueError(f"distance must be 0 or more, got {distance}")
+        point, target = self._check_point(point), self._check_point(target)
+        difference = self._difference(point, target)
+        length = math.sqrt(difference @ difference)
+        if length <= distance:
+            return target.copy()
+        return self._check_point(point + difference * (distance / length))
+
+    def _difference(self, point: np.ndarray, target: np.ndarray) -> np.ndarray:
+        """Return the shortest vector from a point to another, both in the space."""
+        difference = target - point
+        if self.torus:
+            difference -= self.size * np.round(difference / self.size)
+        return difference
 
     def in_bounds(self, point: np.ndarray) -> bool:
         """Check if a point, or every point in an array of points, is inside the bounds.
