@@ -257,7 +257,17 @@ A callback runs as an event at the current time. If the value changes inside `Mo
 
 Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hungry.cancel()`. `sheep.energy.value_at(time)` gives the value at another time, if nothing changes until then.
 
-Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the whole object, while the old one and its thresholds keep running. Data collection accepts `"energy.value"` as a field. `AgentSet` methods such as `agg` don't accept dotted names, so give them a property that returns `self.energy.value`.
+Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the whole object, while the old one and its thresholds keep running.
+
+To collect the value or use it in `AgentSet` methods such as `agg`, add a property to the agent:
+
+```python
+@property
+def energy_level(self):
+    return self.energy.value
+```
+
+Use a normal `@property` for anything that is calculated from a value. A `computed_property` keeps its old result when the value or rate changes, until time moves on.
 
 A rate is a number, so it doesn't follow the attributes it was calculated from. Assign it again when they change. For motion under acceleration, see the [tram example](https://mesa.readthedocs.io/latest/examples/experimental/tram_model.html).
 
