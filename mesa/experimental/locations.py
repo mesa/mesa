@@ -589,6 +589,7 @@ class ContinuousLocation(_Location):
     def __init__(self, space: str):
         """Create a continuous location."""
         super().__init__(space)
+        self._motion_key: str | None = None  # set by a Motion of this location
 
     def _property(self) -> property:
         key = self._key
@@ -597,7 +598,7 @@ class ContinuousLocation(_Location):
             handle = agent.__dict__.get(key)
             if handle is None:
                 return None
-            return handle.space._agent_positions[handle._mesa_index].copy()
+            return handle.space._point(handle._mesa_index)
 
         return property(
             get,
@@ -612,6 +613,8 @@ class ContinuousLocation(_Location):
 
         if value is None:
             _leave(agent, followers)
+            if (motion := state.get(self._motion_key)) is not None:
+                motion._cancel()
             if handle is not None:
                 handle.space._remove_agent(agent)
                 del state[self._key]
@@ -639,7 +642,9 @@ class ContinuousLocation(_Location):
             handle = _Handle(space)
             space._add_agent(agent, holder=handle)
             state[self._key] = handle
-        space._agent_positions[handle._mesa_index] = point
+        space._place(handle._mesa_index, point)
 
         if targets:
             _commit(agent, targets)
+        if (motion := state.get(self._motion_key)) is not None:
+            motion._moved()

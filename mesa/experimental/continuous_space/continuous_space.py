@@ -15,6 +15,8 @@ from scipy.spatial.distance import cdist
 from mesa.agent import Agent, AgentSet
 
 if TYPE_CHECKING:
+    from mesa.experimental.motion import Paths
+
     from .continuous_space_agents import ContinuousSpaceAgent
 
 
@@ -114,15 +116,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.torus: bool = torus
 
         # self._agent_positions is the array containing all agent positions
-        # plus potential extra empty rows
-        # agent_positions is a view into _agent_positions containing only the filled rows
+        # plus potential extra empty rows. If agents move by themselves, it is only
+        # up to date at _paths.now: read it through agent_positions or _point
         self._agent_positions: np.array = np.empty(
             (n_agents, self.dimensions.shape[0]), dtype=float
         )
-        # Initialize agent_positions as an empty view (zero rows) into _agent_positions.
-        # This avoids copying data and ensures agent_positions always reflects the current
-        # active slice of _agent_positions as agents are added or removed.
-        self.agent_positions = self._agent_positions[0:0]
+        # Where moving agents come from and how fast they go, once a Motion sets one off
+        self._paths: Paths | None = None
 
         # the list of agents in the space
         self.active_agents = []
@@ -134,14 +134,44 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # so that one agent can be in several spaces
         self._holders: dict[Agent, object] = {}
 
-    def __setstate__(self, state):
-        """Restore the state, and the view on the position array.
+    @property
+    def agent_positions(self) -> np.ndarray:
+        """The positions of all agents now, as a view with a row per agent.
 
-        Pickling turns a view into an independent array, so the view has to be
-        taken again.
+        The view is read-only once an agent moves by its velocity, since a write
+        would be lost when the time advances.
         """
-        self.__dict__.update(state)
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
+        if self._paths is None:
+            return self._agent_positions[: self._n_agents]
+        self._paths.update()
+        view = self._agent_positions[: self._n_agents]
+        view.flags.writeable = False
+        return view
+
+    def _point(self, index: int) -> np.ndarray:
+        """Return a copy of one agent's position now, without updating the others."""
+        paths = self._paths
+        if paths is None or paths.now == paths.model.time:
+            return self._agent_positions[index].copy()
+        point = paths.at(index, paths.model.time)
+        for value, lower, upper in zip(point.tolist(), self._lower, self._upper):
+            if not lower <= value <= upper:
+                return self._into_bounds(point)
+        return point
+
+    def _place(self, index: int, point: np.ndarray) -> None:
+        """Put an agent at a point. If it is moving, it goes on from there."""
+        self._agent_positions[index] = point
+        if self._paths is not None:
+            self._paths.start(index, point)
+
+    def _into_bounds(self, points: np.ndarray) -> np.ndarray:
+        """Wrap points on a torus. Elsewhere, undo rounding past an edge."""
+        lower, upper = self.dimensions.T
+        if self.torus:  # like _check_point, leave a point on the upper bound there
+            inside = (points >= lower) & (points <= upper)
+            return np.where(inside, points, self.torus_correct(points))
+        return np.clip(points, lower, upper)
 
     @property
     def agents(self) -> AgentSet[A]:
@@ -174,6 +204,10 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             )
             new_positions[:current_capacity] = self._agent_positions
             self._agent_positions = new_positions
+            if self._paths is not None:
+                self._paths.resize(new_capacity)
+        if self._paths is not None:
+            self._paths.velocity[index] = 0
 
         if holder is None:
             agent._mesa_index = index
@@ -182,10 +216,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             self._holders[agent] = holder
         self._index_to_agent[index] = agent
 
-        # we want to maintain a view rather than a copy on the active agents and positions
-        # this is essential for the performance of the rest of this code
         self.active_agents.append(agent)
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
 
         return index
 
@@ -208,6 +239,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
             # Swap in numpy array
             self._agent_positions[index] = self._agent_positions[last_index]
+            if self._paths is not None:
+                self._paths.swap(index, last_index)
 
             holders.get(last_agent, last_agent)._mesa_index = index
             self._index_to_agent[index] = last_agent
@@ -216,7 +249,6 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.active_agents.pop()
         self._index_to_agent.pop(last_index, None)
         self._n_agents -= 1
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
 
     def calculate_difference_vector(self, point: np.ndarray, agents=None) -> np.ndarray:
         """Calculate the difference vector between the point and all agents.
@@ -243,7 +275,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         positions = (
             self.agent_positions
             if agents is None
-            else self._agent_positions[self._indices(agents)]
+            else self.agent_positions[self._indices(agents)]
         )
 
         delta = positions - point
@@ -305,7 +337,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             )
         else:
             agents = list(agents)
-            positions = self._agent_positions[self._indices(agents)]
+            positions = self.agent_positions[self._indices(agents)]
 
         if self.torus:
             # The minimum image convention below only holds while the separation
@@ -356,7 +388,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def _position_of(self, agent: Agent) -> np.ndarray | None:
         """Return the agent's position in this space, or None if it is not here."""
         index = self._index_of(agent)
-        return None if index is None else self._agent_positions[index]
+        return None if index is None else self._point(index)
 
     def get_agents_in_radius(
         self,

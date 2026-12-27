@@ -27,11 +27,11 @@ class ContinuousSpaceAgent(Agent):
     @property
     def position(self) -> np.ndarray:
         """Position of the agent, as a copy. Assign a new position to move the agent."""
-        return self.space.agent_positions[self._mesa_index].copy()
+        return self.space._point(self._mesa_index)
 
     @position.setter
     def position(self, value: np.ndarray) -> None:
-        self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
+        self.space._place(self._mesa_index, self.space._check_point(value))
 
     def __init__(self, model: Model, space: ContinuousSpace, *, position: np.ndarray):
         """Initialize a continuous space agent.
@@ -57,7 +57,7 @@ class ContinuousSpaceAgent(Agent):
         super().__init__(model)
         self.space: ContinuousSpace = space
         self.space._add_agent(self)
-        self.space.agent_positions[self._mesa_index] = position
+        self.space._place(self._mesa_index, position)
 
     def remove(self) -> None:
         """Remove and delete the agent from the model and continuous space."""
