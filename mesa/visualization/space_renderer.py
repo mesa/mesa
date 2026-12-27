@@ -179,15 +179,7 @@ class SpaceRenderer:
         Returns:
             SpaceRenderer: The current instance for method chaining.
         """
-        if self.backend == "altair":
-            for side in ("width", "height"):
-                if kwargs.get(side) is not None:
-                    key = f"chart_{side}"
-                    value = kwargs.pop(side)
-                    if kwargs.get(key) is not None and kwargs[key] != value:
-                        raise ValueError(f"{side} and {key} must be the same.")
-                    kwargs[key] = value
-        self.draw_space_kwargs = kwargs
+        self.draw_space_kwargs = self._resolve_chart_size(kwargs)
         self._structure_enabled = True
         self.space_mesh = None
 
@@ -244,7 +236,7 @@ class SpaceRenderer:
             kwargs.update(colorbar=True, colorbar_label=colorbar_label)
 
         self.agent_portrayal = agent_portrayal
-        self.draw_agent_kwargs = kwargs
+        self.draw_agent_kwargs = self._resolve_chart_size(kwargs)
         self.agent_mesh = None
 
         return self
@@ -266,16 +258,21 @@ class SpaceRenderer:
 
         return self
 
-    def _get_draw_kwargs(self, kwargs):
-        """Keep unspecified Altair dimensions from overriding the shared size."""
-        if self.backend != "altair":
-            return kwargs
-        dimensions = ("width", "height", "chart_width", "chart_height")
-        return {
-            key: value
-            for key, value in kwargs.items()
-            if value is not None or key not in dimensions
-        } | self._get_altair_chart_size()
+    @staticmethod
+    def _resolve_chart_size(kwargs: dict) -> dict:
+        """Rename width and height to chart_width and chart_height, and drop None.
+
+        A size of None means the same as leaving it out. Matplotlib ignores the
+        chart size with a warning.
+        """
+        for side in ("width", "height"):
+            key = f"chart_{side}"
+            values = {kwargs.pop(name, None) for name in (side, key)} - {None}
+            if len(values) > 1:
+                raise ValueError(f"{side} and {key} must be the same.")
+            if values:
+                kwargs[key] = values.pop()
+        return kwargs
 
     def _get_altair_chart_size(self):
         """Chart size for the Altair backend, or no arguments for other backends.
@@ -339,7 +336,7 @@ class SpaceRenderer:
 
         self._update_space_drawer()
         self.space_mesh = self.backend_renderer.draw_structure(
-            **self._get_draw_kwargs(self.draw_space_kwargs)
+            **{**self._get_altair_chart_size(), **self.draw_space_kwargs}
         )
         self._structure_enabled = True
         return self.space_mesh
@@ -378,7 +375,7 @@ class SpaceRenderer:
         arguments = self._map_coordinates(arguments)
 
         self.agent_mesh = self.backend_renderer.draw_agents(
-            arguments, **self._get_draw_kwargs(self.draw_agent_kwargs)
+            arguments, **{**self._get_altair_chart_size(), **self.draw_agent_kwargs}
         )
         return self.agent_mesh
 

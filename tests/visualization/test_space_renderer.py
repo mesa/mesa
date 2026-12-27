@@ -655,11 +655,28 @@ def test_altair_container_chart_size_via_setup_agents(side):
     assert sizes == {"container"}
 
 
-def test_matplotlib_structure_width_is_unchanged():
-    """Only Altair treats width as a chart dimension."""
+@pytest.mark.parametrize("width", [None, 600])
+@pytest.mark.parametrize("layer", ["structure", "agents"])
+def test_matplotlib_ignores_chart_width(layer, width, recwarn):
+    """Matplotlib warns only when a chart width is specified."""
     sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="matplotlib")
-    sr.setup_structure(width=600)
-    assert sr.draw_space_kwargs == {"width": 600}
+    if layer == "structure":
+        sr.setup_structure(width=width)
+        kwargs = sr.draw_space_kwargs
+        sr.draw_structure()
+    else:
+        sr.setup_agents(lambda _: AgentPortrayalStyle(), width=width)
+        kwargs = sr.draw_agent_kwargs
+        sr.draw_agents()
+
+    if width is None:
+        assert kwargs == {}
+    else:
+        assert kwargs == {"chart_width": width}
+        assert "unused with the Matplotlib backend: chart_width" in str(
+            recwarn.pop(UserWarning).message
+        )
+    assert not recwarn
 
 
 @pytest.mark.parametrize("side", ["chart_width", "chart_height"])
