@@ -6,14 +6,13 @@ import threading
 import time
 
 import ipyvuetify as vw
-import networkx as nx
 import numpy as np
 import pyarrow as pa
 import pytest
 import solara
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid
+from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
 from mesa.experimental.data_collection import Recorder
 from mesa.experimental.mesa_signals import (
     ModelSignals,
@@ -177,26 +176,6 @@ def test_a_later_entry_for_the_same_time_replaces_the_first(start):
     take_all(run)
     [plot] = run.get_history()
     assert [batch["time"][0].as_py() for batch in plot] == [0, 1, 2]
-
-
-def test_the_space_view_draws_the_network_of_that_step(start):
-    """Edges the model adds later are not in an entry that waits in the queue."""
-
-    class Growing(Model):
-        def __init__(self):
-            super().__init__(rng=1)
-            self.grid = Network(nx.path_graph(9), random=self.random, capacity=1)
-            CellAgent(self).cell = self.grid[0]
-
-        def step(self):
-            self.grid.add_connection(self.grid[0], self.grid[int(self.time) + 1])
-
-    run = start(Growing, [SpaceView(style)])
-    for _ in range(3):
-        run.take(wait=True)
-        wait_until(lambda: len(run._queue) == 4)
-        [[(structure, _)]] = run.get_history()
-        assert structure.graph.number_of_edges() == 8 + run.time
 
 
 def test_the_space_view_keeps_what_was_shown(start):

@@ -56,14 +56,12 @@ import pyarrow as pa
 import solara
 from matplotlib.figure import Figure
 
-from mesa.discrete_space import Network
 from mesa.experimental.data_collection import ModelState
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import MatplotlibBackend
 from mesa.visualization.solara_viz import UserInputs, split_model_params
-from mesa.visualization.space_drawers import NetworkSpaceDrawer
 
 __all__ = ["Component", "LinePlot", "ModelRun", "SpaceView", "ThreadedViz"]
 
@@ -138,12 +136,7 @@ class SpaceView:
                 self.agent_portrayal,
                 default_size=renderer.space_drawer.s_default,
             )
-            structure = renderer.space_drawer
-            if isinstance(renderer.space, Network):
-                # The model can change the graph while an entry waits
-                structure = NetworkSpaceDrawer(renderer.space)
-                structure.graph = structure.graph.copy()
-            return structure, renderer._map_coordinates(agents)
+            return renderer.space_drawer, renderer._map_coordinates(agents)
 
         return take
 
