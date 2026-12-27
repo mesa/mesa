@@ -39,7 +39,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     SignalType,
     _has_changed,
 )
-from mesa.utils import WeakRef, create_callable_reference
+from mesa.utils import WeakRef, _SerializableMethod, create_callable_reference
 
 from .signal_types import ObservableSignals
 
@@ -60,6 +60,7 @@ __all__ = [
 
 ObservableName = str | type(ALL) | Iterable[str]
 SignalSpec = str | SignalType | type(ALL) | Iterable[str | SignalType]
+DependencySpec = tuple[str, *tuple[str | SignalType | type(ALL), ...]]
 
 
 _hashable_signal = namedtuple("_HashableSignal", "instance name")
@@ -304,6 +305,7 @@ class ComputedState(_HasOwner):
         "is_dirty",
         "name",
         "parents",
+        "reads",
         "value",
     ]
 
@@ -312,7 +314,7 @@ class ComputedState(_HasOwner):
         owner: HasEmitters,
         name: str,
         func: Callable,
-        dependencies: Iterable[tuple[str, str | SignalType]] | None = None,
+        dependencies: Iterable[DependencySpec] | None = None,
     ):
         """Initialize a ComputedState.
 
@@ -331,11 +333,13 @@ class ComputedState(_HasOwner):
         self.parents: weakref.WeakKeyDictionary[HasEmitters, dict[str, Any]] = (
             weakref.WeakKeyDictionary()
         )
+        # What was read, in order: the owner and the name. Their values are in parents
+        self.reads: list[tuple[WeakRef, str]] = []
         self.dependencies: list[tuple[str, SignalType]] = []
         self._add_dependencies(owner, dependencies or ())
 
     def _add_dependencies(
-        self, owner: HasEmitters, dependencies: Iterable[tuple[str, str | SignalType]]
+        self, owner: HasEmitters, dependencies: Iterable[DependencySpec]
     ) -> None:
         """Depend on signals of owner, next to the Observables that are read."""
         for obs_name, *signal_types in dependencies:
@@ -379,10 +383,28 @@ class ComputedState(_HasOwner):
             current_value: the current value of the Observable
 
         """
+        observations = self.parents.setdefault(parent, {})
+        if name not in observations:
+            self.reads.append((WeakRef(parent), name))
+        observations[name] = current_value
+
+    def _has_changed_reads(self) -> bool:
+        """Return whether one of the values that were read has changed.
+
+        They are checked in the order in which they were read, up to the first change.
+        The values after that may not be needed anymore, so they aren't computed.
+        """
+        _EVALUATIONS.append((None, set(), False))  # this isn't a read, see peek
         try:
-            self.parents[parent][name] = current_value
-        except KeyError:
-            self.parents[parent] = {name: current_value}
+            for ref, name in self.reads:
+                parent = ref()
+                if parent is not None and _has_changed(
+                    self.parents[parent][name], getattr(parent, name)
+                ):
+                    return True
+        finally:
+            _EVALUATIONS.pop()
+        return False
 
     def evaluate(self) -> Any:
         """Recompute the value by calling self.func, tracking dependencies as it runs.
@@ -400,8 +422,8 @@ class ComputedState(_HasOwner):
         Returns:
             The newly computed value.
         """
-        old_parents = self.parents
-        self.parents = weakref.WeakKeyDictionary()
+        old_parents, old_reads = self.parents, self.reads
+        self.parents, self.reads = weakref.WeakKeyDictionary(), []
 
         # This evaluation only checks writes against its own reads, so a rate
         # function reading the ContinuousState it drives, while an outer
@@ -410,7 +432,7 @@ class ComputedState(_HasOwner):
         try:
             self.value = self.func(self.owner)
         except Exception:
-            self.parents = old_parents
+            self.parents, self.reads = old_parents, old_reads
             raise
         finally:
             _, reads, _ = _EVALUATIONS.pop()
@@ -449,6 +471,7 @@ class ComputedState(_HasOwner):
                 for parent, attrs in self.parents.items()
             }
         )
+        copied.reads = copy.deepcopy(self.reads, memo)
         return copied
 
     def __getstate__(self) -> dict[str, Any]:
@@ -466,6 +489,7 @@ class ComputedState(_HasOwner):
             "explicit_dependency_changed": self.explicit_dependency_changed,
             "dependencies": self.dependencies,
             "parents": list(self.parents.items()),
+            "reads": self.reads,
         }
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -482,6 +506,7 @@ class ComputedState(_HasOwner):
         self.explicit_dependency_changed = state["explicit_dependency_changed"]
         self.dependencies = state["dependencies"]
         self.parents = weakref.WeakKeyDictionary(state["parents"])
+        self.reads = state["reads"]
 
 
 def _handler_key(handler: Callable) -> Hashable:
@@ -494,7 +519,7 @@ def _handler_key(handler: Callable) -> Hashable:
     held only weakly, so an identity may be reused once its object is gone;
     observe then replaces the dead entry under that key.
     """
-    if isinstance(handler, MethodType):
+    if isinstance(handler, (MethodType, _SerializableMethod)):
         return id(handler.__self__), handler.__func__
     return id(handler)
 
@@ -522,7 +547,7 @@ class ComputedProperty(property):
 def computed_property(
     func: Callable | None = None,
     *,
-    dependencies: Iterable[tuple[str, str | SignalType]] | None = None,
+    dependencies: Iterable[DependencySpec] | None = None,
 ) -> property:
     """Decorator to create a computed property.
 
@@ -533,6 +558,29 @@ def computed_property(
     is computed the next time the property is read, not when the dependency
     changes.
 
+    So the signal means that a value you have read may have changed. To be told
+    about every change, a handler has to read the property each time it is called.
+    Also read it once before that, when everything it uses exists. Otherwise the
+    handler is only called again after something else has read the property, such as
+    a data recorder, and then recording the property changes what the model does::
+
+        class Sheep(Agent, HasEmitters):
+            energy = Observable()
+
+            @computed_property
+            def hungry(self):
+                return self.energy < 5
+
+            def __init__(self, model):
+                super().__init__(model)
+                self.energy = 10
+                self.observe("hungry", ObservableSignals.CHANGED, self.eat)
+                self.hungry  # read it once
+
+            def eat(self, signal):
+                if self.hungry:  # and in the handler
+                    self.energy += 6
+
     A computed property must not assign to an Observable it depends on; doing
     so raises ValueError (cyclical dependency).
 
@@ -542,9 +590,26 @@ def computed_property(
 
     Args:
         func: The function to be decorated.
-        dependencies: Optional iterable of (observable_name, signal_type) tuples to explicitly track.
+        dependencies: Signals to depend on, next to the Observables that are read.
+            Each one is a tuple with the name of an Observable or emitter, followed
+            by the signals to follow. Without a signal, all of them are followed.
+
+            - ``("items", ListSignals.APPENDED)`` follows one signal
+            - ``("items", ListSignals.APPENDED, ListSignals.REMOVED)`` follows both
+            - ``("items",)`` or ``("items", ALL)`` follows every signal of ``items``
+
+    Raises:
+        TypeError: If a dependency is a string instead of a tuple.
     """
+    if isinstance(dependencies, str):
+        dependencies = (dependencies,)
     dependencies = tuple(dependencies or ())
+    for dependency in dependencies:
+        if isinstance(dependency, str):
+            raise TypeError(
+                "Each dependency of a computed property has to be a tuple, such as "
+                f'[("price", ObservableSignals.CHANGED)]. Got {dependency!r}.'
+            )
 
     def decorator(computation_func):
         @functools.wraps(computation_func)
@@ -564,22 +629,12 @@ def computed_property(
                 setattr(self, wrapper.key, state)
 
             if state.is_dirty:
-                changed = False
-
                 # Check if an explicit dependency or a parent actually changed
-                if state.explicit_dependency_changed or not state.parents:
-                    changed = True
-                else:
-                    for parent, observations in state.parents.items():
-                        for attr, old_val in observations.items():
-                            current_val = getattr(parent, attr)
-                            if _has_changed(old_val, current_val):
-                                changed = True
-                                break
-                        if changed:
-                            break
-
-                if changed:
+                if (
+                    state.explicit_dependency_changed
+                    or not state.parents
+                    or state._has_changed_reads()
+                ):
                     state.evaluate()
 
                 state.is_dirty = False

@@ -2027,6 +2027,26 @@ def test_model_controller_reset_uses_explicit_scenario():
         rc.close()
 
 
+@pytest.mark.parametrize(("overrides", "seed"), [({}, 42), ({"rng": 7}, 7)])
+def test_model_controller_reset_explicit_scenario_rng(overrides, seed):
+    """Reset preserves the explicit scenario's RNG unless overridden."""
+
+    class Run(Scenario):
+        population: int = 10
+
+    model = solara.reactive(ScenarioModel(Run(rng=1)))
+    params = {"scenario": Run(rng=42), "population": 50, **overrides}
+    rc = _render_controller(model, model_parameters=params)
+
+    try:
+        _button(rc, "Reset").click()
+        expected = ScenarioModel(Run(rng=seed, population=50))
+        assert model.value.scenario.population == 50
+        assert model.value.rng.bit_generator.state == expected.rng.bit_generator.state
+    finally:
+        rc.close()
+
+
 @pytest.mark.parametrize("reset", [False, True])
 def test_model_controller_does_not_step_stopped_model(reset):
     """Controls cannot advance a model that is already stopped."""
@@ -2100,5 +2120,44 @@ def test_space_renderer_without_structure_stays_empty(backend):
             assert not renderer.canvas.collections
         else:
             assert rc.find(VegaLite).widget.spec["mark"]["type"] == "point"
+    finally:
+        rc.close()
+
+
+def _use_threads_checkbox(rc):
+    return rc.find(vw.Checkbox, label="Use Threads").widget
+
+
+def test_use_threads_is_locked_while_playing():
+    """Use Threads can only be changed while the model is not playing."""
+    rc = _render_controller(mesa.Model(rng=42))
+    try:
+        assert not _use_threads_checkbox(rc).disabled
+
+        _button(rc, "▶").click()
+        assert _use_threads_checkbox(rc).disabled
+
+        _button(rc, "❚❚").click()
+        assert not _use_threads_checkbox(rc).disabled
+    finally:
+        rc.close()
+
+
+def test_use_threads_is_unlocked_when_model_stops_itself():
+    """A model that stops during a play leaves the checkbox usable."""
+
+    class StoppingModel(mesa.Model):
+        def step(self):
+            self.stop()
+
+    rc = _render_controller(StoppingModel(rng=42))
+    try:
+        _button(rc, "▶").click()
+
+        deadline = time.monotonic() + 10
+        while _use_threads_checkbox(rc).disabled and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        assert not _use_threads_checkbox(rc).disabled
     finally:
         rc.close()

@@ -37,6 +37,20 @@ renderer.setup_property_layer(property_layer_portrayal).draw_property_layer()
 
 - Ref: [PR #3144](https://github.com/mesa/mesa/pull/3144) (deprecation)
 
+### `make_plot_measure` removed
+
+It was renamed to `make_plot_component` in Mesa 3.0, and gives a `FutureWarning` in Mesa 3.5:
+
+```python
+# Old
+from mesa.visualization.components.matplotlib_components import make_plot_measure
+
+# New
+from mesa.visualization import make_plot_component
+```
+
+- Ref: [PR #2446](https://github.com/mesa/mesa/pull/2446) (deprecation)
+
 ### Grid movement directions follow the physical x/y axes
 
 `Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree
@@ -1319,7 +1333,7 @@ SolaraViz(model, components=[make_space_component(agent_portrayal)])
 
 #### Plotting "measures"
 
-"Measure" plots also need to be made explicit here. Previously, measure could either be 1) A function that receives a model and returns a solara component or 2) A string or list of string of variables that are collected by the datacollector and are to be plotted as a line plot. 1) still works, but you can pass that function to "components" directly. 2) needs to explicitly call the `make_plot_measure()`function.
+"Measure" plots also need to be made explicit here. Previously, measure could either be 1) A function that receives a model and returns a solara component or 2) A string or list of string of variables that are collected by the datacollector and are to be plotted as a line plot. 1) still works, but you can pass that function to "components" directly. 2) needs to explicitly call the `make_plot_component()` function.
 
 ```python
 # old
