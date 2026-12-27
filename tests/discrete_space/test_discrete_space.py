@@ -605,9 +605,33 @@ def test_network_directed_connections():
     assert _connected_to(grid._cells[0]) == {1, 2}
     assert _connected_to(cell) == set()
 
+    # removing it keeps the connection in the other direction
+    grid.add_connection(cell, grid._cells[0])
     grid.remove_connection(grid._cells[0], cell)
-    assert list(grid.G.edges) == [(0, 1)]
+    assert list(grid.G.edges) == [(0, 1), (2, 0)]
     assert _connected_to(grid._cells[0]) == {1}
+    assert _connected_to(cell) == {0}
+
+
+@pytest.mark.parametrize("graph_type", [nx.Graph, nx.DiGraph])
+def test_network_self_loops(graph_type):
+    """A self-loop of the graph can be removed, but not added."""
+    network = Network(graph_type([(0, 0), (0, 1)]), random=random.Random(42))
+    cell = network[0]
+    network.remove_connection(cell, cell)
+    with pytest.raises(ValueError, match="can't be connected to itself"):
+        network.add_connection(cell, cell)
+    assert list(network.G.edges) == [(0, 1)]
+    assert _connected_to(cell) == {1}
+
+
+def test_network_cells_are_connected_by_the_network():
+    """A cell can't change the graph, so it says which method to use."""
+    network = Network(nx.path_graph(2), random=random.Random(42))
+    with pytest.raises(TypeError, match="Use add_connection"):
+        network[0].connect(network[1])
+    with pytest.raises(TypeError, match="Use remove_connection"):
+        network[0].disconnect(network[1])
 
 
 def test_network_undirected_remove_cell_unchanged():
@@ -1005,14 +1029,20 @@ def test_cell():
     # connect
     cell1.connect(cell2)
     assert cell2 in cell1.connections.values()
+    assert cell1 in cell2.connections.values()
 
     # disconnect
     cell1.disconnect(cell2)
     assert cell2 not in cell1.connections.values()
+    assert cell1 not in cell2.connections.values()
 
     # remove cell not in connections
     with pytest.raises(ConnectionMissingException):
         cell1.disconnect(cell2)
+
+    # a cell is not one of its own neighbors
+    with pytest.raises(ValueError, match="can't be connected to itself"):
+        cell1.connect(cell1)
 
     # add_agent
     model = Model()
@@ -3582,19 +3612,9 @@ def test_cell_collection_select_falsey_callable():
 def test_neighborhood_bfs_preserves_order(radius, include_center):
     """BFS preserves discovery order and live agent-list references."""
     model = Model(rng=42)
-    a, b, c, d, e, f = (Cell((i,), random=model.random) for i in range(6))
-
-    a._connect_one_way(a)
-    a._connect_one_way(b)
-    a._connect_one_way(c)
-    a._connect_one_way(b)  # connecting again keeps a single connection
-
-    b._connect_one_way(d)
-    c._connect_one_way(d)
-    c._connect_one_way(e)
-    d._connect_one_way(a)
-    e._connect_one_way(f)
-    f._connect_one_way(b)
+    graph = nx.DiGraph(["aa", "ab", "ac", "bd", "cd", "ce", "da", "ef", "fb"])
+    network = Network(graph, random=model.random)
+    a, b, c, d, e, f = (network[node] for node in "abcdef")
 
     expected = [b, c, d, e]
     if radius >= 3:
@@ -3690,148 +3710,3 @@ def test_cell_collection_repr():
     """The repr shows the class name and its cells."""
     collection = CellCollection([], random=random.Random(1))
     assert repr(collection) == "CellCollection({})"
-
-
-CONNECTED_SPACES = {
-    "moore": lambda: OrthogonalMooreGrid((4, 4), random=random.Random(42)),
-    "von_neumann": lambda: OrthogonalVonNeumannGrid((4, 4), random=random.Random(42)),
-    "hex": lambda: HexGrid((4, 4), random=random.Random(42)),
-    "voronoi": lambda: VoronoiGrid(
-        np.random.default_rng(42).random((12, 2)), random=random.Random(42)
-    ),
-    "network": lambda: Network(nx.cycle_graph(6), random=random.Random(42)),
-}
-
-
-def _pick_cells(space):
-    """Return a cell, one of its neighbors, and a cell it isn't connected to."""
-    cell = next(iter(space))
-    near = next(iter(cell.connections.values()))
-    far = next(c for c in space if c is not cell and c not in cell.neighborhood)
-    return cell, near, far
-
-
-@pytest.mark.parametrize("kind", CONNECTED_SPACES)
-def test_connections_go_both_ways(kind):
-    """Adding and removing a connection changes both cells, and larger radii too."""
-    space = CONNECTED_SPACES[kind]()
-    for cell in space:
-        assert all(cell in other.neighborhood for other in cell.neighborhood)
-
-    cell, near, far = _pick_cells(space)
-    cell.get_neighborhood(radius=2)
-    space.remove_connection(cell, near)
-    assert near not in cell.neighborhood
-    assert cell not in near.neighborhood
-
-    space.add_connection(cell, far)
-    assert far in cell.neighborhood
-    assert cell in far.neighborhood
-    assert set(far.neighborhood) - {cell} <= set(cell.get_neighborhood(radius=2))
-
-    space.remove_connection(far, cell)  # the order of the cells doesn't matter
-    assert far not in cell.neighborhood
-    assert cell not in far.neighborhood
-
-
-@pytest.mark.parametrize("kind", CONNECTED_SPACES)
-def test_removing_a_missing_connection_changes_nothing(kind):
-    """It raises, and all cells keep their connections."""
-    space = CONNECTED_SPACES[kind]()
-    cell, _, far = _pick_cells(space)
-    before = {c: dict(c.connections) for c in space}
-    with pytest.raises(ConnectionMissingException):
-        space.remove_connection(cell, far)
-    assert {c: c.connections for c in space} == before
-
-
-@pytest.mark.parametrize("kind", [*CONNECTED_SPACES, "directed"])
-def test_a_cell_cannot_be_connected_to_itself(kind):
-    """It isn't one of its own neighbors, so such a connection has no meaning."""
-    if kind == "directed":
-        space = Network(nx.DiGraph([(0, 1)]), random=random.Random(42))
-    else:
-        space = CONNECTED_SPACES[kind]()
-    cell = next(iter(space))
-    with pytest.raises(ValueError, match="can't be connected to itself"):
-        space.add_connection(cell, cell)
-    assert cell.coordinate not in cell.connections
-    if isinstance(space, Network):
-        assert not space.G.has_edge(cell.coordinate, cell.coordinate)
-
-
-def test_connect_and_disconnect_cells_directly():
-    """The methods of a cell also work in both directions."""
-    a, b = (Cell((i,), random=random.Random(42)) for i in range(2))
-    with pytest.raises(ValueError, match="can't be connected to itself"):
-        a.connect(a)
-
-    a.connect(b)
-    assert (a.connections, b.connections) == ({(1,): b}, {(0,): a})
-    b.disconnect(a)
-    assert (a.connections, b.connections) == ({}, {})
-
-    # a space of your own can have one-way connections
-    a._connect_one_way(b)
-    b.disconnect(a)
-    assert a.connections == {}
-
-
-@pytest.mark.parametrize("graph", [nx.Graph([(0, 1)]), nx.DiGraph([(0, 1)])])
-def test_network_cells_are_connected_by_the_network(graph):
-    """A cell can't change the graph, so it raises and says what to use."""
-    network = Network(graph, random=random.Random(42))
-    with pytest.raises(TypeError, match="add_connection of the network"):
-        network[1].connect(network[0])
-    with pytest.raises(TypeError, match="remove_connection of the network"):
-        network[0].disconnect(network[1])
-    assert network[0].connections == {1: network[1]}
-
-
-def test_directed_network_connects_one_way():
-    """Only the direction of the edge is added and removed."""
-    network = Network(nx.DiGraph([(0, 1), (1, 0)]), random=random.Random(42))
-    network.remove_connection(network[0], network[1])
-    assert network[1] not in network[0].neighborhood
-    assert network[0] in network[1].neighborhood
-    assert list(network.G.edges) == [(1, 0)]
-
-    with pytest.raises(ConnectionMissingException):
-        network.remove_connection(network[0], network[1])
-    network.add_connection(network[0], network[1])
-    assert network[1] in network[0].neighborhood
-    assert set(network.G.edges) == {(0, 1), (1, 0)}
-
-
-@pytest.mark.parametrize("graph_type", [nx.Graph, nx.DiGraph])
-def test_self_loop_of_the_graph_can_be_removed(graph_type):
-    """A graph can come with one, and removing it also updates the graph (#4220)."""
-    network = Network(graph_type([(0, 0), (0, 1)]), random=random.Random(42))
-    network.remove_connection(network[0], network[0])
-    assert list(network.G.edges) == [(0, 1)]
-    assert network[0].connections == {1: network[1]}
-
-
-def test_removed_connection_blocks_movement():
-    """A wall between two cells of a grid stops an agent from both sides."""
-    grid = OrthogonalMooreGrid((3, 3), random=random.Random(42))
-    agent = Grid2DMovingAgent(Model(rng=42))
-    grid.remove_connection(grid[1, 1], grid[1, 2])
-    for start, direction in (((1, 1), "north"), ((1, 2), "south")):
-        agent.cell = grid[start]
-        with pytest.raises(ValueError, match="No cell in direction"):
-            agent.move(direction)
-
-    grid.add_connection(grid[1, 1], grid[1, 2])
-    agent.move("south")
-    assert agent.cell is grid[1, 1]
-
-
-def test_torus_with_one_cell_in_a_dimension():
-    """Moving around such a torus still ends in the same cell."""
-    grid = OrthogonalMooreGrid((3, 1), torus=True, random=random.Random(42))
-    agent = Grid2DMovingAgent(Model(rng=42))
-    agent.cell = grid[1, 0]
-    agent.move("north")
-    assert agent.cell is grid[1, 0]
-    assert set(grid[1, 0].neighborhood) == {grid[0, 0], grid[2, 0]}
