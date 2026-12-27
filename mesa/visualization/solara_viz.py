@@ -48,6 +48,7 @@ from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider
 from mesa.visualization.utils import (
     _MARKER_ZOOM,
+    check_altair_row_limit,
     force_update,
     get_marker_zoom,
     update_counter,
@@ -305,6 +306,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
     if not isinstance(chart, alt.Chart | alt.LayerChart):
         # A chart from post_process that is placed side by side or stacked
         # (hconcat, vconcat) has no single plot to size, so draw it as it is.
+        check_altair_row_limit(chart)
         solara.FigureAltair(chart, on_click=None, on_hover=None)
         return
 
@@ -331,6 +333,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
             zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
             for param in chart.params
         ]
+    check_altair_row_limit(chart)
     solara.FigureAltair(
         chart,
         on_click=None,
@@ -373,9 +376,7 @@ def SpaceRendererComponent(
         ]
 
         # Remove duplicate colorbars from the canvas
-        for cbar in renderer.backend_renderer._active_colorbars:
-            cbar.remove()
-        renderer.backend_renderer._active_colorbars.clear()
+        renderer.backend_renderer._remove_colorbars()
 
         # Chain them together into a single iterable
         for artist in itertools.chain.from_iterable(all_artists):
@@ -611,7 +612,10 @@ def _build_model_init_kwargs(
                 scenario_kwargs["rng"] = kwargs.pop("rng")
             if isinstance(model_parameters.get("scenario"), Scenario):
                 scenario_kwargs.setdefault("rng", scenario.rng)
-            kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
+            rng = scenario_kwargs.pop("rng", None)
+            kwargs["scenario"] = scenario_class._create_from(
+                {**dict(scenario), **scenario_kwargs}, rng=rng
+            )
     else:
         kwargs = {**model_parameters}
 
@@ -968,6 +972,8 @@ def UserInputs(user_params, on_change=None):
         user_params: Dictionary with options for the input, including label, min and max values, and other fields specific to the input type.
         on_change: Function to be called with (name, value) when the value of an input changes.
     """
+    solara.Style(_SLIDER_LABEL_CSS)
+
     for name, options in user_params.items():
 
         def change_handler(value, name=name):
@@ -1045,6 +1051,19 @@ def UserInputs(user_params, on_change=None):
             )
         else:
             raise ValueError(f"{input_type} is not a supported input type")
+
+
+# A slider's label takes all the width it wants, and the slider gets what is left.
+# Wrap a long label instead, so that it can't push the slider out of the sidebar.
+_SLIDER_LABEL_CSS = """
+.v-input.v-slider {
+    grid-template-columns: fit-content(65%) minmax(0, 1fr) max-content;
+}
+.v-input.v-slider .v-slider__label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+"""
 
 
 # Space views are drawn as images at their natural size. Scale them down to fit

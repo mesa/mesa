@@ -321,6 +321,8 @@ class BaseSpaceDrawer:
 
     @staticmethod
     def _apply_matplotlib_labels(ax, draw_space_kwargs: dict) -> None:
+        if "title" in draw_space_kwargs:
+            ax.set_title(draw_space_kwargs.pop("title"))
         if "xlabel" in draw_space_kwargs:
             ax.set_xlabel(draw_space_kwargs.pop("xlabel"))
         if "ylabel" in draw_space_kwargs:
@@ -591,7 +593,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
-                figsize=(8, 8), color="red", alpha=0.5.
+                drawer.draw_matplotlib(figsize=(8, 8), color="red", alpha=0.5)
 
         Returns:
             The modified axes object
@@ -633,14 +635,15 @@ class HexSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart. Defaults to a height that
                 keeps the cells in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
-
-        Examples:
                 * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
                   work in both backends.
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
                 * ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity`` only
                   work with Altair.
                 * Other kwargs (e.g., width, title) apply to the chart.
+
+        Examples:
+                drawer.draw_altair(color="blue", linewidth=2, title="Grid")
 
         Returns:
             Altair chart object representing the hexagonal grid.
@@ -754,6 +757,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        self._apply_matplotlib_labels(ax, draw_space_kwargs)
+        _drop_altair_only_kwargs(draw_space_kwargs)
         ax.set_axis_off()
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -816,7 +821,9 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         edge_positions = edge_positions[
             ["x_source", "y_source", "x_target", "y_target"]
         ]
-        nodes_df["node"] = nodes_df["node"].map(convert_to_vega_value)
+        # From the original nodes, because pandas stores IntEnum and StrEnum members as
+        # plain numbers and strings
+        nodes_df["node"] = [convert_to_vega_value(node) for node in self.pos]
 
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
@@ -826,6 +833,7 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
         edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
 
+        self._pop_altair_labels(draw_chart_kwargs)
         _drop_matplotlib_only_kwargs(draw_chart_kwargs)
 
         chart_props = {
@@ -971,7 +979,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
-                figsize=(5, 5), linewidth=3, color="green"
+                drawer.draw_matplotlib(figsize=(5, 5), linewidth=3, color="green")
 
         Returns:
             The modified axes object.
@@ -1107,7 +1115,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
-                figsize=(8, 8), lw=2, alpha=0.5, colors='red'
+                drawer.draw_matplotlib(figsize=(8, 8), lw=2, alpha=0.5, colors="red")
 
         Returns:
             The modified axes object
@@ -1149,14 +1157,15 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart. Defaults to a height that
                 keeps the space in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
-
-        Examples:
                 * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
                   work in both backends.
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
                 * ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity`` only
                   work with Altair.
                 * Other kwargs (e.g., width, title) apply to the chart.
+
+        Examples:
+                drawer.draw_altair(color="blue", linewidth=2, title="Grid")
 
         Returns:
             An Altair Chart object representing the Voronoi diagram.

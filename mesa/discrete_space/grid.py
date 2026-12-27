@@ -22,7 +22,7 @@ from typing import Any, TypeVar
 import numpy as np
 from scipy.spatial import KDTree
 
-from mesa.discrete_space.cell import _ACTIVE_NEIGHBORHOOD_CELLS, Cell, Coordinate
+from mesa.discrete_space.cell import Cell, Coordinate
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.discrete_space.discrete_space import DiscreteSpace
 from mesa.exceptions import SpaceException
@@ -141,7 +141,7 @@ class GridCell(Cell):
         """Also reset the directions, as they follow from the connections."""
         self._directions = None
         # Checked here as well, since this runs for every connection of a new grid
-        if _ACTIVE_NEIGHBORHOOD_CELLS:
+        if self._cells_with_cache:
             super()._clear_cache()
 
 
@@ -359,16 +359,17 @@ class Grid(DiscreteSpace[T]):
             connect(cell, cell_offsets)
 
     def _validate_parameters(self):
-        if not all(
+        if len(self.dimensions) == 0 or not all(
             isinstance(dim, INT_TYPES)
             and not isinstance(dim, bool | np.bool_)
             and dim > 0
             for dim in self.dimensions
         ):
             raise ValueError("Dimensions must be a list of positive integers.")
-        # Store plain ints, as DiscreteSpace does for capacity, so NumPy
-        # integer dimensions behave exactly like Python ones downstream.
-        self.dimensions = [int(dim) for dim in self.dimensions]
+        # Store plain ints as a tuple, as DiscreteSpace does for capacity, so
+        # NumPy integer dimensions behave exactly like Python ones downstream
+        # and cannot be changed in place.
+        self.dimensions = tuple(int(dim) for dim in self.dimensions)
         if not isinstance(self.torus, bool):
             raise TypeError("Torus must be a boolean.")
 
