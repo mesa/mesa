@@ -1,5 +1,6 @@
 """Tests for resume_scenarios."""
 
+import dataclasses
 import json
 import math
 import warnings
@@ -533,3 +534,66 @@ def test_resume_needs_a_loaded_store(tmp_path):
         resume_scenarios(_config(), store)
     with pytest.raises(ValueError, match="from_directory"):
         resume_scenarios(_config(), DiskStore(tmp_path))
+
+
+def _stop_and_change_class(store_dir, new_class):
+    """Stop a sweep with 4 pending runs, and load it with another scenario class."""
+
+    class City(Scenario):
+        x: int = 1
+
+    scenarios = City.from_dataframe(pd.DataFrame({"x": range(8)}), rng=42)
+    with DiskStore(store_dir) as store, pytest.raises(TooManyFailuresException):
+        run_scenarios(scenarios, _config(fail={3}), store=store, max_failures=0)
+    return DiskStore.from_directory(store_dir, new_class)
+
+
+@pytest.mark.parametrize("change", ["required", "check"])
+def test_resume_checks_the_scenarios_first(tmp_path, change):
+    """If the class became stricter, no run starts and all of them stay pending."""
+
+    class City(Scenario):
+        x: int = 1
+        if change == "required":
+            roads: int
+        else:
+
+            def __post_init__(self):
+                if self.x > 6:
+                    raise ValueError("x is too high")
+
+    error, match = {
+        "required": (TypeError, "City needs a value for 'roads'"),
+        "check": (ValueError, "x is too high"),
+    }[change]
+    with _stop_and_change_class(tmp_path / "store", City) as store:
+        pending = store.pending().keys()
+        assert len(pending) == 4
+        with pytest.raises(error, match=match) as e:
+            resume_scenarios(_config(), store)
+        assert "saved scenario" in e.value.__notes__[0]
+        assert store.pending().keys() == pending
+        assert len(store.succeeded()) == 3
+
+
+@pytest.mark.filterwarnings("ignore:.*failed before")
+def test_resume_only_checks_scenarios_that_run(tmp_path):
+    """A run that is finished can't stop the others, and new defaults are added."""
+
+    class City(Scenario):
+        x: int = 1
+        roads: list = dataclasses.field(default_factory=list)
+
+        def __post_init__(self):
+            if self.x < 4:
+                raise ValueError("x is too low")
+
+    with _stop_and_change_class(tmp_path / "store", City) as store:
+        resume_scenarios(_config(), store)
+
+        assert len(store.succeeded()) == 7
+        for scenario in store.read_scenarios():
+            finished = scenario.x < 4
+            assert dict(scenario) == {"x": scenario.x} | (
+                {} if finished else {"roads": []}
+            )

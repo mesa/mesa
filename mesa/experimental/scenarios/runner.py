@@ -393,6 +393,8 @@ def resume_scenarios(
     failed for one of the reasons in ``retry``. Runs that succeeded are kept.
     The scenarios come from the store, with their random number generators, so
     every run gives the same results as in a sweep that was never interrupted.
+    They are checked before the first run starts, because the scenario class can have
+    changed. A parameter that is new in the class gets its default.
 
     Args:
         config: a RunConfiguration instance
@@ -424,7 +426,9 @@ def resume_scenarios(
 
     Raises:
         TooManyFailuresException: if more runs failed than max_failures allows.
-        TypeError: if max_failures is not an integer or float, or is a boolean.
+        TypeError: if max_failures is not an integer or float, or is a boolean, or if
+            a scenario that has to run doesn't have a value for a parameter that is
+            new in its class. An error from its ``__post_init__`` is raised as well.
         ValueError: if the store holds no scenarios, if config differs from the
             one the sweep was started with (see ``RunConfiguration.describe``), if
             retry holds anything but ``FailureOrigin`` members, or if max_failures
@@ -482,6 +486,8 @@ def resume_scenarios(
         for scenario in scenarios
         if RunId(scenario.scenario_id, scenario.replication_id) in pending
     ]
+    for scenario in todo:
+        scenario._check_loaded()
     # In the same order, a run that always crashes its worker would be one of the
     # first again, and break the executor before most of the others are done
     random.Random().shuffle(todo)
@@ -539,6 +545,7 @@ def _run(
     """
     writer = store.writer()
     failures: list[FailureInfo] = []
+    run_ids = {RunId(s.scenario_id, s.replication_id) for s in scenarios}
 
     def _bar(iterable):
         if not progress:
@@ -599,7 +606,8 @@ def _run(
                 for future, scenario in futures.items()
                 if future.cancelled()
             }
-            for run_id in store.pending().keys() - canceled:
+            # The store can also have pending runs of an earlier sweep
+            for run_id in (store.pending().keys() & run_ids) - canceled:
                 store.mark_aborted(run_id, failure)
                 failures.append(failure)
         finally:
@@ -613,7 +621,7 @@ def _run(
         raise TooManyFailuresException(
             n_failed,
             len(scenarios),
-            len(store.pending()),
+            len(store.pending().keys() & run_ids),
             failures[0],
             results_lost=is_own_store,
         )

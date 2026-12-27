@@ -365,6 +365,26 @@ class Scenario:
             scenario.__dict__.setdefault(name, value)
         return scenario
 
+    def _check_loaded(self):
+        """Check a loaded scenario before it runs again, and fill in new defaults.
+
+        Loading doesn't check anything, and the class can have changed since the
+        scenario was saved.
+        """
+        accepted = {f.name for f in self._get_fields() if f.init}
+        given = {k: v for k, v in self.__dict__.items() if k in accepted}
+        try:
+            for name, value in self._fill_parameters(given).items():
+                self.__dict__.setdefault(name, value)
+            if hasattr(self, "__post_init__"):
+                self.__post_init__()
+        except Exception as e:
+            e.add_note(
+                f"This is about the saved scenario {self.scenario_id}, replication "
+                f"{self.replication_id}. {type(self).__name__} may have changed since."
+            )
+            raise
+
     def _get_parameters(self) -> dict[str, Any]:
         """Return the parameters, without the values of a ``cached_property``.
 
