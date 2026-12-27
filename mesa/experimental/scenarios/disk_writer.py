@@ -155,10 +155,12 @@ if TYPE_CHECKING:
 
 # Output names become directory names, so they must be safe path segments.
 # Reject anything outside this set rather than percent-encoding: the failure is
-# loud and per-run, legitimate outcome names are identifier-like, and encoding
-# would add a mapping that must round-trip through resume for no real use case.
-# Leading dot disallowed (no hidden dirs, no "." / ".."); dot/dash allowed after.
-_SAFE_OUTPUT_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+# loud and per-run, and encoding would add a mapping that must round-trip
+# through resume for no real use case. Matches Recorder's dataset name rules
+# (Unicode letters, digits, spaces, "_", "-") while still allowing "." inside
+# a name; starting and ending with \w rejects hidden dirs, ".", "..", and
+# trailing dots/spaces/dashes.
+_SAFE_OUTPUT_NAME = re.compile(r"\w(?:[\w .-]*\w)?")
 
 # Appended to every output's batch regardless of whether that output has an
 # explicit user schema (see DiskStreamWriter.schemas): identity columns are
@@ -571,11 +573,11 @@ class DiskStreamWriter:
         ``WRITING`` failure. Kept a write-stage concern because the hazard is
         the name becoming a directory, which is this module's doing.
         """
-        if not isinstance(name, str) or not _SAFE_OUTPUT_NAME.match(name):
+        if not isinstance(name, str) or not _SAFE_OUTPUT_NAME.fullmatch(name):
             raise ValueError(
                 f"invalid output name {name!r}: must match "
-                f"{_SAFE_OUTPUT_NAME.pattern!r} (identifier-like; no path "
-                "separators, no leading dot)"
+                f"{_SAFE_OUTPUT_NAME.pattern!r} (letters, digits, spaces, "
+                "'_', '-', or '.'; must start and end with a letter, digit, or '_')"
             )
 
     def _full_schema(self, name: str) -> pa.Schema | None:
