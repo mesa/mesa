@@ -364,9 +364,10 @@ class Grid(DiscreteSpace[T]):
             for dim in self.dimensions
         ):
             raise ValueError("Dimensions must be a list of positive integers.")
-        # Store plain ints, as DiscreteSpace does for capacity, so NumPy
-        # integer dimensions behave exactly like Python ones downstream.
-        self.dimensions = [int(dim) for dim in self.dimensions]
+        # Store plain ints as a tuple, as DiscreteSpace does for capacity, so
+        # NumPy integer dimensions behave exactly like Python ones downstream
+        # and cannot be changed in place.
+        self.dimensions = tuple(int(dim) for dim in self.dimensions)
         if not isinstance(self.torus, bool):
             raise TypeError("Torus must be a boolean.")
 
