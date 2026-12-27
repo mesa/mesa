@@ -173,11 +173,15 @@ class Scenario:
         """Make each subclass a dataclass."""
         super().__init_subclass__()
         cls._declare_inherited_parameters()
+        has_docstring = bool(cls.__doc__)
         # Scenario keeps its own __init__, so this only collects the fields
         dataclasses.dataclass(cls, init=False, repr=False, eq=False, kw_only=True)
         cls._check_reserved_names()
         cls._warn_for_ignored_attributes()
         cls._set_signature()
+        if not has_docstring:
+            # Before Python 3.15, dataclass makes one with the signature of the parent
+            cls.__doc__ = f"{cls.__name__}{cls.__signature__}"
 
     def __new__(cls, *args, **kwargs):
         """Explain what is wrong if the ``__init__`` of a dataclass is in the way."""

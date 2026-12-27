@@ -1146,6 +1146,25 @@ def test_scenario_signature():
         assert "roads: list = <factory>" in str(signature)
 
 
+def test_scenario_docstring_shows_the_signature():
+    """As in a dataclass, but only for a class without a docstring of its own."""
+
+    class City(Scenario):
+        people: int = 10
+
+    class Town(City):
+        houses: int = 5
+
+    class Documented(City):
+        """A city with a docstring."""
+
+    for scenario_class in (City, Town):
+        signature = inspect.signature(scenario_class)
+        assert scenario_class.__doc__ == f"{scenario_class.__name__}{signature}"
+    assert "people: int = 10, houses: int = 5" in Town.__doc__
+    assert Documented.__doc__ == "A city with a docstring."
+
+
 def test_scenario_signature_of_decorated_init():
     """All arguments stay if a decorator hides those of ``__init__``."""
 
