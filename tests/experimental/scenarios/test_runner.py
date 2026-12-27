@@ -314,6 +314,42 @@ def test_max_failures_stops_the_sweep(max_failures, n_failed):
     assert len(store.pending()) == e.value.n_pending == 8 - 2 * n_failed
 
 
+@pytest.mark.parametrize("breaks", [False, True])
+def test_pending_runs_of_an_earlier_sweep_are_left_alone(breaks):
+    """A second sweep in the same store only counts and records its own runs."""
+    store = InMemoryStore()
+    config = _ConditionalConfig(_DummyModel, until=3)
+    for start in (0, 10):
+        scenarios = [
+            Scenario(x=i, should_fail=i == start, scenario_id=i)
+            for i in range(start, start + 4)
+        ]
+        if start == 0 or not breaks:
+            with pytest.raises(TooManyFailuresException) as e:
+                run_scenarios(
+                    scenarios, config, store=store, progress=False, max_failures=0
+                )
+            assert e.value.n_pending == 3
+        else:
+
+            class _BrokenExecutor(ThreadPoolExecutor):
+                def submit(self, *args, **kwargs):
+                    raise BrokenExecutor
+
+            with (
+                _BrokenExecutor() as executor,
+                pytest.warns(match="4 of 4 runs did not succeed"),
+            ):
+                run_scenarios(
+                    scenarios, config, store=store, progress=False, executor=executor
+                )
+            assert {run_id.scenario_id for run_id in store.aborted()} == {
+                *range(10, 14)
+            }
+
+    assert {run_id.scenario_id for run_id in store.pending()} >= {1, 2, 3}
+
+
 @pytest.mark.parametrize("store", [None, InMemoryStore()])
 def test_max_failures_says_how_to_keep_the_results(store):
     """Without a store of your own, the message says that you need one."""
