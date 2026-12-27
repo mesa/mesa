@@ -2027,6 +2027,26 @@ def test_model_controller_reset_uses_explicit_scenario():
         rc.close()
 
 
+@pytest.mark.parametrize(("overrides", "seed"), [({}, 42), ({"rng": 7}, 7)])
+def test_model_controller_reset_explicit_scenario_rng(overrides, seed):
+    """Reset preserves the explicit scenario's RNG unless overridden."""
+
+    class Run(Scenario):
+        population: int = 10
+
+    model = solara.reactive(ScenarioModel(Run(rng=1)))
+    params = {"scenario": Run(rng=42), "population": 50, **overrides}
+    rc = _render_controller(model, model_parameters=params)
+
+    try:
+        _button(rc, "Reset").click()
+        expected = ScenarioModel(Run(rng=seed, population=50))
+        assert model.value.scenario.population == 50
+        assert model.value.rng.bit_generator.state == expected.rng.bit_generator.state
+    finally:
+        rc.close()
+
+
 @pytest.mark.parametrize("reset", [False, True])
 def test_model_controller_does_not_step_stopped_model(reset):
     """Controls cannot advance a model that is already stopped."""
@@ -2102,3 +2122,162 @@ def test_space_renderer_without_structure_stays_empty(backend):
             assert rc.find(VegaLite).widget.spec["mark"]["type"] == "point"
     finally:
         rc.close()
+
+
+def _use_threads_checkbox(rc):
+    return rc.find(vw.Checkbox, label="Use Threads").widget
+
+
+def test_use_threads_is_locked_while_playing():
+    """Use Threads can only be changed while the model is not playing."""
+    rc = _render_controller(mesa.Model(rng=42))
+    try:
+        assert not _use_threads_checkbox(rc).disabled
+
+        _button(rc, "▶").click()
+        assert _use_threads_checkbox(rc).disabled
+
+        _button(rc, "❚❚").click()
+        assert not _use_threads_checkbox(rc).disabled
+    finally:
+        rc.close()
+
+
+def test_use_threads_is_unlocked_when_model_stops_itself():
+    """A model that stops during a play leaves the checkbox usable."""
+
+    class StoppingModel(mesa.Model):
+        def step(self):
+            self.stop()
+
+    rc = _render_controller(StoppingModel(rng=42))
+    try:
+        _button(rc, "▶").click()
+
+        deadline = time.monotonic() + 10
+        while _use_threads_checkbox(rc).disabled and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        assert not _use_threads_checkbox(rc).disabled
+    finally:
+        rc.close()
+
+
+def _collected_model(measures, steps):
+    """A model that has collected the given number of rows for each measure."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={name: lambda _: 1 for name in measures}
+    )
+    for _ in range(steps):
+        model.datacollector.collect(model)
+    return model
+
+
+def _space_renderer_with_agents(number):
+    """A rendered Altair space holding the given number of agents."""
+    model = mesa.Model(rng=1)
+    model.grid = OrthogonalMooreGrid((80, 80), random=model.random)
+    for cell in list(model.grid)[:number]:
+        CellAgent(model).cell = cell
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle()
+    )
+    renderer.render()
+    return model, renderer
+
+
+@pytest.mark.parametrize(
+    ("measures", "steps"),
+    [(["A"], 5001), (["A", "B", "C"], 1667)],
+    ids=["one-measure", "rows-add-up-over-measures"],
+)
+def test_altair_plot_over_row_limit_raises_readable_error(measures, steps):
+    """A plot over the limit names the fix instead of failing with KeyError: 0."""
+    plot, _ = make_plot_component(measures, backend="altair")
+    model = _collected_model(measures, steps)
+
+    with (
+        alt.data_transformers.enable("default"),
+        pytest.raises(alt.MaxRowsError, match="disable_max_rows"),
+    ):
+        solara.render(plot(model), handle_error=False)
+
+
+@pytest.mark.parametrize(
+    ("measures", "steps", "lifted"),
+    [
+        (["A"], 5000, False),
+        (["A", "B", "C"], 1666, False),
+        (["A"], 5001, True),
+    ],
+    ids=["at-limit", "just-under-with-three-measures", "limit-lifted"],
+)
+def test_altair_plot_draws_all_rows_when_allowed(measures, steps, lifted):
+    """A plot within the limit, or with the limit lifted, draws every row."""
+    plot, _ = make_plot_component(measures, backend="altair")
+    model = _collected_model(measures, steps)
+
+    with alt.data_transformers.enable("default"):
+        if lifted:
+            alt.data_transformers.disable_max_rows()
+        _, rc = solara.render(plot(model), handle_error=False)
+        (chart,) = rc.find(VegaLite).widgets
+        rows = next(iter(chart.spec["datasets"].values()))
+        rc.close()
+
+    assert len(rows) == len(measures) * steps
+
+
+def test_altair_plot_checks_the_chart_returned_by_post_process():
+    """The limit applies to what is drawn, including data added by post_process."""
+    extra = alt.Chart(pd.DataFrame({"Step": range(5001)})).mark_point()
+    plot, _ = make_plot_component(
+        "A",
+        backend="altair",
+        post_process=lambda chart: chart + extra.encode(x="Step:Q"),
+    )
+
+    with (
+        alt.data_transformers.enable("default"),
+        pytest.raises(alt.MaxRowsError, match="disable_max_rows"),
+    ):
+        solara.render(plot(_collected_model(["A"], 2)), handle_error=False)
+
+
+@pytest.mark.parametrize(
+    "post_process",
+    [None, lambda chart: alt.hconcat(chart, chart)],
+    ids=["fitted-chart", "concat-chart"],
+)
+def test_space_renderer_component_over_row_limit_raises_readable_error(post_process):
+    """Both ways of drawing a space chart report the row limit."""
+    with alt.data_transformers.enable("default"):
+        model, renderer = _space_renderer_with_agents(5001)
+        renderer.post_process = post_process
+
+        with pytest.raises(alt.MaxRowsError, match="disable_max_rows"):
+            solara.render(
+                SpaceRendererComponent(model, renderer, []), handle_error=False
+            )
+
+
+@pytest.mark.parametrize(
+    ("number", "lifted"),
+    [(5000, False), (5001, True)],
+    ids=["at-limit", "limit-lifted"],
+)
+def test_space_renderer_component_draws_all_agents_when_allowed(number, lifted):
+    """A space within the limit, or with the limit lifted, draws every agent."""
+    with alt.data_transformers.enable("default"):
+        if lifted:
+            alt.data_transformers.disable_max_rows()
+        model, renderer = _space_renderer_with_agents(number)
+        _, rc = solara.render(
+            SpaceRendererComponent(model, renderer, []), handle_error=False
+        )
+        (chart,) = rc.find(VegaLite).widgets
+        rows = max(len(data) for data in chart.spec["datasets"].values())
+        rc.close()
+
+    assert rows == number

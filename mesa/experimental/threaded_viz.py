@@ -1,6 +1,6 @@
 """Run a model on its own thread and show it in Solara through a small queue.
 
-Pathfinding for https://github.com/mesa/mesa/discussions/4484.
+The design comes from https://github.com/mesa/mesa/discussions/4484.
 
 The model thread is the only one that touches the model. Each time the model's time
 is about to move on, it puts one entry in a bounded queue, with what each component
@@ -13,16 +13,8 @@ stops taking entries, and a single step means that it takes one. There is an ent
 the start and after each time unit, and one for each time in between at which something
 happened.
 
-Stepping back shows an entry that was shown before. The model doesn't go back with it.
-Going forward again first shows the entries that were kept, and then takes new ones.
-
-A parameter that is changed during a run takes effect after the entries that are
-already in the queue. The model thread sets it at the next time, before the events at
-that time, so they already use the new value. The model's own handlers of ``time`` run
-before that and use it from the time after.
-
 A model can make a copy of itself and run it, for example to compare two plans. The
-copy isn't shown, and doesn't wait for Solara or get changed parameters.
+copy isn't shown, and doesn't wait for Solara.
 
 A component has two halves, so that it can work on both threads:
 
@@ -32,17 +24,22 @@ A component has two halves, so that it can work on both threads:
   The function is called once all events at a time have run, not for each event.
   It can be called twice for the last time, so it shouldn't count its own calls.
 - ``draw(history)`` is called by Solara with the parts of the last ``window``
-  entries up to the one that is shown, or of all of them if ``window`` is None. All
-  parts of a run are then kept, so they should be small. It can get the same part
+  entries, or of all of them if ``window`` is None. All parts of a run are then
+  kept, so they should be small. It can get the same part
   again, so it shouldn't change it. All browser sessions draw with the same
   component, so it shouldn't keep a chart or a widget on ``self`` either.
 
 Example:
-    >>> from mesa.examples import BoltzmannWealth
+    >>> from mesa.examples.basic.boltzmann_wealth_model.model import (
+    ...     BoltzmannScenario,
+    ...     BoltzmannWealth,
+    ... )
+    >>> from mesa.visualization import Slider
     >>> from mesa.visualization.components import AgentPortrayalStyle
     >>> page = ThreadedViz(  # doctest: +SKIP
-    ...     lambda: BoltzmannWealth(),
+    ...     lambda **params: BoltzmannWealth(scenario=BoltzmannScenario(**params)),
     ...     [SpaceView(lambda agent: AgentPortrayalStyle()), LinePlot("gini")],
+    ...     {"n": Slider("Number of agents", value=50, min=10, max=100, step=1)},
     ... )
 """
 
@@ -52,21 +49,19 @@ import collections
 import functools
 import threading
 import traceback
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from typing import Any, Protocol
 
+import pyarrow as pa
 import solara
 from matplotlib.figure import Figure
 
-from mesa.discrete_space import Network
 from mesa.experimental.data_collection import ModelState
-from mesa.experimental.data_collection.baserecorder import _concat_snapshots
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import MatplotlibBackend
 from mesa.visualization.solara_viz import UserInputs, split_model_params
-from mesa.visualization.space_drawers import NetworkSpaceDrawer
 
 __all__ = ["Component", "LinePlot", "ModelRun", "SpaceView", "ThreadedViz"]
 
@@ -105,7 +100,7 @@ class LinePlot:
 
     def draw(self, history):
         """Draw the lines."""
-        data = _concat_snapshots(history).to_pandas()
+        data = pa.Table.from_batches(history).to_pandas()
         ax = Figure().add_subplot()
         for name in self.attributes:
             ax.plot(data["time"], data[name], label=name)
@@ -135,25 +130,14 @@ class SpaceView:
     def connect(self, model):
         """Collect the position and style of every agent for each entry."""
         renderer = SpaceRenderer(model, backend=self.backend)
-        seen = shared = None
 
         def take():
-            nonlocal seen, shared
             agents = renderer.backend_renderer.collect_agent_data(
                 renderer.space,
                 self.agent_portrayal,
                 default_size=renderer.space_drawer.s_default,
             )
-            structure = renderer.space_drawer
-            if isinstance(renderer.space, Network):
-                # The model can change the graph, so draw a copy, shared until it does
-                current = [*renderer.space.all_cells.cells, *renderer.space.G.edges]
-                if current != seen:
-                    seen = current
-                    shared = NetworkSpaceDrawer(renderer.space)
-                    shared.graph = shared.graph.copy()
-                structure = shared
-            return structure, renderer._map_coordinates(agents)
+            return renderer.space_drawer, renderer._map_coordinates(agents)
 
         return take
 
@@ -173,6 +157,8 @@ class ModelRun:
 
     Attributes:
         error: the exception that ended the run, if any.
+        time: the model time of the entry that is shown, or None before the first.
+        taken: how many entries came from the queue.
     """
 
     def __init__(
@@ -180,7 +166,6 @@ class ModelRun:
         make_model: Callable[[], Model],
         components: list[Component],
         queue_size: int = 4,
-        steps_back: int = 100,
     ):
         """Prepare a run. Nothing happens until ``start``.
 
@@ -188,27 +173,20 @@ class ModelRun:
             make_model: creates the model. It is called on the model thread.
             components: the components that need data from the model.
             queue_size: how many entries the model can be ahead of the display.
-            steps_back: how many entries before the last one are kept.
         """
         if queue_size < 1:
             raise ValueError(f"queue_size must be at least 1, got {queue_size}")
-        if steps_back < 0:
-            raise ValueError(f"steps_back can't be negative, got {steps_back}")
         self.error: Exception | None = None
+        self.time: float | None = None
+        self.taken = 0
         self._make_model = make_model
         self._components = components
         self._queue_size = queue_size
-        self._times: collections.deque[float] = collections.deque(maxlen=steps_back + 1)
-        self._history = [
-            collections.deque(maxlen=c.window and c.window + steps_back)
-            for c in components
-        ]
-        self._back = 0  # how far the entry that is shown is behind the last one
+        self._history = [collections.deque(maxlen=c.window) for c in components]
         # Not a queue.Queue, because closing one while a thread waits for it
         # needs Python 3.13. The condition guards everything below.
         self._changed = threading.Condition()
         self._queue: collections.deque[tuple[float, list[Any]]] = collections.deque()
-        self._new_values: dict[str, Any] = {}
         self._closed = False
         self._ended = False
 
@@ -223,11 +201,6 @@ class ModelRun:
             self._closed = True
             self._queue.clear()
             self._changed.notify_all()
-
-    def set_parameter(self, name: str, value: Any) -> None:
-        """Set an attribute of the model, after the entries already in the queue."""
-        with self._changed:
-            self._new_values[name] = value
 
     def _run(self) -> None:
         try:
@@ -245,23 +218,6 @@ class ModelRun:
             # current time has run and time hasn't moved yet, so its state is complete.
             model.observe("model", ModelSignals.TIME_ADVANCING, put_entry)
 
-            def set_new_values(signal):
-                if signal.owner is not model:
-                    return
-                with self._changed:
-                    new_values, self._new_values = self._new_values, {}
-                for name, value in new_values.items():
-                    if not hasattr(model, name):
-                        raise AttributeError(
-                            f"{name!r} can't change during a run, because "
-                            f"{type(model).__name__} has no attribute with that name"
-                        )
-                    setattr(model, name, value)
-
-            # Time has just moved on and no event has run yet at the new time. A
-            # handler of TIME_ADVANCING would be too early: others may still have to
-            # record the state at the old time.
-            model.observe("time", ObservableSignals.CHANGED, set_new_values)
             while not model.stopped:
                 model.run_for(1)
             put_entry()  # time doesn't move on from the last state
@@ -286,7 +242,7 @@ class ModelRun:
             return not self._closed
 
     def take(self, wait: bool = False) -> bool:
-        """Show the next entry, from the queue unless a later one was shown before.
+        """Show the next entry from the queue.
 
         Args:
             wait: wait for the model if the queue is empty.
@@ -295,9 +251,6 @@ class ModelRun:
             Whether there was an entry.
         """
         with self._changed:
-            if self._back:
-                self._back -= 1
-                return True
             if wait:
                 self._changed.wait_for(
                     lambda: self._queue or self._ended or self._closed
@@ -306,55 +259,35 @@ class ModelRun:
                 return False
             time, parts = self._queue.popleft()
             # A handler of TIME_ADVANCING can stop the model, and then there are two
-            # entries for the last time. The page can have stepped back during the wait.
-            replace = bool(self._times) and time == self._times[-1]
-            for history, part in zip([self._times, *self._history], [time, *parts]):
+            # entries for the last time.
+            replace = time == self.time
+            for history, part in zip(self._history, parts):
                 if replace:
                     history.pop()
                 history.append(part)
+            self.time = time
+            self.taken += 1
             self._changed.notify_all()
             return True
 
-    def step_back(self) -> None:
-        """Show the entry before the one that is shown, if there is one."""
-        with self._changed:
-            if self.can_step_back:
-                self._back += 1
-
-    @property
-    def can_step_back(self) -> bool:
-        """Whether an entry before the one that is shown was kept."""
-        with self._changed:
-            return self._back + 1 < len(self._times)
-
-    @property
-    def time(self) -> float | None:
-        """The model time of the entry that is shown, or None before the first."""
-        with self._changed:
-            return self._times[-1 - self._back] if self._times else None
-
     def get_history(self) -> list[list[Any]]:
-        """Return the parts to draw for each component, all up to the same entry."""
+        """Return the parts to draw for each component."""
         with self._changed:
-            shown = []
-            for component, history in zip(self._components, self._history):
-                parts = list(history)[: len(history) - self._back]
-                shown.append(parts[-component.window :] if component.window else parts)
-            return shown
+            return [list(history) for history in self._history]
 
     @property
     def finished(self) -> bool:
         """Whether the model has ended and its last entry is shown."""
         with self._changed:
-            return self._ended and not self._queue and not self._back
+            return self._ended and not self._queue
 
 
 @solara.component
-def _Entries(run: ModelRun, components: list[Component], time: float):
+def _Entries(run: ModelRun, components: list[Component], taken: int):
     """Draw what was shown so far.
 
     Separate from the controls, because Solara only draws a component again when an
-    argument changes. ``time`` changes with every entry, a click on a button doesn't.
+    argument changes. ``taken`` only changes when another entry is shown.
     """
     with solara.Columns():
         for component, history in zip(components, run.get_history()):
@@ -367,33 +300,26 @@ def ThreadedViz(
     components: list[Component],
     model_params: dict[str, Any] | None = None,
     *,
-    live_params: Collection[str] = (),
     play_interval: int = 100,
     queue_size: int = 4,
-    steps_back: int = 100,
 ):
     """Show a model that runs on its own thread.
 
     Args:
         make_model: creates the model, at the start and on every reset. Each
             browser session gets its own model. It is called with the current value
-            of each of the ``model_params``. After a reset the old model still
+            of each of the ``model_params`` as keyword arguments, so for a model with
+            a ``Scenario`` it also creates the scenario. After a reset the old model still
             finishes the step it is in, so more than one model can run at the same
             time. They shouldn't write to the same file.
         components: what to show.
         model_params: parameters of the model, in the same form as for ``SolaraViz``.
             A changed value is used from the next reset.
-        live_params: names of the inputs in ``model_params`` that also change the
-            running model. Each has to be an attribute of the model that can be set.
         play_interval: how long to wait after drawing an entry before showing the
             next, in milliseconds.
         queue_size: how many entries the model can be ahead of the display.
-        steps_back: how many entries the page can go back. Each one is kept in memory,
-            for ``SpaceView`` about 90 KB for 1,000 agents.
     """
     inputs, fixed = split_model_params(model_params or {})
-    if unknown := set(live_params) - set(inputs):
-        raise ValueError(f"live_params without an input: {sorted(unknown)}")
     values, set_values = solara.use_state(
         {**fixed, **{name: options.get("value") for name, options in inputs.items()}}
     )
@@ -406,7 +332,6 @@ def ThreadedViz(
             functools.partial(make_model, **values),
             components,
             queue_size,
-            steps_back,
         ),
         [resets],
     )
@@ -422,10 +347,6 @@ def ThreadedViz(
         # In a thread, because waiting for the model here would block the whole page,
         # also for Reset
         threading.Thread(target=show_next, args=(True,), daemon=True).start()
-
-    def show_previous():
-        run.step_back()
-        redraw(lambda count: count + 1)
 
     def play(cancel: threading.Event):
         if run.time is None:
@@ -446,8 +367,6 @@ def ThreadedViz(
 
     def change(name, value):
         set_values(lambda values: {**values, name: value})
-        if name in live_params:
-            run.set_parameter(name, value)
 
     def reset():
         playing.value = False
@@ -460,12 +379,6 @@ def ThreadedViz(
     finished = run.finished
     with solara.Row():
         solara.Button("Reset", color="primary", on_click=reset)
-        solara.Button(
-            "Back",
-            color="primary",
-            on_click=show_previous,
-            disabled=playing.value or not run.can_step_back,
-        )
         solara.Button(
             "❚❚" if playing.value else "▶",
             color="primary",
@@ -485,4 +398,4 @@ def ThreadedViz(
         solara.Error(f"error in model: {run.error}")
 
     if run.time is not None:
-        _Entries(run, components, run.time)
+        _Entries(run, components, run.taken)

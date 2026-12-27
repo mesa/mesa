@@ -44,13 +44,14 @@ class Agent[M: Model]:
 
     Attributes:
         model (Model): A reference to the model instance.
-        unique_id (int): A unique identifier for this agent.
+        unique_id (int): The number Mesa gives this agent, starting from 1 in each
+            model. Mesa uses it to identify the agent in recorded data, so don't
+            change it. Store your own id under another name, such as ``person_id``.
 
     Notes:
         Agents must be hashable to be used in an AgentSet.
         In Python 3, defining `__eq__` without `__hash__` makes an object unhashable,
         which will break AgentSet usage.
-        unique_id is unique relative to a model instance and starts from 1
 
     """
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable
 
 import matplotlib.pyplot as plt
@@ -10,15 +9,6 @@ import solara
 from matplotlib.figure import Figure
 
 from mesa.visualization.utils import missing_measure_message, update_counter
-
-
-def make_plot_measure(*args, **kwargs):  # noqa: D103
-    warnings.warn(
-        "make_plot_measure has been renamed to make_plot_component",
-        FutureWarning,
-        stacklevel=2,
-    )
-    return make_mpl_plot_component(*args, **kwargs)
 
 
 def make_mpl_plot_component(

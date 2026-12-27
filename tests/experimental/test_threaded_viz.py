@@ -1,17 +1,18 @@
 """Tests for running a model on its own thread behind a queue."""
 
 import copy
+import functools
 import threading
 import time
 
 import ipyvuetify as vw
-import networkx as nx
 import numpy as np
+import pyarrow as pa
 import pytest
 import solara
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid
+from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
 from mesa.experimental.data_collection import Recorder
 from mesa.experimental.mesa_signals import (
     ModelSignals,
@@ -175,52 +176,6 @@ def test_a_later_entry_for_the_same_time_replaces_the_first(start):
     take_all(run)
     [plot] = run.get_history()
     assert [batch["time"][0].as_py() for batch in plot] == [0, 1, 2]
-    run.step_back()
-    assert run.time == 1
-
-
-def test_the_space_view_draws_the_network_of_that_step(start):
-    """Edges the model adds later are not in an entry that waits in the queue."""
-
-    class Growing(Model):
-        def __init__(self):
-            super().__init__(rng=1)
-            self.grid = Network(nx.path_graph(9), random=self.random, capacity=1)
-            CellAgent(self).cell = self.grid[0]
-
-        def step(self):
-            self.grid.add_connection(self.grid[0], self.grid[int(self.time) + 1])
-
-    run = start(Growing, [SpaceView(style)])
-    for _ in range(3):
-        run.take(wait=True)
-        wait_until(lambda: len(run._queue) == 4)
-        [[(structure, _)]] = run.get_history()
-        assert structure.graph.number_of_edges() == 8 + run.time
-
-
-def test_the_space_view_copies_a_network_only_when_it_changes():
-    """Entries share one copy of the graph until a node or an edge changes."""
-    model = Walkers()
-    model.grid = Network(nx.path_graph(5), random=model.random)
-    take = SpaceView(style).connect(model)
-    cells = model.grid
-    changes = [
-        lambda: cells.add_connection(cells[0], cells[2]),
-        lambda: cells.remove_connection(cells[0], cells[2]),
-        lambda: cells.remove_cell(cells[4]),
-    ]
-    first, _ = take()
-    assert take()[0] is first
-    seen = [first]
-    for change in changes:
-        change()
-        structure, _ = take()
-        assert structure is not seen[-1]
-        assert take()[0] is structure
-        seen.append(structure)
-    assert [s.graph.number_of_edges() for s in seen] == [4, 5, 4, 3]
-    assert [len(s.pos) for s in seen] == [5, 5, 5, 4]
 
 
 def test_the_space_view_keeps_what_was_shown(start):
@@ -286,107 +241,30 @@ def test_an_error_while_creating_the_model(start):
     assert isinstance(run.error, TypeError)
 
 
-class Savings(Model):
-    """Adds the rate to the total at each of the given times."""
-
-    def __init__(self, rate=1, start=0, times=range(1, 11)):
-        """Schedule the payments, and record what a model's own recorder sees."""
-        super().__init__(rng=1)
-        self._rate, self.total = rate, start
-        self.threads = set()
-        for at in times:
-            self.schedule_event(self.pay, at=at)
-        self.schedule_event(self.stop, at=at)
-        state = self.states.track_model("savings", ["rate", "total"])
-        self.recorded = Recorder(self).record(state)
-
-    @property
-    def rate(self):
-        """What is added each time."""
-        return self._rate
-
-    @rate.setter
-    def rate(self, rate):
-        """A higher rate also gives a bonus, which is an event of its own."""
-        self.threads.add(threading.current_thread().name)
-        self._rate = rate
-        self.schedule_event(self.pay_bonus, at=self.time)
-
-    def pay(self):
-        """Add the rate."""
-        self.total += self.rate
-
-    def pay_bonus(self):
-        """Add a fixed amount."""
-        self.total += 1000
-
-
-class Planner(Savings):
-    """Runs a copy of itself to the end before each payment."""
+class Planner(Walkers):
+    """Runs a copy of itself before each step."""
 
     is_plan = False
 
-    def pay(self):
-        """Look ahead, and add the rate."""
+    def step(self):
+        """Look ahead, and move the agents."""
         if not self.is_plan:
             plan = copy.deepcopy(self)
             plan.is_plan = True
-            plan.run_for(100)
-        super().pay()
+            plan.run_for(10)
+        super().step()
 
 
-class RateAndTotal:
-    """A component that keeps what it got for each time."""
-
-    window = None
-
-    def connect(self, model):
-        """Read the time, the rate and the total, and keep the model."""
-        self.model = model
-        return lambda: (model.time, model.rate, model.total)
-
-
-@pytest.mark.parametrize("model_class", [Savings, Planner])
-@pytest.mark.parametrize("queue_size", [1, 4])
-@pytest.mark.parametrize("gap", [1, 0.1])
-def test_a_new_value_is_used_after_the_queued_entries(
-    start, model_class, queue_size, gap
-):
-    """From the first time that wasn't calculated yet, also between whole steps.
-
-    A copy that the model makes of itself isn't shown and doesn't get the value.
-    """
-    times = [round(gap * i, 1) for i in range(1, 11)]
-    component = RateAndTotal()
-    run = start(lambda: model_class(times=times), [component], queue_size=queue_size)
-    run.take(wait=True)
-    wait_until(lambda: len(run._queue) == queue_size)
-    run.set_parameter("rate", 5)
-    run.set_parameter("rate", 10)  # only the last value counts
-    take_all(run)
-
-    [history] = run.get_history()
-    expected, total = [(0, 1, 0)], 0
-    for i, at in enumerate(times, start=1):
-        total += 1 if i <= queue_size else 10
-        total += 1000 if i == queue_size + 1 else 0
-        expected.append((at, 1 if i <= queue_size else 10, total))
-    assert history == expected
-
-    # The model's own recorder, which records at whole times, saw the same
-    recorded = component.model.recorded.to_pandas()
-    rows = list(recorded[["time", "rate", "total"]].itertuples(index=False, name=None))
-    assert rows == [row for row in expected if row[0] % 1 == 0]
-
-
-def test_a_parameter_the_model_does_not_have(start):
-    """It ends the run with an error instead of adding an unused attribute."""
-    run = start(Savings, [RateAndTotal()], queue_size=1)
-    run.take(wait=True)
-    run.set_parameter("rat", 5)
-    take_all(run)
-    assert isinstance(run.error, AttributeError)
-    assert "'rat' can't change during a run" in str(run.error)
+def test_a_copy_that_the_model_runs_is_not_shown(start):
+    """It doesn't add entries, so it also doesn't wait for room in the queue."""
+    shown = []
+    for make_model in (Walkers, Planner):
+        run = start(functools.partial(make_model, stop_at=6), [LinePlot("x_sum")])
+        take_all(run)
+        [history] = run.get_history()
+        shown.append((run.taken, pa.Table.from_batches(history).to_pydict()))
+    assert shown[1] == shown[0]
+    assert shown[1][1]["time"] == list(range(7))
 
 
 @pytest.mark.parametrize("queue_size", [1, 4])
@@ -401,89 +279,6 @@ def test_close_ends_a_waiting_model_thread(queue_size):
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert not run.take(wait=True)
-
-
-class Times:
-    """A component that keeps the time of each entry."""
-
-    def __init__(self, window):
-        """Create the component with the given window."""
-        self.window = window
-
-    def connect(self, model):
-        """Read the time."""
-        return lambda: model.time
-
-
-@pytest.mark.parametrize("steps_back", [0, 2, 100])
-def test_stepping_back_shows_what_was_shown_before(start, steps_back):
-    """Every component gets the same history again, in both directions."""
-    components = [Times(1), Times(3), Times(None)]
-    run = start(lambda: Walkers(stop_at=8), components, steps_back=steps_back)
-    shown = {}
-    while run.take(wait=True):
-        shown[run.time] = run.get_history()
-    assert shown[8] == [[8], [6, 7, 8], list(range(9))]
-    assert len(run._history[0]) == min(9, 1 + steps_back)  # no more is kept
-
-    first = max(0, 8 - steps_back)
-    for expected in range(7, first - 1, -1):
-        run.step_back()
-        assert (run.time, run.get_history()) == (expected, shown[expected])
-        assert not run.finished
-    assert not run.can_step_back
-    run.step_back()
-    assert run.time == first
-
-    for expected in range(first + 1, 9):
-        assert run.take()
-        assert (run.time, run.get_history()) == (expected, shown[expected])
-    assert run.finished
-    assert not run.take()
-
-
-def test_going_forward_again_continues_with_the_queue(start):
-    """No entry is skipped or shown twice, and the model waits meanwhile."""
-    run = start(Walkers, [Times(None)], queue_size=1)
-    for _ in range(4):
-        run.take(wait=True)
-    run.step_back()
-    run.step_back()
-    times = [run.time]
-    for _ in range(5):
-        run.take(wait=True)
-        times.append(run.time)
-    assert times == [1, 2, 3, 4, 5, 6]
-    assert run.get_history() == [list(range(7))]
-
-
-def test_stepping_back_while_waiting_for_the_model(start):
-    """The entries stay in order, and the step goes forward from the earlier one."""
-    models = []
-
-    def make_model():
-        models.append(Stuck())
-        return models[-1]
-
-    run = start(make_model, [Sum()], queue_size=1)
-    run.take(wait=True)
-    run.take(wait=True)
-    waiting = threading.Thread(target=run.take, args=(True,))
-    waiting.start()
-    wait_until(lambda: models[0].time == 2)
-    run.step_back()
-    assert run.time == 0
-    models[0].go_on.set()
-    waiting.join()
-    assert run.time == 1
-    run.take(wait=True)
-    assert run.time == 2
-
-
-def test_steps_back_can_not_be_negative():
-    """Without room for the entry that is shown, nothing could be drawn."""
-    with pytest.raises(ValueError, match="steps_back can't be negative, got -1"):
-        ModelRun(Walkers, [], steps_back=-1)
 
 
 def test_queue_size_must_be_positive():
@@ -527,7 +322,7 @@ class Page:
         page = ThreadedViz(
             make,
             [Sum()] if components is None else components,
-            play_interval=1,
+            play_interval=0,
             **kwargs,
         )
         # The layout is what shows the sidebar
@@ -548,8 +343,18 @@ class Page:
 
         Another thread may still be drawing the page after the previous click.
         """
-        wait_until(lambda: self.button(*labels) and not self.button(*labels).disabled)
-        self.button(*labels).click()
+
+        def clicked():
+            button = self.button(*labels)
+            if button is None or button.disabled:
+                return False
+            try:
+                button.click()
+            except ValueError:  # Solara is replacing its handler
+                return False
+            return True
+
+        wait_until(clicked)
 
     def texts(self):
         """Return all texts on the page."""
@@ -709,6 +514,38 @@ def test_the_last_step_is_shown_before_the_page_stops(make_page):
     assert not page.button("Step").disabled
 
 
+class Epidemic(Model):
+    """Ends once nobody is sick, in a handler that runs after that of the page."""
+
+    def __init__(self):
+        """Start with three sick people."""
+        super().__init__(rng=1)
+        self.x_sum = 3
+        self.schedule_event(self.watch, at=0.5)
+
+    def watch(self):
+        """Look at the number of sick people at the end of each time."""
+        self.observe("model", ModelSignals.TIME_ADVANCING, self.check)
+
+    def step(self):
+        """Let one person recover."""
+        self.x_sum -= 1
+
+    def check(self, signal):
+        """Stop, and change the state as well."""
+        if self.x_sum == 0:
+            self.x_sum = -1
+            self.stop()
+
+
+def test_the_page_ends_with_the_last_state(make_page):
+    """The second entry for the last time is drawn too."""
+    page = make_page(Epidemic)
+    page.click("▶")
+    wait_until(lambda: "Sum: -1" in page.texts())
+    assert page.time == 3
+
+
 def test_an_error_is_shown_on_the_page(make_page):
     """The page stays, with the last good step and the error."""
     page = make_page(lambda: Walkers(fail_at=3))
@@ -731,8 +568,8 @@ def test_pause_works_when_drawing_is_slower_than_playing(make_page):
 
 
 def test_every_step_is_drawn_once(make_page):
-    """Clicks and Solara's own updates don't draw a step again."""
-    component = Sum()
+    """Also when drawing takes longer than the time between two steps."""
+    component = Sum(draw_time=0.05)
     page = make_page(lambda: Walkers(stop_at=8), components=[component])
     page.click("Step")
     page.wait_for_time(1)
@@ -750,86 +587,23 @@ def test_every_step_is_drawn_once(make_page):
     assert component.drawn == expected
 
 
-RATE = {"type": "SliderInt", "label": "Rate", "value": 1, "min": 1, "max": 9}
-START = {"type": "SliderInt", "label": "Start", "value": 0, "min": 0, "max": 9}
-
-
 def slide(page, label, value):
     """Move a slider on the page."""
     [slider] = [s for s in page.rc.find(vw.Slider).widgets if s.label == label]
     slider.v_model = value
 
 
-def test_a_live_parameter_changes_the_running_model(make_page):
-    """On the model thread, and a new model starts with the new values."""
-    page = make_page(
-        Savings,
-        [LinePlot("total")],
-        model_params={"rate": RATE, "start": START, "times": range(1, 1000)},
-        live_params=["rate"],
-    )
-    slide(page, "Rate", 3)
-    slide(page, "Start", 7)
-    for expected in range(1, 8):  # more than the queue holds
-        page.click("Step")
-        page.wait_for_time(expected)
-    [model] = page.models
-    assert model.rate == 3
-    assert model.threads == {"mesa-model"}
-    assert not hasattr(model, "start")
-
-    page.click("Reset")
-    wait_until(lambda: len(page.models) == 2 and page.time == 0)
-    assert page.models[1].rate == 3
-    assert page.models[1].recorded.to_pandas()["total"][0] == 7
-
-
-def test_other_parameters_wait_for_a_reset(make_page):
+def test_a_new_parameter_waits_for_a_reset(make_page):
     """The running model isn't touched."""
-    page = make_page(Savings, [LinePlot("total")], model_params={"rate": RATE})
-    slide(page, "Rate", 3)
-    for expected in range(1, 8):
-        page.click("Step")
-        page.wait_for_time(expected)
-    assert page.models[0].rate == 1
+    slider = {"type": "SliderInt", "label": "Stop", "value": 3, "min": 1, "max": 9}
+    page = make_page(model_params={"stop_at": slider, "step_time": 0})
+    slide(page, "Stop", 5)
+    page.click("▶")
+    wait_until(lambda: page.button("▶", "❚❚").disabled)
+    assert page.time == 3
 
     page.click("Reset")
     wait_until(lambda: len(page.models) == 2 and page.time == 0)
-    assert page.models[1].rate == 3
-
-
-def test_live_params_need_an_input(make_page):
-    """A misspelled or fixed name would otherwise do nothing."""
-    with pytest.raises(ValueError, match=r"without an input: \['rat'\]"):
-        make_page(Savings, model_params={"rate": RATE}, live_params=["rat"])
-
-
-def test_back_shows_the_previous_step(make_page):
-    """The model isn't touched, and playing goes on from the step that is shown."""
-    component = Sum()
-    page = make_page(lambda: Walkers(stop_at=8), components=[component])
-    assert page.button("Back").disabled
-    for expected in (1, 2, 3):
-        page.click("Step")
-        page.wait_for_time(expected)
-    first_time = list(component.drawn)
-    for expected in (2, 1):
-        page.click("Back")
-        wait_until(lambda expected=expected: page.time == expected)
-    page.click("Step")
-    wait_until(lambda: page.time == 2)
     page.click("▶")
-    wait_until(lambda: page.time == 8 and page.button("Step").disabled)
-
-    model = Walkers()
-    expected = [model.x_sum]
-    for _ in range(8):
-        model.run_for(1)
-        expected.append(model.x_sum)
-    assert first_time == expected[:4]
-    assert component.drawn == [*expected[:4], expected[2], expected[1], *expected[2:]]
-    assert page.models[0].steps_run == 8
-
-    # Also after the end, from where it can go forward again
-    page.click("Back")
-    wait_until(lambda: page.time == 7 and not page.button("Step").disabled)
+    wait_until(lambda: page.button("▶", "❚❚").disabled)
+    assert page.time == 5

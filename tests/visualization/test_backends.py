@@ -20,7 +20,7 @@ from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import PathCollection
-from matplotlib.colors import to_hex, to_rgba
+from matplotlib.colors import LogNorm, to_hex, to_rgba
 from matplotlib.markers import MarkerStyle
 from PIL import Image
 
@@ -758,7 +758,7 @@ def test_matplotlib_preserves_image_marker_order(tmp_path):
             plt.close(renderer.canvas.figure)
 
 
-@pytest.mark.parametrize("colorbar", [False, True])
+@pytest.mark.parametrize("colorbar", [None, "layer", "agents"])
 @pytest.mark.parametrize("dpi", [72, 100, 200])
 def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
     """An image of size 100 fills its cell from the first drawing on, at any dpi."""
@@ -768,13 +768,21 @@ def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
     # A colorbar only makes the cells of a wide grid smaller
     model.grid = OrthogonalMooreGrid((12, 3), random=model.random)
     model.grid.create_property_layer("sugar", default_value=1.0)
-    CellAgent(model).cell = model.grid[1, 1]
+    image_agent, numeric_agent = CellAgent(model), CellAgent(model)
+    image_agent.cell = model.grid[1, 1]
+    numeric_agent.cell = model.grid[2, 1]
+
+    def portray(agent):
+        if agent is image_agent:
+            return AgentPortrayalStyle(marker=str(path), size=100)
+        return AgentPortrayalStyle(color=1.0)
+
     with plt.rc_context({"figure.dpi": dpi}):
         renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
-            lambda agent: AgentPortrayalStyle(marker=str(path), size=100)
+            portray, colorbar=colorbar == "agents"
         )
     renderer.setup_property_layer(
-        PropertyLayerStyle(colormap="viridis", colorbar=colorbar)
+        PropertyLayerStyle(colormap="viridis", colorbar=colorbar == "layer")
     )
 
     def draw_in_app():
@@ -789,6 +797,29 @@ def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
         (left, _), (right, _) = ax.transData.transform([(0.5, 1), (1.5, 1)])
         # The layout of a colorbar is only final after a second drawing
         assert image.width == pytest.approx(right - left, rel=1e-3)
+
+
+def test_matplotlib_image_markers_without_structure(tmp_path):
+    """Images get the same view as regular markers when no structure is drawn."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    limits = []
+    for marker in ("o", str(path)):
+        model = Model(rng=42)
+        model.grid = OrthogonalMooreGrid((10, 5), random=model.random)
+        for cell in (model.grid[2, 1], model.grid[9, 4]):
+            CellAgent(model).cell = cell
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda agent, marker=marker: AgentPortrayalStyle(marker=marker, size=100)
+        )
+        ax = renderer.draw_agents()
+        limits.append((ax.get_xlim(), ax.get_ylim()))
+        plt.close(renderer.canvas.figure)
+
+    assert limits[1] == limits[0]
+    image = ax.artists[0].offsetbox.get_window_extent()
+    (left, _), (right, _) = ax.transData.transform([(0.5, 1), (1.5, 1)])
+    assert image.width == pytest.approx(right - left, rel=1e-3)
 
 
 def test_matplotlib_backend_draw_agents():
@@ -2847,6 +2878,19 @@ def _numeric_agent_renderer(backend, colors=(0, 1, 2), **kwargs):
     return renderer
 
 
+@pytest.mark.parametrize("vmax, expected", [(None, (1, 100)), (1000, (1, 1000))])
+def test_norm_object_follows_the_agents_in_every_frame(vmax, expected):
+    """Limits left open in a norm come from the current agents, given ones are kept."""
+    renderer = _numeric_agent_renderer("matplotlib", (1, 1, 1), norm=LogNorm(vmax=vmax))
+    for agent, value in zip(renderer.space.agents, (1, 10, 100)):
+        agent.value = value
+    renderer.render()
+
+    collection = renderer.canvas.collections[-1]
+    assert (collection.norm.vmin, collection.norm.vmax) == expected
+    assert len(np.unique(collection.get_facecolors(), axis=0)) == 3
+
+
 def _altair_fill_domain(spec):
     """Return the domain of the first fill scale in a Vega-Lite spec."""
     if isinstance(spec, dict):
@@ -2970,9 +3014,14 @@ def test_altair_nonfinite_agent_color_preserves_explicit_outline(
         ({"vmax": 1}, (0.5, 1)),
     ],
 )
-def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(bounds, expected):
+@pytest.mark.parametrize("how", ["name", "object", "object next to the limits"])
+def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(how, bounds, expected):
     """A color of 0 doesn't become the lower limit of a log norm."""
-    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), norm="log", **bounds)
+    if how == "object":
+        kwargs = {"norm": LogNorm(**bounds)}
+    else:
+        kwargs = {"norm": "log" if how == "name" else LogNorm(), **bounds}
+    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), **kwargs)
     try:
         (collection,) = (
             c for c in renderer.canvas.collections if isinstance(c, PathCollection)

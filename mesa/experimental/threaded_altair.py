@@ -13,12 +13,12 @@ from typing import Any
 
 import altair as alt
 import numpy as np
+import pyarrow as pa
 import solara
 from altair.utils import sanitize_pandas_dataframe
 from matplotlib.colors import Normalize, to_hex
 
 from mesa.discrete_space import DiscreteSpace
-from mesa.experimental.data_collection.baserecorder import _concat_snapshots
 from mesa.experimental.threaded_viz import LinePlot, SpaceView
 from mesa.visualization.backends import AltairBackend
 from mesa.visualization.backends.abstract_renderer import get_colormap
@@ -125,7 +125,7 @@ class _LineUpdates(_Updates):
         removed = [s for key, s in before.items() if key not in self._shown]
         add = []
         if added:
-            table = _concat_snapshots(added).to_pandas()
+            table = pa.Table.from_batches(added).to_pandas()
             table["key"] = table["time"]
             add = sanitize_pandas_dataframe(table).to_dict("records")
         remove = [s["time"][0].as_py() for s in removed]

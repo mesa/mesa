@@ -4,12 +4,13 @@ import json
 import math
 
 import networkx as nx
+import pyarrow as pa
 import pytest
 import solara
 from ipyvue import VueTemplate
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, Network, NetworkCell, OrthogonalMooreGrid
+from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid
 from mesa.experimental.threaded_altair import (
     AltairLinePlot,
     AltairSpaceView,
@@ -100,18 +101,35 @@ def run_plot():
 
 @pytest.mark.parametrize("window", [None, 1, 3])
 def test_the_browser_has_the_rows_of_the_history(run_plot, window):
-    """Also after going back and forward, when rows leave and return."""
+    """Also when an earlier history is shown again, so that rows leave and return."""
     run = run_plot(AltairLinePlot("count", window=window))
     updates, browser = _LineUpdates(), Browser()
+    histories = []
+    for _ in range(10):
+        run.take(wait=True)
+        histories.append(list(run.get_history()[0]))
 
-    for go in ["take"] * 8 + ["back"] * 5 + ["take"] * 7:
-        assert run.take(wait=True) if go == "take" else run.step_back() is None
-        [history] = run.get_history()
+    for i in [*range(8), *range(6, 1, -1), *range(3, 10)]:
+        history = histories[i]
         assert browser.apply(updates.update(SPEC, history, 0))
         expected = [s["time"][0].as_py() for s in history]
         assert browser.times == expected
         assert all(row["count"] == 10 * row["time"] for row in browser.rows)
-    assert run.time == 9
+
+
+def test_the_last_entry_can_be_replaced(run_plot):
+    """There can be two entries for the last time, and only the second one is kept."""
+    run = run_plot(AltairLinePlot("count"))
+    updates, browser = _LineUpdates(), Browser()
+    for _ in range(3):
+        run.take(wait=True)
+    history = list(run.get_history()[0])
+    browser.apply(updates.update(SPEC, history, 0))
+
+    values = {"time": [2.0], "count": [99.0]}
+    history[-1] = pa.RecordBatch.from_pydict(values, schema=history[-1].schema)
+    browser.apply(updates.update(SPEC, history, 0))
+    assert [row["count"] for row in browser.rows] == [0, 10, 99]
 
 
 def test_only_changed_rows_are_sent(run_plot):
@@ -224,12 +242,15 @@ def look(agent):
 
 
 def test_the_browser_has_the_agents_of_the_entry(run_plot):
-    """The rows are those of a new chart, also after going back and forward."""
+    """The rows are those of a new chart, also when an earlier entry is shown again."""
     run = run_plot(AltairSpaceView(look), Town)
     updates, browser = _SpaceUpdates(), Browser()
-    for go in ["take"] * 12 + ["back"] * 7 + ["take"] * 10:
-        assert run.take(wait=True) if go == "take" else run.step_back() is None
-        [[shown]] = run.get_history()
+    entries = []
+    for _ in range(15):
+        run.take(wait=True)
+        entries.append(run.get_history()[0][0])
+    for i in [*range(12), *range(10, 3, -1), *range(5, 15)]:
+        shown = entries[i]
         assert browser.apply(updates.update(*shown, 0))
 
         new = Browser()
@@ -237,7 +258,6 @@ def test_the_browser_has_the_agents_of_the_entry(run_plot):
         assert browser.looks == new.looks
         assert browser.spec["layer"] == new.spec["layer"]
         assert browser.painted == new.painted
-    assert run.time == 14
 
 
 def test_only_changed_agents_are_sent(run_plot):
@@ -270,7 +290,7 @@ def test_the_last_agent_in_a_cell_stays_on_top(run_plot):
             self.agents[0].wealth += 1
 
     def look(agent):
-        return AgentPortrayalStyle(color=["#0000ff", "#ff0000"][agent.wealth])
+        return AgentPortrayalStyle(color="#ff0000" if agent.wealth else "#0000ff")
 
     run = run_plot(AltairSpaceView(look), Crowd)
     updates, browser = _SpaceUpdates(), Browser()
@@ -283,33 +303,28 @@ def test_the_last_agent_in_a_cell_stays_on_top(run_plot):
     assert colors == ["#ff0000", "#0000ff", "#0000ff"]
 
 
-def test_a_changed_network_gives_a_new_chart(run_plot):
-    """The nodes and edges are part of the chart, so it is sent again with them."""
+def test_a_network_is_only_sent_once(run_plot):
+    """The nodes and edges are part of the chart, and only the agent changes."""
 
-    class Growing(Model):
+    class Line(Model):
         def __init__(self):
             super().__init__(rng=1)
             self.grid = Network(nx.path_graph(3), random=self.random)
             CellAgent(self).cell = self.grid[0]
 
         def step(self):
-            if self.time == 2:
-                cell = NetworkCell("new", position=(0, 0))
-                self.grid.add_cell(cell)
-                self.grid.add_connection(self.grid[0], cell)
+            self.agents[0].cell = self.grid[1]
 
-    run = run_plot(AltairSpaceView(lambda _: AgentPortrayalStyle()), Growing)
+    run = run_plot(AltairSpaceView(lambda _: AgentPortrayalStyle()), Line)
     updates, browser = _SpaceUpdates(), Browser()
-    numbers = []
-    for _ in range(4):
+    numbers, charts = [], []
+    for _ in range(3):
         run.take(wait=True)
         message = updates.update(*run.get_history()[0][0], 0)
         assert browser.apply(message)
         numbers.append(message["number"])
+        charts.append(message["spec"] is not None)
         assert len(browser.rows) == 1
-    # Nothing is sent when the network and the agent stay the same
-    assert numbers == [1, 1, 2, 2]
-    names = {
-        row.get("node") for data in browser.spec["datasets"].values() for row in data
-    }
-    assert "new" in names
+    # Nothing is sent when the agent stays where it is
+    assert numbers == [1, 2, 2]
+    assert charts == [True, False, False]

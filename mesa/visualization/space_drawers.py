@@ -275,7 +275,7 @@ class BaseSpaceDrawer:
         self.viz_ymin = None
         self.viz_ymax = None
 
-    # Grid cells and hexagons keep their shape when this is True.
+    # A unit has the same length in x and y when this is True.
     keeps_aspect = False
 
     # Whether the space is drawn with axes. Every Altair layer drawn on the space
@@ -286,9 +286,9 @@ class BaseSpaceDrawer:
     def get_chart_size(self, max_width=450, max_height=350):
         """Get the size of an Altair chart that fits the space.
 
-        Spaces that keep their aspect ratio (grids) get a chart with the same
-        proportions as their limits, as the Matplotlib backend draws them. Other
-        spaces fill the given box.
+        Spaces that keep their aspect ratio get a chart with the same proportions
+        as their limits, as the Matplotlib backend draws them. A network has no
+        distances to keep, so it fills the given box.
 
         Args:
             max_width: Largest width of the chart in pixels.
@@ -321,6 +321,8 @@ class BaseSpaceDrawer:
 
     @staticmethod
     def _apply_matplotlib_labels(ax, draw_space_kwargs: dict) -> None:
+        if "title" in draw_space_kwargs:
+            ax.set_title(draw_space_kwargs.pop("title"))
         if "xlabel" in draw_space_kwargs:
             ax.set_xlabel(draw_space_kwargs.pop("xlabel"))
         if "ylabel" in draw_space_kwargs:
@@ -754,6 +756,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         if ax is None:
             _, ax = plt.subplots(**fig_kwargs)
 
+        self._apply_matplotlib_labels(ax, draw_space_kwargs)
+        _drop_altair_only_kwargs(draw_space_kwargs)
         ax.set_axis_off()
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
@@ -816,7 +820,9 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         edge_positions = edge_positions[
             ["x_source", "y_source", "x_target", "y_target"]
         ]
-        nodes_df["node"] = nodes_df["node"].map(convert_to_vega_value)
+        # From the original nodes, because pandas stores IntEnum and StrEnum members as
+        # plain numbers and strings
+        nodes_df["node"] = [convert_to_vega_value(node) for node in self.pos]
 
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
@@ -826,6 +832,7 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
         edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
 
+        self._pop_altair_labels(draw_chart_kwargs)
         _drop_matplotlib_only_kwargs(draw_chart_kwargs)
 
         chart_props = {
@@ -873,6 +880,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
 class ContinuousSpaceDrawer(BaseSpaceDrawer):
     """Drawer for continuous spaces."""
+
+    keeps_aspect = True
 
     def __init__(self, space: ContinuousSpace, viz_dims: tuple[int, int] = (0, 1)):
         """Initialize the continuous space drawer.
@@ -999,15 +1008,18 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
+        ax.set_aspect("equal", adjustable="box")
 
         return ax
 
-    def draw_altair(self, chart_width=450, chart_height=350, **draw_chart_kwargs):
+    def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the continuous space using Altair.
 
         Args:
-            chart_width: Width for the shown chart.
-            chart_height: Height for the shown chart.
+            chart_width: Width for the shown chart. Defaults to a width that
+                keeps the space in proportion.
+            chart_height: Height for the shown chart. Defaults to a height that
+                keeps the space in proportion.
             **draw_chart_kwargs: Keyword arguments for styling the chart's view properties.
                 You may optionally pass ``viz_dims=(i, j)`` to select which two dimensions of an
                 n-dimensional space are projected to x/y. Matplotlib-only names such as
@@ -1024,7 +1036,11 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         xlabel, ylabel = self._pop_altair_labels(draw_chart_kwargs)
         _drop_matplotlib_only_kwargs(draw_chart_kwargs, Spine)
 
-        chart_props = {"width": chart_width, "height": chart_height}
+        default_width, default_height = self.get_chart_size()
+        chart_props = {
+            "width": chart_width if chart_width is not None else default_width,
+            "height": chart_height if chart_height is not None else default_height,
+        }
         chart_props.update(draw_chart_kwargs)
 
         chart = (
@@ -1052,6 +1068,8 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
 
 class VoronoiSpaceDrawer(BaseSpaceDrawer):
     """Drawer for Voronoi diagram spaces."""
+
+    keeps_aspect = True
 
     def __init__(self, space: VoronoiGrid):
         """Initialize the Voronoi space drawer.
@@ -1116,6 +1134,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
+        ax.set_aspect("equal", adjustable="box")
 
         if final_segments:
             # Define default styles for the plot
@@ -1128,12 +1147,14 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         return ax
 
-    def draw_altair(self, chart_width=450, chart_height=350, **draw_chart_kwargs):
+    def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the Voronoi diagram using Altair.
 
         Args:
-            chart_width: Width for the shown chart
-            chart_height: Height for the shown chart
+            chart_width: Width for the shown chart. Defaults to a width that
+                keeps the space in proportion.
+            chart_height: Height for the shown chart. Defaults to a height that
+                keeps the space in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
 
         Examples:
@@ -1161,7 +1182,11 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         # Define default properties for the mark
         mark_kwargs = _pop_line_mark_kwargs(draw_chart_kwargs, color="black", alpha=1.0)
 
-        chart_props = {"width": chart_width, "height": chart_height}
+        default_width, default_height = self.get_chart_size()
+        chart_props = {
+            "width": chart_width if chart_width is not None else default_width,
+            "height": chart_height if chart_height is not None else default_height,
+        }
         chart_props.update(draw_chart_kwargs)
 
         chart = (

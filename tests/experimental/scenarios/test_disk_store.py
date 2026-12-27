@@ -367,6 +367,17 @@ def test_from_directory_round_trips_scenarios_and_status(
     assert len(reloaded.read_scenarios()) == len(scenario_list)
 
 
+def test_numpy_integer_ids_survive_reload(tmp_path, basic_config):
+    """A sweep whose ids are NumPy integers is recorded and can be reloaded."""
+    scenarios = [Scenario(scenario_id=i, replication_id=i) for i in np.arange(2)]
+    with DiskStore(tmp_path) as store:
+        run_scenarios(scenarios, basic_config, store=store, progress=False)
+
+    reloaded = DiskStore.from_directory(tmp_path, Scenario)
+    assert set(reloaded.succeeded()) == {RunId(0, 0), RunId(1, 1)}
+    assert list(reloaded.retrieve_output(RunId(1, 1))["results"]["x"]) == [1]
+
+
 def test_from_directory_writer_raises(tmp_path, scenario_list, basic_config):
     """writer() is unavailable on a store loaded via from_directory (read-only, no session)."""
     store = DiskStore(tmp_path)

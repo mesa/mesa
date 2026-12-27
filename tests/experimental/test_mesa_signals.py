@@ -35,6 +35,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     _AllSentinel,
     _has_changed,
 )
+from mesa.experimental.meta_agents import MetaAgents
 
 
 def test_signal_type_docstrings():
@@ -2807,6 +2808,310 @@ def test_handler_removes_agent_and_pickles_the_model():
     assert restored.agents.get("profit") == [-1]
 
 
+class _Firm(HasEmitters):
+    """Pays its budget to its staff."""
+
+    budget = Observable()
+    staff = Observable()
+
+    @computed_property
+    def pay(self):
+        self.calculated.append("pay")
+        return self.budget / self.staff
+
+    @computed_property
+    def offer(self):
+        try:
+            return self.pay
+        except ZeroDivisionError:
+            return 0
+
+    @computed_property
+    def is_rich(self):
+        return self.budget > 50
+
+    @computed_property
+    def plan(self):
+        self.calculated.append("plan")
+        return self.staff, self.is_rich
+
+    def __init__(self):
+        super().__init__()
+        self.calculated = []
+        self.budget = 100
+        self.staff = 1
+
+
+class _Worker(HasEmitters):
+    """Only needs to know what the firm pays while it has a job there."""
+
+    employed = Observable()
+
+    @computed_property
+    def wage(self):
+        if self.firm.budget > 0 and self.employed:
+            return self.firm.pay
+        return 0
+
+    def __init__(self, firm):
+        super().__init__()
+        self.firm = firm
+        self.employed = True
+
+
+@pytest.mark.parametrize("copier", [lambda obj: obj, copy.deepcopy, _pickle_round_trip])
+def test_computed_property_does_not_compute_what_it_no_longer_needs(copier):
+    """What it has read is checked in the order of reading, up to the first change."""
+    worker = _Worker(_Firm())
+    assert worker.wage == 100
+    worker = copier(worker)
+    firm = worker.firm
+
+    # The last worker leaves, so the firm can't calculate what it pays per worker
+    firm.calculated.clear()
+    worker.employed = False
+    firm.staff = 0
+    assert worker.wage == 0
+    assert firm.calculated == []
+
+    # With a worker again it is needed, so the error is raised every time
+    worker.employed = True
+    for _ in range(2):
+        with pytest.raises(ZeroDivisionError):
+            _ = worker.wage
+    firm.staff = 2
+    assert worker.wage == 50
+
+
+@pytest.mark.parametrize("copier", [lambda obj: obj, copy.deepcopy, _pickle_round_trip])
+def test_computed_property_handles_an_error(copier):
+    """It follows a value that can't be computed for a while."""
+    firm = _Firm()
+    for staff, offer in [(0, 0), (4, 25), (0, 0), (0, 0), (5, 20)]:
+        firm.staff = staff
+        assert firm.offer == offer
+        firm = copier(firm)
+
+
+@pytest.mark.parametrize("name", ["pay", "offer"])
+def test_observer_hears_about_changes_after_an_error(name):
+    """Also when nothing but the observer reads the computed property."""
+    firm = _Firm()
+    heard = []
+
+    def read(signal):
+        try:
+            heard.append(getattr(firm, name))
+        except ZeroDivisionError:
+            heard.append(0)
+
+    firm.observe(name, ObservableSignals.CHANGED, read)
+    assert getattr(firm, name) == 100
+    for staff in (0, 4, 0, 5):
+        firm.staff = staff
+    assert heard == [0, 25, 0, 20]
+
+
+def test_computed_property_reads_attributes_that_are_not_set_yet():
+    """It changes when they are set, and may set one itself."""
+
+    class Robot(HasEmitters):
+        target = Observable()
+        tasks = ObservableList()
+        plan = Observable()
+
+        @computed_property
+        def is_busy(self):
+            return getattr(self, "target", None) is not None or hasattr(self, "tasks")
+
+        @computed_property
+        def next_step(self):
+            if not hasattr(self, "plan"):
+                self.plan = "start"
+            return self.plan
+
+    robots = Robot(), Robot()
+    assert not any(robot.is_busy for robot in robots)
+    robots[0].target = (3, 4)
+    robots[1].tasks = ["clean"]
+    assert all(robot.is_busy for robot in robots)
+
+    assert robots[0].next_step == "start"
+    robots[0].plan = "go"
+    assert robots[0].next_step == "go"
+
+
+def test_computed_property_repairs_a_value_that_failed():
+    """The error from checking for changes isn't raised once the value is fine again."""
+
+    class Investor(HasEmitters):
+        invests = False
+
+        @computed_property
+        def pay(self):
+            if self.invests:
+                self.firm.staff = 2
+            return self.firm.pay
+
+    investor = Investor()
+    investor.firm = _Firm()
+    assert investor.pay == 100
+    investor.firm.staff = 0
+    investor.invests = True
+    assert investor.pay == 50
+
+
+def test_computed_property_reads_a_failed_value_again():
+    """The error from checking for changes is raised once, then the value is computed."""
+
+    class Farm(HasEmitters):
+        workers = Observable()
+        helpers = 0  # not an Observable, so changing it sends no signal
+
+        @computed_property
+        def share(self):
+            return 100 / (self.workers + self.helpers)
+
+    class Owner(HasEmitters):
+        @computed_property
+        def share(self):
+            try:
+                return self.farm.share
+            except ZeroDivisionError:
+                self.farm.helpers = 2
+                return self.farm.share
+
+    owner = Owner()
+    owner.farm = Farm()
+    owner.farm.workers = 4
+    assert owner.share == 25
+    owner.farm.workers = 0
+    assert owner.share == 50
+
+
+def test_computed_property_raises_the_error_of_what_it_reads():
+    """Not the error of what it read before, if it doesn't read that anymore."""
+
+    class Worker(HasEmitters):
+        firm = None  # not an Observable
+
+        @computed_property
+        def pay(self):
+            return self.firm.pay
+
+    worker = Worker()
+    worker.firm = _Firm()
+    assert worker.pay == 100
+    worker.firm.staff = 0
+
+    other = _Firm()
+    other.budget = None
+    with pytest.raises(TypeError):
+        _ = other.pay
+    # Keep the first firm, so that Mesa checks it first
+    first, worker.firm = worker.firm, other
+    with pytest.raises(TypeError):
+        _ = worker.pay
+    with pytest.raises(ZeroDivisionError):
+        _ = first.pay
+
+
+def test_computed_property_after_an_object_is_gone():
+    """What it read from that object can't change anymore, so only the rest is checked."""
+
+    class Worker(HasEmitters):
+        hours = Observable()
+
+        @computed_property
+        def wage(self):
+            firm = self.firm()
+            return (firm.pay if firm else 0) + self.hours
+
+    firm = _Firm()
+    worker = Worker()
+    worker.firm = weakref.ref(firm)
+    worker.hours = 8
+    assert worker.wage == 108
+    del firm
+    gc.collect()
+    worker.hours = 7
+    assert worker.wage == 7
+
+
+def test_handled_error_does_not_keep_an_object_alive():
+    """Python frees it right away, also without its garbage collector."""
+
+    class Worker(HasEmitters):
+        @computed_property
+        def offer(self):
+            try:
+                return self.firm().pay
+            except ZeroDivisionError:
+                return 0
+
+    firm = _Firm()
+    worker = Worker()
+    worker.firm = weakref.ref(firm)
+    assert worker.offer == 100
+    gc.disable()
+    try:
+        firm.staff = 0
+        assert worker.offer == 0
+        del firm
+        assert worker.firm() is None
+    finally:
+        gc.enable()
+
+
+def test_computed_property_chain_computes_a_failing_value_once():
+    """Each step may handle the error, but the value isn't computed again for it."""
+    calculated = []
+
+    class Firm(HasEmitters):
+        staff = Observable()
+
+        @computed_property
+        def price(self):
+            calculated.append(self)
+            return (self.supplier.price if self.supplier else 0) + 1 / self.staff
+
+        def __init__(self, supplier=None):
+            super().__init__()
+            self.supplier = supplier
+            self.staff = 1
+
+    firms = [Firm()]
+    for _ in range(4):
+        firms.append(Firm(supplier=firms[-1]))
+    assert firms[-1].price == 5
+
+    calculated.clear()
+    firms[0].staff = 0
+    with pytest.raises(ZeroDivisionError):
+        _ = firms[-1].price
+    assert calculated == firms
+
+    calculated.clear()
+    firms[0].staff = 2
+    assert firms[-1].price == 4.5
+    assert calculated == firms[::-1]  # after an error, the last one starts
+
+
+def test_computed_property_only_depends_on_what_it_reads():
+    """Not on what those values depend on, also if both have changed."""
+    firm = _Firm()
+    assert firm.plan == (1, True)
+    firm.staff, firm.budget = 2, 200
+    assert firm.plan == (2, True)
+
+    firm.calculated.clear()
+    firm.budget = 300  # still rich
+    assert firm.plan == (2, True)
+    assert firm.calculated == []
+    firm.budget = 0
+    assert firm.plan == (2, False)
+
+
 def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
     """A dirty computed property whose parents are unchanged is not recomputed."""
     calls = []
@@ -3775,6 +4080,43 @@ def test_computed_properties_made_by_a_function_keep_their_own_value():
     assert seen == ["spice_value"]
 
 
+@pytest.mark.parametrize(
+    "dependencies", [["grain"], "grain", ("grain", ObservableSignals.CHANGED)]
+)
+def test_computed_property_asks_for_tuples(dependencies):
+    """A dependency given as a string raises in the decorator, so when the class is made."""
+    with pytest.raises(TypeError, match=r"has to be a tuple.* Got 'grain'"):
+        computed_property(dependencies=dependencies)
+
+
+def test_computed_property_follows_several_signals_of_a_dependency():
+    """Each signal in the tuple counts, and the other signals of that name don't."""
+
+    class Shop(HasEmitters):
+        queue = ObservableList()
+
+        def __init__(self):
+            super().__init__()
+            self.queue = []
+            self.times_counted = 0
+
+        @computed_property(
+            dependencies=[("queue", ListSignals.APPENDED, ListSignals.REMOVED)]
+        )
+        def count(self):
+            self.times_counted += 1
+            return self.times_counted
+
+    shop = Shop()
+    assert shop.count == 1
+    shop.queue.append("Ana")
+    assert shop.count == 2
+    shop.queue[0] = "Ben"  # sends REPLACED
+    assert shop.count == 2
+    shop.queue.remove("Ben")
+    assert shop.count == 3
+
+
 def test_replaced_computed_property_drops_explicit_dependencies():
     """Without super(), the dependencies of the replaced property don't count."""
 
@@ -3906,3 +4248,119 @@ def test_ordinary_property_extends_computed_property(copier):
     owner = copier(owner)
     owner.hours = 2
     assert (owner.income, owner.tax) == (25, 5)
+
+
+def _record_meta_team_signal(self, message):
+    self.model._meta_signal_calls.append(self.name)
+
+
+def test_meta_method_subscribers_all_receive_signals():
+    """Multiple meta-agents subscribing with a meta method each receive signals."""
+    calls = []
+
+    def on_time(self, message):
+        calls.append(self.name)
+
+    model = Model(rng=42)
+    groups = MetaAgents(model)
+    teams = [
+        groups.create(f"Team{i}", [Agent(model)], meta_methods={"on_time": on_time})
+        for i in range(5)
+    ]
+    for team in teams:
+        model.observe("time", ObservableSignals.CHANGED, team.on_time)
+
+    model.run_for(1)
+    assert calls == [f"Team{i}" for i in range(5)]
+
+
+def test_meta_method_deduplicate_and_unobserve():
+    """Subscribing a meta method twice calls it once, and unobserve removes it."""
+    calls = []
+
+    def on_time(self, message):
+        calls.append(self.name)
+
+    model = Model(rng=42)
+    groups = MetaAgents(model)
+    teams = [
+        groups.create(f"Team{i}", [Agent(model)], meta_methods={"on_time": on_time})
+        for i in range(3)
+    ]
+
+    model.observe("time", ObservableSignals.CHANGED, teams[0].on_time)
+    model.observe("time", ObservableSignals.CHANGED, teams[0].on_time)
+    model.observe("time", ObservableSignals.CHANGED, teams[1].on_time)
+    model.observe("time", ObservableSignals.CHANGED, teams[2].on_time)
+
+    model.run_for(1)
+    assert calls == ["Team0", "Team1", "Team2"]
+
+    calls.clear()
+    model.unobserve("time", ObservableSignals.CHANGED, teams[1].on_time)
+    model.run_for(1)
+    assert calls == ["Team0", "Team2"]
+
+
+def test_meta_method_observe_class_and_unobserve_class():
+    """Class-level subscriptions deduplicate and unobserve meta methods."""
+
+    class ObservedModel(Model):
+        pass
+
+    calls = []
+
+    def on_time(self, message):
+        calls.append(self.name)
+
+    model = ObservedModel(rng=42)
+    groups = MetaAgents(model)
+    teams = [
+        groups.create(f"Team{i}", [Agent(model)], meta_methods={"on_time": on_time})
+        for i in range(4)
+    ]
+
+    try:
+        for team in teams:
+            ObservedModel.observe_class("time", ObservableSignals.CHANGED, team.on_time)
+        ObservedModel.observe_class("time", ObservableSignals.CHANGED, teams[0].on_time)
+
+        model.run_for(1)
+        assert calls == [f"Team{i}" for i in range(4)]
+
+        calls.clear()
+        ObservedModel.unobserve_class(
+            "time", ObservableSignals.CHANGED, teams[2].on_time
+        )
+        model.run_for(1)
+        assert calls == ["Team0", "Team1", "Team3"]
+    finally:
+        ObservedModel.clear_all_class_subscriptions("time")
+
+
+def test_meta_method_subscribers_survive_copy_and_pickle():
+    """Deepcopy and pickle preserve subscriptions for all meta-agent methods."""
+    model = Model(rng=42)
+    model._meta_signal_calls = []
+    groups = MetaAgents(model)
+    teams = [
+        groups.create(
+            f"Team{i}",
+            [Agent(model)],
+            meta_methods={"on_time": _record_meta_team_signal},
+        )
+        for i in range(5)
+    ]
+    model._teams = teams
+    for team in teams:
+        model.observe("time", ObservableSignals.CHANGED, team.on_time)
+
+    for restored in (copy.deepcopy(model), pickle.loads(pickle.dumps(model))):  # noqa: S301
+        restored.run_for(1)
+        assert restored._meta_signal_calls == [f"Team{i}" for i in range(5)]
+        restored.unobserve(
+            "time", ObservableSignals.CHANGED, restored._teams[0].on_time
+        )
+        restored._meta_signal_calls.clear()
+        restored.run_for(1)
+        assert restored._meta_signal_calls == [f"Team{i}" for i in range(1, 5)]
