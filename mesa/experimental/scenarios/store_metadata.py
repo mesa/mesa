@@ -55,7 +55,9 @@ if TYPE_CHECKING:
 #: every session, and a SUCCEEDED line in ``status.log`` holds the number of rows
 #: the run wrote to each output. ``scenarios.json`` marks tuples, and dicts with
 #: keys that aren't text (see ``_encode_parameter``).
-STORE_FORMAT_VERSION = 5
+#: Version 6: every run is a separate Arrow stream in a worker file, with its ids in
+#: the metadata of the schema instead of in columns. ``store.json`` has no schemas.
+STORE_FORMAT_VERSION = 6
 
 STORE_MANIFEST = "store.json"
 SCENARIOS_MANIFEST = "scenarios.json"
@@ -85,7 +87,6 @@ def write_store_manifest(
     durability: str = "flush",
     provenance: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
-    schemas: dict[str, str] | None = None,
 ) -> None:
     """Write ``store.json``. Fails if it already exists.
 
@@ -98,7 +99,6 @@ def write_store_manifest(
             Build this via ``collect_provenance`` before calling.
         config: ``RunConfiguration.describe()`` of the config of the sweep, which
             does gate resuming it.
-        schemas: the schemas the user declared, already converted to strings.
 
     We dump the manifest to a string first to avoid writing partial data to the
     file if an error occurs during serialization.
@@ -109,7 +109,6 @@ def write_store_manifest(
         "sessions": [{"id": session, "provenance": provenance or {}}],
         "durability": durability,
         "config": config or {},
-        "schemas": schemas or {},
     }
 
     content = json.dumps(

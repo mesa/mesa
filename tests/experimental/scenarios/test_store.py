@@ -3,7 +3,7 @@
 import pickle
 
 import numpy as np
-import pandas as pd
+import pyarrow as pa
 import pytest
 
 from mesa.experimental.scenarios import (
@@ -70,7 +70,7 @@ def test_store_mark_succeeded(populated_store):
     scenario = scenarios[0]
     run_id = RunId(scenario.scenario_id, scenario.replication_id)
     writer = store.writer()
-    outcome = {"results": pd.DataFrame({"x": [1]})}
+    outcome = {"results": pa.table({"x": [1]})}
     ref = writer.to_reference(run_id, outcome)
     store.mark_succeeded(ref)
 
@@ -80,17 +80,17 @@ def test_store_mark_succeeded(populated_store):
 
 
 def test_store_retrieve_output_returns_copy(populated_store):
-    """Mutating a retrieved dict or DataFrame does not mutate stored output."""
+    """Changing a retrieved dict, or a value in a DataFrame, doesn't change the store."""
     store, scenarios = populated_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
     writer = store.writer()
-    outcome = {"results": pd.DataFrame({"x": [1]})}
+    outcome = {"results": pa.table({"x": [1]})}
     ref = writer.to_reference(run_id, outcome)
     store.mark_succeeded(ref)
 
     output = store.retrieve_output(run_id)
-    output["results"]["x"] = 999
-    output["extra"] = pd.DataFrame({"y": [2]})
+    output["results"].loc[0, "x"] = 999
+    output["extra"] = 2
 
     reloaded = store.retrieve_output(run_id)
     assert list(reloaded.keys()) == ["results"]
@@ -300,7 +300,7 @@ def test_writer_is_picklable():
 
 def test_inmemory_reference_is_picklable():
     """References cross back from worker to root; they must pickle."""
-    ref = InMemoryReference(RunId(1, 0), {"results": pd.DataFrame({"x": [1]})})
+    ref = InMemoryReference(RunId(1, 0), {"results": pa.table({"x": [1]})})
     restored = pickle.loads(pickle.dumps(ref))  # noqa: S301
     assert restored.run_id == RunId(1, 0)
     assert "results" in restored.payload

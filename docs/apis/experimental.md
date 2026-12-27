@@ -71,7 +71,7 @@ pd.read_parquet("results/0/wealth.parquet")
 - **Files are written in batches.** The last rows are in the file once the recorder is closed, at the end of a `with` block or with `recorder.close()`. They are also written when you read a dataset and when Python exits.
 - **A closed recorder can't be used anymore.** Read the data before you close it, or read the file or database.
 
-If you run many scenarios with `run_scenarios`, use a `Recorder`. The data of every scenario is then collected for you, and is written to disk if you pass a `DiskStore` as `store`. If you want separate files instead, use the ids of the scenario in the path:
+If you run many scenarios with `run_scenarios`, use a `Recorder`. The data of every scenario is then collected for you, and is written to disk if you pass a `DiskStore` as `store`. The store keeps the types of the recorder, and its `to_pandas` gives the data of all runs in one table. If you want separate files instead, use the ids of the scenario in the path:
 
 ```python
 class MyModel(Model):
@@ -214,6 +214,11 @@ recorder.record_now("peaks")
 ```{eval-rst}
 .. automodule:: experimental.scenarios.runner
    :members:
+```
+
+```{eval-rst}
+.. automodule:: experimental.scenarios.store
+   :members: Store, InMemoryStore
 ```
 
 ```{eval-rst}

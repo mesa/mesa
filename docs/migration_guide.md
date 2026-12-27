@@ -709,6 +709,25 @@ config = RunConfiguration(MyModel, until=100)
 store = run_scenarios(scenarios, config)
 ```
 
+Use `to_pandas` to get an output of all runs in one DataFrame, with the ids and parameters of each run as extra columns. `to_arrow` gives the same as an Arrow table, and `retrieve_output` gives the output of one run.
+
+```python
+df = store.to_pandas("model_data")
+df.groupby("n_agents")["gini"].mean()
+```
+
+The output of a run consists of the datasets of its `Recorder`, which `RunConfiguration` expects as `model.data_recorder`. Every run keeps its own types. In the combined table, whole numbers and decimals become decimals, and a column without any value fits every type. Text and numbers in the same column raise a `TypeError`. To return something else, override `extract_output`. It returns a dict of Arrow tables.
+
+```python
+import pyarrow as pa
+
+
+class PeakConfiguration(RunConfiguration):
+    def extract_output(self, model):
+        infected = model.data_recorder.datasets["model_data"].to_pandas()["infected"]
+        return {"peak": pa.table({"peak": [infected.max()]})}
+```
+
 A run that fails doesn't stop the sweep. You get a warning at the end, and `store.failed()` tells you what went wrong. Use `max_failures` to stop earlier, after a number of failed runs or a fraction of all runs. `run_scenarios` then raises a `TooManyFailuresException` and doesn't return its store. Create the store yourself if you want to keep the results in that case, or when you interrupt a sweep.
 
 ```python

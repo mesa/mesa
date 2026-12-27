@@ -3,14 +3,12 @@
 import gc
 import json
 import re
-import warnings
 from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
+from contextlib import nullcontext
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.compute as pc
 import pyarrow.ipc
 import pytest
 from conftest import _ConditionalConfig, _DummyModel, _VariableRowsModel
@@ -20,6 +18,7 @@ from mesa.experimental.scenarios import (
     RunConfiguration,
     Scenario,
     ScenarioAbortedException,
+    ScenarioDataMissingException,
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
@@ -30,23 +29,6 @@ from mesa.experimental.scenarios import (
 from mesa.experimental.scenarios.disk_writer import DiskReference, DiskStreamWriter
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.store import RunId, Status
-
-
-def _write_worker_file(directory: Path, filename: str, table: pa.Table) -> None:
-    """Write a standalone Arrow IPC stream file, simulating one worker's output.
-
-    DiskStreamWriter can't produce two distinct files for the same session
-    within a single test process (host/uuid are fixed once per process), so
-    a second "worker" is constructed directly at the file level instead.
-    """
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / filename
-    with (
-        pa.OSFile(str(path), "wb") as sink,
-        pa.ipc.new_stream(sink, table.schema) as ipc_writer,
-    ):
-        ipc_writer.write_table(table)
-
 
 # ============================================================
 # Construction / validation
@@ -60,19 +42,6 @@ def test_creates_store_directory_and_outputs_subdir(tmp_path):
 
     assert store_dir.is_dir()
     assert (store_dir / "outputs").is_dir()
-
-
-def test_rejects_invalid_on_schema_conflict(tmp_path):
-    """on_schema_conflict must be 'warn' or 'raise'."""
-    with pytest.raises(ValueError, match="on_schema_conflict"):
-        DiskStore(tmp_path, on_schema_conflict="ignore")
-
-
-def test_rejects_schema_declaring_reserved_identity_column(tmp_path):
-    """Schemas validation is wired through to disk_writer._validate_schemas."""
-    bad_schema = {"results": pa.schema([pa.field("scenario_id", pa.int64())])}
-    with pytest.raises(ValueError, match="scenario_id"):
-        DiskStore(tmp_path, schemas=bad_schema)
 
 
 # ============================================================
@@ -149,7 +118,7 @@ def test_mark_succeeded_writes_through_to_status_log(populated_disk_store):
     """mark_succeeded updates both the in-process record and status.log."""
     store, scenarios = populated_disk_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    ref = store.writer().to_reference(run_id, {"results": pd.DataFrame({"x": [1]})})
+    ref = store.writer().to_reference(run_id, {"results": pa.table({"x": [1]})})
 
     store.mark_succeeded(ref)
 
@@ -298,7 +267,7 @@ def test_retrieve_output_returns_persisted_data(populated_disk_store):
     store, scenarios = populated_disk_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
     writer = store.writer()
-    outcome = {"results": pd.DataFrame({"value": [1.0, 2.0, 3.0]})}
+    outcome = {"results": pa.table({"value": [1.0, 2.0, 3.0]})}
 
     ref = writer.to_reference(run_id, outcome)
     store.mark_succeeded(ref)
@@ -321,30 +290,85 @@ def test_retrieve_output_filters_to_the_requested_run(populated_disk_store):
     writer = store.writer()
 
     store.mark_succeeded(
-        writer.to_reference(run_id_0, {"results": pd.DataFrame({"value": [1.0]})})
+        writer.to_reference(run_id_0, {"results": pa.table({"value": [1.0]})})
     )
     store.mark_succeeded(
-        writer.to_reference(run_id_1, {"results": pd.DataFrame({"value": [2.0]})})
+        writer.to_reference(run_id_1, {"results": pa.table({"value": [2.0]})})
     )
 
     assert list(store.retrieve_output(run_id_0)["results"]["value"]) == [1.0]
     assert list(store.retrieve_output(run_id_1)["results"]["value"]) == [2.0]
 
 
-def test_retrieve_output_returns_the_index_as_columns(populated_disk_store):
-    """An output's index, like the (Step, AgentID) one of agent data, comes back."""
+def test_retrieve_output_returns_only_what_the_run_made(populated_disk_store):
+    """A run doesn't get the outputs of other runs, or columns it didn't have."""
     store, scenarios = populated_disk_store
-    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    frame = pd.DataFrame(
-        {"Step": [0, 0, 1], "AgentID": [1, 2, 1], "Wealth": [1, 1, 2]}
-    ).set_index(["Step", "AgentID"])
-
-    store.mark_succeeded(store.writer().to_reference(run_id, {"agents": frame}))
-
-    output = store.retrieve_output(run_id)["agents"]
-    pd.testing.assert_frame_equal(
-        output.drop(columns=["scenario_id", "replication_id"]), frame.reset_index()
+    run_0, run_1 = _run_id(scenarios[0]), _run_id(scenarios[1])
+    writer = store.writer()
+    store.mark_succeeded(writer.to_reference(run_0, {"a": pa.table({"x": [1]})}))
+    store.mark_succeeded(
+        writer.to_reference(
+            run_1, {"a": pa.table({"x": ["b"], "y": [2]}), "b": pa.table({"z": [3]})}
+        )
     )
+
+    output = store.retrieve_output(run_0)
+    assert list(output) == ["a"]
+    assert output["a"].to_dict("list") == {"x": [1]}
+    output = store.retrieve_output(run_1)
+    assert output["a"].to_dict("list") == {"x": ["b"], "y": [2]}
+    assert output["b"].to_dict("list") == {"z": [3]}
+
+
+def test_retrieve_output_finds_runs_written_after_an_earlier_read(populated_disk_store):
+    """The remembered places of runs are updated when a new run is asked for."""
+    store, scenarios = populated_disk_store
+    writer = store.writer()
+    for i, run_id in enumerate(map(_run_id, scenarios)):
+        store.mark_succeeded(
+            writer.to_reference(run_id, {"results": pa.table({"v": [i]})})
+        )
+        assert store.retrieve_output(run_id)["results"]["v"].tolist() == [i]
+
+
+def test_files_are_gone_through_once(populated_disk_store, mocker):
+    """After the first run, reading another one doesn't go through the files again."""
+    store, scenarios = populated_disk_store
+    writer = store.writer()
+    for run_id in map(_run_id, scenarios):
+        store.mark_succeeded(
+            writer.to_reference(run_id, {"results": pa.table({"v": [1]})})
+        )
+    find = mocker.spy(store, "_find_locations")
+    for run_id in store.succeeded():
+        store.retrieve_output(run_id)
+    store.to_arrow("results")
+    assert find.call_count == 1
+
+
+@pytest.mark.parametrize("damage", ["delete", "cut"])
+def test_reading_after_a_file_changed(populated_disk_store, damage):
+    """If a file is damaged after it was gone through, reading says what is missing."""
+    store, scenarios = populated_disk_store
+    writer = store.writer()
+    run_ids = [_run_id(s) for s in scenarios]
+    for run_id in run_ids:
+        store.mark_succeeded(
+            writer.to_reference(run_id, {"results": pa.table({"v": [1]})})
+        )
+    store.retrieve_output(run_ids[0])
+    store.close()
+    path = writer._file_for("results")
+    if damage == "delete":
+        path.unlink()
+    else:
+        path.write_bytes(path.read_bytes()[:-20])
+
+    with pytest.raises(ScenarioDataMissingException) as exc_info:
+        store.retrieve_output(run_ids[-1])
+    assert exc_info.value.run_id == run_ids[-1]
+    with pytest.raises(ScenarioDataMissingException):
+        store.to_arrow("results")
 
 
 def test_retrieve_output_zero_row_output_reads_back_empty(populated_disk_store):
@@ -352,7 +376,7 @@ def test_retrieve_output_zero_row_output_reads_back_empty(populated_disk_store):
     store, scenarios = populated_disk_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
     writer = store.writer()
-    empty = pd.DataFrame({"value": pd.array([], dtype="int64")})
+    empty = pa.table({"value": pd.array([], dtype="int64")})
 
     store.mark_succeeded(writer.to_reference(run_id, {"results": empty}))
 
@@ -410,17 +434,6 @@ def test_from_directory_writer_raises(tmp_path, scenario_list, basic_config):
         reloaded.writer()
 
 
-def test_from_directory_rejects_invalid_on_schema_conflict(
-    tmp_path, scenario_list, basic_config
-):
-    """on_schema_conflict is validated on from_directory too, not just __init__."""
-    store = DiskStore(tmp_path)
-    store.write_scenarios(scenario_list, basic_config)
-
-    with pytest.raises(ValueError, match="on_schema_conflict"):
-        DiskStore.from_directory(tmp_path, Scenario, on_schema_conflict="ignore")
-
-
 def test_from_directory_rejects_mismatched_store_format_version(
     tmp_path, scenario_list, basic_config
 ):
@@ -441,7 +454,7 @@ def test_from_directory_rejects_mismatched_store_format_version(
 # If test_store_layout only passes after changing this, the storage format has
 # changed, so raise STORE_FORMAT_VERSION (and "version" here) as well.
 STORE_LAYOUT = {
-    "version": 5,
+    "version": 6,
     "files": {
         "store.json",
         "scenarios.json",
@@ -455,7 +468,6 @@ STORE_LAYOUT = {
         "sessions.provenance",
         "durability",
         "config",
-        "schemas",
     },
     "scenarios.json": {
         "scenario_id",
@@ -491,7 +503,10 @@ STORE_LAYOUT = {
         "failure.message",
         "failure.traceback",
     },
-    "results": {"scenario_id", "replication_id", "x"},
+    "results": {
+        "metadata": {b"scenario_id", b"replication_id"},
+        "columns": {"x"},
+    },
 }
 
 
@@ -526,6 +541,9 @@ def test_store_layout(tmp_path):
     lines = (tmp_path / "status.log").read_text().splitlines()
     (worker_file,) = tmp_path.glob("outputs/results/*")
 
+    with pa.OSFile(str(worker_file), "rb") as source:
+        schema = pa.ipc.open_stream(source).schema
+
     files = set()
     for path in tmp_path.rglob("*"):
         if path.is_file():
@@ -541,173 +559,71 @@ def test_store_layout(tmp_path):
         "store.json": _keys(manifest),
         "scenarios.json": set().union(*map(_keys, entries)),
         "status.log": set().union(*(_keys(json.loads(line)) for line in lines)),
-        "results": set(DiskStore._read_stream_file(worker_file).column_names),
+        "results": {
+            "metadata": set(schema.metadata),
+            "columns": set(schema.names),
+        },
     } == STORE_LAYOUT
 
 
 # ============================================================
-# Truncated file tolerance
+# Damaged files
 # ============================================================
 
 
-def test_read_stream_file_tolerates_truncated_tail(populated_disk_store):
-    """A worker file truncated mid-write (simulating a hard kill) doesn't raise.
+@pytest.mark.parametrize("tail", [b"", b"\0" * 64, b"\xff" * 64], ids=len)
+def test_complete_runs_are_read_wherever_a_file_was_cut_off(populated_disk_store, tail):
+    """A crash can leave part of a run, zeros or other bytes at the end of a file.
 
-    Whether the truncation lands inside the batch body or the schema
-    preamble, _read_stream_file must recover gracefully (None or a partial
-    table) rather than propagate the underlying ArrowInvalid.
+    Zeros can look like the end of a run that was cut off. That run then has fewer
+    rows than it wrote, so it is missing as well.
     """
     store, scenarios = populated_disk_store
-    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
     writer = store.writer()
-    store.mark_succeeded(
-        writer.to_reference(run_id, {"results": pd.DataFrame({"value": [1.0, 2.0]})})
-    )
-
     path = writer._file_for("results")
-    original = path.read_bytes()
-    assert len(original) > 16, "test assumption: file has enough bytes to truncate"
-    path.write_bytes(original[:-16])
+    run_ids, ends = [_run_id(s) for s in scenarios], []
+    for run_id, values in zip(run_ids, ([0, 1], ["a"], [None]), strict=True):
+        table = pa.table({"v": values})
+        store.mark_succeeded(writer.to_reference(run_id, {"results": table}))
+        ends.append(path.stat().st_size)
+    store.close()
+    content = path.read_bytes()
 
-    table = DiskStore._read_stream_file(path)  # must not raise
-    assert table is None or table.num_rows <= 2
-
-
-def test_read_stream_file_empty_file_returns_none(tmp_path):
-    """An empty file (no schema, no batches) reads back as None, not an error."""
-    path = tmp_path / "empty.arrow"
-    path.write_bytes(b"")
-
-    assert DiskStore._read_stream_file(path) is None
-
-
-# ============================================================
-# Cross-worker schema conflict (_unify)
-# ============================================================
-
-
-def test_unify_warns_and_null_fills_on_cross_worker_schema_conflict(tmp_path):
-    """Two worker files with different schemas for the same output unify under 'warn'."""
-    store = DiskStore(tmp_path, on_schema_conflict="warn")
-    output_dir = store.store_dir / "outputs" / "results"
-
-    table_a = pa.table({"scenario_id": [0], "replication_id": [-1], "value": [1.0]})
-    table_b = pa.table(
-        {"scenario_id": [1], "replication_id": [-1], "value": [2.0], "extra": [3]}
-    )
-    _write_worker_file(output_dir, "worker-s0-a.arrow", table_a)
-    _write_worker_file(output_dir, "worker-s0-b.arrow", table_b)
-
-    with pytest.warns(UserWarning, match="unifying"):
-        table = store._read_one_output("results", "s0")
-
-    assert table.num_rows == 2
-    assert "extra" in table.column_names
-    mask = pc.equal(table["scenario_id"], 0)
-    assert table.filter(mask)["extra"][0].as_py() is None
-
-
-def test_unify_raises_on_cross_worker_schema_conflict_when_configured(tmp_path):
-    """The same conflict raises instead of warning under on_schema_conflict='raise'."""
-    store = DiskStore(tmp_path, on_schema_conflict="raise")
-    output_dir = store.store_dir / "outputs" / "results"
-
-    table_a = pa.table({"scenario_id": [0], "replication_id": [-1], "value": [1.0]})
-    table_b = pa.table(
-        {"scenario_id": [1], "replication_id": [-1], "value": [2.0], "extra": [3]}
-    )
-    _write_worker_file(output_dir, "worker-s0-a.arrow", table_a)
-    _write_worker_file(output_dir, "worker-s0-b.arrow", table_b)
-
-    with pytest.raises(ValueError, match="schema conflict"):
-        store._read_one_output("results", "s0")
-
-
-def test_unify_no_conflict_when_worker_schemas_match(tmp_path):
-    """Two worker files with identical schemas concatenate without any warning."""
-    store = DiskStore(tmp_path)
-    output_dir = store.store_dir / "outputs" / "results"
-
-    table_a = pa.table({"scenario_id": [0], "replication_id": [-1], "value": [1.0]})
-    table_b = pa.table({"scenario_id": [1], "replication_id": [-1], "value": [2.0]})
-    _write_worker_file(output_dir, "worker-s0-a.arrow", table_a)
-    _write_worker_file(output_dir, "worker-s0-b.arrow", table_b)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        table = store._read_one_output("results", "s0")
-
-    assert table.num_rows == 2
+    for cut in range(0, len(content), 7):
+        path.write_bytes(content[:cut] + tail)
+        lost = store._find_lost_runs()
+        complete = [i for i, end in zip(run_ids, ends, strict=True) if end <= cut]
+        assert set(complete).isdisjoint(lost)
+        # a run that is only missing the marker at its end is complete too
+        assert run_ids[len(run_ids) - len(lost) :] == lost
+        assert len(lost) >= len(run_ids) - len(complete) - 1
+        for run_id in complete:
+            store.retrieve_output(run_id)
 
 
 # ============================================================
-# Real parallel execution: the schema corner case, fixed and unfixed
+# Runs with different types
 # ============================================================
-
-
-def test_run_scenarios_disk_store_schema_survives_real_parallel_execution(tmp_path):
-    """End-to-end: DiskStore + explicit schema + a real multi-worker pool.
-
-    Two scenarios produce a zero-row and a five-row 'results' frame
-    respectively — exactly the empty-vs-populated corner case the schemas
-    parameter exists to avoid — and must succeed regardless of which worker
-    (and therefore which write order) each scenario lands on.
-    """
-    scenarios = [Scenario(n_rows=0), Scenario(n_rows=5)]
-    store = DiskStore(
-        tmp_path, schemas={"results": pa.schema([pa.field("value", pa.int64())])}
-    )
-
-    with ProcessPoolExecutor(max_workers=2) as ex:
-        run_scenarios(
-            scenarios,
-            RunConfiguration(_VariableRowsModel, until=1),
-            store=store,
-            executor=ex,
-            progress=False,
-        )
-
-    assert len(store.succeeded()) == 2
-    assert len(store.failed()) == 0
-
-    empty_output = store.retrieve_output(RunId(scenarios[0].scenario_id, -1))
-    full_output = store.retrieve_output(RunId(scenarios[1].scenario_id, -1))
-    assert len(empty_output["results"]) == 0
-    assert list(full_output["results"]["value"]) == [0, 1, 2, 3, 4]
 
 
 @pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
-def test_run_scenarios_disk_store_without_schema_hits_corner_case(tmp_path):
-    """Without an explicit schema, the same corner case is a real, reproducible failure.
-
-    max_workers=1 forces both scenarios onto the same worker process, in
-    submission order (see test_run_scenarios_partial_abort in test_runner.py
-    for the same guarantee used elsewhere), so the zero-row scenario's batch
-    deterministically fixes a schema the five-row scenario's batch cannot
-    satisfy. This documents the bug the schemas parameter exists to fix — if
-    this test starts failing (i.e. both runs start succeeding), the fix may
-    have started silently applying without an explicit schema, and this
-    test's assumptions need revisiting.
-    """
-    scenarios = [Scenario(n_rows=0), Scenario(n_rows=5)]
-    store = DiskStore(tmp_path)
-
+@pytest.mark.parametrize("workers", [None, 1, 2])
+def test_no_run_is_lost_because_of_its_types(tmp_path, workers):
+    """An empty column has no type, and doesn't conflict with a filled one (#5099)."""
+    scenarios = [Scenario(n_rows=n) for n in (0, 5, 0, 2)]
+    config = RunConfiguration(_VariableRowsModel, until=1)
     with (
-        ProcessPoolExecutor(max_workers=1) as ex,
-        pytest.warns(UserWarning, match="1 of 2 runs"),
+        DiskStore(tmp_path) as store,
+        ProcessPoolExecutor(workers) if workers else nullcontext() as executor,
     ):
-        run_scenarios(
-            scenarios,
-            RunConfiguration(_VariableRowsModel, until=1),
-            store=store,
-            executor=ex,
-            progress=False,
-        )
+        run_scenarios(scenarios, config, store=store, executor=executor, progress=False)
 
-    assert len(store.succeeded()) == 1
-    assert len(store.failed()) == 1
-    [failure_record] = store.failed().values()
-    assert failure_record.failure.origin == FailureOrigin.WRITING
+    store = DiskStore.from_directory(tmp_path, Scenario)
+    assert len(store.succeeded()) == 4
+    for scenario in scenarios:
+        output = store.retrieve_output(_run_id(scenario))["results"]
+        assert output["value"].tolist() == list(range(scenario.n_rows))
+    assert store.to_pandas("results")["value"].tolist() == [0, 1, 2, 3, 4, 0, 1]
 
 
 # ============================================================
@@ -733,10 +649,10 @@ def test_retrieve_output_reads_only_the_committing_session(populated_disk_store)
 
     # an earlier attempt wrote its data, but the root never recorded the run
     DiskStreamWriter(store.store_dir, "attempt1").to_reference(
-        run_id, {"results": pd.DataFrame({"x": [1]})}
+        run_id, {"results": pa.table({"x": [1]})}
     )
     # a later session repeats the run and commits it
-    _write_and_commit(store, "attempt2", run_id, {"results": pd.DataFrame({"x": [2]})})
+    _write_and_commit(store, "attempt2", run_id, {"results": pa.table({"x": [2]})})
 
     assert store.retrieve_output(run_id)["results"]["x"].tolist() == [2]
 
@@ -746,9 +662,9 @@ def test_commit_session_survives_reload(populated_disk_store):
     store, scenarios = populated_disk_store
     run_id = _run_id(scenarios[0])
     DiskStreamWriter(store.store_dir, "attempt1").to_reference(
-        run_id, {"results": pd.DataFrame({"x": [1]})}
+        run_id, {"results": pa.table({"x": [1]})}
     )
-    _write_and_commit(store, "attempt2", run_id, {"results": pd.DataFrame({"x": [2]})})
+    _write_and_commit(store, "attempt2", run_id, {"results": pa.table({"x": [2]})})
 
     reloaded = DiskStore.from_directory(store.store_dir, Scenario)
 
@@ -764,16 +680,16 @@ def test_partial_write_failure_leaves_rows_that_are_never_served(
 
     def outcome(value):
         return {
-            "first": pd.DataFrame({"x": [value]}),
-            "second": pd.DataFrame({"y": [value]}),
+            "first": pa.table({"x": [value]}),
+            "second": pa.table({"y": [value]}),
         }
 
     original_append = DiskStreamWriter._append
 
-    def failing_append(self, name, batch):
+    def failing_append(self, run_id, name, table):
         if name == "second":
             raise OSError("disk full")
-        original_append(self, name, batch)
+        original_append(self, run_id, name, table)
 
     with monkeypatch.context() as patched:
         patched.setattr(DiskStreamWriter, "_append", failing_append)
@@ -786,11 +702,11 @@ def test_partial_write_failure_leaves_rows_that_are_never_served(
     # the orphan row is really on disk ...
     ref_b = store.writer().to_reference(run_b, outcome(2))
     store.mark_succeeded(ref_b)
-    assert len(store._read_one_output("first", store.session)) == 2
+    found = store._find_locations(store.session)
+    assert {(run_a, "first"), (run_b, "first")} <= found.keys()
     # ... but another run only ever sees its own rows, and the failed run is not served
-    assert store.retrieve_output(run_b)["first"]["scenario_id"].tolist() == [
-        run_b.scenario_id
-    ]
+    assert store.retrieve_output(run_b)["first"]["x"].tolist() == [2]
+    assert store.to_pandas("first", parameters=[])["x"].tolist() == [2]
     with pytest.raises(ScenarioFailedException):
         store.retrieve_output(run_a)
 
@@ -851,54 +767,43 @@ def test_close_is_idempotent_and_leaves_the_store_readable(populated_disk_store)
     assert set(store_metadata.read_status(store.store_dir)) == {run_0}
 
 
-def test_close_releases_the_output_streams_without_losing_data(populated_disk_store):
-    """close() closes this process's streams; a writer used after it can't overwrite them."""
+def test_close_releases_the_output_files_without_losing_data(populated_disk_store):
+    """close() closes this process's files; a writer used after it can't overwrite them."""
     store, scenarios = populated_disk_store
     run_0, run_1 = _run_id(scenarios[0]), _run_id(scenarios[1])
     writer = store.writer()
     store.mark_succeeded(
-        writer.to_reference(run_0, {"results": pd.DataFrame({"v": [1, 2, 3]})})
+        writer.to_reference(run_0, {"results": pa.table({"v": [1, 2, 3]})})
     )
 
     store.close()
-    assert not any(key[0] == store.session for key in disk_writer._STREAMS)
+    assert not any(key[0] == store.session for key in disk_writer._SINKS)
 
-    writer.to_reference(run_1, {"results": pd.DataFrame({"v": [9]})})
+    writer.to_reference(run_1, {"results": pa.table({"v": [9]})})
     assert store.retrieve_output(run_0)["results"]["v"].tolist() == [1, 2, 3]
 
 
-class _FailingStream:
-    """Stands in for a stream whose write fails after writing part of a batch."""
-
-    def __init__(self, sink):
-        self.sink = sink
-
-    def write_batch(self, batch):
-        self.sink.write(b"half a batch")
-        raise OSError("disk full")
-
-    def close(self):
-        pass
+def _write_half(sink, schema):
+    """Stand in for new_stream, and fail after writing part of the data."""
+    sink.write(b"half a run")
+    raise OSError("disk full")
 
 
-def test_a_failed_write_does_not_lose_later_runs(populated_disk_store):
+def test_a_failed_write_does_not_lose_later_runs(populated_disk_store, monkeypatch):
     """After a write fails part way, later runs go to a new file and read back."""
     store, scenarios = populated_disk_store
     run_0, run_1, run_2 = (_run_id(s) for s in scenarios[:3])
     writer = store.writer()
-    store.mark_succeeded(
-        writer.to_reference(run_0, {"results": pd.DataFrame({"v": [1]})})
-    )
+    store.mark_succeeded(writer.to_reference(run_0, {"results": pa.table({"v": [1]})}))
 
     key = (store.session, "results")
-    disk_writer._STREAMS[key] = _FailingStream(disk_writer._SINKS[key])
-    with pytest.raises(OSError, match="disk full"):
-        writer.to_reference(run_1, {"results": pd.DataFrame({"v": [2]})})
-    assert key not in disk_writer._STREAMS
+    with monkeypatch.context() as patched:
+        patched.setattr(pa.ipc, "new_stream", _write_half)
+        with pytest.raises(OSError, match="disk full"):
+            writer.to_reference(run_1, {"results": pa.table({"v": [2]})})
+    assert key not in disk_writer._SINKS
 
-    store.mark_succeeded(
-        writer.to_reference(run_2, {"results": pd.DataFrame({"v": [3]})})
-    )
+    store.mark_succeeded(writer.to_reference(run_2, {"results": pa.table({"v": [3]})}))
     store.close()
 
     reloaded = DiskStore.from_directory(store.store_dir, Scenario)
