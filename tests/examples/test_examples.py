@@ -33,7 +33,7 @@ from mesa.examples.advanced.epstein_civil_violence.agents import (
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
-from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
+from mesa.examples.advanced.wolf_sheep.agents import Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
@@ -643,19 +643,16 @@ def test_wolf_sheep_starvation_depends_on_grass(grass):
         scenario=WolfSheepScenario(rng=42, grass=grass, sheep_reproduce=0)
     )
 
-    for patch in model.agents_by_type.get(GrassPatch, ()):
-        patch.fully_grown = False
-
     sheep = next(iter(model.agents_by_type[Sheep]))
-    sheep.energy = 0.5
+    sheep.energy.value = 0.5
 
-    sheep.step()
+    model.run_for(0.5)  # it starves between two steps
 
     if grass:
         assert sheep not in model.agents
     else:
         assert sheep in model.agents
-        assert sheep.energy == 0.5
+        assert sheep.energy.value == 0.5
 
 
 def test_wolf_sheep_reproduction_without_grass():
@@ -665,7 +662,7 @@ def test_wolf_sheep_reproduction_without_grass():
     )
 
     sheep = next(iter(model.agents_by_type[Sheep]))
-    sheep.energy = 0.5
+    sheep.energy.value = 0.5
     population = len(model.agents_by_type[Sheep])
 
     sheep.step()
