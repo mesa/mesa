@@ -2605,6 +2605,43 @@ def test_neighborhood_cache_is_invalidated_by_topology_changes():
     assert set(first.get_neighborhood(radius=2)) == {second}
 
 
+def test_neighborhood_caches_of_spaces_are_independent():
+    """Changing or making one space must not clear the neighborhoods of another."""
+    first, second = (Network(nx.path_graph(4), random=random.Random(42)) for _ in "ab")
+    assert set(first[0].get_neighborhood(radius=2)) == {first[1], first[2]}
+    near, far = second[0].neighborhood, second[0].get_neighborhood(radius=2)
+
+    first.add_connection(first[0], first[3])
+    OrthogonalMooreGrid((3, 3), random=random.Random(42))
+
+    assert set(first[0].neighborhood) == {first[1], first[3]}
+    assert set(first[0].get_neighborhood(radius=2)) == {first[1], first[2], first[3]}
+    assert second[0].neighborhood is near
+    assert second[0].get_neighborhood(radius=2) is far
+
+    # A copy is a space of its own as well
+    copied = copy.deepcopy(second)
+    copied_near = copied[0].neighborhood
+    second.remove_connection(second[0], second[1])
+    assert len(second[0].neighborhood) == 0
+    assert copied[0].neighborhood is copied_near
+    copied.remove_connection(copied[0], copied[1])
+    assert len(copied[0].neighborhood) == 0
+
+
+def test_neighborhood_cache_of_cell_that_joins_a_network():
+    """A cell can have cached neighborhoods from before it is part of a network."""
+    network = Network(nx.path_graph(2), random=random.Random(42))
+    cell = NetworkCell(2, position=(0, 0), random=random.Random(42))
+    assert len(cell.neighborhood) == len(cell.get_neighborhood(radius=2)) == 0
+
+    network.add_cell(cell)
+    network.add_connection(network[1], cell)
+
+    assert set(cell.neighborhood) == {network[1]}
+    assert set(cell.get_neighborhood(radius=2)) == {network[0], network[1]}
+
+
 def test_pickling_cell_after_warming_neighborhood_cache():
     """Derived neighborhood caches are not serialized and are rebuilt on use."""
     cell = Cell((1,), random=random.Random(42))

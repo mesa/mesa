@@ -254,7 +254,7 @@ class ContinuousState(BaseObservable):
     ) -> None:
         """Re-evaluate the rate and second-order rate together so they never drift."""
         comp_state = state.get("rate_computed")
-        if comp_state is not None and comp_state.is_dirty:
+        if comp_state is not None and (comp_state.is_dirty or comp_state.has_failed):
             # The old rate applied until now. A rate without a value was never
             # evaluated, and applies from the start.
             if comp_state.value is not None:
