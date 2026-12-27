@@ -22,7 +22,7 @@ from typing import Any, TypeVar
 import numpy as np
 from scipy.spatial import KDTree
 
-from mesa.discrete_space.cell import _ACTIVE_NEIGHBORHOOD_CELLS, Cell, Coordinate
+from mesa.discrete_space.cell import Cell, Coordinate
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.discrete_space.discrete_space import DiscreteSpace
 from mesa.exceptions import SpaceException
@@ -141,7 +141,7 @@ class GridCell(Cell):
         """Also reset the directions, as they follow from the connections."""
         self._directions = None
         # Checked here as well, since this runs for every connection of a new grid
-        if _ACTIVE_NEIGHBORHOOD_CELLS:
+        if self._cells_with_cache:
             super()._clear_cache()
 
 

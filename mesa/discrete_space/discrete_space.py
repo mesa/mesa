@@ -158,10 +158,8 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Add a connection between the two cells.
 
         Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
+            This clears the cached neighborhoods of all cells in the space, and each is
+            built again when it is next used.
 
         Raises:
             ValueError: If one of the cells is not in this space.
@@ -187,10 +185,8 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Remove a connection between the two cells.
 
         Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
+            This clears the cached neighborhoods of all cells in the space, and each is
+            built again when it is next used.
 
         """
         cell1.disconnect(cell2)

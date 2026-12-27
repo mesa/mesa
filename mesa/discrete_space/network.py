@@ -180,10 +180,8 @@ class Network(DiscreteSpace[NetworkCell]):
                 it has none.
 
         Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
+            This clears the cached neighborhoods of all cells in the space, and each is
+            built again when it is next used.
 
         Raises:
             TypeError: If the cell is of another class, or belongs to another space.
@@ -207,6 +205,8 @@ class Network(DiscreteSpace[NetworkCell]):
             )
         self._check_no_layers()
 
+        # The new class doesn't know that this cell has cached neighborhoods
+        cell._clear_cache()
         cell.__class__ = self.cell_klass
         if cell.capacity is None:
             cell.capacity = self.capacity
@@ -225,10 +225,8 @@ class Network(DiscreteSpace[NetworkCell]):
         loses its connections, and can be added again to this or another network.
 
         Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
+            This clears the cached neighborhoods of all cells in the space, and each is
+            built again when it is next used.
 
         Raises:
             CellMissingException: If the cell does not belong to this network.
