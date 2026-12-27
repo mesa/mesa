@@ -359,7 +359,7 @@ class Grid(DiscreteSpace[T]):
             connect(cell, cell_offsets)
 
     def _validate_parameters(self):
-        if not all(
+        if len(self.dimensions) == 0 or not all(
             isinstance(dim, INT_TYPES)
             and not isinstance(dim, bool | np.bool_)
             and dim > 0

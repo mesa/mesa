@@ -917,6 +917,16 @@ def test_grid_validate_parameters():
     with pytest.raises(
         ValueError, match="Dimensions must be a list of positive integers"
     ):
+        OrthogonalMooreGrid([], torus=False, random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((), torus=False, random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
         OrthogonalMooreGrid((0,), torus=False, random=random.Random(42))
 
     with pytest.raises(
