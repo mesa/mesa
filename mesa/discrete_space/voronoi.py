@@ -44,15 +44,51 @@ def _clip(polygon: list, p: Sequence, q: Sequence) -> list:
     return clipped
 
 
-class VoronoiGrid(DiscreteSpace):
-    """Voronoi meshed GridSpace."""
+class VoronoiCell(Cell):
+    """A cell in a Voronoi grid.
+
+    Subclass this for a cell class of your own, and pass it to the grid as
+    ``cell_klass``.
+
+    Attributes:
+        polygon (list[np.ndarray] | None): the vertices of the region of the cell,
+            clipped to the bounds of the grid. The grid sets it.
+        area (float | None): the area of that polygon
+    """
+
+    __slots__ = ["area", "polygon"]
 
     def __init__(
         self,
-        centroids_coordinates: Sequence[Sequence[float]],
+        coordinate: int,
+        position: np.ndarray | None = None,
+        capacity: int | None = None,
+        random: Random | None = None,
+    ) -> None:
+        """Initialise the cell.
+
+        Args:
+            coordinate: the index of the centroid of the cell
+            position: the centroid of the cell
+            capacity: the capacity of the cell. If None, the capacity is infinite
+            random: the random number generator to use
+        """
+        super().__init__(coordinate, position, capacity, random)
+        self.polygon: list[np.ndarray] | None = None
+        self.area: float | None = None
+
+
+class VoronoiGrid(DiscreteSpace[VoronoiCell]):
+    """Voronoi meshed GridSpace."""
+
+    _cell_base = VoronoiCell
+
+    def __init__(
+        self,
+        centroids_coordinates: ArrayLike,
         capacity: int | Callable | None = None,
         random: Random | None = None,
-        cell_klass: type[Cell] = Cell,
+        cell_klass: type[VoronoiCell] = VoronoiCell,
         bounds: ArrayLike | None = None,
     ) -> None:
         """A Voronoi Tessellation Grid.
@@ -62,16 +98,22 @@ class VoronoiGrid(DiscreteSpace):
         and the capacity by the polygon area.
 
         Args:
-            centroids_coordinates: coordinates of centroids to build the tessellation space
+            centroids_coordinates: the (x, y) centroids of the cells, as a list of
+                lists or tuples, or a NumPy array of shape (n, 2)
             capacity (int | Callable): capacity of the cells in the discrete space, or a
-                callable computing the (int) capacity of a cell from its (float) polygon area
+                callable computing the capacity of a cell from its polygon area. The
+                callable returns an integer, or None for no limit.
             random (Random): random number generator
-            cell_klass (type[Cell]): type of cell class
+            cell_klass (type[VoronoiCell]): the class to use for the cells, VoronoiCell or a
+                subclass of it
             bounds: ``[[x_min, x_max], [y_min, y_max]]``, the area the cell polygons
                 are clipped to. Defaults to the bounding box of the centroids.
 
         Raises:
-            ValueError: if bounds does not contain every centroid.
+            ValueError: if the centroids are not distinct (x, y) points, or if
+                bounds does not contain every centroid.
+            TypeError: if the capacity, or a capacity computed from an area, is
+                not an integer or None.
         """
         # Separate callable capacity from numeric capacity before passing to base class
         if callable(capacity):
@@ -84,31 +126,36 @@ class VoronoiGrid(DiscreteSpace):
         super().__init__(
             capacity=numeric_capacity, random=random, cell_klass=cell_klass
         )
-        self.centroids_coordinates = centroids_coordinates
+        try:
+            # A copy, so making it read-only below doesn't freeze the caller's array
+            self.centroids_coordinates = np.array(centroids_coordinates, dtype=float)
+        except ValueError as e:
+            raise ValueError(
+                "Centroid coordinates should be a homogeneous array of numbers"
+            ) from e
+        self.centroids_coordinates.flags.writeable = False  # like grid cell positions
         self.capacity_function = capacity_function
         self._validate_parameters()
 
         # Create cells with Integer coordinates and physical positions
         # coordinate is now an integer index
-        self._cells = {
-            i: cell_klass(
-                coordinate=i,  # Integer index
-                capacity=self.capacity,
-                random=self.random,
-                position=self.centroids_coordinates[i],  # Physical centroid position
+        for i, centroid in enumerate(self.centroids_coordinates):
+            self._register_cell(
+                self.cell_klass(
+                    coordinate=i,  # Integer index
+                    capacity=self.capacity,
+                    random=self.random,
+                    position=centroid,  # Physical centroid position
+                )
             )
-            for i in range(len(self.centroids_coordinates))
-        }
 
         # Build KD-tree for fast nearest-centroid lookup
-        self._kdtree = KDTree(np.array(centroids_coordinates))
-        self._kdtree_cells: list[Cell] = list(self._cells.values())
-        self._kdtree_dirty = False
+        self._kdtree = KDTree(self.centroids_coordinates)
 
-        centroids = np.asarray(centroids_coordinates, dtype=float)
+        centroids = self.centroids_coordinates
         if bounds is None:
             bounds = np.column_stack((centroids.min(axis=0), centroids.max(axis=0)))
-        self.bounds = np.asarray(bounds, dtype=float)
+        self.bounds = np.array(bounds, dtype=float, copy=True)
         if self.bounds.shape != (2, 2) or not np.all(
             (self.bounds[:, 0] <= centroids) & (centroids <= self.bounds[:, 1])
         ):
@@ -123,58 +170,26 @@ class VoronoiGrid(DiscreteSpace):
         self._connect_cells()
         self._build_cell_polygons()
 
-    def _rebuild_kdtree(self) -> None:
-        """Rebuild the KD-Tree."""
-        if self._kdtree_cells:
-            positions = np.array([c.position for c in self._kdtree_cells])
-            self._kdtree = KDTree(positions)
-        else:
-            self._kdtree = None
-        self._kdtree_dirty = False
+    def __setstate__(self, state: dict) -> None:
+        """Restore connections and make centroids read-only after copying or unpickling."""
+        super().__setstate__(state)
+        self.centroids_coordinates.flags.writeable = False
 
-    def find_nearest_cell(self, position: np.ndarray) -> Cell:
+    def find_nearest_cell(self, position: np.ndarray) -> VoronoiCell:
         """Find the Voronoi cell nearest to the given position.
-
-        Note:
-            The KD-Tree index is rebuilt lazily. If cells were added or removed
-            since the previous spatial query, this method rebuilds the KD-Tree
-            before performing the nearest-neighbor lookup.
 
         Args:
             position: Physical position [x, y]
 
         Returns:
             Cell: The Voronoi cell whose centroid is nearest to position
-
-        Raises:
-            ValueError: If no cells exist in the VoronoiGrid
         """
-        if self._kdtree_dirty:
-            self._rebuild_kdtree()
-
-        if getattr(self, "_kdtree", None) is None:
-            raise ValueError("No cells found in VoronoiGrid")
-
         position = np.asarray(position)
 
         # Find nearest centroid using KD-tree
         _distance, index = self._kdtree.query(position)
 
-        return self._kdtree_cells[index]
-
-    def add_cell(self, cell: Cell):
-        """Add a cell to the space."""
-        super().add_cell(cell)
-        if cell._position is not None:
-            self._kdtree_cells.append(cell)
-            self._kdtree_dirty = True
-
-    def remove_cell(self, cell: Cell):
-        """Remove a cell from the space."""
-        super().remove_cell(cell)
-        if cell._position is not None and cell in self._kdtree_cells:
-            self._kdtree_cells.remove(cell)
-            self._kdtree_dirty = True
+        return self._cells[int(index)]
 
     def _connect_cells(self) -> None:
         """Connect cells whose Voronoi regions share an edge, using a Delaunay triangulation."""
@@ -196,24 +211,21 @@ class VoronoiGrid(DiscreteSpace):
                 cell.connect(self._cells[int(j)])
 
     def _validate_parameters(self) -> None:
-        if (
-            not isinstance(self.centroids_coordinates, Sequence)
-            or not self.centroids_coordinates
-            or not isinstance(self.centroids_coordinates[0], Sequence)
-        ):
-            raise ValueError("Centroids should be a list of lists")
-        dimension_1 = len(self.centroids_coordinates[0])
-        seen = set()
-        for coordinate in self.centroids_coordinates:
-            if dimension_1 != len(coordinate):
-                raise ValueError("Centroid coordinates should be a homogeneous array")
-            # Two identical centroids have no border between them, so the
-            # triangulation fails or never finishes
-            if tuple(coordinate) in seen:
-                raise ValueError(
-                    f"Centroids must be distinct, {list(coordinate)} appears more than once"
-                )
-            seen.add(tuple(coordinate))
+        if self.centroids_coordinates.ndim != 2 or len(self.centroids_coordinates) == 0:
+            raise ValueError(
+                "Centroids should be a sequence of points, such as a list of lists"
+            )
+        if self.centroids_coordinates.shape[1] != 2:
+            raise ValueError("Centroids should have two coordinates each")
+        # Two identical centroids have no border between them, so the
+        # triangulation fails or never finishes
+        unique, counts = np.unique(
+            self.centroids_coordinates, axis=0, return_counts=True
+        )
+        if (counts > 1).any():
+            raise ValueError(
+                f"Centroids must be distinct, {unique[counts > 1][0].tolist()} appears more than once"
+            )
 
     def _disconnect_regions_apart(self, polygons: dict[int, list]) -> None:
         """Disconnect Delaunay neighbours whose regions don't touch inside the bounds.
@@ -271,12 +283,18 @@ class VoronoiGrid(DiscreteSpace):
         for i, cell in self._cells.items():
             polygon = polygons[i]
             polygon_area = self._compute_polygon_area(polygon)
-            cell.properties["polygon"] = list(np.array(polygon) + self._offset)
-            cell.properties["area"] = polygon_area
-            if self.capacity is not None:
-                # User provided a fixed capacity — use it directly.
-                cell.capacity = self.capacity
-            elif self.capacity_function is not None:
-                # No fixed capacity but a function was provided — derive from area.
-                cell.capacity = self.capacity_function(polygon_area)
-            # else: both are None — cell capacity stays None (no limit).
+            cell.polygon = list(np.array(polygon) + self._offset)
+            cell.area = polygon_area
+
+            if self.capacity_function is not None:
+                # The capacity of this cell is derived from its area
+                capacity = self.capacity_function(polygon_area)
+                try:
+                    cell.capacity = (
+                        None if capacity is None else self._check_capacity(capacity)
+                    )
+                except (TypeError, ValueError) as e:
+                    raise type(e)(
+                        f"The capacity function returned {capacity!r} for a cell "
+                        f"with area {polygon_area}, which is not a valid capacity: {e}"
+                    ) from e

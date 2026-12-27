@@ -9,7 +9,7 @@ It contains:
   fractions, and converting numpy scalars to plain Python values.
 - A check that a time value is not NaN or infinite.
 - Type aliases for seeds and random number generators.
-- Weak references to callbacks, as used by events and signals.
+- Weak references to objects and callbacks, as used by events and signals.
 
 It only depends on the standard library and numpy, so any Mesa module can
 import it without creating an import cycle.
@@ -21,6 +21,7 @@ import math
 import sys
 import types
 from collections.abc import Callable, Sequence
+from copy import deepcopy
 from functools import partial
 from types import MethodType
 from typing import Any
@@ -34,12 +35,14 @@ __all__ = [
     "NUMPY_NUMBER_TYPES",
     "RNGLike",
     "SeedLike",
+    "WeakRef",
     "check_time",
     "convert_numpy_scalar",
     "create_callable_reference",
     "fraction_to_count",
     "get_owner",
     "normalize_count",
+    "normalize_integer",
     "resolve_at_most",
 ]
 
@@ -76,6 +79,13 @@ def normalize_count(value: Any, name: str) -> int | float:
     return int(value) if isinstance(value, INT_TYPES) else float(value)
 
 
+def normalize_integer(value: Any, name: str) -> int:
+    """Check that value is an integer and return it as a plain Python int."""
+    if isinstance(value, bool) or not isinstance(value, INT_TYPES):
+        raise TypeError(f"{name} must be an integer, got {type(value).__name__}.")
+    return int(value)
+
+
 def check_time(
     value: float | int, name: str = "time", *, allow_inf: bool = False
 ) -> None:
@@ -107,12 +117,13 @@ def fraction_to_count(fraction: float, size: int) -> int:
     return math.floor(product)
 
 
-def resolve_at_most(at_most: Any, size: int) -> int | float:
-    """Turn an ``at_most`` argument into a maximum count.
+def resolve_at_most(at_most: Any, size: int, name: str = "at_most") -> int | float:
+    """Turn an argument such as ``at_most`` into a maximum count.
 
     Args:
         at_most: a non-negative integer, a fraction in (0.0, 1.0], or infinity
         size: the number of items the fraction applies to
+        name: the name of the argument, used in the error messages
 
     Returns:
         The maximum number of items to select; infinity if there is no limit.
@@ -121,11 +132,11 @@ def resolve_at_most(at_most: Any, size: int) -> int | float:
         TypeError: If at_most is not an integer or float, or is a boolean.
         ValueError: If at_most is a negative integer, or a float not in the range (0.0, 1.0].
     """
-    at_most = normalize_count(at_most, "at_most")
+    at_most = normalize_count(at_most, name)
 
     if isinstance(at_most, int):
         if at_most < 0:
-            raise ValueError(f"Integer at_most must be non-negative, got {at_most}.")
+            raise ValueError(f"Integer {name} must be non-negative, got {at_most}.")
         return at_most
 
     if at_most == float("inf"):
@@ -133,7 +144,7 @@ def resolve_at_most(at_most: Any, size: int) -> int | float:
 
     if not (0.0 < at_most <= 1.0):  # also rejects NaN
         raise ValueError(
-            f"Fractional at_most must be in the range (0.0, 1.0], got {at_most}."
+            f"Fractional {name} must be in the range (0.0, 1.0], got {at_most}."
         )
     return fraction_to_count(at_most, size)
 
@@ -156,6 +167,69 @@ def convert_numpy_scalar(value: Any) -> int | float | bool:
     raise TypeError(f"{type(value).__name__} is not a numpy scalar")
 
 
+class WeakRef(ref):
+    """A weak reference that refers to the copied object after deepcopy or pickle."""
+
+    __slots__ = ()
+
+    def __reduce__(self):
+        """Copy or pickle the object itself."""
+        return _restore_weak_ref, (self(),)
+
+
+def _restore_weak_ref(obj: Any) -> Callable[[], Any]:
+    return WeakRef(obj) if obj is not None else _dead_ref
+
+
+def _dead_ref() -> None:
+    """Stand in for a dead reference, which Python can't create."""
+
+
+class _SerializableMethod:
+    """Bind a callable immutably while pickling its function and owner directly."""
+
+    __slots__ = ("__func__", "__self__", "__weakref__")
+
+    def __init__(self, function: Callable, owner: Any):
+        """Store the callable and its bound owner."""
+        if not callable(function):
+            raise TypeError("first argument must be callable")
+        self.__func__ = function
+        self.__self__ = owner
+
+    def __setattr__(self, name, value):
+        """Allow slots to be initialized once, preserving the binding's hash."""
+        if hasattr(self, name):
+            raise AttributeError("_SerializableMethod is immutable")
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        raise AttributeError("_SerializableMethod is immutable")
+
+    def __call__(self, /, *args, **kwargs):
+        """Call the function with its bound owner."""
+        return self.__func__(self.__self__, *args, **kwargs)
+
+    def __eq__(self, other):
+        if not isinstance(other, (MethodType, _SerializableMethod)):
+            return NotImplemented
+        return self.__self__ is other.__self__ and self.__func__ == other.__func__
+
+    def __hash__(self):
+        # Native methods remain hashable even when their owner is unhashable.
+        return hash(MethodType(self.__func__, self.__self__))
+
+    def __reduce__(self):
+        return type(self), (self.__func__, self.__self__)
+
+    def __deepcopy__(self, memo):
+        """Copy the owner while preserving the underlying callable."""
+        owner = deepcopy(self.__self__, memo)
+        if id(self) not in memo:
+            memo[id(self)] = type(self)(self.__func__, owner)
+        return memo[id(self)]
+
+
 def create_callable_reference(
     function: Callable[..., None],
     error_message: str = "function must be alive at Event creation.",
@@ -167,7 +241,8 @@ def create_callable_reference(
         error_message: the message of the ValueError raised for a lambda
 
     Returns:
-        A WeakMethod for a bound method, otherwise a weak reference.
+        A WeakMethod for a native bound method or _SerializableMethod binding,
+        otherwise a weak reference.
 
     Raises:
         TypeError: if function is not callable or cannot be weak-referenced
@@ -179,7 +254,7 @@ def create_callable_reference(
     if isinstance(function, types.FunctionType) and function.__name__ == "<lambda>":
         raise ValueError(error_message)
 
-    if isinstance(function, MethodType):
+    if isinstance(function, (MethodType, _SerializableMethod)):
         function_ref = WeakMethod(function)
     else:
         try:

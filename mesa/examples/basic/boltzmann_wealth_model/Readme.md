@@ -2,7 +2,7 @@
 
 ## Summary
 
-A simple model of agents exchanging wealth. All agents start with the same amount of money. Every step, each agent with one unit of money or more gives one unit of wealth to another random agent. Mesa's [Getting Started](https://mesa.readthedocs.io/latest/getting_started.html) section walks through the Boltzmann Wealth Model in a series of short introductory tutorials, starting with[Creating your First Model](https://mesa.readthedocs.io/latest/tutorials/0_first_model.html).
+A simple model of agents exchanging wealth. All agents start with the same amount of money. Every step, each agent moves to a random neighboring cell. Then, if it has at least one unit of money, it gives one unit to a random other agent in the same cell, if there is one. Mesa's [Getting Started](https://mesa.readthedocs.io/latest/getting_started.html) section walks through the Boltzmann Wealth Model in a series of short introductory tutorials, starting with [Creating your First Model](https://mesa.readthedocs.io/latest/tutorials/0_first_model.html).
 
 As the model runs, the distribution of wealth among agents goes from being perfectly uniform (all agents have the same starting wealth), to highly skewed -- a small number have high wealth, more have none at all.
 
@@ -26,7 +26,7 @@ Open the displayed local URL in your browser.
 
 This example follows Mesa's standard separation of concerns:
 
-- `agents.py`: Defines individual agent behavior (WealthAgent with its step method for giving money to other agents)
+- `agents.py`: Defines individual agent behavior (`MoneyAgent`, whose `step` method moves the agent and gives money to an agent in the same cell)
 - `model.py`: Manages the simulation environment, instantiates agents, handles the grid/space, and collects data
 - `app.py`: Sets up the visualization components to display the model in a web interface
 - `st_app.py`: (Optional) Alternative Streamlit-based visualization

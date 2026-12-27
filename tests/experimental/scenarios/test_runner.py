@@ -1,7 +1,14 @@
 """Tests for RunConfiguration, _safe_call, and run_scenarios."""
 
 import pickle
-from concurrent.futures import ProcessPoolExecutor
+import threading
+import warnings
+from concurrent.futures import (
+    BrokenExecutor,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+)
 
 import numpy as np
 import pandas as pd
@@ -18,16 +25,27 @@ from conftest import (
 )
 
 from mesa import Model
-from mesa.experimental.data_collection import DataRecorder
-from mesa.experimental.scenarios import RunConfiguration, Scenario, run_scenarios
+from mesa.experimental.data_collection import Dataset, Recorder
+from mesa.experimental.scenarios import (
+    DiskStore,
+    InMemoryStore,
+    RunConfiguration,
+    Scenario,
+    TooManyFailuresException,
+    run_scenarios,
+)
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
-from mesa.experimental.scenarios.runner import _safe_call
-from mesa.experimental.scenarios.store import InMemoryStore, InMemoryWriter, RunId
+from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
+from mesa.experimental.scenarios.store import InMemoryWriter, RunId
+
+# Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
+# passes that warning on
+pytestmark = pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
 
 
 def test_run_configuration(mocker):
     """Tests for RunConfiguration."""
-    dummy_recorder = mocker.Mock(spec=DataRecorder)
+    dummy_recorder = mocker.Mock(spec=Recorder)
 
     class DummyModel(Model):
         def __init__(self, *args, **kwargs):
@@ -35,13 +53,9 @@ def test_run_configuration(mocker):
             self.data_recorder = dummy_recorder()
 
             # setting up the mock
-            self.data_recorder.get_table_dataframe.return_value = pd.DataFrame(
-                columns=["a", "b"]
-            )
-            self.data_recorder.get_all_dataframes.return_value = {
-                "a": pd.DataFrame(columns=["a", "b"]),
-                "b": pd.DataFrame(columns=["a", "b"]),
-            }
+            dataset = mocker.Mock(spec=Dataset)
+            dataset.to_pandas.return_value = pd.DataFrame(columns=["a", "b"])
+            self.data_recorder.datasets = {"a": dataset, "b": dataset}
 
     until = 10
     configuration = RunConfiguration(DummyModel, until=until)
@@ -145,6 +159,24 @@ def test_safe_call_run_failure():
     assert "run failed" in failure.message
 
 
+@pytest.mark.parametrize("until", [50, 100])
+def test_safe_call_until_before_the_model_starts(until):
+    """A run fails if the model starts at until or later, as nothing would run."""
+
+    class WarmUpModel(Model):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.run_for(100)
+            self.data_recorder = Recorder(self)
+
+    config = RunConfiguration(WarmUpModel, until=until)
+    ref, failure = _safe_call(config, Scenario(), InMemoryWriter())
+
+    assert ref is None
+    assert failure.origin == FailureOrigin.RUNNING
+    assert "starts at 100.0" in failure.message
+
+
 def test_safe_call_extraction_failure():
     """Test the extraction failure branch of safe call."""
     config = RunConfiguration(_ExtractionFailModel, until=5)
@@ -154,6 +186,26 @@ def test_safe_call_extraction_failure():
     assert failure.origin == FailureOrigin.EXTRACTING
     assert failure.exception_type == "RuntimeError"
     assert "extraction failed" in failure.message
+
+
+@pytest.mark.parametrize(
+    "output",
+    [{"gini": pd.Series([0.1, 0.2], name="gini")}, {"gini": 0.2}, 0.2, None],
+)
+def test_safe_call_output_that_is_not_a_dataframe(output):
+    """An output that is not a dict of DataFrames fails the run at extraction."""
+
+    class _Config(RunConfiguration):
+        def extract_output(self, model):
+            return output
+
+    ref, failure = _safe_call(
+        _Config(_DummyModel, until=5), Scenario(), InMemoryWriter()
+    )
+
+    assert ref is None
+    assert failure.origin == FailureOrigin.EXTRACTING
+    assert failure.exception_type == "OutcomeExtractionException"
 
 
 def test_safe_call_writer_failure(basic_config):
@@ -200,12 +252,15 @@ def test_run_scenarios_partial_failure(maybe_executor):
     correct RunId, not just that the sequential path records it.
     """
     scenarios = [Scenario(x=i, should_fail=(i == 1)) for i in range(3)]
-    store = run_scenarios(
-        scenarios,
-        _ConditionalConfig(_DummyModel, until=3),
-        progress=False,
-        executor=maybe_executor,
-    )
+    with pytest.warns(
+        UserWarning, match="1 of 3 runs did not succeed.*running.*RuntimeError"
+    ):
+        store = run_scenarios(
+            scenarios,
+            _ConditionalConfig(_DummyModel, until=3),
+            progress=False,
+            executor=maybe_executor,
+        )
 
     assert len(store.succeeded()) == 2
     assert len(store.failed()) == 1
@@ -235,6 +290,301 @@ def test_run_scenarios_empty_input():
     assert len(store.failed()) == 0
 
 
+@pytest.mark.parametrize(
+    ("max_failures", "n_failed"), [(0, 1), (2, 3), (0.25, 3), (np.int64(1), 2)]
+)
+def test_max_failures_stops_the_sweep(max_failures, n_failed):
+    """The sweep stops at the first failure above the limit, and keeps the store."""
+    # runs 1, 3, 5 and 7 fail
+    scenarios = [Scenario(x=i, should_fail=i % 2 == 1) for i in range(8)]
+    store = InMemoryStore()
+    with pytest.raises(TooManyFailuresException, match=f"{n_failed} of 8 runs") as e:
+        run_scenarios(
+            scenarios,
+            _ConditionalConfig(_DummyModel, until=3),
+            store=store,
+            progress=False,
+            max_failures=max_failures,
+        )
+
+    assert e.value.n_failed == n_failed
+    assert e.value.first.exception_type == "RuntimeError"
+    assert len(store.failed()) == n_failed
+    assert len(store.succeeded()) == n_failed
+    assert len(store.pending()) == e.value.n_pending == 8 - 2 * n_failed
+
+
+@pytest.mark.parametrize("store", [None, InMemoryStore()])
+def test_max_failures_says_how_to_keep_the_results(store):
+    """Without a store of your own, the message says that you need one."""
+    with pytest.raises(TooManyFailuresException) as e:
+        run_scenarios(
+            [Scenario(x=0, should_fail=True)],
+            _ConditionalConfig(_DummyModel, until=3),
+            store=store,
+            progress=False,
+            max_failures=0,
+        )
+
+    assert ("store=InMemoryStore()" in str(e.value)) == (store is None)
+
+
+@pytest.mark.parametrize("max_failures", [None, 2, 0.5, 1.0])
+def test_max_failures_that_is_not_exceeded_only_warns(maybe_executor, max_failures):
+    """As many failures as allowed don't stop the sweep."""
+    scenarios = [Scenario(x=i, should_fail=i < 2) for i in range(4)]
+    with pytest.warns(UserWarning, match="2 of 4 runs did not succeed"):
+        store = run_scenarios(
+            scenarios,
+            _ConditionalConfig(_DummyModel, until=3),
+            progress=False,
+            executor=maybe_executor,
+            max_failures=max_failures,
+        )
+
+    assert len(store.failed()) == 2
+    assert len(store.succeeded()) == 2
+
+
+def test_max_failures_finishes_started_runs_and_cancels_the_others():
+    """Runs that have started are recorded, and the others never run."""
+    three_started = threading.Barrier(3)
+    release = threading.Event()
+    executed = []
+
+    class _Config(RunConfiguration):
+        def __call__(self, scenario):
+            executed.append(scenario.x)
+            if scenario.x < 3:
+                three_started.wait(timeout=10)
+            if scenario.x == 0:
+                raise ValueError("first failure")
+            release.wait(timeout=10)
+            return super().__call__(scenario)
+
+    class _Store(InMemoryStore):
+        def mark_failed(self, run_id, failure):
+            super().mark_failed(run_id, failure)
+            # let the other runs finish only after the sweep was canceled
+            threading.Timer(0.2, release.set).start()
+
+    store = _Store()
+    with (
+        ThreadPoolExecutor(max_workers=3) as ex,
+        pytest.raises(TooManyFailuresException),
+    ):
+        run_scenarios(
+            [Scenario(x=i) for i in range(20)],
+            _Config(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+            max_failures=0,
+        )
+
+    # the thread of the failed run may have started one more run before the cancel
+    assert len(executed) in (3, 4)
+    assert len(store.failed()) == 1
+    assert len(store.succeeded()) == len(executed) - 1
+    assert len(store.pending()) == 20 - len(executed)
+
+
+def test_max_failures_in_a_process_pool():
+    """Stopping a sweep in a process pool leaves the runs that didn't start pending."""
+    store = InMemoryStore()
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.raises(TooManyFailuresException) as e,
+    ):
+        run_scenarios(
+            [Scenario(x=i, should_fail=True) for i in range(200)],
+            _ConditionalConfig(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+            max_failures=0,
+        )
+
+    assert len(store.failed()) == e.value.n_failed
+    assert len(store.failed()) + len(store.pending()) == 200
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])
+def test_sweep_that_is_interrupted_cancels_the_waiting_runs(error):
+    """Runs that nobody will record are not done after an interrupt or an error."""
+    release = threading.Event()
+    executed = []
+
+    class _Config(RunConfiguration):
+        def __call__(self, scenario):
+            executed.append(scenario.x)
+            if scenario.x > 0:
+                release.wait(timeout=10)
+            return super().__call__(scenario)
+
+    class _Store(InMemoryStore):
+        def mark_succeeded(self, ref):
+            super().mark_succeeded(ref)
+            # let the second run finish only after the sweep was interrupted
+            threading.Timer(0.2, release.set).start()
+            raise error
+
+    store = _Store()
+    with ThreadPoolExecutor(max_workers=1) as ex, pytest.raises(error):
+        run_scenarios(
+            [Scenario(x=i) for i in range(20)],
+            _Config(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+        )
+
+    # the second run may have started before the interrupt
+    assert len(executed) <= 2
+    assert len(store.succeeded()) == 1
+    assert len(store.pending()) == 19
+
+
+class _FailingSubmit(ThreadPoolExecutor):
+    """An executor that raises an error when the fourth run is submitted."""
+
+    def __init__(self, error):
+        super().__init__(max_workers=1)
+        self.error = error
+        self.release = threading.Event()
+        self.n_submitted = 0
+
+    def submit(self, fn, *args):
+        self.n_submitted += 1
+        if self.n_submitted == 4:
+            # let the first run finish only after the sweep has ended
+            threading.Timer(0.2, self.release.set).start()
+            raise self.error
+        return super().submit(self._wait_and_run, fn, *args)
+
+    def _wait_and_run(self, fn, *args):
+        self.release.wait(timeout=10)
+        return fn(*args)
+
+
+def test_interrupt_while_submitting_cancels_the_waiting_runs():
+    """The runs that were submitted before the interrupt are not done either."""
+    executed = []
+
+    class _Config(RunConfiguration):
+        def __call__(self, scenario):
+            executed.append(scenario.x)
+            return super().__call__(scenario)
+
+    store = InMemoryStore()
+    scenarios = [Scenario(x=i) for i in range(6)]
+    with _FailingSubmit(KeyboardInterrupt()) as ex, pytest.raises(KeyboardInterrupt):
+        run_scenarios(
+            scenarios,
+            _Config(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+        )
+
+    assert len(executed) <= 1  # the first run may have started
+    assert len(store.pending()) == 6
+
+
+def test_pool_that_breaks_while_submitting_aborts_the_runs():
+    """The result doesn't depend on whether all runs were submitted by then."""
+    store = InMemoryStore()
+    with (
+        _FailingSubmit(BrokenExecutor("worker died")) as ex,
+        pytest.warns(UserWarning, match="6 of 6 runs did not succeed"),
+    ):
+        run_scenarios(
+            [Scenario(x=i) for i in range(6)],
+            RunConfiguration(_DummyModel, until=3),
+            executor=ex,
+            store=store,
+            progress=False,
+        )
+
+    assert len(store.aborted()) == 6
+
+
+def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
+    """Only the runs that had started are aborted if the pool breaks after the stop."""
+
+    class _StartedRun(Future):
+        """A run that can't be canceled, and whose worker dies after the attempt."""
+
+        def cancel(self):
+            if not self.done():
+                self.set_exception(BrokenExecutor("worker died"))
+            return False
+
+    class _Executor:
+        """The first run fails, the second has started and the others are waiting."""
+
+        def __init__(self):
+            self.n_submitted = 0
+
+        def submit(self, fn, *args):
+            self.n_submitted += 1
+            if self.n_submitted == 2:
+                return _StartedRun()
+            future = Future()
+            if self.n_submitted == 1:
+                future.set_result(fn(*args))
+            return future
+
+    store = InMemoryStore()
+    with pytest.raises(TooManyFailuresException, match="4 runs were not started") as e:
+        run_scenarios(
+            [Scenario(x=i, should_fail=True) for i in range(6)],
+            _ConditionalConfig(_DummyModel, until=3),
+            executor=_Executor(),
+            store=store,
+            progress=False,
+            max_failures=0,
+        )
+
+    assert e.value.n_failed == 1
+    assert len(store.failed()) == 1
+    assert len(store.aborted()) == 1
+    assert len(store.pending()) == e.value.n_pending == 4
+
+
+def test_max_failures_does_not_count_aborted_runs():
+    """Runs aborted by a broken pool give a warning, not an exception."""
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.warns(UserWarning, match="4 of 4 runs"),
+    ):
+        store = run_scenarios(
+            [Scenario(x=i) for i in range(4)],
+            RunConfiguration(_WorkerKillModel, until=3),
+            executor=ex,
+            progress=False,
+            max_failures=0,
+        )
+    assert len(store.aborted()) == 4
+
+
+@pytest.mark.parametrize(
+    ("max_failures", "error"),
+    [(-1, ValueError), (0.0, ValueError), (1.5, ValueError), (True, TypeError)],
+)
+def test_invalid_max_failures_raises_before_anything_runs(max_failures, error):
+    """An invalid limit is refused by name, before the store is written to."""
+    store = InMemoryStore()
+    with pytest.raises(error, match="max_failures"):
+        run_scenarios(
+            [Scenario()],
+            RunConfiguration(_DummyModel, until=3),
+            store=store,
+            max_failures=max_failures,
+        )
+    assert len(store.pending()) == 0
+
+
 def test_run_scenarios_aborts_on_broken_pool():
     """A hard worker death aborts every unrun scenario and does not raise.
 
@@ -245,7 +595,13 @@ def test_run_scenarios_aborts_on_broken_pool():
     would not.
     """
     scenarios = [Scenario(x=i) for i in range(4)]
-    with ProcessPoolExecutor(max_workers=2) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=2) as ex,
+        pytest.warns(
+            UserWarning,
+            match=r"4 of 4 runs.*\(aborted\): BrokenProcessPool: .*[^.]\. See store",
+        ),
+    ):
         store = run_scenarios(
             scenarios,
             RunConfiguration(_WorkerKillModel, until=3),
@@ -261,6 +617,7 @@ def test_run_scenarios_aborts_on_broken_pool():
 
     for rec in store.aborted().values():
         assert rec.failure.origin is FailureOrigin.ABORTED
+        assert rec.failure.exception_type == "BrokenProcessPool"
 
 
 def test_run_scenarios_partial_abort():
@@ -278,7 +635,10 @@ def test_run_scenarios_partial_abort():
         Scenario(x=2, should_kill=False),
         Scenario(x=3, should_kill=False),
     ]
-    with ProcessPoolExecutor(max_workers=1) as ex:
+    with (
+        ProcessPoolExecutor(max_workers=1) as ex,
+        pytest.warns(UserWarning, match="3 of 4 runs"),
+    ):
         store = run_scenarios(
             scenarios,
             RunConfiguration(_ConditionalKillModel, until=3),
@@ -313,12 +673,13 @@ def test_run_scenarios_handles_result_transport_error():
             return f
 
     scenarios = [Scenario(x=i) for i in range(2)]
-    store = run_scenarios(
-        scenarios,
-        RunConfiguration(_DummyModel, until=3),
-        executor=_TransportErrorExecutor(),
-        progress=False,
-    )
+    with pytest.warns(UserWarning, match="2 of 2 runs"):
+        store = run_scenarios(
+            scenarios,
+            RunConfiguration(_DummyModel, until=3),
+            executor=_TransportErrorExecutor(),
+            progress=False,
+        )
 
     assert len(store.failed()) == 2
     assert len(store.succeeded()) == 0
@@ -413,3 +774,83 @@ class _DrawConfiguration(RunConfiguration):
 
     def extract_output(self, model):
         return {"draws": pd.DataFrame({"draw": [model.rng.random()]})}
+
+
+def test_run_scenarios_twice_gives_the_same_draws(maybe_executor):
+    """A run doesn't advance the rng of the scenario it was given."""
+    config = _DrawConfiguration(Model, until=1)
+    scenarios = Scenario(rng=42, scenario_id=0).spawn_replications(2)
+
+    draws = []
+    for _ in range(2):
+        store = run_scenarios(
+            scenarios, config, executor=maybe_executor, progress=False
+        )
+        draws.append(
+            [
+                store.retrieve_output(RunId(0, i))["draws"]["draw"].tolist()
+                for i in range(2)
+            ]
+        )
+
+    assert draws[0] == draws[1]
+
+
+# ============================================================
+# MPI preflight
+# ============================================================
+
+
+class _FakeMPIExecutor(ThreadPoolExecutor):
+    """Stands in for mpi4py.futures.MPIPoolExecutor, which is keyed on its module."""
+
+
+_FakeMPIExecutor.__module__ = "mpi4py.futures.pool"
+
+
+def test_is_mpi_executor_keys_on_the_executor_module():
+    """Only executors from mpi4py count; None and stdlib executors do not."""
+    assert not _is_mpi_executor(None)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert not _is_mpi_executor(executor)
+    with _FakeMPIExecutor(max_workers=1) as executor:
+        assert _is_mpi_executor(executor)
+
+
+def test_mpi_executor_with_in_memory_store_warns(scenario_list, basic_config):
+    """Funnelling every outcome through MPI to rank 0 is allowed but worth a warning."""
+    with (
+        _FakeMPIExecutor(max_workers=1) as executor,
+        pytest.warns(UserWarning, match="MPI executor with an InMemoryStore"),
+    ):
+        store = run_scenarios(
+            scenario_list, basic_config, executor=executor, progress=False
+        )
+    assert len(store.succeeded()) == len(scenario_list)
+
+
+def test_mpi_executor_with_disk_store_does_not_warn(
+    tmp_path, scenario_list, basic_config
+):
+    """DiskStore is the recommended pairing, so it passes the preflight silently."""
+    with (
+        _FakeMPIExecutor(max_workers=1) as executor,
+        warnings.catch_warnings(),
+    ):
+        warnings.simplefilter("error")
+        run_scenarios(
+            scenario_list,
+            basic_config,
+            executor=executor,
+            store=DiskStore(tmp_path / "store"),
+            progress=False,
+        )
+
+
+def test_in_memory_store_with_regular_executor_does_not_warn(
+    scenario_list, basic_config
+):
+    """The warning is specific to MPI executors."""
+    with ThreadPoolExecutor(max_workers=1) as executor, warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run_scenarios(scenario_list, basic_config, executor=executor, progress=False)

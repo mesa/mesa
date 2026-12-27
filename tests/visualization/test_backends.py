@@ -1,10 +1,13 @@
 """Test the backends of the visualization package."""
 
+import datetime
 import io
+import json
 import random
 import re
 import types
 import warnings
+from enum import Enum, IntEnum
 from typing import ClassVar
 from unittest.mock import MagicMock
 
@@ -12,11 +15,12 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
+import solara
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import PathCollection
-from matplotlib.colors import to_hex, to_rgba
+from matplotlib.colors import LogNorm, to_hex, to_rgba
 from matplotlib.markers import MarkerStyle
 from PIL import Image
 
@@ -34,6 +38,7 @@ from mesa.visualization.backends.abstract_renderer import get_colormap
 from mesa.visualization.backends.altair_backend import _SHAPE_PATHS
 from mesa.visualization.backends.matplotlib_backend import _to_numpy_argument_array
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
+from mesa.visualization.solara_viz import SpaceRendererComponent
 from mesa.visualization.space_drawers import HexSpaceDrawer
 
 
@@ -107,15 +112,6 @@ def test_matplotlib_backend_collects_agent_data():
     data = mb.collect_agent_data(DummySpace(), agent_portrayal_style)
     assert "loc" in data and data["loc"].shape[0] == 1
 
-    # Test with dict-based portrayal (deprecated, emits FutureWarning)
-    def agent_portrayal_dict(agent):
-        return {"size": 5, "color": "red", "marker": "o"}
-
-    with pytest.warns(FutureWarning):
-        data = mb.collect_agent_data(DummySpace(), agent_portrayal_dict)
-
-    assert "loc" in data and data["loc"].shape[0] == 1
-
 
 @pytest.mark.parametrize(
     ("field", "expected"),
@@ -146,9 +142,8 @@ def test_none_agent_color_matches_matplotlib():
     styles = [
         AgentPortrayalStyle(color="red"),
         AgentPortrayalStyle(color=None),
-        {"color": None, "edgecolors": "black"},
+        AgentPortrayalStyle(color=None, edgecolors="black"),
         AgentPortrayalStyle(),
-        {},
     ]
     space = types.SimpleNamespace(
         agents=[
@@ -160,11 +155,10 @@ def test_none_agent_color_matches_matplotlib():
     ab.space_drawer.get_viz_limits.return_value = (0, 5, 0, 1)
     mb = MatplotlibBackend(space_drawer=MagicMock())
     mb.initialize_canvas()
-    with pytest.warns(FutureWarning):
-        data = ab.collect_agent_data(space, lambda a: a.style)
-        collection = mb.draw_agents(
-            mb.collect_agent_data(space, lambda a: a.style)
-        ).collections[0]
+    data = ab.collect_agent_data(space, lambda a: a.style)
+    collection = mb.draw_agents(
+        mb.collect_agent_data(space, lambda a: a.style)
+    ).collections[0]
 
     for filled in (True, False):
         data["filled"][1:3] = filled
@@ -263,13 +257,11 @@ def test_matplotlib_backend_collects_partial_edgecolors(edgecolor):
         agents: ClassVar[list] = [DummyAgent(0), DummyAgent(1)]
 
     def agent_portrayal(agent):
-        portrayal = {"size": 5, "color": "red", "marker": "o", "alpha": 1.0}
-        if agent.kind == 0:
-            portrayal["edgecolors"] = edgecolor
-        return portrayal
+        return AgentPortrayalStyle(
+            size=5, color="red", edgecolors=edgecolor if agent.kind == 0 else None
+        )
 
-    with pytest.warns(FutureWarning):
-        data = mb.collect_agent_data(DummySpace(), agent_portrayal)
+    data = mb.collect_agent_data(DummySpace(), agent_portrayal)
 
     expected_edgecolor = to_rgba(edgecolor)
     assert data["edgecolors"].tolist() == [expected_edgecolor, None]
@@ -296,13 +288,11 @@ def test_matplotlib_backend_default_color_with_partial_edgecolors():
         agents: ClassVar[list] = [DummyAgent(0), DummyAgent(1)]
 
     def agent_portrayal(agent):
-        portrayal = {"size": 5, "color": None, "marker": "o", "alpha": 1.0}
-        if agent.kind == 0:
-            portrayal["edgecolors"] = "black"
-        return portrayal
+        return AgentPortrayalStyle(
+            size=5, color=None, edgecolors="black" if agent.kind == 0 else None
+        )
 
-    with pytest.warns(FutureWarning):
-        data = mb.collect_agent_data(DummySpace(), agent_portrayal)
+    data = mb.collect_agent_data(DummySpace(), agent_portrayal)
 
     # Should not raise KeyError on 'c' when all agents have color=None
     collection = mb.draw_agents(data).collections[0]
@@ -707,6 +697,100 @@ def test_matplotlib_backend_mixed_image_and_regular_markers(tmp_path):
         plt.close(renderer.canvas.figure)
 
 
+@pytest.mark.parametrize(
+    "marker_pair",
+    [
+        [("o", "red"), ("x", "blue")],
+        [("x", "blue"), ("o", "red")],
+    ],
+)
+def test_matplotlib_preserves_marker_kind_order(marker_pair):
+    """Distinct marker kinds draw in deterministic first-seen group order."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    # "o" (filled) and "x" (unfilled) form separate scatter groups, so their
+    # collection order decides which overlaps the other when zorder matches.
+    for marker, color in marker_pair:
+        agent = CellAgent(model)
+        agent.cell = model.grid[1, 1]
+        agent.marker = marker
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker, color=agent.color)
+    )
+    try:
+        ax = renderer.draw_agents()
+        drawn_colors = [
+            to_hex(collection.get_edgecolors()[0]) for collection in ax.collections
+        ]
+        assert drawn_colors == [to_hex(color) for _, color in marker_pair]
+    finally:
+        plt.close(renderer.canvas.figure)
+
+
+def test_matplotlib_preserves_image_marker_order(tmp_path):
+    """Image marker artists preserve first-seen order within the image group."""
+    first, second = tmp_path / "first.png", tmp_path / "second.png"
+    Image.new("RGBA", (12, 12), (255, 0, 0, 255)).save(first)
+    Image.new("RGBA", (12, 12), (0, 0, 255, 255)).save(second)
+
+    for paths, expected in (
+        ([str(first), str(second)], [255, 0]),
+        ([str(second), str(first)], [0, 255]),
+    ):
+        model = Model(rng=42)
+        model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+        for path in paths:
+            agent = CellAgent(model)
+            agent.cell = model.grid[1, 1]
+            agent.image_path = path
+
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda agent: AgentPortrayalStyle(marker=agent.image_path)
+        )
+        try:
+            ax = renderer.draw_agents()
+            assert [
+                int(a.offsetbox.get_data()[0, 0, 0]) for a in ax.artists
+            ] == expected
+        finally:
+            plt.close(renderer.canvas.figure)
+
+
+@pytest.mark.parametrize("colorbar", [False, True])
+@pytest.mark.parametrize("dpi", [72, 100, 200])
+def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
+    """An image of size 100 fills its cell from the first drawing on, at any dpi."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    model = Model(rng=42)
+    # A colorbar only makes the cells of a wide grid smaller
+    model.grid = OrthogonalMooreGrid((12, 3), random=model.random)
+    model.grid.create_property_layer("sugar", default_value=1.0)
+    CellAgent(model).cell = model.grid[1, 1]
+    with plt.rc_context({"figure.dpi": dpi}):
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda agent: AgentPortrayalStyle(marker=str(path), size=100)
+        )
+    renderer.setup_property_layer(
+        PropertyLayerStyle(colormap="viridis", colorbar=colorbar)
+    )
+
+    def draw_in_app():
+        solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+
+    for draw in (renderer.render, renderer.render, draw_in_app):
+        draw()
+        ax = renderer.canvas
+        assert ax.figure.dpi == dpi
+        ax.figure.draw_without_rendering()
+        image = ax.artists[0].offsetbox.get_window_extent()
+        (left, _), (right, _) = ax.transData.transform([(0.5, 1), (1.5, 1)])
+        # The layout of a colorbar is only final after a second drawing
+        assert image.width == pytest.approx(right - left, rel=1e-3)
+
+
 def test_matplotlib_backend_draw_agents():
     """Test drawing agents."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
@@ -1016,6 +1100,29 @@ def test_matplotlib_backend_draw_property():
                 color=None, colormap=None, alpha=1.0, vmin=0, vmax=1, colorbar=False
             ),
         )
+
+
+def test_matplotlib_backend_property_layer_colorbar_opens_no_pyplot_figure():
+    """The colorbar goes on the renderer's figure, without opening a pyplot one.
+
+    A pyplot figure stays open, so a notebook would show it as an extra, empty
+    figure under the cell.
+    """
+    plt.close("all")
+    mb = MatplotlibBackend(space_drawer=MagicMock())
+    mb.initialize_canvas()
+
+    space = OrthogonalMooreGrid([2, 2], random=random.Random(42))
+    space.create_property_layer("test", default_value=0.0)
+
+    _, cbar = mb.draw_property_layer(
+        space,
+        space.property_layers,
+        lambda l: PropertyLayerStyle(colormap="viridis", colorbar=True),  # noqa: E741
+    )
+
+    assert cbar.ax.figure is mb.ax.figure
+    assert plt.get_fignums() == []
 
 
 def test_matplotlib_backend_draw_property_layer_with_nan():
@@ -1448,14 +1555,14 @@ def test_matplotlib_backend_preserves_colorbar_from_previous_layer(monkeypatch):
     space.create_property_layer("layer_b", default_value=1.0)
 
     created_colorbars = []
-    original_colorbar = plt.colorbar
+    original_colorbar = mb.ax.figure.colorbar
 
     def track_colorbar(*args, **kwargs):
         colorbar = original_colorbar(*args, **kwargs)
         created_colorbars.append(colorbar)
         return colorbar
 
-    monkeypatch.setattr(plt, "colorbar", track_colorbar)
+    monkeypatch.setattr(mb.ax.figure, "colorbar", track_colorbar)
 
     result = mb.draw_property_layer(
         space,
@@ -1551,15 +1658,6 @@ def test_altair_backend_collects_agent_data():
     assert data["color"][0] == "#ff7f0e"
     assert "loc" in data and data["loc"].shape[0] == 1
 
-    # Test with dict-based portrayal (deprecated, emits FutureWarning)
-    def agent_portrayal_dict(agent):
-        return {"size": 5, "color": "red", "marker": "o"}
-
-    with pytest.warns(FutureWarning):
-        data = ab.collect_agent_data(DummySpace(), agent_portrayal_dict)
-
-    assert "loc" in data and data["loc"].shape[0] == 1
-
 
 def test_altair_backend_collects_agent_data_marker_mapping():
     """Test collect_agent_data maps markers to Altair shapes."""
@@ -1628,6 +1726,24 @@ def test_altair_backend_draw_agents():
     }
     ab.space_drawer.get_viz_limits = MagicMock(return_value=(0, 10, 0, 10))
     assert ab.draw_agents(arguments) is not None
+
+
+@pytest.mark.parametrize("markers", [["o", "^"], ["^", "o"]])
+def test_altair_backend_shape_legend_order_ignores_agent_order(markers):
+    """The shape legend keeps its order when agents swap places in the data."""
+    model = Model(rng=1)
+    model.grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    for position, marker in zip([(0, 0), (2, 2)], markers):
+        agent = CellAgent(model)
+        agent.cell = model.grid[position]
+        agent.marker = marker
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker)
+    )
+    spec = renderer.draw_agents().to_dict()
+
+    assert spec["encoding"]["shape"]["scale"]["domain"] == ["circle", "triangle-up"]
 
 
 def test_altair_backend_draw_agents_paints_higher_zorder_on_top():
@@ -1796,8 +1912,8 @@ def test_backend_collect_agent_data_projects_3d_continuous_positions(backend_cls
         random=model.random,
     )
 
-    ContinuousSpaceAgent(space, model, position=[0.1, 0.2, 0.3])
-    ContinuousSpaceAgent(space, model, position=[0.4, 0.5, 0.6])
+    ContinuousSpaceAgent(model, space, position=[0.1, 0.2, 0.3])
+    ContinuousSpaceAgent(model, space, position=[0.4, 0.5, 0.6])
 
     def agent_portrayal(agent):
         return AgentPortrayalStyle(
@@ -1817,28 +1933,6 @@ def test_backend_collect_agent_data_projects_3d_continuous_positions(backend_cls
     assert data["loc"].shape == (2, 2)
     np.testing.assert_allclose(data["loc"][:, 0], [0.1, 0.4])
     np.testing.assert_allclose(data["loc"][:, 1], [0.2, 0.5])
-
-
-@pytest.mark.parametrize("backend_cls", [MatplotlibBackend, AltairBackend])
-def test_backend_collect_agent_data_warns_once_for_dict_portrayal(backend_cls):
-    """The dict portrayal FutureWarning is emitted once per call, not per agent."""
-    backend = backend_cls(space_drawer=MagicMock())
-
-    class DummyAgent:
-        position = (0, 0)
-        cell = types.SimpleNamespace(coordinate=(0, 0))
-
-    class DummySpace:
-        agents: ClassVar[list] = [DummyAgent() for _ in range(5)]
-
-    def agent_portrayal_dict(agent):
-        return {"size": 5, "color": "red", "marker": "o"}
-
-    with pytest.warns(FutureWarning) as record:
-        data = backend.collect_agent_data(DummySpace(), agent_portrayal_dict)
-
-    assert len([w for w in record if issubclass(w.category, FutureWarning)]) == 1
-    assert data["loc"].shape[0] == 5
 
 
 def test_backends_handle_errors():
@@ -2111,6 +2205,43 @@ def test_altair_tooltip_types(values, expected):
     assert chart.to_dict()["encoding"]["tooltip"][0]["type"] == expected
 
 
+def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
+    """An Enum by its name, and a date, a tuple or another object as its text."""
+
+    class State(Enum):
+        INFECTED = 1
+
+    class Risk(IntEnum):
+        LOW = 1
+
+    class Herd:
+        def __str__(self):
+            return "herd 3"
+
+    chart = _tooltip_chart(
+        [
+            {
+                "State": State.INFECTED,
+                "Risk": Risk.LOW,
+                "Herd": Herd(),
+                "Day": datetime.date(2026, 1, 2),
+                "Duration": np.timedelta64(5, "D"),
+                "Cell": (2, 3),
+                "Age": 4,
+            }
+        ]
+    )
+
+    json.dumps(chart.to_dict())
+    assert chart.data["tooltip_State"].tolist() == ["INFECTED"]
+    assert chart.data["tooltip_Risk"].tolist() == ["LOW"]
+    assert chart.data["tooltip_Herd"].tolist() == ["herd 3"]
+    assert chart.data["tooltip_Day"].tolist() == ["2026-01-02"]
+    assert chart.data["tooltip_Duration"].tolist() == ["5 days"]
+    assert chart.data["tooltip_Cell"].tolist() == ["(2, 3)"]
+    assert chart.data["tooltip_Age"].tolist() == [4]
+
+
 @pytest.mark.parametrize("key", [7, None, (1, 2)])
 def test_altair_tooltip_titles_are_strings(key):
     """Non-string dictionary keys become valid tooltip titles."""
@@ -2127,17 +2258,23 @@ def test_altair_tooltip_duplicate_string_labels():
         _tooltip_chart([{1: 2, "1": 3}])
 
 
-@pytest.mark.parametrize("key", ["a.b", "a[b]", "a\\b", "rate:Q"])
-def test_altair_tooltip_special_fields_are_literal(key):
+@pytest.mark.parametrize(
+    "key, escaped",
+    [
+        ("a.b", r"a\.b"),
+        ("a[b]", r"a\[b\]"),
+        ("a\\b", r"a\\b"),
+        ("rate:Q", "rate:Q"),
+        ("Agent's age", r"Agent\'s age"),
+        ('Length (in")', r"Length (in\")"),
+    ],
+)
+def test_altair_tooltip_special_fields_are_literal(key, escaped):
     """Encoding field paths escape punctuation while dataframe names stay literal."""
     chart = _tooltip_chart([{key: 3}])
     tooltip = chart.to_dict()["encoding"]["tooltip"][0]
-    field = f"tooltip_{key}"
-    escaped = field.replace("\\", "\\\\")
-    for character in ".[]":
-        escaped = escaped.replace(character, f"\\{character}")
-    assert tooltip["field"] == escaped
-    assert chart.data[field].iloc[0] == 3
+    assert tooltip["field"] == f"tooltip_{escaped}"
+    assert chart.data[f"tooltip_{key}"].iloc[0] == 3
 
 
 @pytest.mark.parametrize("title", ["", "Population"])
@@ -2710,6 +2847,19 @@ def _numeric_agent_renderer(backend, colors=(0, 1, 2), **kwargs):
     return renderer
 
 
+@pytest.mark.parametrize("vmax, expected", [(None, (1, 100)), (1000, (1, 1000))])
+def test_norm_object_follows_the_agents_in_every_frame(vmax, expected):
+    """Limits left open in a norm come from the current agents, given ones are kept."""
+    renderer = _numeric_agent_renderer("matplotlib", (1, 1, 1), norm=LogNorm(vmax=vmax))
+    for agent, value in zip(renderer.space.agents, (1, 10, 100)):
+        agent.value = value
+    renderer.render()
+
+    collection = renderer.canvas.collections[-1]
+    assert (collection.norm.vmin, collection.norm.vmax) == expected
+    assert len(np.unique(collection.get_facecolors(), axis=0)) == 3
+
+
 def _altair_fill_domain(spec):
     """Return the domain of the first fill scale in a Vega-Lite spec."""
     if isinstance(spec, dict):
@@ -2738,6 +2888,7 @@ def _altair_fill_domain(spec):
         pytest.param((0, 1, np.inf), {"vmin": 0.5}, (0.5, 1), id="infinite-vmin"),
         pytest.param((0, 1, np.inf), {}, (0, 1), id="infinite-no-bounds"),
         pytest.param((0, 1, np.nan), {"vmin": 5}, (5, 6), id="nan-vmin-above-data"),
+        pytest.param((-2, 0, 1), {}, (-2, 1), id="negative"),
     ],
 )
 def test_agent_color_range_matches_across_backends(colors, bounds, expected):
@@ -2758,6 +2909,71 @@ def test_agent_color_range_matches_across_backends(colors, bounds, expected):
     assert domain == list(expected)
 
 
+@pytest.mark.parametrize("all_outlined", [False, True])
+@pytest.mark.parametrize(
+    ("invalid", "finite_colors", "domain"),
+    [
+        (np.nan, (0.1, 0.9), [0.1, 0.9]),
+        (np.inf, (0.1, 0.9), [0.1, 0.9]),
+        (np.nan, (np.nan, np.nan), [0.0, 1.0]),
+    ],
+)
+def test_altair_nonfinite_agent_color_preserves_explicit_outline(
+    invalid, finite_colors, domain, all_outlined
+):
+    """A missing numeric fill must not hide a separately specified outline."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 1), random=model.random)
+    for i, color in enumerate((finite_colors[0], invalid, finite_colors[1], invalid)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            color=agent.color,
+            edgecolors="black"
+            if all_outlined or agent.cell.coordinate[0] == 1
+            else None,
+        ),
+        cmap="viridis",
+    )
+    chart = renderer.draw_agents()
+    data = chart.data.sort_values("x")
+    spec = chart.to_dict()
+    fill = spec["encoding"]["fill"]
+    stroke = spec["encoding"]["stroke"]
+
+    # Preserve original colors while using finite rendering placeholders
+    # only for nonfinite colors with explicit outlines.
+    np.testing.assert_array_equal(
+        data["original_color"], [finite_colors[0], invalid, finite_colors[1], invalid]
+    )
+
+    assert fill["field"] == "numeric_color"
+    assert fill["scale"]["domain"] == domain
+    assert fill["condition"]["test"] == "isString(datum.viz_fill_color)"
+    assert fill["condition"]["value"] == {"expr": "datum.viz_fill_color"}
+
+    assert "invalid" not in spec["mark"]
+    assert "transform" not in spec
+
+    assert data["numeric_color"].iloc[1] == domain[0]
+    assert data["viz_fill_color"].iloc[1] == "none"
+    assert data["viz_stroke_color"].iloc[1] == "#000000"
+
+    if all_outlined:
+        assert stroke["field"] == "viz_stroke_color"
+        assert data["numeric_color"].iloc[3] == domain[0]
+        assert data["viz_fill_color"].iloc[3] == "none"
+        assert data["viz_stroke_color"].iloc[3] == "#000000"
+    else:
+        assert stroke["field"] == "numeric_color"
+        assert stroke["condition"]["value"] == {"expr": "datum.viz_stroke_color"}
+        assert not np.isfinite(data["numeric_color"].iloc[3])
+        assert pd.isna(data["viz_stroke_color"].iloc[3])
+
+
 @pytest.mark.parametrize(
     ("bounds", "expected"),
     [
@@ -2767,9 +2983,14 @@ def test_agent_color_range_matches_across_backends(colors, bounds, expected):
         ({"vmax": 1}, (0.5, 1)),
     ],
 )
-def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(bounds, expected):
+@pytest.mark.parametrize("how", ["name", "object", "object next to the limits"])
+def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(how, bounds, expected):
     """A color of 0 doesn't become the lower limit of a log norm."""
-    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), norm="log", **bounds)
+    if how == "object":
+        kwargs = {"norm": LogNorm(**bounds)}
+    else:
+        kwargs = {"norm": "log" if how == "name" else LogNorm(), **bounds}
+    renderer = _numeric_agent_renderer("matplotlib", (0, 1, 10), **kwargs)
     try:
         (collection,) = (
             c for c in renderer.canvas.collections if isinstance(c, PathCollection)
@@ -3192,3 +3413,118 @@ def test_matplotlib_image_markers_preserve_numeric_color_normalization(
         np.testing.assert_allclose(actual, expected)
     finally:
         plt.close(backend.fig)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_mixed_numeric_and_literal_agent_colors(backend):
+    """A fixed highlight must preserve the numeric agents' shared color scale."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 2), random=model.random)
+    for i, color in enumerate((1.0, "red", 3.0)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.color, alpha=0.5),
+        cmap="viridis",
+    )
+    renderer.render()
+
+    if backend == "matplotlib":
+        fig = renderer.canvas.get_figure()
+        try:
+            fig.savefig(io.BytesIO(), format="png")
+            colors = {
+                int(pos[0]): rgba
+                for collection in renderer.canvas.collections
+                if isinstance(collection, PathCollection)
+                for pos, rgba in zip(
+                    collection.get_offsets(), collection.get_facecolors(), strict=True
+                )
+            }
+            np.testing.assert_allclose(colors[0], colormaps["viridis"](0.0, alpha=0.5))
+            np.testing.assert_allclose(colors[1], to_rgba("red", alpha=0.5))
+            np.testing.assert_allclose(colors[2], colormaps["viridis"](1.0, alpha=0.5))
+        finally:
+            plt.close(fig)
+    else:
+        chart = renderer.agent_mesh
+        rows = chart.data.sort_values("x")
+        assert rows["numeric_color"].iloc[0] == 1.0
+        assert rows["numeric_color"].iloc[1] == 1.0
+        assert rows["original_color"].iloc[1] == "#ff0000"
+        assert rows["numeric_color"].iloc[2] == 3.0
+        assert rows["viz_fill_color"].iloc[1] == "#ff0000"
+        spec = chart.to_dict()
+        assert spec["encoding"]["fill"]["scale"]["domain"] == [1.0, 3.0]
+        assert (
+            spec["encoding"]["fill"]["condition"]["value"]["expr"]
+            == "datum.viz_fill_color"
+        )
+        assert (
+            spec["encoding"]["stroke"]["condition"]["value"]["expr"]
+            == "datum.viz_stroke_color"
+        )
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_mixed_numeric_and_literal_agent_colors_with_colorbar(backend):
+    """Only numeric agent colors should contribute to the colorbar."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 2), random=model.random)
+
+    for i, color in enumerate((10.0, "red", 30.0, 50.0)):
+        agent = CellAgent(model)
+        agent.cell = model.grid[i, 0]
+        agent.color = color
+
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda agent: AgentPortrayalStyle(color=agent.color),
+        cmap="viridis",
+        colorbar=True,
+        colorbar_label="Agent value",
+    )
+    renderer.render()
+
+    if backend == "matplotlib":
+        fig = renderer.canvas.get_figure()
+        try:
+            colorbars = renderer.backend_renderer._active_colorbars
+            assert len(colorbars) == 1
+
+            colorbar = colorbars[0]
+            assert colorbar.ax.get_ylabel() == "Agent value"
+            assert colorbar.mappable.norm.vmin == 10.0
+            assert colorbar.mappable.norm.vmax == 50.0
+        finally:
+            plt.close(fig)
+    else:
+        chart = renderer.agent_mesh
+        colorbar_layer, agent_layer = chart.layer
+
+        assert sorted(colorbar_layer.data["numeric_color"]) == [10.0, 30.0, 50.0]
+        assert len(agent_layer.data) == 4
+        assert "#ff0000" in agent_layer.data["viz_fill_color"].values
+
+        spec = chart.to_dict()
+        fill = spec["layer"][0]["encoding"]["fill"]
+
+        assert fill["field"] == "numeric_color"
+        assert fill["scale"]["domain"] == [10.0, 50.0]
+        assert fill["legend"]["title"] == "Agent value"
+
+
+def test_altair_canvas_redraws_configured_structure():
+    """An Altair canvas honors new grid styling without another render call."""
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend="altair")
+
+    assert renderer.canvas.to_dict()["mark"]["type"] == "point"
+
+    for width in (2, 3):
+        renderer.setup_structure(linewidth=width)
+        mark = renderer.canvas.to_dict()["mark"]
+        assert mark["type"] == "rule"
+        assert mark["strokeWidth"] == pytest.approx(width * 100 / 72)

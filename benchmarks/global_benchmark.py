@@ -1,5 +1,6 @@
 """runner for global performance benchmarks."""
 
+import cProfile
 import gc
 import os
 import pickle
@@ -48,6 +49,40 @@ def run_model(model_class, steps, scenario):
     return (end_init_start_run - start_init), (end_run - end_init_start_run)
 
 
+def count_calls(model_class, steps, scenario):
+    """Count the function calls of a run.
+
+    Times differ between two runs of the same code, but the number of calls doesn't.
+    So if it differs between two versions of Mesa, the code does something else. That
+    doesn't have to be slower: new random draws, for example, give a different model.
+    The same number doesn't mean the same speed either, because the time inside NumPy
+    isn't visible in it.
+
+    Args:
+        model_class: a model class
+        steps: number of steps to run the model
+        scenario: Scenario instance with model parameters
+
+    Returns:
+        number of calls during the startup and during the run
+    """
+    startup, run = cProfile.Profile(), cProfile.Profile()
+
+    # As in run_model, so that cleaning up an earlier model isn't counted
+    gc.collect()
+    gc.disable()
+    model = startup.runcall(model_class, scenario=scenario)
+    run.runcall(model.run_for, steps)
+    gc.enable()
+    model.remove_all_agents()
+    gc.collect()
+
+    return tuple(
+        sum(entry.callcount for entry in profile.getstats())
+        for profile in (startup, run)
+    )
+
+
 # Function to run experiments and save the fastest iteration for each scenario
 def run_experiments(model_class, config):
     """Run performance benchmarks.
@@ -81,7 +116,7 @@ def run_experiments(model_class, config):
         init_times.append(fastest_init)
         run_times.append(fastest_run)
 
-    return init_times, run_times
+    return init_times, run_times, count_calls(model_class, steps, scenario)
 
 
 print(f"{time.strftime('%H:%M:%S', time.localtime())} starting benchmarks.")

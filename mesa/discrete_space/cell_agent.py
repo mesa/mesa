@@ -98,7 +98,7 @@ class BasicMovement:
             ValueError: If there is no cell in the given direction.
         """
         cell = _require_cell(self, "move")
-        if cell._mesa_offsets is None:
+        if not hasattr(cell, "directions"):
             raise TypeError(
                 f"move_relative needs a cell in a grid, but {type(cell).__name__} "
                 "has no directions."
@@ -148,8 +148,11 @@ class CellAgent(Agent, HasCell, BasicMovement):
 
     def remove(self):
         """Remove the agent from the model."""
-        super().remove()
-        self.cell = None  # ensures that we are also removed from cell
+        try:
+            super().remove()
+        finally:
+            if self._removed:
+                self.cell = None
 
 
 class FixedAgent(Agent, FixedCell):
@@ -166,10 +169,13 @@ class FixedAgent(Agent, FixedCell):
         if self._removed:
             return
         cell = _require_cell(self, "remove")
-        super().remove()
-
-        cell.remove_agent(self)
-        self._mesa_cell = None
+        try:
+            super().remove()
+        finally:
+            # No cell anymore if it's a location, or if a handler removed the agent too
+            if self._removed and self.cell is not None:
+                cell.remove_agent(self)
+                self._mesa_cell = None
 
 
 class Grid2DMovingAgent(CellAgent):

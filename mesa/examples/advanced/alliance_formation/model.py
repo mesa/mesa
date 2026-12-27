@@ -104,42 +104,23 @@ class MultiLevelAllianceModel(mesa.Model):
         # Determine best option for EACH agent
         for group, value in combinations:
             agent_ids = sorted(a.unique_id for a in group)
-            # Deal with all possibilities
-            if (
-                agent_ids[0] not in best and agent_ids[1] not in best
-            ):  # if neither in add both
-                best[agent_ids[0]] = [group, value, agent_ids]
-                best[agent_ids[1]] = [group, value, agent_ids]
-            elif (
-                agent_ids[0] in best and agent_ids[1] in best
-            ):  # if both in, see if both would be trading up
-                if (
-                    value[0] > best[agent_ids[0]][1][0]
-                    and value[0] > best[agent_ids[1]][1][0]
-                ):
-                    # Remove the old alliances
-                    del best[best[agent_ids[0]][2][1]]
-                    del best[best[agent_ids[1]][2][0]]
-                    # Add the new alliance
-                    best[agent_ids[0]] = [group, value, agent_ids]
-                    best[agent_ids[1]] = [group, value, agent_ids]
-            elif (
-                agent_ids[0] in best
-            ):  # if only agent_ids[0] in, see if it would be trading up
-                if value[0] > best[agent_ids[0]][1][0]:
-                    # Remove the old alliance for agent_ids[0]
-                    del best[best[agent_ids[0]][2][1]]
-                    # Add the new alliance
-                    best[agent_ids[0]] = [group, value, agent_ids]
-                    best[agent_ids[1]] = [group, value, agent_ids]
-            elif (
-                agent_ids[1] in best and value[0] > best[agent_ids[1]][1][0]
-            ):  # if only agent_ids[1] in and it would be trading up
-                # Remove the old alliance for agent_ids[1]
-                del best[best[agent_ids[1]][2][0]]
-                # Add the new alliance
-                best[agent_ids[0]] = [group, value, agent_ids]
-                best[agent_ids[1]] = [group, value, agent_ids]
+            entry_a = best.get(agent_ids[0])
+            entry_b = best.get(agent_ids[1])
+            if entry_a is not None and value[0] <= entry_a[1][0]:
+                continue
+            if entry_b is not None and value[0] <= entry_b[1][0]:
+                continue
+
+            # Remove the old partners of any dissolved alliances before reassigning
+            for aid, entry in ((agent_ids[0], entry_a), (agent_ids[1], entry_b)):
+                if entry is not None:
+                    for old_id in entry[2]:
+                        if old_id != aid:
+                            best.pop(old_id, None)
+
+            new_entry = [group, value, agent_ids]
+            best[agent_ids[0]] = new_entry
+            best[agent_ids[1]] = new_entry
 
         # Create a unique dictionary of the best combinations
         unique_combinations = {}

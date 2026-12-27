@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
 from mesa.agent import Agent
 from mesa.experimental.continuous_space import ContinuousSpace
+
+if TYPE_CHECKING:
+    from mesa.model import Model
 
 
 class HasPositionProtocol(Protocol):
@@ -34,40 +37,29 @@ class ContinuousSpaceAgent(Agent):
 
     @position.setter
     def position(self, value: np.ndarray) -> None:
-        self.space.agent_positions[self._mesa_index] = self._checked_position(
-            self.space, value
-        )
+        self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
 
-    @staticmethod
-    def _checked_position(space: ContinuousSpace, value: np.ndarray) -> np.ndarray:
-        """Return value as a valid position in space, or raise a ValueError."""
-        position = np.asarray(value)
-
-        if position.shape != (space.ndims,):
-            raise ValueError(f"Position must have {space.ndims} dimensions.")
-
-        if not space.in_bounds(value):
-            # NaN and inf are never in bounds, and a torus would wrap them to NaN.
-            if not np.isfinite(position).all():
-                raise ValueError(f"point {value} has a NaN or infinite coordinate")
-            if space.torus:
-                return space.torus_correct(value)
-            raise ValueError(f"point {value} is outside the bounds of the space")
-
-        return position
-
-    def __init__(self, space: ContinuousSpace, model, *, position: np.ndarray):
+    def __init__(self, model: Model, space: ContinuousSpace, *, position: np.ndarray):
         """Initialize a continuous space agent.
 
         Args:
-            space: the continuous space in which the agent is located
             model: the model to which the agent belongs
+            space: the continuous space in which the agent is located
             position: the position of the agent. It is checked before the agent
                 is created, so an invalid position raises a ValueError and leaves
                 no agent and no row in the space behind.
 
+        Raises:
+            TypeError: If space is not a ContinuousSpace, for example because
+                model and space are swapped.
+
         """
-        position = self._checked_position(space, position)
+        if not isinstance(space, ContinuousSpace):
+            raise TypeError(
+                f"space must be a ContinuousSpace, got {type(space).__name__}. "
+                "The arguments are (model, space, *, position)."
+            )
+        position = space._check_point(position)
         super().__init__(model)
         self.space: ContinuousSpace = space
         self.space._add_agent(self)
@@ -77,10 +69,14 @@ class ContinuousSpaceAgent(Agent):
         """Remove and delete the agent from the model and continuous space."""
         if self._removed:
             return
-        super().remove()
-        self.space._remove_agent(self)
-        self._mesa_index = None
-        self.space = None
+        try:
+            super().remove()
+        finally:
+            # No space anymore if a handler of the removal removed the agent too
+            if self._removed and self.space is not None:
+                self.space._remove_agent(self)
+                self._mesa_index = None
+                self.space = None
 
     def get_neighbors_in_radius(
         self, radius: float | int = 1

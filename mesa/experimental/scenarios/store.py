@@ -38,6 +38,10 @@ class RunId:
     replication_id: int
 
 
+ID_COLUMNS = tuple(field.name for field in fields(RunId))
+"""The columns that identify a run in stored outputs."""
+
+
 @dataclass
 class RunRecord:
     """All state associated with a single run."""
@@ -204,7 +208,13 @@ class InMemoryStore:
         return InMemoryWriter()
 
     def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
-        """Retrieve a run's output."""
+        """Retrieve a run's output.
+
+        You can change the returned DataFrames without changing the stored output.
+        They share their data with the store until you do, so this takes no extra
+        memory. With pandas 2, changing single values, for example with ``loc``,
+        does change the stored output. Make a copy first in that case.
+        """
         record = self._get_record(run_id)
         if record.status == Status.PENDING:
             raise ScenarioNotReadyException(run_id)
@@ -214,7 +224,7 @@ class InMemoryStore:
             raise ScenarioAbortedException(run_id, record.failure)
         if record.status != Status.SUCCEEDED:
             raise ScenarioNotReadyException(run_id)
-        return record.output
+        return {name: df.copy(deep=False) for name, df in record.output.items()}
 
     def write_scenarios(
         self, scenarios: list[Scenario], config: RunConfiguration

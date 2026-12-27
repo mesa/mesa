@@ -1,5 +1,3 @@
-import altair as alt
-
 from mesa.examples.basic.boltzmann_wealth_model.model import (
     BoltzmannScenario,
     BoltzmannWealth,
@@ -41,25 +39,6 @@ model_params = {
 }
 
 
-def post_process(chart):
-    """Post-process the Altair chart to add a colorbar legend."""
-    # The agents are colored by their "original_color" values. An independent
-    # legend keeps this one from being merged into the agents' own.
-    chart = chart.encode(
-        color=alt.Color(
-            "original_color:Q",
-            scale=alt.Scale(scheme="viridis", domain=[0, 10]),
-            legend=alt.Legend(
-                title="Wealth",
-                orient="right",
-                type="gradient",
-                gradientLength=200,
-            ),
-        ),
-    ).resolve_legend(color="independent")
-    return chart
-
-
 model = BoltzmannWealth(
     scenario=BoltzmannScenario(
         rng=42,
@@ -79,13 +58,16 @@ renderer = (
     .setup_structure(  # To customize the grid appearance.
         color="black", linestyle="--", alpha=0.3
     )
-    .setup_agents(agent_portrayal, cmap="viridis", vmin=0, vmax=10)
+    .setup_agents(  # Color by wealth, with a colorbar to read it from.
+        agent_portrayal,
+        cmap="viridis",
+        vmin=0,
+        vmax=10,
+        colorbar=True,
+        colorbar_label="Wealth",
+    )
 )
 renderer.render()
-
-# The post_process function is used to modify the Altair chart after it has been created.
-# It can be used to add legends, colorbars, or other visual elements.
-renderer.post_process = post_process
 
 # Creates a line plot component from the model's "Gini" datacollector.
 GiniPlot = make_plot_component("Gini")

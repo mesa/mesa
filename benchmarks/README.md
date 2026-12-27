@@ -9,6 +9,7 @@ MESA uses several example base models for benchmarking performance (BoltzmannWea
 - `configurations.py`: Contains model configurations for benchmarking
 - `global_benchmark.py`: Main script for running benchmarks
 - `compare_timings.py`: Tool to compare results between benchmark runs
+- `fingerprint.py`: Checks whether a change alters the seeded results of the examples
 
 ## How to Use
 
@@ -99,3 +100,15 @@ The output will show:
    ```
 
 5. Use the results to validate your optimizations or identify regressions
+
+## Seeded results of the examples
+
+`fingerprint.py` runs every core example for 30 steps with `rng=42` and stores a short hash of the result: the model's time, its agents and their own attributes, the state of `model.random` and `model.rng`, and the model and agent data its `DataCollector` gathered, if it has one.
+
+```bash
+python fingerprint.py fingerprints_main.json            # on main
+python fingerprint.py fingerprints_pr.json --compare fingerprints_main.json  # on your branch
+```
+
+The benchmark workflow runs it on main and on the pull request, on the same machine, and adds the examples whose results differ to its comment. No hashes are stored in the repository, so there's nothing to update when a change is meant to alter results. A change in an example's results is not wrong in itself, but it should be intended, and a change to a stable API's results needs a note in the migration guide.
+

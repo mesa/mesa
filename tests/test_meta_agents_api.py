@@ -7,6 +7,7 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.agent import AgentSet
+from mesa.experimental.mesa_signals import ModelSignals
 from mesa.experimental.meta_agents import MembershipEdge, MembershipView, MetaAgents
 from mesa.experimental.meta_agents.meta_agent import _unique_id_sort_key
 
@@ -934,3 +935,79 @@ def test_dissolved_meta_agent_is_garbage_collected():
     del group
     gc.collect()
     assert group_ref() is None
+
+
+# ── removal cleanup under signal suppression and batching ──
+
+
+def test_removal_inside_suppress_detaches_memberships_immediately():
+    """Removal detaches memberships inside a suppress block, with no signal emitted."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    member = Agent(model)
+    other = Agent(model)
+    group = meta_agents.create("Group", [member, other])
+    member_ref = weakref.ref(member)
+
+    with model.suppress():
+        member.remove()
+
+        assert meta_agents.backend.groups_of(member) == set()
+        assert member not in meta_agents.members_of(group)
+        assert other in meta_agents.members_of(group)
+        assert group in meta_agents.groups_of(other)
+        assert member not in model.agents
+
+    assert meta_agents.backend.groups_of(member) == set()
+    assert member not in model.agents
+
+    del member
+    gc.collect()
+    assert member_ref() is None
+
+
+def test_removal_inside_batch_detaches_memberships_immediately():
+    """Removal detaches memberships inside a batch block, before signals flush."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    member = Agent(model)
+    other = Agent(model)
+    group = meta_agents.create("Group", [member, other])
+
+    with model.batch():
+        member.remove()
+
+        assert meta_agents.backend.groups_of(member) == set()
+        assert member not in meta_agents.members_of(group)
+        assert other in meta_agents.members_of(group)
+        assert group in meta_agents.groups_of(other)
+
+    assert meta_agents.backend.groups_of(member) == set()
+    assert member not in meta_agents.members_of(group)
+
+
+def test_user_agent_removed_observer_is_notified_once():
+    """A user observer still gets exactly one AGENT_REMOVED notification."""
+
+    class RemovalObserver:
+        def __init__(self, manager):
+            self.manager = manager
+            self.seen = []
+
+        def __call__(self, signal):
+            agent = signal.additional_kwargs["args"][0]
+            self.seen.append((agent, set(self.manager.backend.groups_of(agent))))
+
+    model = Model()
+    meta_agents = MetaAgents(model)
+    observer = RemovalObserver(meta_agents)
+    model.observe("agents", ModelSignals.AGENT_REMOVED, observer)
+    member = Agent(model)
+    group = meta_agents.create("Group", [member])
+
+    member.remove()
+
+    assert len(observer.seen) == 1
+    assert observer.seen[0][0] is member
+    assert observer.seen[0][1] == set()
+    assert group in model.agents

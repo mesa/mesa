@@ -45,7 +45,7 @@ from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
-from mesa.visualization.user_param import Slider, UserParam
+from mesa.visualization.user_param import Slider
 from mesa.visualization.utils import (
     _MARKER_ZOOM,
     force_update,
@@ -58,7 +58,6 @@ if TYPE_CHECKING:
 
 _mesa_logger = create_module_logger()
 
-_SUPPORTED_MODEL_PARAM_TYPES = (UserParam, dict, int, float, bool, str)
 _NON_KEYWORD_PARAM_KINDS = (
     inspect.Parameter.POSITIONAL_ONLY,
     inspect.Parameter.VAR_POSITIONAL,
@@ -66,12 +65,14 @@ _NON_KEYWORD_PARAM_KINDS = (
 
 
 def _validate_model_params(model_params: dict) -> None:
+    # Any value that isn't a user-adjustable parameter is a fixed parameter and is
+    # passed to the model as it is, so only raw Solara components are rejected.
     for key, val in model_params.items():
-        if not isinstance(val, _SUPPORTED_MODEL_PARAM_TYPES):
+        if isinstance(val, solara.Element):
             raise TypeError(
                 f"model_params['{key}'] has unsupported type '{type(val).__name__}'. "
-                "Use Mesa's Slider wrapper or a primitive (int, float, bool, str) "
-                "from mesa.visualization instead of raw Solara components."
+                "Use Mesa's Slider wrapper from mesa.visualization instead of raw "
+                "Solara components."
             )
 
 
@@ -114,7 +115,9 @@ def SolaraViz(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
             When checked, the model will utilize multiple threads,adjust based on system capabilities.
         model_params (dict, optional): Parameters for (re-)instantiating a model.
-            Can include user-adjustable parameters and fixed parameters. Defaults to None.
+            Can include user-adjustable parameters and fixed parameters. A fixed value
+            is passed on as it is. If the model changes it, make a copy in `__init__`,
+            or Reset won't start from the original. Defaults to None.
         name (str | None, optional): Name of the visualization. Defaults to the model's class name.
         **console_kwargs (dict, optional): Arguments to pass to the command console.
             Currently supported arguments:
@@ -194,7 +197,6 @@ def SolaraViz(
                 on_value=reactive_play_interval.set,
                 min=1,
                 max=500,
-                step=10,
             )
             solara.SliderInt(
                 label="Render Interval (steps)",
@@ -202,20 +204,7 @@ def SolaraViz(
                 on_value=reactive_render_interval.set,
                 min=1,
                 max=100,
-                step=2,
             )
-            if reactive_use_threads.value:
-                solara.Text("Increase play interval to avoid skipping plots")
-
-            def set_reactive_use_threads(value):
-                reactive_use_threads.set(value)
-
-            solara.Checkbox(
-                label="Use Threads",
-                value=reactive_use_threads,
-                on_value=set_reactive_use_threads,
-            )
-
             ModelController(
                 model,
                 renderer=renderer,
@@ -366,7 +355,7 @@ def SpaceRendererComponent(
     update_counter.get()
 
     # update renderer's space according to the model's space/grid
-    renderer.space = getattr(model, "grid", getattr(model, "space", None))
+    renderer.space = renderer._find_space(model)
 
     viz_dependencies = [update_counter.value]
     if dependencies:
@@ -392,12 +381,13 @@ def SpaceRendererComponent(
         for artist in itertools.chain.from_iterable(all_artists):
             artist.remove()
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             renderer.draw_structure()
+        # The same order as in SpaceRenderer.render()
+        if renderer.property_layer_portrayal is not None:
+            renderer.draw_property_layer()
         if renderer.agent_portrayal is not None:
             renderer.draw_agents()
-        if renderer.property_layer_mesh:
-            renderer.draw_property_layer()
 
         if renderer.post_process:
             renderer.post_process(renderer.canvas)
@@ -414,7 +404,7 @@ def SpaceRendererComponent(
         agents = renderer.agent_mesh if renderer.agent_mesh else None
         props = renderer.property_layer_mesh or None
 
-        if renderer.space_mesh:
+        if renderer._structure_enabled:
             structure = renderer.draw_structure()
         if renderer.agent_portrayal is not None:
             agents = renderer.draw_agents()
@@ -593,7 +583,9 @@ def _build_model_init_kwargs(
     scenario_kwargs: dict[str, Any] = {}
 
     if getattr(model, "scenario", None) is not None:
-        scenario = model.scenario
+        scenario = model_parameters.get("scenario", model.scenario)
+        if not isinstance(scenario, Scenario):
+            scenario = model.scenario
         scenario_class = type(scenario)
         scenario_parameters = _get_scenario_parameters(scenario)
         model_init_params = inspect.signature(type(model).__init__).parameters
@@ -611,9 +603,14 @@ def _build_model_init_kwargs(
         if should_add_scenario and (
             accepts_scenario or not require_model_accepts_scenario
         ):
+            # Preserve an explicitly supplied scenario unless parameters override it.
+            if "scenario" in kwargs and not scenario_kwargs and "rng" not in kwargs:
+                return kwargs
             # A model takes its rng from the scenario when it gets one.
             if "rng" in kwargs:
                 scenario_kwargs["rng"] = kwargs.pop("rng")
+            if isinstance(model_parameters.get("scenario"), Scenario):
+                scenario_kwargs.setdefault("rng", scenario.rng)
             kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
     else:
         kwargs = {**model_parameters}
@@ -642,12 +639,15 @@ def ModelController(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
     """
     playing = solara.use_reactive(False)
-    running = solara.use_reactive(True)
+    running = solara.use_reactive(not model.value.stopped)
 
     if model_parameters is None:
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
+    use_threads = solara.use_reactive(use_threads)
     visualization_pause_event = solara.use_memo(threading.Event, [])
+    # The Step button and the play loop step the same model from different threads
+    step_lock = solara.use_memo(threading.Lock, [])
 
     error_message = solara.use_reactive(None)
     # After an error the model can only be reset, not continued: after an error
@@ -665,9 +665,11 @@ def ModelController(
 
     def step():
         try:
-            while running.value and playing.value:
+            # Pausing and playing again starts this task anew, so a loop that
+            # is still inside a step must stop when it gets out
+            while running.value and playing.value and play_task.is_current():
                 time.sleep(play_interval.value / 1000)
-                if not running.value or not playing.value:
+                if not (running.value and playing.value and play_task.is_current()):
                     break
                 do_step()
                 if use_threads.value:
@@ -687,7 +689,7 @@ def ModelController(
                 error_message.value = f"error in visualization: {e}"
                 traceback.print_exc()
 
-    solara.lab.use_task(
+    play_task = solara.lab.use_task(
         step, dependencies=[playing.value, running.value], prefer_threaded=True
     )
 
@@ -699,10 +701,16 @@ def ModelController(
     @function_logger(__name__)
     def do_step():
         """Advance the model by the number of steps specified by the render_interval slider."""
+        if model.value.stopped:
+            running.value = False
+            return
         if playing.value:
             for _ in range(render_interval.value):
-                model.value.step()
-                running.value = model.value.running
+                with step_lock:
+                    # the step we waited for may have stopped the model
+                    if not model.value.stopped:
+                        model.value.run_for(1)
+                running.value = not model.value.stopped
                 if not playing.value or not running.value:
                     break
             if not use_threads.value:
@@ -710,8 +718,11 @@ def ModelController(
 
         else:
             for _ in range(render_interval.value):
-                model.value.step()
-                running.value = model.value.running
+                with step_lock:
+                    # the step we waited for may have stopped the model
+                    if not model.value.stopped:
+                        model.value.run_for(1)
+                running.value = not model.value.stopped
                 if not running.value:
                     break
             force_update()
@@ -729,7 +740,6 @@ def ModelController(
         error_message.set(None)
         needs_reset.value = False
         playing.value = False
-        running.value = True
         visualization_pause_event.clear()
         _mesa_logger.log(
             10,
@@ -751,6 +761,7 @@ def ModelController(
             return
 
         model.value = new_model
+        running.value = not new_model.stopped
         if renderer is not None:
             renderer.value = copy_renderer(renderer.value, model.value)
             force_update()
@@ -760,10 +771,21 @@ def ModelController(
         """Toggle play/pause."""
         playing.value = not playing.value
 
+    if use_threads.value:
+        solara.Text("Increase play interval to avoid skipping plots")
+
+    # Changing this during a play freezes the view or causes a render loop (#4704)
+    solara.Checkbox(
+        label="Use Threads",
+        value=use_threads,
+        disabled=playing.value and running.value,
+    )
+
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
         solara.Button(
-            label="▶" if not playing.value else "❚❚",
+            # A model that stops by itself while playing leaves `playing` set
+            label="❚❚" if playing.value and running.value else "▶",
             color="primary",
             on_click=do_play_pause,
             disabled=not running.value or needs_reset.value,
@@ -1060,7 +1082,9 @@ def make_initial_grid_layout(num_components):
 
 def copy_renderer(renderer: SpaceRenderer, model: Model):
     """Create a new renderer instance with the same configuration as the original."""
-    new_renderer = type(renderer)(model=model, backend=renderer.backend)
+    # A subclass may have its own __init__, without the space option
+    space = {} if renderer.space_name is None else {"space": renderer.space_name}
+    new_renderer = type(renderer)(model=model, backend=renderer.backend, **space)
 
     attributes_to_copy = [
         "agent_portrayal",
@@ -1068,6 +1092,7 @@ def copy_renderer(renderer: SpaceRenderer, model: Model):
         "draw_space_kwargs",
         "draw_agent_kwargs",
         "space_mesh",
+        "_structure_enabled",
         "agent_mesh",
         "property_layer_mesh",
         "post_process_func",
