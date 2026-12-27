@@ -204,6 +204,13 @@ recorder.record_now("peaks")
    :members:
 ```
 
+## Motion
+
+```{eval-rst}
+.. automodule:: experimental.motion
+   :members:
+```
+
 ## Scenarios
 
 ```{eval-rst}
