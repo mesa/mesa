@@ -3,44 +3,10 @@
 import math
 
 from mesa import Agent, Model
-from mesa.experimental.mesa_signals import HasEmitters, Observable
-from mesa.experimental.states import ContinuousState, Threshold
 
 
-class Tram(Agent, HasEmitters):
-    """A tram travelling an ordered route of station positions.
-
-    Attributes:
-        acceleration (Observable): Current acceleration, m/s^2.
-        speed (ContinuousState): Current speed, m/s.
-        position (ContinuousState): Current position along the route, m.
-            Chained off speed (position' = speed).
-        brake_point (Observable): Position at which braking begins for the
-            current segment, m. Updated at the start of each departure;
-            the _brake_point threshold reacts to changes automatically.
-        cruise_speed (Observable): Speed at which the tram stops accelerating,
-            m/s. An Observable rather than a plain attribute so the _cruise
-            threshold tracks it instead of a fixed limit.
-    """
-
-    acceleration = Observable(fallback_value=0.0)
-    speed = ContinuousState(fallback_value=0.0, rate=lambda a: a.acceleration)
-    position = ContinuousState(fallback_value=0.0, rate=lambda a: a.speed)
-    brake_point = Observable(fallback_value=float("inf"))
-    cruise_speed = Observable(fallback_value=15.0)
-
-    # Threshold names must not collide with the private backing attribute of any
-    # Observable they read: a Threshold called _brake_point would be found by the
-    # lookup of brake_point's own "_brake_point" store and silently shadow it.
-    _cruise_threshold = Threshold(
-        state=speed, limit=cruise_speed, callback="start_coasting", direction="rising"
-    )
-    _braking_threshold = Threshold(
-        state=position, limit=brake_point, callback="brake", direction="rising"
-    )
-    _stop_threshold = Threshold(
-        state=speed, limit=0.0, callback="arrive_at_station", direction="falling"
-    )
+class Tram(Agent):
+    """Travel between stations with constant acceleration in each phase."""
 
     def __init__(
         self,
@@ -80,14 +46,27 @@ class Tram(Agent, HasEmitters):
         self.dwell_time = dwell_time
         self._segment_index = 1
 
-        # The limits the thresholds read must exist before the first
-        # ContinuousState assignment, which is what binds the thresholds.
-        self.brake_point = float("inf")
         self.cruise_speed = cruise_speed
-
+        self._position = float(route[0])
+        self._speed = 0.0
+        self._since = model.time
         self.acceleration = 0.0
-        self.speed = 0.0
-        self.position = route[0]
+
+    @property
+    def speed(self) -> float:
+        """Speed in metres per second at the current model time."""
+        return self._speed + self.acceleration * (self.model.time - self._since)
+
+    @property
+    def position(self) -> float:
+        """Distance along the route in metres at the current model time."""
+        elapsed = self.model.time - self._since
+        return self._position + (self._speed + self.speed) * elapsed / 2
+
+    def _change_acceleration(self, acceleration: float) -> None:
+        self._position, self._speed = self.position, self.speed
+        self._since = self.model.time
+        self.acceleration = float(acceleration)
 
     @property
     def next_station(self) -> float:
@@ -135,21 +114,35 @@ class Tram(Agent, HasEmitters):
 
     def depart(self) -> None:
         """Accelerate towards the next station."""
-        self.brake_point = self.next_station - self.braking_distance()
-        self.acceleration = self.acceleration_rate
+        peak = self.peak_speed()
+        accelerate_for = peak / self.acceleration_rate
+        brake_for = peak / self.deceleration_rate
+        distance = self.next_station - self.position
+        coast_for = distance / peak - (accelerate_for + brake_for) / 2
+
+        self._change_acceleration(self.acceleration_rate)
+        if peak == self.cruise_speed and coast_for > 0:
+            self.model.schedule_event(self.start_coasting, after=accelerate_for)
+        else:
+            coast_for = 0.0
+        self.model.schedule_event(self.brake, after=accelerate_for + coast_for)
+        self.model.schedule_event(
+            self.arrive_at_station, after=accelerate_for + coast_for + brake_for
+        )
 
     def start_coasting(self) -> None:
-        """Stop accelerating once cruise speed is reached."""
-        self.acceleration = 0.0
+        """Hold the cruise speed."""
+        self._change_acceleration(0.0)
 
     def brake(self) -> None:
-        """Decelerate once the brake point for this segment is reached."""
-        self.brake_point = float("inf")
-        self.acceleration = -self.deceleration_rate
+        """Decelerate to a stop at the next station."""
+        self._change_acceleration(-self.deceleration_rate)
 
     def arrive_at_station(self) -> None:
-        """Come to a stop and schedule departure for the next station, if any."""
-        self.acceleration = 0.0
+        """Stop at the station and schedule the next departure."""
+        self._position = float(self.next_station)
+        self._speed = self.acceleration = 0.0
+        self._since = self.model.time
         self._segment_index += 1
 
         if self.route_complete:
