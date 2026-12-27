@@ -86,6 +86,10 @@ class ContinuousSpaceAgent(Agent):
         Args:
             radius: radius within which to look for neighbors
 
+        Notes:
+            The agent itself is excluded, and neighbors are not guaranteed
+            to be sorted by distance (see ``ContinuousSpace.get_agents_in_radius``).
+
         """
         # the position setter keeps the position inside the space, and the
         # query only reads it, so it can skip the copy the getter makes
@@ -103,6 +107,11 @@ class ContinuousSpaceAgent(Agent):
 
         Args:
             k: the number of nearest neighbors to return
+
+        Notes:
+            The agent itself is excluded. Neighbors are returned nearest
+            first, with ties broken by creation order (see
+            ``ContinuousSpace.get_k_nearest_agents``).
 
         """
         return self.space.get_k_nearest_agents(
