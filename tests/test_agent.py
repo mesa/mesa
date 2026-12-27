@@ -80,12 +80,13 @@ def test_agent_create():
 
 
 class _ValueAgent(Agent):
-    """Agent that just records the value it was created with."""
+    """Agent that just records the values it was created with."""
 
-    def __init__(self, model, value=None):
-        """Store the per-agent value."""
+    def __init__(self, model, value=None, name=None):
+        """Store the per-agent values."""
         super().__init__(model)
         self.value = value
+        self.name = name
 
 
 @pytest.mark.parametrize(
@@ -307,11 +308,6 @@ def test_agent_from_dataframe():
         assert agent.tuple_attr == (1, 2)
         assert agent.extra_attr == 5
 
-    # Test that passing a sequence in kwargs raises TypeError
-    for bad in ([1, 2, 3], (1, 2, 3), np.array([1, 2, 3]), pd.Series([1, 2, 3])):
-        with pytest.raises(TypeError, match="does not support sequence data in kwargs"):
-            TestAgent.from_dataframe(model, df, list_attr=bad)
-
     # kwargs should override DataFrame columns on key collision
     agents = TestAgent.from_dataframe(model, df, value=999)
     assert all(a.value == 999 for a in agents)
@@ -326,6 +322,60 @@ def test_agent_from_dataframe():
     df_with_index.index = range(100, 100 + n)
     agents = TestAgent.from_dataframe(model, df_with_index, extra_attr=5)
     assert [a.value for a in agents] == list(range(n))
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        pytest.param([1, 2, 3], id="list"),
+        pytest.param((1, 2, 3), id="tuple"),
+        pytest.param(range(3), id="range"),
+        pytest.param(collections.deque([1, 2, 3]), id="deque"),
+        pytest.param(array.array("i", [1, 2, 3]), id="array"),
+        pytest.param(np.array([1, 2, 3]), id="ndarray"),
+        pytest.param(pd.Series([1, 2, 3]), id="series"),
+        pytest.param(pd.Index([1, 2, 3]), id="index"),
+        pytest.param(pd.array([1, 2, 3]), id="pandas-array"),
+        pytest.param(pd.Categorical([1, 2, 3]), id="categorical"),
+    ],
+)
+def test_from_dataframe_rejects_sequence_kwargs(sequence):
+    """Per-agent values belong in the DataFrame, whatever sequence type holds them."""
+    df = pd.DataFrame({"name": ["Ann", "Bob", "Cy"]})
+
+    with pytest.raises(TypeError, match="does not support sequence data in kwargs"):
+        _ValueAgent.from_dataframe(Model(rng=42), df, value=sequence)
+
+
+@pytest.mark.parametrize(
+    "make_value",
+    [
+        pytest.param(lambda model: "abc", id="str"),
+        pytest.param(lambda model: {1, 2, 3}, id="set"),
+        pytest.param(lambda model: AgentSet([], random=model.random), id="agentset"),
+    ],
+)
+def test_from_dataframe_shares_non_sequence_kwargs(make_value):
+    """Strings and sets, including an AgentSet, are one value for every agent."""
+    model = Model(rng=42)
+    value = make_value(model)
+
+    agents = _ValueAgent.from_dataframe(
+        model, pd.DataFrame({"name": ["Ann", "Bob", "Cy"]}), value=value
+    )
+
+    assert len(agents) == 3
+    assert all(agent.value is value for agent in agents)
+
+
+def test_from_dataframe_shares_zero_dimensional_array_value():
+    """An array without dimensions holds one value, so every agent gets that value."""
+    df = pd.DataFrame({"name": ["Ann", "Bob", "Cy"]})
+
+    agents = _ValueAgent.from_dataframe(Model(rng=42), df, value=np.array(5))
+
+    assert [agent.value for agent in agents] == [5, 5, 5]
+    assert not any(isinstance(agent.value, np.ndarray) for agent in agents)
 
 
 def test_agent_str():

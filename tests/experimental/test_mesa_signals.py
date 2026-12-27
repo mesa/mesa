@@ -1591,6 +1591,7 @@ def test_ObservableList_slice_delitem():
         ([1, 2, 3, 4, 5], slice(10, -10, -2)),
         ([1, 2, 3, 4, 5], slice(4, 0, -2)),
         ([1, 2, 3, 4, 5], slice(None, -1, -1)),
+        ([1, 2, 3, 4, 5], slice(-99, None, -1)),
         ([], slice(None, None, -1)),
     ],
 )
@@ -1605,7 +1606,12 @@ def test_observable_list_reverse_slice(values, index, delete):
     owner.items = values
     expected = list(values)
     old = expected[index]
-    normalized_index = slice(*index.indices(len(values)))
+    start, stop, step = index.indices(len(values))
+    if start < 0:
+        normalized_index = slice(0, 0, step)
+    else:
+        normalized_index = slice(start, None if stop < 0 else stop, step)
+    assert values[normalized_index] == old
     handler = Mock()
     signal_type = ListSignals.REMOVED if delete else ListSignals.REPLACED
     owner.observe("items", signal_type, handler)

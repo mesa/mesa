@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from .state import State
 
 
-def _check_dataset_name(name: str, used_names: Iterable[str]) -> None:
+def check_dataset_name(name: str, used_names: Iterable[str] = ()) -> None:
     """Raise if a recorder can't use this name for a new dataset.
 
     Depending on the recorder, the name of a dataset is also the name of a file, a
@@ -271,7 +271,7 @@ class BaseRecorder(ABC):
         self._check_state(state)
         if name is None:
             name = state.name
-        _check_dataset_name(name, self._recordings)
+        check_dataset_name(name, self._recordings)
         self._initialize_dataset_storage(name, state)
         self._recordings[name] = _Recording(state, policy)
         return Dataset(self, name)
