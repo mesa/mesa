@@ -249,7 +249,7 @@ class Sheep(Agent):
 
 The first argument is the agent or model that the value belongs to. When an agent is removed, the thresholds on its values stop firing.
 
-A threshold also fires when the value is already at or past the limit at creation. With `when_below(20, self.rest)` and `when_above(80, self.recover)`, a sheep that starts at 100 calls `recover` right away. If that isn't what you want, check for it in the callback.
+A threshold also fires when the value is already at or past the limit at creation. With `when_below(20, self.rest)` and `when_above(80, self.recover)`, a sheep that starts at 100 calls `recover` at the start of the run, or after the current event if it's created during the run. If that isn't what you want, check for it in the callback.
 
 Thresholds that are reached together all fire, even if the first callback moves the value back. Put a choice, such as eating a reserve or dying, in one callback.
 
