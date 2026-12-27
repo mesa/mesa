@@ -266,8 +266,15 @@ class Scenario:
 
         Python would otherwise show ``(*args, **kwargs)``, because of ``__new__``.
         """
-        signature = inspect.signature(cls.__init__)
-        _, *parameters = signature.parameters.values()  # without self
+        options = {}
+        if sys.version_info >= (3, 14):
+            import annotationlib  # noqa: PLC0415
+
+            # A name in a type hint may not exist yet, such as the class itself
+            options["annotation_format"] = annotationlib.Format.FORWARDREF
+        # As a bound method, so without self
+        signature = inspect.signature(cls.__init__.__get__(cls), **options)
+        parameters = list(signature.parameters.values())
         fields = cls._get_fields()
         if fields and cls.__init__ is Scenario.__init__:
             parameters.pop()  # **kwargs, which stands for these fields

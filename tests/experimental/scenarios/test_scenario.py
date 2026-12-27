@@ -6,6 +6,7 @@ import functools
 import inspect
 import json
 import pickle
+import sys
 from typing import ClassVar
 
 import numpy as np
@@ -1134,6 +1135,7 @@ def test_scenario_signature():
     for scenario_class in (Scenario, Plain):
         assert list(inspect.signature(scenario_class).parameters) == [*ids, "kwargs"]
     assert str(inspect.signature(Own)) == "(people, **kwargs)"
+    assert Own(people=5).people == 5
 
     for scenario_class, tax in ((City, 0.2), (Town, 0.5)):
         signature = inspect.signature(scenario_class)
@@ -1142,6 +1144,39 @@ def test_scenario_signature():
         assert signature.parameters["people"].annotation is int
         assert signature.parameters["tax"].default == tax
         assert "roads: list = <factory>" in str(signature)
+
+
+def test_scenario_signature_of_decorated_init():
+    """All arguments stay if a decorator hides those of ``__init__``."""
+
+    def decorate(function):
+        def wrapper(*args, **kwargs):
+            return function(*args, **kwargs)
+
+        return wrapper
+
+    class City(Scenario):
+        people: int = 1
+
+        @decorate
+        def __init__(self, people, **kwargs):
+            super().__init__(people=people, **kwargs)
+
+    assert str(inspect.signature(City)) == "(*args, **kwargs)"
+    assert City(5).people == 5
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="Python evaluates the hint")
+def test_scenario_signature_unavailable_type_hint():
+    """A type hint in ``__init__`` can refer to the class itself."""
+
+    class City(Scenario):
+        people: int = 1
+
+        def __init__(self, parent: City | None = None, **kwargs):  # noqa: F821
+            super().__init__(**kwargs)
+
+    assert list(inspect.signature(City).parameters) == ["parent", "kwargs"]
 
 
 def test_scenario_repr():
