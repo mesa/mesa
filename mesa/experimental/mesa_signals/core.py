@@ -39,7 +39,7 @@ from mesa.experimental.mesa_signals.signals_util import (
     SignalType,
     _has_changed,
 )
-from mesa.utils import create_callable_reference
+from mesa.utils import WeakRef, _SerializableMethod, create_callable_reference
 
 from .signal_types import ObservableSignals
 
@@ -60,11 +60,17 @@ __all__ = [
 
 ObservableName = str | type(ALL) | Iterable[str]
 SignalSpec = str | SignalType | type(ALL) | Iterable[str | SignalType]
+DependencySpec = tuple[str, *tuple[str | SignalType | type(ALL), ...]]
 
 
 _hashable_signal = namedtuple("_HashableSignal", "instance name")
 
 _NO_FALLBACK = object()  # sentinel: no fallback value was given
+
+
+class _Failed:
+    """Recorded for a read that raised an error, in place of the value."""
+
 
 # The computations being evaluated, innermost last. Each entry is the computed
 # state, the observables it has read so far, and whether reads are recorded.
@@ -84,6 +90,16 @@ def _record_read(instance: HasEmitters, name: str, value: Any) -> None:
         if recording:
             computed._record_access(instance, name, value)
             reads.add(_hashable_signal(instance, name))
+
+
+def _record_failed_read(instance: HasEmitters, name: str) -> None:
+    """Record that reading ``instance.name`` raised an error.
+
+    The computation may handle the error, so it depends on this as well. It got no
+    value, so it may still write to it.
+    """
+    if _EVALUATIONS and _EVALUATIONS[-1][2]:
+        _EVALUATIONS[-1][0]._record_access(instance, name, _Failed)
 
 
 def _find_dependent_computation(
@@ -119,9 +135,8 @@ class BaseObservable:
             fallback_value: value to use before the attribute has been
                 assigned. What that means is up to the subclass. Observable
                 returns it on read and reports it as ``old`` for the first
-                assignment; ContinuousState uses it as its initial value;
-                ObservableList ignores it, so reading an unassigned
-                ObservableList raises AttributeError.
+                assignment; ObservableList ignores it, so reading an
+                unassigned ObservableList raises AttributeError.
         """
         super().__init__()
         self.public_name: str
@@ -134,7 +149,11 @@ class BaseObservable:
         if instance is None:
             return self
 
-        value = self._get_value(instance)
+        try:
+            value = self._get_value(instance)
+        except Exception:
+            _record_failed_read(instance, self.public_name)
+            raise
 
         if _EVALUATIONS and _EVALUATIONS[-1][2]:
             # Record None for mutable sequences to prevent memory leaks and
@@ -273,18 +292,40 @@ class Observable(BaseObservable):
             )
 
 
-class ComputedState:
+class _HasOwner:
+    """Refers to the object that holds it, without keeping that object alive.
+
+    A normal reference back to the owner would make a cycle. Python then doesn't free a
+    removed agent until its garbage collector runs. Until then, the agent's handlers are
+    still called, so the results of a model would depend on when that happens.
+    """
+
+    __slots__ = ["_owner_ref"]
+
+    @property
+    def owner(self) -> HasEmitters | None:
+        """The object that holds this, or None if there is none (anymore)."""
+        return self._owner_ref() if self._owner_ref is not None else None
+
+    @owner.setter
+    def owner(self, owner: HasEmitters | None) -> None:
+        self._owner_ref = WeakRef(owner) if owner is not None else None
+
+
+class ComputedState(_HasOwner):
     """Internal class to hold the state of a computed property for a specific instance."""
 
     __slots__ = [
         "__weakref__",
         "dependencies",
         "explicit_dependency_changed",
+        "failed_read",
         "func",
+        "has_failed",
         "is_dirty",
         "name",
-        "owner",
         "parents",
+        "reads",
         "value",
     ]
 
@@ -293,7 +334,7 @@ class ComputedState:
         owner: HasEmitters,
         name: str,
         func: Callable,
-        dependencies: Iterable[tuple[str, str | SignalType]] | None = None,
+        dependencies: Iterable[DependencySpec] | None = None,
     ):
         """Initialize a ComputedState.
 
@@ -308,30 +349,29 @@ class ComputedState:
         self.func = func
         self.value = None
         self.is_dirty = True
+        self.has_failed = False
+        # The owner, name and error of the read that failed while checking for changes
+        self.failed_read: tuple[HasEmitters, str, Exception] | None = None
         self.explicit_dependency_changed = False
         self.parents: weakref.WeakKeyDictionary[HasEmitters, dict[str, Any]] = (
             weakref.WeakKeyDictionary()
         )
+        # What was read, in order: the owner and the name. Their values are in parents
+        self.reads: list[tuple[WeakRef, str]] = []
         self.dependencies: list[tuple[str, SignalType]] = []
+        self._add_dependencies(owner, dependencies or ())
 
-        if dependencies:
-            for dep_spec in dependencies:
-                if isinstance(dep_spec, tuple) and len(dep_spec) >= 2:
-                    obs_name = dep_spec[0]
-                    signal_types = dep_spec[1:]
-                    for signal_type in signal_types:
-                        owner.observe(
-                            obs_name,
-                            signal_type,
-                            self._set_dirty_from_explicit_dependency,
-                        )
-                        self.dependencies.append((obs_name, signal_type))
-                elif isinstance(dep_spec, tuple) and len(dep_spec) == 1:
-                    obs_name = dep_spec[0]
-                    owner.observe(
-                        obs_name, ALL, self._set_dirty_from_explicit_dependency
-                    )
-                    self.dependencies.append((obs_name, ALL))
+    def _add_dependencies(
+        self, owner: HasEmitters, dependencies: Iterable[DependencySpec]
+    ) -> None:
+        """Depend on signals of owner, next to the Observables that are read."""
+        for obs_name, *signal_types in dependencies:
+            for signal_type in signal_types or [ALL]:
+                owner.observe(
+                    obs_name, signal_type, self._set_dirty_from_explicit_dependency
+                )
+                if (obs_name, signal_type) not in self.dependencies:
+                    self.dependencies.append((obs_name, signal_type))
 
     def _set_dirty(self) -> list[tuple[ComputedState, Any]]:
         """Mark this state, and every state that depends on it, as dirty.
@@ -341,12 +381,12 @@ class ComputedState:
         Returns:
             The states that were not dirty yet, each with its old value.
         """
-        if self.is_dirty:
+        owner = self.owner
+        # A handler may have removed the owner while a signal still has to reach this
+        if self.is_dirty or owner is None:
             return []
         self.is_dirty = True
-        dependents = self.owner._mark_computed_dirty(
-            self.name, ObservableSignals.CHANGED
-        )
+        dependents = owner._mark_computed_dirty(self.name, ObservableSignals.CHANGED)
         return [(self, self.value), *dependents]
 
     def _set_dirty_from_explicit_dependency(self) -> list[tuple[ComputedState, Any]]:
@@ -366,56 +406,99 @@ class ComputedState:
             current_value: the current value of the Observable
 
         """
+        observations = self.parents.setdefault(parent, {})
+        if name not in observations:
+            self.reads.append((WeakRef(parent), name))
+        observations[name] = current_value
+
+    def _has_changed_reads(self) -> bool:
+        """Return whether one of the values that were read has changed.
+
+        They are checked in the order in which they were read, up to the first change.
+        The values after that may not be needed anymore, so they aren't computed.
+        """
+        _EVALUATIONS.append((None, set(), False))  # this isn't a read, see peek
         try:
-            self.parents[parent][name] = current_value
-        except KeyError:
-            self.parents[parent] = {name: current_value}
+            for ref, name in self.reads:
+                parent = ref()
+                if parent is None:
+                    continue
+                old_value = self.parents[parent][name]
+                # Only func knows if it handles an error, so then it has to run
+                if old_value is _Failed:
+                    return True
+                try:
+                    value = getattr(parent, name)
+                except Exception as error:
+                    self.failed_read = parent, name, error
+                    return True
+                if _has_changed(old_value, value):
+                    return True
+        finally:
+            _EVALUATIONS.pop()
+        return False
+
+    def raise_known_error(self) -> None:
+        """Raise the error that the reader just got from this when it checked for changes.
+
+        Computing the value again would double the work with every step of a chain.
+        """
+        reader = _EVALUATIONS[-1][0] if _EVALUATIONS else None
+        if reader is None or not reader.failed_read or self.is_dirty:
+            return
+        parent, name = reader.failed_read[:2]
+        if parent is self.owner and name == self.name:
+            # Not in a local variable, as the error would then make a cycle with its
+            # own traceback. It is only used once, the reader may solve the problem.
+            try:
+                raise reader.failed_read[2]
+            finally:
+                reader.failed_read = None
 
     def evaluate(self) -> Any:
         """Recompute the value by calling self.func, tracking dependencies as it runs.
 
         Any Observable read during the call is recorded as a dependency, and
         subscriptions are updated so this state is marked dirty again when
-        one of them changes. On success, value is updated and is_dirty is
-        cleared.
+        one of them changes. This is also done after an error, as that may be
+        gone after such a change.
 
         Raises:
             Exception: Any exception raised by self.func propagates
-                unchanged. parents is restored to its prior state and
-                is_dirty is left set, so the caller may retry later.
+                unchanged. value stays as it was, and has_failed is set.
 
         Returns:
             The newly computed value.
         """
         old_parents = self.parents
-        self.parents = weakref.WeakKeyDictionary()
+        self.parents, self.reads = weakref.WeakKeyDictionary(), []
 
-        # This evaluation only checks writes against its own reads, so a rate
-        # function reading the ContinuousState it drives, while an outer
-        # computation is being evaluated, is not mistaken for a cycle.
+        # This evaluation only checks writes against its own reads.
         _EVALUATIONS.append((self, set(), True))
+        self.has_failed = True
         try:
             self.value = self.func(self.owner)
-        except Exception:
-            self.parents = old_parents
-            raise
+            self.has_failed = False
         finally:
             _, reads, _ = _EVALUATIONS.pop()
             # The outer computation depends on what this one read.
             if _EVALUATIONS and _EVALUATIONS[-1][2]:
                 _EVALUATIONS[-1][1].update(reads)
 
-        # Diffing engine: subscribe/unsubscribe as dependencies come and go.
-        old_deps = {(p, attr) for p, attrs in old_parents.items() for attr in attrs}
-        new_deps = {(p, attr) for p, attrs in self.parents.items() for attr in attrs}
+            # Diffing engine: subscribe/unsubscribe as dependencies come and go.
+            old_deps = {(p, attr) for p, attrs in old_parents.items() for attr in attrs}
+            new_deps = {
+                (p, attr) for p, attrs in self.parents.items() for attr in attrs
+            }
 
-        for p, attr in old_deps - new_deps:
-            p.unobserve(attr, ALL, self._set_dirty)
-        for p, attr in new_deps - old_deps:
-            p.observe(attr, ALL, self._set_dirty)
+            for p, attr in old_deps - new_deps:
+                p.unobserve(attr, ALL, self._set_dirty)
+            for p, attr in new_deps - old_deps:
+                p.observe(attr, ALL, self._set_dirty)
 
-        self.is_dirty = False
-        self.explicit_dependency_changed = False
+            self.failed_read = None
+            self.is_dirty = False
+            self.explicit_dependency_changed = False
         return self.value
 
     def __deepcopy__(self, memo: dict[int, Any]) -> ComputedState:
@@ -428,6 +511,8 @@ class ComputedState:
         copied.func = self.func
         copied.value = copy.deepcopy(self.value, memo)
         copied.is_dirty = self.is_dirty
+        copied.has_failed = self.has_failed
+        copied.failed_read = None
         copied.explicit_dependency_changed = self.explicit_dependency_changed
         copied.dependencies = copy.deepcopy(self.dependencies, memo)
         copied.parents = weakref.WeakKeyDictionary(
@@ -436,6 +521,7 @@ class ComputedState:
                 for parent, attrs in self.parents.items()
             }
         )
+        copied.reads = copy.deepcopy(self.reads, memo)
         return copied
 
     def __getstate__(self) -> dict[str, Any]:
@@ -445,13 +531,16 @@ class ComputedState:
         return {
             "owner": self.owner,
             "name": self.name,
-            "func": None if is_computed_prop else self.func,
+            # Without an owner, the function is never called again
+            "func": None if is_computed_prop or self.owner is None else self.func,
             "_from_computed_property": is_computed_prop,
             "value": self.value,
             "is_dirty": self.is_dirty,
+            "has_failed": self.has_failed,
             "explicit_dependency_changed": self.explicit_dependency_changed,
             "dependencies": self.dependencies,
             "parents": list(self.parents.items()),
+            "reads": self.reads,
         }
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -465,9 +554,12 @@ class ComputedState:
             self.func = state["func"]
         self.value = state["value"]
         self.is_dirty = state["is_dirty"]
+        self.has_failed = state["has_failed"]
+        self.failed_read = None
         self.explicit_dependency_changed = state["explicit_dependency_changed"]
         self.dependencies = state["dependencies"]
         self.parents = weakref.WeakKeyDictionary(state["parents"])
+        self.reads = state["reads"]
 
 
 def _handler_key(handler: Callable) -> Hashable:
@@ -480,7 +572,7 @@ def _handler_key(handler: Callable) -> Hashable:
     held only weakly, so an identity may be reused once its object is gone;
     observe then replaces the dead entry under that key.
     """
-    if isinstance(handler, MethodType):
+    if isinstance(handler, (MethodType, _SerializableMethod)):
         return id(handler.__self__), handler.__func__
     return id(handler)
 
@@ -495,11 +587,20 @@ class ComputedProperty(property):
 
     signal_types = ObservableSignals
 
+    def __set_name__(self, owner: type, name: str) -> None:
+        """Use the name of the attribute, which can differ from that of the function."""
+        super().__set_name__(owner, name)
+        # Only the first name counts, also if another class uses the same property under
+        # another name. On the function, as a property with a setter is a new object.
+        if not self.fget.is_named:
+            self.fget.name, self.fget.key = name, f"_computed_{name}"
+            self.fget.is_named = True
+
 
 def computed_property(
     func: Callable | None = None,
     *,
-    dependencies: Iterable[tuple[str, str | SignalType]] | None = None,
+    dependencies: Iterable[DependencySpec] | None = None,
 ) -> property:
     """Decorator to create a computed property.
 
@@ -510,60 +611,105 @@ def computed_property(
     is computed the next time the property is read, not when the dependency
     changes.
 
+    So the signal means that a value you have read may have changed. To be told
+    about every change, a handler has to read the property each time it is called.
+    Also read it once before that, when everything it uses exists. Otherwise the
+    handler is only called again after something else has read the property, such as
+    a data recorder, and then recording the property changes what the model does::
+
+        class Sheep(Agent, HasEmitters):
+            energy = Observable()
+
+            @computed_property
+            def hungry(self):
+                return self.energy < 5
+
+            def __init__(self, model):
+                super().__init__(model)
+                self.energy = 10
+                self.observe("hungry", ObservableSignals.CHANGED, self.eat)
+                self.hungry  # read it once
+
+            def eat(self, signal):
+                if self.hungry:  # and in the handler
+                    self.energy += 6
+
     A computed property must not assign to an Observable it depends on; doing
     so raises ValueError (cyclical dependency).
 
-    Only the computation's own reads count as dependencies. A value read through
-    ``peek()``, and anything an observer reads while the computation sends a
-    signal, does not.
+    Only the computation's own reads count as dependencies, also those that raise
+    an error, so it can handle errors. A value read through ``peek()``, and anything
+    an observer reads while the computation sends a signal, does not.
 
     Args:
         func: The function to be decorated.
-        dependencies: Optional iterable of (observable_name, signal_type) tuples to explicitly track.
+        dependencies: Signals to depend on, next to the Observables that are read.
+            Each one is a tuple with the name of an Observable or emitter, followed
+            by the signals to follow. Without a signal, all of them are followed.
+
+            - ``("items", ListSignals.APPENDED)`` follows one signal
+            - ``("items", ListSignals.APPENDED, ListSignals.REMOVED)`` follows both
+            - ``("items",)`` or ``("items", ALL)`` follows every signal of ``items``
+
+    Raises:
+        TypeError: If a dependency is a string instead of a tuple.
     """
+    if isinstance(dependencies, str):
+        dependencies = (dependencies,)
+    dependencies = tuple(dependencies or ())
+    for dependency in dependencies:
+        if isinstance(dependency, str):
+            raise TypeError(
+                "Each dependency of a computed property has to be a tuple, such as "
+                f'[("price", ObservableSignals.CHANGED)]. Got {dependency!r}.'
+            )
 
     def decorator(computation_func):
-        key = f"_computed_{computation_func.__name__}"
-
         @functools.wraps(computation_func)
         def wrapper(self: HasEmitters):
-            if not hasattr(self, key):
+            state = getattr(self, wrapper.key, None)
+            if state is None or state.func is not computation_func:
+                current = getattr(type(self), wrapper.name, None)
+                if getattr(current, "fget", None) is not wrapper:
+                    # Read with super() by what overrides this property. This is part of
+                    # that computation, so what it depends on counts for that one.
+                    if dependencies and _EVALUATIONS and _EVALUATIONS[-1][2]:
+                        _EVALUATIONS[-1][0]._add_dependencies(self, dependencies)
+                    return computation_func(self)
                 state = ComputedState(
-                    self,
-                    computation_func.__name__,
-                    computation_func,
-                    dependencies=dependencies,
+                    self, wrapper.name, computation_func, dependencies=dependencies
                 )
-                setattr(self, key, state)
-            else:
-                state = getattr(self, key)
+                setattr(self, wrapper.key, state)
 
-            if state.is_dirty:
-                changed = False
-
-                # Check if an explicit dependency or a parent actually changed
-                if state.explicit_dependency_changed or not state.parents:
-                    changed = True
-                else:
-                    for parent, observations in state.parents.items():
-                        for attr, old_val in observations.items():
-                            current_val = getattr(parent, attr)
-                            if _has_changed(old_val, current_val):
-                                changed = True
-                                break
-                        if changed:
-                            break
-
-                if changed:
-                    state.evaluate()
+            if state.is_dirty or state.has_failed:
+                # This isn't a method, as another call for each property in a chain
+                # makes Python reach its recursion limit earlier.
+                try:
+                    state.raise_known_error()
+                    # Check if an explicit dependency or a parent actually changed.
+                    # After an error it is computed again in any case, so the error is
+                    # raised again.
+                    if (
+                        state.has_failed
+                        or state.explicit_dependency_changed
+                        or not state.parents
+                        or state._has_changed_reads()
+                    ):
+                        state.evaluate()
+                except Exception:
+                    _record_failed_read(self, wrapper.name)
+                    raise
 
                 state.is_dirty = False
 
             if _EVALUATIONS:
-                _record_read(self, computation_func.__name__, state.value)
+                _record_read(self, wrapper.name, state.value)
 
             return state.value
 
+        wrapper.name = computation_func.__name__
+        wrapper.key = f"_computed_{wrapper.name}"
+        wrapper.is_named = False
         return ComputedProperty(wrapper)
 
     if func is None:
@@ -627,7 +773,7 @@ class HasEmitters:
     # (observable_name, signal_type) -> {handler key: weak reference to handler}.
     # A dict keeps the order handlers subscribed in and makes unobserve a lookup;
     # see _handler_key for why the key is not the weak reference itself.
-    subscribers: dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]
+    _mesa_subscribers: dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]
     observables: dict[str, frozenset[SignalType]]
 
     _class_subscribers: ClassVar[
@@ -653,12 +799,25 @@ class HasEmitters:
     def __init__(self, *args, **kwargs) -> None:
         """Initialize a HasEmitters."""
         super().__init__(*args, **kwargs)
-        self.subscribers = defaultdict(dict)
+        self._mesa_subscribers = defaultdict(dict)
         self._batch_context = None
         self._unsent: dict[str, list[Message]] = {}
         self._suppress = False
         # Set by observe once a computed property depends on this object
         self._observed_by_computed = False
+
+    @property
+    def subscribers(self) -> dict[tuple[str, SignalType], dict[Hashable, weakref.ref]]:
+        """The subscribed handlers, by name and signal type. Only for inspection."""
+        return self._mesa_subscribers
+
+    @subscribers.setter
+    def subscribers(self, value) -> None:
+        raise AttributeError(
+            f"subscribers of a {type(self).__name__} can't be set, it holds the "
+            "handlers that listen to its signals. Use another name for your own "
+            "attribute."
+        )
 
     def __getstate__(self):
         """Return the state for pickle and deepcopy.
@@ -682,9 +841,9 @@ class HasEmitters:
             state if isinstance(state, tuple) else (state, None)
         )
         instance_state = dict(instance_state)
-        instance_state["subscribers"] = {
+        instance_state["_mesa_subscribers"] = {
             key: [handler for ref in refs.values() if (handler := ref()) is not None]
-            for key, refs in instance_state.get("subscribers", {}).items()
+            for key, refs in instance_state.get("_mesa_subscribers", {}).items()
         }
         instance_state["_unsent"] = {}
         return instance_state if slot_state is None else (instance_state, slot_state)
@@ -695,7 +854,7 @@ class HasEmitters:
             state if isinstance(state, tuple) else (state, None)
         )
         # The handlers in the state keep the subscribers alive while this runs.
-        instance_state["subscribers"] = defaultdict(
+        instance_state["_mesa_subscribers"] = defaultdict(
             dict,
             {
                 key: {
@@ -704,7 +863,7 @@ class HasEmitters:
                     )
                     for handler in handlers
                 }
-                for key, handlers in instance_state.get("subscribers", {}).items()
+                for key, handlers in instance_state.get("_mesa_subscribers", {}).items()
             },
         )
         self.__dict__.update(instance_state)
@@ -715,7 +874,7 @@ class HasEmitters:
         """Check if there are any subscribers for a given observable and signal type."""
         key = (name, signal_type)
 
-        if self.subscribers.get(key):
+        if self._mesa_subscribers.get(key):
             return True
         # Hot path: the chain is only walked once observe_class was used on this
         # class or a base. An empty dict skips hashing the key, and a plain loop
@@ -761,7 +920,7 @@ class HasEmitters:
         )
         handler = None
         self._register_observer(
-            self.subscribers, observable_name, signal_type, handler_ref
+            self._mesa_subscribers, observable_name, signal_type, handler_ref
         )
 
     @classmethod
@@ -805,7 +964,7 @@ class HasEmitters:
 
         """
         self._unregister_observer(
-            self.subscribers, observable_name, signal_type, handler
+            self._mesa_subscribers, observable_name, signal_type, handler
         )
 
     @classmethod
@@ -850,7 +1009,7 @@ class HasEmitters:
             name: name of the Observable to unsubscribe for all signal types
 
         """
-        self._clear_all_subscriptions(self.subscribers, name)
+        self._clear_all_subscriptions(self._mesa_subscribers, name)
 
     @classmethod
     def clear_all_class_subscriptions(cls, name: ObservableName):
@@ -890,8 +1049,12 @@ class HasEmitters:
             self._batch_context.capture(signal)
             # Marking a computed property dirty only clears its cached value, so
             # it is not delayed: the batch combines the signals to subscribers.
-            if self._observed_by_computed:
-                self._notify_marked(self._mark_computed_dirty(observable, signal_type))
+            if self._observed_by_computed and (
+                queued := self._queue_marked(
+                    self._mark_computed_dirty(observable, signal_type)
+                )
+            ):
+                self._send_marked(queued)
             return
 
         # because we are using a list of subscribers
@@ -909,8 +1072,11 @@ class HasEmitters:
         self._mesa_notify(signal)
 
     def _send_batched(self, name: str) -> None:
-        """Send what a batch still has to send for this name, before anything newer."""
-        for signal in self._unsent.pop(name, ()):
+        """Send unsent signals for this name before anything newer."""
+        while signals := self._unsent.get(name):
+            signal = signals.pop(0)
+            if not signals:
+                del self._unsent[name]
             if self._has_subscribers(name, signal.signal_type):
                 self._mesa_notify(signal, skip_computed=True)
 
@@ -923,24 +1089,27 @@ class HasEmitters:
             The states that were not dirty yet, each with its old value.
         """
         marked = []
-        for ref in self.subscribers.get((observable, signal_type), {}).values():
+        for ref in self._mesa_subscribers.get((observable, signal_type), {}).values():
             if _marks_computed_dirty(handler := ref()):
                 marked.extend(handler())
         return marked
 
     @staticmethod
-    def _notify_marked(marked: list[tuple[ComputedState, Any]]) -> None:
-        """Send the CHANGED signals of computed properties that were marked dirty."""
+    def _queue_marked(
+        marked: list[tuple[ComputedState, Any]],
+    ) -> list[tuple[HasEmitters, str, Message]]:
+        """Queue CHANGED signals for marked computed properties before handlers run."""
+        queued: list[tuple[HasEmitters, str, Message]] = []
         for state, old in marked:
             owner = state.owner
-            if owner._suppress:
+            # A handler that ran just before may have removed the owner
+            if owner is None or owner._suppress:
                 continue
             batch = owner._batch_context
-            if batch is None:
-                if owner._unsent:
-                    owner._send_batched(state.name)
-                if not owner._has_subscribers(state.name, ObservableSignals.CHANGED):
-                    continue
+            if batch is None and not owner._has_subscribers(
+                state.name, ObservableSignals.CHANGED
+            ):
+                continue
             signal = Message(
                 name=state.name,
                 owner=owner,
@@ -950,8 +1119,30 @@ class HasEmitters:
             if batch is not None:
                 batch.capture(signal)
             else:
-                # What depends on this state is in the list too
-                owner._mesa_notify(signal, skip_computed=True)
+                owner._unsent.setdefault(state.name, []).append(signal)
+                queued.append((owner, state.name, signal))
+        return queued
+
+    @staticmethod
+    def _discard_queued(queued: list[tuple[HasEmitters, str, Message]]) -> None:
+        """Remove any still-pending signals queued by an aborted notification."""
+        for owner, name, signal in queued:
+            if pending := owner._unsent.get(name):
+                remaining = [msg for msg in pending if msg is not signal]
+                if remaining:
+                    owner._unsent[name] = remaining
+                else:
+                    del owner._unsent[name]
+
+    @staticmethod
+    def _send_marked(queued: list[tuple[HasEmitters, str, Message]]) -> None:
+        """Send queued CHANGED signals for computed properties."""
+        try:
+            for owner, name, _ in queued:
+                owner._send_batched(name)
+        except BaseException:
+            HasEmitters._discard_queued(queued)
+            raise
 
     def _mesa_notify(self, signal: Message, *, skip_computed: bool = False):
         """Send out the signal.
@@ -965,30 +1156,40 @@ class HasEmitters:
         signal must contain name and type attributes because this is how observers are stored.
 
         """
-        marked = None
-        if not skip_computed:
+        queued = None
+        if (
+            not skip_computed
+            and self._observed_by_computed
             # Before any observer runs, so that none of them reads an outdated value
-            if self._observed_by_computed:
-                marked = self._mark_computed_dirty(signal.name, signal.signal_type)
-            if self._unsent:
+            and (marked := self._mark_computed_dirty(signal.name, signal.signal_type))
+        ):
+            queued = self._queue_marked(marked)
+
+        try:
+            if not skip_computed and self._unsent:
                 self._send_batched(signal.name)
 
-        # we put this into a helper method, so we can emit signals with other fields
-        # than the default ones in notify.
-        if _EVALUATIONS:
-            # Observers run while a computation is being evaluated. Their reads
-            # are not the computation's, but their writes are still checked.
-            computed, reads, _ = _EVALUATIONS[-1]
-            _EVALUATIONS.append((computed, reads, False))
-            try:
+            # we put this into a helper method, so we can emit signals with other fields
+            # than the default ones in notify.
+            if _EVALUATIONS:
+                # Observers run while a computation is being evaluated. Their reads
+                # are not the computation's, but their writes are still checked.
+                computed, reads, _ = _EVALUATIONS[-1]
+                _EVALUATIONS.append((computed, reads, False))
+                try:
+                    self._call_observers(signal)
+                finally:
+                    _EVALUATIONS.pop()
+            else:
                 self._call_observers(signal)
-            finally:
-                _EVALUATIONS.pop()
-        else:
-            self._call_observers(signal)
 
-        if marked:
-            self._notify_marked(marked)
+            if queued:
+                for owner, name, _ in queued:
+                    owner._send_batched(name)
+        except BaseException:
+            if queued:
+                self._discard_queued(queued)
+            raise
 
     def _call_observers(self, signal: Message):
         """Call the observers of a signal, except computed properties.
@@ -1003,7 +1204,10 @@ class HasEmitters:
         # Snapshot both levels before dispatch: changes made by any handler
         # take effect from the next signal.
         subscriptions = [
-            (self.subscribers, tuple(self.subscribers.get(key, {}).values()))
+            (
+                self._mesa_subscribers,
+                tuple(self._mesa_subscribers.get(key, {}).values()),
+            )
         ]
         # As in _has_subscribers, the class level is only looked at once
         # observe_class was used, and a loop is faster than a generator here.

@@ -135,7 +135,6 @@ from __future__ import annotations
 
 import atexit
 import os
-import re
 import socket
 import uuid
 import warnings
@@ -147,18 +146,12 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.ipc
 
+from mesa.experimental.data_collection.baserecorder import check_dataset_name
 from mesa.experimental.scenarios.store import RunId
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from typing import BinaryIO
-
-# Output names become directory names, so they must be safe path segments.
-# Reject anything outside this set rather than percent-encoding: the failure is
-# loud and per-run, legitimate outcome names are identifier-like, and encoding
-# would add a mapping that must round-trip through resume for no real use case.
-# Leading dot disallowed (no hidden dirs, no "." / ".."); dot/dash allowed after.
-_SAFE_OUTPUT_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 
 # Appended to every output's batch regardless of whether that output has an
 # explicit user schema (see DiskStreamWriter.schemas): identity columns are
@@ -542,7 +535,7 @@ class DiskStreamWriter:
         # output must not leave earlier outputs half-written for this run.)
         batches: dict[str, pa.RecordBatch] = {}
         for name, frame in outcome.items():
-            self._validate_name(name)
+            check_dataset_name(name, batches)
             batches[name] = self._to_batch(run_id, name, frame)
 
         # schema stability is part of validation: check every output's schema
@@ -562,21 +555,6 @@ class DiskStreamWriter:
                 self._sync_stream(name)
 
         return DiskReference(run_id)
-
-    @staticmethod
-    def _validate_name(name: str) -> None:
-        """Reject output names that are unsafe as path segments.
-
-        Raised as a plain ``ValueError``; ``_safe_call`` records it as a
-        ``WRITING`` failure. Kept a write-stage concern because the hazard is
-        the name becoming a directory, which is this module's doing.
-        """
-        if not isinstance(name, str) or not _SAFE_OUTPUT_NAME.match(name):
-            raise ValueError(
-                f"invalid output name {name!r}: must match "
-                f"{_SAFE_OUTPUT_NAME.pattern!r} (identifier-like; no path "
-                "separators, no leading dot)"
-            )
 
     def _full_schema(self, name: str) -> pa.Schema | None:
         """This output's fixed schema (user schema + identity columns), or None.

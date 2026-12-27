@@ -16,30 +16,31 @@ from mesa.experimental.scenarios.disk_writer import (
 )
 from mesa.experimental.scenarios.store import RunId
 
-# ============================================================
-# _validate_name
-# ============================================================
-
-
-@pytest.mark.parametrize("name", ["results", "results_v2", "results-2", "a.b", "A1"])
-def test_validate_name_accepts_identifier_like_names(name):
-    """Identifier-like output names, with dot/dash allowed after the first char, pass."""
-    DiskStreamWriter._validate_name(name)  # does not raise
-
-
-@pytest.mark.parametrize("name", ["../escape", "a/b", ".hidden", "", 123])
-def test_validate_name_rejects_unsafe_names(name):
-    """Path separators, a leading dot, an empty name, and non-strings are all rejected."""
-    with pytest.raises(ValueError, match="invalid output name"):
-        DiskStreamWriter._validate_name(name)
-
 
 def test_to_reference_rejects_unsafe_output_name(tmp_path):
     """An unsafe output name in the outcome dict is rejected before anything is written."""
     writer = DiskStreamWriter(tmp_path, session="s1")
 
-    with pytest.raises(ValueError, match="invalid output name"):
+    with pytest.raises(ValueError, match="can't be the name of a dataset"):
         writer.to_reference(RunId(0, -1), {"../escape": pd.DataFrame({"x": [1]})})
+
+    assert not (tmp_path / "outputs").exists()
+
+
+def test_to_reference_rejects_output_names_differing_only_in_case(tmp_path):
+    """Two outputs differing only in case collide on Windows and macOS.
+
+    A recorder rejects such dataset names, so the writer must too, before
+    writing either of them.
+    """
+    writer = DiskStreamWriter(tmp_path, session="s1")
+    outcome = {
+        "wealth": pd.DataFrame({"v": [1.0]}),
+        "Wealth": pd.DataFrame({"v": [2.0]}),
+    }
+
+    with pytest.raises(ValueError, match="only differs in case"):
+        writer.to_reference(RunId(0, -1), outcome)
 
     assert not (tmp_path / "outputs").exists()
 
@@ -263,7 +264,7 @@ def test_frame_with_identity_column_raises(tmp_path, column, in_index):
 
 @pytest.mark.parametrize("schema", [None, pa.schema([("state", pa.string())])])
 def test_chunked_text_column_is_written(tmp_path, schema):
-    """A text column in several chunks, as a DataRecorder returns it, is written."""
+    """A text column in several chunks, as a Recorder returns it, is written."""
     chunks = pa.chunked_array([["susceptible"], ["infected", None]])
     frame = pa.table({"state": chunks}).to_pandas(
         types_mapper={pa.string(): pd.ArrowDtype(pa.string())}.get
