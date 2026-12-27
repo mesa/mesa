@@ -416,6 +416,13 @@ def test_long_slider_label_leaves_room_for_the_slider(
         slider = page_session.locator(".v-input.v-slider", has_text=label)
         return slider.locator(".v-slider-track__background").bounding_box()["width"]
 
-    page_session.get_by_text(long).wait_for()
-    assert width(long) > 50
+    # The style can reach the page after the sliders, so wait for it to take effect
+    page_session.wait_for_function(
+        """() => {
+            const tracks = [...document.querySelectorAll(".v-slider-track__background")];
+            return tracks.length === 2
+                && tracks.every((track) => track.getBoundingClientRect().width > 50);
+        }""",
+        timeout=10_000,
+    )
     assert width(short) > width(long)
