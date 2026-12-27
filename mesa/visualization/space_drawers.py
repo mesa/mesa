@@ -1095,14 +1095,26 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
     def _get_unique_segments(self):
         """Extract unique edges from the polygons already clipped by VoronoiGrid."""
-        unique_segments = set()
-        for cell in self.space.all_cells.cells:
-            vertices = [tuple(v) for v in cell.polygon]
-            for p1, p2 in pairwise([*vertices, vertices[0]]):
-                # Sort to avoid duplicate segments going in opposite directions
-                unique_segments.add(tuple(sorted((p1, p2))))
+        # Cells calculate a shared edge separately, so its coordinates can differ in
+        # the last digits. Compare them rounded, relative to the size of the grid.
+        bounds = np.asarray(self.space.bounds, dtype=float)
+        origin = bounds[:, 0]
+        size = np.ptp(bounds, axis=1).max() or 1.0
 
-        return list(unique_segments)
+        unique_segments = {}
+        for cell in self.space.all_cells.cells:
+            polygon = np.asarray(cell.polygon)
+            vertices = [tuple(v) for v in polygon]
+            keys = [tuple(k) for k in np.round((polygon - origin) / size, 9)]
+            for (p1, k1), (p2, k2) in pairwise(
+                [*zip(vertices, keys), (vertices[0], keys[0])]
+            ):
+                # Sort to avoid duplicate segments going in opposite directions
+                unique_segments.setdefault(
+                    tuple(sorted((k1, k2))), tuple(sorted((p1, p2)))
+                )
+
+        return list(unique_segments.values())
 
     def draw_matplotlib(self, ax=None, **draw_space_kwargs):
         """Draw the Voronoi diagram using matplotlib.
