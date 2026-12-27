@@ -820,7 +820,9 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         edge_positions = edge_positions[
             ["x_source", "y_source", "x_target", "y_target"]
         ]
-        nodes_df["node"] = nodes_df["node"].map(convert_to_vega_value)
+        # From the original nodes, because pandas stores IntEnum and StrEnum members as
+        # plain numbers and strings
+        nodes_df["node"] = [convert_to_vega_value(node) for node in self.pos]
 
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
