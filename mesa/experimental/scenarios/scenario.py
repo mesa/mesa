@@ -7,7 +7,7 @@ import dataclasses
 import sys
 import warnings
 from collections import defaultdict
-from functools import partial
+from functools import cached_property, partial
 from itertools import count
 from typing import Any, ClassVar
 
@@ -357,6 +357,13 @@ class Scenario:
         that were set by ``__post_init__``, or a parameter that the class had when the
         scenario was saved. Those are kept, unless ``__post_init__`` sets them again.
         """
+        # The value of a cached_property is computed again if it is needed, because the
+        # parameters that it uses may have changed
+        parameters = {
+            name: value
+            for name, value in parameters.items()
+            if not isinstance(getattr(cls, name, None), cached_property)
+        }
         fields = cls._get_fields()
         accepted = {f.name for f in fields if f.init} if fields else set(parameters)
         # A scenario that was saved earlier can have a seed, which did nothing

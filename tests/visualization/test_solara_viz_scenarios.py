@@ -1,5 +1,7 @@
 """Test Solara visualizations with Scenarios."""
 
+import functools
+
 import ipyvuetify as vw
 import numpy as np
 import pytest
@@ -423,3 +425,31 @@ def test_reset_computes_derived_attributes_again():
     )
 
     assert kwargs["scenario"].area == 400
+
+
+@pytest.mark.parametrize("declares_parameter", [True, False])
+def test_reset_computes_a_cached_property_again(declares_parameter):
+    """A cached_property follows the new parameters after a reset."""
+
+    class City(Scenario):
+        if declares_parameter:
+            people: int = 10
+
+        @functools.cached_property
+        def double(self):
+            return 2 * self.people
+
+    class Town(mesa.Model):
+        def __init__(self, scenario):
+            super().__init__(scenario=scenario)
+
+    model = Town(City(rng=42, people=10))
+    assert model.scenario.double == 20
+
+    kwargs = _build_model_init_kwargs(
+        model,
+        {"people": 50, "rng": 1},
+        add_scenario_when_empty=False,
+        require_model_accepts_scenario=False,
+    )
+    assert kwargs["scenario"].double == 100
