@@ -63,6 +63,3 @@ The experimental examples are built on Mesa APIs that live under `mesa.experimen
 
 ### [Alliance Formation Model](advanced/alliance_formation)
 Demonstrates `mesa.experimental.meta_agents`: agents form alliances through a game-theoretic process, and the resulting alliances become meta-agents that can themselves form higher-level alliances.
-
-### [Tram Route Model](experimental/tram_model)
-Demonstrates continuous motion with scheduled events: a tram accelerates, coasts, brakes and dwells its way along a route, with every transition solved for analytically and scheduled on the event queue rather than polled for on each tick.
