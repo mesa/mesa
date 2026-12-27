@@ -1073,6 +1073,66 @@ def test_removing_a_copy_of_an_agent_leaves_the_table_alone():
     assert agents[1].energy == 1.0
 
 
+def test_removing_original_agent_preserves_copy_column_values():
+    """Removing the original must not redirect a shallow copy to another agent's row."""
+    model = Model(rng=1)
+    alice = _Forager(model, 100.0)
+    bob = _Forager(model, 50.0)
+
+    twin = copy.copy(alice)
+    alice.remove()
+
+    assert twin.energy == 100.0
+    assert twin.wealth == 0.0
+
+    twin.energy = 0.0
+    assert bob.energy == 50.0
+
+
+def test_multiple_shallow_copies_keep_and_detach_column_values():
+    """Copies share values until individually removed."""
+    model = Model(rng=1)
+    alice = _Forager(model, 100.0)
+    bob = _Forager(model, 50.0)
+
+    twin = copy.copy(alice)
+    triplet = copy.copy(twin)
+
+    alice.remove()
+
+    assert twin.energy == 100.0
+    assert triplet.energy == 100.0
+
+    twin.energy = 75.0
+    assert triplet.energy == 75.0
+
+    twin.remove()
+    triplet.energy = 25.0
+
+    assert twin.energy == 75.0
+    assert triplet.energy == 25.0
+    assert bob.energy == 50.0
+
+
+def test_deepcopy_preserves_shallow_copies_of_agents():
+    """A shallow copy keeps its shared row after the model is deep-copied."""
+    model = Model(rng=1)
+    alice = _Forager(model, 100.0)
+    bob = _Forager(model, 50.0)
+    model.twin = copy.copy(alice)
+
+    clone = copy.deepcopy(model)
+    alice_clone = next(a for a in clone.agents if a.unique_id == alice.unique_id)
+    bob_clone = next(a for a in clone.agents if a.unique_id == bob.unique_id)
+    twin_clone = clone.twin
+
+    alice_clone.remove()
+
+    assert twin_clone.energy == 100.0
+    twin_clone.energy = 0.0
+    assert bob_clone.energy == 50.0
+
+
 def test_agents_with_their_own_getstate_keep_their_rows():
     """A copied model re-links agents whose own state leaves out private attributes."""
 

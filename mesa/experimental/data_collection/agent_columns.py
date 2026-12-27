@@ -36,8 +36,21 @@ if TYPE_CHECKING:
 
 __all__ = ["AgentColumn", "AgentTable", "AgentTables", "declared_columns"]
 
-# Key in an agent's __dict__ for its row: (the table's columns, row index).
+# Key in an agent's __dict__ for its row.
 _ROW = "_mesa_column_row"
+
+
+class _AgentColumnRow:
+    """Shared reference to an agent's column row."""
+
+    __slots__ = ("columns", "index", "owner", "values")
+
+    def __init__(self, columns, index, owner):
+        self.columns = columns
+        self.index = index
+        self.owner = owner
+        self.values = None
+
 
 _NO_DEFAULT = object()
 
@@ -205,8 +218,9 @@ class AgentColumn:
         state = agent.__dict__
         row = state.get(_ROW)
         if row is not None:
-            columns, index = row
-            return columns[self.name].item(index)
+            if row.values is not None:
+                return row.values.get(self.name, self.default)
+            return row.columns[self.name].item(row.index)
         if self.name is None:
             raise self._added_late()
         return state.get(self.name, self.default)
@@ -222,9 +236,11 @@ class AgentColumn:
         if row is not None:
             if (exact := self._exact_type) is not None and value.__class__ is not exact:
                 value = self._checked(value)
-            columns, index = row
             try:
-                columns[self.name][index] = value
+                if row.values is not None:
+                    row.values[self.name] = value
+                else:
+                    row.columns[self.name][row.index] = value
             except (TypeError, ValueError, OverflowError) as e:
                 raise self._cannot_store(value) from e
         elif self.name is None:
@@ -523,7 +539,7 @@ class _ClassTable:
             state.pop(name, None)
         self.unique_ids[index] = agent.unique_id
         self.agents.append(agent)
-        state[_ROW] = (self.columns, index)
+        state[_ROW] = _AgentColumnRow(self.columns, index, agent)
         self.version += 1
 
     def remove(self, agent: Agent) -> None:
@@ -534,24 +550,42 @@ class _ClassTable:
         """
         state = agent.__dict__
         row = state.get(_ROW)
-        if row is None or row[0] is not self.columns:
+        if row is None:
             raise ValueError(f"{agent!r} has no row in {self!r}")
-        index = row[1]
-        for name, array in self.columns.items():
-            state[name] = array.item(index)
+
+        if row.values is not None:
+            state.update(row.values)
+            del state[_ROW]
+            return
+
+        if row.columns is not self.columns:
+            raise ValueError(f"{agent!r} has no row in {self!r}")
+
+        index = row.index
+
+        if row.owner is not agent:
+            # Detach a shallow copy without changing the original's row.
+            for name, array in self.columns.items():
+                state[name] = array.item(index)
+            del state[_ROW]
+            return
+
+        # Preserve the row for shallow copies when its owner is removed.
+        row.values = {name: array.item(index) for name, array in self.columns.items()}
+        state.update(row.values)
+        row.columns = None
+        row.owner = None
         del state[_ROW]
 
         last = len(self.agents) - 1
-        if index > last or self.agents[index] is not agent:
-            # a copy.copy() of an agent: the row belongs to the original
-            return
         if index != last:
             moved = self.agents[last]
             for array in self.columns.values():
                 array[index] = array[last]
             self.unique_ids[index] = self.unique_ids[last]
             self.agents[index] = moved
-            moved.__dict__[_ROW] = (self.columns, index)
+            moved.__dict__[_ROW].index = index
+
         self.agents.pop()
         self.version += 1
 
@@ -567,7 +601,14 @@ class _ClassTable:
         """
         self.__dict__.update(state)
         for index, agent in enumerate(self.agents):
-            agent.__dict__[_ROW] = (self.columns, index)
+            row = agent.__dict__.get(_ROW)
+            if row is None:
+                row = _AgentColumnRow(self.columns, index, agent)
+                agent.__dict__[_ROW] = row
+            else:
+                row.columns = self.columns
+                row.index = index
+                row.owner = agent
 
 
 class AgentTable[A: Agent]:
