@@ -406,71 +406,8 @@ class MatplotlibBackend(AbstractRenderer):
             else:
                 regular_markers.append(mark)
 
-        if image_markers:
-            # The size of an image depends on the final size of the axes
-            self.ax.get_figure().draw_without_rendering()
-
-        # AnnotationBbox only accepts properties it has a setter for, while
-        # arguments such as cmap are meant for scatter
-        image_kwargs = {
-            key: value
-            for key, value in kwargs.items()
-            if callable(getattr(AnnotationBbox, f"set_{key}", None))
-        }
-
-        scatter_mask = np.ones(len(marker), dtype=bool)
-        for mark in image_markers:
-            if mark not in image_cache:
-                image = Image.open(mark)
-                base_zoom = self._get_zoom_factor(self.ax, image)
-                image_cache[mark] = {
-                    "image": image,
-                    "base_zoom": base_zoom,
-                    "offset_images": {},
-                }
-
-            cache_entry = image_cache[mark]
-            mask_marker = marker_ids == codes[mark]
-            scatter_mask[mask_marker] = False
-
-            unique_sizes = np.unique(msize[mask_marker])
-
-            for m_size in unique_sizes:
-                size_marker_mask = mask_marker & (msize == m_size)
-
-                unique_zorders = np.unique(zorder[size_marker_mask])
-                unique_alphas = np.unique(malpha[size_marker_mask])
-
-                for z_order in unique_zorders:
-                    for m_alpha in unique_alphas:
-                        cache_key = (m_size, m_alpha)
-
-                        if cache_key not in cache_entry["offset_images"]:
-                            im = OffsetImage(
-                                cache_entry["image"],
-                                zoom=cache_entry["base_zoom"] * m_size,
-                                alpha=m_alpha,
-                            )
-                            im.image.axes = self.ax
-                            cache_entry["offset_images"][cache_key] = im
-
-                        im = cache_entry["offset_images"][cache_key]
-
-                        final_mask = (
-                            (zorder == z_order) & (malpha == m_alpha) & size_marker_mask
-                        )
-                        positions = loc[final_mask]
-
-                        for x, y in positions:
-                            ab = AnnotationBbox(
-                                im,
-                                (x, y),
-                                frameon=False,
-                                pad=0.0,
-                                zorder=z_order,
-                                **image_kwargs,
-                            )
-                            self._drawn_artists.add(self.ax.add_artist(ab))
+        image_ids = [codes[mark] for mark in image_markers]
+        scatter_mask = ~np.isin(marker_ids, image_ids)
 
         numeric_color_norm = None
         numeric_color_map = None
@@ -576,6 +513,71 @@ class MatplotlibBackend(AbstractRenderer):
                 UserWarning,
                 stacklevel=2,
             )
+
+        if image_markers:
+            # The size of an image depends on the final size of the axes, so the
+            # colorbar has to be there already
+            self.ax.get_figure().draw_without_rendering()
+
+        # AnnotationBbox only accepts properties it has a setter for, while
+        # arguments such as cmap are meant for scatter
+        image_kwargs = {
+            key: value
+            for key, value in kwargs.items()
+            if callable(getattr(AnnotationBbox, f"set_{key}", None))
+        }
+
+        for mark in image_markers:
+            if mark not in image_cache:
+                image = Image.open(mark)
+                base_zoom = self._get_zoom_factor(self.ax, image)
+                image_cache[mark] = {
+                    "image": image,
+                    "base_zoom": base_zoom,
+                    "offset_images": {},
+                }
+
+            cache_entry = image_cache[mark]
+            mask_marker = marker_ids == codes[mark]
+
+            unique_sizes = np.unique(msize[mask_marker])
+
+            for m_size in unique_sizes:
+                size_marker_mask = mask_marker & (msize == m_size)
+
+                unique_zorders = np.unique(zorder[size_marker_mask])
+                unique_alphas = np.unique(malpha[size_marker_mask])
+
+                for z_order in unique_zorders:
+                    for m_alpha in unique_alphas:
+                        cache_key = (m_size, m_alpha)
+
+                        if cache_key not in cache_entry["offset_images"]:
+                            im = OffsetImage(
+                                cache_entry["image"],
+                                zoom=cache_entry["base_zoom"] * m_size,
+                                alpha=m_alpha,
+                            )
+                            im.image.axes = self.ax
+                            cache_entry["offset_images"][cache_key] = im
+
+                        im = cache_entry["offset_images"][cache_key]
+
+                        final_mask = (
+                            (zorder == z_order) & (malpha == m_alpha) & size_marker_mask
+                        )
+                        positions = loc[final_mask]
+
+                        for x, y in positions:
+                            ab = AnnotationBbox(
+                                im,
+                                (x, y),
+                                frameon=False,
+                                pad=0.0,
+                                zorder=z_order,
+                                **image_kwargs,
+                            )
+                            self._drawn_artists.add(self.ax.add_artist(ab))
 
         # scatter takes a single marker, so agents are drawn together and then each
         # gets the path of its own marker. It colors filled and unfilled markers

@@ -758,7 +758,7 @@ def test_matplotlib_preserves_image_marker_order(tmp_path):
             plt.close(renderer.canvas.figure)
 
 
-@pytest.mark.parametrize("colorbar", [False, True])
+@pytest.mark.parametrize("colorbar", [None, "layer", "agents"])
 @pytest.mark.parametrize("dpi", [72, 100, 200])
 def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
     """An image of size 100 fills its cell from the first drawing on, at any dpi."""
@@ -768,13 +768,21 @@ def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
     # A colorbar only makes the cells of a wide grid smaller
     model.grid = OrthogonalMooreGrid((12, 3), random=model.random)
     model.grid.create_property_layer("sugar", default_value=1.0)
-    CellAgent(model).cell = model.grid[1, 1]
+    image_agent, numeric_agent = CellAgent(model), CellAgent(model)
+    image_agent.cell = model.grid[1, 1]
+    numeric_agent.cell = model.grid[2, 1]
+
+    def portray(agent):
+        if agent is image_agent:
+            return AgentPortrayalStyle(marker=str(path), size=100)
+        return AgentPortrayalStyle(color=1.0)
+
     with plt.rc_context({"figure.dpi": dpi}):
         renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
-            lambda agent: AgentPortrayalStyle(marker=str(path), size=100)
+            portray, colorbar=colorbar == "agents"
         )
     renderer.setup_property_layer(
-        PropertyLayerStyle(colormap="viridis", colorbar=colorbar)
+        PropertyLayerStyle(colormap="viridis", colorbar=colorbar == "layer")
     )
 
     def draw_in_app():
