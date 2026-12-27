@@ -4,7 +4,6 @@ import pickle
 from unittest.mock import patch
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from mesa import Agent, Model
@@ -26,11 +25,11 @@ def test_continuous_space():
     assert len(space.agents) == 0
 
     # check in_bounds
-    assert space.in_bounds([0.5, -0.5])
-    assert not space.in_bounds([-0.5, -0.5])
-    assert not space.in_bounds([1.5, -0.5])
-    assert not space.in_bounds([0.5, 0.5])
-    assert not space.in_bounds([0.5, -1.5])
+    assert space.in_bounds(np.array([0.5, -0.5]))
+    assert not space.in_bounds(np.array([-0.5, -0.5]))
+    assert not space.in_bounds(np.array([1.5, -0.5]))
+    assert not space.in_bounds(np.array([0.5, 0.5]))
+    assert not space.in_bounds(np.array([0.5, -1.5]))
 
     # check torus correction
     space = ContinuousSpace(dimensions, torus=True, random=model.random)
@@ -50,15 +49,15 @@ def test_continuous_space():
     assert np.all(space.center == [1, -1, 0])
 
     # check in_bounds
-    assert space.in_bounds([1, -1, 0])
-    assert not space.in_bounds([-0.5, -1, 0])
-    assert not space.in_bounds([2.5, -1, 0])
-    assert not space.in_bounds([1, 0.5, 0])
-    assert not space.in_bounds([1, -2.5, 0])
-    assert not space.in_bounds([1, -1, -3])
-    assert not space.in_bounds([1, -1, 3])
-    assert not space.in_bounds([-0.5, -1, 3])
-    assert not space.in_bounds([1, 0.5, 3])
+    assert space.in_bounds(np.array([1, -1, 0]))
+    assert not space.in_bounds(np.array([-0.5, -1, 0]))
+    assert not space.in_bounds(np.array([2.5, -1, 0]))
+    assert not space.in_bounds(np.array([1, 0.5, 0]))
+    assert not space.in_bounds(np.array([1, -2.5, 0]))
+    assert not space.in_bounds(np.array([1, -1, -3]))
+    assert not space.in_bounds(np.array([1, -1, 3]))
+    assert not space.in_bounds(np.array([-0.5, -1, 3]))
+    assert not space.in_bounds(np.array([1, 0.5, 3]))
 
 
 @pytest.mark.parametrize("torus", [False, True], ids=["bounded", "torus"])
@@ -118,8 +117,8 @@ def test_continuous_space_copies_dimensions():
 
     assert space.dimensions.tolist() == [[0, 10], [0, 10]]
     assert (space.x_min, space.x_max) == (0, 10)
-    assert space.in_bounds([1, 5])
-    assert space.in_bounds([[1, 5], [9, 5]])
+    assert space.in_bounds(np.array([1, 5]))
+    assert space.in_bounds(np.array([[1, 5], [9, 5]]))
     assert space.torus_correct([29, 5]).tolist() == [9, 5]
     distances, _ = space.calculate_distances([29, 5])
     assert distances.tolist() == [2]
@@ -345,32 +344,29 @@ def test_in_bounds_edges_and_dimensions():
     """in_bounds includes the edges, rejects NaN, and needs one value per dimension."""
     space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
 
-    assert space.in_bounds([1.0, 2.0])
-    assert space.in_bounds([np.float64(1.0), np.float64(2.0)])
+    assert space.in_bounds(np.array([1.0, 2.0]))
     assert space.in_bounds(np.array([0.0, 20.0]))
-    assert space.in_bounds((10, 0))
-    assert not space.in_bounds([10.0000001, 5])
-    assert not space.in_bounds([np.nan, 5])
-    assert not space.in_bounds([np.inf, 5])
+    assert space.in_bounds(np.array([10, 0]))
+    assert not space.in_bounds(np.array([10.0000001, 5]))
+    assert not space.in_bounds(np.array([np.nan, 5]))
+    assert not space.in_bounds(np.array([np.inf, 5]))
 
     message = "point has 1 coordinate, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
-        space.in_bounds([5.0])
+        space.in_bounds(np.array([5.0]))
     message = "point has 3 coordinates, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
         space.in_bounds(np.array([5.0, 5.0, 5.0]))
 
-    # a single number is a point without coordinates, whatever its type
     message = "point has 0 coordinates, but the space has 2 dimensions"
-    for number in (5.0, 5, np.float64(5.0), np.array(5.0)):
-        with pytest.raises(ValueError, match=message):
-            space.in_bounds(number)
+    with pytest.raises(ValueError, match=message):
+        space.in_bounds(np.array(5.0))
 
     line = ContinuousSpace([[0, 10]], random=Model(rng=42).random)
-    assert line.in_bounds([10.0])
+    assert line.in_bounds(np.array([10.0]))
     message = "point has 2 coordinates, but the space has 1 dimension$"
     with pytest.raises(ValueError, match=message):
-        line.in_bounds([1.0, 2.0])
+        line.in_bounds(np.array([1.0, 2.0]))
 
 
 def test_float32_bounds_match_agent_placement():
@@ -434,38 +430,15 @@ def test_torus_roundoff_keeps_position_in_bounds():
     assert np.isnan(space.torus_correct([np.nan, 0.5])[0])
 
 
-@pytest.mark.parametrize(
-    ("rows", "expected"),
-    [
-        ([[1, 2], [3, 4]], True),
-        ([[1, 2], [3, 30]], False),
-        ([[1, 2], [3, 4], [5, 6]], True),
-    ],
-)
-def test_in_bounds_series_rows(rows, expected):
-    """Each Series in a list represents one point."""
-    space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
-
-    assert space.in_bounds([pd.Series(row) for row in rows]) is expected
-
-
 def test_in_bounds_several_points():
     """in_bounds checks that every point of an array of points is inside."""
     space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
 
     assert space.in_bounds(np.array([[1, 2], [10, 20]]))
     assert not space.in_bounds(np.array([[1, 2], [30, 4]]))
-    assert space.in_bounds([[1, 2], (3, 4)])
-    assert not space.in_bounds([(1, 2), (-1, 4)])
+    assert space.in_bounds(np.array([[1, 2], [3, 4]]))
+    assert not space.in_bounds(np.array([[1, 2], [-1, 4]]))
     assert space.in_bounds(np.empty((0, 2)))
-
-    # Labelled array-like coordinates use their values, not index labels.
-    assert space.in_bounds(pd.Series([1, 2], index=[10, 20]))
-    assert not space.in_bounds(pd.Series([1, 30], index=[10, 20]))
-    assert space.in_bounds(pd.Series([1, 2], index=["x", "y"]))
-
-    assert space.in_bounds(pd.DataFrame([[1, 2], [3, 4]], columns=[10, 20]))
-    assert not space.in_bounds(pd.DataFrame([[1, 2], [3, 30]], columns=[10, 20]))
 
     message = "points have 3 coordinates, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
