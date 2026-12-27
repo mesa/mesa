@@ -148,12 +148,12 @@ class GridCell(Cell):
 class Grid(DiscreteSpace[T]):
     """Base class for all grid classes.
 
+    See :class:`~mesa.discrete_space.discrete_space.DiscreteSpace` for the attributes that all
+    discrete spaces share.
+
     Attributes:
         dimensions (Sequence[int]): the dimensions of the grid
-        property_layers (dict[str, np.ndarray]): array-based cell properties
         torus (bool): whether the grid is a torus
-        capacity (int): the capacity of a grid cell
-        random (Random): the random number generator
         _try_random (bool): whether to get empty cell be repeatedly trying random cell
 
     Notes:
