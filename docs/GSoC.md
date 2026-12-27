@@ -1,7 +1,7 @@
 # GSoC at Mesa — Candidates Guide
 
 ## What is Mesa?
-Mesa is an open source Python library for agent-based modeling (ABM), ideal for simulating complex systems and exploring emergent behaviors. It lets you quickly build models using core components (e.g., spatial grids, schedulers) or custom implementations, visualize them in a browser, and analyze results with Python’s data tools. The goal: make simulations accessible so we can better understand and tackle complex problems.
+Mesa is an open source Python library for agent-based modeling (ABM), ideal for simulating complex systems and exploring emergent behaviors. It lets you quickly build models using core components (e.g., spatial grids, event scheduling) or custom implementations, visualize them in a browser, and analyze results with Python’s data tools. The goal: make simulations accessible so we can better understand and tackle complex problems.
 
 ## Mesa and GSoC
 Mesa has participated in Google Summer of Code since 2024 and has had 7 contributors to date.

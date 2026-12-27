@@ -48,6 +48,7 @@ from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider
 from mesa.visualization.utils import (
     _MARKER_ZOOM,
+    check_altair_row_limit,
     force_update,
     get_marker_zoom,
     update_counter,
@@ -227,18 +228,6 @@ def SolaraViz(
                 min=1,
                 max=100,
             )
-            if reactive_use_threads.value:
-                solara.Text("Increase play interval to avoid skipping plots")
-
-            def set_reactive_use_threads(value):
-                reactive_use_threads.set(value)
-
-            solara.Checkbox(
-                label="Use Threads",
-                value=reactive_use_threads,
-                on_value=set_reactive_use_threads,
-            )
-
             ModelController(
                 model,
                 renderer=renderer,
@@ -340,6 +329,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
     if not isinstance(chart, alt.Chart | alt.LayerChart):
         # A chart from post_process that is placed side by side or stacked
         # (hconcat, vconcat) has no single plot to size, so draw it as it is.
+        check_altair_row_limit(chart)
         solara.FigureAltair(chart, on_click=None, on_hover=None)
         return
 
@@ -366,6 +356,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
             zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
             for param in chart.params
         ]
+    check_altair_row_limit(chart)
     solara.FigureAltair(
         chart,
         on_click=None,
@@ -408,9 +399,7 @@ def SpaceRendererComponent(
         ]
 
         # Remove duplicate colorbars from the canvas
-        for cbar in renderer.backend_renderer._active_colorbars:
-            cbar.remove()
-        renderer.backend_renderer._active_colorbars.clear()
+        renderer.backend_renderer._remove_colorbars()
 
         # Chain them together into a single iterable
         for artist in itertools.chain.from_iterable(all_artists):
@@ -418,10 +407,11 @@ def SpaceRendererComponent(
 
         if renderer._structure_enabled:
             renderer.draw_structure()
-        if renderer.agent_portrayal is not None:
-            renderer.draw_agents()
+        # The same order as in SpaceRenderer.render()
         if renderer.property_layer_portrayal is not None:
             renderer.draw_property_layer()
+        if renderer.agent_portrayal is not None:
+            renderer.draw_agents()
 
         if renderer.post_process:
             renderer.post_process(renderer.canvas)
@@ -643,7 +633,12 @@ def _build_model_init_kwargs(
             # A model takes its rng from the scenario when it gets one.
             if "rng" in kwargs:
                 scenario_kwargs["rng"] = kwargs.pop("rng")
-            kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
+            if isinstance(model_parameters.get("scenario"), Scenario):
+                scenario_kwargs.setdefault("rng", scenario.rng)
+            rng = scenario_kwargs.pop("rng", None)
+            kwargs["scenario"] = scenario_class._create_from(
+                {**dict(scenario), **scenario_kwargs}, rng=rng
+            )
     else:
         kwargs = {**model_parameters}
 
@@ -679,6 +674,7 @@ def ModelController(
     if model_parameters is None:
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
+    use_threads = solara.use_reactive(use_threads)
     visualization_pause_event = solara.use_memo(threading.Event, [])
     # The Step button and the play loop step the same model from different threads
     step_lock = solara.use_memo(threading.Lock, [])
@@ -808,6 +804,16 @@ def ModelController(
     def do_play_pause():
         """Toggle play/pause."""
         playing.value = not playing.value
+
+    if use_threads.value:
+        solara.Text("Increase play interval to avoid skipping plots")
+
+    # Changing this during a play freezes the view or causes a render loop (#4704)
+    solara.Checkbox(
+        label="Use Threads",
+        value=use_threads,
+        disabled=playing.value and running.value,
+    )
 
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
@@ -996,6 +1002,8 @@ def UserInputs(user_params, on_change=None):
         user_params: Dictionary with options for the input, including label, min and max values, and other fields specific to the input type.
         on_change: Function to be called with (name, value) when the value of an input changes.
     """
+    solara.Style(_SLIDER_LABEL_CSS)
+
     for name, options in user_params.items():
 
         def change_handler(value, name=name):
@@ -1073,6 +1081,19 @@ def UserInputs(user_params, on_change=None):
             )
         else:
             raise ValueError(f"{input_type} is not a supported input type")
+
+
+# A slider's label takes all the width it wants, and the slider gets what is left.
+# Wrap a long label instead, so that it can't push the slider out of the sidebar.
+_SLIDER_LABEL_CSS = """
+.v-input.v-slider {
+    grid-template-columns: fit-content(65%) minmax(0, 1fr) max-content;
+}
+.v-input.v-slider .v-slider__label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+"""
 
 
 # Space views are drawn as images at their natural size. Scale them down to fit

@@ -1742,7 +1742,7 @@ class TestEventGeneratorPickle:
     def test_getstate_setstate_with_none(self):
         state = {
             "_fn_strong": None,
-            "_agent_strong": None,
+            "_agent_ref": None,
             "function": None,
             "schedule": Schedule(interval=1.0),
             "priority": Priority.DEFAULT,

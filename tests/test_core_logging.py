@@ -182,12 +182,21 @@ def test_stop_between_runs_is_logged(debug):
     assert messages(debug, logging.INFO)[-1] == "t=1.0 stop() ended the run"
 
 
-def test_stepping_by_hand_logs_nothing_at_info(info):
-    """Calling step() in a loop stays silent at INFO."""
+def test_a_refused_run_logs_nothing(info):
+    """A run that doesn't start is not logged as if it did."""
     model = Clock()
-    for _ in range(5):
-        model.step()
-    assert model.ticks == 5
+    model.run_until(2)
+    info.records.clear()
+    with pytest.warns(RuntimeWarning, match="earlier than current time"):
+        model.run_until(1)
+    assert info.records == []
+
+    model.stop()
+    info.records.clear()
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.run_until(5)
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.run_for(1)
     assert info.records == []
 
 
