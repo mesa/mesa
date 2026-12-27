@@ -791,6 +791,29 @@ def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
         assert image.width == pytest.approx(right - left, rel=1e-3)
 
 
+def test_matplotlib_image_markers_without_structure(tmp_path):
+    """Images get the same view as regular markers when no structure is drawn."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    limits = []
+    for marker in ("o", str(path)):
+        model = Model(rng=42)
+        model.grid = OrthogonalMooreGrid((10, 5), random=model.random)
+        for cell in (model.grid[2, 1], model.grid[9, 4]):
+            CellAgent(model).cell = cell
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda agent, marker=marker: AgentPortrayalStyle(marker=marker, size=100)
+        )
+        ax = renderer.draw_agents()
+        limits.append((ax.get_xlim(), ax.get_ylim()))
+        plt.close(renderer.canvas.figure)
+
+    assert limits[1] == limits[0]
+    image = ax.artists[0].offsetbox.get_window_extent()
+    (left, _), (right, _) = ax.transData.transform([(0.5, 1), (1.5, 1)])
+    assert image.width == pytest.approx(right - left, rel=1e-3)
+
+
 def test_matplotlib_backend_draw_agents():
     """Test drawing agents."""
     mb = MatplotlibBackend(space_drawer=MagicMock())
