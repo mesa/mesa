@@ -3,6 +3,7 @@
 import copy
 import dataclasses
 import functools
+import inspect
 import json
 import pickle
 from typing import ClassVar
@@ -1105,6 +1106,42 @@ def test_scenario_with_a_parent_that_is_no_scenario():
     assert dict(Fast(rng=42, size=1)) == {"speed": 5.0, "size": 1, "people": 10}
     with pytest.raises(TypeError, match="needs a value for 'size'"):
         City(rng=42)
+
+
+def test_scenario_signature():
+    """It shows the parameters of the class instead of ``**kwargs``."""
+
+    class City(Scenario):
+        people: int
+        tax: float = 0.2
+        limit: ClassVar[int] = 5
+        roads: list = dataclasses.field(default_factory=list)
+        version: int = dataclasses.field(default=1, init=False)
+
+    class Town(City):
+        tax = 0.5
+
+    class Plain(Scenario):
+        pass
+
+    class Own(Scenario):
+        people: int = 10
+
+        def __init__(self, people, **kwargs):
+            super().__init__(people=people, **kwargs)
+
+    ids = ["rng", "scenario_id", "replication_id"]
+    for scenario_class in (Scenario, Plain):
+        assert list(inspect.signature(scenario_class).parameters) == [*ids, "kwargs"]
+    assert str(inspect.signature(Own)) == "(people, **kwargs)"
+
+    for scenario_class, tax in ((City, 0.2), (Town, 0.5)):
+        signature = inspect.signature(scenario_class)
+        assert list(signature.parameters) == [*ids, "people", "tax", "roads"]
+        assert signature.parameters["people"].default is inspect.Parameter.empty
+        assert signature.parameters["people"].annotation is int
+        assert signature.parameters["tax"].default == tax
+        assert "roads: list = <factory>" in str(signature)
 
 
 def test_scenario_repr():

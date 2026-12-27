@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import inspect
 import sys
 import warnings
 from collections import defaultdict
@@ -93,6 +94,14 @@ def _get_own_annotations(cls: type) -> dict[str, Any]:
     return dict(vars(cls).get("__annotations__", {}))
 
 
+class _Factory:
+    """Stands for a default that is made by a function, in a signature."""
+
+    def __repr__(self):
+        """Look the same as in the signature of a dataclass."""
+        return "<factory>"
+
+
 class Scenario:
     """A Scenario class for defining model parameters and experiments.
 
@@ -168,6 +177,7 @@ class Scenario:
         dataclasses.dataclass(cls, init=False, repr=False, eq=False, kw_only=True)
         cls._check_reserved_names()
         cls._warn_for_ignored_attributes()
+        cls._set_signature()
 
     def __new__(cls, *args, **kwargs):
         """Explain what is wrong if the ``__init__`` of a dataclass is in the way."""
@@ -249,6 +259,35 @@ class Scenario:
                 UserWarning,
                 stacklevel=3,
             )
+
+    @classmethod
+    def _set_signature(cls):
+        """Show the parameters of the class in its signature, for example in ``help``.
+
+        Python would otherwise show ``(*args, **kwargs)``, because of ``__new__``.
+        """
+        signature = inspect.signature(cls.__init__)
+        _, *parameters = signature.parameters.values()  # without self
+        fields = cls._get_fields()
+        if fields and cls.__init__ is Scenario.__init__:
+            parameters.pop()  # **kwargs, which stands for these fields
+            for f in fields:
+                if not f.init:
+                    continue
+                default = f.default
+                if f.default_factory is not dataclasses.MISSING:
+                    default = _Factory()
+                elif default is dataclasses.MISSING:
+                    default = inspect.Parameter.empty
+                parameters.append(
+                    inspect.Parameter(
+                        f.name,
+                        inspect.Parameter.KEYWORD_ONLY,
+                        default=default,
+                        annotation=f.type,
+                    )
+                )
+        cls.__signature__ = signature.replace(parameters=parameters)
 
     @classmethod
     def _reset_counter(cls):
@@ -713,3 +752,6 @@ class Scenario:
             rng=rng,
             replications=replications,
         )
+
+
+Scenario._set_signature()  # __init_subclass__ only does this for subclasses
