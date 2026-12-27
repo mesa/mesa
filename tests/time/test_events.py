@@ -1292,27 +1292,14 @@ class TestEventGeneratorExecution:
         asked = []
 
         def interval(m, t):
-            asked.append(m.time)
+            asked.append((m, t))
             return 1.0
 
         gen = model.schedule_recurring(fn, Schedule(interval=interval, count=2))
         model.run_for(5.0)
 
-        assert asked == [0.0, 1.0]
+        assert asked == [(model, 0.0), (model, 1.0)]
         assert gen.state is EventGeneratorState.FINISHED
-
-    def test_callable_interval_gets_the_time(self, setup):
-        """An interval function is called with the model and the current time."""
-        model, fn = setup
-        calls = []
-
-        def find_interval(called_with, time):
-            calls.append((called_with is model, time, model.time))
-            return 2
-
-        model.schedule_recurring(fn, Schedule(interval=find_interval))
-        model.run_until(5)
-        assert calls == [(True, 0, 0), (True, 2, 2), (True, 4, 4)]
 
     def test_callable_interval(self, setup):
         """Test callable interval evaluated each time."""
