@@ -757,6 +757,10 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         self._agents = weakref.WeakKeyDictionary(dict.fromkeys(agents))
         return self
 
+    def copy(self) -> AgentSet[A]:
+        """Return a new AgentSet with the same agents."""
+        return AgentSet(self, self.random)
+
     def do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
         """Invoke a method or function on each agent in the AgentSet.
 

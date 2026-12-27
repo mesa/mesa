@@ -235,6 +235,37 @@ def test_agentset_serialization():
     assert deserialized_ids == original_ids
 
 
+def test_agentset_copy():
+    """Test that AgentSet.copy() returns an independent weak AgentSet."""
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = AgentSet(agents, random=model.random)
+
+    copied = agentset.copy()
+    assert type(copied) is AgentSet
+    assert copied is not agentset
+    assert copied.random is agentset.random
+    assert list(copied) == list(agentset)
+
+    # The copy is independent of the original
+    copied.discard(agents[0])
+    assert agents[0] in agentset
+    assert agents[0] not in copied
+
+    # A copy of a select() result works too
+    subset = model.agents.select(lambda agent: agent is not agents[0])
+    assert list(subset.copy()) == list(subset)
+
+    # Like any AgentSet, a copy holds weak references
+    agent_ref = weakref.ref(agents[1])
+    agents[1].remove()
+    del agents[1]
+    gc.collect()
+    assert agent_ref() is None
+    assert len(copied) == 1
+    assert len(agentset) == 2
+
+
 def test_agent_membership():
     """Test agent membership in AgentSet."""
     model = Model()
