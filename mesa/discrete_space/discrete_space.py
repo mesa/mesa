@@ -108,12 +108,6 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         self.property_layers: dict[str, np.ndarray] = {}
         self._read_only_layers: set[str] = set()
 
-        self._empties: dict[tuple[int, ...], None] = {}
-
-    @property
-    def cutoff_empties(self):  # noqa
-        return 7.953 * len(self._cells) ** 0.384
-
     @property
     def agents(self) -> AgentSet:
         """Return an AgentSet with the agents in the space."""

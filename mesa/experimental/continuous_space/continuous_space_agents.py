@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -11,12 +11,6 @@ from mesa.experimental.continuous_space import ContinuousSpace
 
 if TYPE_CHECKING:
     from mesa.model import Model
-
-
-class HasPositionProtocol(Protocol):
-    """Protocol for continuous space position holders."""
-
-    position: np.ndarray
 
 
 class ContinuousSpaceAgent(Agent):
