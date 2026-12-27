@@ -140,8 +140,9 @@ def add_session(
 
     This function is only executed from a root. Appending a session token
     means rewriting the entire file, since we cannot append to a JSON file.
-    The rewrite is atomic (write to a temp file, then
-    ``os.replace``), so a reader never observes a half-written manifest.
+    The rewrite is atomic (write to a temp file, sync it, then
+    ``os.replace``), so a reader never observes a half-written manifest, also
+    after a node crash.
 
     This is the only read-modify-write in the store; it is safe because
     exactly one root process exists per session.
@@ -151,6 +152,8 @@ def add_session(
     tmp = store_dir / (STORE_MANIFEST + ".tmp")
     with tmp.open("w") as f:
         json.dump(manifest, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, store_dir / STORE_MANIFEST)
 
 

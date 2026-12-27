@@ -5,6 +5,7 @@ These tests focus on reading and writing the metadata only. No Store class is in
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from enum import Enum, IntEnum, StrEnum
@@ -118,6 +119,19 @@ def test_add_session_appends_and_preserves_rest_of_manifest(tmp_path):
 
     # the atomic-rewrite temp file never lingers
     assert not (tmp_path / (STORE_MANIFEST + ".tmp")).exists()
+
+
+def test_add_session_syncs_before_replacing(tmp_path, mocker):
+    """Otherwise a node crash could leave an empty manifest behind."""
+    write_store_manifest(tmp_path, session="s1", provenance={})
+    calls = mocker.Mock()
+    calls.attach_mock(mocker.patch("os.fsync"), "fsync")
+    calls.attach_mock(mocker.patch("os.replace", side_effect=os.replace), "replace")
+
+    add_session(tmp_path, "s2")
+
+    assert [call[0] for call in calls.mock_calls] == ["fsync", "replace"]
+    assert len(read_store_manifest(tmp_path)["sessions"]) == 2
 
 
 # ============================================================
