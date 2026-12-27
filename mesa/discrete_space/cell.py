@@ -153,14 +153,8 @@ class Cell:
             ConnectionMissingException: If the cells are not connected.
 
         """
-        # A space can have one-way connections, so look at both cells first
-        to_other = self.connections.get(other.coordinate) is other
-        to_self = other.connections.get(self.coordinate) is self
-        if not to_other and not to_self:
-            raise ConnectionMissingException(self, other)
-        if to_other:
-            self._disconnect_one_way(other)
-        if to_self and other is not self:
+        self._disconnect_one_way(other)
+        if other is not self:  # the graph of a network can have self-loops
             other._disconnect_one_way(self)
 
     def _connect_one_way(self, other: Cell) -> None:
