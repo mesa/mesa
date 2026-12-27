@@ -854,3 +854,39 @@ def test_in_memory_store_with_regular_executor_does_not_warn(
     with ThreadPoolExecutor(max_workers=1) as executor, warnings.catch_warnings():
         warnings.simplefilter("error")
         run_scenarios(scenario_list, basic_config, executor=executor, progress=False)
+
+
+def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
+    """Recorder dataset names with spaces or Unicode letters work with DiskStore.
+
+    The recorder name rules allow these names, so switching the store to
+    DiskStore should not fail every run at the writing stage.
+    """
+    names = ["agents-per day_2", "Zürich", "羊"]
+
+    class WealthModel(Model):
+        def __init__(self, scenario=None):
+            super().__init__(scenario=scenario)
+            self.wealth = 10.0
+            self.data_recorder = Recorder(self)
+            for name in names:
+                state = self.states.track_model(name, "wealth")
+                self.data_recorder.record(state)
+
+    store_dir = tmp_path / "store"
+    with DiskStore(store_dir) as store:
+        run_scenarios(
+            [Scenario(rng=1, scenario_id=0)],
+            RunConfiguration(WealthModel, until=2),
+            store=store,
+            progress=False,
+        )
+        assert len(store.succeeded()) == 1
+        output = store.retrieve_output(RunId(0, -1))
+        for name in names:
+            assert len(output[name]) == 3
+
+    reloaded = DiskStore.from_directory(store_dir, Scenario)
+    output = reloaded.retrieve_output(RunId(0, -1))
+    for name in names:
+        assert len(output[name]) == 3
