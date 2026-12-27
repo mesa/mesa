@@ -591,7 +591,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
-                figsize=(8, 8), color="red", alpha=0.5.
+                drawer.draw_matplotlib(figsize=(8, 8), color="red", alpha=0.5)
 
         Returns:
             The modified axes object
@@ -633,14 +633,15 @@ class HexSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart. Defaults to a height that
                 keeps the cells in proportion.
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
-
-        Examples:
                 * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
                   work in both backends.
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
                 * ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity`` only
                   work with Altair.
                 * Other kwargs (e.g., width, title) apply to the chart.
+
+        Examples:
+                drawer.draw_altair(color="blue", linewidth=2, title="Grid")
 
         Returns:
             Altair chart object representing the hexagonal grid.
@@ -969,7 +970,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
-                figsize=(5, 5), linewidth=3, color="green"
+                drawer.draw_matplotlib(figsize=(5, 5), linewidth=3, color="green")
 
         Returns:
             The modified axes object.
@@ -1096,7 +1097,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
 
         Examples:
-                figsize=(8, 8), lw=2, alpha=0.5, colors='red'
+                drawer.draw_matplotlib(figsize=(8, 8), lw=2, alpha=0.5, colors="red")
 
         Returns:
             The modified axes object
@@ -1135,14 +1136,15 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
             chart_width: Width for the shown chart
             chart_height: Height for the shown chart
             **draw_chart_kwargs: Additional keyword arguments for styling the chart.
-
-        Examples:
                 * ``color``, ``linestyle``, ``linewidth`` (in points) and ``alpha``
                   work in both backends.
                 * ``xlabel`` and ``ylabel`` label the axes in both backends.
                 * ``strokeDash``, ``strokeWidth`` (in pixels) and ``opacity`` only
                   work with Altair.
                 * Other kwargs (e.g., width, title) apply to the chart.
+
+        Examples:
+                drawer.draw_altair(color="blue", linewidth=2, title="Grid")
 
         Returns:
             An Altair Chart object representing the Voronoi diagram.
