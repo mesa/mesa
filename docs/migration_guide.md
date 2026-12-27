@@ -312,6 +312,25 @@ network.add_cell(NetworkCell("new", position=(0.5, 1.0)))
 
 - Ref: [PR #4107](https://github.com/mesa/mesa/pull/4107), [Issue #4319](https://github.com/mesa/mesa/issues/4319)
 
+### Changing `network.G` no longer changes the neighbors
+`NetworkGrid` looked up neighbors in its graph, so a model could change `grid.G` while it ran. The cells of a `Network` have their own connections. If you change `network.G` yourself, `cell.neighborhood` stays the same, and there is no error. Use the methods of the network instead. They change the graph as well.
+
+```python
+# Old
+grid.G.add_edge(a, b)
+grid.G.remove_edge(a, b)
+grid.G.add_node(c, agent=[])
+grid.G.remove_node(c)
+
+# New
+from mesa.discrete_space import NetworkCell
+
+network.add_connection(network[a], network[b])
+network.remove_connection(network[a], network[b])
+network.add_cell(NetworkCell(c, position=(x, y)))
+network.remove_cell(network[c])
+```
+
 ### Cell capacity must be an integer
 The `capacity` of `OrthogonalMooreGrid`, `OrthogonalVonNeumannGrid`, `HexGrid`, `Network` and `VoronoiGrid` must now be a Python or NumPy integer, or `None` for no limit. A float raises a `TypeError`, and a negative capacity raises a `ValueError`. A capacity counts agents, so a fraction has no meaning, and `None` is the one way to say there is no limit.
 
