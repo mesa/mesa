@@ -240,7 +240,10 @@ class Agent[M: Model]:
             to the DataFrame before calling this method.
         """
         for key, value in kwargs.items():
-            if _is_per_agent_sequence(value):
+            if isinstance(value, np.ndarray) and value.ndim == 0:
+                # It has no length, so share the NumPy scalar it holds
+                kwargs[key] = value[()]
+            elif _is_per_agent_sequence(value):
                 raise TypeError(
                     f"from_dataframe does not support sequence data in kwargs ('{key}'). "
                     "Please add this data to the DataFrame before calling from_dataframe."

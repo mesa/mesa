@@ -96,6 +96,8 @@ def _is_per_agent_sequence(value: Any) -> bool:
     """Return whether ``value`` holds one value per agent, rather than one to share.
 
     See ``_resolve_per_agent_values`` for the reasoning behind the rule.
+    Handle a zero-dimensional array first: it holds one value, but counts as a
+    sequence here.
     """
     return isinstance(
         value,
