@@ -357,6 +357,27 @@ Grids also take two new arguments, `cell_size` and `origin`, that place them in 
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
 
+### A `Network` keeps its own copy of the graph
+`Network` now copies the graph that you pass, and `network.G` is a view that can't be changed. Changing the graph directly used to leave the cells as they were, so the two no longer matched. Use the methods of the network instead, which change both. `add_cell` and `add_connection` also take attributes for the node or the edge. You can still change the attributes of nodes and edges through `network.G`.
+
+```python
+# Old
+network.add_connection(a, b)
+graph.edges["a", "b"]["weight"] = 2
+
+# New
+network.add_connection(a, b, weight=2)
+network.G.edges["a", "b"]["weight"] = 3
+```
+
+A `Network` can no longer be made from a multigraph or from a graph with self-loops, because a cell has at most one connection to another cell and none to itself. Some graph generators of NetworkX return such a graph. You can solve it before you make the network:
+
+```python
+graph = nx.Graph(graph)  # or nx.DiGraph, keeps one of the edges between two nodes
+graph.remove_edges_from(list(nx.selfloop_edges(graph)))
+network = Network(graph, random=model.random)
+```
+
 ### Connections between cells go both ways
 `cell.connect` and `cell.disconnect` now change both cells. They used to change only the cell they were called on, while `add_connection` and `remove_connection` of a space already changed both. Only a `Network` with a directed graph has connections that go one way.
 

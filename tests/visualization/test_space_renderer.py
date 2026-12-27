@@ -166,7 +166,7 @@ def test_map_coordinates():
         assert mapped["loc"].shape == arr.shape
 
     with patch.object(
-        model, "grid", new=Network(G=MagicMock(), random=random.Random(42))
+        model, "grid", new=Network(nx.path_graph(2), random=random.Random(42))
     ):
         sr = SpaceRenderer(model)
         mapped = sr._map_coordinates(args)
