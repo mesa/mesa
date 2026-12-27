@@ -507,14 +507,13 @@ class MatplotlibBackend(AbstractRenderer):
                     kwargs.get("vmax"),
                 )
             )
-            # Widening below vmax by one can cross zero on a log scale.
-            if (
-                isinstance(numeric_color_norm, LogNorm)
-                and kwargs.get("vmin") is None
-                and kwargs.get("vmax") is not None
-                and numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax
-            ):
-                numeric_color_norm.vmin = numeric_color_norm.vmax / 2
+            # Widening below vmax by one or autoscaling with no positive colors
+            # can leave vmin (or both limits) at or below zero on a log scale.
+            if isinstance(numeric_color_norm, LogNorm) and kwargs.get("vmin") is None:
+                if numeric_color_norm.vmax <= 0 and kwargs.get("vmax") is None:
+                    numeric_color_norm.vmin, numeric_color_norm.vmax = 1.0, 10.0
+                elif numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax:
+                    numeric_color_norm.vmin = numeric_color_norm.vmax / 2
             numeric_color_map = (
                 numeric_colorizer.cmap
                 if numeric_colorizer is not None

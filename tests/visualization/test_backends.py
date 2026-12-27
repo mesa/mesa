@@ -3000,6 +3000,20 @@ def test_matplotlib_log_norm_skips_agent_colors_it_cannot_show(how, bounds, expe
         plt.close(renderer.canvas.get_figure())
 
 
+@pytest.mark.parametrize("values", [(0, 0, 0), (-2, -1, 0)])
+def test_matplotlib_log_norm_handles_all_non_positive_colors(values):
+    """All non-positive numeric colors stay transparent with an unset log norm."""
+    renderer = _numeric_agent_renderer("matplotlib", values, norm="log")
+    try:
+        (collection,) = (
+            c for c in renderer.canvas.collections if isinstance(c, PathCollection)
+        )
+        assert 0 < collection.norm.vmin < collection.norm.vmax
+        np.testing.assert_allclose(collection.get_facecolors()[:, 3], 0.0)
+    finally:
+        plt.close(renderer.canvas.get_figure())
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_setup_agents_rejects_vmin_greater_than_vmax(backend):
     """Both bounds in the wrong order raise when setup_agents is called (#4532)."""
