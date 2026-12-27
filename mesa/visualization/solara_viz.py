@@ -48,6 +48,7 @@ from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider
 from mesa.visualization.utils import (
     _MARKER_ZOOM,
+    check_altair_row_limit,
     force_update,
     get_marker_zoom,
     update_counter,
@@ -305,6 +306,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
     if not isinstance(chart, alt.Chart | alt.LayerChart):
         # A chart from post_process that is placed side by side or stacked
         # (hconcat, vconcat) has no single plot to size, so draw it as it is.
+        check_altair_row_limit(chart)
         solara.FigureAltair(chart, on_click=None, on_hover=None)
         return
 
@@ -331,6 +333,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
             zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
             for param in chart.params
         ]
+    check_altair_row_limit(chart)
     solara.FigureAltair(
         chart,
         on_click=None,
@@ -373,9 +376,7 @@ def SpaceRendererComponent(
         ]
 
         # Remove duplicate colorbars from the canvas
-        for cbar in renderer.backend_renderer._active_colorbars:
-            cbar.remove()
-        renderer.backend_renderer._active_colorbars.clear()
+        renderer.backend_renderer._remove_colorbars()
 
         # Chain them together into a single iterable
         for artist in itertools.chain.from_iterable(all_artists):

@@ -79,7 +79,12 @@ class VoronoiCell(Cell):
 
 
 class VoronoiGrid(DiscreteSpace[VoronoiCell]):
-    """Voronoi meshed GridSpace."""
+    """Voronoi meshed GridSpace.
+
+    See :class:`~mesa.discrete_space.discrete_space.DiscreteSpace` for the attributes that all
+    discrete spaces share.
+
+    """
 
     _cell_base = VoronoiCell
 
