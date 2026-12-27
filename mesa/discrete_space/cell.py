@@ -135,11 +135,19 @@ class Cell:
             other (Cell): other cell to connect to
 
         Raises:
-            ValueError: If ``other`` is this cell itself.
+            ValueError: If ``other`` is this cell itself, or if one of the cells is
+                already connected to another cell with the same coordinate.
 
         """
         if other is self:
             raise ValueError(f"{self} can't be connected to itself.")
+        # Replacing a neighbor would leave that one connected in one direction only
+        for cell, neighbor in ((self, other), (other, self)):
+            if cell.connections.get(neighbor.coordinate, neighbor) is not neighbor:
+                raise ValueError(
+                    f"{cell} is already connected to another cell with the coordinate "
+                    f"{neighbor.coordinate}."
+                )
         self._connect_one_way(other)
         other._connect_one_way(self)
 

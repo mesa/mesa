@@ -1026,23 +1026,27 @@ def test_cell():
     cell1 = Cell((1,), capacity=None, random=random.Random())
     cell2 = Cell((2,), capacity=None, random=random.Random())
 
-    # connect
+    # connecting changes both cells, and doing it again changes nothing
     cell1.connect(cell2)
-    assert cell2 in cell1.connections.values()
-    assert cell1 in cell2.connections.values()
+    cell2.connect(cell1)
+    assert cell1.connections == {(2,): cell2}
+    assert cell2.connections == {(1,): cell1}
 
-    # disconnect
-    cell1.disconnect(cell2)
-    assert cell2 not in cell1.connections.values()
-    assert cell1 not in cell2.connections.values()
-
-    # remove cell not in connections
-    with pytest.raises(ConnectionMissingException):
-        cell1.disconnect(cell2)
-
-    # a cell is not one of its own neighbors
+    # a cell is not its own neighbor, and doesn't replace one at the same coordinate
     with pytest.raises(ValueError, match="can't be connected to itself"):
         cell1.connect(cell1)
+    twin = Cell((2,), capacity=None, random=random.Random())
+    for first, second in ((cell1, twin), (twin, cell1)):
+        with pytest.raises(ValueError, match="already connected to another cell"):
+            first.connect(second)
+    assert cell1.connections == {(2,): cell2}
+    assert twin.connections == {}
+
+    # disconnecting changes both cells as well, and raises if they aren't connected
+    cell1.disconnect(cell2)
+    assert cell1.connections == cell2.connections == {}
+    with pytest.raises(ConnectionMissingException):
+        cell1.disconnect(cell2)
 
     # add_agent
     model = Model()
