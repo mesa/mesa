@@ -365,6 +365,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
                 event_list.pop_event()
                 self._set_time(event.time)
+                if self._stop_requested:
+                    break
                 self._events_run += 1
                 event.execute()
                 # a stop ends the run after the event that asked for it, so
