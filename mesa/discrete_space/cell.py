@@ -126,24 +126,53 @@ class Cell:
         self._neighborhood_radius1: CellCollection[Cell] | None = None
 
     def connect(self, other: Cell) -> None:
-        """Connects this cell to another cell.
+        """Connect this cell and another cell to each other.
 
-        Connections are keyed by the coordinate of the other cell.
+        Connections are keyed by the coordinate of the other cell. If the cells are
+        in a space, use its ``add_connection``, which also checks that they are.
 
         Args:
             other (Cell): other cell to connect to
 
+        Raises:
+            ValueError: If ``other`` is this cell itself.
+
         """
-        self._clear_cache()
-        self.connections[other.coordinate] = other
+        if other is self:
+            raise ValueError(f"{self} can't be connected to itself.")
+        self._connect_one_way(other)
+        other._connect_one_way(self)
 
     def disconnect(self, other: Cell) -> None:
-        """Disconnects this cell from another cell.
+        """Remove the connection between this cell and another cell.
 
         Args:
             other (Cell): other cell to remove from connections
 
+        Raises:
+            ConnectionMissingException: If the cells are not connected.
+
         """
+        # A space can have one-way connections, so look at both cells first
+        to_other = self.connections.get(other.coordinate) is other
+        to_self = other.connections.get(self.coordinate) is self
+        if not to_other and not to_self:
+            raise ConnectionMissingException(self, other)
+        if to_other:
+            self._disconnect_one_way(other)
+        if to_self and other is not self:
+            other._disconnect_one_way(self)
+
+    def _connect_one_way(self, other: Cell) -> None:
+        """Make another cell a neighbor of this one, but not the other way around.
+
+        For a space that connects its cells one by one, and for directed networks.
+        """
+        self._clear_cache()
+        self.connections[other.coordinate] = other
+
+    def _disconnect_one_way(self, other: Cell) -> None:
+        """Remove another cell from the neighbors of this one only."""
         if self.connections.get(other.coordinate) is not other:
             raise ConnectionMissingException(self, other)
 

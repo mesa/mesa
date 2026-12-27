@@ -389,8 +389,6 @@ def test_removed_cell_can_be_added_anywhere(kind):
     model = Model(rng=42)
     model.space = SPACES[kind]()
     model.removed = cell = model.space[7]
-    # a self-loop is not one of the neighbors
-    model.space.add_connection(cell, cell)
     model.space.remove_cell(cell)
     assert cell.connections == {}
     assert not any(cell in other.connections.values() for other in model.space)

@@ -492,7 +492,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 n_coord = tuple(nc % d for nc, d in zip(n_coord, self.dimensions))
             if all(0 <= nc < d for nc, d in zip(n_coord, self.dimensions)):
-                cell.connect(self._cells[n_coord])
+                cell._connect_one_way(self._cells[n_coord])
 
     def _connect_single_cell_2d(self, cell: T, offsets: list[tuple[int, int]]) -> None:
         i, j = cell.coordinate
@@ -503,7 +503,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 ni, nj = ni % height, nj % width
             if 0 <= ni < height and 0 <= nj < width:
-                cell.connect(self._cells[ni, nj])
+                cell._connect_one_way(self._cells[ni, nj])
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore the grid, and what its cells need to know about it."""

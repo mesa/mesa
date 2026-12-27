@@ -84,6 +84,16 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    mesh = mesa.discrete_space.VoronoiGrid(points, random=model.random)
    ```
 
+#### Changing connections
+The connections between cells can change while a model runs, in every discrete space. For example, you can put a wall between two neighboring cells of a grid and take it away later:
+
+```python
+grid.remove_connection(grid[3, 4], grid[3, 5])  # agents can't cross here anymore
+grid.add_connection(grid[3, 4], grid[3, 5])  # and now they can again
+```
+
+A connection goes both ways, so both cells are changed. The exception is a `Network` with a directed graph, where a connection only goes from the first cell to the second. A cell can't be connected to itself. In a `Network`, the edges of the graph change along with the connections.
+
 #### Property Layers
 All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.layer_index]`, and the cell has it as an attribute:
 
