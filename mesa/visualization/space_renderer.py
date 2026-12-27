@@ -104,7 +104,14 @@ class SpaceRenderer:
         """Return the space of the model to draw."""
         if self.space_name is not None:
             return getattr(model, self.space_name)
-        return getattr(model, "grid", getattr(model, "space", None))
+        space = getattr(model, "grid", getattr(model, "space", None))
+        if space is None:
+            raise ValueError(
+                f"Found no space in `grid` or `space` of {type(model).__name__}. To draw "
+                "a space with another name, such as model.city, use "
+                'SpaceRenderer(model, space="city"). SolaraViz takes it as `renderer`.'
+            )
+        return space
 
     def _get_space_drawer(self):
         """Get appropriate space drawer based on space type.

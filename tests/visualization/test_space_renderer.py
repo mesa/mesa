@@ -1069,6 +1069,12 @@ def test_space_with_its_own_name_is_drawn(backend, space, place):
     np.testing.assert_allclose(np.asarray(drawn, dtype=float), place)
 
 
+def test_space_with_its_own_name_needs_the_option():
+    """Without grid or space, the error says how to draw a space with another name."""
+    with pytest.raises(ValueError, match=r'SpaceRenderer\(model, space="city"\)'):
+        SpaceRenderer(_Town(5))
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_renderer_follows_a_new_model(backend):
     """On Reset, a renderer finds the space with the same name, and fits its frame."""
