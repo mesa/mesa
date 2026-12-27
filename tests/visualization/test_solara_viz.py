@@ -2087,23 +2087,6 @@ def test_space_renderer_draws_configured_structure(backend, mode):
         rc.close()
 
 
-@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_space_renderer_without_structure_stays_empty(backend):
-    """Redrawing does not add a structure when none has been requested."""
-    model = mesa.Model(rng=42)
-    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
-    renderer = SpaceRenderer(model, backend=backend)
-    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
-    try:
-        assert renderer.space_mesh is None
-        if backend == "matplotlib":
-            assert not renderer.canvas.collections
-        else:
-            assert rc.find(VegaLite).widget.spec["mark"]["type"] == "point"
-    finally:
-        rc.close()
-
-
 def test_solaraviz_factory_isolates_sessions():
     """Each SolaraViz session gets its own model and renderer when factories are passed."""
     created_models = []
@@ -2237,5 +2220,22 @@ def test_solaraviz_reset_calls_renderer_factory_with_new_model():
         assert factory_models[1] is not factory_models[0]
         assert factory_models[1].time == 0.0
         assert agent_colors(rc) == ["#0000ff"]
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_space_renderer_without_structure_stays_empty(backend):
+    """Redrawing does not add a structure when none has been requested."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 4), random=model.random)
+    renderer = SpaceRenderer(model, backend=backend)
+    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+    try:
+        assert renderer.space_mesh is None
+        if backend == "matplotlib":
+            assert not renderer.canvas.collections
+        else:
+            assert rc.find(VegaLite).widget.spec["mark"]["type"] == "point"
     finally:
         rc.close()
