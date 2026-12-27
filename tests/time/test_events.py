@@ -56,7 +56,7 @@ class TestSchedule:
         assert s.end is None
 
     def test_callable_interval(self):
-        s = Schedule(start=5, interval=lambda m: m.time + 1, count=5)
+        s = Schedule(start=5, interval=lambda m, t: t + 1, count=5)
         assert isinstance(s.interval, Callable)
 
     def test_rejects_nonpositive_interval(self):
@@ -1077,16 +1077,16 @@ class TestEventGeneratorInit:
         """
         model, fn = setup
 
-        gen = EventGenerator(model, fn, Schedule(interval=lambda m: 0))
+        gen = EventGenerator(model, fn, Schedule(interval=lambda m, t: 0))
         with pytest.raises(ValueError, match="> 0"):
             gen._get_interval()
 
-        gen = EventGenerator(model, fn, Schedule(interval=lambda m: -1))
+        gen = EventGenerator(model, fn, Schedule(interval=lambda m, t: -1))
         with pytest.raises(ValueError, match="> 0"):
             gen._get_interval()
 
         # A positive callable interval is returned unchanged.
-        gen = EventGenerator(model, fn, Schedule(interval=lambda m: 2.0))
+        gen = EventGenerator(model, fn, Schedule(interval=lambda m, t: 2.0))
         assert gen._get_interval() == 2.0
 
 
@@ -1232,7 +1232,7 @@ class TestEventGeneratorExecution:
         visits = []
         fn.side_effect = lambda: visits.append(model.time)
         gaps = iter([2, 3])
-        schedule = Schedule(start=0, end=5, interval=lambda m: next(gaps))
+        schedule = Schedule(start=0, end=5, interval=lambda m, t: next(gaps))
         gen = model.schedule_recurring(fn, schedule)
 
         model.run_for(6)
@@ -1244,7 +1244,9 @@ class TestEventGeneratorExecution:
     def test_no_interval_draw_at_end(self, setup):
         """A visit at end leaves the RNG untouched."""
         model, fn = setup
-        schedule = Schedule(start=5, end=5, interval=lambda m: m.random.randint(1, 5))
+        schedule = Schedule(
+            start=5, end=5, interval=lambda m, t: m.random.randint(1, 5)
+        )
         model.schedule_recurring(fn, schedule)
         state = model.random.getstate()
 
@@ -1289,7 +1291,7 @@ class TestEventGeneratorExecution:
         model, fn = setup
         asked = []
 
-        def interval(m):
+        def interval(m, t):
             asked.append(m.time)
             return 1.0
 
@@ -1299,11 +1301,24 @@ class TestEventGeneratorExecution:
         assert asked == [0.0, 1.0]
         assert gen.state is EventGeneratorState.FINISHED
 
+    def test_callable_interval_gets_the_time(self, setup):
+        """An interval function is called with the model and the current time."""
+        model, fn = setup
+        calls = []
+
+        def find_interval(called_with, time):
+            calls.append((called_with is model, time, model.time))
+            return 2
+
+        model.schedule_recurring(fn, Schedule(interval=find_interval))
+        model.run_until(5)
+        assert calls == [(True, 0, 0), (True, 2, 2), (True, 4, 4)]
+
     def test_callable_interval(self, setup):
         """Test callable interval evaluated each time."""
         model, fn = setup
         intervals = iter([1.0, 2.0, 1.0, 1.0])
-        schedule = Schedule(interval=lambda m: next(intervals), start=0.0)
+        schedule = Schedule(interval=lambda m, t: next(intervals), start=0.0)
         model.schedule_recurring(fn, schedule)
 
         model.run_for(4.5)
@@ -1434,7 +1449,7 @@ class TestEventGeneratorExceptions:
         model, fn = setup
         intervals = iter([1.0])
 
-        def interval(m):
+        def interval(m, t):
             return next(intervals)  # StopIteration on the second call
 
         gen = model.schedule_recurring(fn, Schedule(interval=interval))
@@ -1452,7 +1467,7 @@ class TestEventGeneratorExceptions:
     @pytest.mark.parametrize("bad", [-0.5, 0, math.inf, math.nan])
     def test_invalid_callable_interval_fails_the_generator(self, setup, bad):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(start=1, interval=lambda m: bad))
+        gen = model.schedule_recurring(fn, Schedule(start=1, interval=lambda m, t: bad))
 
         with pytest.raises(ValueError, match="finite and > 0"):
             model.run_for(3)
@@ -1461,7 +1476,7 @@ class TestEventGeneratorExceptions:
     def test_interval_error_at_start(self, setup):
         model, fn = setup
 
-        def interval(m):
+        def interval(m, t):
             raise KeyError("no interval")
 
         with pytest.raises(KeyError):
@@ -1474,7 +1489,7 @@ class TestEventGeneratorExceptions:
         fn.side_effect = RuntimeError("callback")
         calls = iter([1.0])
 
-        def interval(m):
+        def interval(m, t):
             if next(calls, None) is None:
                 raise KeyError("interval")
             return 1.0
@@ -1590,7 +1605,7 @@ class TestEventGeneratorPauseResume:
         def dispatch():
             calls.append(model.time)
 
-        def delay(model):
+        def delay(model, time):
             if model.time == 1:
                 gen.pause()
             return 5
@@ -1608,7 +1623,7 @@ class TestEventGeneratorPauseResume:
         """Canceling in the interval leaves no scheduled execution."""
         model, fn = setup
 
-        def delay(model):
+        def delay(model, time):
             gen.cancel()
             return 5
 
@@ -1899,7 +1914,7 @@ class TestEventGeneratorWeakref:
             def act(self):
                 self.remove()
 
-            def next_interval(self, model):
+            def next_interval(self, model, time):
                 intervals.append((self._removed, model.time))
                 return 1.0
 
@@ -2026,7 +2041,7 @@ def test_a_copy_made_in_a_recurring_call_keeps_recurring(caller, how, count):
     assert ahead.visits.next_scheduled_time == model.visits.next_scheduled_time
 
 
-def _draw_interval(model):
+def _draw_interval(model, time):
     return model.random.uniform(0.5, 1.5)
 
 

@@ -1,13 +1,18 @@
-"""Tests for RecordingPolicy and recording on its grid."""
+"""Tests for RecordingPolicy and recording at its times."""
 
 import dataclasses
 import math
 
 import pytest
 
+from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection import (
     Recorder,
     RecordingPolicy,
+)
+from mesa.experimental.data_collection.schedule_times import (
+    ScheduleTime,
+    find_first_time,
 )
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
@@ -23,38 +28,54 @@ from mesa.time import Schedule
     [
         {"interval": 0},
         {"interval": -5},
-        {"start_time": -1},
-        {"start_time": 4, "end_time": 2},
-        {"start_time": 4, "end_time": 4},
+        {"start": -1},
+        {"start": 4, "end": 2},
+        {"count": 0},
         {"interval": math.inf},
         {"interval": math.nan},
-        {"start_time": math.inf},
-        {"end_time": math.nan},
-        {"interval": None, "start_time": 5},
-        {"interval": None, "end_time": 5},
+        {"start": math.inf},
+        {"end": math.nan},
+        {"interval": None, "start": 5},
+        {"interval": None, "end": 5},
+        {"interval": None, "count": 5},
         {"interval": None, "repeat_unchanged": False},
     ],
 )
 def test_policy_rejects_invalid_arguments(kwargs):
-    """Interval must be finite and positive, start_time finite and not negative.
+    """Interval must be finite and positive, start finite and not negative.
 
-    end_time must come after start_time, and may be infinite. Without an interval,
-    the other arguments would do nothing.
+    end can't come before start, and may be infinite. Without an interval, the other
+    arguments would do nothing.
     """
     with pytest.raises(ValueError):
         RecordingPolicy(**kwargs)
 
 
-def test_policy_accepts_an_infinite_end_time():
-    """An infinite end_time means recording never stops."""
-    assert RecordingPolicy(end_time=math.inf).find_due_times(None, 0, 2) == [0, 1]
+def test_policy_has_the_arguments_of_a_schedule():
+    """The arguments that decide the times have the same names and order."""
+    names = [field.name for field in dataclasses.fields(Schedule)]
+    assert [field.name for field in dataclasses.fields(RecordingPolicy)] == [
+        *names,
+        "repeat_unchanged",
+    ]
+
+
+def _find_due_times(policy, current_time, new_time, **kwargs):
+    """Return the due times for a recording that is made at the current time."""
+    following = find_first_time(policy, current_time)
+    return policy.find_due_times(following, current_time, new_time, None, **kwargs)[0]
+
+
+def test_policy_accepts_an_infinite_end():
+    """An infinite end means recording never stops."""
+    assert _find_due_times(RecordingPolicy(end=math.inf), 0, 2) == [0, 1]
 
 
 def test_policy_without_an_interval_has_no_recording_times():
     """With interval=None nothing is due, also not at the end of a run."""
     policy = RecordingPolicy(interval=None)
-    assert policy.find_due_times(None, 0, 100) == []
-    assert policy.find_due_times(None, 100, 100, include_new_time=True) == []
+    assert _find_due_times(policy, 0, 100) == []
+    assert _find_due_times(policy, 100, 100, include_new_time=True) == []
 
 
 def test_policy_cannot_be_changed():
@@ -64,48 +85,81 @@ def test_policy_cannot_be_changed():
         policy.interval = 2
 
 
+def find_interval(model, time):
+    """Return 1 until time 3, and 5 after that."""
+    return 1 if time < 3 else 5
+
+
 @pytest.mark.parametrize(
-    ("policy", "args", "expected"),
+    ("policy", "times", "expected"),
     [
-        # grid times from the current time up to, not including, the new time
-        (RecordingPolicy(), (None, 0, 3), [0, 1, 2]),
-        (RecordingPolicy(interval=5), (None, 7, 23), [10, 15, 20]),
-        # nothing after the last recorded grid time is repeated
-        (RecordingPolicy(), (1, 1, 3), [2]),
-        # grid times before the current time are in the past
-        (RecordingPolicy(), (None, 2.5, 4), [3]),
-        # start and end of the grid
-        (RecordingPolicy(start_time=4, interval=2), (None, 0, 9), [4, 6, 8]),
-        (RecordingPolicy(end_time=2), (None, 0, 9), [0, 1, 2]),
-        # only the first of several grid times
-        (RecordingPolicy(interval=5, repeat_unchanged=False), (None, 7, 23), [10]),
-        # grid times are computed from start_time and rounded
-        (RecordingPolicy(interval=0.1), (0.2, 0.30000000000000004, 0.4), [0.3]),
+        # from the current time up to, not including, the new time
+        (RecordingPolicy(), (0, 3), [0, 1, 2]),
+        (RecordingPolicy(interval=5), (7, 23), [10, 15, 20]),
+        # times before the current time are in the past
+        (RecordingPolicy(), (2.5, 4), [3]),
+        # start, end and count
+        (RecordingPolicy(start=4, interval=2), (0, 9), [4, 6, 8]),
+        (RecordingPolicy(end=2), (0, 9), [0, 1, 2]),
+        (RecordingPolicy(start=4, end=4), (0, 9), [4]),
+        (RecordingPolicy(count=2), (0, 9), [0, 1]),
+        # count includes the times before the recording was made
+        (RecordingPolicy(count=3), (1.5, 9), [2]),
+        (RecordingPolicy(count=3), (5, 9), []),
+        # only the first of several times
+        (RecordingPolicy(interval=5, repeat_unchanged=False), (7, 23), [10]),
+        # times are computed from start and rounded
+        (RecordingPolicy(interval=0.1), (0.30000000000000004, 0.4), [0.3]),
+        # a function
+        (RecordingPolicy(interval=find_interval), (0, 14), [0, 1, 2, 3, 8, 13]),
+        (RecordingPolicy(interval=find_interval, start=2), (0, 9), [2, 3, 8]),
+        (RecordingPolicy(interval=find_interval, end=3), (0, 9), [0, 1, 2, 3]),
+        (RecordingPolicy(interval=find_interval, count=2), (0, 9), [0, 1]),
+        # with a function, the times begin when the recording is made
+        (RecordingPolicy(interval=find_interval), (2.5, 9), [2.5, 3.5, 8.5]),
     ],
 )
-def test_find_due_times(policy, args, expected):
-    """find_due_times gives the grid times passed when time advances."""
-    assert policy.find_due_times(*args) == expected
+def test_find_due_times(policy, times, expected):
+    """find_due_times gives the recording times passed when time advances."""
+    assert _find_due_times(policy, *times) == expected
 
 
-def test_find_due_times_including_the_new_time():
-    """When a run stops, the stop time itself can be due."""
-    policy = RecordingPolicy(interval=2)
-    assert policy.find_due_times(2, 4, 4, include_new_time=True) == [4]
-    assert policy.find_due_times(2, 5, 5, include_new_time=True) == []
-    assert policy.find_due_times(4, 4, 4, include_new_time=True) == []
+@pytest.mark.parametrize("interval", [2, lambda model, time: 2])
+@pytest.mark.parametrize("repeat_unchanged", [True, False])
+def test_find_due_times_continues_after_the_last_ones(interval, repeat_unchanged):
+    """Every time is handled once, and those in the past are skipped."""
+    policy = RecordingPolicy(interval=interval, repeat_unchanged=repeat_unchanged)
+    following = find_first_time(policy, 0)
+    due, following = policy.find_due_times(following, 0, 5, None)
+    assert due == ([0, 2, 4] if repeat_unchanged else [0])
+    assert following.time == 6
+    # the times 6 and 8 are in the past
+    due, following = policy.find_due_times(following, 9, 11, None)
+    assert due == [10]
+    assert following.time == 12
 
 
-def test_grid_times_do_not_drift():
-    """Grid times are computed, not added up, so the 1000th one is exact."""
-    policy = RecordingPolicy(interval=0.1)
-    times = policy.find_due_times(None, 0, 100.05)
+@pytest.mark.parametrize("interval", [2, lambda model, time: 2])
+def test_find_due_times_including_the_new_time(interval):
+    """When a run stops, the stop time itself can be due, but only once."""
+    policy = RecordingPolicy(interval=interval)
+    following = ScheduleTime(2, 4.0)
+    due, after = policy.find_due_times(following, 4, 4, None, include_new_time=True)
+    assert due == [4]
+    assert policy.find_due_times(after, 4, 4, None, include_new_time=True)[0] == []
+    assert policy.find_due_times(after, 5, 5, None, include_new_time=True)[0] == []
+
+
+@pytest.mark.parametrize("interval", [0.1, lambda model, time: 0.1])
+def test_recording_times_do_not_drift(interval):
+    """Rounding errors don't add up, so the 1000th time is exact."""
+    times = _find_due_times(RecordingPolicy(interval=interval), 0, 100.05)
     assert len(times) == 1001
     assert times[-1] == 100.0
 
 
 # ============================================================
-# Recording on the grid
+# Recording at the times of a policy
 # ============================================================
 
 
@@ -170,8 +224,8 @@ class Jumper(Model):
         (False, [(0.0, 0), (10.0, 1), (25.0, 2)]),
     ],
 )
-def test_several_grid_times_between_two_events(repeat_unchanged, expected):
-    """Each grid time between two events holds the state since the first event.
+def test_several_recording_times_between_two_events(repeat_unchanged, expected):
+    """Each recording time between two events holds the state since the first event.
 
     With repeat_unchanged=False only the first of them is recorded.
     """
@@ -281,7 +335,7 @@ def test_a_policy_can_be_shared():
     ("clear_schedule", "expected"),
     [(Schedule(interval=1), [1]), (Schedule(interval=2), [1, 2]), (None, [1, 2, 3, 4])],
 )
-def test_table_over_several_grid_times(clear_schedule, expected):
+def test_table_over_several_recording_times(clear_schedule, expected):
     """Without events in between, each snapshot has the rows of its own time.
 
     All snapshots are taken when time moves from 1 to 5. The rows are only in those
@@ -384,3 +438,116 @@ def test_policy_of_a_dataset_is_read_only():
 
     with pytest.raises(AttributeError):
         dataset.policy = RecordingPolicy(interval=2)
+
+
+# ============================================================
+# A function as interval
+# ============================================================
+
+MONTHS = [31, 28, 31, 30, 31]
+
+
+def find_month_length(model, time):
+    """Return the number of days of the month that starts at this time."""
+    starts = [sum(MONTHS[:i]) for i in range(len(MONTHS))]
+    return MONTHS[starts.index(time)]
+
+
+@pytest.mark.parametrize(
+    "event_times", [[], [30.5, 31.5, 89.5, 91], [31, 59], [10, 100]]
+)
+@pytest.mark.parametrize("pauses", [[], [31], [12.5, 60]])
+def test_monthly_recording_does_not_depend_on_the_events(event_times, pauses):
+    """The function gets the recording time, also if no event happens then."""
+    model = Jumper(event_times)
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], interval=find_month_length, count=5)
+
+    for time in pauses:
+        model.run_until(time)
+    model.run_until(130)
+
+    assert _rows(recorder, field="value") == [
+        (start, sum(time <= start for time in event_times))
+        for start in (0, 31, 59, 90, 120)
+    ]
+
+
+def test_interval_can_depend_on_a_continuous_value():
+    """value_at gives the value at the recording time, between two events."""
+    model = Jumper([20])
+    level = ContinuousValue(model, 0.0, rate=1.0)
+    recorder = Recorder(model)
+    recorder.record(
+        model.states["state"],
+        interval=lambda model, time: 1 if level.value_at(time) < 3 else 5,
+    )
+    model.run_until(15)
+    assert [time for time, _ in _rows(recorder, field="value")] == [0, 1, 2, 3, 8, 13]
+
+
+@pytest.mark.parametrize("event_times", [[1, 2, 3, 4, 7, 8, 9], [2.5, 7.5]])
+def test_table_with_an_interval_function_is_recorded_once(event_times):
+    """The same function for clearing and recording gives every row once."""
+    model = Model(rng=1)
+    model._default_schedule.pause()
+    table = model.states.track_table(
+        "events", "at", clear_schedule=Schedule(interval=find_interval)
+    )
+    dataset = Recorder(model).record(table, interval=find_interval)
+
+    def add():
+        table.add_row({"at": model.time})
+
+    for time in event_times:
+        model.schedule_event(add, at=time)
+    model.run_until(14)
+
+    assert dataset.to_pandas()["at"].tolist() == event_times
+
+
+def test_disabling_a_dataset_does_not_change_the_later_times():
+    """The times go on while a dataset is disabled, also with a function."""
+    model = Stepper()
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], interval=lambda model, time: 1 + time)
+
+    model.run_until(2)
+    recorder.disable_dataset("state")
+    model.run_until(5)
+    recorder.enable_dataset("state")
+    model.run_until(20)
+
+    assert _rows(recorder) == [(0.0, 0), (1.0, 1), (7.0, 7), (15.0, 15)]
+
+
+def test_an_interval_function_that_raises_loses_no_row():
+    """The run stops before time moves on, and can continue after the error."""
+    model = Stepper()
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], name="other")
+    intervals = [1, 0, 1, 1, 1]
+    recorder.record(
+        model.states["state"], interval=lambda model, time: intervals.pop(0)
+    )
+
+    with pytest.raises(ValueError, match="interval must be finite and > 0"):
+        model.run_until(4)
+    assert model.time == 1
+    model.run_until(4)
+
+    expected = [(0.0, 0), (1.0, 1), (2.0, 2), (3.0, 3)]
+    assert _rows(recorder) == _rows(recorder, "other") == expected
+
+
+@pytest.mark.parametrize("interval", [0.1, lambda model, time: 0.1])
+def test_recording_by_hand_after_the_run_replaces_the_last_row(interval):
+    """The model stopped at 0.30000000000000004, which is the recording time 0.3."""
+    model = Drifter()
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], interval=interval)
+    model.run_until(0.1 + 0.2)
+    model.stop()
+    recorder.record_now()
+
+    assert [time for time, _ in _rows(recorder, field="value")] == [0.0, 0.1, 0.2, 0.3]

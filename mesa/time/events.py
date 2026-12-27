@@ -290,14 +290,17 @@ class Schedule:
     """Defines when something should happen repeatedly.
 
     Attributes:
-        interval: Time between executions (fixed value or callable returning value).
-            Must be finite and > 0.
+        interval: Time between executions, which must be finite and > 0. This is a
+            number, or a callable that is called with the model and the time of an
+            execution, and returns the time until the next one. For a recurring
+            event that time is ``model.time``. When a schedule is used to record or
+            clear data it can be later, so use the time and not ``model.time``.
         start: Absolute time to begin (None = use current model time + interval)
         end: Absolute time to stop (None = no end)
         count: Maximum executions (None = unlimited)
     """
 
-    interval: float | int | Callable[[Model], float | int] = 1.0
+    interval: float | int | Callable[[Model, float], float | int] = 1.0
     start: float | None = None
     end: float | None = None
     count: int | None = None
@@ -450,7 +453,7 @@ class EventGenerator:
     def _get_interval(self) -> float | int:
         """Get the next interval value."""
         if callable(self.schedule.interval):
-            return check_interval(self.schedule.interval(self.model))
+            return check_interval(self.schedule.interval(self.model, self.model.time))
         return self.schedule.interval
 
     def _count_used_up(self) -> bool:

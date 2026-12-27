@@ -100,13 +100,25 @@ model.states.track_model(
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `RecordingPolicy` decides when a recorder records a state. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several states:
+A `RecordingPolicy` decides when a recorder records a state. It takes the `interval`, `start`, `end` and `count` of a `Schedule`. The recording times are `start + k * interval`. The first is at time 0, unless you give it a `start`. Recording goes on until the run ends, unless you give it an `end` or a `count`. The `count` is the number of recording times and not of rows. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several states:
 
 ```python
 weekly = RecordingPolicy(interval=7)
 recorder.record(economy_state, policy=weekly)
 recorder.record(wealth_state, policy=weekly)
 ```
+
+The interval can also be a function. It is called with the model and the time of a recording, and returns the time until the next one:
+
+```python
+def find_interval(model, time):
+    return 1 if time < 10 else 10
+
+
+recorder.record(wealth_state, interval=find_interval)
+```
+
+**Use the time that the function is given, and not `model.time`.** A recording time often lies between two events, and `model.time` is then still the time of the last event. For a continuous value, use `value_at(time)`. With a function, a recording that is made after the start begins at the time at which it is made, because Mesa doesn't know the earlier times.
 
 A `TableState` is for data that the model collects itself, such as trades or deaths. The model can add and remove rows, and a snapshot copies the rows that are in the table at that moment. You always have to say when a table is cleared:
 
@@ -134,13 +146,13 @@ A table with a schedule is cleared just before time moves past a time of the sch
 - If it is recorded less often, rows are cleared before they are recorded, so they are lost.
 - If the interval is the same but the start is different, rows are lost as well.
 
-A schedule starts at time 0, unless you give it a `start`. If you use `start_time` to record from a later time, for example because the model has a warm-up, use the same time as `start` of the schedule:
+A schedule starts at time 0, unless you give it a `start`. A `RecordingPolicy` does the same. If you record from a later time, for example because the model has a warm-up, use the same `start` for both:
 
 ```python
 arrivals = model.states.track_table(
     "arrivals", "nr", clear_schedule=Schedule(interval=7, start=30)
 )
-recorder.record(arrivals, interval=7, start_time=30)
+recorder.record(arrivals, interval=7, start=30)
 ```
 
 This table is recorded and cleared at 30, 37, 44 and so on. Without `start=30` it is cleared at 28, 35 and 42, so the rows from 31 to 35 are gone before the recording at 37. The first recording, at 30, has all rows since the beginning of the run. If you don't want the rows of the warm-up, remove them by hand before you continue:
