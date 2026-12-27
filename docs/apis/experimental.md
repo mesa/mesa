@@ -120,6 +120,8 @@ recorder.record(wealth_state, interval=find_interval)
 
 **Use the time that the function is given, and not `model.time`.** A recording time often lies between two events, and `model.time` is then still the time of the last event. For a continuous value, use `value_at(time)`. With a function, a recording that is made after the start begins at the time at which it is made, because Mesa doesn't know the earlier times.
 
+**Don't draw from `model.random` in such a function.** Recording would then change the random numbers of the model, and with them its results. If you need random intervals, use a generator of your own, such as `random.Random(1)`.
+
 A `TableState` is for data that the model collects itself, such as trades or deaths. The model can add and remove rows, and a snapshot copies the rows that are in the table at that moment. You always have to say when a table is cleared:
 
 ```python
@@ -145,6 +147,7 @@ A table with a schedule is cleared just before time moves past a time of the sch
 - If a table is recorded more often than it is cleared, the same rows are recorded again.
 - If it is recorded less often, rows are cleared before they are recorded, so they are lost.
 - If the interval is the same but the start is different, rows are lost as well.
+- If the interval is a function, it has to give the same answer for the same time. The table and the recorder each call it, so with random intervals they get different times.
 
 A schedule starts at time 0, unless you give it a `start`. A `RecordingPolicy` does the same. If you record from a later time, for example because the model has a warm-up, use the same `start` for both:
 

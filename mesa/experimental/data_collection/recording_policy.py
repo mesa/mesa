@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from mesa.experimental.data_collection.schedule_times import (
-    TIME_TOLERANCE,
     ScheduleTime,
     find_next_time,
     skip_times_before,
@@ -71,6 +70,10 @@ class RecordingPolicy:
     ``model.time``. A recording time often lies between two events, and
     ``model.time`` is then still the time of the last event. For a ``ContinuousValue``,
     use ``value_at(time)``.
+
+    Such a function should not draw from ``model.random``, because recording then
+    changes the random numbers of the model, and with them its results. If you need
+    random intervals, use a generator of your own, such as ``random.Random(1)``.
 
     If the run is stopped between two recording times, nothing is recorded for the
     time of the stop. To keep that state too, call ``record_now()`` on the recorder
@@ -125,8 +128,6 @@ class RecordingPolicy:
         current_time: float,
         new_time: float,
         model: Model,
-        *,
-        include_new_time: bool = False,
     ) -> tuple[list[float], ScheduleTime]:
         """Find the times to record while model time moves on to ``new_time``.
 
@@ -139,20 +140,16 @@ class RecordingPolicy:
             current_time: the current model time.
             new_time: the time the model is about to advance to.
             model: the model, for an interval that is a function.
-            include_new_time: whether ``new_time`` itself can be due. This is
-                used when a run is stopped, where ``current_time`` and
-                ``new_time`` are both the time the run stopped at.
 
         Returns:
             The due times in order, and the first recording time after them. With
             ``repeat_unchanged=False`` there is at most one due time.
         """
-        limit = new_time + 2 * TIME_TOLERANCE if include_new_time else new_time
         following = skip_times_before(self, following, current_time, model)
         due = []
-        while following.is_before(limit):
+        while following.is_before(new_time):
             due.append(following.time)
             following = find_next_time(self, following, model)
             if not self.repeat_unchanged:
-                following = skip_times_before(self, following, limit, model)
+                following = skip_times_before(self, following, new_time, model)
         return due, following

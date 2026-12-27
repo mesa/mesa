@@ -11,7 +11,6 @@ from mesa.experimental.data_collection import (
     RecordingPolicy,
 )
 from mesa.experimental.data_collection.schedule_times import (
-    ScheduleTime,
     find_first_time,
 )
 from mesa.experimental.mesa_signals import ModelSignals
@@ -60,10 +59,10 @@ def test_policy_has_the_arguments_of_a_schedule():
     ]
 
 
-def _find_due_times(policy, current_time, new_time, **kwargs):
+def _find_due_times(policy, current_time, new_time):
     """Return the due times for a recording that is made at the current time."""
     following = find_first_time(policy, current_time)
-    return policy.find_due_times(following, current_time, new_time, None, **kwargs)[0]
+    return policy.find_due_times(following, current_time, new_time, None)[0]
 
 
 def test_policy_accepts_an_infinite_end():
@@ -75,7 +74,6 @@ def test_policy_without_an_interval_has_no_recording_times():
     """With interval=None nothing is due, also not at the end of a run."""
     policy = RecordingPolicy(interval=None)
     assert _find_due_times(policy, 0, 100) == []
-    assert _find_due_times(policy, 100, 100, include_new_time=True) == []
 
 
 def test_policy_cannot_be_changed():
@@ -137,17 +135,6 @@ def test_find_due_times_continues_after_the_last_ones(interval, repeat_unchanged
     due, following = policy.find_due_times(following, 9, 11, None)
     assert due == [10]
     assert following.time == 12
-
-
-@pytest.mark.parametrize("interval", [2, lambda model, time: 2])
-def test_find_due_times_including_the_new_time(interval):
-    """When a run stops, the stop time itself can be due, but only once."""
-    policy = RecordingPolicy(interval=interval)
-    following = ScheduleTime(2, 4.0)
-    due, after = policy.find_due_times(following, 4, 4, None, include_new_time=True)
-    assert due == [4]
-    assert policy.find_due_times(after, 4, 4, None, include_new_time=True)[0] == []
-    assert policy.find_due_times(after, 5, 5, None, include_new_time=True)[0] == []
 
 
 @pytest.mark.parametrize("interval", [0.1, lambda model, time: 0.1])
@@ -538,6 +525,22 @@ def test_an_interval_function_that_raises_loses_no_row():
 
     expected = [(0.0, 0), (1.0, 1), (2.0, 2), (3.0, 3)]
     assert _rows(recorder) == _rows(recorder, "other") == expected
+
+
+@pytest.mark.parametrize("stop", [3, 5])
+def test_interval_is_not_asked_for_when_no_time_follows(stop):
+    """A function may only know the intervals until the end or the stop of a run."""
+    model = Stepper()
+    recorder = Recorder(model)
+    intervals = {0: 1, 1: 2}  # there is none for time 3
+    end = 3 if stop > 3 else None
+    recorder.record(model.states["state"], interval=lambda _, t: intervals[t], end=end)
+    recorder.record(model.states["state"], name="other", interval=1)
+    model.run_until(stop)
+    model.stop()
+
+    assert _rows(recorder) == [(0.0, 0), (1.0, 1), (3.0, 3)]
+    assert _rows(recorder, "other")[-1] == (stop, stop)
 
 
 @pytest.mark.parametrize("interval", [0.1, lambda model, time: 0.1])

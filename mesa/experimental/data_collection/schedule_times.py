@@ -3,7 +3,9 @@
 A :class:`~mesa.time.Schedule` and a :class:`RecordingPolicy` have the same
 ``interval``, ``start``, ``end`` and ``count``. The functions here find their times
 in the same way, so a table that is cleared with the same arguments as it is
-recorded with, is cleared at the same times.
+recorded with, is cleared at the same times. If the interval is a function, it has
+to give the same answer for the same time, because a table doesn't know when it is
+recorded and each of them calls the function itself.
 
 With a fixed interval the times are ``start + k * interval`` for k = 0, 1, 2, ...
 Each time is computed from ``start``, so rounding errors don't build up over a long
@@ -75,8 +77,11 @@ def find_next_time(
     index = previous.index + 1
     if not callable(schedule.interval):
         return _find_fixed_time(schedule, index)
-    if schedule.count is not None and index >= schedule.count:
-        return ScheduleTime(index, None)  # no need to call the function
+    # Don't call the function if no time can follow, as it may have no answer then
+    if (schedule.count is not None and index >= schedule.count) or (
+        schedule.end is not None and previous.time >= schedule.end - TIME_TOLERANCE
+    ):
+        return ScheduleTime(index, None)
     interval = check_interval(schedule.interval(model, previous.time))
     return _create_time(schedule, index, previous.time + interval)
 

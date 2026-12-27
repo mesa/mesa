@@ -352,14 +352,10 @@ class BaseRecorder(ABC):
             self._resolve_pending(name, recording)
             if not recording.enabled or not self._has_changed(recording):
                 continue
-            due, recording.following = recording.policy.find_due_times(
-                recording.following,
-                current_time,
-                current_time,
-                self.model,
-                include_new_time=True,
-            )
-            for time in due:
+            # Earlier times are already handled. The next one isn't looked up, because
+            # the run is over and an interval function may not have an answer for it.
+            if recording.following.is_close_to(current_time):
+                time = recording.following.time
                 self._store(name, recording, time, recording.state.take_snapshot(time))
                 recording.events_run = self.model._events_run
 
