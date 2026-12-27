@@ -3,6 +3,7 @@
 import random
 import subprocess
 import sys
+from enum import IntEnum, StrEnum
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
@@ -329,6 +330,22 @@ class TestNetworkSpaceDrawer:
             if "node" in row
         ]
         assert labels == [str(node), "(2, 3)", 4, "5"]
+
+    @pytest.mark.parametrize("enum_type", [IntEnum, StrEnum])
+    def test_altair_enum_node_labels(self, enum_type):
+        """Enum nodes show their name, and edges still find their positions."""
+        kind = enum_type("Kind", ["DEPOT", "SHOP"])
+        grid = Network(nx.path_graph(list(kind)), random=random.Random(42))
+        drawer = NetworkSpaceDrawer(grid)
+
+        datasets = drawer.draw_altair().to_dict()["datasets"].values()
+        rows = [row for dataset in datasets for row in dataset]
+
+        assert [row["node"] for row in rows if "node" in row] == ["DEPOT", "SHOP"]
+        (edge,) = (row for row in rows if "x_source" in row)
+        source, target = drawer.pos.values()
+        assert (edge["x_source"], edge["y_source"]) == pytest.approx(tuple(source))
+        assert (edge["x_target"], edge["y_target"]) == pytest.approx(tuple(target))
 
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
