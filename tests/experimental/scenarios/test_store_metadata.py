@@ -19,8 +19,9 @@ from mesa.experimental.scenarios.store_metadata import (
     STATUS_LOG,
     STORE_FORMAT_VERSION,
     STORE_MANIFEST,
+    StatusEntry,
+    StatusLog,
     add_session,
-    append_status,
     collect_provenance,
     read_scenarios_manifest,
     read_status,
@@ -182,6 +183,51 @@ def test_collect_provenance_no_git_key_outside_any_repo(tmp_path):
 
 
 @requires_git
+@pytest.mark.parametrize("kind", ["tracked", "untracked", "ignored"])
+def test_collect_provenance_requires_tracked_model_file(tmp_path, kind):
+    """Only model files tracked by the enclosing repository get Git provenance."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args],  # noqa: S607
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+
+    git("init")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    (repo / ".gitignore").write_text(".venv/\n")
+    tracked = repo / "tracked_model.py"
+    tracked.write_text("class Foo: pass\n")
+    git("add", ".gitignore", tracked.name)
+    git("commit", "-m", "initial")
+
+    if kind == "tracked":
+        source = tracked
+    elif kind == "untracked":
+        source = repo / "untracked_model.py"
+    else:
+        source = repo / ".venv" / "ignored_model.py"
+        source.parent.mkdir()
+    if kind != "tracked":
+        source.write_text("class Foo: pass\n")
+
+    try:
+        module = _load_module(source, "provenance_model")
+        provenance = collect_provenance(model_class=module.Foo)
+    finally:
+        sys.modules.pop("provenance_model", None)
+
+    assert ("git" in provenance) == (kind == "tracked")
+
+
+@requires_git
 def test_collect_provenance_git_dirty_flag_toggles(tmp_path):
     """Dirty reflects the actual working-tree state of a hermetic, throwaway repo."""
     repo = tmp_path / "repo"
@@ -238,9 +284,55 @@ def test_write_and_read_scenarios_manifest_round_trips_parameters(tmp_path):
         assert restored.label == original.label
 
 
-def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path):
-    """The reconstructed scenario's rng produces the identical stream as the original."""
-    scenario = Scenario(rng=42, scenario_id=0)
+@pytest.mark.parametrize(
+    "entropy",
+    [
+        pytest.param(42, id="integer"),
+        pytest.param([123, 456], id="list"),
+        pytest.param(
+            np.random.SeedSequence(42).generate_state(4),
+            id="numpy-uint32-array",
+        ),
+        pytest.param(
+            np.array([2**40 + 1, 2**63 + 1], dtype=np.uint64),
+            id="numpy-uint64-array",
+        ),
+    ],
+)
+@pytest.mark.parametrize("pool_size", [4, 8])
+def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path, pool_size, entropy):
+    """The reconstructed scenario's rng produces the identical stream."""
+    scenario = Scenario(
+        rng=np.random.SeedSequence(entropy, pool_size=pool_size),
+        scenario_id=0,
+    )
+    write_scenarios_manifest(tmp_path, [scenario])
+
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+
+    assert restored.seed_sequence.pool_size == pool_size
+    assert [scenario.rng.random() for _ in range(5)] == [
+        restored.rng.random() for _ in range(5)
+    ]
+
+
+@pytest.mark.parametrize(
+    "bit_generator",
+    [
+        np.random.PCG64,
+        np.random.PCG64DXSM,
+        np.random.Philox,
+        np.random.SFC64,
+        np.random.MT19937,
+    ],
+)
+def test_scenarios_manifest_continues_a_generator_that_was_drawn_from(
+    tmp_path, bit_generator
+):
+    """A generator used before it was passed to the scenario keeps its position."""
+    rng = np.random.Generator(bit_generator(42))
+    rng.random(10)
+    scenario = Scenario(rng=rng, scenario_id=0)
     write_scenarios_manifest(tmp_path, [scenario])
 
     [restored] = read_scenarios_manifest(tmp_path, Scenario)
@@ -250,18 +342,74 @@ def test_scenarios_manifest_round_trips_rng_bit_exactly(tmp_path):
     ]
 
 
+def test_scenarios_manifest_leaves_out_the_state_of_a_fresh_generator(tmp_path):
+    """A fresh or spawned generator is described by its seed sequence alone."""
+    parent = Scenario(rng=np.random.Generator(np.random.MT19937(42)), scenario_id=0)
+    scenarios = [parent, *parent.spawn_replications(2)]
+    write_scenarios_manifest(tmp_path, scenarios)
+
+    raw = json.loads((tmp_path / SCENARIOS_MANIFEST).read_text())
+    assert all("generator_state" not in entry["rng"] for entry in raw)
+
+    restored = read_scenarios_manifest(tmp_path, Scenario)
+    for original, copy in zip(scenarios, restored):
+        assert original.rng.random() == copy.rng.random()
+
+
+def test_scenarios_manifest_keeps_parameters_named_like_metadata(tmp_path):
+    """A parameter can have the same name as Mesa's own information."""
+    scenario = Scenario(
+        rng=1, entropy=0.5, generator_class="mine", rng_seed=3, pool_size=10
+    )
+    write_scenarios_manifest(tmp_path, [scenario])
+
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+
+    assert dict(restored) == {
+        "entropy": 0.5,
+        "generator_class": "mine",
+        "rng_seed": 3,
+        "pool_size": 10,
+    }
+
+
+def test_scenarios_manifest_continues_spawning_replications(tmp_path):
+    """A reloaded scenario spawns the same further replications as the original."""
+    parent = Scenario(rng=42, scenario_id=0)
+    parent.spawn_replications(2)
+    # Advance NumPy's counter independently of Mesa's, so the two differ.
+    parent.seed_sequence.spawn(2)
+    write_scenarios_manifest(tmp_path, [parent])
+
+    [restored] = read_scenarios_manifest(tmp_path, Scenario)
+    expected = parent.spawn_replications(2)
+    spawned = restored.spawn_replications(2)
+
+    assert [s.replication_id for s in spawned] == [2, 3]
+    assert [s.replication_id for s in expected] == [2, 3]
+    assert [s.rng.random() for s in spawned] == [s.rng.random() for s in expected]
+
+
 def test_scenarios_manifest_casts_numpy_scalars_to_python_native(tmp_path):
     """Numpy scalar parameters are stored as JSON-native types."""
     scenario = Scenario(rng=1, weight=np.float64(1.5), count=np.int64(3))
     write_scenarios_manifest(tmp_path, [scenario])
 
     raw = json.loads((tmp_path / SCENARIOS_MANIFEST).read_text())
-    assert type(raw[0]["weight"]) is float
-    assert type(raw[0]["count"]) is int
+    assert type(raw[0]["parameters"]["weight"]) is float
+    assert type(raw[0]["parameters"]["count"]) is int
 
     [restored] = read_scenarios_manifest(tmp_path, Scenario)
     assert restored.weight == 1.5
     assert restored.count == 3
+
+
+def test_scenarios_manifest_rejects_numpy_array_parameters(tmp_path):
+    """Array entropy support does not change parameter serialization."""
+    scenario = Scenario(rng=42, values=np.array([1, 2]))
+
+    with pytest.raises(TypeError, match="ndarray is not JSON-serializable"):
+        write_scenarios_manifest(tmp_path, [scenario])
 
 
 def test_write_scenarios_manifest_fails_if_already_exists(tmp_path):
@@ -278,7 +426,7 @@ def test_read_scenarios_manifest_rejects_unsupported_generator_class(tmp_path):
 
     path = tmp_path / SCENARIOS_MANIFEST
     entries = json.loads(path.read_text())
-    entries[0]["generator_class"] = "NotARealBitGenerator"
+    entries[0]["rng"]["generator_class"] = "NotARealBitGenerator"
     path.write_text(json.dumps(entries))
 
     with pytest.raises(NotImplementedError):
@@ -288,6 +436,12 @@ def test_read_scenarios_manifest_rejects_unsupported_generator_class(tmp_path):
 # ============================================================
 # status.log
 # ============================================================
+
+
+def append_status(store_dir, run_id, status, failure=None, session="s0"):
+    """Append a single status line through a short-lived StatusLog."""
+    with StatusLog(store_dir) as log:
+        log.append(run_id, status, failure, session=session)
 
 
 def test_append_and_read_status_basic(tmp_path):
@@ -306,8 +460,8 @@ def test_append_and_read_status_basic(tmp_path):
 
     result = read_status(tmp_path)
 
-    assert result[run_ok] == (Status.SUCCEEDED, None)
-    status, recovered_failure = result[run_bad]
+    assert result[run_ok] == StatusEntry(Status.SUCCEEDED, None, "s0")
+    status, recovered_failure, _ = result[run_bad]
     assert status == Status.FAILED
     assert recovered_failure == failure
 
@@ -324,7 +478,7 @@ def test_read_status_last_write_wins(tmp_path):
     append_status(tmp_path, run_id, Status.SUCCEEDED)
 
     result = read_status(tmp_path)
-    assert result[run_id] == (Status.SUCCEEDED, None)
+    assert result[run_id] == StatusEntry(Status.SUCCEEDED, None, "s0")
 
 
 def test_read_status_tolerates_torn_final_line(tmp_path):
@@ -339,9 +493,24 @@ def test_read_status_tolerates_torn_final_line(tmp_path):
     with pytest.warns(UserWarning, match="torn"):
         result = read_status(tmp_path)
 
-    assert result[RunId(0, -1)] == (Status.SUCCEEDED, None)
-    assert result[RunId(1, -1)][0] == Status.FAILED
+    assert result[RunId(0, -1)] == StatusEntry(Status.SUCCEEDED, None, "s0")
+    assert result[RunId(1, -1)].status == Status.FAILED
     assert RunId(2, -1) not in result
+
+
+def test_status_log_cuts_off_a_torn_tail_before_appending(tmp_path):
+    """A line appended after a torn tail is not glued onto it."""
+    append_status(tmp_path, RunId(0, -1), Status.SUCCEEDED)
+    path = tmp_path / STATUS_LOG
+    with path.open("a") as f:
+        f.write('{"scenario_id": 1, "replication_id": -1, "stat')  # torn, no newline
+
+    with pytest.warns(UserWarning, match="torn"):
+        append_status(tmp_path, RunId(2, -1), Status.SUCCEEDED)
+    append_status(tmp_path, RunId(3, -1), Status.SUCCEEDED)
+
+    result = read_status(tmp_path)
+    assert set(result) == {RunId(0, -1), RunId(2, -1), RunId(3, -1)}
 
 
 def test_read_status_corrupt_line_not_at_tail_raises(tmp_path):
@@ -350,7 +519,14 @@ def test_read_status_corrupt_line_not_at_tail_raises(tmp_path):
     with path.open("w") as f:
         f.write("not valid json\n")
         f.write(
-            json.dumps({"scenario_id": 0, "replication_id": -1, "status": "SUCCEEDED"})
+            json.dumps(
+                {
+                    "scenario_id": 0,
+                    "replication_id": -1,
+                    "status": "SUCCEEDED",
+                    "session": "s0",
+                }
+            )
             + "\n"
         )
 
@@ -367,3 +543,54 @@ def test_read_status_skips_blank_lines(tmp_path):
 
     result = read_status(tmp_path)
     assert set(result) == {RunId(0, -1), RunId(1, -1)}
+
+
+def test_read_status_records_the_session_of_each_run(tmp_path):
+    """Every line carries its session; the last line for a run decides which one."""
+    run_id = RunId(0, -1)
+    append_status(tmp_path, run_id, Status.FAILED, session="first")
+    append_status(tmp_path, RunId(1, -1), Status.SUCCEEDED, session="first")
+    append_status(tmp_path, run_id, Status.SUCCEEDED, session="second")
+
+    result = read_status(tmp_path)
+    assert result[run_id].session == "second"
+    assert result[RunId(1, -1)].session == "first"
+
+
+def test_status_log_lines_are_visible_before_close(tmp_path):
+    """The handle is line-buffered, so a reader sees each line without waiting for close."""
+    log = StatusLog(tmp_path)
+    try:
+        log.append(RunId(0, -1), Status.SUCCEEDED, session="s0")
+        assert RunId(0, -1) in read_status(tmp_path)
+    finally:
+        log.close()
+
+
+def test_status_log_syncs_on_close_but_not_every_append(tmp_path, mocker):
+    """Fsync happens when the interval has elapsed and on close, not on every append."""
+    fsync = mocker.patch("os.fsync")
+    with StatusLog(tmp_path, sync_interval=3600) as log:
+        for i in range(5):
+            log.append(RunId(i, -1), Status.SUCCEEDED, session="s0")
+        assert fsync.call_count == 0
+    assert fsync.call_count == 1  # close syncs once
+
+
+def test_status_log_syncs_when_interval_elapsed(tmp_path, mocker):
+    """With a zero interval every append is followed by an fsync."""
+    fsync = mocker.patch("os.fsync")
+    with StatusLog(tmp_path, sync_interval=0) as log:
+        log.append(RunId(0, -1), Status.SUCCEEDED, session="s0")
+        log.append(RunId(1, -1), Status.SUCCEEDED, session="s0")
+        assert fsync.call_count == 2
+
+
+def test_status_log_close_is_idempotent(tmp_path):
+    """Closing twice is harmless, and appending after close fails loudly."""
+    log = StatusLog(tmp_path)
+    log.append(RunId(0, -1), Status.SUCCEEDED, session="s0")
+    log.close()
+    log.close()
+    with pytest.raises(ValueError):
+        log.append(RunId(1, -1), Status.SUCCEEDED, session="s0")

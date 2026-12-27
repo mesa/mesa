@@ -1,8 +1,19 @@
 """Tests for the visualization utils."""
 
+import datetime
+from unittest.mock import Mock
+
+import altair as alt
+import numpy as np
+import pandas as pd
 import pytest
 
-from mesa.visualization.utils import convert_to_vega_color, get_marker_zoom
+from mesa.visualization.utils import (
+    check_altair_row_limit,
+    convert_to_vega_color,
+    convert_to_vega_value,
+    get_marker_zoom,
+)
 
 
 @pytest.mark.parametrize(
@@ -27,6 +38,20 @@ def test_convert_to_vega_color(color, keep_alpha, expected):
     assert convert_to_vega_color(color, keep_alpha=keep_alpha) == expected
 
 
+def test_convert_to_vega_value_timedelta64_becomes_text():
+    """NumPy timedelta64 is converted to text; supported types still pass through."""
+    assert convert_to_vega_value(np.timedelta64(5, "D")) == "5 days"
+
+    datetime64 = np.datetime64("2024-01-01")
+    assert convert_to_vega_value(datetime64) is datetime64
+
+    integer = np.int64(7)
+    assert convert_to_vega_value(integer) is integer
+
+    python_datetime = datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.UTC)
+    assert convert_to_vega_value(python_datetime) is python_datetime
+
+
 @pytest.mark.parametrize(
     ("size", "keeps_aspect", "zoom"),
     [
@@ -45,3 +70,74 @@ def test_convert_to_vega_color(color, keep_alpha, expected):
 def test_get_marker_zoom(size, keeps_aspect, zoom):
     """The zoom compares a plot with the size Matplotlib draws the space at."""
     assert get_marker_zoom(*size, keeps_aspect) == pytest.approx(zoom)
+
+
+def _chart(rows):
+    """A point chart with the given number of rows."""
+    return alt.Chart(pd.DataFrame({"x": range(rows)})).mark_point().encode(x="x:Q")
+
+
+def test_check_altair_row_limit_accepts_chart_at_limit():
+    """5000 rows is still allowed."""
+    with alt.data_transformers.enable("default"):
+        check_altair_row_limit(_chart(5000))
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda chart: chart,
+        lambda chart: alt.layer(_chart(1), chart),
+        lambda chart: alt.hconcat(_chart(1), chart),
+        lambda chart: alt.vconcat(_chart(1), chart),
+    ],
+    ids=["single", "layer", "hconcat", "vconcat"],
+)
+def test_check_altair_row_limit_rejects_chart_over_limit(build):
+    """Every kind of chart reports the limit and keeps Altair's own error."""
+    with (
+        alt.data_transformers.enable("default"),
+        pytest.raises(alt.MaxRowsError, match="disable_max_rows") as error,
+    ):
+        check_altair_row_limit(build(_chart(5001)))
+
+    assert isinstance(error.value.__cause__, alt.MaxRowsError)
+    assert "5001" in str(error.value.__cause__)
+
+
+def test_check_altair_row_limit_respects_a_raised_limit():
+    """A user's own limit is the one that is checked."""
+    with alt.data_transformers.enable("default", max_rows=6000):
+        check_altair_row_limit(_chart(6000))
+        with pytest.raises(alt.MaxRowsError):
+            check_altair_row_limit(_chart(6001))
+
+
+def test_check_altair_row_limit_skips_conversion_when_limit_lifted():
+    """With the limit lifted, the chart is not converted a second time."""
+    chart = Mock()
+    with alt.data_transformers.enable("default"):
+        alt.data_transformers.disable_max_rows()
+        check_altair_row_limit(chart)
+
+    chart.to_dict.assert_not_called()
+
+
+def test_check_altair_row_limit_accepts_transformer_without_limit(
+    tmp_path, monkeypatch
+):
+    """The json transformer stores data in files and has no row limit."""
+    monkeypatch.chdir(tmp_path)
+    with alt.data_transformers.enable("json"):
+        check_altair_row_limit(_chart(5001))
+
+
+def test_check_altair_row_limit_passes_other_errors_through():
+    """A chart that fails for another reason reports that reason."""
+    chart = Mock()
+    chart.to_dict.side_effect = ValueError("bad encoding")
+    with (
+        alt.data_transformers.enable("default"),
+        pytest.raises(ValueError, match="bad encoding"),
+    ):
+        check_altair_row_limit(chart)

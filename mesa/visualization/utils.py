@@ -1,5 +1,9 @@
 """Utils shared by the visualization components."""
 
+import datetime
+from enum import Enum
+
+import numpy as np
 import solara
 from matplotlib.colors import to_hex
 
@@ -40,6 +44,38 @@ def force_update():  # noqa: D103
     update_counter.value += 1
 
 
+def check_altair_row_limit(chart):
+    """Raise a readable error if a chart has more rows than Altair allows.
+
+    Solara renders a chart through Altair's ``_repr_mimebundle_``, which catches
+    every exception and returns an empty bundle, so a chart over the row limit
+    only fails with ``KeyError: 0``. This converts the chart first, so that
+    Altair's ``MaxRowsError`` reaches the user. Call it before each
+    ``solara.FigureAltair``.
+
+    Args:
+        chart: The Altair chart that is about to be drawn.
+
+    Raises:
+        altair.MaxRowsError: If a dataset of the chart is over the row limit.
+    """
+    import altair as alt  # noqa: PLC0415
+
+    # Converting takes time on every update, so skip it when the limit is lifted
+    if alt.data_transformers.options.get("max_rows", 5000) is None:
+        return
+
+    try:
+        # The same conversion that Altair does when Solara renders the chart
+        chart.to_dict(context={"pre_transform": False})
+    except alt.MaxRowsError as error:
+        raise alt.MaxRowsError(
+            "The chart has more rows than Altair allows (5000 by default). "
+            "To lift the limit, call alt.data_transformers.disable_max_rows() "
+            "once before starting SolaraViz."
+        ) from error
+
+
 def convert_to_vega_color(color, keep_alpha=True):
     """Convert a Matplotlib color, such as "tab:orange" or a tuple, to a hex string.
 
@@ -62,6 +98,31 @@ def convert_to_vega_color(color, keep_alpha=True):
         return to_hex(color, keep_alpha=keep_alpha)
     except ValueError:
         return color
+
+
+def convert_to_vega_value(value):
+    """Return a value for Altair chart data: the value itself or its text.
+
+    The chart is sent to the browser as JSON, so only numbers, strings, booleans,
+    datetimes and None are kept. An Enum member is shown by its name, also for an
+    ``IntEnum`` or ``StrEnum``. Anything else, such as a UUID, a date or a tuple,
+    is shown as its text.
+
+    Args:
+        value: A value to put in the chart's data, such as a tooltip value.
+
+    Returns:
+        The value, or ``str(value)``.
+    """
+    if isinstance(value, Enum):
+        return value.name
+    if isinstance(value, np.timedelta64):
+        return str(value)
+    if value is None or isinstance(
+        value, str | int | float | bool | np.generic | datetime.datetime
+    ):
+        return value
+    return str(value)
 
 
 def missing_measure_message(measure, columns) -> str:

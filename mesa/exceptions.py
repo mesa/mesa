@@ -4,6 +4,14 @@
 class MesaException(Exception):  # noqa: N818
     """Base class for all Mesa-specific exceptions."""
 
+    def __reduce__(self):
+        """Rebuild from the message, since subclasses take other arguments.
+
+        Pickle calls the class with ``self.args``, which holds only the message,
+        so an exception raised in a worker process would not reach the parent.
+        """
+        return Exception.__new__, (type(self), *self.args), self.__dict__
+
 
 class SpaceException(MesaException):
     """Base exception for errors in the discrete_space module."""
@@ -56,8 +64,13 @@ class AgentMissingException(MesaException):
         super().__init__(f"Agent {agent.unique_id} is not in cell {coordinate}.")
 
 
-class CellMissingException(SpaceException):
-    """Raised when attempting to access or remove a cell that does not exist."""
+class CellMissingException(SpaceException, KeyError):  # noqa: N818
+    """Raised when attempting to access or remove a cell that does not exist.
+
+    It is also a KeyError, as looking up a cell works like looking up a key.
+    """
+
+    __str__ = Exception.__str__  # KeyError puts quotes around the message
 
     def __init__(self, coordinate):
         """Initialize the exception.

@@ -11,6 +11,10 @@ import pytest
 
 from mesa.agent import Agent
 from mesa.agentset import AgentSet
+from mesa.discrete_space import CellAgent, FixedAgent, OrthogonalMooreGrid
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+from mesa.experimental.data_collection import AgentColumn
+from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 
 
@@ -76,12 +80,13 @@ def test_agent_create():
 
 
 class _ValueAgent(Agent):
-    """Agent that just records the value it was created with."""
+    """Agent that just records the values it was created with."""
 
-    def __init__(self, model, value=None):
-        """Store the per-agent value."""
+    def __init__(self, model, value=None, name=None):
+        """Store the per-agent values."""
         super().__init__(model)
         self.value = value
+        self.name = name
 
 
 @pytest.mark.parametrize(
@@ -95,6 +100,8 @@ class _ValueAgent(Agent):
         pytest.param(np.arange, id="ndarray"),
         pytest.param(lambda n: pd.Series(range(n)), id="series"),
         pytest.param(lambda n: pd.Index(range(n)), id="index"),
+        pytest.param(lambda n: pd.array(range(n)), id="pandas-array"),
+        pytest.param(lambda n: pd.Categorical(range(n)), id="categorical"),
     ],
 )
 def test_create_agents_spreads_any_sized_sequence(make_sequence):
@@ -104,7 +111,10 @@ def test_create_agents_spreads_any_sized_sequence(make_sequence):
 
     _ValueAgent.create_agents(model, n, value=make_sequence(n))
 
-    assert [agent.value for agent in model.agents] == list(range(n))
+    values = [agent.value for agent in model.agents]
+    # One element each, not the whole sequence (pandas arrays compare truthy)
+    assert all(np.ndim(value) == 0 for value in values)
+    assert values == list(range(n))
 
 
 @pytest.mark.parametrize(
@@ -114,6 +124,7 @@ def test_create_agents_spreads_any_sized_sequence(make_sequence):
         pytest.param(lambda n: collections.deque(range(n)), id="deque"),
         pytest.param(lambda n: array.array("i", range(n)), id="array"),
         pytest.param(lambda n: pd.Index(range(n)), id="index"),
+        pytest.param(lambda n: pd.array(range(n)), id="pandas-array"),
     ],
 )
 def test_create_agents_rejects_any_wrong_length_sequence(make_sequence):
@@ -122,6 +133,16 @@ def test_create_agents_rejects_any_wrong_length_sequence(make_sequence):
 
     with pytest.raises(ValueError, match="does not match the number of agents"):
         _ValueAgent.create_agents(model, 4, value=make_sequence(3))
+
+
+def test_create_agents_spreads_a_string_column():
+    """A string column's values give each agent its own string, as in pandas 3."""
+    model = Model(rng=42)
+    names = pd.array(["Ann", "Bob", "Cy"], dtype="string")
+
+    _ValueAgent.create_agents(model, 3, value=names)
+
+    assert [str(agent.value) for agent in model.agents] == ["Ann", "Bob", "Cy"]
 
 
 @pytest.mark.parametrize(
@@ -287,11 +308,6 @@ def test_agent_from_dataframe():
         assert agent.tuple_attr == (1, 2)
         assert agent.extra_attr == 5
 
-    # Test that passing a sequence in kwargs raises TypeError
-    for bad in ([1, 2, 3], (1, 2, 3), np.array([1, 2, 3]), pd.Series([1, 2, 3])):
-        with pytest.raises(TypeError, match="does not support sequence data in kwargs"):
-            TestAgent.from_dataframe(model, df, list_attr=bad)
-
     # kwargs should override DataFrame columns on key collision
     agents = TestAgent.from_dataframe(model, df, value=999)
     assert all(a.value == 999 for a in agents)
@@ -306,6 +322,60 @@ def test_agent_from_dataframe():
     df_with_index.index = range(100, 100 + n)
     agents = TestAgent.from_dataframe(model, df_with_index, extra_attr=5)
     assert [a.value for a in agents] == list(range(n))
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        pytest.param([1, 2, 3], id="list"),
+        pytest.param((1, 2, 3), id="tuple"),
+        pytest.param(range(3), id="range"),
+        pytest.param(collections.deque([1, 2, 3]), id="deque"),
+        pytest.param(array.array("i", [1, 2, 3]), id="array"),
+        pytest.param(np.array([1, 2, 3]), id="ndarray"),
+        pytest.param(pd.Series([1, 2, 3]), id="series"),
+        pytest.param(pd.Index([1, 2, 3]), id="index"),
+        pytest.param(pd.array([1, 2, 3]), id="pandas-array"),
+        pytest.param(pd.Categorical([1, 2, 3]), id="categorical"),
+    ],
+)
+def test_from_dataframe_rejects_sequence_kwargs(sequence):
+    """Per-agent values belong in the DataFrame, whatever sequence type holds them."""
+    df = pd.DataFrame({"name": ["Ann", "Bob", "Cy"]})
+
+    with pytest.raises(TypeError, match="does not support sequence data in kwargs"):
+        _ValueAgent.from_dataframe(Model(rng=42), df, value=sequence)
+
+
+@pytest.mark.parametrize(
+    "make_value",
+    [
+        pytest.param(lambda model: "abc", id="str"),
+        pytest.param(lambda model: {1, 2, 3}, id="set"),
+        pytest.param(lambda model: AgentSet([], random=model.random), id="agentset"),
+    ],
+)
+def test_from_dataframe_shares_non_sequence_kwargs(make_value):
+    """Strings and sets, including an AgentSet, are one value for every agent."""
+    model = Model(rng=42)
+    value = make_value(model)
+
+    agents = _ValueAgent.from_dataframe(
+        model, pd.DataFrame({"name": ["Ann", "Bob", "Cy"]}), value=value
+    )
+
+    assert len(agents) == 3
+    assert all(agent.value is value for agent in agents)
+
+
+def test_from_dataframe_shares_zero_dimensional_array_value():
+    """An array without dimensions holds one value, so every agent gets that value."""
+    df = pd.DataFrame({"name": ["Ann", "Bob", "Cy"]})
+
+    agents = _ValueAgent.from_dataframe(Model(rng=42), df, value=np.array(5))
+
+    assert [agent.value for agent in agents] == [5, 5, 5]
+    assert not any(isinstance(agent.value, np.ndarray) for agent in agents)
 
 
 def test_agent_str():
@@ -453,24 +523,43 @@ def test_agent_repr_with_various_types():
     assert "items=[1, 2, 3]" in r
 
 
+def test_agent_remove_raises_a_keyerror_from_a_removal_handler():
+    """A KeyError in an AGENT_REMOVED handler reaches the caller."""
+    model = Model(rng=42)
+    counts = {}
+
+    def on_removed(message):
+        agent = message.additional_kwargs["args"][0]
+        counts[agent.unique_id] -= 1  # the agent was never counted
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+    agent = Agent(model)
+
+    with pytest.raises(KeyError):
+        agent.remove()
+    assert agent not in model.agents
+
+    agent.remove()  # removing again is still a no-op
+
+
 def test_agent_remove_cleans_up_datasets():
     """Test that remove() removes the agent from every dataset it belongs to."""
 
     class DatasetAgent(AgentTest):
-        pass
+        x = AgentColumn(float)
 
     model = Model()
-    dataset = model.data_registry.track_agents_numpy(
-        DatasetAgent, "my_dataset", fields="x"
-    )
+    dataset = model.states.track_agents_numpy(DatasetAgent, "my_dataset", fields="x")
 
     agent = DatasetAgent(model)
+    agent.x = 3.0
     assert agent in dataset.active_agents
 
     agent.remove()
 
     assert agent not in dataset.active_agents
     assert len(dataset) == 0
+    assert agent.x == 3.0  # the removed agent keeps its value
 
 
 def test_agent_advance_is_noop():
@@ -498,8 +587,21 @@ def test_agent_repr_mutual_reference():
     first.friend = second
     second.friend = first
 
-    assert repr(first) == "<Agent id=1 friend=<Agent id=2 friend=...>>"
-    assert repr(second) == "<Agent id=2 friend=<Agent id=1 friend=...>>"
+    assert repr(first) == "<Agent id=1 friend=<Agent id=2>>"
+    assert repr(second) == "<Agent id=2 friend=<Agent id=1>>"
+
+
+def test_agent_repr_agents_holding_their_neighbors():
+    """Agents inside another agent's repr are shown by id only."""
+    model = Model(rng=42)
+    agents = [Agent(model) for _ in range(6)]
+    for agent in agents:
+        agent.neighbors = [other for other in agents if other is not agent]
+
+    assert repr(agents[0]) == (
+        "<Agent id=1 neighbors=[<Agent id=2>, <Agent id=3>, <Agent id=4>, "
+        "<Agent id=5>, <Agent id=6>]>"
+    )
 
 
 def test_agent_repr_non_recursive_reference():
@@ -510,3 +612,120 @@ def test_agent_repr_non_recursive_reference():
     first.friend = second
 
     assert repr(first) == "<Agent id=1 friend=<Agent id=2>>"
+
+
+@pytest.mark.parametrize(
+    "agent_cls", [Agent, CellAgent, FixedAgent, ContinuousSpaceAgent]
+)
+def test_remove_cleans_up_when_removal_handler_raises(agent_cls):
+    """Removal handler failures must not strand deregistered agents."""
+
+    class TestAgent(agent_cls):
+        x = AgentColumn(float)
+
+    model = Model(rng=42)
+    dataset = model.states.track_agents_numpy(TestAgent, "tracked_agents", fields="x")
+    space = None
+
+    if agent_cls is ContinuousSpaceAgent:
+        space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
+        agent = TestAgent(model, space, position=(0.5, 0.5))
+    else:
+        agent = TestAgent(model)
+        if agent_cls is not Agent:
+            space = OrthogonalMooreGrid((2, 2), random=model.random)
+            agent.cell = space[0, 0]
+
+    def on_removed(message):
+        raise KeyError("missing cache entry")
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, on_removed)
+
+    with pytest.raises(KeyError, match="missing cache entry"):
+        agent.remove()
+
+    assert agent not in model.agents
+    assert agent not in dataset.active_agents
+    assert agent._removed
+
+    if space is not None:
+        assert agent not in space.agents
+
+    agent.remove()
+
+
+@pytest.mark.parametrize(
+    "agent_cls", [Agent, CellAgent, FixedAgent, ContinuousSpaceAgent]
+)
+@pytest.mark.parametrize("raises", [True, False])
+def test_remove_preserves_membership_when_deregistration_fails(
+    agent_cls, monkeypatch, raises
+):
+    """An incomplete deregistration must leave the agent and its memberships intact."""
+
+    class TestAgent(agent_cls):
+        x = AgentColumn(float)
+
+    model = Model(rng=42)
+    dataset = model.states.track_agents_numpy(TestAgent, "tracked_agents", fields="x")
+    space = None
+
+    if agent_cls is ContinuousSpaceAgent:
+        space = ContinuousSpace([[0, 1], [0, 1]], random=model.random)
+        agent = TestAgent(model, space, position=(0.5, 0.5))
+    else:
+        agent = TestAgent(model)
+        if agent_cls is not Agent:
+            space = OrthogonalMooreGrid((2, 2), random=model.random)
+            agent.cell = space[0, 0]
+
+    def fail_deregistration(_agent):
+        if raises:
+            raise KeyError("deregistration failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "deregister_agent", fail_deregistration)
+        if raises:
+            with pytest.raises(KeyError, match="deregistration failed"):
+                agent.remove()
+        else:
+            agent.remove()
+
+    assert agent in model.agents
+    assert agent in dataset.active_agents
+    assert not agent._removed
+
+    if space is not None:
+        assert agent in space.agents
+
+    agent.remove()
+
+    assert agent not in model.agents
+    assert agent not in dataset.active_agents
+
+    if space is not None:
+        assert agent not in space.agents
+
+
+@pytest.mark.parametrize("kind", ["cell", "fixed", "continuous"])
+def test_remove_again_from_a_removal_handler(kind):
+    """A handler may remove everyone in a household, also the agent just removed."""
+    model = Model(rng=42)
+    if kind == "continuous":
+        space = ContinuousSpace([[0, 5], [0, 5]], random=model.random)
+        members = [
+            ContinuousSpaceAgent(model, space, position=[i, i]) for i in range(3)
+        ]
+    else:
+        space = OrthogonalMooreGrid((3, 3), random=model.random)
+        members = [{"cell": CellAgent, "fixed": FixedAgent}[kind](model) for _ in "abc"]
+        for i, member in enumerate(members):
+            member.cell = space[i, i]
+
+    def dissolve(message):
+        for member in members:
+            member.remove()
+
+    model.observe("agents", ModelSignals.AGENT_REMOVED, dissolve)
+    members[1].remove()
+    assert len(model.agents) == len(space.agents) == 0

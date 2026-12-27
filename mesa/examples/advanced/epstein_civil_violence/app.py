@@ -78,11 +78,7 @@ chart_component = make_plot_component(
     {state.name.lower(): agent_colors[state] for state in CitizenState}
 )
 
-epstein_model = EpsteinCivilViolence(
-    scenario=EpsteinScenario(
-        rng=42, cop_density=0.04, legitimacy=0.82, max_jail_term=30
-    )
-)
+epstein_model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
 renderer = SpaceRenderer(epstein_model, backend="matplotlib").setup_agents(
     citizen_cop_portrayal
 )

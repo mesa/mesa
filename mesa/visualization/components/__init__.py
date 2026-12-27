@@ -27,7 +27,9 @@ def make_plot_component(
 
     Args:
         measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
-        post_process: a user-specified callable to do post-processing called with the Axes instance.
+        post_process: Optional callable to customize the plot. With Matplotlib,
+            it receives a Matplotlib Axes and modifies it in place. With Altair,
+            it receives an Altair Chart and must return the resulting chart.
         backend: the backend to use {"matplotlib", "altair"}
         page: Page number where the plot should be displayed (default 0).
         plot_drawing_kwargs: additional keyword arguments to pass onto the backend specific function for making a plotting component

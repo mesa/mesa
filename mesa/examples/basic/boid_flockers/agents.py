@@ -48,9 +48,9 @@ class Boid(ContinuousSpaceAgent):
             separate: Relative importance of avoiding close neighbors (default: 0.015)
             match: Relative importance of matching neighbors' directions (default: 0.05)
         """
-        super().__init__(space, model, position=position)
+        super().__init__(model, space, position=position)
         self.speed = speed
-        self.direction = direction
+        self.direction = np.array(direction, dtype=float, copy=True)
         self.vision = vision
         self.separation = separation
         self.cohere_factor = cohere
@@ -64,12 +64,8 @@ class Boid(ContinuousSpaceAgent):
         neighbors, distances = self.get_neighbors_in_radius(radius=self.vision)
         self.neighbors = [n for n in neighbors if n is not self]
 
-        # If no neighbors, maintain current direction. The stored direction may not
-        # be unit length yet, so normalize the displacement to move exactly `speed`.
         if not neighbors:
-            self.position += (
-                self.direction / np.linalg.norm(self.direction) * self.speed
-            )
+            self.position += self.direction * self.speed
             return
 
         delta = self.space.calculate_difference_vector(self.position, agents=neighbors)

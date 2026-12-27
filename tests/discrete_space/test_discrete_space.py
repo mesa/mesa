@@ -22,15 +22,17 @@ from mesa.discrete_space import (
     CellCollection,
     FixedAgent,
     Grid2DMovingAgent,
+    GridCell,
     HexGrid,
     HexGridMovingAgent,
     Network,
+    NetworkCell,
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
+    VoronoiCell,
     VoronoiGrid,
 )
 from mesa.discrete_space.cell_agent import BasicMovement, HasCell
-from mesa.discrete_space.grid import unpickle_gridcell
 from mesa.discrete_space.voronoi import round_float
 from mesa.exceptions import (
     AgentMissingException,
@@ -531,7 +533,9 @@ def test_networkgrid():
 
     pickle.loads(pickle.dumps(grid))  # noqa: S301
 
-    cell = Cell(10, random=random.Random(42))  # n = 10, so 10 + 1
+    cell = NetworkCell(
+        10, position=(1, 1), random=random.Random(42)
+    )  # n = 10, so 10 + 1
     grid.add_cell(cell)
     grid.add_connection(cell, grid._cells[0])
     assert cell in grid._cells[0].neighborhood
@@ -541,7 +545,10 @@ def test_networkgrid():
     assert cell not in grid._cells[0].neighborhood
     assert grid._cells[0] not in cell.neighborhood
 
-    cell = Cell(10, random=random.Random(42))  # n = 10, so 10 + 1
+    grid.remove_cell(cell)
+    cell = NetworkCell(
+        10, position=(1, 1), random=random.Random(42)
+    )  # n = 10, so 10 + 1
     grid.add_cell(cell)
     grid.add_connection(cell, grid._cells[0])
     grid.remove_cell(cell)  # this also removes all connections
@@ -584,13 +591,13 @@ def test_network_directed_remove_cell():
     assert list(grid.G.nodes) == [1]
 
     with pytest.raises(CellMissingException):
-        grid.remove_cell(Cell(5, random=random.Random(42)))
+        grid.remove_cell(NetworkCell(5, random=random.Random(42)))
 
 
 def test_network_directed_connections():
     """add_connection and remove_connection on a directed Network are one-way."""
     grid = Network(nx.DiGraph([(0, 1)]), random=random.Random(42))
-    cell = Cell(2, random=random.Random(42))
+    cell = NetworkCell(2, position=(1, 1), random=random.Random(42))
     grid.add_cell(cell)
 
     grid.add_connection(grid._cells[0], cell)
@@ -612,7 +619,7 @@ def test_network_undirected_remove_cell_unchanged():
     assert list(grid.G.nodes) == [0, 2]
 
 
-@pytest.mark.parametrize("kind", ["directed", "undirected", "voronoi"])
+@pytest.mark.parametrize("kind", ["directed", "undirected"])
 def test_remove_occupied_cell_is_rejected_without_mutation(kind):
     """Occupied cells stay registered, connected, and spatially indexed."""
     if kind == "directed":
@@ -621,14 +628,12 @@ def test_remove_occupied_cell_is_rejected_without_mutation(kind):
             layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
             random=random.Random(42),
         )
-    elif kind == "undirected":
+    else:
         space = Network(
             nx.Graph([(0, 1), (1, 2), (2, 0)]),
             layout={0: (0, 0), 1: (1, 0), 2: (2, 0)},
             random=random.Random(42),
         )
-    else:
-        space = VoronoiGrid([(0, 0), (2, 0), (0, 2)], random=random.Random(42))
 
     model = Model(rng=42)
     cell = next(iter(space.all_cells))
@@ -642,7 +647,7 @@ def test_remove_occupied_cell_is_rejected_without_mutation(kind):
         other: tuple(neighbor.coordinate for neighbor in other.neighborhood)
         for other in space.all_cells
     }
-    graph = space.G.copy() if isinstance(space, Network) else None
+    graph = space.G.copy()
     connections = {other: dict(other.connections) for other in space.all_cells}
     cell_agents = list(cell.agents)
 
@@ -661,8 +666,7 @@ def test_remove_occupied_cell_is_rejected_without_mutation(kind):
     assert fixed_agent.cell is cell
     assert cell_agent in model.agents and fixed_agent in model.agents
     assert cell_agent in space.agents and fixed_agent in space.agents
-    if graph is not None:
-        assert nx.utils.graphs_equal(space.G, graph)
+    assert nx.utils.graphs_equal(space.G, graph)
 
 
 def test_voronoigrid():
@@ -770,7 +774,7 @@ def test_voronoigrid_far_from_origin():
     assert cell.coordinate == 0
 
     # Polygons are translated back to the original coordinate system
-    vertices = np.concatenate([cell.properties["polygon"] for cell in grid.all_cells])
+    vertices = np.concatenate([cell.polygon for cell in grid.all_cells])
     assert vertices.min(axis=0) == pytest.approx([offset[0], offset[1] + 1])
     assert vertices.max(axis=0) == pytest.approx([offset[0] + 1.1, offset[1] + 3])
 
@@ -780,18 +784,31 @@ def test_voronoigrid_bounds():
     lattice = [[x, y] for x in range(3) for y in range(3)]
 
     grid = VoronoiGrid(lattice, random=random.Random(42))
-    areas = [cell.properties["area"] for cell in grid.all_cells]
+    areas = [cell.area for cell in grid.all_cells]
     assert areas == pytest.approx([0.25, 0.5, 0.25, 0.5, 1, 0.5, 0.25, 0.5, 0.25])
 
     grid = VoronoiGrid(
         lattice, random=random.Random(42), bounds=[[-0.5, 2.5], [-0.5, 2.5]]
     )
-    assert [cell.properties["area"] for cell in grid.all_cells] == pytest.approx(
-        [1] * 9
-    )
+    assert [cell.area for cell in grid.all_cells] == pytest.approx([1] * 9)
 
     with pytest.raises(ValueError, match="contain every centroid"):
         VoronoiGrid(lattice, random=random.Random(42), bounds=[[0, 1], [0, 2]])
+
+
+def test_voronoigrid_copies_bounds():
+    """Reusing the input buffer must leave the original grid fully covered."""
+    bounds = np.array([[0, 2], [0, 2]], dtype=np.float64)
+    grid = VoronoiGrid(
+        [(0, 0), (2, 0), (0, 2)], random=random.Random(42), bounds=bounds
+    )
+
+    bounds[:, 1] = 4
+
+    np.testing.assert_array_equal(grid.bounds, [[0, 2], [0, 2]])
+    area = sum(cell.area for cell in grid.all_cells)
+    assert area == pytest.approx(4)
+    assert area / np.prod(np.ptp(grid.bounds, axis=1)) == pytest.approx(1)
 
 
 def test_voronoigrid_cells_tile_bounds():
@@ -800,7 +817,7 @@ def test_voronoigrid_cells_tile_bounds():
     points = [[rng.uniform(0, 100), rng.uniform(0, 100)] for _ in range(100)]
     grid = VoronoiGrid(points, random=random.Random(42), bounds=[[0, 100], [0, 100]])
 
-    areas = [cell.properties["area"] for cell in grid.all_cells]
+    areas = [cell.area for cell in grid.all_cells]
     assert sum(areas) == pytest.approx(10_000)
 
 
@@ -846,8 +863,8 @@ def test_voronoigrid_area_precision_far_from_origin():
             random=random.Random(42),
         )
         for i in range(60):
-            a_far = far._cells[i].properties["area"]
-            a_near = near._cells[i].properties["area"]
+            a_far = far._cells[i].area
+            a_near = near._cells[i].area
             assert abs(a_far - a_near) / a_near < 1e-6
 
 
@@ -900,6 +917,16 @@ def test_grid_validate_parameters():
     with pytest.raises(
         ValueError, match="Dimensions must be a list of positive integers"
     ):
+        OrthogonalMooreGrid([], torus=False, random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((), torus=False, random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
         OrthogonalMooreGrid((0,), torus=False, random=random.Random(42))
 
     with pytest.raises(
@@ -917,6 +944,36 @@ def test_grid_validate_parameters():
 
     with pytest.raises(TypeError, match="capacity must be an integer"):
         OrthogonalMooreGrid((5, 5), capacity="invalid", random=random.Random(42))
+
+
+def test_grid_accepts_numpy_integer_dimensions():
+    """Grid dimensions accept NumPy integers and are stored as plain Python ints."""
+    grid = OrthogonalMooreGrid((np.int64(3), np.int32(2)), random=random.Random(42))
+    assert grid.dimensions == [3, 2]
+    assert all(type(dim) is int for dim in grid.dimensions)
+    assert (grid.width, grid.height) == (3, 2)
+    assert len(list(grid.all_cells)) == 6
+
+    grid = OrthogonalMooreGrid(np.array([2, 2]), random=random.Random(42))
+    assert grid.dimensions == [2, 2]
+
+    grid = HexGrid((np.int64(2), np.int64(2)), random=random.Random(42))
+    assert grid.dimensions == [2, 2]
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((True, 2), random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((np.bool_(True), 2), random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((np.int64(0), 2), random=random.Random(42))
 
 
 def test_agents_property():
@@ -1244,6 +1301,17 @@ def test_cell_collection_cells_is_an_immutable_tuple():
     assert collection.cells is cells
 
 
+@pytest.mark.parametrize(("at_most", "expected"), [(0.29, 29), (0.295, 29)])
+def test_cell_collection_select_fraction_without_floating_point_loss(at_most, expected):
+    """0.29 of 100 cells selects 29, not 28 (#4732)."""
+    rng = random.Random(42)
+    collection = CellCollection(
+        [Cell((i,), random=rng) for i in range(100)], random=rng
+    )
+
+    assert len(collection.select(at_most=at_most)) == expected
+
+
 @pytest.mark.parametrize(
     ("at_most", "expected"),
     [
@@ -1293,14 +1361,12 @@ def test_empty_cell_collection():
     # Test initializing with empty collection
     collection = CellCollection([], random=rng)
     assert len(collection) == 0
-    assert collection._capacity is None
     assert list(collection.cells) == []
     assert list(collection.agents) == []
 
     # Test selecting from empty collection
     selected = collection.select(lambda cell: True)
     assert len(selected) == 0
-    assert selected._capacity is None
 
     # Test filtering to empty collection
     n = 10
@@ -1312,12 +1378,10 @@ def test_empty_cell_collection():
     # Filter to empty collection
     empty_result = full_collection.select(lambda cell: False)
     assert len(empty_result) == 0
-    assert empty_result._capacity is None
 
     # Test at_most with empty collection
     at_most_result = full_collection.select(lambda cell: False, at_most=5)
     assert len(at_most_result) == 0
-    assert at_most_result._capacity is None
 
 
 def test_cell_collection_select_preserves_mapping():
@@ -1436,7 +1500,7 @@ def test_property_layer_rejects_grid_instance_attribute_collision(method, reserv
 
     with pytest.raises(
         ValueError,
-        match=f"property_layer '{reserved}' conflicts with an existing Grid attribute",
+        match=f"property_layer '{reserved}' conflicts with an existing OrthogonalMooreGrid attribute",
     ):
         if method == "create_property_layer":
             grid.create_property_layer(reserved, read_only=True)
@@ -1590,7 +1654,7 @@ def test_read_only_property_layer_survives_pickle_and_deepcopy():
         assert cell.sugar == 5.0, label
 
 
-class RequiredInitCell(Cell):
+class RequiredInitCell(GridCell):
     """A custom cell whose constructor needs the grid's capacity and RNG."""
 
     __slots__ = ("temperature",)
@@ -1601,39 +1665,10 @@ class RequiredInitCell(Cell):
         self.temperature = random.random()
 
 
-@pytest.mark.parametrize("cell_klass", [Cell, RequiredInitCell])
-@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
-def test_legacy_gridcell_pickle_is_readable(monkeypatch, protocol, cell_klass):
-    """The old reducer's constructor-state format must remain readable."""
-    grid = OrthogonalMooreGrid(
-        (3, 3), capacity=3, random=random.Random(42), cell_klass=cell_klass
-    )
-    grid.create_property_layer("sugar", default_value=1.0)
-    grid.create_property_layer("terrain", default_value=2, read_only=True)
-
-    def legacy_reducer(cell, protocol):
-        return unpickle_gridcell, (type(cell).__bases__[0], cell.__getstate__())
-
-    monkeypatch.setattr(grid.cell_klass, "__reduce_ex__", legacy_reducer)
-    restored = pickle.loads(pickle.dumps(grid, protocol=protocol))  # noqa: S301
-
-    for cell in restored.all_cells:
-        assert isinstance(cell, cell_klass)
-        if cell_klass is RequiredInitCell:
-            assert cell.temperature == grid[cell.coordinate].temperature
-        assert cell.sugar == 1.0
-        cell.sugar = 5.0
-        assert restored.sugar[cell.coordinate] == 5.0
-    with pytest.raises(AttributeError):
-        restored[(1, 1)].terrain = 99
-    twice = pickle.loads(pickle.dumps(restored, protocol=protocol))  # noqa: S301
-    np.testing.assert_array_equal(twice.sugar, restored.sugar)
-
-
 @pytest.mark.parametrize(
     "grid_class", [OrthogonalMooreGrid, OrthogonalVonNeumannGrid, HexGrid]
 )
-@pytest.mark.parametrize("cell_klass", [Cell, RequiredInitCell])
+@pytest.mark.parametrize("cell_klass", [GridCell, RequiredInitCell])
 @pytest.mark.parametrize("method", ["deepcopy", "pickle"])
 def test_grid_mapping_and_required_cell_init_survive_round_trip(
     grid_class, cell_klass, method
@@ -1782,7 +1817,7 @@ def test_layered_grid_model_continues_after_round_trip(grid_class, method):
     """A restored model must follow the same trajectory with independent arrays."""
     model = LayeredGridModel(grid_class)
     for _ in range(3):
-        model.step()
+        model.run_for(1)
 
     if method == "deepcopy":
         restored = copy.deepcopy(model)
@@ -1811,8 +1846,8 @@ def test_layered_grid_model_continues_after_round_trip(grid_class, method):
         )
 
     for _ in range(5):
-        model.step()
-        restored.step()
+        model.run_for(1)
+        restored.run_for(1)
         assert restored.time == model.time
         assert agent_states(restored) == agent_states(model)
         assert restored.random.getstate() == model.random.getstate()
@@ -1829,7 +1864,7 @@ def test_layered_grid_model_continues_after_round_trip(grid_class, method):
 def test_property_layer_accessors_survive_copy_on_all_cells():
     """Every cell, not just the first one, keeps its property_layer accessors after a round trip.
 
-    Previously unpickle_gridcell created a separate GridCell class for every cell
+    Previously, unpickling created a separate GridCell class for every cell
     and Grid.__setstate__ re-attached the accessors only to the class of the first
     cell. As a result cell.sugar raised AttributeError on all other cells,
     cell.empty no longer tracked the "empty" layer, and pickling the restored
@@ -1867,7 +1902,7 @@ def test_property_layer_accessors_survive_copy_on_all_cells():
         assert all(cell.water == 2.0 for cell in twice.all_cells), label
 
 
-class SlottedCustomCell(Cell):
+class SlottedCustomCell(GridCell):
     """A user cell class with an extra slot, as the tutorials recommend."""
 
     __slots__ = ("temperature",)
@@ -1878,7 +1913,7 @@ class SlottedCustomCell(Cell):
         self.temperature = 20.0
 
 
-class DictCustomCell(Cell):
+class DictCustomCell(GridCell):
     """A user cell class without __slots__, so its instances carry a __dict__."""
 
 
@@ -1988,6 +2023,22 @@ def test_get_neighborhood_mask_dimensions_and_radius():
     assert not mask_3d[1, 1, 1]
 
 
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def test_grid_keeps_its_dimensions_when_the_given_list_changes(grid_class):
+    """Changing the list a grid was built from leaves the grid's size unchanged."""
+    dimensions = [4, 6]
+    grid = grid_class(dimensions, random=random.Random(42))
+    dimensions[0] = 8
+
+    assert list(grid.dimensions) == [4, 6]
+    assert grid.width == 4
+    assert grid.get_neighborhood_mask((0, 0)).shape == (4, 6)
+    assert grid.create_property_layer("sugar").shape == (4, 6)
+    position = (6.5, 0.5) if grid_class is OrthogonalMooreGrid else (12.0, 0.0)
+    with pytest.raises(ValueError, match="outside grid bounds"):
+        grid.find_nearest_cell(position)
+
+
 def test_cell_agent():  # noqa: D103
     cell1 = Cell((1,), capacity=None, random=random.Random())
     cell2 = Cell((2,), capacity=None, random=random.Random())
@@ -2061,7 +2112,7 @@ def test_grid2DMovingAgent():  # noqa: D103
 
     agent.cell = grid[4, 4]
     agent.move("up")
-    assert agent.cell == grid[3, 4]
+    assert agent.cell == grid[4, 5]
 
     grid = OrthogonalVonNeumannGrid((10, 10), torus=False, random=random.Random(42))
 
@@ -2076,23 +2127,75 @@ def test_grid2DMovingAgent():  # noqa: D103
         agent.move("back")
 
 
+@pytest.mark.parametrize(
+    ("direction", "expected_coordinate", "expected_delta"),
+    [
+        ("n", (3, 3), (0, 1)),
+        ("north", (3, 3), (0, 1)),
+        ("up", (3, 3), (0, 1)),
+        ("s", (3, 1), (0, -1)),
+        ("south", (3, 1), (0, -1)),
+        ("down", (3, 1), (0, -1)),
+        ("e", (4, 2), (1, 0)),
+        ("east", (4, 2), (1, 0)),
+        ("right", (4, 2), (1, 0)),
+        ("w", (2, 2), (-1, 0)),
+        ("west", (2, 2), (-1, 0)),
+        ("left", (2, 2), (-1, 0)),
+        ("ne", (4, 3), (1, 1)),
+        ("northeast", (4, 3), (1, 1)),
+        ("upright", (4, 3), (1, 1)),
+        ("nw", (2, 3), (-1, 1)),
+        ("northwest", (2, 3), (-1, 1)),
+        ("upleft", (2, 3), (-1, 1)),
+        ("se", (4, 1), (1, -1)),
+        ("southeast", (4, 1), (1, -1)),
+        ("downright", (4, 1), (1, -1)),
+        ("sw", (2, 1), (-1, -1)),
+        ("southwest", (2, 1), (-1, -1)),
+        ("downleft", (2, 1), (-1, -1)),
+    ],
+)
+def test_grid2d_moving_agent_uses_xy_direction_coordinates(
+    direction, expected_coordinate, expected_delta
+):
+    """Movement names follow the grid's physical x-right, y-up coordinates."""
+    grid = OrthogonalMooreGrid((8, 6), torus=False, random=random.Random(42))
+    agent = Grid2DMovingAgent(Model())
+    agent.cell = grid[3, 2]
+    start_position = agent.cell.position.copy()
+
+    agent.move(direction)
+
+    assert agent.cell.coordinate == expected_coordinate
+    np.testing.assert_allclose(agent.cell.position - start_position, expected_delta)
+
+
 def test_hexGridMovingAgent():
     """Test HexGridMovingAgent with 'even-r' (Even Row Shove) geometry."""
     grid = HexGrid((10, 10), torus=False, random=random.Random(42))
     model = Model()
     agent = HexGridMovingAgent(model)
 
-    # 'nw' offset should be (0, -1).
+    # On an even row, northwest is (0, 1) in the physical x/y axes.
     agent.cell = grid[5, 2]
+    start_position = agent.cell.position.copy()
     agent.move("nw")
 
-    assert agent.cell.coordinate == (5, 1)
+    assert agent.cell.coordinate == (5, 3)
+    np.testing.assert_allclose(
+        agent.cell.position - start_position, (-math.sqrt(3) / 2, 1.5)
+    )
 
-    # 'nw' offset should be (-1, -1)
-    agent.cell = grid[5, 1]  # Reset position to a known Odd row
+    # On an odd row, northwest is (-1, 1).
+    agent.cell = grid[5, 1]  # Reset position to a known odd row
+    start_position = agent.cell.position.copy()
     agent.move("nw")
 
-    assert agent.cell.coordinate == (4, 0)
+    assert agent.cell.coordinate == (4, 2)
+    np.testing.assert_allclose(
+        agent.cell.position - start_position, (-math.sqrt(3) / 2, 1.5)
+    )
 
     # West is (-1, 0) for both parities.
     agent.cell = grid[5, 2]
@@ -2104,6 +2207,60 @@ def test_hexGridMovingAgent():
         agent.move("invalid", distance=0)
     agent.move("w", distance=0)
     assert agent.cell.coordinate == (4, 2)
+
+
+@pytest.mark.parametrize(
+    ("start_coordinate", "direction", "expected_coordinate", "expected_delta"),
+    [
+        # Even rows: NW aliases, NE aliases, SW aliases, SE aliases, W/E.
+        ((5, 4), "nw", (5, 5), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "northwest", (5, 5), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "n", (5, 5), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "north", (5, 5), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "ne", (6, 5), (math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "northeast", (6, 5), (math.sqrt(3) / 2, 1.5)),
+        ((5, 4), "sw", (5, 3), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "southwest", (5, 3), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "s", (5, 3), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "south", (5, 3), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "se", (6, 3), (math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "southeast", (6, 3), (math.sqrt(3) / 2, -1.5)),
+        ((5, 4), "w", (4, 4), (-math.sqrt(3), 0)),
+        ((5, 4), "west", (4, 4), (-math.sqrt(3), 0)),
+        ((5, 4), "e", (6, 4), (math.sqrt(3), 0)),
+        ((5, 4), "east", (6, 4), (math.sqrt(3), 0)),
+        # Odd rows: the offset column differs, but physical directions do not.
+        ((5, 5), "nw", (4, 6), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "northwest", (4, 6), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "n", (4, 6), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "north", (4, 6), (-math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "ne", (5, 6), (math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "northeast", (5, 6), (math.sqrt(3) / 2, 1.5)),
+        ((5, 5), "sw", (4, 4), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "southwest", (4, 4), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "s", (4, 4), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "south", (4, 4), (-math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "se", (5, 4), (math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "southeast", (5, 4), (math.sqrt(3) / 2, -1.5)),
+        ((5, 5), "w", (4, 5), (-math.sqrt(3), 0)),
+        ((5, 5), "west", (4, 5), (-math.sqrt(3), 0)),
+        ((5, 5), "e", (6, 5), (math.sqrt(3), 0)),
+        ((5, 5), "east", (6, 5), (math.sqrt(3), 0)),
+    ],
+)
+def test_hex_grid_moving_agent_directions_follow_cell_positions(
+    start_coordinate, direction, expected_coordinate, expected_delta
+):
+    """Hex directions and aliases match the x-right, y-up cell positions."""
+    grid = HexGrid((10, 10), torus=False, random=random.Random(42))
+    agent = HexGridMovingAgent(Model())
+    agent.cell = grid[start_coordinate]
+    start_position = agent.cell.position.copy()
+
+    agent.move(direction)
+
+    assert agent.cell.coordinate == expected_coordinate
+    np.testing.assert_allclose(agent.cell.position - start_position, expected_delta)
 
 
 def test_move_unplaced_agent_raises():
@@ -2138,7 +2295,7 @@ def test_move_unplaced_agent_raises():
     assert grid_agent.cell is None
     grid_agent.cell = grid[2, 2]
     grid_agent.move("up")
-    assert grid_agent.cell == grid[1, 2]
+    assert grid_agent.cell == grid[2, 3]
 
     hex_agent = HexGridMovingAgent(model)
     for distance in (1, 0):
@@ -2150,7 +2307,7 @@ def test_move_unplaced_agent_raises():
     assert hex_agent.cell is None
     hex_agent.cell = hex_grid[2, 2]
     hex_agent.move("nw")
-    assert hex_agent.cell.coordinate == (2, 1)
+    assert hex_agent.cell.coordinate == (2, 3)
 
     class BareMover(HasCell, BasicMovement):
         pass
@@ -2452,6 +2609,43 @@ def test_neighborhood_cache_is_invalidated_by_topology_changes():
 
     second.disconnect(third)
     assert set(first.get_neighborhood(radius=2)) == {second}
+
+
+def test_neighborhood_caches_of_spaces_are_independent():
+    """Changing or making one space must not clear the neighborhoods of another."""
+    first, second = (Network(nx.path_graph(4), random=random.Random(42)) for _ in "ab")
+    assert set(first[0].get_neighborhood(radius=2)) == {first[1], first[2]}
+    near, far = second[0].neighborhood, second[0].get_neighborhood(radius=2)
+
+    first.add_connection(first[0], first[3])
+    OrthogonalMooreGrid((3, 3), random=random.Random(42))
+
+    assert set(first[0].neighborhood) == {first[1], first[3]}
+    assert set(first[0].get_neighborhood(radius=2)) == {first[1], first[2], first[3]}
+    assert second[0].neighborhood is near
+    assert second[0].get_neighborhood(radius=2) is far
+
+    # A copy is a space of its own as well
+    copied = copy.deepcopy(second)
+    copied_near = copied[0].neighborhood
+    second.remove_connection(second[0], second[1])
+    assert len(second[0].neighborhood) == 0
+    assert copied[0].neighborhood is copied_near
+    copied.remove_connection(copied[0], copied[1])
+    assert len(copied[0].neighborhood) == 0
+
+
+def test_neighborhood_cache_of_cell_that_joins_a_network():
+    """A cell can have cached neighborhoods from before it is part of a network."""
+    network = Network(nx.path_graph(2), random=random.Random(42))
+    cell = NetworkCell(2, position=(0, 0), random=random.Random(42))
+    assert len(cell.neighborhood) == len(cell.get_neighborhood(radius=2)) == 0
+
+    network.add_cell(cell)
+    network.add_connection(network[1], cell)
+
+    assert set(cell.neighborhood) == {network[1]}
+    assert set(cell.get_neighborhood(radius=2)) == {network[0], network[1]}
 
 
 def test_pickling_cell_after_warming_neighborhood_cache():
@@ -2884,6 +3078,139 @@ def test_voronoi_int_capacity_enforced_at_runtime() -> None:
         a2.move_to(cell)
 
 
+_VORONOI_CENTROIDS = [
+    [0.0, 0.0],
+    [1.0, 0.0],
+    [0.5, 1.0],
+    [1.5, 1.0],
+    [0.0, 2.0],
+    [1.0, 2.0],
+]
+
+
+@pytest.mark.parametrize(
+    "centroids",
+    [
+        [tuple(c) for c in _VORONOI_CENTROIDS],
+        np.array(_VORONOI_CENTROIDS),
+        list(np.array(_VORONOI_CENTROIDS)),
+    ],
+    ids=["list of tuples", "array", "list of arrays"],
+)
+def test_voronoi_accepts_any_sequence_of_points(centroids) -> None:
+    """Tuples and NumPy arrays give the same grid as a list of lists."""
+    reference = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
+    grid = VoronoiGrid(centroids, random=random.Random(42))
+    for i, cell in grid._cells.items():
+        assert sorted(cell.connections) == sorted(reference._cells[i].connections)
+        assert cell.area == pytest.approx(reference._cells[i].area)
+
+
+def test_voronoi_leaves_the_callers_centroids_writeable() -> None:
+    """The grid keeps a read-only copy of the centroids, not the caller's array."""
+    centroids = np.array(_VORONOI_CENTROIDS, dtype=float)
+    grid = VoronoiGrid(centroids, random=random.Random(42))
+    centroids[0] = [99.0, 99.0]
+    assert grid.centroids_coordinates[0].tolist() == _VORONOI_CENTROIDS[0]
+    assert not grid.centroids_coordinates.flags.writeable
+
+
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_voronoi_centroids_remain_read_only(method) -> None:
+    """Copying or pickling a grid preserves its read-only centroids."""
+    grid = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
+    if method == "deepcopy":
+        restored = copy.deepcopy(grid)
+    else:
+        restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
+
+    assert restored.centroids_coordinates.flags.writeable is False
+    with pytest.raises(ValueError, match="read-only"):
+        restored.centroids_coordinates[0, 0] = 5.0
+
+
+def test_voronoi_cell_positions_are_read_only_arrays() -> None:
+    """Cell positions are float arrays that can't be changed in place, as on grids."""
+    grid = VoronoiGrid(_VORONOI_CENTROIDS, random=random.Random(42))
+    for i, cell in grid._cells.items():
+        assert isinstance(cell.position, np.ndarray)
+        assert cell.position.tolist() == _VORONOI_CENTROIDS[i]
+        with pytest.raises(ValueError, match="read-only"):
+            cell.position[0] = 5.0
+
+
+@pytest.mark.parametrize(
+    ("centroids", "message"),
+    [
+        ([[0, 0, 0], [1, 0, 0], [0, 1, 0]], "two coordinates"),
+        ([[0, 0], [1, 0], [0, 1, 1]], "homogeneous array"),
+        ([["a", "b"], ["c", "d"]], "homogeneous array"),
+        ([1, 2, 3], "sequence of points"),
+    ],
+)
+def test_voronoi_rejects_centroids_that_are_not_points(centroids, message) -> None:
+    """Centroids must be (x, y) points."""
+    with pytest.raises(ValueError, match=message):
+        VoronoiGrid(centroids, random=random.Random(42))
+
+
+@pytest.mark.parametrize(
+    ("capacity_function", "error"),
+    [
+        (lambda area: area, TypeError),  # a float
+        (lambda area: True, TypeError),
+        (lambda area: -1, ValueError),
+    ],
+    ids=["float", "bool", "negative"],
+)
+def test_voronoi_callable_capacity_is_checked(capacity_function, error) -> None:
+    """A capacity computed from the area must be a valid capacity (#4101)."""
+    with pytest.raises(error, match="capacity function returned"):
+        VoronoiGrid(
+            _VORONOI_CENTROIDS, capacity=capacity_function, random=random.Random(42)
+        )
+
+
+@pytest.mark.parametrize(
+    ("capacity_function", "expected"),
+    [(lambda area: np.int64(3), 3), (lambda area: None, None)],
+    ids=["numpy integer", "no limit"],
+)
+def test_voronoi_callable_capacity_numpy_integer_or_none(
+    capacity_function, expected
+) -> None:
+    """A computed capacity may be a NumPy integer, or None for no limit."""
+    grid = VoronoiGrid(
+        _VORONOI_CENTROIDS, capacity=capacity_function, random=random.Random(42)
+    )
+    for cell in grid._cells.values():
+        assert cell.capacity == expected
+        assert type(cell.capacity) is type(expected)
+
+
+def test_voronoi_callable_capacity_never_reaches_cell_init() -> None:
+    """A cell class only ever receives an int or None as capacity (#4101)."""
+    passed_capacities = []
+
+    class RecordingCell(VoronoiCell):
+        def __init__(self, coordinate, position=None, capacity=None, random=None):
+            passed_capacities.append(capacity)
+            super().__init__(
+                coordinate, position=position, capacity=capacity, random=random
+            )
+
+    grid = VoronoiGrid(
+        _VORONOI_CENTROIDS,
+        capacity=round_float,
+        cell_klass=RecordingCell,
+        random=random.Random(42),
+    )
+    assert len(passed_capacities) == len(_VORONOI_CENTROIDS)
+    assert all(c is None or isinstance(c, int) for c in passed_capacities)
+    for cell in grid._cells.values():
+        assert cell.capacity == round_float(cell.area)
+
+
 def test_cell_neighborhood_self_loop_bug_3885():
     """Verifying radius=1 neighborhood excludes self on self-connected cells when include_center=False (#3885)."""
     # 1. Torus Grid (1xN ring wrapping around)
@@ -2953,23 +3280,6 @@ def test_select_random_empty_cell_probe_budget_is_honoured(monkeypatch):
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("factory", GRID_FACTORIES)
-def test_grid_add_and_remove_cell_raise(factory) -> None:
-    """A grid has a fixed set of cells, so add_cell and remove_cell raise."""
-    grid = factory(1)
-    cell = grid._cells[(1, 1)]
-    neighbors = list(cell.neighborhood)
-
-    with pytest.raises(TypeError, match="Network or VoronoiGrid"):
-        grid.remove_cell(cell)
-    with pytest.raises(TypeError, match="Network or VoronoiGrid"):
-        grid.add_cell(grid.cell_klass((1, 1), capacity=1, random=grid.random))
-
-    assert grid._cells[(1, 1)] is cell
-    assert list(cell.neighborhood) == neighbors
-    assert len(grid.all_cells) == 16
-
-
 def test_add_connection_keeps_existing_neighbors():
     """A connection added at runtime must not replace a neighbor. See #4354."""
     grid = OrthogonalMooreGrid((5, 5), random=random.Random(42))
@@ -3033,12 +3343,11 @@ def test_directions_are_rebuilt_after_pickle():
 
 
 def test_cells_outside_a_grid_have_no_directions():
-    """Asking a cell outside a grid for its directions raises."""
+    """Only a cell in a grid has directions."""
     cells = [Cell((i,), random=random.Random(42)) for i in range(2)]
     cells[0].connect(cells[1])
-    with pytest.raises(AttributeError, match="no directions"):
-        cells[0].directions  # noqa: B018
     assert not hasattr(cells[0], "directions")
+    assert not hasattr(GridCell((0, 0), random=random.Random(42)), "directions")
 
     network = Network(nx.path_graph(3), random=random.Random(42))
     agent = CellAgent(Model(rng=42))

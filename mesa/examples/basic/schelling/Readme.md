@@ -22,7 +22,6 @@ Open the displayed local URL in your browser.
 * ``model.py``: Contains the Schelling model class
 *  ``agents.py``: Contains the Schelling agent class
 * ``app.py``: Code for the interactive visualization.
-* ``analysis.ipynb``: Notebook demonstrating how to run experiments and parameter sweeps on the model.
 
 ## Further Reading
 

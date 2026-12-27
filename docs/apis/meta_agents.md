@@ -89,6 +89,93 @@ team_a = model.meta_agents.create("Team_2026_A", [alice])
 team_b = model.meta_agents.create("Team_2026_B", [dave])
 ```
 
+## Gating membership changes
+
+Suppose a team has room for two members and the last member must stay.
+Use `meta_methods` to give the team two methods that check these rules
+before changing its membership. Each returns `True` if the membership
+changed and `False` if the team declined the request.
+
+```python
+from mesa import Agent, Model
+from mesa.experimental.meta_agents import MetaAgents
+
+
+def request_join(self, agent):
+    groups = self.model.meta_agents
+    members = groups.members_of(self)
+    if agent in members or len(members) >= self.capacity:
+        return False
+    groups.add_member(self, agent)
+    return True
+
+
+def request_leave(self, agent):
+    groups = self.model.meta_agents
+    members = groups.members_of(self)
+    if agent not in members or len(members) == 1:
+        return False
+    groups.remove_member(self, agent)
+    return True
+
+
+model = Model(rng=42)
+groups = MetaAgents(model)
+alice, bob, carol = Agent(model), Agent(model), Agent(model)
+team = groups.create(
+    "Team",
+    [alice],
+    meta_attributes={"capacity": 2},
+    meta_methods={"request_join": request_join, "request_leave": request_leave},
+)
+
+print(team.request_join(bob))     # True
+print(team.request_join(carol))   # False: the team is full
+print(team.request_leave(bob))    # True
+print(team.request_leave(alice))  # False: Alice is the last member
+print(team.request_join(carol))   # True: Bob's departure freed a spot
+```
+
+Use `team.request_join()` and `team.request_leave()` wherever these rules
+apply. Calling `groups.add_member()` or `groups.remove_member()` directly
+bypasses the team's checks.
+
+## Removing memberships and groups
+
+Alice is both a member and a leader of a squad that belongs to a team.
+
+```python
+from mesa import Agent, Model
+from mesa.experimental.meta_agents import MetaAgents
+
+model = Model(rng=42)
+groups = MetaAgents(model)
+alice = Agent(model)
+squad = groups.create("Squad", [alice])
+groups.add_member(squad, alice, relation="leader")
+team = groups.create("Team", [squad])
+```
+
+Each of the following calls starts from the state preceding:
+
+- `groups.remove_member(squad, alice, "leader")` removes only Alice's
+  leadership role. She remains a member of the squad. The call returns a
+  snapshot of Alice's remaining memberships.
+- `groups.deactivate(squad)` removes both of Alice's roles in the squad
+  and the squad's membership in the team. All three agents stay in the model.
+- `groups.dissolve(squad)` removes the same memberships and also removes
+  the squad from the model. Alice and the team stay in the model.
+- `alice.remove()` removes Alice from the model. By default, this also
+  clears her memberships. The squad stays in the team. Calling `squad.remove()`
+  instead dissolves the squad. Both `remove()` calls return `None`.
+
+Both `deactivate()` and `dissolve()` return a `MembershipView` showing the
+squad's memberships **before** removal. A snapshot does not update when
+memberships change. Use `groups.query_memberships(squad)` to see the
+current memberships.
+
+## API reference
+
 ```{eval-rst}
 .. automodule:: mesa.experimental.meta_agents
    :members:

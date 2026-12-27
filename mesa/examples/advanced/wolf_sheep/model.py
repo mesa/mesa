@@ -39,8 +39,8 @@ class WolfSheepScenario(Scenario):
         rng: Random rng
     """
 
-    width: int = 20
-    height: int = 20
+    width: int = 51
+    height: int = 51
     initial_sheep: int = 100
     initial_wolves: int = 50
     sheep_reproduce: float = 0.04
@@ -134,7 +134,6 @@ class WolfSheep(Model):
                 GrassPatch(self, countdown, scenario.grass_regrowth_time, cell)
 
         # Collect initial data
-        self.running = True
         self.datacollector.collect(self)
 
     def step(self):
