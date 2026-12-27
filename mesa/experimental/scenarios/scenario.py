@@ -118,8 +118,12 @@ class Scenario:
     - Use ``dataclasses.field(default_factory=list)`` for a default that can be
       changed, such as a list, so that scenarios don't share it.
     - ``__post_init__`` is called at the end of initialisation, to check values or to
-      set attributes that follow from them. It is also called for each replication,
-      which starts from the values that were given.
+      set attributes that follow from them. It is called again for each replication, and
+      when a scenario is loaded or reset, with the values that the scenario has then.
+      So don't change a parameter in a way that gives another result the second time,
+      such as ``self.tax = self.tax / 100``. Store the result under a new name instead.
+    - Replications share the values of their parent. So don't change a list in place, in
+      ``__post_init__`` or while a model runs, because it then changes for all of them.
     - Any other parameter raises an error.
 
     The names ``rng``, ``scenario_id``, ``replication_id`` and ``seed_sequence`` are used
@@ -150,7 +154,6 @@ class Scenario:
         "__dict__",
         "_frozen",
         "_generator_class",
-        "_given",
         "_replications_spawned",
         "replication_id",
         "rng",
@@ -303,16 +306,6 @@ class Scenario:
         self._generator_class = self.rng.bit_generator.__class__.__name__
 
         self.__dict__.update(self._fill_parameters(kwargs))
-        # Copies start from these values, as __post_init__ may change them. A
-        # default_factory is called again for each copy.
-        made = {
-            f.name
-            for f in self._get_fields()
-            if f.default_factory is not dataclasses.MISSING
-        }
-        self._given = {
-            k: v for k, v in self.__dict__.items() if k in kwargs or k not in made
-        }
         if hasattr(self, "__post_init__"):
             self.__post_init__()
         self._frozen = True
@@ -372,7 +365,6 @@ class Scenario:
             **{k: v for k, v in parameters.items() if k in accepted}, **kwargs
         )
         for name, value in parameters.items():
-            scenario._given.setdefault(name, value)
             scenario.__dict__.setdefault(name, value)
         return scenario
 
@@ -411,7 +403,6 @@ class Scenario:
             self._generator_class,
             self._replications_spawned,
             self.seed_sequence.n_children_spawned,
-            self._given,
             # Preserve the Generator object itself. Pickle memoization keeps it
             # shared with Model.rng when both attributes refer to the same object.
             self.rng,
@@ -428,7 +419,6 @@ class Scenario:
             gen_class,
             replications_spawned,
             n_children_spawned,
-            self._given,
             rng,
         ) = state
         self._frozen = False
@@ -509,8 +499,7 @@ class Scenario:
             ``replications_spawned``, ``parameters`` and ``rng``. Mesa's own
             values are JSON-native. The values in ``parameters`` are returned
             unchanged and may need conversion before you can serialize the
-            dict to JSON. If they aren't all as they were given, for example
-            because of ``__post_init__``, the dict also has ``given``.
+            dict to JSON.
         """
         rng = {
             "generator_class": self._generator_class,
@@ -523,18 +512,13 @@ class Scenario:
         if state != fresh_state:
             rng["generator_state"] = state
 
-        data = {
+        return {
             "scenario_id": self.scenario_id,
             "replication_id": self.replication_id,
             "replications_spawned": self._replications_spawned,
             "parameters": dict(self.__dict__),
             "rng": rng,
         }
-        if self.__dict__.keys() != self._given.keys() or any(
-            value is not self._given[name] for name, value in self.__dict__.items()
-        ):
-            data["given"] = dict(self._given)
-        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Scenario:
@@ -563,7 +547,7 @@ class Scenario:
             bit_generator.state = rng["generator_state"]
 
         scenario = cls._create_from(
-            data.get("given", data["parameters"]),
+            data["parameters"],
             # a Generator is passed through as it is, so the bit generator
             # class is kept rather than replaced by PCG64
             rng=np.random.Generator(bit_generator),
@@ -573,7 +557,7 @@ class Scenario:
         object.__setattr__(
             scenario, "_replications_spawned", data["replications_spawned"]
         )
-        # __post_init__ may have drawn other random numbers than the first time
+        # __post_init__ was called again, so put the saved values back
         scenario.__dict__.update(data["parameters"])
         scenario.rng.bit_generator.state = bit_generator.state
         return scenario
@@ -608,7 +592,7 @@ class Scenario:
         start = self._replications_spawned
         replications = [
             self._create_from(
-                self._given,
+                self.__dict__,
                 rng=np.random.Generator(bit_generator(seed)),
                 scenario_id=self.scenario_id,
                 replication_id=i,
