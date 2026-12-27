@@ -221,19 +221,19 @@ recorder.record_now("peaks")
    :members:
 ```
 
-## States
+## Continuous values
 
-A `ContinuousState` holds a value that changes at a constant rate, such as the energy of a sheep. Set `rate` whenever the behaviour of the agent changes. `when_below` and `when_above` call a method when the value reaches a limit, without checking it every step.
+A `ContinuousValue` holds a value that changes at a constant rate, such as the energy of a sheep. Set `rate` whenever the behaviour of the agent changes. `when_below` and `when_above` call a method when the value reaches a limit, without checking it every step.
 
 ```python
 from mesa import Agent
-from mesa.experimental.states import ContinuousState
+from mesa.experimental.continuous_values import ContinuousValue
 
 
 class Sheep(Agent):
     def __init__(self, model):
         super().__init__(model)
-        self.energy = ContinuousState(self, 100, rate=-1)
+        self.energy = ContinuousValue(self, 100, rate=-1)
         self.hungry = self.energy.when_below(20, self.rest)
         self.energy.when_below(0, self.remove)
 
@@ -247,7 +247,7 @@ class Sheep(Agent):
         self.energy.value += amount
 ```
 
-The first argument is the agent or model that the state belongs to. When an agent is removed, the thresholds on its states stop firing.
+The first argument is the agent or model that the value belongs to. When an agent is removed, the thresholds on its values stop firing.
 
 A threshold also fires when the value is already at or past the limit at creation. With `when_below(20, self.rest)` and `when_above(80, self.recover)`, a sheep that starts at 100 calls `recover` right away. If that isn't what you want, check for it in the callback.
 
@@ -257,12 +257,12 @@ A callback runs as an event at the current time. If the value changes inside `Mo
 
 Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hungry.cancel()`. `sheep.energy.value_at(time)` gives the value at another time, if nothing changes until then.
 
-Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the state object, while the old one and its thresholds keep running. Data collection accepts `"energy.value"` as a field. `AgentSet` methods such as `agg` don't accept dotted names, so give them a property that returns `self.energy.value`.
+Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the whole object, while the old one and its thresholds keep running. Data collection accepts `"energy.value"` as a field. `AgentSet` methods such as `agg` don't accept dotted names, so give them a property that returns `self.energy.value`.
 
 A rate is a number, so it doesn't follow the attributes it was calculated from. Assign it again when they change. For motion under acceleration, see the [tram example](https://mesa.readthedocs.io/latest/examples/experimental/tram_model.html).
 
 ```{eval-rst}
-.. automodule:: experimental.states.state
+.. automodule:: experimental.continuous_values.continuous_value
    :members:
 ```
 

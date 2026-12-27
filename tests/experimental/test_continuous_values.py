@@ -1,4 +1,4 @@
-"""Tests for piecewise-linear states and their thresholds."""
+"""Tests for continuous values and their thresholds."""
 
 import copy
 import gc
@@ -10,8 +10,8 @@ from functools import partial
 import pytest
 
 from mesa import Agent, Model
+from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.mesa_signals import ModelSignals
-from mesa.experimental.states import ContinuousState
 
 
 class Sheep(Agent):
@@ -22,7 +22,7 @@ class Sheep(Agent):
         super().__init__(model)
         self.fired = []
         self.new_rate = None
-        self.energy = ContinuousState(self, energy, rate=rate)
+        self.energy = ContinuousValue(self, energy, rate=rate)
         self.hungry = self.energy.when_below(limit, self.on_hungry)
 
     def on_hungry(self):
@@ -41,7 +41,7 @@ def model():
 def test_value_and_rate(model):
     """Changing the value keeps the rate, and the other way around."""
     model.run_for(3)
-    energy = ContinuousState(model, 10)
+    energy = ContinuousValue(model, 10)
     model.run_for(3)
     assert energy.value == 10
     energy.rate = -1
@@ -54,7 +54,7 @@ def test_value_and_rate(model):
 
 def test_value_at(model):
     """The value at another time follows from the last change."""
-    energy = ContinuousState(model, 10, rate=-2)
+    energy = ContinuousValue(model, 10, rate=-2)
     model.run_for(1)
     assert [energy.value_at(time) for time in (0, 1.5, 4)] == [10, 7, 2]
     energy.rate = 1
@@ -63,7 +63,7 @@ def test_value_at(model):
         energy.value_at(0.5)
 
 
-class Tide(ContinuousState):
+class Tide(ContinuousValue):
     """A value that doesn't follow a straight line, and turns around by itself."""
 
     def _value_at(self, time):
@@ -260,8 +260,8 @@ def test_removed_agent(model):
 
 
 def test_removed_agent_is_dropped(model):
-    """A state doesn't keep the thresholds of agents that were removed."""
-    model.temperature = ContinuousState(model, 0)
+    """A value doesn't keep the thresholds of agents that were removed."""
+    model.temperature = ContinuousValue(model, 0)
     sheep = Sheep(model)
     model.temperature.when_above(30, sheep.on_hungry)
     sheep.remove()
@@ -287,7 +287,7 @@ def test_copy(model, copy_model):
 
 
 def test_stopped_model(model):
-    """States can be read and changed on a stopped model, but nothing is scheduled."""
+    """Values can be read and changed on a stopped model, but nothing is scheduled."""
     sheep = Sheep(model)
     model.run_for(10)
     model.stop()

@@ -1868,19 +1868,19 @@ def test_sql_failed_overwrite_preserves_previous_snapshot(
         )
 
 
-def test_continuous_state_recorded_at_its_own_time():
-    """A ContinuousState is recorded with the value it has at the recorded time.
+def test_continuous_value_recorded_at_its_own_time():
+    """A ContinuousValue is recorded with the value it has at the recorded time.
 
-    The state is computed from model.time when it is read, so it must be read
+    It is computed from model.time when it is read, so it must be read
     before time moves on. Recording on the change of time read it one time
     unit late.
     """
-    from mesa.experimental.states import ContinuousState  # noqa: PLC0415
+    from mesa.experimental.continuous_values import ContinuousValue  # noqa: PLC0415
 
     class Battery(Agent):
         def __init__(self, model):
             super().__init__(model)
-            self.energy = ContinuousState(self, 100.0, rate=-1.0)
+            self.energy = ContinuousValue(self, 100.0, rate=-1.0)
 
         @property
         def charge(self):
