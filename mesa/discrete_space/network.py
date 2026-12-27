@@ -292,8 +292,12 @@ class Network(DiscreteSpace[NetworkCell]):
         """Remove a connection between the two cells.
 
         On a directed graph, only the connection from cell1 to cell2 is removed.
+
+        Raises:
+            ValueError: If one of the cells is not in this network.
         """
         if self.G.is_directed():
+            self._check_in_space(cell1, cell2)
             cell1.disconnect(cell2)
         else:
             super().remove_connection(cell1, cell2)

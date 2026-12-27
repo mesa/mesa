@@ -453,6 +453,28 @@ def test_connect_needs_a_cell_in_the_network(kind):
     assert list(network.G.edges) == edges
 
 
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_remove_connection_needs_cells_in_the_network(kind):
+    """Cells from another network can't be disconnected through this network."""
+    network = SPACES[kind]()
+    other = SPACES[kind]()
+    other_edges = list(other.G.edges)
+    other_connections = dict(other["a"].connections)
+    edges = list(network.G.edges)
+    connections = dict(network["a"].connections)
+    for pair in (
+        (other["a"], other[7]),
+        (other["a"], network[7]),
+        (network["a"], other[7]),
+    ):
+        with pytest.raises(ValueError, match="is not in this space"):
+            network.remove_connection(*pair)
+    assert network["a"].connections == connections
+    assert list(network.G.edges) == edges
+    assert other["a"].connections == other_connections
+    assert list(other.G.edges) == other_edges
+
+
 def test_nodes_that_are_tuples_or_numbers_in_another_order():
     """A node is never mistaken for a place in the array."""
     for graph in (nx.grid_2d_graph(3, 3), nx.Graph([(3, 2), (1, 0)])):

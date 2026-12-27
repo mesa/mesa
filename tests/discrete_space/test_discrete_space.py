@@ -363,6 +363,15 @@ def test_dynamic_modifications_to_space():
     assert cell1 in cell2.neighborhood
     assert cell2 in cell1.neighborhood
 
+    # cells from another grid can't be disconnected through this grid
+    other_grid = OrthogonalMooreGrid(
+        (5, 5), torus=False, capacity=1, random=random.Random(42)
+    )
+    with pytest.raises(ValueError, match="is not in this space"):
+        grid.remove_connection(other_grid[(2, 0)], other_grid[(3, 0)])
+    assert other_grid[(3, 0)] in other_grid[(2, 0)].neighborhood
+    assert cell2 in cell1.neighborhood
+
 
 def test_neighborhood_cache_invalidated_on_topology_change():
     """connect() and disconnect() must invalidate the cached neighborhood.

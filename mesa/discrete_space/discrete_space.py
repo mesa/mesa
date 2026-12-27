@@ -167,12 +167,12 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Raise if a cell is not in this space.
 
         Connections are stored by coordinate, so a cell of another space would
-        replace the neighbor that has the same coordinate.
+        modify a different space or leave this space out of sync.
         """
         for cell in cells:
             if self._cells.get(cell.coordinate) is not cell:
                 raise ValueError(
-                    f"{cell} is not in this space, so it can't be connected here."
+                    f"{cell} is not in this space, so its connections can't be changed here."
                 )
 
     def remove_connection(self, cell1: T, cell2: T):
@@ -182,7 +182,11 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             This clears the cached neighborhoods of all cells in the space, and each is
             built again when it is next used.
 
+        Raises:
+            ValueError: If one of the cells is not in this space.
+
         """
+        self._check_in_space(cell1, cell2)
         cell1.disconnect(cell2)
         cell2.disconnect(cell1)
 
