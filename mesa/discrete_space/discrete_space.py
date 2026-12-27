@@ -27,7 +27,11 @@ from mesa.agent import AgentSet
 from mesa.discrete_space.cell import Cell
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.discrete_space.property_layers import PropertyLayersMixin
-from mesa.exceptions import CellMissingException, SpaceException
+from mesa.exceptions import (
+    CellMissingException,
+    ConnectionMissingException,
+    SpaceException,
+)
 from mesa.utils import INT_TYPES
 
 T = TypeVar("T", bound=Cell)
@@ -193,8 +197,13 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             correctly if you are adding or removing cells and connections at runtime.
 
         """
+        if cell1.connections.get(cell2.coordinate) is not cell2:
+            raise ConnectionMissingException(cell1, cell2)
+        if cell2 is not cell1 and cell2.connections.get(cell1.coordinate) is not cell1:
+            raise ConnectionMissingException(cell2, cell1)
         cell1.disconnect(cell2)
-        cell2.disconnect(cell1)
+        if cell2 is not cell1:
+            cell2.disconnect(cell1)
 
     @cached_property
     def all_cells(self):

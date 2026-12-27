@@ -619,6 +619,33 @@ def test_network_undirected_remove_cell_unchanged():
     assert list(grid.G.nodes) == [0, 2]
 
 
+def test_network_undirected_remove_self_loop_connection():
+    """Removing an undirected self-loop clears both the cell and the graph edge."""
+    net = Network(nx.Graph([(0, 0)]), random=random.Random(42))
+    c0 = net._cells[0]
+    assert c0.connections == {0: c0}
+    assert net.G.has_edge(0, 0)
+
+    net.remove_connection(c0, c0)
+
+    assert c0.connections == {}
+    assert not net.G.has_edge(0, 0)
+
+
+def test_remove_connection_asymmetric_does_not_mutate_cell1():
+    """Removing a one-sided connection fails without mutating cell1 or the graph."""
+    net = Network(nx.Graph([(0, 1)]), random=random.Random(42))
+    c0, c1 = net._cells[0], net._cells[1]
+    c1.disconnect(c0)
+
+    with pytest.raises(ConnectionMissingException):
+        net.remove_connection(c0, c1)
+
+    assert c0.connections == {1: c1}
+    assert c1.connections == {}
+    assert net.G.has_edge(0, 1)
+
+
 @pytest.mark.parametrize("kind", ["directed", "undirected"])
 def test_remove_occupied_cell_is_rejected_without_mutation(kind):
     """Occupied cells stay registered, connected, and spatially indexed."""
