@@ -968,6 +968,8 @@ def UserInputs(user_params, on_change=None):
         user_params: Dictionary with options for the input, including label, min and max values, and other fields specific to the input type.
         on_change: Function to be called with (name, value) when the value of an input changes.
     """
+    solara.Style(_SLIDER_LABEL_CSS)
+
     for name, options in user_params.items():
 
         def change_handler(value, name=name):
@@ -1045,6 +1047,18 @@ def UserInputs(user_params, on_change=None):
             )
         else:
             raise ValueError(f"{input_type} is not a supported input type")
+
+
+# A slider's label takes all the width it wants, and the slider gets what is left.
+# Wrap a long label instead, so that it can't push the slider out of the sidebar.
+_SLIDER_LABEL_CSS = """
+.v-input.v-slider {
+    grid-template-columns: fit-content(65%) minmax(0, 1fr) max-content;
+}
+.v-input.v-slider .v-slider__label {
+    white-space: normal;
+}
+"""
 
 
 # Space views are drawn as images at their natural size. Scale them down to fit
