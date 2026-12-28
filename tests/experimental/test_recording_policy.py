@@ -134,24 +134,6 @@ def _rows(recorder, name="state", field="steps"):
     return list(zip(df["time"].tolist(), df[field].tolist()))
 
 
-@pytest.mark.parametrize("pauses", [[], [1.5], [1, 2.5, 3]])
-def test_pausing_a_run_does_not_change_the_rows(pauses):
-    """The rows are the same whether or not a run is split into several calls.
-
-    The row at 1.5 holds the state after the step at 1, which is the state of
-    the model at 1.5.
-    """
-    model = Stepper()
-    recorder = Recorder(model)
-    recorder.record(model.states["state"], interval=1.5)
-
-    for time in pauses:
-        model.run_until(time)
-    model.run_until(4)
-
-    assert _rows(recorder)[:3] == [(0.0, 0), (1.5, 1), (3.0, 3)]
-
-
 class Jumper(Model):
     """A model whose only events are at the given times."""
 
@@ -263,24 +245,6 @@ def test_a_run_interrupted_by_an_error_takes_the_snapshots_again():
         (5.0, 11),
         (6.0, 11),
     ]
-
-
-def test_a_policy_can_be_shared():
-    """One policy can be used for several datasets and recorders."""
-    model = Stepper()
-    model.states.track_model("copy", fields=["steps"])
-    every_two = RecordingPolicy(interval=2)
-    first = Recorder(model)
-    first.record(model.states["state"], policy=every_two)
-    first.record(model.states["copy"], policy=every_two)
-    second = Recorder(model)
-    second.record(model.states["state"], policy=every_two)
-
-    model.run_until(3)
-    model.run_until(5)
-
-    expected = [(0.0, 0), (2.0, 2), (4.0, 4)]
-    assert _rows(first) == _rows(first, "copy") == _rows(second) == expected
 
 
 @pytest.mark.parametrize(

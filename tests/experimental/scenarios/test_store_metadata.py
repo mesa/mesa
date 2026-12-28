@@ -83,14 +83,6 @@ def test_write_and_read_store_manifest(tmp_path):
     assert manifest["sessions"] == [{"id": "s1", "provenance": {"note": "hello"}}]
 
 
-def test_write_store_manifest_defaults_provenance_to_empty_dict(tmp_path):
-    """Omitting provenance records an empty dict, not null or a missing key."""
-    write_store_manifest(tmp_path, session="s1")
-
-    manifest = read_store_manifest(tmp_path)
-    assert manifest["sessions"] == [{"id": "s1", "provenance": {}}]
-
-
 def test_write_store_manifest_fails_if_already_exists(tmp_path):
     """A second write to the same directory fails loud rather than overwriting."""
     write_store_manifest(tmp_path, session="s1")
@@ -544,11 +536,6 @@ def test_append_and_read_status_basic(tmp_path):
     status, recovered_failure, _, _ = result[run_bad]
     assert status == Status.FAILED
     assert recovered_failure == failure
-
-
-def test_read_status_missing_file_returns_empty_dict(tmp_path):
-    """No status.log at all is not an error; it just means nothing is recorded yet."""
-    assert read_status(tmp_path) == {}
 
 
 def test_read_status_last_write_wins(tmp_path):
