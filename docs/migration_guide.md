@@ -841,7 +841,7 @@ bird = Bird(space=space, model=model, position=(10, 20))
 | `space.get_heading(a.pos, b.pos)` | `space.calculate_difference_vector(a.position, [b])`, with one row per agent |
 | `space.remove_agent(agent)` | `agent.remove()`, which also removes the agent from the model |
 | `space.torus_adj(pos)` | `space.torus_correct(pos)` |
-| `space.out_of_bounds(pos)` | `not space.in_bounds(pos)`, where the upper bounds now count as inside |
+| `space.out_of_bounds(pos)` | `not space.in_bounds(np.asarray(pos))`, where the upper bounds now count as inside |
 
 With `include_center=False`, the old space also left out other agents at exactly the same position. `get_neighbors_in_radius` only leaves out the agent itself.
 
