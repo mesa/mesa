@@ -1,5 +1,7 @@
 """Shared fixtures for the visualization tests."""
 
+from contextlib import suppress
+
 import pytest
 import solara
 
@@ -13,8 +15,15 @@ def _close_pages(monkeypatch):
     pages = []
     render = solara.render
 
-    def tracked_render(*args, **kwargs):
-        container, page = render(*args, **kwargs)
+    def tracked_render(element, *args, **kwargs):
+        # Start with an empty page, so there is a page to close if the element raises
+        container, page = render(solara.Column(), *args, **kwargs)
+        try:
+            page.render(element)
+        except Exception:
+            with suppress(Exception):  # close() raises the render error again
+                page.close()
+            raise
         pages.append(page)
         return container, page
 
