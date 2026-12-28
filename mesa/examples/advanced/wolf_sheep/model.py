@@ -127,7 +127,7 @@ class WolfSheep(Model):
                 countdown = (
                     0
                     if fully_grown
-                    else self.random.randrange(0, scenario.grass_regrowth_time)
+                    else self.random.randrange(1, scenario.grass_regrowth_time + 1)
                 )
                 GrassPatch(self, countdown, scenario.grass_regrowth_time, cell)
 

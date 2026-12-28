@@ -68,6 +68,11 @@ class Cell:
     # space makes for its cells, see DiscreteSpace.__setstate__.
     _restored_cells: ClassVar[dict[Any, Cell] | None] = None
 
+    # The cells with cached neighborhoods. Each space has its own set, on the class
+    # it makes for its cells, so models in different threads don't share one. The
+    # references are weak, so the set doesn't keep the cells or their model alive.
+    _cells_with_cache: ClassVar[WeakSet[Cell]] = WeakSet()
+
     @property
     def empty(self) -> bool:  # noqa: D102
         return self._empty
@@ -205,7 +210,7 @@ class Cell:
         if neighborhood is None:
             neighborhood = self._create_neighborhood(1, False)
             self._neighborhood_radius1 = neighborhood
-            _ACTIVE_NEIGHBORHOOD_CELLS.add(self)
+            self._cells_with_cache.add(self)
 
         return neighborhood
 
@@ -242,7 +247,7 @@ class Cell:
         except KeyError:
             neighborhood = self._create_neighborhood(radius, include_center)
             self._neighborhood_cache[cache_key] = neighborhood
-            _ACTIVE_NEIGHBORHOOD_CELLS.add(self)
+            self._cells_with_cache.add(self)
             return neighborhood
 
     def _neighborhood(
@@ -338,21 +343,16 @@ class Cell:
         }
 
     def _clear_cache(self) -> None:
-        """Invalidate all live neighborhood caches after a topology change.
+        """Clear all cached neighborhoods of the space after a topology change.
 
-        The weak registry tracks cells with populated caches without retaining
-        them. Cached CellCollections may hold strong references to neighboring
-        cells, but those references belong to the cell object graph rather than
-        making the global registry a root for that graph.
+        A neighborhood with a larger radius can change by a connection between two
+        other cells, so it isn't enough to clear those of this cell.
         """
-        if not _ACTIVE_NEIGHBORHOOD_CELLS:
+        cells = self._cells_with_cache
+        if not cells:
             return
 
-        for cell in _ACTIVE_NEIGHBORHOOD_CELLS:
+        for cell in cells:
             cell._neighborhood_cache.clear()
             cell._neighborhood_radius1 = None
-        _ACTIVE_NEIGHBORHOOD_CELLS.clear()
-
-
-# Weak references avoid making this registry a root for Cells or their models.
-_ACTIVE_NEIGHBORHOOD_CELLS: WeakSet[Cell] = WeakSet()
+        cells.clear()

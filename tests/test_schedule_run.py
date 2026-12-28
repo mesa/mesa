@@ -49,14 +49,6 @@ class TestRunFor:
         for agent in model.agents:
             assert agent.steps_taken == 3
 
-    def test_equivalent_to_step(self):
-        """run_for(1) should produce the same result as step()."""
-        m1, m2 = SimpleModel(n=3), SimpleModel(n=3)
-        for _ in range(5):
-            m1.step()
-            m2.run_for(1)
-        assert m1.time == m2.time == 5.0
-
     def test_sequential_calls(self):
         model = SimpleModel()
         model.run_for(5)
@@ -281,6 +273,19 @@ class TestScheduleEvent:
         with pytest.raises(ValueError, match="Cannot schedule event in the past"):
             model.schedule_event(noop, at=5)
 
+    def test_rejects_inline_partial(self):
+        """An inline partial is already dead, so it must fail at scheduling time."""
+        model = SimpleModel()
+        log = []
+
+        with pytest.raises(ValueError, match="alive"):
+            model.schedule_event(partial(log.append, "x"), at=1.0)
+
+        callback = partial(log.append, "x")  # a partial kept in a variable still works
+        model.schedule_event(callback, at=1.0)
+        model.run_for(2)
+        assert log == ["x"]
+
 
 # --- schedule_recurring ---
 class TestScheduleRecurring:
@@ -406,7 +411,7 @@ class TestEdgeCases:
 
         model.schedule_event(fire, at=2)
         model.run_until(4)
-        model.step()
+        model.run_for(1)
 
         assert isinstance(seen[0], float)
         assert isinstance(model.time, float)

@@ -23,6 +23,7 @@ from mesa.experimental.data_collection import (
 )
 from mesa.experimental.data_collection.snapshot import (
     ColumnTypeError,
+    is_plain_value,
     to_arrow_array,
     to_arrow_type,
 )
@@ -421,7 +422,7 @@ def test_reserved_names_are_refused_when_created(model, name):
     with pytest.raises(ValueError, match="reserved"):
         ModelState("stats", model, name)
     with pytest.raises(ValueError, match="reserved"):
-        TableState("table", ["event", name])
+        TableState("table", ["event", name], clear_schedule=None)
 
 
 def test_unique_id_is_reserved_for_agent_states(model):
@@ -462,40 +463,30 @@ def test_numpy_state_with_dtype_that_cannot_be_stored_raises():
 
 def test_table_row_that_does_not_fit_raises_when_added():
     """The first value of a field fixes its type, and later rows must fit."""
-    table = TableState("events", ["kind", "size"])
+    table = TableState("events", ["kind", "size"], clear_schedule=None)
     table.add_row({"kind": "birth", "size": 1})
     with pytest.raises(TypeError, match="column 'size'"):
         table.add_row({"kind": "death", "size": "big"})
     assert len(table.rows) == 1
 
 
-def test_table_snapshot_holds_the_rows_since_a_given_row():
-    """A table snapshot has the time of the snapshot and the requested rows."""
-    table = TableState("events", ["kind", "event_time"], schema={"event_time": float})
+def test_table_snapshot_copies_the_rows():
+    """A snapshot has its own time, and later changes to the table don't affect it."""
+    table = TableState(
+        "events",
+        ["kind", "event_time"],
+        clear_schedule=None,
+        schema={"event_time": float},
+    )
     table.add_row({"kind": "birth", "event_time": 0.5})
     table.add_row({"kind": "death", "event_time": 1.5})
-    snapshot = table.take_snapshot(2, since=1)
-    assert snapshot.to_pylist() == [{"time": 2.0, "kind": "death", "event_time": 1.5}]
-
-
-def test_table_rows_are_recorded_again_after_a_failed_store(model):
-    """Rows a recorder failed to store are included in its next snapshot."""
-    table = model.states.create_state(TableState, "events", fields="kind")
-    recorder = Recorder(model)
-    recorder.record(model.states["events"])
-    table.add_row({"kind": "birth"})
-
-    original = recorder._store_dataset_snapshot
-
-    def fail(*args, **kwargs):
-        raise OSError("disk full")
-
-    recorder._store_dataset_snapshot = fail
-    with pytest.raises(OSError):
-        recorder.record_now()
-    recorder._store_dataset_snapshot = original
-    model.run_for(1)
-    assert recorder.datasets["events"].to_pandas()["kind"].tolist() == ["birth"]
+    snapshot = table.take_snapshot(2)
+    table.clear()
+    assert snapshot.to_pylist() == [
+        {"time": 2.0, "kind": "birth", "event_time": 0.5},
+        {"time": 2.0, "kind": "death", "event_time": 1.5},
+    ]
+    assert table.take_snapshot(3).num_rows == 0
 
 
 class Person(Agent):
@@ -625,7 +616,7 @@ def test_columns_of_unequal_length_raise():
 def test_fields_with_the_same_name_raise():
     """Each field is a column, so names can't repeat."""
     with pytest.raises(ValueError, match="same name"):
-        TableState("table", ["a", "a"])
+        TableState("table", ["a", "a"], clear_schedule=None)
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.int64, np.float32, np.bool_])
@@ -669,7 +660,7 @@ def test_int_column_given_in_the_schema_getting_floats(model):
 
 def test_column_typed_by_an_added_row():
     """A type fixed by an added row says so."""
-    table = TableState("table", fields="count")
+    table = TableState("table", fields="count", clear_schedule=None)
     table.add_row({"count": 1})
     with pytest.raises(TypeError, match="fixed by its first value, in an added row"):
         table.add_row({"count": "many"})
@@ -783,3 +774,26 @@ def test_categories_are_stored_as_their_values(values, expected, arrow_type):
     snapshot = state.take_snapshot(0)
     assert snapshot.column("value").type == arrow_type
     assert snapshot.column("value").to_pylist() == expected
+
+
+@pytest.mark.parametrize(
+    ("column_type", "plain"),
+    [
+        (int, [None, 0, 2**63 - 1, -(2**63), np.int64(3)]),
+        (float, [None, 1.5, math.inf, np.float64(2.5)]),
+        (str, [None, "", "a"]),
+        (bool, [None, True]),
+    ],
+)
+def test_plain_values_are_stored_as_they_are(column_type, plain):
+    """Only values that Arrow surely stores unchanged skip the full check."""
+    refused = [2**63, -(2**63) - 1, "\ud800", np.uint8(3), Color.RED, b"x", [1]]
+    values = [None, 0, 2**63 - 1, -(2**63), np.int64(3), 1.5, math.inf]
+    values += [np.float64(2.5), "", "a", True, *refused]
+    arrow_type = to_arrow_type(column_type)
+
+    accepted = [value for value in values if is_plain_value(value, arrow_type)]
+    assert accepted == plain
+    array = to_arrow_array(accepted, arrow_type)
+    assert array.type == arrow_type
+    assert array.to_pylist() == plain

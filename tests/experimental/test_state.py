@@ -17,12 +17,13 @@ from mesa.experimental.data_collection import (
     TableState,
 )
 from mesa.experimental.data_collection.state import State
+from mesa.time import Schedule
 
 
 def test_state_registry():
     """Test StateRegistry."""
     registry = StateRegistry(Model())
-    state = TableState("test", fields="field")
+    state = TableState("test", fields="field", clear_schedule=None)
 
     registry.add_state(state)
 
@@ -43,7 +44,7 @@ def test_state_registry():
 def test_state_registry_create_state():
     """Test StateRegistry.create_state."""
     registry = StateRegistry(Model())
-    state = registry.create_state(TableState, "table", fields=["a", "b"])
+    state = registry.track_table("table", fields=["a", "b"], clear_schedule=None)
 
     assert "table" in registry
     assert registry["table"] is state
@@ -51,14 +52,21 @@ def test_state_registry_create_state():
 
 
 @pytest.mark.parametrize(
-    "method", ["create_state", "track_agents", "track_model", "track_agents_numpy"]
+    "method",
+    [
+        "create_state",
+        "track_table",
+        "track_agents",
+        "track_model",
+        "track_agents_numpy",
+    ],
 )
 def test_state_registry_rejects_duplicate_names(method):
     """Every creation path preserves a state already registered under the name."""
     model = Model()
     model.value = 3
     registry = model.states
-    original = registry.create_state(TableState, "state", fields="value")
+    original = registry.track_table("state", "value", clear_schedule=None)
     original.add_row({"value": 7})
 
     class TrackedAgent(Agent):
@@ -67,7 +75,10 @@ def test_state_registry_rejects_duplicate_names(method):
     declared = TrackedAgent.__dict__["value"]
     calls = {
         "create_state": lambda: registry.create_state(
-            TableState, "state", fields="value"
+            TableState, "state", fields="value", clear_schedule=None
+        ),
+        "track_table": lambda: registry.track_table(
+            "state", "value", clear_schedule=None
         ),
         "track_agents": lambda: registry.track_agents(
             model.agents, "state", fields="value"
@@ -88,7 +99,7 @@ def test_state_registry_rejects_duplicate_names(method):
 def test_state_registry_duplicate_does_not_construct_state():
     """Reject a duplicate before its constructor can have any side effects."""
     registry = StateRegistry(Model())
-    original = registry.create_state(TableState, "state", fields="value")
+    original = registry.track_table("state", "value", clear_schedule=None)
 
     def unexpected_constructor(*args, **kwargs):
         pytest.fail("a duplicate state must not be constructed")
@@ -130,8 +141,8 @@ def test_state_registry_duplicate_preserves_numpy_storage():
 def test_state_registry_iteration():
     """Test StateRegistry __iter__."""
     registry = StateRegistry(Model())
-    ds1 = TableState("a", fields="f1")
-    ds2 = TableState("b", fields="f2")
+    ds1 = TableState("a", fields="f1", clear_schedule=None)
+    ds2 = TableState("b", fields="f2", clear_schedule=None)
     registry.add_state(ds1)
     registry.add_state(ds2)
 
@@ -195,8 +206,8 @@ def test_state_registry_track_empty_fields():
 def test_state_registry_close_all():
     """Test StateRegistry.close() closes all states."""
     registry = StateRegistry(Model())
-    ds1 = TableState("a", fields="f1")
-    ds2 = TableState("b", fields="f2")
+    ds1 = TableState("a", fields="f1", clear_schedule=None)
+    ds2 = TableState("b", fields="f2", clear_schedule=None)
     registry.add_state(ds1)
     registry.add_state(ds2)
 
@@ -582,11 +593,11 @@ def test_model_state():
 
 def test_table_state():
     """Test TableState."""
-    state = TableState("test", fields="test")
+    state = TableState("test", fields="test", clear_schedule=None)
     assert isinstance(state, State)
     assert state.fields == ["test"]
 
-    state = TableState("test", fields=["a", "b", "c"])
+    state = TableState("test", fields=["a", "b", "c"], clear_schedule=None)
     assert state.fields == ["a", "b", "c"]
 
     state.add_row({"a": 1, "b": 2, "c": 99})
@@ -610,14 +621,192 @@ def test_table_state():
     with pytest.raises(RuntimeError, match="has been closed"):
         _ = state.data
 
-    state = TableState("new", fields=["a", "b", "c"])
+    state = TableState("new", fields=["a", "b", "c"], clear_schedule=None)
     with pytest.raises(ValueError, match="row is empty"):
         state.add_row({})
 
 
+def test_table_state_remove_and_clear():
+    """Rows can be removed one kind at a time, or all at once."""
+    table = TableState("stock", ["item", "amount"], clear_schedule=None)
+    for item, amount in [("apple", 3), ("pear", 0), ("plum", 5)]:
+        table.add_row({"item": item, "amount": amount})
+    rows = table.data
+
+    table.remove_rows(lambda row: row["amount"] == 0)
+    assert [row["item"] for row in table.data] == ["apple", "plum"]
+    table.clear()
+    assert table.data == []
+    assert table.data is rows  # it is still the same list
+
+    table.close()
+    for method in (table.clear, lambda: table.remove_rows(lambda row: True)):
+        with pytest.raises(RuntimeError, match="has been closed"):
+            method()
+
+
+def test_table_state_needs_a_choice_about_clearing():
+    """A user always has to say when a table is cleared."""
+    model = Model(rng=1)
+    with pytest.raises(TypeError, match="clear_schedule"):
+        TableState("table", "value")
+    with pytest.raises(TypeError, match="clear_schedule"):
+        model.states.track_table("table", "value")
+    with pytest.raises(TypeError, match="must be a Schedule or None, got 1"):
+        model.states.track_table("table", "value", clear_schedule=1)
+    assert "table" not in model.states
+
+
+def _run_clock(schedule, times, until):
+    """Return which rows are in a table at each time at which one is added."""
+    model = Model(rng=1)
+    model._default_schedule.pause()
+    seen = []
+    table = model.states.track_table("table", "added", clear_schedule=schedule)
+
+    def add():
+        table.add_row({"added": model.time})
+        seen.append([row["added"] for row in table.data])
+
+    for time in times:
+        model.schedule_event(add, at=time)
+    model.run_until(until)
+    return seen, [row["added"] for row in table.data]
+
+
+@pytest.mark.parametrize(
+    ("schedule", "expected"),
+    [
+        (None, [[0], [0, 1], [0, 1, 1.5], [0, 1, 1.5, 2], [0, 1, 1.5, 2, 4.5]]),
+        (Schedule(interval=1), [[0], [1], [1.5], [1.5, 2], [4.5]]),
+        (Schedule(interval=2), [[0], [1], [1, 1.5], [1, 1.5, 2], [4.5]]),
+        # from 1 on
+        (Schedule(interval=1, start=1), [[0], [0, 1], [1.5], [1.5, 2], [4.5]]),
+        # at 0 and 1 only
+        (Schedule(interval=1, count=2), [[0], [1], [1.5], [1.5, 2], [1.5, 2, 4.5]]),
+        (Schedule(interval=1, end=1), [[0], [1], [1.5], [1.5, 2], [1.5, 2, 4.5]]),
+        # at 0, 1 and 3
+        (
+            Schedule(interval=lambda model: 1 if model.time < 1 else 2),
+            [[0], [1], [1.5], [1.5, 2], [4.5]],
+        ),
+    ],
+)
+def test_table_is_cleared_after_a_time_of_its_schedule(schedule, expected):
+    """A row added at a time of the schedule still belongs to the rows before it."""
+    seen, _ = _run_clock(schedule, [0, 1, 1.5, 2, 4.5], until=4.5)
+    assert seen == expected
+
+
+def test_table_is_not_cleared_at_the_end_of_a_run():
+    """Time doesn't move past the end of the run, so its rows stay."""
+    assert _run_clock(Schedule(interval=1), [2.5, 3], until=3)[1] == [2.5, 3]
+    assert _run_clock(Schedule(interval=1), [2.5, 3], until=3.5)[1] == []
+
+
+@pytest.mark.parametrize("interval", [2, lambda model: 2])
+def test_schedule_of_a_table_that_is_made_later(interval):
+    """Times that are already past are skipped."""
+    model = Model(rng=1)
+    model.run_until(5)
+    table = model.states.track_table(
+        "table", "added", clear_schedule=Schedule(interval=interval)
+    )
+    table.add_row({"added": 5})
+    # a fixed interval has times 6, 8, ..., a function starts now and gives 5, 7, ...
+    first = 5 if callable(interval) else 6
+    model.run_until(first)
+    assert len(table.data) == 1
+    model.run_until(first + 1)
+    assert table.data == []
+
+
+@pytest.mark.parametrize(
+    "copier",
+    [copy.deepcopy, lambda obj: pickle.loads(pickle.dumps(obj))],  # noqa: S301
+)
+def test_schedule_of_a_table_continues_in_a_copy(copier):
+    """A copied model clears its own table, at the same times."""
+    model = Model(rng=1)
+    model.states.track_table("table", "added", clear_schedule=Schedule(interval=3))
+    model.run_until(4)
+    model.states["table"].add_row({"added": 4})
+    clone = copier(model)
+
+    clone.run_until(6)
+    assert len(clone.states["table"].data) == 1
+    clone.run_until(7)
+    assert clone.states["table"].data == []
+    assert len(model.states["table"].data) == 1
+
+
+def test_no_table_loses_rows_if_a_clear_interval_raises():
+    """The rows are still there after the error, and are cleared once it is fixed."""
+    model = Model(rng=1)
+    intervals = [0, 1, 1]
+    tables = [
+        model.states.track_table(
+            "good", "value", clear_schedule=Schedule(interval=lambda model: 1)
+        ),
+        model.states.track_table(
+            "bad",
+            "value",
+            clear_schedule=Schedule(interval=lambda model: intervals.pop(0)),
+        ),
+    ]
+    for table in tables:
+        table.add_row({"value": 1})
+
+    with pytest.raises(ValueError, match="interval must be finite and > 0"):
+        model.run_until(1)
+    assert model.time == 0
+    assert [len(table.data) for table in tables] == [1, 1]
+
+    model.run_until(1)
+    assert [len(table.data) for table in tables] == [0, 0]
+
+
+def test_clear_interval_is_not_called_after_the_last_time():
+    """A function isn't asked for a next time if count says there is none."""
+    model = Model(rng=1)
+    calls = []
+
+    def find_interval(model):
+        calls.append(model.time)
+        return 1
+
+    model.states.track_table(
+        "table", "value", clear_schedule=Schedule(interval=find_interval, count=3)
+    )
+    model.run_until(10)
+    assert len(calls) == 2
+
+
+def test_clear_interval_from_a_function_does_not_drift():
+    """Adding 0.1 many times gives the same times as a fixed interval."""
+    model = Model(rng=1)
+    table = model.states.track_table(
+        "table", "value", clear_schedule=Schedule(interval=lambda model: 0.1)
+    )
+    model.run_until(100)
+    assert table._next_clear_time == 100
+
+
+def test_closed_table_is_not_cleared():
+    """A run can go on after its table, or all states, have been closed."""
+    model = Model(rng=1)
+    for name in ("first", "second"):
+        model.states.track_table(name, "value", clear_schedule=Schedule())
+    model.states["first"].close()
+    model.run_for(2)
+    model.states.close()
+    model.run_for(2)
+    assert model.time == 4
+
+
 def test_add_row_does_not_mutate_input():
     """add_row should not mutate the user's input."""
-    state = TableState("test", fields=["a", "b", "c"])
+    state = TableState("test", fields=["a", "b", "c"], clear_schedule=None)
     row = {"a": 1, "b": 2, "c": 3}
     original = row.copy()
     state.add_row(row)
@@ -626,7 +815,7 @@ def test_add_row_does_not_mutate_input():
 
 def test_add_row_reuse_same_dict():
     """Tests for resuablity of add_row."""
-    state = TableState("t", fields=["a", "b"])
+    state = TableState("t", fields=["a", "b"], clear_schedule=None)
 
     row = {"a": 1, "b": 2}
 

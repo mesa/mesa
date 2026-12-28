@@ -200,15 +200,6 @@ def test_a_refused_run_logs_nothing(info):
     assert info.records == []
 
 
-def test_stepping_by_hand_logs_nothing_at_info(info):
-    """Calling step() in a loop stays silent at INFO."""
-    model = Clock()
-    for _ in range(5):
-        model.step()
-    assert model.ticks == 5
-    assert info.records == []
-
-
 def test_an_event_of_a_removed_agent_is_logged_as_dropped(debug):
     """An event whose agent was removed is dropped, and the log says so."""
     model = Model(rng=1)

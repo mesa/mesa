@@ -918,6 +918,16 @@ def test_grid_validate_parameters():
     with pytest.raises(
         ValueError, match="Dimensions must be a list of positive integers"
     ):
+        OrthogonalMooreGrid([], torus=False, random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
+        OrthogonalMooreGrid((), torus=False, random=random.Random(42))
+
+    with pytest.raises(
+        ValueError, match="Dimensions must be a list of positive integers"
+    ):
         OrthogonalMooreGrid((0,), torus=False, random=random.Random(42))
 
     with pytest.raises(
@@ -938,18 +948,18 @@ def test_grid_validate_parameters():
 
 
 def test_grid_accepts_numpy_integer_dimensions():
-    """Grid dimensions accept NumPy integers and are stored as plain Python ints."""
+    """Grid dimensions accept NumPy integers and are stored as Python int tuples."""
     grid = OrthogonalMooreGrid((np.int64(3), np.int32(2)), random=random.Random(42))
-    assert grid.dimensions == [3, 2]
+    assert grid.dimensions == (3, 2)
     assert all(type(dim) is int for dim in grid.dimensions)
     assert (grid.width, grid.height) == (3, 2)
     assert len(list(grid.all_cells)) == 6
 
     grid = OrthogonalMooreGrid(np.array([2, 2]), random=random.Random(42))
-    assert grid.dimensions == [2, 2]
+    assert grid.dimensions == (2, 2)
 
     grid = HexGrid((np.int64(2), np.int64(2)), random=random.Random(42))
-    assert grid.dimensions == [2, 2]
+    assert grid.dimensions == (2, 2)
 
     with pytest.raises(
         ValueError, match="Dimensions must be a list of positive integers"
@@ -1352,14 +1362,12 @@ def test_empty_cell_collection():
     # Test initializing with empty collection
     collection = CellCollection([], random=rng)
     assert len(collection) == 0
-    assert collection._capacity is None
     assert list(collection.cells) == []
     assert list(collection.agents) == []
 
     # Test selecting from empty collection
     selected = collection.select(lambda cell: True)
     assert len(selected) == 0
-    assert selected._capacity is None
 
     # Test filtering to empty collection
     n = 10
@@ -1371,12 +1379,10 @@ def test_empty_cell_collection():
     # Filter to empty collection
     empty_result = full_collection.select(lambda cell: False)
     assert len(empty_result) == 0
-    assert empty_result._capacity is None
 
     # Test at_most with empty collection
     at_most_result = full_collection.select(lambda cell: False, at_most=5)
     assert len(at_most_result) == 0
-    assert at_most_result._capacity is None
 
 
 def test_cell_collection_select_preserves_mapping():
@@ -1812,7 +1818,7 @@ def test_layered_grid_model_continues_after_round_trip(grid_class, method):
     """A restored model must follow the same trajectory with independent arrays."""
     model = LayeredGridModel(grid_class)
     for _ in range(3):
-        model.step()
+        model.run_for(1)
 
     if method == "deepcopy":
         restored = copy.deepcopy(model)
@@ -1841,8 +1847,8 @@ def test_layered_grid_model_continues_after_round_trip(grid_class, method):
         )
 
     for _ in range(5):
-        model.step()
-        restored.step()
+        model.run_for(1)
+        restored.run_for(1)
         assert restored.time == model.time
         assert agent_states(restored) == agent_states(model)
         assert restored.random.getstate() == model.random.getstate()
@@ -2606,6 +2612,43 @@ def test_neighborhood_cache_is_invalidated_by_topology_changes():
     assert set(first.get_neighborhood(radius=2)) == {second}
 
 
+def test_neighborhood_caches_of_spaces_are_independent():
+    """Changing or making one space must not clear the neighborhoods of another."""
+    first, second = (Network(nx.path_graph(4), random=random.Random(42)) for _ in "ab")
+    assert set(first[0].get_neighborhood(radius=2)) == {first[1], first[2]}
+    near, far = second[0].neighborhood, second[0].get_neighborhood(radius=2)
+
+    first.add_connection(first[0], first[3])
+    OrthogonalMooreGrid((3, 3), random=random.Random(42))
+
+    assert set(first[0].neighborhood) == {first[1], first[3]}
+    assert set(first[0].get_neighborhood(radius=2)) == {first[1], first[2], first[3]}
+    assert second[0].neighborhood is near
+    assert second[0].get_neighborhood(radius=2) is far
+
+    # A copy is a space of its own as well
+    copied = copy.deepcopy(second)
+    copied_near = copied[0].neighborhood
+    second.remove_connection(second[0], second[1])
+    assert len(second[0].neighborhood) == 0
+    assert copied[0].neighborhood is copied_near
+    copied.remove_connection(copied[0], copied[1])
+    assert len(copied[0].neighborhood) == 0
+
+
+def test_neighborhood_cache_of_cell_that_joins_a_network():
+    """A cell can have cached neighborhoods from before it is part of a network."""
+    network = Network(nx.path_graph(2), random=random.Random(42))
+    cell = NetworkCell(2, position=(0, 0), random=random.Random(42))
+    assert len(cell.neighborhood) == len(cell.get_neighborhood(radius=2)) == 0
+
+    network.add_cell(cell)
+    network.add_connection(network[1], cell)
+
+    assert set(cell.neighborhood) == {network[1]}
+    assert set(cell.get_neighborhood(radius=2)) == {network[0], network[1]}
+
+
 def test_pickling_cell_after_warming_neighborhood_cache():
     """Derived neighborhood caches are not serialized and are rebuilt on use."""
     cell = Cell((1,), random=random.Random(42))
@@ -3095,6 +3138,39 @@ def test_voronoi_cell_positions_are_read_only_arrays() -> None:
         assert cell.position.tolist() == _VORONOI_CENTROIDS[i]
         with pytest.raises(ValueError, match="read-only"):
             cell.position[0] = 5.0
+
+
+@pytest.mark.parametrize("method", ["original", "deepcopy", "pickle"])
+def test_grid_dimensions_are_read_only(method) -> None:
+    """Dimensions are an immutable tuple so cells cannot desync from the grid."""
+    grid = OrthogonalMooreGrid((4, 4), random=random.Random(42))
+    if method == "deepcopy":
+        grid = copy.deepcopy(grid)
+    elif method == "pickle":
+        grid = pickle.loads(pickle.dumps(grid))  # noqa: S301
+
+    assert isinstance(grid.dimensions, tuple)
+    assert grid.dimensions == (4, 4)
+    with pytest.raises(TypeError):
+        grid.dimensions[0] = 10
+    assert len(grid.all_cells) == 16
+
+
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_voronoi_bounds_remain_read_only(method) -> None:
+    """Copying or pickling a grid preserves its read-only bounds."""
+    grid = VoronoiGrid(
+        _VORONOI_CENTROIDS, random=random.Random(42), bounds=[[0, 2], [0, 2]]
+    )
+    assert not grid.bounds.flags.writeable
+    if method == "deepcopy":
+        restored = copy.deepcopy(grid)
+    else:
+        restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
+
+    assert restored.bounds.flags.writeable is False
+    with pytest.raises(ValueError, match="read-only"):
+        restored.bounds[0, 1] = 4.0
 
 
 @pytest.mark.parametrize(

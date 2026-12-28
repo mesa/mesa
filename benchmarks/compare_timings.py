@@ -1,46 +1,70 @@
-"""compare timings across 2 benchmarks."""
+"""Time two versions of Mesa in turns, and compare them.
 
+    python compare_timings.py path/to/main path/to/branch
+
+Each version runs in a few processes, which take turns. One process can be a few
+percent faster or slower than the next one for all of its runs, so the difference
+between two processes says little. The differences between a few pairs of processes
+show how much a result can be off.
+"""
+
+import argparse
 import pickle
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
-filename1 = "timings_1"
-filename2 = "timings_2"
-
-with open(f"{filename1}.pickle", "rb") as handle:
-    timings_1 = pickle.load(handle)  # noqa: S301
-
-with open(f"{filename2}.pickle", "rb") as handle:
-    timings_2 = pickle.load(handle)  # noqa: S301
+PAIRS = 5
 
 
-def bootstrap_percentage_change_confidence_interval(data1, data2, n=1000):
-    """Calculate the percentage change and perform bootstrap to estimate the confidence interval.
+def time_in_turns(main, branch):
+    """Run the benchmarks of two versions, with one process for each in every pair.
 
     Args:
-        data1: benchmark dataset 1
-        data2: benchmark dataset 2
-        n: bootstrap sample size
+        main: the folder of the first version
+        branch: the folder of the second version
+
+    Returns:
+        for each version, a list with the results of each of its processes
+    """
+    runner = Path(__file__).resolve().with_name("global_benchmark.py")
+    versions = [(main, []), (branch, [])]
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "timings.pickle"
+        for pair in range(1, PAIRS + 1):
+            # Change who goes first, in case the machine slowly gets faster or slower
+            for folder, results in versions if pair % 2 else versions[::-1]:
+                print(f"Pair {pair} of {PAIRS}: {folder}", file=sys.stderr)
+                command = [sys.executable, runner, "--output", output]
+                command += ["--part", str(pair), str(PAIRS)]
+                cwd = Path(folder) / "benchmarks"
+                subprocess.run(command, cwd=cwd, stdout=sys.stderr, check=True)
+                results.append(pickle.loads(output.read_bytes()))  # noqa: S301
+    return [results for _, results in versions]
+
+
+def percentage_change(before, after):
+    """Calculate the percentage change, and its 95% confidence interval.
+
+    Args:
+        before: the times of the first version, as a list for each process
+        after: the times of the second version, as a list for each process
 
     Returns:
         float, mean, and lower and upper bound of confidence interval.
     """
-    change_samples = []
-    for _ in range(n):
-        sampled_indices = np.random.choice(
-            range(len(data1)), size=len(data1), replace=True
-        )
-        sampled_data1 = np.array(data1)[sampled_indices]
-        sampled_data2 = np.array(data2)[sampled_indices]
-        change = 100 * (sampled_data2 - sampled_data1) / sampled_data1
-        change_samples.append(np.mean(change))
-    lower, upper = np.percentile(change_samples, [2.5, 97.5])
-    return np.mean(change_samples), lower, upper
-
-
-# DataFrame to store the results
-results_df = pd.DataFrame()
+    changes = [
+        100 * np.mean(np.array(times_2) / np.array(times_1) - 1)
+        for times_1, times_2 in zip(before, after)
+    ]
+    mean = np.mean(changes)
+    margin = stats.t.ppf(0.975, len(changes) - 1) * stats.sem(changes)
+    return mean, mean - margin, mean + margin
 
 
 def performance_emoji(lower, upper):
@@ -53,63 +77,37 @@ def performance_emoji(lower, upper):
         return "🔵"  # Emoji for insignificant change
 
 
-def calls_summary(results_1, results_2):
+def calls_summary(before, after):
     """Describe the change in the number of function calls."""
-    # Older versions of global_benchmark.py only save the times
-    if len(results_1) < 3 or len(results_2) < 3:
-        return "n/a"
     return ", ".join(
         "same" if calls_1 == calls_2 else f"{100 * (calls_2 / calls_1 - 1):+.2f}%"
-        for calls_1, calls_2 in zip(results_1[2], results_2[2])
+        for calls_1, calls_2 in zip(before, after)
     )
 
 
-# Iterate over the models and sizes, perform analysis, and populate the DataFrame
-for model, size in timings_1:
-    model_name = model.__name__
+parser = argparse.ArgumentParser(description="Compare the speed of two versions.")
+parser.add_argument("main", help="the folder of the version to compare with")
+parser.add_argument("branch", help="the folder of the new version")
+args = parser.parse_args()
+before, after = time_in_turns(args.main, args.branch)
 
-    # Calculate percentage change and confidence interval for init times
-    (
-        init_change,
-        init_lower,
-        init_upper,
-    ) = bootstrap_percentage_change_confidence_interval(
-        timings_1[(model, size)][0], timings_2[(model, size)][0]
+rows = []
+for model, size in before[0]:
+    row = {"Model": model, "Size": size}
+    for i, column in enumerate(["Init time [95% CI]", "Run time [95% CI]"]):
+        change, lower, upper = percentage_change(
+            [results[model, size][i] for results in before],
+            [results[model, size][i] for results in after],
+        )
+        emoji = performance_emoji(lower, upper)
+        row[column] = f"{emoji} {change:+.1f}% [{lower:+.1f}%, {upper:+.1f}%]"
+    # Only the first process counts the calls
+    row["Calls (init, run)"] = calls_summary(
+        before[0][model, size][2], after[0][model, size][2]
     )
-    init_emoji = performance_emoji(init_lower, init_upper)
-    init_summary = (
-        f"{init_emoji} {init_change:+.1f}% [{init_lower:+.1f}%, {init_upper:+.1f}%]"
-    )
+    rows.append(row)
 
-    # Calculate percentage change and confidence interval for run times
-    run_change, run_lower, run_upper = bootstrap_percentage_change_confidence_interval(
-        timings_1[(model, size)][1], timings_2[(model, size)][1]
-    )
-    run_emoji = performance_emoji(run_lower, run_upper)
-    run_summary = (
-        f"{run_emoji} {run_change:+.1f}% [{run_lower:+.1f}%, {run_upper:+.1f}%]"
-    )
-
-    # Append results to DataFrame
-    row = pd.DataFrame(
-        {
-            "Model": [model_name],
-            "Size": [size],
-            "Init time [95% CI]": [init_summary],
-            "Run time [95% CI]": [run_summary],
-            "Calls (init, run)": [
-                calls_summary(timings_1[(model, size)], timings_2[(model, size)])
-            ],
-        }
-    )
-
-    results_df = pd.concat([results_df, row], ignore_index=True)
-
-# Convert DataFrame to markdown with specified alignments
-markdown_representation = results_df.to_markdown(index=False, tablefmt="github")
-
-# Display the markdown representation
-print(markdown_representation)
+print(pd.DataFrame(rows).to_markdown(index=False, tablefmt="github"))
 print(
     "\n**Calls** is the change in the number of function calls. Two runs of the same code "
     "make exactly as many calls, so this shows small changes that the times can't. It "

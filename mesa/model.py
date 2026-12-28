@@ -122,8 +122,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
           handler raises a ``RuntimeError``.
 
         A model that is running can't be run again from an event or from a
-        handler of one of these signals. ``run_for``, ``run_until`` and ``step``
-        then raise a ``RuntimeError``.
+        handler of one of these signals. ``run_for`` and ``run_until`` then raise
+        a ``RuntimeError``.
 
     Notes:
         Model.agents returns the AgentSet containing all agents registered with the model. Changing
@@ -198,6 +198,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             a Scenario class is valid — rng is forwarded to the class constructor.
 
         """
+        if "seed" in kwargs:
+            raise TypeError(
+                "Model has no parameter 'seed' anymore. Use rng, for example "
+                "super().__init__(rng=42)."
+            )
         super().__init__(*args, **kwargs)
         self._stopped: bool = False
         self._stop_requested: bool = False
@@ -234,7 +239,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             Schedule(interval=1.0, start=1.0),
             priority=Priority.HIGH,
         )._start()
-        self.step = self._wrapped_step
+        # Without this, `for _ in range(100): model.step()` would run without an error,
+        # but time wouldn't move and no other events would run
+        self.step = self._called_step
 
         # setup agent registration data structures
         self._agents_by_type: dict[
@@ -268,21 +275,27 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         super().__setstate__(state)
         self._restored = True
 
-    def _wrapped_step(self) -> None:
-        """Advance time by one unit, processing any scheduled events.
+    def _called_step(self) -> None:
+        """Run the model's own step, or raise if it's called to advance the model.
 
         Raises:
-            RuntimeError: If the model has been stopped, or is already running.
+            RuntimeError: If the model isn't running.
         """
-        self._advance_time(self.time + 1)
+        if not self._run_active:
+            raise RuntimeError(
+                "Calling model.step() doesn't advance the model anymore. Use "
+                "model.run_for(1) instead. See: https://mesa.readthedocs.io/latest/"
+                "migration_guide.html#calling-model-step-raises-an-error"
+            )
+        self._user_step()
 
-    def _advance_time(self, until: float, *, log_run: bool = False) -> None:
+    def _advance_time(self, until: float) -> None:
         """Advance time to the given point, processing events along the way.
+
+        Logs an INFO message before and after the run, unless the run is refused.
 
         Args:
             until: The time to advance to
-            log_run: Whether to log an INFO message before and after the run.
-                Nothing is logged if the run is refused.
 
         Raises:
             ValueError: If until is not a finite number.
@@ -309,13 +322,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
             return
 
-        if log_run:
-            _mesa_logger.info(
-                "t=%s running until t=%s",
-                self.time,
-                until,
-                extra={"model_time": self.time},
-            )
+        _mesa_logger.info(
+            "t=%s running until t=%s",
+            self.time,
+            until,
+            extra={"model_time": self.time},
+        )
 
         if self._restored:
             # Not in __setstate__, because the generators may not be restored yet then
@@ -358,6 +370,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
                 event_list.pop_event()
                 self._set_time(event.time)
+                if self._stop_requested:
+                    break
                 self._events_run += 1
                 event.execute()
                 # a stop ends the run after the event that asked for it, so
@@ -370,21 +384,26 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 self._set_time(until)
         finally:
             self._run_active = False
+            # A requested stop is finished here whether the loop ran to its end,
+            # broke out of it, or an exception is on its way out: an event that
+            # asks for a stop and then raises would leave the model half stopped.
+            if self._stop_requested:
+                self._finish_stop()
 
-        if self._stop_requested:
-            self._finish_stop()
-
-        if log_run:
-            # Returning is a pause: only stop() ends the run, and logs that itself
-            _mesa_logger.info(
-                "t=%s returned from running until t=%s",
-                self.time,
-                until,
-                extra={"model_time": self.time},
-            )
+        # Returning is a pause: only stop() ends the run, and logs that itself
+        _mesa_logger.info(
+            "t=%s returned from running until t=%s",
+            self.time,
+            until,
+            extra={"model_time": self.time},
+        )
 
     def _set_time(self, time: float) -> None:
         """Move the clock to the given time and signal the change."""
+        # Recorders have copied the state at the current time by now, and nothing has
+        # happened yet at the new time
+        if self._states._scheduled_tables:
+            self._states._move_time(time)
         # Model.time refuses assignment, so set it the way Observable does
         Observable.__set__(Model.time, self, float(time))
 
@@ -558,13 +577,15 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     def stop(self) -> None:
         """End the run for good and leave the model readable.
 
-        After a stop, ``run_for``, ``run_until`` and ``step`` raise, so the
+        After a stop, ``run_for`` and ``run_until`` raise, so the
         state and the recorded data stay as the run left them. Scheduling an
         event or starting an action raises as well, since it would never run. A
         run that is active when ``stop()`` is called returns after the current
         event, and ``RUN_ENDED`` is sent then, so the recorded state is the one
         the run ended in. Until then the current event can still schedule events,
-        but they never run. Calling ``stop()`` again does nothing.
+        but they never run. If that event raises an exception, the run still ends
+        and ``RUN_ENDED`` is sent, so the last recorded state can be that of an
+        event that did not finish. Calling ``stop()`` again does nothing.
         """
         if self._stopped:
             return
@@ -671,20 +692,15 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if (at is None) == (after is None):
             raise ValueError("Specify exactly one of 'at' or 'after'")
 
-        time = at if at is not None else self.time + after
+        now = self.time
+        time = at if at is not None else now + after
 
         # Enforce monotonic time progression
-        if time < self.time:
+        if time < now:
             raise ValueError(
                 f"Cannot schedule event in the past. "
-                f"Scheduled time is {time}, but current time is {self.time}"
+                f"Scheduled time is {time}, but current time is {now}"
             )
-
-        callback_ref = create_callable_reference(function)
-        function = None
-        function = callback_ref()
-        if function is None:
-            raise ValueError("function must be alive at Event creation.")
 
         event = Event(
             time,
@@ -693,6 +709,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             function_args=function_args,
             function_kwargs=function_kwargs,
         )
+        # The event only holds a weak reference. Without this argument, a function
+        # that nothing else keeps alive, such as an inline partial, is gone.
+        del function
+        if event.fn() is None:
+            raise ValueError("function must be alive at Event creation.")
         self._event_list.add_event(event)
         return event
 
@@ -743,6 +764,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Returning is a pause, not the end of the run: only ``stop()`` ends it.
 
+        If an event or a signal handler raises an exception, create a new model
+        instead of running this one again. The exception can leave the model
+        halfway through a change, and Mesa can't undo that.
+
         Args:
             duration: Time units to advance
 
@@ -750,12 +775,16 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             ValueError: If duration or resulting target time is not finite.
             RuntimeError: If the model has been stopped, or is already running.
         """
-        self._advance_time(self.time + duration, log_run=True)
+        self._advance_time(self.time + duration)
 
     def run_until(self, end_time: float | int) -> None:
         """Run the model until the specified time.
 
         Returning is a pause, not the end of the run: only ``stop()`` ends it.
+
+        If an event or a signal handler raises an exception, create a new model
+        instead of running this one again. The exception can leave the model
+        halfway through a change, and Mesa can't undo that.
 
         Args:
             end_time: Absolute time to run until
@@ -767,4 +796,4 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         If model.time is larger than end_time, the method warns and returns directly.
 
         """
-        self._advance_time(end_time, log_run=True)
+        self._advance_time(end_time)

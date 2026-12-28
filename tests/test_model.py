@@ -25,7 +25,7 @@ def test_model_set_up():
     assert model.stopped is False
     assert model.time == 0.0
 
-    model.step()
+    model.run_for(1)
     assert model.time == 1.0
 
 
@@ -34,7 +34,7 @@ def test_model_time_increment():
     model = Model()
 
     for i in range(5):
-        model.step()
+        model.run_for(1)
         assert model.time == float(i + 1)
 
 
@@ -57,7 +57,7 @@ def test_stop_ends_the_run():
     with pytest.raises(RuntimeError, match="stopped"):
         model.run_until(20)
     with pytest.raises(RuntimeError, match="stopped"):
-        model.step()
+        model.run_for(1)
 
 
 def test_run_ended_is_only_sent_by_stop():
@@ -79,6 +79,126 @@ def test_run_ended_is_only_sent_by_stop():
     assert ended == [1]
     model.stop()
     assert ended == [1]
+
+
+def test_stop_followed_by_an_exception_ends_the_run():
+    """A stop that is followed by an exception still ends the run.
+
+    The exception reaches the caller and the model is left stopped, so a
+    later stop() or run call does not find it half stopped. The stop is
+    finished the way any other stop is, so RUN_ENDED is sent once, at the
+    time the run ended, and a recorder keeps the state the run ended in.
+    """
+
+    class RaisingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("boom")
+
+    model = RaisingModel(rng=42)
+    ended = []
+
+    def on_ended(signal):
+        ended.append(1)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    with pytest.raises(ValueError, match="boom"):
+        model.run_for(10)
+
+    assert model.stopped is True
+    assert model.time == 1.0
+    assert ended == [1]
+
+    # a second stop() on a model that already ended sends nothing more
+    model.stop()
+    assert model.stopped is True
+    assert ended == [1]
+
+    with pytest.raises(RuntimeError, match="Cannot advance a stopped model"):
+        model.run_for(1)
+
+    # a model stopped without an exception sends the same single signal
+    other = Model(rng=42)
+    other.observe("model", ModelSignals.RUN_ENDED, on_ended)
+    other.stop()
+    assert ended == [1, 1]
+
+
+def test_an_exception_without_a_stop_leaves_the_model_open():
+    """An exception alone does not end the run; only a stop does."""
+
+    class RaisingModel(Model):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.raised = False
+
+        def step(self):
+            if not self.raised:
+                self.raised = True
+                raise ValueError("boom")
+
+    model = RaisingModel(rng=42)
+
+    with pytest.raises(ValueError, match="boom"):
+        model.run_for(10)
+
+    assert model.stopped is False
+
+    model.run_for(1)
+    assert model.time == 2.0
+
+
+def test_an_error_while_finishing_the_stop_is_raised_with_the_original_chained():
+    """A handler that fails on RUN_ENDED is raised with the original error chained."""
+
+    class RaisingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("boom")
+
+    model = RaisingModel(rng=42)
+
+    def on_ended(signal):
+        raise RuntimeError("recorder failed")
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
+
+    with pytest.raises(RuntimeError, match="recorder failed") as excinfo:
+        model.run_for(10)
+
+    assert isinstance(excinfo.value.__context__, ValueError)
+    assert str(excinfo.value.__context__) == "boom"
+    assert model.stopped is True
+
+
+def test_run_ended_handlers_see_the_same_state_after_an_error():
+    """A stop after an error reaches handlers like a stop on a normal run."""
+    states = []
+
+    class RaisingModel(Model):
+        def step(self):
+            self.stop()
+            raise ValueError("boom")
+
+    model = RaisingModel(rng=42)
+
+    def on_ended_after_error(signal):
+        states.append(model._run_active)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended_after_error)
+    with pytest.raises(ValueError, match="boom"):
+        model.run_for(10)
+
+    normal = Model(rng=42)
+
+    def on_ended_normal(signal):
+        states.append(normal._run_active)
+
+    normal.observe("model", ModelSignals.RUN_ENDED, on_ended_normal)
+    normal.stop()
+
+    assert states == [False, False]
 
 
 def test_stop_outside_a_run_ends_it_immediately():
@@ -236,11 +356,11 @@ def test_step_continues_after_exception():
                 raise RuntimeError("boom")
 
     model = FailOnce()
-    model.step()
+    model.run_for(1)
     with pytest.raises(RuntimeError, match="boom"):
-        model.step()
+        model.run_for(1)
     for _ in range(3):
-        model.step()
+        model.run_for(1)
 
     assert model.steps_run == 5
     assert model.time == 5.0
@@ -263,6 +383,18 @@ def test_rng(rng=23):
             10,
         )
     )
+
+
+def test_seed_points_to_rng():
+    """A Mesa 3 model that passes a seed raises an error that says to use rng."""
+
+    class Mesa3Model(Model):
+        def __init__(self, seed=None):
+            super().__init__(seed=seed)
+
+    for kwargs in ({}, {"seed": 42}):
+        with pytest.raises(TypeError, match=r"no parameter 'seed'.*Use rng"):
+            Mesa3Model(**kwargs)
 
 
 def test_reusing_a_generator_or_scenario_gives_the_same_draws():
@@ -431,7 +563,7 @@ def test_creating_a_model_sends_no_time_signal():
     Pasture.observe_class("time", ObservableSignals.CHANGED, on_time)
     model = Pasture()
     assert model.time == 0.0
-    model.step()
+    model.run_for(1)
 
     assert calls == [({"old": 0.0, "new": 1.0}, 1)]
 
@@ -632,7 +764,35 @@ def test_running_model_refuses_an_earlier_time_too():
     assert model.time == 3
 
 
-@pytest.mark.parametrize("call", ["run_for", "run_until", "step"])
+def test_calling_step_to_advance_raises():
+    """An old loop with model.step() raises instead of running without the clock."""
+    model = Model()
+    with pytest.raises(RuntimeError, match=r"run_for\(1\)"):
+        model.step()
+    model.run_for(1)
+    with pytest.raises(RuntimeError, match=r"run_for\(1\)"):
+        model.step()
+    assert model.time == 1
+
+
+def test_step_can_be_scheduled():
+    """While the model runs, step is an ordinary method that an event can call."""
+
+    class ExtraStep(Model):
+        def __init__(self):
+            super().__init__()
+            self.stepped_at = []
+            self.schedule_event(self.step, at=1.5)
+
+        def step(self):
+            self.stepped_at.append(self.time)
+
+    model = ExtraStep()
+    model.run_until(3)
+    assert model.stepped_at == [1, 1.5, 2, 3]
+
+
+@pytest.mark.parametrize("call", ["run_for", "run_until"])
 @pytest.mark.parametrize(
     "caller", ["event", "time advancing", "time changed", "end of run"]
 )
@@ -656,7 +816,6 @@ def test_running_model_cannot_be_run_again(caller, call):
         calls = {
             "run_for": lambda: model.run_for(1.5),
             "run_until": lambda: model.run_until(model.time + 1.5),
-            "step": model.step,
         }
         with pytest.raises(RuntimeError, match="already running"):
             calls[call]()
@@ -810,3 +969,25 @@ def test_agent_removal_callbacks_dedupe():
     first = Agent(model)
     first.remove()
     assert calls == [first]
+
+
+def test_stop_from_time_observer_skips_due_event():
+    """Calling model.stop() in a time observer prevents the due event from running."""
+    model = Model()
+    model._default_schedule.pause()
+    ran = []
+
+    def on_time_changed(signal):
+        if signal.additional_kwargs["new"] >= 2.0:
+            model.stop()
+
+    def scheduled():
+        ran.append(model.time)
+
+    model.observe("time", ObservableSignals.CHANGED, on_time_changed)
+    model.schedule_event(scheduled, at=2.0)
+    model.run_until(5.0)
+
+    assert model.stopped
+    assert model.time == 2.0
+    assert ran == []

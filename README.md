@@ -86,14 +86,9 @@ Mesa? You can\...
 >     agendas and notes on [Mesa discussions](https://github.com/mesa/mesa/discussions)).
 > -   Just check out the code on [GitHub](https://github.com/mesa/mesa/).
 
-If you run into an issue, please file a [ticket](https://github.com/mesa/mesa/issues) for us to discuss. If
-possible, follow up with a pull request.
+The best way to start is to [build a model](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md#start-with-a-model) of a problem you care about. If you run into a bug or something that's hard to do in Mesa, open an [issue](https://github.com/mesa/mesa/issues) or [discussion](https://github.com/mesa/mesa/discussions). For new features, let's agree on the problem and the design before you write the code.
 
-If you would like to add a feature, please reach out via [ticket](https://github.com/mesa/mesa/issues) or
-join a dev session (see [Mesa discussions](https://github.com/mesa/mesa/discussions)). A feature is most likely
-to be added if you build it!
-
-Don't forget to checkout the [Contributors guide](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md).
+Our [contributing guide](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md) explains how we work and how to submit a change.
 
 ## Citing Mesa
 
