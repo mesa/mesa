@@ -42,6 +42,10 @@ from mesa.visualization.solara_viz import (
 )
 from mesa.visualization.space_renderer import SpaceRenderer
 
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:.*mesa.space.* deprecated:FutureWarning"
+)
+
 
 class TestMakeUserInput(unittest.TestCase):  # noqa: D101
     def test_unsupported_type(self):  # noqa: D102

@@ -12,12 +12,12 @@ def test_model_set_up():
     """Test Model initialization."""
     model = Model()
     assert model.running is True
-    assert model.steps == 0
+    assert model._steps == 0
     assert model.time == 0.0
     assert model._simulator is None
 
     model.step()
-    assert model.steps == 1
+    assert model._steps == 1
     assert model.time == 1.0
 
 
@@ -27,7 +27,7 @@ def test_model_time_increment():
 
     for i in range(5):
         model.step()
-        assert model.steps == i + 1
+        assert model._steps == i + 1
         assert model.time == float(i + 1)
 
 
@@ -53,13 +53,25 @@ def test_running():
     class TestModel(Model):
         def step(self):
             """Stop at step 10."""
-            if self.steps == 10:
+            if self.time == 10:
                 self.running = False
 
     model = TestModel()
-    model.run_model()
-    assert model.steps == 10
+    with pytest.warns(FutureWarning, match=r"run_model\(\) is deprecated") as record:
+        model.run_model()
+    assert [w.filename for w in record] == [__file__]
+    assert model._steps == 10
     assert model.time == 10.0
+
+
+def test_steps_deprecated():
+    """Reading model.steps warns at the caller; assigning and stepping don't."""
+    model = Model()
+    model.steps = 5
+    model.step()
+    with pytest.warns(FutureWarning, match="model.steps is deprecated") as record:
+        assert model.steps == 6
+    assert [w.filename for w in record] == [__file__]
 
 
 def test_step_continues_after_exception():

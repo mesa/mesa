@@ -63,31 +63,32 @@ def test_backend_selection():
         SpaceRenderer(model, backend=None)
 
 
+@pytest.mark.filterwarnings("ignore:.*mesa.space.* deprecated:FutureWarning")
 @pytest.mark.parametrize(
-    "grid,expected_drawer",
+    "make_grid,expected_drawer",
     [
         (
-            OrthogonalMooreGrid([2, 2], random=random.Random(42)),
+            lambda: OrthogonalMooreGrid([2, 2], random=random.Random(42)),
             OrthogonalSpaceDrawer,
         ),
-        (SingleGrid(width=2, height=2, torus=False), OrthogonalSpaceDrawer),
-        (MultiGrid(width=2, height=2, torus=False), OrthogonalSpaceDrawer),
-        (HexGrid([2, 2], random=random.Random(42)), HexSpaceDrawer),
-        (HexSingleGrid(width=2, height=2, torus=False), HexSpaceDrawer),
-        (HexMultiGrid(width=2, height=2, torus=False), HexSpaceDrawer),
-        (Network(G=MagicMock(), random=random.Random(42)), NetworkSpaceDrawer),
-        (NetworkGrid(g=MagicMock()), NetworkSpaceDrawer),
-        (ContinuousSpace(x_max=2, y_max=2, torus=False), ContinuousSpaceDrawer),
+        (lambda: SingleGrid(width=2, height=2, torus=False), OrthogonalSpaceDrawer),
+        (lambda: MultiGrid(width=2, height=2, torus=False), OrthogonalSpaceDrawer),
+        (lambda: HexGrid([2, 2], random=random.Random(42)), HexSpaceDrawer),
+        (lambda: HexSingleGrid(width=2, height=2, torus=False), HexSpaceDrawer),
+        (lambda: HexMultiGrid(width=2, height=2, torus=False), HexSpaceDrawer),
+        (lambda: Network(G=MagicMock(), random=random.Random(42)), NetworkSpaceDrawer),
+        (lambda: NetworkGrid(g=MagicMock()), NetworkSpaceDrawer),
+        (lambda: ContinuousSpace(x_max=2, y_max=2, torus=False), ContinuousSpaceDrawer),
         (
-            VoronoiGrid([[0, 0], [1, 1]], random=random.Random(42)),
+            lambda: VoronoiGrid([[0, 0], [1, 1]], random=random.Random(42)),
             VoronoiSpaceDrawer,
         ),
     ],
 )
-def test_space_drawer_selection(grid, expected_drawer):
+def test_space_drawer_selection(make_grid, expected_drawer):
     """Test that the SpaceRenderer selects the correct space drawer based on the grid type."""
     model = CustomModel()
-    with patch.object(model, "grid", new=grid):
+    with patch.object(model, "grid", new=make_grid()):
         sr = SpaceRenderer(model)
         assert isinstance(sr.space_drawer, expected_drawer)
 
