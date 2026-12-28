@@ -774,6 +774,15 @@ def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_t
     assert a.spice + b.spice == total_spice
 
 
+def test_sugarscape_prices_converge():
+    """The spread of the trade prices should shrink over time."""
+    model = SugarscapeG1mt(SugarScapeScenario(rng=42))
+    model.run_for(200)
+
+    spread = model.datacollector.get_model_vars_dataframe()["Price Spread"]
+    assert spread[-50:].mean() < 0.8 * spread[:50].mean()
+
+
 def test_sugarscape_trader_stays_on_best_current_cell():
     """Traders consider their current cell when moving and prefer staying on ties."""
     model = SugarscapeG1mt(
@@ -952,8 +961,8 @@ def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
 
 
 def test_sugarscape_price_is_nan_without_trades():
-    """With trading off there are no prices, so the price is NaN, not -1."""
+    """With trading off there are no prices, so the price and its spread are NaN."""
     model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42, enable_trade=False))
     model.run_for(3)
-    prices = model.datacollector.get_model_vars_dataframe()["Price"]
-    assert prices.isna().all()
+    prices = model.datacollector.get_model_vars_dataframe()[["Price", "Price Spread"]]
+    assert prices.isna().all(axis=None)
