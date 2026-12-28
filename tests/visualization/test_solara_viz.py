@@ -438,6 +438,7 @@ def test_slider():
         ((0.5, 0.0, 1.0), {}, 0.01),
         ((50.0, 0.0, 200.0), {}, 2.0),
         ((0.02, 0.0, 0.05), {}, 0.0005),
+        ((0.5, 0.2, 0.9), {}, 0.007),
         ((np.float32(0.5), 0, 1), {}, 0.01),
         ((5, 0, 10), {"dtype": float}, 0.1),
         ((5, 0, 10), {}, 1),
@@ -449,7 +450,7 @@ def test_slider():
 def test_slider_default_step(args, kwargs, expected):
     """An omitted step depends on the slider type, a given one is kept."""
     slider = Slider("x", *args, **kwargs)
-    assert slider.step == pytest.approx(expected)
+    assert slider.step == expected
 
 
 def test_slider_numpy_float_types():

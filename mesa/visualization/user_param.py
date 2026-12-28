@@ -81,7 +81,9 @@ class Slider(UserParam):
 
         if step is None:
             # A step of 1 would leave a range such as 0.0 to 1.0 with only its ends
-            self.step = (max - min) / 100 if self.is_float_slider else 1
+            self.step = (
+                float(f"{(max - min) / 100:.12g}") if self.is_float_slider else 1
+            )
 
     def _check_values_are_float(self, value, min, max, step):  # D103
         return any(isinstance(n, float) for n in (value, min, max, step))
