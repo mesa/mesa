@@ -315,6 +315,12 @@ class TestEventOrdering:
         e2 = Event(10, fn, priority=Priority.DEFAULT)
         assert e1 < e2  # earlier unique_id wins
 
+    @pytest.mark.parametrize("name", ["time", "priority", "unique_id"])
+    def test_order_is_read_only(self, name):
+        """Changing it would leave a queued event in the wrong place."""
+        with pytest.raises(AttributeError):
+            setattr(Event(10, MagicMock()), name, 1)
+
 
 # ---------------------------------------------------------------------------
 # Event — pickling

@@ -108,7 +108,6 @@ class ContinuousValue:
 
     def _change(self, value: float, rate: float) -> None:
         """Set both, and schedule one event for the thresholds reached next."""
-        self.model._event_list._check_unlocked()  # before anything has changed
         old = self.value
         now = self.model.time
         if (
@@ -182,7 +181,6 @@ class Threshold:
         rising: bool,
     ) -> None:
         """Watch a value; use ``when_below`` or ``when_above`` instead."""
-        watched.model._event_list._check_unlocked()
         self.watched = watched
         self.rising = rising
         self._limit = self._check(limit)
@@ -211,7 +209,6 @@ class Threshold:
         if self not in self.watched._thresholds:
             raise ValueError("Cannot change the limit of a canceled threshold")
         limit = self._check(limit)
-        self.watched.model._event_list._check_unlocked()
         value = self.watched.value
         self._armed |= self._is_short(value)
         self._limit = limit
@@ -221,7 +218,6 @@ class Threshold:
         """Stop watching for good. Return False if already canceled."""
         if self not in self.watched._thresholds:
             return False
-        self.watched.model._event_list._check_unlocked()
         self.watched._thresholds.remove(self)
         self._callback.cancel()
         self.watched._change(self.watched.value, self.watched.rate)
