@@ -1458,6 +1458,22 @@ def test_record_now_while_time_changes():
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
+def test_clear_while_time_changes(kind, tmp_path):
+    """The rows from before the change are gone, also if the recorder hears it last."""
+    model = MockModel(n=5)
+
+    def clear(signal):
+        if model.time == 2:
+            recorder.clear()
+
+    model.observe("time", ObservableSignals.CHANGED, clear)
+    recorder = _recorder_for(kind, model, tmp_path)
+    dataset = recorder.record(model.states["model_data"])
+    model.run_until(3)
+    assert dataset.to_pandas()["time"].tolist() == [2]
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
 def test_without_an_interval_only_record_now_records(kind, tmp_path):
     """interval=None records nothing by itself, also not when the run stops."""
     model, state = _model_with_state()

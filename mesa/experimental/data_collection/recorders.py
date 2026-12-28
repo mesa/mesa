@@ -181,6 +181,7 @@ class Recorder(BaseRecorder):
             names = [dataset_name]
 
         for name in names:
+            self._store_pending(name)
             storage = self.storage[name]
             storage.blocks.clear()
             storage.total_rows = 0
@@ -522,6 +523,7 @@ class _FileRecorder(_OutputRecorder):
         """
         self._check_open()
         for name in self._find_names(dataset_name):
+            self._store_pending(name)
             self._files[name].clear(self._get_schema(name))
 
     def summary(self) -> dict[str, Any]:
@@ -910,6 +912,8 @@ class SQLRecorder(_OutputRecorder):
         """
         self._check_open()
         names = self._find_names(dataset_name)
+        for name in names:
+            self._store_pending(name)
         with self.conn:
             self.conn.execute("BEGIN IMMEDIATE")
             for name in names:
