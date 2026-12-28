@@ -52,6 +52,28 @@ class RunRecord:
     failure: FailureInfo | None = None
 
 
+def _same_config_value(stored: Any, current: Any) -> bool:
+    """Return whether two described config values are the same, including type.
+
+    ``1 == 1.0`` and ``True == 1`` in Python, but a model can treat those
+    values differently. Nested dicts and lists are compared the same way.
+    """
+    if type(stored) is not type(current):
+        return False
+    if isinstance(stored, dict):
+        if stored.keys() != current.keys():
+            return False
+        return all(_same_config_value(stored[key], current[key]) for key in stored)
+    if isinstance(stored, list):
+        if len(stored) != len(current):
+            return False
+        return all(
+            _same_config_value(left, right)
+            for left, right in zip(stored, current, strict=True)
+        )
+    return stored == current
+
+
 def check_same_config(stored: dict[str, Any], current: dict[str, Any]) -> None:
     """Raise if a store with runs of one config is used with another config.
 
@@ -65,7 +87,7 @@ def check_same_config(stored: dict[str, Any], current: dict[str, Any]) -> None:
     differences = [
         f"{name} was {stored.get(name)!r} and is now {current.get(name)!r}"
         for name in {**stored, **current}
-        if stored.get(name) != current.get(name)
+        if not _same_config_value(stored.get(name), current.get(name))
     ]
     if differences:
         raise ValueError(

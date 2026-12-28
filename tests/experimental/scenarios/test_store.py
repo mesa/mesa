@@ -21,6 +21,7 @@ from mesa.experimental.scenarios.store import (
     InMemoryWriter,
     RunId,
     Status,
+    check_same_config,
 )
 
 
@@ -54,6 +55,22 @@ def test_store_refuses_scenarios_with_another_config(populated_store, basic_conf
     with pytest.raises(ValueError, match="results of one config, but until was"):
         store.write_scenarios([Scenario(rng=1, scenario_id=99)], other)
     assert store.read_scenarios() == scenarios
+
+
+@pytest.mark.parametrize(
+    ("stored", "current"),
+    [
+        ({"coverage": 1}, {"coverage": 1.0}),
+        ({"coverage": 1}, {"coverage": True}),
+        ({"model_kwargs": {"a": 1}}, {"model_kwargs": {"a": 1.0}}),
+        ({"until": 10}, {"until": 10.0}),
+    ],
+)
+def test_check_same_config_rejects_equal_values_of_another_type(stored, current):
+    """Values that compare equal in Python still count as another config."""
+    with pytest.raises(ValueError, match="results of one config"):
+        check_same_config(stored, current)
+    check_same_config(stored, stored)
 
 
 def test_store_initial_status_is_pending(populated_store):
