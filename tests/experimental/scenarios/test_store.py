@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 
 from mesa.experimental.scenarios import (
+    RunConfiguration,
+    Scenario,
     ScenarioAbortedException,
     ScenarioFailedException,
     ScenarioNotFoundException,
@@ -31,6 +33,29 @@ def test_store_write_and_read_scenarios(scenario_list, basic_config):
     assert {s.scenario_id for s in recovered} == {s.scenario_id for s in scenario_list}
 
 
+def test_store_accepts_new_scenarios_with_the_same_config(
+    populated_store, basic_config
+):
+    """Adding a scenario keeps the others, but one that is there already raises."""
+    store, scenarios = populated_store
+    new = Scenario(rng=1, scenario_id=99)
+    store.write_scenarios([new], basic_config)
+    assert store.read_scenarios() == [*scenarios, new]
+
+    with pytest.raises(ValueError, match="already holds 1 of these scenarios"):
+        store.write_scenarios([Scenario(rng=1, scenario_id=100), new], basic_config)
+    assert store.read_scenarios() == [*scenarios, new]
+
+
+def test_store_refuses_scenarios_with_another_config(populated_store, basic_config):
+    """The store only keeps one config, so it couldn't resume both."""
+    store, scenarios = populated_store
+    other = RunConfiguration(basic_config.model_class, until=basic_config.until + 1)
+    with pytest.raises(ValueError, match="results of one config, but until was"):
+        store.write_scenarios([Scenario(rng=1, scenario_id=99)], other)
+    assert store.read_scenarios() == scenarios
+
+
 def test_store_initial_status_is_pending(populated_store):
     """Test the initial status of the store."""
     store, scenarios = populated_store
@@ -52,6 +77,24 @@ def test_store_mark_succeeded(populated_store):
     assert store.check_status(run_id) == Status.SUCCEEDED
     output = store.retrieve_output(run_id)
     assert "results" in output
+
+
+def test_store_retrieve_output_returns_copy(populated_store):
+    """Mutating a retrieved dict or DataFrame does not mutate stored output."""
+    store, scenarios = populated_store
+    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
+    writer = store.writer()
+    outcome = {"results": pd.DataFrame({"x": [1]})}
+    ref = writer.to_reference(run_id, outcome)
+    store.mark_succeeded(ref)
+
+    output = store.retrieve_output(run_id)
+    output["results"]["x"] = 999
+    output["extra"] = pd.DataFrame({"y": [2]})
+
+    reloaded = store.retrieve_output(run_id)
+    assert list(reloaded.keys()) == ["results"]
+    assert reloaded["results"]["x"].tolist() == [1]
 
 
 def test_store_retrieve_output_pending_raises(populated_store):

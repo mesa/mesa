@@ -2,16 +2,18 @@
 
 import gc
 import json
+import re
 import warnings
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.ipc
 import pytest
-from conftest import _VariableRowsModel
+from conftest import _ConditionalConfig, _DummyModel, _VariableRowsModel
 
 from mesa.experimental.scenarios import (
     DiskStore,
@@ -101,13 +103,33 @@ def test_write_scenarios_fails_if_store_json_already_exists(
         disk_store.write_scenarios(scenario_list, basic_config)
 
 
+def test_write_scenarios_refuses_the_status_log_of_another_sweep(
+    tmp_path, scenario_list, basic_config
+):
+    """Old results don't count for a new sweep if only the log was left behind."""
+    with DiskStore(tmp_path) as store:
+        run_scenarios(scenario_list, basic_config, store=store, progress=False)
+    (tmp_path / store_metadata.STORE_MANIFEST).unlink()
+    (tmp_path / store_metadata.SCENARIOS_MANIFEST).unlink()
+
+    with (
+        DiskStore(tmp_path) as store,
+        pytest.raises(FileExistsError, match="resume_scenarios"),
+    ):
+        run_scenarios(scenario_list, basic_config, store=store, progress=False)
+    assert not (tmp_path / store_metadata.SCENARIOS_MANIFEST).exists()
+
+
 def test_write_scenarios_records_provenance(disk_store, scenario_list, basic_config):
     """Provenance in store.json is populated via config.model_class."""
     disk_store.write_scenarios(scenario_list, basic_config)
 
     manifest = store_metadata.read_store_manifest(disk_store.store_dir)
-    assert "mesa_version" in manifest["provenance"]
-    assert "created_at" in manifest["provenance"]
+    (session,) = manifest["sessions"]
+    assert session["id"] == disk_store.session
+    assert "mesa_version" in session["provenance"]
+    assert "created_at" in session["provenance"]
+    assert manifest["config"] == basic_config.describe()
 
 
 # ============================================================
@@ -134,7 +156,7 @@ def test_mark_succeeded_writes_through_to_status_log(populated_disk_store):
     assert store.check_status(run_id) == Status.SUCCEEDED
     logged = store_metadata.read_status(store.store_dir)
     assert logged[run_id] == store_metadata.StatusEntry(
-        Status.SUCCEEDED, None, store.session
+        Status.SUCCEEDED, None, store.session, {"results": 1}
     )
 
 
@@ -147,7 +169,7 @@ def test_mark_failed_writes_through_to_status_log(populated_disk_store):
     store.mark_failed(run_id, failure)
 
     assert store.check_status(run_id) == Status.FAILED
-    logged_status, logged_failure, logged_session = store_metadata.read_status(
+    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
         store.store_dir
     )[run_id]
     assert logged_status == Status.FAILED
@@ -164,7 +186,7 @@ def test_mark_aborted_writes_through_to_status_log(populated_disk_store):
     store.mark_aborted(run_id, failure)
 
     assert store.check_status(run_id) == Status.ABORTED
-    logged_status, logged_failure, logged_session = store_metadata.read_status(
+    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
         store.store_dir
     )[run_id]
     assert logged_status == Status.ABORTED
@@ -365,6 +387,17 @@ def test_from_directory_round_trips_scenarios_and_status(
     assert len(reloaded.read_scenarios()) == len(scenario_list)
 
 
+def test_numpy_integer_ids_survive_reload(tmp_path, basic_config):
+    """A sweep whose ids are NumPy integers is recorded and can be reloaded."""
+    scenarios = [Scenario(scenario_id=i, replication_id=i) for i in np.arange(2)]
+    with DiskStore(tmp_path) as store:
+        run_scenarios(scenarios, basic_config, store=store, progress=False)
+
+    reloaded = DiskStore.from_directory(tmp_path, Scenario)
+    assert set(reloaded.succeeded()) == {RunId(0, 0), RunId(1, 1)}
+    assert list(reloaded.retrieve_output(RunId(1, 1))["results"]["x"]) == [1]
+
+
 def test_from_directory_writer_raises(tmp_path, scenario_list, basic_config):
     """writer() is unavailable on a store loaded via from_directory (read-only, no session)."""
     store = DiskStore(tmp_path)
@@ -402,6 +435,114 @@ def test_from_directory_rejects_mismatched_store_format_version(
 
     with pytest.raises(ValueError, match="format version"):
         DiskStore.from_directory(tmp_path, Scenario)
+
+
+# The files of a store and the keys in them, for the current format version.
+# If test_store_layout only passes after changing this, the storage format has
+# changed, so raise STORE_FORMAT_VERSION (and "version" here) as well.
+STORE_LAYOUT = {
+    "version": 5,
+    "files": {
+        "store.json",
+        "scenarios.json",
+        "status.log",
+        "outputs/results/worker-<session>-<host>-<uuid>.arrow",
+    },
+    "store.json": {
+        "store_format_version",
+        "sessions",
+        "sessions.id",
+        "sessions.provenance",
+        "durability",
+        "config",
+        "schemas",
+    },
+    "scenarios.json": {
+        "scenario_id",
+        "replication_id",
+        "replications_spawned",
+        "parameters",
+        "parameters.should_fail",
+        "rng",
+        "rng.generator_class",
+        "rng.seed_sequence",
+        "rng.seed_sequence.entropy",
+        "rng.seed_sequence.spawn_key",
+        "rng.seed_sequence.pool_size",
+        "rng.seed_sequence.n_children_spawned",
+        "rng.generator_state",
+        "rng.generator_state.bit_generator",
+        "rng.generator_state.state",
+        "rng.generator_state.state.state",
+        "rng.generator_state.state.inc",
+        "rng.generator_state.has_uint32",
+        "rng.generator_state.uinteger",
+    },
+    "status.log": {
+        "scenario_id",
+        "replication_id",
+        "status",
+        "session",
+        "rows",
+        "rows.results",
+        "failure",
+        "failure.origin",
+        "failure.exception_type",
+        "failure.message",
+        "failure.traceback",
+    },
+    "results": {"scenario_id", "replication_id", "x"},
+}
+
+
+def _keys(data, prefix=""):
+    """Return every key in nested dicts, as dotted paths."""
+    keys = set()
+    if isinstance(data, dict):
+        for key, value in data.items():
+            keys |= {prefix + key} | _keys(value, f"{prefix}{key}.")
+    return keys
+
+
+def test_store_layout(tmp_path):
+    """The layout of a store only changes together with its format version."""
+    used_rng = np.random.default_rng(1)
+    used_rng.random()  # the state of a generator is only stored once it was used
+    scenarios = [
+        Scenario(rng=used_rng, should_fail=False),
+        Scenario(rng=2, should_fail=True),
+    ]
+    config = _ConditionalConfig(_DummyModel, until=1)
+    with DiskStore(tmp_path) as store, pytest.warns(match="did not succeed"):
+        run_scenarios(scenarios, config, store=store)
+
+    manifest = json.loads((tmp_path / "store.json").read_text())
+    (manifest["sessions"],) = manifest["sessions"]
+    # informational only, and what it holds depends on where the model lives
+    manifest["sessions"]["provenance"] = None
+    # depends on the attributes of the RunConfiguration
+    manifest["config"] = None
+    entries = json.loads((tmp_path / "scenarios.json").read_text())
+    lines = (tmp_path / "status.log").read_text().splitlines()
+    (worker_file,) = tmp_path.glob("outputs/results/*")
+
+    files = set()
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            name = path.relative_to(tmp_path).as_posix()
+            name = name.replace(
+                f"-{store.session}-{disk_writer._HOST}-", "-<session>-<host>-"
+            )
+            files.add(re.sub(r"[0-9a-f]{32}", "<uuid>", name))
+
+    assert {
+        "version": store_metadata.STORE_FORMAT_VERSION,
+        "files": files,
+        "store.json": _keys(manifest),
+        "scenarios.json": set().union(*map(_keys, entries)),
+        "status.log": set().union(*(_keys(json.loads(line)) for line in lines)),
+        "results": set(DiskStore._read_stream_file(worker_file).column_names),
+    } == STORE_LAYOUT
 
 
 # ============================================================

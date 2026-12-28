@@ -1,10 +1,12 @@
 """Tests for Event, EventList, Schedule, and EventGenerator."""
 # ruff: noqa: D101, D102
 
+import copy
 import gc
 import math
 import pickle
 import warnings
+import weakref
 from collections.abc import Callable
 from functools import partial
 from itertools import count
@@ -318,6 +320,31 @@ class TestEventOrdering:
 # Event — pickling
 # ---------------------------------------------------------------------------
 class TestEventPickle:
+    @pytest.mark.parametrize(
+        "job_first", [False, True], ids=["depot-first", "job-first"]
+    )
+    def test_cancel_after_cyclic_restore(self, job_first):
+        """Cancellation updates the restored queue in either pickle order."""
+        depot = WarehouseModel()
+        depot.queue = EventList()
+        job = Event(1, depot.restock)
+        depot.queue.add_event(job)
+
+        pair = (job, depot) if job_first else (depot, job)
+        restored = pickle.loads(pickle.dumps(pair))  # noqa: S301
+        d, j = reversed(restored) if job_first else restored
+        j.cancel()
+
+        assert j not in d.queue
+        assert len(d.queue) == 0
+        assert d.queue.is_empty() is True
+
+    def test_standalone_event_has_no_owner(self):
+        """An event restored on its own has no queue."""
+        event = Event(1, _picklable_handler)
+        restored = pickle.loads(pickle.dumps(event))  # noqa: S301
+        assert restored._owner is None
+
     def test_getstate_setstate(self):
         def test_fn():
             return "test"
@@ -1715,7 +1742,7 @@ class TestEventGeneratorPickle:
     def test_getstate_setstate_with_none(self):
         state = {
             "_fn_strong": None,
-            "_agent_strong": None,
+            "_agent_ref": None,
             "function": None,
             "schedule": Schedule(interval=1.0),
             "priority": Priority.DEFAULT,
@@ -1946,3 +1973,224 @@ class TestEventGeneratorWeakref:
         assert remover.ticks == 3
         assert gen.state is EventGeneratorState.ACTIVE
         assert victim not in model.agents
+
+
+def _copy_model(model, how):
+    if how == "deepcopy":
+        return copy.deepcopy(model)
+    return pickle.loads(pickle.dumps(model))  # noqa: S301
+
+
+class LooksAhead(Model):
+    """Copies itself in a recurring call at time 3, and can be run on its own."""
+
+    def __init__(self, method=None, count=None):
+        """Take the caller and the way to copy, and how often to visit."""
+        super().__init__(rng=42)
+        self.method = method
+        self.ahead = None
+        self.ran = []
+        self.visits = self.schedule_recurring(
+            self.visit, Schedule(interval=1.5, start=1.5, count=count)
+        )
+
+    def step(self):
+        self.ran.append(("step", self.time, self.random.random()))
+        self.look_ahead("step")
+
+    def visit(self):
+        self.ran.append(("visit", self.time, self.random.random()))
+        self.look_ahead("visit")
+
+    def look_ahead(self, caller):
+        if self.method is None or self.time != 3 or caller != self.method[0]:
+            return
+        how = self.method[1]
+        self.method = None
+        self.ahead = _copy_model(self, how)
+
+
+@pytest.mark.parametrize("count", [None, 2, 4])
+@pytest.mark.parametrize("how", ["deepcopy", "pickle"])
+@pytest.mark.parametrize("caller", ["step", "visit"])
+def test_a_copy_made_in_a_recurring_call_keeps_recurring(caller, how, count):
+    """A copy runs on like the model it was made from, also from inside step()."""
+    model = LooksAhead((caller, how), count=count)
+    model.run_until(8)
+    ahead = model.ahead
+    ahead.run_until(8)
+
+    assert ahead.ran == model.ran
+    assert ahead.visits.state is model.visits.state
+    assert ahead.visits.execution_count == model.visits.execution_count
+    assert ahead.visits.next_scheduled_time == model.visits.next_scheduled_time
+
+
+def _draw_interval(model):
+    return model.random.uniform(0.5, 1.5)
+
+
+class Visitor(Agent):
+    """Copies the model in its first recurring call, and can leave just before that."""
+
+    def __init__(self, model, how, leaves):
+        """Take the way to copy, and whether to leave."""
+        super().__init__(model)
+        self.how = how
+        self.leaves = leaves
+        model.schedule_recurring(self.visit, Schedule(interval=_draw_interval))
+
+    def visit(self):
+        self.model.visits.append(self.model.time)
+        if len(self.model.visits) == 1:
+            if self.leaves:
+                self.remove()
+            self.model.ahead = _copy_model(self.model, self.how)
+
+
+@pytest.mark.parametrize("leaves", [False, True])
+@pytest.mark.parametrize("how", ["deepcopy", "pickle"])
+def test_a_copy_made_in_the_recurring_call_of_an_agent(how, leaves):
+    """The call goes on in the copy, unless the agent has left the model."""
+    model = Model(rng=42)
+    model.visits = []
+    Visitor(model, how, leaves)
+    model.run_until(5)
+    ahead = model.ahead
+    ahead.run_until(5)
+    assert ahead.visits == model.visits
+    assert ahead.random.getstate() == model.random.getstate()
+
+
+def test_a_paused_generator_stays_paused_in_a_copy():
+    """Only a generator that was running its callback is continued."""
+    model = LooksAhead(("step", "deepcopy"))
+    model.visits.pause()
+    model.run_until(8)
+    model.ahead.run_until(8)
+    assert model.ahead.visits.is_paused
+    assert [name for name, *_ in model.ahead.ran] == ["step"] * 8
+
+
+class Caller(Agent):
+    """An agent that keeps the partial it schedules."""
+
+    def __init__(self, model):
+        """Create the agent and its callback."""
+        super().__init__(model)
+        self.calls = []
+        self.callback = partial(self.call, self.unique_id)
+        self.helper = Helper(self)
+
+    def call(self, number):
+        self.calls.append((self.model.time, number))
+
+
+class Helper:
+    """An object an agent uses, which keeps a partial of its own method."""
+
+    def __init__(self, agent):
+        """Create the helper and its callback."""
+        self.agent = agent
+        self.callback = partial(self.call, agent.unique_id)
+
+    def call(self, number):
+        self.agent.call(number)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("recurring", [False, True])
+@pytest.mark.parametrize("how", ["deepcopy", "pickle"])
+@pytest.mark.parametrize("by_helper", [False, True])
+def test_partials_still_run_in_a_copy_of_the_model(by_helper, how, recurring):
+    """A partial that an agent or its helper holds also runs in a copy, for the copy."""
+    model = Model()
+    for agent in Caller.create_agents(model, 3):
+        callback = agent.helper.callback if by_helper else agent.callback
+        if recurring:
+            model.schedule_recurring(callback, Schedule(interval=2, start=1))
+        else:
+            model.schedule_event(callback, at=1)
+
+    copied = _copy_model(model, how)
+    copied.run_until(4)
+    times = [1, 3] if recurring else [1]
+    assert [agent.calls for agent in copied.agents] == [
+        [(time, number) for time in times] for number in (1, 2, 3)
+    ]
+    # the copy calls its own agents, not those of the original
+    assert all(agent.calls == [] for agent in model.agents)
+
+
+def test_paused_generator_is_garbage_collected_after_agent_removal():
+    """Test garbage collection after the owning agent is removed."""
+
+    class Worker(Agent):
+        def step(self):
+            pass
+
+    model = Model()
+    worker = Worker(model)
+    worker.step()
+    gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
+    gen.pause()
+
+    gen_ref = weakref.ref(gen)
+
+    worker.remove()
+    del worker
+    del gen
+    gc.collect()
+
+    assert gen_ref() is None
+
+
+def test_retained_paused_generator_can_be_resumed():
+    """Test that a retained paused generator can be resumed."""
+    model = Model()
+    calls = []
+
+    def callback():
+        calls.append(model.time)
+
+    gen = model.schedule_recurring(callback, Schedule(interval=1.0))
+
+    assert gen.pause()
+    assert gen not in model._event_generators
+
+    assert gen.resume()
+    assert gen in model._event_generators
+
+    model.run_for(1.0)
+
+    assert calls == [1.0]
+
+
+def test_paused_generator_can_be_resumed_in_a_copied_model():
+    """Test resuming a paused generator in a copied model."""
+
+    class Worker(Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.calls = 0
+
+        def step(self):
+            self.calls += 1
+
+    model = Model()
+    worker = Worker(model)
+    model.worker = worker
+    model.gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
+
+    assert model.gen.pause()
+
+    copied = copy.deepcopy(model)
+
+    assert copied.gen.is_paused
+    assert copied.gen.resume()
+    assert copied.gen in copied._event_generators
+
+    copied.run_for(1.0)
+
+    assert copied.worker.calls == 1
+    assert model.worker.calls == 0

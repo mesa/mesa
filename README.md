@@ -11,7 +11,7 @@
 | Cite    | [![DOI](https://joss.theoj.org/papers/10.21105/joss.07668/status.svg)](https://doi.org/10.21105/joss.07668) |
 
 Mesa allows users to quickly create agent-based models using built-in
-core components (such as spatial grids and agent schedulers) or
+core components (such as spatial grids and event scheduling) or
 customized implementations; visualize them using a browser-based
 interface; and analyze their results using Python's data analysis
 tools. Its goal is to be the Python-based alternative to NetLogo,

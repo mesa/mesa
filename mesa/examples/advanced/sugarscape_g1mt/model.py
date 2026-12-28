@@ -23,7 +23,7 @@ def geometric_mean(list_of_prices):
     """
     # protects against an invalid value if no prices
     if len(list_of_prices) == 0:
-        return -1
+        return np.nan
     return np.exp(np.log(list_of_prices).mean())
 
 

@@ -48,7 +48,7 @@ uuid whenever the writer's current file already exists. A writer can therefore
 leave several files per output, which the reader handles like any other files
 of the session.
 
-Data is written where it is produced; only a key-only ``DiskReference`` crosses back
+Data is written where it is produced; only a small ``DiskReference`` crosses back
 to the root. That is the whole point of a worker-side writer.
 
 The module-level stream registry (``_STREAMS``/``_SINKS``/``_SCHEMAS`` below)
@@ -94,8 +94,8 @@ exactly, so pyarrow's own schema-mismatch error behavior (which may differ
 across pyarrow versions and was not something this module wanted to depend
 on) is never exercised.
 
-Durability. ``write_batch`` hands each batch straight to the operating system
-(``pa.OSFile`` is unbuffered), so a run's data survives the worker being
+Durability. ``_append`` hands each batch to the operating system before
+returning. This ensures that a run's data survives the worker being
 killed as soon as ``to_reference`` returns. With ``durability="fsync"`` the
 writer also forces the data to stable storage — and, when it creates a stream,
 the new file's and output directory's entries — before returning, which covers
@@ -135,11 +135,10 @@ from __future__ import annotations
 
 import atexit
 import os
-import re
 import socket
 import uuid
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -147,17 +146,12 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.ipc
 
+from mesa.experimental.data_collection.baserecorder import check_dataset_name
 from mesa.experimental.scenarios.store import RunId
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-
-# Output names become directory names, so they must be safe path segments.
-# Reject anything outside this set rather than percent-encoding: the failure is
-# loud and per-run, legitimate outcome names are identifier-like, and encoding
-# would add a mapping that must round-trip through resume for no real use case.
-# Leading dot disallowed (no hidden dirs, no "." / ".."); dot/dash allowed after.
-_SAFE_OUTPUT_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+    from typing import BinaryIO
 
 # Appended to every output's batch regardless of whether that output has an
 # explicit user schema (see DiskStreamWriter.schemas): identity columns are
@@ -257,7 +251,7 @@ def _validate_schemas(schemas: dict[str, pa.Schema]) -> None:
 # ---------------------------------------------------------------------------
 _StreamKey = tuple[str, str]  # (session, output name)
 _STREAMS: dict[_StreamKey, pa.ipc.RecordBatchStreamWriter] = {}
-_SINKS: dict[_StreamKey, pa.OSFile] = {}
+_SINKS: dict[_StreamKey, pa.OSFile | BinaryIO] = {}
 _SCHEMAS: dict[_StreamKey, pa.Schema] = {}
 
 
@@ -399,14 +393,16 @@ def _close_session_streams(session: str) -> None:
 
 @dataclass(frozen=True)
 class DiskReference:
-    """Key-only reference to a run's persisted outcome.
+    """Small reference to a run's persisted outcome.
 
-    Carries no path and no payload: the data lives in this worker's Arrow
+    Carries only the run's identity and the number of rows it wrote to each
+    output, but no path and no payload: the data lives in this worker's Arrow
     files, and retrieval is a filter on the whole-sweep read by ``run_id``.
     Pickleable and tiny, so returning the data as payload to the root is redundant.
     """
 
     run_id: RunId
+    rows: dict[str, int] = field(default_factory=dict, hash=False)
 
     @property
     def payload(self) -> None:
@@ -500,7 +496,7 @@ class DiskStreamWriter:
     def to_reference(
         self, run_id: RunId, outcome: dict[str, pd.DataFrame]
     ) -> DiskReference:
-        """Persist a run's outcome and return a key-only reference.
+        """Persist a run's outcome and return a small reference.
 
         Validates every named output first, then writes every output — the
         check is atomic across the whole outcome, so a run either contributes a
@@ -541,7 +537,7 @@ class DiskStreamWriter:
         # output must not leave earlier outputs half-written for this run.)
         batches: dict[str, pa.RecordBatch] = {}
         for name, frame in outcome.items():
-            self._validate_name(name)
+            check_dataset_name(name, batches)
             batches[name] = self._to_batch(run_id, name, frame)
 
         # schema stability is part of validation: check every output's schema
@@ -560,22 +556,7 @@ class DiskStreamWriter:
             for name in batches:
                 self._sync_stream(name)
 
-        return DiskReference(run_id)
-
-    @staticmethod
-    def _validate_name(name: str) -> None:
-        """Reject output names that are unsafe as path segments.
-
-        Raised as a plain ``ValueError``; ``_safe_call`` records it as a
-        ``WRITING`` failure. Kept a write-stage concern because the hazard is
-        the name becoming a directory, which is this module's doing.
-        """
-        if not isinstance(name, str) or not _SAFE_OUTPUT_NAME.match(name):
-            raise ValueError(
-                f"invalid output name {name!r}: must match "
-                f"{_SAFE_OUTPUT_NAME.pattern!r} (identifier-like; no path "
-                "separators, no leading dot)"
-            )
+        return DiskReference(run_id, {n: b.num_rows for n, b in batches.items()})
 
     def _full_schema(self, name: str) -> pa.Schema | None:
         """This output's fixed schema (user schema + identity columns), or None.
@@ -766,6 +747,9 @@ class DiskStreamWriter:
     def _append(self, name: str, batch: pa.RecordBatch) -> None:
         """Append one batch to this worker's stream for ``name``.
 
+        A run is always written as one batch per output. ``DiskStore`` relies
+        on that when it counts the rows of each run.
+
         Opens the stream lazily on first write, fixing the per-worker schema to
         this batch's schema. Schema stability was already checked in
         ``_check_schema`` before any write in this run began.
@@ -779,6 +763,8 @@ class DiskStreamWriter:
             self._open_stream(name, batch.schema)
         try:
             _STREAMS[key].write_batch(batch)
+            if self.durability == "fsync":
+                _SINKS[key].flush()
         except BaseException:
             _evict([key])
             raise
@@ -796,7 +782,12 @@ class DiskStreamWriter:
             self._uuid = uuid.uuid4().hex
             path = self._file_for(name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        sink = pa.OSFile(str(path), "wb")
+        # Before PyArrow 25, OSFile.fileno() raises AttributeError.
+        sink = (
+            path.open("wb")
+            if self.durability == "fsync"
+            else pa.OSFile(str(path), "wb")
+        )
         try:
             stream = pa.ipc.new_stream(sink, schema)
             if self.durability == "fsync":

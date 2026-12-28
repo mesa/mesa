@@ -1,8 +1,10 @@
 # noqa: D100
 import contextlib
+import copy
 import functools
 import os
 import warnings
+import weakref
 from dataclasses import fields
 
 import numpy as np
@@ -145,6 +147,9 @@ class MatplotlibBackend(AbstractRenderer):
         super().__init__(space_drawer)
 
         self._active_colorbars = []
+        # What the draw methods added to the axes. Weak, so that artists removed
+        # from the axes elsewhere can be freed.
+        self._drawn_artists = weakref.WeakSet()
 
     def initialize_canvas(self, ax=None):
         """Initialize the matplotlib canvas.
@@ -159,6 +164,25 @@ class MatplotlibBackend(AbstractRenderer):
             self.fig = fig
         self.ax = ax
 
+    def clear(self):
+        """Remove what this backend drew, keeping artists added by the user."""
+        self._remove_colorbars()
+
+        for artist in self.ax.get_children():
+            if artist in self._drawn_artists:
+                artist.remove()
+        self._drawn_artists.clear()
+
+    def _remove_colorbars(self):
+        """Remove the colorbars and give the axes their space back."""
+        for colorbar in self._active_colorbars:
+            colorbar.remove()
+        # Matplotlib only makes the axes smaller for a colorbar, and not larger again
+        # when it is removed. The layout can't correct that if it runs out of space.
+        if self._active_colorbars and (spec := self.ax.get_subplotspec()):
+            self.ax.set_subplotspec(spec)
+        self._active_colorbars.clear()
+
     def draw_structure(self, **kwargs):
         """Draw the space structure using matplotlib.
 
@@ -169,7 +193,10 @@ class MatplotlibBackend(AbstractRenderer):
         Returns:
             The matplotlib axes with the drawn structure.
         """
-        return self.space_drawer.draw_matplotlib(self.ax, **kwargs)
+        before = set(self.ax.get_children())
+        ax = self.space_drawer.draw_matplotlib(self.ax, **kwargs)
+        self._drawn_artists.update(set(self.ax.get_children()) - before)
+        return ax
 
     def collect_agent_data(self, space, agent_portrayal, default_size=None):
         """Collect plotting data for all agents in the space.
@@ -201,65 +228,22 @@ class MatplotlibBackend(AbstractRenderer):
         class_default_size = style_fields.get("size")
 
         # Warn only once per call instead of once per agent
-        dict_portrayal_warned = False
         tooltip_warned = False
 
         for agent in space.agents:
-            portray_input = agent_portrayal(agent)
-            if portray_input is None:
+            aps = agent_portrayal(agent)
+            if aps is None:
                 continue  # a portrayal of None hides the agent
 
-            if isinstance(portray_input, dict):
-                if not dict_portrayal_warned:
-                    warnings.warn(
-                        (
-                            "Returning a dict from agent_portrayal is deprecated and will be removed in Mesa 4.0. "
-                            "Please return an AgentPortrayalStyle instance instead. "
-                            "For more information, refer to the migration guide: "
-                            "https://mesa.readthedocs.io/latest/migration_guide.html#defining-portrayal-components"
-                        ),
-                        FutureWarning,
-                        stacklevel=2,
-                    )
-                    dict_portrayal_warned = True
-                # Handle legacy dict input
-                dict_data = portray_input.copy()
-                agent_x, agent_y = self._get_agent_pos(agent, space)
-
-                # Extract values with defaults
-                aps = AgentPortrayalStyle(
-                    x=agent_x,
-                    y=agent_y,
-                    size=dict_data.pop("size", style_fields.get("size")),
-                    color=dict_data.pop("color", style_fields.get("color")),
-                    marker=dict_data.pop("marker", style_fields.get("marker")),
-                    zorder=dict_data.pop("zorder", style_fields.get("zorder")),
-                    alpha=dict_data.pop("alpha", style_fields.get("alpha")),
-                    edgecolors=dict_data.pop("edgecolors", None),
-                    linewidths=dict_data.pop(
-                        "linewidths", style_fields.get("linewidths")
-                    ),
+            if aps.tooltip is not None and not tooltip_warned:
+                warnings.warn(
+                    "The 'tooltip' attribute in AgentPortrayalStyle is "
+                    "only supported by the Altair backend. "
+                    "Tooltips will be ignored when using the Matplotlib backend.",
+                    UserWarning,
+                    stacklevel=2,
                 )
-
-                # Warn about unused keys
-                if dict_data:
-                    ignored_keys = list(dict_data.keys())
-                    warnings.warn(
-                        f"The following keys were ignored: {', '.join(ignored_keys)}",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-            else:
-                aps = portray_input
-                if aps.tooltip is not None and not tooltip_warned:
-                    warnings.warn(
-                        "The 'tooltip' attribute in AgentPortrayalStyle is "
-                        "only supported by the Altair backend. "
-                        "Tooltips will be ignored when using the Matplotlib backend.",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-                    tooltip_warned = True
+                tooltip_warned = True
 
             # Determine final position without mutating aps in-place
             if aps.x is None or aps.y is None:
@@ -312,24 +296,20 @@ class MatplotlibBackend(AbstractRenderer):
 
     def _get_zoom_factor(self, ax, img):
         """Calculate zoom factor only once and cache the result."""
-        ax.get_figure().canvas.draw()
-
         bbox = ax.get_window_extent().transformed(
             ax.get_figure().dpi_scale_trans.inverted()
         )
-        width, height = (
-            bbox.width * ax.get_figure().dpi,
-            bbox.height * ax.get_figure().dpi,
-        )
+        # In points, because OffsetImage draws a pixel of the image as one point
+        width, height = bbox.width * 72, bbox.height * 72
 
         xr = ax.get_xlim()
         yr = ax.get_ylim()
 
-        x_pixel_per_data = width / (xr[1] - xr[0])
-        y_pixel_per_data = height / (yr[1] - yr[0])
+        x_points_per_data = width / (xr[1] - xr[0])
+        y_points_per_data = height / (yr[1] - yr[0])
 
-        zoom_x = (x_pixel_per_data / img.width) * CORRECTION_FACTOR_MARKER_ZOOM
-        zoom_y = (y_pixel_per_data / img.height) * CORRECTION_FACTOR_MARKER_ZOOM
+        zoom_x = (x_points_per_data / img.width) * CORRECTION_FACTOR_MARKER_ZOOM
+        zoom_y = (y_points_per_data / img.height) * CORRECTION_FACTOR_MARKER_ZOOM
 
         return min(zoom_x, zoom_y)
 
@@ -376,6 +356,9 @@ class MatplotlibBackend(AbstractRenderer):
 
         loc = arguments.pop("loc")
         loc_x, loc_y = loc[:, 0], loc[:, 1]
+        # Matplotlib fits the view to the markers of a scatter plot, but not to images
+        self.ax.update_datalim(loc)
+        self.ax.autoscale_view()
         marker = arguments.pop("marker")
         zorder = arguments.pop("zorder")
         malpha = arguments["alpha"]
@@ -423,69 +406,8 @@ class MatplotlibBackend(AbstractRenderer):
             else:
                 regular_markers.append(mark)
 
-        self.ax.get_figure().canvas.draw()
-
-        # AnnotationBbox only accepts properties it has a setter for, while
-        # arguments such as cmap are meant for scatter
-        image_kwargs = {
-            key: value
-            for key, value in kwargs.items()
-            if callable(getattr(AnnotationBbox, f"set_{key}", None))
-        }
-
-        scatter_mask = np.ones(len(marker), dtype=bool)
-        for mark in image_markers:
-            if mark not in image_cache:
-                image = Image.open(mark)
-                base_zoom = self._get_zoom_factor(self.ax, image)
-                image_cache[mark] = {
-                    "image": image,
-                    "base_zoom": base_zoom,
-                    "offset_images": {},
-                }
-
-            cache_entry = image_cache[mark]
-            mask_marker = marker_ids == codes[mark]
-            scatter_mask[mask_marker] = False
-
-            unique_sizes = np.unique(msize[mask_marker])
-
-            for m_size in unique_sizes:
-                size_marker_mask = mask_marker & (msize == m_size)
-
-                unique_zorders = np.unique(zorder[size_marker_mask])
-                unique_alphas = np.unique(malpha[size_marker_mask])
-
-                for z_order in unique_zorders:
-                    for m_alpha in unique_alphas:
-                        cache_key = (m_size, m_alpha)
-
-                        if cache_key not in cache_entry["offset_images"]:
-                            im = OffsetImage(
-                                cache_entry["image"],
-                                zoom=cache_entry["base_zoom"] * m_size,
-                                alpha=m_alpha,
-                            )
-                            im.image.axes = self.ax
-                            cache_entry["offset_images"][cache_key] = im
-
-                        im = cache_entry["offset_images"][cache_key]
-
-                        final_mask = (
-                            (zorder == z_order) & (malpha == m_alpha) & size_marker_mask
-                        )
-                        positions = loc[final_mask]
-
-                        for x, y in positions:
-                            ab = AnnotationBbox(
-                                im,
-                                (x, y),
-                                frameon=False,
-                                pad=0.0,
-                                zorder=z_order,
-                                **image_kwargs,
-                            )
-                            self.ax.add_artist(ab)
+        image_ids = [codes[mark] for mark in image_markers]
+        scatter_mask = ~np.isin(marker_ids, image_ids)
 
         numeric_color_norm = None
         numeric_color_map = None
@@ -510,32 +432,37 @@ class MatplotlibBackend(AbstractRenderer):
                 if numeric_colorizer is not None
                 else kwargs.get("norm")
             )
-            own_norm = not isinstance(numeric_color_norm, Normalize)
-            if own_norm:
+            if isinstance(numeric_color_norm, Normalize):
+                # A copy, so limits the user left open follow the agents in every frame
+                numeric_color_norm = copy.deepcopy(numeric_color_norm)
+                for limit in ("vmin", "vmax"):
+                    given = getattr(numeric_color_norm, limit)
+                    if given is not None:
+                        kwargs[limit] = given
+            else:
                 numeric_color_norm = ScalarMappable(norm=numeric_color_norm).norm
             # Share the scale across groups; image colors do not contribute.
             numeric_color_norm.autoscale_None(np.ma.masked_invalid(numeric_values))
-            if own_norm:
-                # Start from the norm's own limits, because a named norm such as
-                # "log" skips colors it can't show. They are None without colors.
-                numeric_color_norm.vmin, numeric_color_norm.vmax = (
-                    self._resolve_value_range(
-                        np.array(
-                            [numeric_color_norm.vmin, numeric_color_norm.vmax],
-                            dtype=float,
-                        ),
-                        kwargs.get("vmin"),
-                        kwargs.get("vmax"),
-                    )
+            # Start from the norm's own limits, because a norm such as LogNorm skips
+            # colors it can't show. They are None without colors.
+            numeric_color_norm.vmin, numeric_color_norm.vmax = (
+                self._resolve_value_range(
+                    np.array(
+                        [numeric_color_norm.vmin, numeric_color_norm.vmax],
+                        dtype=float,
+                    ),
+                    kwargs.get("vmin"),
+                    kwargs.get("vmax"),
                 )
-                # Widening below vmax by one can cross zero on a log scale.
-                if (
-                    isinstance(numeric_color_norm, LogNorm)
-                    and kwargs.get("vmin") is None
-                    and kwargs.get("vmax") is not None
-                    and numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax
-                ):
-                    numeric_color_norm.vmin = numeric_color_norm.vmax / 2
+            )
+            # Widening below vmax by one can cross zero on a log scale.
+            if (
+                isinstance(numeric_color_norm, LogNorm)
+                and kwargs.get("vmin") is None
+                and kwargs.get("vmax") is not None
+                and numeric_color_norm.vmin <= 0 < numeric_color_norm.vmax
+            ):
+                numeric_color_norm.vmin = numeric_color_norm.vmax / 2
             numeric_color_map = (
                 numeric_colorizer.cmap
                 if numeric_colorizer is not None
@@ -586,6 +513,71 @@ class MatplotlibBackend(AbstractRenderer):
                 UserWarning,
                 stacklevel=2,
             )
+
+        if image_markers:
+            # The size of an image depends on the final size of the axes, so the
+            # colorbar has to be there already
+            self.ax.get_figure().draw_without_rendering()
+
+        # AnnotationBbox only accepts properties it has a setter for, while
+        # arguments such as cmap are meant for scatter
+        image_kwargs = {
+            key: value
+            for key, value in kwargs.items()
+            if callable(getattr(AnnotationBbox, f"set_{key}", None))
+        }
+
+        for mark in image_markers:
+            if mark not in image_cache:
+                image = Image.open(mark)
+                base_zoom = self._get_zoom_factor(self.ax, image)
+                image_cache[mark] = {
+                    "image": image,
+                    "base_zoom": base_zoom,
+                    "offset_images": {},
+                }
+
+            cache_entry = image_cache[mark]
+            mask_marker = marker_ids == codes[mark]
+
+            unique_sizes = np.unique(msize[mask_marker])
+
+            for m_size in unique_sizes:
+                size_marker_mask = mask_marker & (msize == m_size)
+
+                unique_zorders = np.unique(zorder[size_marker_mask])
+                unique_alphas = np.unique(malpha[size_marker_mask])
+
+                for z_order in unique_zorders:
+                    for m_alpha in unique_alphas:
+                        cache_key = (m_size, m_alpha)
+
+                        if cache_key not in cache_entry["offset_images"]:
+                            im = OffsetImage(
+                                cache_entry["image"],
+                                zoom=cache_entry["base_zoom"] * m_size,
+                                alpha=m_alpha,
+                            )
+                            im.image.axes = self.ax
+                            cache_entry["offset_images"][cache_key] = im
+
+                        im = cache_entry["offset_images"][cache_key]
+
+                        final_mask = (
+                            (zorder == z_order) & (malpha == m_alpha) & size_marker_mask
+                        )
+                        positions = loc[final_mask]
+
+                        for x, y in positions:
+                            ab = AnnotationBbox(
+                                im,
+                                (x, y),
+                                frameon=False,
+                                pad=0.0,
+                                zorder=z_order,
+                                **image_kwargs,
+                            )
+                            self._drawn_artists.add(self.ax.add_artist(ab))
 
         # scatter takes a single marker, so agents are drawn together and then each
         # gets the path of its own marker. It colors filled and unfilled markers
@@ -676,6 +668,7 @@ class MatplotlibBackend(AbstractRenderer):
                     **scatter_args,
                     **scatter_kwargs,
                 )
+                self._drawn_artists.add(collection)
                 if (group_ids != group_ids[0]).any():
                     collection.set_paths([paths[code] for code in group_ids])
                 if numeric_color_norm is not None:
@@ -753,9 +746,9 @@ class MatplotlibBackend(AbstractRenderer):
                     rgba_data = np.full((*data.shape, 4), rgba_color)
                     rgba_data[..., 3] *= normalized_data * alpha
                     rgba_data = np.clip(rgba_data, 0, 1)
-                    self.ax.imshow(rgba_data, origin="lower")
+                    image = self.ax.imshow(rgba_data, origin="lower")
                 else:
-                    self.ax.imshow(
+                    image = self.ax.imshow(
                         data.T,
                         cmap=cmap,
                         alpha=alpha,
@@ -763,6 +756,7 @@ class MatplotlibBackend(AbstractRenderer):
                         vmax=vmax,
                         origin="lower",
                     )
+                self._drawn_artists.add(image)
             else:
                 hexagons = self.space_drawer.hexagons
                 norm = Normalize(vmin=vmin, vmax=vmax)
@@ -779,7 +773,7 @@ class MatplotlibBackend(AbstractRenderer):
                     rgba_colors[..., 3] *= alpha
 
                 collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)
-                self.ax.add_collection(collection)
+                self._drawn_artists.add(self.ax.add_collection(collection))
 
             # Add colorbar if requested
             if portrayal.colorbar:

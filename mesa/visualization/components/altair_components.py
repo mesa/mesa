@@ -10,6 +10,7 @@ import solara
 from matplotlib import rcParams
 
 from mesa.visualization.utils import (
+    check_altair_row_limit,
     convert_to_vega_color,
     missing_measure_message,
     update_counter,
@@ -27,7 +28,8 @@ def make_altair_plot_component(
 
     Args:
         measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
-        post_process: a user-specified callable to do post-processing called with the Axes instance.
+        post_process: Optional callable that receives an Altair chart.
+            The callable must return the resulting chart.
         page: Page number where the plot should be displayed.
         grid: Bool to draw grid or not.
         save_format: Unused with the Altair backend, it only applies with Matplotlib.
@@ -39,8 +41,8 @@ def make_altair_plot_component(
         Altair embeds the chart data in the chart specification and limits it
         to 5000 rows by default. The plot has one row per step for each
         measure, so a long run passes the limit, for example after about 1667
-        steps with three measures. The plot then fails with ``KeyError: 0``,
-        raised by Solara after Altair's ``MaxRowsError``. To lift the limit, call
+        steps with three measures. The plot then fails with Altair's
+        ``MaxRowsError``. To lift the limit, call
         ``alt.data_transformers.disable_max_rows()`` once at the start of your
         app, before launching ``SolaraViz``.
     """
@@ -66,8 +68,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         model (mesa.Model): The model instance.
         measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
             If a dict is given, keys are measure names and values are colors.
-        post_process: A user-specified callable for post-processing, called
-            with the Altair Chart instance.
+        post_process: Optional callable that receives an Altair chart.
+            The callable must return the resulting chart.
         grid: Bool to draw grid or not.
 
     Returns:
@@ -77,8 +79,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         Altair embeds the chart data in the chart specification and limits it
         to 5000 rows by default. The plot has one row per step for each
         measure, so a long run passes the limit, for example after about 1667
-        steps with three measures. The plot then fails with ``KeyError: 0``,
-        raised by Solara after Altair's ``MaxRowsError``. To lift the limit, call
+        steps with three measures. The plot then fails with Altair's
+        ``MaxRowsError``. To lift the limit, call
         ``alt.data_transformers.disable_max_rows()`` once at the start of your
         app, before launching ``SolaraViz``.
     """
@@ -110,11 +112,18 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     chart = (
         alt.Chart(df_long)
-        .mark_line()
+        .mark_line(point=len(df) == 1)
         .encode(
             x=alt.X(
                 "Step:Q",
-                axis=alt.Axis(tickMinStep=1, format="d", title="Step", grid=grid),
+                axis=alt.Axis(
+                    tickMinStep=1,
+                    format="d",
+                    # Vega-Lite 5 can still place half-step ticks, leave them blank
+                    labelExpr="datum.value % 1 === 0 ? datum.label : ''",
+                    title="Step",
+                    grid=grid,
+                ),
             ),
             y=alt.Y("Value:Q", axis=alt.Axis(title=y_title, grid=grid)),
             tooltip=["Step", "Measure", "Value"],
@@ -154,4 +163,5 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     if post_process is not None:
         chart = post_process(chart)
 
+    check_altair_row_limit(chart)
     return solara.FigureAltair(chart)

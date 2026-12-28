@@ -1,6 +1,10 @@
 """Test space drawer classes for various grid types."""
 
 import random
+import subprocess
+import sys
+import warnings
+from enum import IntEnum, StrEnum
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
@@ -20,7 +24,10 @@ from mesa.discrete_space import (
     OrthogonalMooreGrid,
     VoronoiGrid,
 )
-from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.experimental.continuous_space import (
+    ContinuousSpace,
+    ContinuousSpaceAgent,
+)
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import (
@@ -216,6 +223,26 @@ class TestHexSpaceDrawer:
         assert len(limits) == 4
         assert all(isinstance(limit, int | float) for limit in limits)
 
+    @pytest.mark.parametrize(
+        ("width", "height"), [(1, 1), (6, 1), (6, 2), (6, 4), (6, 5)]
+    )
+    def test_symmetric_margins_around_hexagons(self, width, height):
+        """Plot limits leave equal margins on opposite sides for all heights."""
+        grid = HexGrid((width, height), random=random.Random(1))
+        drawer = HexSpaceDrawer(grid)
+        xs = [v[0] for verts in drawer.hexagons for v in verts]
+        ys = [v[1] for verts in drawer.hexagons for v in verts]
+
+        left = min(xs) - drawer.viz_xmin
+        right = drawer.viz_xmax - max(xs)
+        bottom = min(ys) - drawer.viz_ymin
+        top = drawer.viz_ymax - max(ys)
+
+        assert left == pytest.approx(right)
+        assert bottom == pytest.approx(top)
+        assert left > 0
+        assert bottom > 0
+
 
 class TestNetworkSpaceDrawer:
     """Test cases for NetworkSpaceDrawer class."""
@@ -304,6 +331,22 @@ class TestNetworkSpaceDrawer:
             if "node" in row
         ]
         assert labels == [str(node), "(2, 3)", 4, "5"]
+
+    @pytest.mark.parametrize("enum_type", [IntEnum, StrEnum])
+    def test_altair_enum_node_labels(self, enum_type):
+        """Enum nodes show their name, and edges still find their positions."""
+        kind = enum_type("Kind", ["DEPOT", "SHOP"])
+        grid = Network(nx.path_graph(list(kind)), random=random.Random(42))
+        drawer = NetworkSpaceDrawer(grid)
+
+        datasets = drawer.draw_altair().to_dict()["datasets"].values()
+        rows = [row for dataset in datasets for row in dataset]
+
+        assert [row["node"] for row in rows if "node" in row] == ["DEPOT", "SHOP"]
+        (edge,) = (row for row in rows if "x_source" in row)
+        source, target = drawer.pos.values()
+        assert (edge["x_source"], edge["y_source"]) == pytest.approx(tuple(source))
+        assert (edge["x_target"], edge["y_target"]) == pytest.approx(tuple(target))
 
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
@@ -511,7 +554,7 @@ class TestContinuousSpaceDrawer:
 
         assert isinstance(chart, alt.Chart)
         spec = chart.to_dict()
-        assert spec["width"] == 450
+        assert spec["width"] == 350
         assert spec["height"] == 350
 
     def test_draw_altair_ignores_matplotlib_only_options_with_warning(
@@ -554,6 +597,27 @@ class TestContinuousSpaceDrawer:
         with pytest.warns(UserWarning, match="unused with the Altair backend"):
             renderer.render()
             renderer.canvas.to_dict()
+
+    @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+    def test_draw_agents_uses_viz_dims_without_draw_structure(self, backend):  # noqa: D102
+        # See #4684: draw_agents() called without draw_structure() ignored the
+        # viz_dims passed to setup_structure().
+        model = Model(rng=42)
+        space = ContinuousSpace(
+            ((0, 10), (0, 100), (0, 1000)), torus=False, random=model.random
+        )
+        model.space = space
+        ContinuousSpaceAgent(model, space, position=(2.0, 20.0, 300.0))
+
+        renderer = SpaceRenderer(model, backend=backend)
+        renderer.setup_agents(lambda agent: AgentPortrayalStyle())
+        renderer.setup_structure(viz_dims=(1, 2))
+        renderer.draw_agents()
+
+        assert renderer.space_drawer.viz_dims == (1, 2)
+        if backend == "matplotlib":
+            offsets = renderer.agent_mesh.collections[0].get_offsets()
+            assert offsets.tolist() == [[20.0, 300.0]]
 
 
 class TestVoronoiSpaceDrawer:
@@ -845,13 +909,44 @@ def test_draw_altair_grid_arguments_are_deprecated(orthogonal_grid, old, value, 
     assert mark[option] == value
 
 
-def test_orthogonal_axis_labels_in_both_backends(orthogonal_grid):
+@pytest.mark.parametrize(
+    ("drawer_cls", "space_fixture"),
+    [
+        (OrthogonalSpaceDrawer, "orthogonal_grid"),
+        (HexSpaceDrawer, "hex_grid"),
+        (ContinuousSpaceDrawer, "continuous_space"),
+        (VoronoiSpaceDrawer, "voronoi_space"),
+    ],
+)
+def test_axis_labels_in_both_backends(drawer_cls, space_fixture, request):
     """The xlabel and ylabel arguments label the axes in both backends."""
-    drawer = OrthogonalSpaceDrawer(orthogonal_grid)
+    drawer = drawer_cls(request.getfixturevalue(space_fixture))
     ax = drawer.draw_matplotlib(ax=Figure().add_subplot(), xlabel="a", ylabel="b")
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("a", "b")
     encoding = drawer.draw_altair(xlabel="a", ylabel="b").to_dict()["encoding"]
     assert (encoding["x"]["title"], encoding["y"]["title"]) == ("a", "b")
+
+
+@pytest.mark.parametrize(
+    "space_fixture",
+    ["hex_grid", "continuous_space", "voronoi_space"],
+)
+def test_space_renderer_setup_structure_axis_labels(space_fixture, request):
+    """SpaceRenderer.setup_structure forwards xlabel and ylabel in both backends."""
+    model = Model(rng=42)
+    model.grid = request.getfixturevalue(space_fixture)
+
+    mpl_renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    ax = mpl_renderer.draw_structure()
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("X", "Y")
+
+    alt_renderer = SpaceRenderer(model, backend="altair").setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    encoding = alt_renderer.draw_structure().to_dict()["encoding"]
+    assert (encoding["x"]["title"], encoding["y"]["title"]) == ("X", "Y")
 
 
 @pytest.mark.parametrize(
@@ -883,3 +978,74 @@ def test_matplotlib_grid_line_style_aliases(
     for lines in ax.collections:
         assert lines.get_linewidths() == pytest.approx([3])
         assert lines.get_linestyles() == [(0, None)]
+
+
+@pytest.mark.parametrize(
+    ("width_key", "style_key"),
+    [("linewidth", "linestyle"), ("lw", "ls")],
+)
+def test_matplotlib_continuous_line_style_aliases(
+    continuous_space, width_key, style_key
+):
+    """Native Matplotlib aliases override the continuous space border styling."""
+    ax = Figure().add_subplot()
+
+    ContinuousSpaceDrawer(continuous_space).draw_matplotlib(
+        ax, **{width_key: 3, style_key: "--"}
+    )
+
+    for spine in ax.spines.values():
+        assert spine.get_linewidth() == 3
+        assert spine.get_linestyle() == "--"
+
+
+def test_visualization_imports_without_networkx():
+    """The viz extra does not install networkx, so importing the viz must not need it."""
+    code = (
+        "import sys\n"
+        "sys.modules['networkx'] = None  # simulate networkx not being installed\n"
+        "from mesa.visualization import SolaraViz  # noqa: F401\n"
+        "from mesa.visualization.space_drawers import NetworkSpaceDrawer  # noqa: F401\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_network_setup_structure_accepts_axis_labels(network_grid, backend):
+    """Network SpaceRenderer accepts xlabel and ylabel in both backends without error."""
+    model = Model(rng=42)
+    model.grid = network_grid
+    renderer = SpaceRenderer(model, backend=backend).setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    result = renderer.draw_structure()
+    assert result is not None
+
+
+@pytest.mark.parametrize(
+    "space_fixture",
+    [
+        "orthogonal_grid",
+        "hex_grid",
+        "network_grid",
+        "continuous_space",
+        "voronoi_space",
+    ],
+)
+def test_matplotlib_setup_structure_sets_title_without_warning(space_fixture, request):
+    """SpaceRenderer(..., backend='matplotlib').setup_structure(title=...) sets ax title cleanly."""
+    model = Model(rng=42)
+    model.grid = request.getfixturevalue(space_fixture)
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+        title="My Title"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        renderer.render()
+
+    assert not recorded
+    assert renderer.backend_renderer.ax.get_title() == "My Title"

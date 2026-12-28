@@ -230,6 +230,7 @@ class _BatchContext:
 
     def _flush(self):
         """Aggregate buffered signals and dispatch them."""
+        unsent: dict[str, list[Message]] = {}
         for name, signals in self.buffer.items():
             if not signals:
                 continue
@@ -246,11 +247,24 @@ class _BatchContext:
                         signal_type = member
                         break
 
-            aggregated = aggregate(signal_type, signals, value=value)
+            if aggregated := aggregate(signal_type, signals, value=value):
+                unsent[name] = aggregated
 
-            for signal in aggregated:
-                if self.instance._has_subscribers(signal.name, signal.signal_type):
-                    self.instance._mesa_notify(signal, skip_computed=True)
+        instance = self.instance
+        for name, signals in unsent.items():
+            instance._unsent.setdefault(name, []).extend(signals)
+        try:
+            for name in unsent:
+                instance._send_batched(name)
+        except BaseException:
+            instance._discard_queued(
+                [
+                    (instance, name, signal)
+                    for name, signals in unsent.items()
+                    for signal in signals
+                ]
+            )
+            raise
 
     def capture_original_value_once(self, name, value):
         """Store the original value of an observable while batching.

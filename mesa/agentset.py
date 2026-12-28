@@ -92,6 +92,19 @@ def _resolve_weights(
     return w
 
 
+def _is_per_agent_sequence(value: Any) -> bool:
+    """Return whether ``value`` holds one value per agent, rather than one to share.
+
+    See ``_resolve_per_agent_values`` for the reasoning behind the rule.
+    Handle a zero-dimensional array first: it holds one value, but counts as a
+    sequence here.
+    """
+    return isinstance(
+        value,
+        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
+    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet))
+
+
 def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Iterable:
     """Resolve ``value`` into an iterable of ``n`` per-agent values.
 
@@ -137,10 +150,7 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
     if isinstance(value, np.ndarray) and value.ndim == 0:
         # It has no length, so broadcast the NumPy scalar it holds
         return itertools.repeat(value[()], n)
-    if isinstance(
-        value,
-        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
-    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
+    if _is_per_agent_sequence(value):
         if len(value) == n:
             _warn_if_object_shared_between_agents(value)
             return value
@@ -185,9 +195,6 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     This class defines the minimal interface that all AgentSet implementations must follow.
     Subclasses are free to override methods with optimized implementations based on their
     storage mechanism (weak references vs strong references).
-
-    Attributes:
-        model (Model): The ABM model instance to which this AbstractAgentSet belongs.
     """
 
     @abstractmethod
@@ -654,9 +661,9 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         is shared with ``model.random``, these operations can affect later random
         choices in the model, even when used only for inspection or visualization.
 
-        The AgentSet maintains weak references to agents, which means that agents not
-        referenced elsewhere in the program may be automatically removed from the AgentSet.
-        This is the default implementation for most use cases where automatic cleanup is desired.
+        The AgentSet holds weak references to its agents. An agent is automatically
+        removed from the set once Python frees it, but Python cannot free an object
+        while any strong (normal) reference to it exists anywhere in the program.
 
         Performance-critical methods are optimized to work directly with weak references,
         avoiding the overhead of creating strong references during iteration.
@@ -862,7 +869,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         warnings.warn(
             "AgentSet.__getitem__ is deprecated and will be removed in Mesa 4.0. "
             "Use AgentSet.to_list()[index] instead. "
-            "See https://mesa.readthedocs.io/latest/migration_guide.html#AgentSet-sequence-behavior",
+            "See https://mesa.readthedocs.io/latest/migration_guide.html#agentset-sequence-behavior",
             PendingDeprecationWarning,
             stacklevel=2,
         )
