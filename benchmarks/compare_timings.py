@@ -107,6 +107,9 @@ for model, size in before[0]:
     )
     rows.append(row)
 
+same_calls = all(row["Calls (init, run)"] == "same, same" for row in rows)
+if same_calls:
+    print("<details><summary>Function calls: same in all benchmarks.</summary>\n")
 print(pd.DataFrame(rows).to_markdown(index=False, tablefmt="github"))
 print(
     "\n**Calls** is the change in the number of function calls. Two runs of the same code "
@@ -115,3 +118,5 @@ print(
     "changes the random draws, the benchmark runs a different model, so the number can "
     "change a lot without the code being slower."
 )
+if same_calls:
+    print("\n</details>")
