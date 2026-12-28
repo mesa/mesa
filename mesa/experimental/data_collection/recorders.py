@@ -399,7 +399,7 @@ class _DataFile(ABC):
             self._remove_last()
             self.last_time = None
 
-    def default_buffer_size(self) -> int:
+    def choose_buffer_size(self) -> int:
         """Return after how many rows to write, if the user didn't choose."""
         return 1000
 
@@ -513,7 +513,7 @@ class _FileRecorder(_OutputRecorder):
             file.add(time, snapshot)
         buffer_size = self.buffer_size
         if buffer_size is None:
-            buffer_size = file.default_buffer_size()
+            buffer_size = file.choose_buffer_size()
         if file.buffered_rows >= buffer_size:
             file.write()
 
@@ -700,9 +700,9 @@ class _ParquetFile(_DataFile):
     def _write_empty(self, path: pathlib.Path, schema: pa.Schema) -> None:
         self._write_table(schema.empty_table(), path)
 
-    def default_buffer_size(self) -> int:
+    def choose_buffer_size(self) -> int:
         # The whole file is written again, so do that less often as it grows
-        return max(super().default_buffer_size(), self.written_rows // 4)
+        return max(super().choose_buffer_size(), self.written_rows // 4)
 
     def _append(self, snapshots: list[Snapshot]) -> None:
         table = _concat_snapshots(snapshots)
