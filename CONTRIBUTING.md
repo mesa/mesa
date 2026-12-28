@@ -44,6 +44,9 @@ Mesa is run entirely by volunteers. Most of us have full-time day jobs and maint
 
 What helps us most is a clear problem from a real model, a small PR that you understand yourself, and [reviewing or testing](https://mesa.readthedocs.io/latest/development/review.html#peer-review-by-contributors) someone else's.
 
+> [!IMPORTANT]
+> **Right now (December 2026):** we're getting far more PRs than we can review with the care they deserve. For now, contributors without write access can have **one open PR at a time**, including drafts, until they have 25 merged PRs. If someone is already working on an issue, ask them before opening a PR for it. See [#5319](https://github.com/mesa/mesa/issues/5319) for the details and the latest status.
+
 ## Setting up and submitting a change
 
 1. Fork the Mesa repository and [clone your repository] to your machine.
