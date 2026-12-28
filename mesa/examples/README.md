@@ -9,7 +9,9 @@ The examples are categorized into two groups:
 > **Note:** Looking for more examples? Visit the [mesa-examples](https://github.com/mesa/mesa-examples) repository for user-contributed models and showcases.
 
 ## Running an example
-Install Mesa with the recommended dependencies, following the [installation instructions](https://mesa.readthedocs.io/latest/#installation-options).
+Try five of the examples in your browser, without installing anything, in the [online demo](https://mesa.readthedocs.io/latest/demo/).
+
+To run an example yourself, install Mesa with the recommended dependencies, following the [installation instructions](https://mesa.readthedocs.io/latest/#installation-options).
 
 Every example has its own folder with an `app.py`. Run `solara run app.py` from inside that folder, as the path is relative to where you start the command. For example, from the root of a clone of the Mesa repository:
 
@@ -20,8 +22,6 @@ solara run app.py
 
 ## Basic Examples
 The basic examples are relatively simple and only use stable Mesa features. They are good starting points for learning how to use Mesa.
-
-_An online version of these examples is [available here](https://py.cafe/app/EwoutH/mesa-solara-basic-examples)._
 
 ### [Boltzmann Wealth Model](basic/boltzmann_wealth_model)
 Completed code to go along with the [tutorial](https://mesa.readthedocs.io/latest/tutorials/0_first_model.html) on making a simple model of how a highly-skewed wealth distribution can emerge from simple rules.
