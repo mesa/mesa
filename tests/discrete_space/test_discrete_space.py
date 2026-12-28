@@ -3572,7 +3572,7 @@ def test_grid_covering_a_continuous_space(
     grid = grid_class.covering(space, cell_size, capacity=3, random=space.random)
 
     assert type(grid) is grid_class
-    assert grid.dimensions == dimensions
+    assert grid.dimensions == tuple(dimensions)
     assert grid.torus is torus
     assert grid.capacity == 3
     assert grid.random is space.random
