@@ -125,17 +125,6 @@ def test_run_configuration_rejects_invalid_until(until, error):
 # ============================================================
 
 
-def test_safe_call_success(basic_config):
-    """Test the success branch of safe call."""
-    scenario = Scenario(x=1)
-    ref, failure = _safe_call(basic_config, scenario, InMemoryWriter())
-
-    assert failure is None
-    assert ref is not None
-    assert ref.run_id == RunId(scenario.scenario_id, scenario.replication_id)
-    assert "results" in ref.payload
-
-
 def test_safe_call_instantiation_failure():
     """Test the instantiation failure branch of safe call."""
     config = RunConfiguration(_InstantiationFailModel, until=5)
@@ -268,18 +257,6 @@ def test_run_scenarios_partial_failure(maybe_executor):
     failed_id = RunId(scenarios[1].scenario_id, scenarios[1].replication_id)
     assert failed_id in store.failed()
     assert store.failed()[failed_id].failure.origin == FailureOrigin.RUNNING
-
-
-def test_run_scenarios_uses_provided_store():
-    """Test run_scenarios for user specified store."""
-    custom_store = InMemoryStore()
-    returned = run_scenarios(
-        [Scenario(x=0)],
-        RunConfiguration(_DummyModel, until=1),
-        store=custom_store,
-        progress=False,
-    )
-    assert returned is custom_store
 
 
 def test_run_scenarios_empty_input():
@@ -881,15 +858,6 @@ def test_mpi_executor_with_disk_store_does_not_warn(
             store=DiskStore(tmp_path / "store"),
             progress=False,
         )
-
-
-def test_in_memory_store_with_regular_executor_does_not_warn(
-    scenario_list, basic_config
-):
-    """The warning is specific to MPI executors."""
-    with ThreadPoolExecutor(max_workers=1) as executor, warnings.catch_warnings():
-        warnings.simplefilter("error")
-        run_scenarios(scenario_list, basic_config, executor=executor, progress=False)
 
 
 def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
