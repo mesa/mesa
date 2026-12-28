@@ -138,3 +138,14 @@ Once `main` has moved on to work for the next feature or major release, patch re
 8. **Prepare the next patch release.** Set the version on the maintenance branch to the next development version (for example `"3.5.3.dev"`).
 
 When you merge a PR on `main` that should go into the next patch release, add the `backport-candidate` label so it's easy to find later.
+
+## Online demo
+Read the Docs builds the online demo with each version of the docs, so `stable/demo/` and `latest/demo/` always run the Mesa version they document. The code is in [`docs/demo`](https://github.com/mesa/mesa/tree/main/docs/demo), and the `demo` job in CI plays every model in it. The demo depends on Solara's internals, so its versions are pinned in `docs/demo/requirements.txt`. To update them, change the pins and check that the `demo` job passes.
+
+To try the demo locally, run in the root of the repository:
+
+```bash
+pip install -e ".[rec]" -r docs/demo/requirements.txt
+python docs/demo/build.py docs/_build/demo
+python -m http.server --directory docs/_build/demo
+```

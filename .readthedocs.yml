@@ -16,6 +16,10 @@ build:
   os: ubuntu-lts-latest
   tools:
     python: latest
+  jobs:
+    post_build:
+      # Each version of the docs gets a demo with its own version of Mesa
+      - python docs/demo/build.py $READTHEDOCS_OUTPUT/html/demo
 
 # Optionally set the version of Python and requirements required to build your docs
 python:
@@ -24,3 +28,4 @@ python:
       path: .
       extra_requirements:
         - docs
+    - requirements: docs/demo/requirements.txt
