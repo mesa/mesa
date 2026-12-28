@@ -25,6 +25,7 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.utils import INT_TYPES
 from mesa.visualization.utils import (
     _POINTS_TO_PIXELS,
     convert_to_vega_color,
@@ -926,7 +927,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             raise ValueError("viz_dims must contain exactly two distinct dimensions")
 
         i, j = viz_dims
-        if not isinstance(i, int) or not isinstance(j, int) or i == j:
+        if not isinstance(i, INT_TYPES) or not isinstance(j, INT_TYPES) or i == j:
             raise ValueError("viz_dims must contain exactly two distinct dimensions")
 
         if any(dim < 0 or dim >= ndims for dim in (i, j)):
