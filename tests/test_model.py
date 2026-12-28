@@ -704,9 +704,12 @@ def test_time_advancing_locks_the_events():
         for change in changes:
             with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
                 change()
+        event.cancel()
 
     model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    model.run_until(1)
+    with pytest.raises(RuntimeError, match="Create a new model"):
+        model.run_until(1)
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
     model.schedule_event(record_time, at=1.5)  # not locked anymore
     model.run_until(10)
     assert ran == [1.5]

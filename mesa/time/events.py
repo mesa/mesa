@@ -121,7 +121,8 @@ def _raise_locked() -> None:
     raise RuntimeError(
         "Events can't be added, canceled, popped or cleared while TIME_ADVANCING is "
         "sent. A handler of TIME_ADVANCING may read and record the state and may stop the "
-        "model. To change the model, schedule an event at another moment."
+        "model. To change the model, schedule an event at another moment. Create a new "
+        "model after this error, because the change that caused it can be half done."
     )
 
 
