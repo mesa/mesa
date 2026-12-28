@@ -6,6 +6,7 @@ import weakref
 
 import numpy as np
 import pytest
+import solara
 
 from mesa.examples import (
     BoidFlockers,
@@ -290,6 +291,16 @@ def test_wolf_sheep_grass_disabled():
     assert "Grass" not in df.columns
     assert "Wolves" in df.columns
     assert "Sheep" in df.columns
+
+
+@pytest.mark.parametrize("grass", [False, True])
+def test_wolf_sheep_app_plots_with_and_without_grass(grass):
+    """The app only plots Grass when the model collects it."""
+    from mesa.examples.advanced.wolf_sheep import app  # noqa: PLC0415
+
+    model = WolfSheep(scenario=WolfSheepScenario(grass=grass, rng=42))
+    _, rc = solara.render(app.lineplot_component(model), handle_error=False)
+    rc.close()
 
 
 def test_alliance_formation_model():  # noqa: D103
