@@ -788,15 +788,16 @@ def ModelController(
         """Toggle play/pause."""
         playing.value = not playing.value
 
-    if use_threads.value:
-        solara.Text("Increase play interval to avoid skipping plots")
+    if solara.util.has_threads:
+        if use_threads.value:
+            solara.Text("Increase play interval to avoid skipping plots")
 
-    # Changing this during a play freezes the view or causes a render loop (#4704)
-    solara.Checkbox(
-        label="Use Threads",
-        value=use_threads,
-        disabled=playing.value and running.value,
-    )
+        # Changing this during a play freezes the view or causes a render loop (#4704)
+        solara.Checkbox(
+            label="Use Threads",
+            value=use_threads,
+            disabled=playing.value and running.value,
+        )
 
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)

@@ -1835,6 +1835,7 @@ def test_play_without_threads(mocker, use_threads):
             _button(rc, "❚❚").click()
 
     try:
+        assert not rc.find(vw.Checkbox, label="Use Threads").widgets
         _button(rc, "▶").click()
         # Only for the play loop, since Solara's server also uses asyncio.sleep
         clock = mocker.patch("mesa.visualization.solara_viz.asyncio")
