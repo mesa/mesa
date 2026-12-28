@@ -1,0 +1,5 @@
+# The demo relies on Solara's internals, so test it before updating these (see test_demo.py)
+solara==1.69.2
+# Solara doesn't fully support the Vue 3 versions yet (https://github.com/widgetti/solara/pull/1293)
+ipyvue<3
+ipyvuetify<3

@@ -107,6 +107,23 @@ jobs:
       # builds a model and renderer, and st_app.py needs streamlit.
       - run: pytest --doctest-modules mesa --ignore=mesa/examples -Werror -Wdefault::PendingDeprecationWarning
 
+  demo:
+    # Build the online demo and play its models in a browser. This uses
+    # Pyodide, where threads and sockets don't work.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install uv
+      - run: uv pip install --system .[rec] -r docs/demo/requirements.txt pytest-playwright
+      - run: playwright install chromium-headless-shell
+      - run: pytest docs/demo
+
   examples:
     runs-on: ubuntu-latest
     steps:
