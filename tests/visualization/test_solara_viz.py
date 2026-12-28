@@ -2311,3 +2311,23 @@ def test_space_renderer_component_draws_all_agents_when_allowed(number, lifted):
         rc.close()
 
     assert rows == number
+
+
+def test_space_renderer_component_keeps_user_artists():
+    """SolaraViz redraws its own artists and keeps the ones the user added."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[1, 1]
+
+    renderer = SpaceRenderer(model).setup_agents(lambda a: AgentPortrayalStyle())
+    renderer.post_process = lambda ax: ax.axhline(1)
+    renderer.render()
+    user_line = renderer.canvas.axvline(2)
+
+    for _ in range(2):
+        solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+
+    assert user_line in renderer.canvas.lines
+    # the user's line and one line from post_process, not one per redraw
+    assert len(renderer.canvas.lines) == 2
