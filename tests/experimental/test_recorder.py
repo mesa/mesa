@@ -812,6 +812,26 @@ def test_file_recorders_write_in_batches(tmp_path, recorder_class):
     assert data.to_pandas()["time"].tolist() == [3.0] * 5
 
 
+def test_parquet_recorder_writes_larger_batches_to_a_larger_file(tmp_path):
+    """Each write is of the whole file, so a long run needs few of them."""
+    model = MockModel(n=5)
+    recorder = ParquetRecorder(model, output_dir=tmp_path)
+    recorder.buffer_size = 10
+    data = recorder.record(model.states["agent_data"])
+    (path,) = tmp_path.iterdir()
+
+    sizes = {}
+    for step in range(1, 201):
+        model.run_for(1)
+        sizes[step * 5] = len(_read_file(path))
+
+    assert len(set(sizes.values())) < 20
+    assert all(size >= rows * 0.8 - 10 for rows, size in sizes.items())
+    assert data.to_pandas()["time"].tolist() == [
+        t for t in range(200) for _ in range(5)
+    ]
+
+
 def test_parquet_recorder_append_to_existing():
     """Test appending to existing parquet file."""
     pytest.importorskip("pyarrow")

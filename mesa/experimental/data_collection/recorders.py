@@ -399,6 +399,10 @@ class _DataFile(ABC):
             self._remove_last()
             self.last_time = None
 
+    def is_full(self, buffer_size: int) -> bool:
+        """Return whether there are enough rows in the buffer to write them."""
+        return self.buffered_rows >= buffer_size
+
     def write(self) -> None:
         """Write the buffer to the file. If that fails, the buffer stays as it was."""
         if not self.buffer:
@@ -448,8 +452,8 @@ class _FileRecorder(_OutputRecorder):
     """What the recorders that write one file per dataset have in common.
 
     Snapshots are first kept in memory, and written once there are ``buffer_size``
-    rows. What is left is written when a dataset is read, and when the recorder is
-    closed or cleaned up, or Python exits.
+    rows, or more for a large Parquet file. What is left is written when a dataset is
+    read, and when the recorder is closed or cleaned up, or Python exits.
     """
 
     _file_class: ClassVar[type[_DataFile]]
@@ -502,7 +506,7 @@ class _FileRecorder(_OutputRecorder):
             file.remove(time)
         if snapshot.num_rows > 0:
             file.add(time, snapshot)
-        if file.buffered_rows >= self.buffer_size:
+        if file.is_full(self.buffer_size):
             file.write()
 
     def _read_table(self, name: str) -> pa.Table:
@@ -688,6 +692,10 @@ class _ParquetFile(_DataFile):
     def _write_empty(self, path: pathlib.Path, schema: pa.Schema) -> None:
         self._write_table(schema.empty_table(), path)
 
+    def is_full(self, buffer_size: int) -> bool:
+        # The whole file is written again, so do that less often as it grows
+        return self.buffered_rows >= max(buffer_size, self.written_rows // 4)
+
     def _append(self, snapshots: list[Snapshot]) -> None:
         table = _concat_snapshots(snapshots)
         if self.written_rows:
@@ -733,7 +741,8 @@ class ParquetRecorder(_FileRecorder):
     """Store collected data in Parquet files, one for every dataset.
 
     ``record`` creates the file, and raises if there is already one, so give every run
-    its own ``output_dir``. Rows are written in batches. After the run, call
+    its own ``output_dir``. Rows are written in batches, which get larger with the
+    file: up to a fifth of the rows can still be in memory. After the run, call
     :meth:`close` or use the recorder in a ``with`` block to have all of them in the
     file. If something else changes the file, using the dataset raises a
     ``RuntimeError``.
