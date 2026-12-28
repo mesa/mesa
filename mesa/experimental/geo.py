@@ -1,0 +1,213 @@
+"""Geographic data in Mesa's own spaces.
+
+Needs ``pip install mesa[geo]``. There is no geographic agent class. An agent says
+where it is with locations, as in any other model::
+
+    class Person(Agent):
+        position = ContinuousLocation("city")
+        district = CellLocation("districts", follows=position, outside="leave")
+
+    class City(Model):
+        def __init__(self, gdf):
+            super().__init__()
+            self.districts = RegionSpace.from_geodataframe(gdf, random=self.random)
+            self.city = ContinuousSpace(
+                self.districts.dimensions, crs=gdf.crs, random=self.random
+            )
+
+Which one to use:
+
+- ``RegionSpace``: polygons that agents are in, such as districts.
+
+Reproject data when you load it: all spaces of a model that belong together need the
+same coordinate reference system (CRS), in a unit you can measure distances in, such
+as meters. Nothing here reprojects, and locations refuse to combine spaces with a
+different ``crs``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from random import Random
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+try:
+    import shapely
+except ImportError as e:  # pragma: no cover
+    raise ImportError("mesa.experimental.geo needs: pip install mesa[geo]") from e
+
+from mesa.discrete_space import Cell
+from mesa.discrete_space.discrete_space import DiscreteSpace
+from mesa.exceptions import SpaceException
+
+if TYPE_CHECKING:
+    import geopandas as gpd
+    from shapely import Geometry
+
+
+__all__ = ["RegionCell", "RegionSpace"]
+
+
+class RegionCell(Cell):
+    """A cell with a polygon.
+
+    Attributes:
+        geometry: the shapely Polygon or MultiPolygon of the cell. Don't replace it:
+            the space has an index of all geometries.
+    """
+
+    __slots__ = ["geometry"]
+
+
+class RegionSpace(DiscreteSpace[RegionCell]):
+    """A discrete space whose cells are polygons, such as districts.
+
+    Regions can leave gaps. Neighbors are regions whose outlines meet, also in a
+    single point. A cell's ``position`` is a point that is certain to be inside it.
+
+    Attributes:
+        geometries (np.ndarray): the polygons, in the order of the cells
+        dimensions (np.ndarray): the lower and upper bound along x and y
+        crs: the coordinate reference system of the polygons
+    """
+
+    _cell_base = RegionCell
+
+    def __init__(
+        self,
+        geometries: Iterable[Geometry],
+        *,
+        crs: Any = None,
+        capacity: int | None = None,
+        random: Random | None = None,
+        cell_klass: type[RegionCell] = RegionCell,
+    ) -> None:
+        """Create a space with a cell for each polygon.
+
+        Args:
+            geometries: shapely Polygons or MultiPolygons
+            crs: the coordinate reference system, which is only compared
+            capacity: the maximum number of agents in a cell, or None for no limit
+            random: random number generator
+            cell_klass: the class for the cells, RegionCell or a subclass of it
+
+        Raises:
+            ValueError: if there are no geometries, or if one is empty, invalid or
+                not a polygon
+        """
+        super().__init__(
+            capacity=capacity, random=random, cell_klass=cell_klass, crs=crs
+        )
+        self.geometries = np.array(list(geometries), dtype=object)
+        if not len(self.geometries):
+            raise ValueError("A RegionSpace needs at least one polygon.")
+        polygon = np.isin(
+            shapely.get_type_id(self.geometries),
+            (shapely.GeometryType.POLYGON, shapely.GeometryType.MULTIPOLYGON),
+        )
+        wrong = ~polygon | shapely.is_empty(self.geometries)
+        if wrong.any():
+            raise ValueError(
+                "Regions must be polygons that aren't empty. These rows aren't: "
+                f"{np.flatnonzero(wrong)[:10].tolist()}."
+            )
+        invalid = ~shapely.is_valid(self.geometries)
+        if invalid.any():
+            raise ValueError(
+                "These rows are invalid polygons, for example because their outline "
+                f"crosses itself: {np.flatnonzero(invalid)[:10].tolist()}. Repair "
+                "them first, with shapely.make_valid or GeoDataFrame.make_valid."
+            )
+
+        bounds = shapely.total_bounds(self.geometries)
+        self.dimensions = np.array([bounds[[0, 2]], bounds[[1, 3]]])
+        shapely.prepare(self.geometries)
+        self._tree = shapely.STRtree(self.geometries)
+
+        inside = shapely.get_coordinates(shapely.point_on_surface(self.geometries))
+        for i, position in enumerate(inside):
+            cell = self.cell_klass(
+                i, position=position, capacity=self.capacity, random=self.random
+            )
+            cell.geometry = self.geometries[i]
+            self._register_cell(cell)
+        self._connect_cells()
+
+    @classmethod
+    def from_geodataframe(
+        cls, gdf: gpd.GeoDataFrame, columns: Iterable[str] = (), **kwargs
+    ) -> RegionSpace:
+        """Create a space with a cell for each row.
+
+        Args:
+            gdf: a GeoDataFrame, already in the CRS of the model
+            columns: columns to add as property layers, so that a column ``income``
+                is ``cell.income`` and ``space.income``. The values are copied.
+            **kwargs: arguments of RegionSpace
+        """
+        space = cls(gdf.geometry, crs=gdf.crs, **kwargs)
+        for name in columns:
+            space.add_property_layer(name, gdf[name].to_numpy())
+        return space
+
+    def to_geodataframe(self) -> gpd.GeoDataFrame:
+        """Return the regions with their property layers, to plot or to save.
+
+        ``space.to_geodataframe().plot("income")`` draws a map, and ``explore``
+        instead of ``plot`` an interactive one.
+        """
+        import geopandas as gpd  # noqa: PLC0415
+
+        columns = {name: array.copy() for name, array in self.property_layers.items()}
+        return gpd.GeoDataFrame(columns, geometry=self.geometries, crs=self.crs)
+
+    def _connect_cells(self) -> None:
+        a, b = self._tree.query(self.geometries, predicate="intersects")
+        a, b = a[a != b], b[a != b]
+        # A region inside another one, away from its border, is not a neighbor
+        outlines = shapely.boundary(self.geometries)
+        meet = shapely.intersects(outlines[a], outlines[b])
+        # Sorted, because the order of neighbors affects seeded runs
+        for i, j in sorted(zip(a[meet].tolist(), b[meet].tolist(), strict=True)):
+            self._cells[i].connect(self._cells[j])
+
+    def find_nearest_cell(self, position: ArrayLike) -> RegionCell:
+        """Return the cell that contains a point.
+
+        A point on a shared border, or in regions that overlap, belongs to the first
+        of them.
+
+        Raises:
+            ValueError: if the point is in no region
+        """
+        found = self._tree.query(shapely.Point(position), predicate="intersects")
+        if not len(found):
+            # As a list, because formatting an array takes longer than the lookup
+            position = np.asarray(position).tolist()
+            raise ValueError(f"Position {position} is in no region.")
+        return self._cells[int(found.min())]
+
+    def find_intersecting_cells(self, geometry: Geometry) -> list[RegionCell]:
+        """Return the cells that a geometry touches or overlaps, in order."""
+        found = self._tree.query(geometry, predicate="intersects")
+        return [self._cells[i] for i in np.sort(found).tolist()]
+
+    def random_point(self, cell: RegionCell) -> np.ndarray:
+        """Return a uniformly random point in a cell."""
+        x_min, y_min, x_max, y_max = cell.geometry.bounds
+        while True:
+            x = self.random.uniform(x_min, x_max)
+            y = self.random.uniform(y_min, y_max)
+            if shapely.intersects_xy(cell.geometry, x, y):
+                return np.array((x, y))
+
+    def add_cell(self, cell: RegionCell) -> None:
+        """Not supported: the regions are fixed."""
+        raise SpaceException("The regions of a RegionSpace can't change.")
+
+    def remove_cell(self, cell: RegionCell) -> None:
+        """Not supported: the regions are fixed."""
+        raise SpaceException("The regions of a RegionSpace can't change.")

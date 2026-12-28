@@ -47,10 +47,14 @@ dynamic = ["version"]
 [project.optional-dependencies]
 # User collections
 rec = ["mesa[network,viz]"]
-all = ["mesa[network,viz,dev,examples,docs]"]
+all = ["mesa[network,viz,geo,dev,examples,docs]"]
 # Core dependencies
 network = [
   "networkx",
+]
+geo = [
+  "geopandas",
+  "shapely>=2.1",
 ]
 viz = [
   "matplotlib",
@@ -62,7 +66,7 @@ viz = [
 ]
 # Dev and CI stuff
 dev = [
-  "mesa[rec]",
+  "mesa[rec,geo]",
   "ruff",
   "pytest",
   "pytest-cov",
@@ -79,7 +83,7 @@ examples = [
   "scipy",
 ]
 docs = [
-  "mesa[rec]",
+  "mesa[rec,geo]",
   "sphinx",
   "ipython",
   "pydata_sphinx_theme",
