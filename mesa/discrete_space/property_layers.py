@@ -142,9 +142,8 @@ class PropertyLayersMixin:
             Adding or removing a cell of a ``Network`` makes a new array for every
             layer. An array that you kept from before, such as the one this method
             returns, then no longer belongs to the network. Reading it gives old
-            values, and changing it doesn't change the cells, without an error. In a
-            network whose cells can change, use ``network.sugar`` each time instead of
-            keeping the array.
+            values, and changing it raises a ``ValueError``. In a network whose cells
+            can change, use ``network.sugar`` each time instead of keeping the array.
 
         Only space and cell-class attributes are checked for collisions; a layer
         with the same name as an attribute stored in a custom cell's
@@ -186,9 +185,8 @@ class PropertyLayersMixin:
             Adding or removing a cell of a ``Network`` makes a new array for every
             layer. An array that you kept from before, such as the one this method
             returns, then no longer belongs to the network. Reading it gives old
-            values, and changing it doesn't change the cells, without an error. In a
-            network whose cells can change, use ``network.sugar`` each time instead of
-            keeping the array.
+            values, and changing it raises a ``ValueError``. In a network whose cells
+            can change, use ``network.sugar`` each time instead of keeping the array.
 
         Only space and cell-class attributes are checked for collisions; a layer
         with the same name as an attribute stored in a custom cell's
@@ -307,6 +305,8 @@ class PropertyLayersMixin:
     def _replace_layers(self, layers: dict[str, np.ndarray]) -> None:
         """Let new arrays take the place of those of the layers, and tell the cells."""
         for name, array in layers.items():
+            # So that changing an array someone kept raises, instead of doing nothing
+            self.property_layers[name].flags.writeable = False
             self.property_layers[name] = array
             self.__dict__[name] = array  # __setattr__ protects it from users
             self._set_layer_accessor(name)

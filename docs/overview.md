@@ -125,7 +125,7 @@ When you add a cell to a `Network`, it gets the default value of each property l
 ```python
 elevation = network.elevation
 network.remove_cell(network["b"])
-elevation[:] = 0  # this changes the old array, and not the cells
+elevation[:] = 0  # raises a ValueError, because this is the old array
 network.elevation[:] = 0  # this changes the cells
 ```
 

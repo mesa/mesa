@@ -350,8 +350,10 @@ def test_layers_follow_the_cells(kind):
         with pytest.raises(AttributeError):
             network["new"].name = "t"
         # an array from before the change no longer belongs to the network
-        kept[:] = 0
-        assert list(network.sugar) == [3, 9, 5, 2]
+        with pytest.raises(ValueError, match="read-only"):
+            kept[:] = 0
+        network.sugar[:] = 0
+        assert [cell.sugar for cell in network] == [0, 0, 0, 0]
 
 
 @pytest.mark.parametrize("kind", NETWORKS)
