@@ -7,7 +7,7 @@ import warnings
 from collections.abc import Iterable
 from itertools import compress
 from random import Random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -58,6 +58,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         torus: bool = False,
         random: Random | None = None,
         n_agents: int = 100,
+        *,
+        crs: Any = None,
     ) -> None:
         """Create a new continuous space.
 
@@ -66,6 +68,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             torus: boolean for whether the space wraps around or not
             random: a seeded stdlib random.Random instance
             n_agents: the expected number of agents in the space
+            crs: the coordinate reference system, or None. Any object that can be
+                compared, such as ``"EPSG:28992"`` or a pyproj CRS. Mesa only checks
+                that spaces that share coordinates have the same one.
 
         Internally, a numpy array is used to store the positions of all agents. This is resized if needed,
         but you can control the initial size explicitly by passing n_agents.
@@ -84,6 +89,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             )
             random = Random()
         self.random = random
+        self.crs = crs
 
         self.dimensions: np.array = np.array(dimensions, dtype=float, copy=True)
         self.dimensions.flags.writeable = False

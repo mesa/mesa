@@ -56,6 +56,11 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
     # The class that the cells of this kind of space have to be based on
     _cell_base: ClassVar[type[Cell]] = Cell
 
+    # The coordinate reference system, or None: any object that can be compared, such
+    # as "EPSG:28992" or a pyproj CRS. Mesa only checks that spaces that share
+    # coordinates have the same one.
+    crs: Any = None
+
     @staticmethod
     def _check_capacity(capacity: int | np.integer) -> int:
         """Return capacity as a plain int, raising if it is not a valid capacity."""

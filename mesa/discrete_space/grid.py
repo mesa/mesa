@@ -234,8 +234,8 @@ class Grid(DiscreteSpace[T]):
     ) -> Self:
         """Create a grid that covers a continuous space.
 
-        The grid gets its bounds and its torus setting from the space, so the two
-        always line up. You only choose the size of the cells::
+        The grid gets its bounds, torus setting and ``crs`` from the space, so the
+        two always line up. You only choose the size of the cells::
 
             model.air = ContinuousSpace([[-50, 50], [0, 100]], torus=True, random=rng)
             model.ground = OrthogonalMooreGrid.covering(model.air, 2, random=rng)
@@ -258,13 +258,15 @@ class Grid(DiscreteSpace[T]):
                 f"A space of {' by '.join(f'{size:g}' for size in space.size)} can't "
                 f"be divided into a whole number of cells of {cell_size}."
             )
-        return cls(
+        grid = cls(
             [int(n) for n in dimensions],
             torus=bool(space.torus),
             cell_size=space.size / dimensions,
             origin=space.dimensions[:, 0],
             **kwargs,
         )
+        grid.crs = space.crs
+        return grid
 
     def _set_cell_constants(self) -> None:
         """Tell the cells what they need to know about the grid.

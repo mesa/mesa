@@ -2459,12 +2459,15 @@ def test_grid_covering_a_continuous_space(
     grid_class, torus, bounds, cell_size, dimensions
 ):
     """The grid has the bounds and torus of the space, and a cell for every point."""
-    space = ContinuousSpace(bounds, torus=torus, random=random.Random(42))
+    space = ContinuousSpace(
+        bounds, torus=torus, crs="EPSG:28992", random=random.Random(42)
+    )
     grid = grid_class.covering(space, cell_size, capacity=3, random=space.random)
 
     assert type(grid) is grid_class
     assert grid.dimensions == tuple(dimensions)
     assert grid.torus is torus
+    assert grid.crs == space.crs
     assert grid.capacity == 3
     assert grid.random is space.random
     np.testing.assert_allclose(grid.cell_size, cell_size)

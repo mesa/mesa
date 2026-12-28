@@ -564,6 +564,17 @@ def test_follower_that_can_leave_needs_overlap(model):
         Visitor(model).position = [10.0, 10.0]
 
 
+def test_follower_needs_the_same_crs(model):
+    """Spaces with another crs can't be combined, unless one has none."""
+    model.air.crs = "EPSG:28992"
+    Bird(model).position = [10.0, 10.0]
+    model.ground.crs = "EPSG:4326"
+    with pytest.raises(ValueError, match="different coordinate reference system"):
+        Bird(model).position = [10.0, 10.0]
+    model.ground.crs = "EPSG:28992"
+    Bird(model).position = [10.0, 10.0]
+
+
 def test_outside_is_checked():
     """An unknown value raises, and so does leaving without a location to follow."""
     with pytest.raises(ValueError, match="'raise' or 'leave'"):
