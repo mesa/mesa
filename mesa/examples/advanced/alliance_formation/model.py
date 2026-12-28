@@ -43,10 +43,9 @@ class MultiLevelAllianceModel(mesa.Model):
         position = self.rng.normal(scenario.mean, scenario.std_dev, scenario.n)
         position = np.clip(position, 0, 1)
         AllianceAgent.create_agents(self, scenario.n, power, position)
-        agent_ids = [
-            (agent.unique_id, {"size": 300, "level": 0}) for agent in self.agents
-        ]
-        self.network.add_nodes_from(agent_ids)
+        self.network.add_nodes_from(
+            (agent.unique_id, {"level": 0}) for agent in self.agents
+        )
 
     def add_link(self, meta_agent, agents):
         """
@@ -172,9 +171,5 @@ class MultiLevelAllianceModel(mesa.Model):
 
                     # Update the network if a new meta agent instance created
                     if meta:
-                        self.network.add_node(
-                            meta.unique_id,
-                            size=(meta.level + 1) * 300,
-                            level=meta.level,
-                        )
+                        self.network.add_node(meta.unique_id, level=meta.level)
                         self.add_link(meta, alliance_members)

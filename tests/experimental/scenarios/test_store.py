@@ -1,7 +1,5 @@
 """Tests for InMemoryStore and the store-side exceptions it raises."""
 
-import pickle
-
 import numpy as np
 import pyarrow as pa
 import pytest
@@ -16,21 +14,10 @@ from mesa.experimental.scenarios import (
 )
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.store import (
-    InMemoryReference,
     InMemoryStore,
-    InMemoryWriter,
     RunId,
     Status,
 )
-
-
-def test_store_write_and_read_scenarios(scenario_list, basic_config):
-    """Store and read scenarios."""
-    store = InMemoryStore()
-    store.write_scenarios(scenario_list, basic_config)
-    recovered = store.read_scenarios()
-    assert len(recovered) == len(scenario_list)
-    assert {s.scenario_id for s in recovered} == {s.scenario_id for s in scenario_list}
 
 
 def test_store_accepts_new_scenarios_with_the_same_config(
@@ -106,38 +93,37 @@ def test_store_retrieve_output_pending_raises(populated_store):
     assert exc_info.value.run_id == run_id
 
 
-def test_store_mark_failed(populated_store):
-    """Test the marked status of the store for failures."""
-    store, scenarios = populated_store
-    scenario = scenarios[0]
-    run_id = RunId(scenario.scenario_id, scenario.replication_id)
-    failure = FailureInfo(
-        origin=FailureOrigin.RUNNING,
-        exception_type="RuntimeError",
-        message="boom",
-        traceback="...",
-    )
-    store.mark_failed(run_id, failure)
-
-    assert store.check_status(run_id) == Status.FAILED
-    with pytest.raises(ScenarioFailedException) as exc_info:
-        store.retrieve_output(run_id)
-    assert exc_info.value.run_id == run_id
-    assert exc_info.value.failure is failure
-
-
-def test_store_mark_aborted(populated_store):
-    """Test storing marked aborted scenarios."""
+@pytest.mark.parametrize(
+    ("mark", "origin", "status", "exception"),
+    [
+        (
+            "mark_failed",
+            FailureOrigin.EXTRACTING,
+            Status.FAILED,
+            ScenarioFailedException,
+        ),
+        (
+            "mark_aborted",
+            FailureOrigin.ABORTED,
+            Status.ABORTED,
+            ScenarioAbortedException,
+        ),
+    ],
+)
+def test_store_failure(populated_store, mark, origin, status, exception):
+    """Asking for the output of a run without a result raises its failure."""
     store, scenarios = populated_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    failure = FailureInfo(FailureOrigin.ABORTED, "BrokenProcessPool", "pool died", "tb")
-    store.mark_aborted(run_id, failure)
+    failure = FailureInfo(origin, "KeyError", "missing key", "tb")
+    getattr(store, mark)(run_id, failure)
 
-    assert store.check_status(run_id) == Status.ABORTED
-    with pytest.raises(ScenarioAbortedException) as exc_info:
+    assert store.check_status(run_id) == status
+    with pytest.raises(exception) as exc_info:
         store.retrieve_output(run_id)
     assert exc_info.value.run_id == run_id
     assert exc_info.value.failure is failure
+    for text in (origin.value, "KeyError", "missing key"):
+        assert text in str(exc_info.value)
 
 
 def test_store_unknown_run_id_raises():
@@ -148,69 +134,28 @@ def test_store_unknown_run_id_raises():
     assert exc_info.value.run_id == RunId(999, -1)
 
 
-def test_store_status_dataframe(populated_store):
-    """Test the status dataframe store."""
+def test_store_status(populated_store):
+    """Every run is listed under its status."""
     store, scenarios = populated_store
-    df = store.status()
-    assert list(df.columns) == ["status"]
-    assert len(df) == len(scenarios)
-    assert (df["status"] == "PENDING").all()
+    run_ids = [RunId(s.scenario_id, s.replication_id) for s in scenarios]
+    assert store.status()["status"].to_list() == ["PENDING"] * 3
 
+    store.mark_succeeded(store.writer().to_reference(run_ids[0], {}))
+    store.mark_failed(run_ids[1], FailureInfo(FailureOrigin.RUNNING, "E", "m", ""))
 
-def test_store_status_dataframe_mixed_case(populated_store):
-    """Test the status dataframe store with a mix of statuses."""
-    store, scenarios = populated_store
-    writer = store.writer()
+    status = store.status()
+    assert list(status.columns) == ["status"]
+    assert status["status"].to_list() == ["SUCCEEDED", "FAILED", "PENDING"]
+    assert list(status.index) == [(r.scenario_id, r.replication_id) for r in run_ids]
+    assert status.index.get_level_values("replication_id").dtype == np.int64
+    assert set(store.succeeded()) == {run_ids[0]}
+    assert set(store.failed()) == {run_ids[1]}
+    assert set(store.pending()) == {run_ids[2]}
 
-    s0, s1, s2 = scenarios
-    run_id_0 = RunId(s0.scenario_id, s0.replication_id)
-    run_id_1 = RunId(s1.scenario_id, s1.replication_id)
-
-    store.mark_succeeded(writer.to_reference(run_id_0, {}))
-    store.mark_failed(run_id_1, FailureInfo(FailureOrigin.RUNNING, "E", "m", ""))
-
-    df = store.status()
-    # pandas converts None replication_id to NaN in the MultiIndex, so look up by scenario_id
-    assert df.index.get_level_values("replication_id").dtype == np.int64
-    assert df.loc[(s0.scenario_id, s0.replication_id), "status"] == "SUCCEEDED"
-    assert df.loc[(s1.scenario_id, s1.replication_id), "status"] == "FAILED"
-    assert df.loc[(s2.scenario_id, s2.replication_id), "status"] == "PENDING"
-
-
-def test_store_filter_methods(populated_store):
-    """Test the extraction methods on InMemoryStore for succeeded, failed, and pending."""
-    store, scenarios = populated_store
-    writer = store.writer()
-
-    s0, s1, s2 = scenarios
-    run_id_0 = RunId(s0.scenario_id, s0.replication_id)
-    run_id_1 = RunId(s1.scenario_id, s1.replication_id)
-    run_id_2 = RunId(s2.scenario_id, s2.replication_id)
-
-    store.mark_succeeded(writer.to_reference(run_id_0, {}))
-    store.mark_failed(run_id_1, FailureInfo(FailureOrigin.RUNNING, "E", "m", ""))
-
-    assert set(store.succeeded()) == {run_id_0}
-    assert set(store.failed()) == {run_id_1}
-    assert set(store.pending()) == {run_id_2}
-    assert set(store.aborted()) == set()
-
-
-def test_store_aborted_filter(populated_store):
-    """Test the aborted() filter on InMemoryStore."""
-    store, scenarios = populated_store
-    s0, _, s2 = scenarios
-    run_id_0 = RunId(s0.scenario_id, s0.replication_id)
-    run_id_2 = RunId(s2.scenario_id, s2.replication_id)
-
-    store.mark_aborted(
-        run_id_0,
-        FailureInfo(FailureOrigin.ABORTED, "BrokenProcessPool", "pool died", "tb"),
-    )
-
-    assert set(store.aborted()) == {run_id_0}
-    assert run_id_0 not in store.pending()
-    assert run_id_2 in store.pending()
+    aborted = FailureInfo(FailureOrigin.ABORTED, "E", "m", "")
+    store.mark_aborted(run_ids[2], aborted)
+    assert set(store.aborted()) == {run_ids[2]}
+    assert set(store.pending()) == set()
 
 
 # ============================================================

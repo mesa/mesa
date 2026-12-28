@@ -4,9 +4,9 @@ This guide contains breaking changes between major Mesa versions and how to reso
 Non-breaking changes aren't included, for those see our [Release history](https://github.com/mesa/mesa/releases).
 
 ## Mesa 4.0.0
-Mesa 4.0 completes the deprecation cycles announced across Mesa 3.x by removing the underlying APIs outright: [Simulator classes](#simulator-classes-removed) for the event-scheduling approach, [`seed`](#seed-parameter-removed) for `rng`, [`model.steps`](#model-steps-removed) for `model.time`, [`batch_run`](#batch-run-removed) for `Scenario`-based sweeps, [`mesa.space`](#mesa-space-removed) for `mesa.discrete_space`, and [`PropertyLayer`](#propertylayer-and-haspropertylayers-removed) for direct grid/cell exposure. None of these emit a `DeprecationWarning` on 4.0 — code still using them fails immediately with an `ImportError`, `ModuleNotFoundError`, or `TypeError`. If you're upgrading from a 3.x release, run your test suite there first with `-W error::DeprecationWarning` and resolve every warning before moving to 4.0.
+Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-classes-removed) for the event-scheduling approach, [`seed`](#seed-parameter-removed) for `rng`, [`model.steps`](#model-steps-removed) for `model.time`, [`batch_run`](#batch-run-removed) for `Scenario`-based sweeps, [`mesa.space`](#mesa-space-removed) for `mesa.discrete_space`, and [`PropertyLayer`](#propertylayer-and-haspropertylayers-removed) for direct grid/cell exposure. Code still using them fails on 4.0, usually with an `ImportError`, `ModuleNotFoundError`, or `TypeError`. If you're upgrading from a 3.x release, run your test suite there first with `-W error::FutureWarning` and resolve every warning before moving to 4.0. In Mesa 3.5, of the APIs listed here only the Simulator classes and `seed` give that warning, so check your code for the others.
 
-Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.1 .
+Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
@@ -297,6 +297,8 @@ except SpaceException:
 
 - Ref: [PR #4032](https://github.com/mesa/mesa/pull/4032)
 
+% The warnings of Mesa 3.5 link to the old title of this section
+(grids-don-t-add-or-remove-cells)=
 ### Only a `Network` can add and remove cells
 `add_cell` and `remove_cell` are now methods of `Network` only. A grid has a fixed set of cells, and after `remove_cell` its random cell selection could still return the removed cell. A cell that was added to a `VoronoiGrid` had no polygon and no neighbors, and after removing a cell the polygons of the others left a hole. Make a new `VoronoiGrid` with other centroids instead.
 
@@ -353,7 +355,7 @@ x, y = cell.coordinate  # 5, 5: the index
 x, y = cell.position  # 5.5, 5.5: the center of the cell
 ```
 
-Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100. The visualization still draws orthogonal grids in cell coordinates, so a portrayal on one of those grids positions agents by `cell.coordinate`, not `cell.position`.
+Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100. The visualization still draws orthogonal grids in cell coordinates, so a portrayal on one of those grids positions agents by `cell.coordinate`, not `cell.position`. To give a grid the bounds and the torus of a `ContinuousSpace`, use `OrthogonalMooreGrid.covering(space, cell_size=2)`.
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
 
@@ -413,13 +415,15 @@ cell.temperature = 20
 
 ```python
 # Old
-grid = VoronoiGrid(centroids, capacity=round_float)  # huge capacity on the hull
+grid = VoronoiGrid(centroids, capacity_function=round_float)  # huge capacity on the hull
 
 # New
 grid = VoronoiGrid(centroids, capacity=round_float, bounds=[[0, 100], [0, 100]])
 ```
 
-- Ref: [PR #4219](https://github.com/mesa/mesa/pull/4219)
+The `capacity_function` argument is removed; pass the function as `capacity`. It used to default to `round_float`, so `VoronoiGrid(centroids)` gave each cell a capacity based on its area. Now the cells have no limit unless you pass a `capacity`.
+
+- Ref: [PR #3544](https://github.com/mesa/mesa/pull/3544), [PR #4219](https://github.com/mesa/mesa/pull/4219)
 
 ### Experimental meta-agents API reworked
 
@@ -448,7 +452,7 @@ model.meta_agents.members_of("Team")
 
 ```python
 # Old
-from mesa.experimental.meta_agents import find_combinations
+from mesa.experimental.meta_agents.meta_agent import find_combinations
 
 combinations = find_combinations(model, agents, size=2, evaluation_func=score)
 
@@ -503,6 +507,21 @@ model = MyModel(rng=42)
 ```
 
 - Ref: [PR #3318](https://github.com/mesa/mesa/pull/3318)
+
+### `Model.reset_rng()` and `Model.reset_randomizer()` removed
+To repeat a run, create a new model with the same `rng`. To reseed a model during a run, set its generators directly.
+
+```python
+# Old
+model.reset_rng(42)
+model.reset_randomizer(42)
+
+# New
+model.rng = np.random.default_rng(42)
+model.random.seed(42)
+```
+
+- Ref: [PR #3318](https://github.com/mesa/mesa/pull/3318), [PR #3493](https://github.com/mesa/mesa/pull/3493)
 
 ### `model.steps` removed
 The integer step counter is gone in favor of the time-centric model. Use `model.time`, which Mesa now advances directly.
@@ -772,7 +791,40 @@ grid = OrthogonalMooreGrid((width, height), torus=True, capacity=1, random=model
 
 Set `capacity=1` to preserve the single-agent-per-cell constraint of
 `SingleGrid`. By default, `OrthogonalMooreGrid` has unlimited cell
-capacity (`capacity=None`).
+capacity (`capacity=None`), like `MultiGrid`.
+
+Agents on a grid or network subclass `CellAgent`. Setting `cell` on a plain `Agent` doesn't raise, but doesn't place it either. An agent moves by setting its `cell`, and you ask a cell for its neighborhood:
+
+```python
+# Old
+class Walker(Agent):
+    def step(self):
+        options = self.model.grid.get_neighborhood(self.pos, moore=True)
+        self.model.grid.move_agent(self, self.random.choice(options))
+
+# New
+class Walker(CellAgent):
+    def step(self):
+        self.cell = self.cell.neighborhood.select_random_cell()
+```
+
+| Old | New |
+| --- | --- |
+| `agent.pos` | `agent.cell.coordinate` |
+| `grid.place_agent(agent, pos)`, `grid.move_agent(agent, pos)` | `agent.cell = grid[pos]` |
+| `grid.move_to_empty(agent)` | `agent.cell = grid.select_random_empty_cell()` |
+| `grid.remove_agent(agent)` | `agent.cell = None` |
+| `grid.remove_agent(agent)` and `agent.remove()` | `agent.remove()` |
+| `grid.get_neighbors(pos, moore=True, include_center=True, radius=2)` | `grid[pos].get_neighborhood(radius=2, include_center=True).agents` |
+| `grid.get_neighborhood(pos, moore=True, radius=2)` | `grid[pos].get_neighborhood(radius=2)`, which holds cells instead of coordinates |
+| `grid.get_cell_list_contents([pos])` | `grid[pos].agents` |
+| `grid.is_cell_empty(pos)` | `grid[pos].is_empty` |
+| `grid.exists_empty_cells()` | `len(grid.empties) > 0` |
+| `for content, pos in grid.coord_iter()` | `for cell in grid.all_cells`, with `cell.agents` and `cell.coordinate` |
+
+The grid class now decides who is a neighbor, instead of the `moore` argument: use `OrthogonalVonNeumannGrid` where you passed `moore=False`.
+
+`HexSingleGrid` and `HexMultiGrid` become `HexGrid`, but the neighbors change. The old grids shifted every other column, and `HexGrid` shifts every other row, so a cell with the same coordinates has different neighbors. To keep the old neighborhoods, swap x and y: create `HexGrid((height, width))` and use `grid[y, x]`.
 
 Networks migrate the same way — `NetworkGrid` becomes `discrete_space.Network`, and placing an agent becomes assigning its `cell` rather than calling a `place_agent` method:
 
@@ -789,6 +841,47 @@ from mesa.discrete_space import Network
 grid = Network(some_networkx_graph, random=model.random)
 agent.cell = grid[node_id]
 ```
+
+`ContinuousSpace` moved to `mesa.experimental.continuous_space` and is still experimental. Agents subclass `ContinuousSpaceAgent`, get their position when they are created, and move by setting it:
+
+```python
+# Old
+from mesa import Agent
+from mesa.space import ContinuousSpace
+
+class Bird(Agent):
+    def step(self):
+        space = self.model.space
+        neighbors = space.get_neighbors(self.pos, radius=5, include_center=False)
+        space.move_agent(self, (self.pos[0] + 1, self.pos[1]))
+
+space = ContinuousSpace(x_max=100, y_max=50, torus=True)
+bird = Bird(model)
+space.place_agent(bird, (10, 20))
+
+# New
+from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
+
+class Bird(ContinuousSpaceAgent):
+    def step(self):
+        neighbors, distances = self.get_neighbors_in_radius(5)
+        self.position += (1, 0)
+
+space = ContinuousSpace([[0, 100], [0, 50]], torus=True, random=model.random)
+bird = Bird(space=space, model=model, position=(10, 20))
+```
+
+| Old | New |
+| --- | --- |
+| `ContinuousSpace(x_max, y_max, torus, x_min, y_min)` | `ContinuousSpace([[x_min, x_max], [y_min, y_max]], torus=torus, random=model.random)` |
+| `space.get_neighbors(pos, radius)` | `space.get_agents_in_radius(pos, radius)`, which returns the agents and their distances |
+| `space.get_distance(a.pos, b.pos)` | `space.calculate_distances(a.position, [b])`, which returns the distances and the agents |
+| `space.get_heading(a.pos, b.pos)` | `space.calculate_difference_vector(a.position, [b])`, with one row per agent |
+| `space.remove_agent(agent)` | `agent.remove()`, which also removes the agent from the model |
+| `space.torus_adj(pos)` | `space.torus_correct(pos)` |
+| `space.out_of_bounds(pos)` | `not space.in_bounds(np.asarray(pos))`, where the upper bounds now count as inside |
+
+With `include_center=False`, the old space also left out other agents at exactly the same position. `get_neighbors_in_radius` only leaves out the agent itself.
 
 - Ref: [PR #3337](https://github.com/mesa/mesa/pull/3337)
 
@@ -808,12 +901,22 @@ grid.create_property_layer("sugar", default_value=0)
 grid.sugar[x, y] = 10  # equivalently: grid.property_layers["sugar"][x, y] = 10
 ```
 
+To make a layer from an array, pass the array to the space. The layer is a copy, like with `PropertyLayer.from_data`.
+
+```python
+# Old
+grid.add_property_layer(PropertyLayer.from_data("sugar", sugar_map))
+
+# New
+grid.add_property_layer("sugar", sugar_map)
+```
+
 To give the cells new values, use `grid.sugar[:] = new_array`. `grid.sugar = new_array` now raises an `AttributeError`, because the cells would keep using the old array.
 
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 
 ### `NetworkSpaceDrawer` no longer takes `layout_alg` and `layout_kwargs`
-`NetworkSpaceDrawer` had `layout_alg` and `layout_kwargs` arguments, but it hasn't used them since node positions moved to `Network`. They are removed. Choose the layout on the network instead; it defaults to `nx.circular_layout`.
+`NetworkSpaceDrawer` no longer computes a layout. It draws each cell at its `position`, so choose the layout on the network instead. The default layout of `Network` is now `nx.circular_layout` instead of an unseeded spring layout, which also changes `cell.position` and `network.find_nearest_cell`. The example below draws the network as Mesa 3.5 did by default.
 
 ```python
 # Old
@@ -823,7 +926,7 @@ drawer = NetworkSpaceDrawer(space, layout_alg=nx.spring_layout, layout_kwargs={"
 space = Network(graph, layout=lambda g: nx.spring_layout(g, seed=0), random=model.random)
 ```
 
-- Ref: [#4440](https://github.com/mesa/mesa/issues/4440)
+- Ref: [PR #3345](https://github.com/mesa/mesa/pull/3345), [PR #3355](https://github.com/mesa/mesa/pull/3355), [#4440](https://github.com/mesa/mesa/issues/4440)
 
 ### Grid lines use the same arguments in both backends
 `setup_structure` now takes `color`, `linestyle`, `linewidth` and `alpha` for orthogonal, hexagonal and Voronoi grids with both the `matplotlib` and the `altair` backend. They have Matplotlib's meaning, so `linewidth` is in points. The Altair-only names `grid_color`, `grid_dash`, `grid_width` and `grid_opacity` still work, but give a `FutureWarning`.
@@ -835,6 +938,19 @@ renderer.setup_structure(grid_color="black", grid_dash=[6, 2], grid_opacity=0.3)
 # New
 renderer.setup_structure(color="black", linestyle="--", alpha=0.3)
 ```
+
+### `propertylayer` is now `property_layer` in `SpaceRenderer`
+`setup_propertylayer` and `draw_propertylayer` are renamed to `setup_property_layer` and `draw_property_layer`, and the `propertylayer_portrayal` argument of `render` to `property_layer_portrayal`.
+
+```python
+# Old
+renderer.setup_propertylayer(portrayal).draw_propertylayer()
+
+# New
+renderer.setup_property_layer(portrayal).draw_property_layer()
+```
+
+- Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340)
 
 ### Legacy space drawing API removed
 The space drawing API from before Mesa 3.3 is gone; draw spaces with `SpaceRenderer` instead. This removes `make_space_component`, `make_mpl_space_component`, `make_altair_space`, `SpaceMatplotlib`, `SpaceAltair`, the `make_space_matplotlib` and `make_space_altair` aliases, and the `mesa.visualization.mpl_space_drawing` module (`draw_space` and the per-space helpers such as `draw_orthogonal_grid`). From Mesa 3.5.3, the 3.5 series warns when you use them.
