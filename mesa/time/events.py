@@ -119,8 +119,8 @@ def _warn_callable_collected(name: str, what: str) -> None:
 def _raise_locked() -> None:
     """Refuse a change of a locked event list."""
     raise RuntimeError(
-        "Events can't be added, canceled or cleared while TIME_ADVANCING is sent. A "
-        "handler of TIME_ADVANCING may read and record the state and may stop the "
+        "Events can't be added, canceled, popped or cleared while TIME_ADVANCING is "
+        "sent. A handler of TIME_ADVANCING may read and record the state and may stop the "
         "model. To change the model, schedule an event at another moment."
     )
 
@@ -829,7 +829,7 @@ class EventList:
 
     @contextlib.contextmanager
     def lock(self) -> Iterator[None]:
-        """Refuse to add, cancel or clear events inside the ``with`` block.
+        """Refuse to add, cancel, pop or clear events inside the ``with`` block.
 
         Only the event list checks this. Something that changes its own state before
         it changes an event, such as an EventGenerator, can be left halfway.
@@ -885,7 +885,13 @@ class EventList:
         return nsmallest(n, (e for e in events if not e.CANCELED))
 
     def pop_event(self) -> Event:
-        """Pop the first element from the event list."""
+        """Pop the first element from the event list.
+
+        Raises:
+            RuntimeError: If the event list is locked.
+        """
+        if self._locked:
+            _raise_locked()
         while self._events:
             event = heappop(self._events)
 

@@ -684,7 +684,7 @@ def test_time_advancing_is_sent_before_time_changes():
 
 
 def test_time_advancing_locks_the_events():
-    """A handler of TIME_ADVANCING can't add, cancel or clear events, at any time."""
+    """A handler of TIME_ADVANCING can't add, cancel, pop or clear events."""
     model = Model()
     ran = []
 
@@ -696,6 +696,7 @@ def test_time_advancing_locks_the_events():
         lambda: model.schedule_event(record_time, at=9),
         lambda: model.schedule_recurring(record_time, Schedule()),
         event.cancel,
+        model._event_list.pop_event,
         model._event_list.clear,
     ]
 
