@@ -104,7 +104,14 @@ class SpaceRenderer:
         """Return the space of the model to draw."""
         if self.space_name is not None:
             return getattr(model, self.space_name)
-        return getattr(model, "grid", getattr(model, "space", None))
+        space = getattr(model, "grid", getattr(model, "space", None))
+        if space is None:
+            raise ValueError(
+                f"Found no space in `grid` or `space` of {type(model).__name__}. To draw "
+                "a space with another name, such as model.city, use "
+                'SpaceRenderer(model, space="city"). SolaraViz takes it as `renderer`.'
+            )
+        return space
 
     def _get_space_drawer(self):
         """Get appropriate space drawer based on space type.
@@ -134,7 +141,7 @@ class SpaceRenderer:
         )
 
     def _update_space_drawer(self):
-        """Make a new drawer if the old one may not fit the space anymore.
+        """Make sure the drawer fits the space and the configured dimensions.
 
         After a reset, the model has another space, which can have another size. The
         drawer of a network reads the positions of the nodes when it's made, and nodes
@@ -143,6 +150,12 @@ class SpaceRenderer:
         if isinstance(self.space, Network) or self.space_drawer.space is not self.space:
             self.space_drawer = self._get_space_drawer()
             self.backend_renderer.space_drawer = self.space_drawer
+
+        # setup_structure() only stores viz_dims. Apply it before anything is drawn,
+        # because the size of the chart and the agents' positions depend on it.
+        viz_dims = self.draw_space_kwargs.get("viz_dims")
+        if viz_dims is not None and hasattr(self.space_drawer, "set_viz_dims"):
+            self.space_drawer.set_viz_dims(viz_dims)
 
     def _map_coordinates(self, arguments):
         """Map agent coordinates to appropriate space coordinates.
@@ -179,15 +192,7 @@ class SpaceRenderer:
         Returns:
             SpaceRenderer: The current instance for method chaining.
         """
-        if self.backend == "altair":
-            for side in ("width", "height"):
-                if kwargs.get(side) is not None:
-                    key = f"chart_{side}"
-                    value = kwargs.pop(side)
-                    if kwargs.get(key) is not None and kwargs[key] != value:
-                        raise ValueError(f"{side} and {key} must be the same.")
-                    kwargs[key] = value
-        self.draw_space_kwargs = kwargs
+        self.draw_space_kwargs = self._resolve_chart_size(kwargs)
         self._structure_enabled = True
         self.space_mesh = None
 
@@ -244,7 +249,7 @@ class SpaceRenderer:
             kwargs.update(colorbar=True, colorbar_label=colorbar_label)
 
         self.agent_portrayal = agent_portrayal
-        self.draw_agent_kwargs = kwargs
+        self.draw_agent_kwargs = self._resolve_chart_size(kwargs)
         self.agent_mesh = None
 
         return self
@@ -265,6 +270,22 @@ class SpaceRenderer:
         self.property_layer_mesh = None
 
         return self
+
+    @staticmethod
+    def _resolve_chart_size(kwargs: dict) -> dict:
+        """Rename width and height to chart_width and chart_height, and drop None.
+
+        A size of None means the same as leaving it out. Matplotlib ignores the
+        chart size with a warning.
+        """
+        for side in ("width", "height"):
+            key = f"chart_{side}"
+            values = {kwargs.pop(name, None) for name in (side, key)} - {None}
+            if len(values) > 1:
+                raise ValueError(f"{side} and {key} must be the same.")
+            if values:
+                kwargs[key] = values.pop()
+        return kwargs
 
     def _get_altair_chart_size(self):
         """Chart size for the Altair backend, or no arguments for other backends.
@@ -352,13 +373,6 @@ class SpaceRenderer:
             self.draw_agent_kwargs.update(kwargs)
 
         self._update_space_drawer()
-
-        # setup_structure() only stores viz_dims; the drawer applies it when the
-        # structure is drawn. Apply it here too so draw_agents() projects onto
-        # the configured dimensions even when draw_structure() was not called.
-        viz_dims = self.draw_space_kwargs.get("viz_dims")
-        if viz_dims is not None and hasattr(self.space_drawer, "set_viz_dims"):
-            self.space_drawer.set_viz_dims(viz_dims)
 
         # Prepare data for agent plotting
         arguments = self.backend_renderer.collect_agent_data(

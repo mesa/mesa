@@ -957,3 +957,25 @@ def test_agent_removal_callbacks_dedupe():
     first = Agent(model)
     first.remove()
     assert calls == [first]
+
+
+def test_stop_from_time_observer_skips_due_event():
+    """Calling model.stop() in a time observer prevents the due event from running."""
+    model = Model()
+    model._default_schedule.pause()
+    ran = []
+
+    def on_time_changed(signal):
+        if signal.additional_kwargs["new"] >= 2.0:
+            model.stop()
+
+    def scheduled():
+        ran.append(model.time)
+
+    model.observe("time", ObservableSignals.CHANGED, on_time_changed)
+    model.schedule_event(scheduled, at=2.0)
+    model.run_until(5.0)
+
+    assert model.stopped
+    assert model.time == 2.0
+    assert ran == []
