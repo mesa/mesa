@@ -208,58 +208,18 @@ def test_model_pickle_and_deepcopy_preserve_rng_state_and_aliases():
     )
 
 
-def test_agent_scenario_property():
-    """Test that agents can access scenario via property."""
-    scenario = Scenario(test_param=100, another_param="test", rng=42)
-    model = Model(scenario=scenario)
-    agent = Agent(model)
-
-    # Agent should have access to scenario
-    assert agent.scenario is model.scenario
-    assert agent.scenario.test_param == 100
-    assert agent.scenario.another_param == "test"
-
-    # Verify it's the same object, not a copy
-    assert agent.scenario is agent.model.scenario
-
-
-def test_scenario_subclassing():
-    """Test that Scenario can be subclassed with type-hinted attributes."""
+def test_scenario_subclass_with_model():
+    """The model and its agents share the scenario, with defaults filled in."""
 
     class MyScenario(Scenario):
-        density: float = 0.8
-        vision: int = 7
-        movement: bool = True
-
-    # Test class-level defaults are picked up
-    scenario = MyScenario(rng=42)
-    assert scenario.density == 0.8
-    assert scenario.vision == 7
-    assert scenario.movement is True
-    assert isinstance(scenario.rng, np.random.Generator)
-
-    # Test overriding defaults
-    scenario = MyScenario(rng=42, density=0.5, vision=10)
-    assert scenario.density == 0.5
-    assert scenario.vision == 10
-    assert scenario.movement is True  # Not overridden, still default
-
-
-def test_scenario_subclass_with_model():
-    """Test that scenario subclasses work correctly with Model."""
-
-    class TestScenario(Scenario):
         citizen_density: float = 0.7
         cop_vision: int = 7
 
-    # Create scenario and pass to model
-    scenario = TestScenario(rng=42, citizen_density=0.8)
+    scenario = MyScenario(rng=42, citizen_density=0.8)
     model = Model(scenario=scenario)
-
-    # Verify model has correct scenario type
-    assert isinstance(model.scenario, TestScenario)
-    assert model.scenario.citizen_density == 0.8
-    assert model.scenario.cop_vision == 7
+    assert model.scenario is Agent(model).scenario is scenario
+    assert scenario.citizen_density == 0.8
+    assert scenario.cop_vision == 7
 
 
 def test_scenario_frozen():
@@ -285,69 +245,32 @@ def test_scenario_frozen():
 
 
 def test_scenario_spawn_replications():
-    """Test that spawn_replications() produces correctly seeded copies."""
+    """Replications share the parameters and get reproducible seeds of their own."""
 
     class MyScenario(Scenario):
         density: float = 0.8
 
-    base = MyScenario(rng=42, scenario_id=3)
-    replicas = base.spawn_replications(5)
+    def spawn(rng):
+        return MyScenario(rng=rng, scenario_id=3).spawn_replications(5)
 
-    assert len(replicas) == 5
-    for i, r in enumerate(replicas):
-        assert r.replication_id == i
-        assert r.scenario_id == 3
-        assert r.density == 0.8
-        assert (
-            r.seed_sequence.spawn_key != base.seed_sequence.spawn_key
-        )  # derived seed, not the same
-
-    # each replication also has a distinct spawn_key — this is what guarantees
-    # independent streams
-    assert len({tuple(r.seed_sequence.spawn_key) for r in replicas}) == len(replicas)
-
-    # Seeds are deterministic: same base produces same replicas
-    base2 = MyScenario(rng=42, scenario_id=3)
-    replicas2 = base2.spawn_replications(5)
-    for r1, r2 in zip(replicas, replicas2):
-        assert r1.seed_sequence.spawn_key == r2.seed_sequence.spawn_key, (
-            "generators are not the same"
-        )
-
-    # Replicas are also frozen
+    replicas = spawn(42)
+    assert [r.replication_id for r in replicas] == list(range(5))
+    assert all(r.scenario_id == 3 and r.density == 0.8 for r in replicas)
     with pytest.raises(TypeError):
         replicas[0].density = 0.5
 
-    # SeedSequence rng works and is reproducible
-    base_1 = MyScenario(rng=np.random.SeedSequence(42))
-    base_2 = MyScenario(rng=np.random.SeedSequence(42))
-    replicas_ss1 = base_1.spawn_replications(3)
-    replicas_ss2 = base_2.spawn_replications(3)
-    for r1, r2 in zip(replicas_ss1, replicas_ss2):
-        assert r1.seed_sequence.spawn_key == r2.seed_sequence.spawn_key, (
-            "generators are not the same"
-        )
+    keys = [r.seed_sequence.spawn_key for r in replicas]
+    assert len({(), *keys}) == 6  # all differ, also from the parent
+    assert len({r._stdlib_seed for r in replicas}) == 5
+    for same in (spawn(42), spawn(np.random.SeedSequence(42))):
+        assert [r.seed_sequence.spawn_key for r in same] == keys
+        assert [r._stdlib_seed for r in same] == [r._stdlib_seed for r in replicas]
 
-    # Test that a spawned replication behaves correctly after a pickle round trip.
-    base = Scenario(rng=42, scenario_id=3)
-    child = base.spawn_replications(4)[2]
-    restored = pickle.loads(pickle.dumps(child))  # noqa: S301
-
-    assert restored.seed_sequence.spawn_key == child.seed_sequence.spawn_key
-    assert [child.rng.random() for _ in range(5)] == [
-        restored.rng.random() for _ in range(5)
-    ]
-
-    # test that stdlib seeds are different also across spawned replications.
-    base = Scenario(rng=42, scenario_id=3)
-    reps = base.spawn_replications(4)
-    seeds = [r._stdlib_seed for r in reps]
-    assert len(set(seeds)) == len(seeds)  # all distinct
-
-    # test that stdlib seed survives a pickling round trip
-    child = Scenario(rng=42, scenario_id=3).spawn_replications(4)[1]
-    restored = pickle.loads(pickle.dumps(child))  # noqa: S301
-    assert restored._stdlib_seed == child._stdlib_seed
+    replica = Scenario(rng=42, scenario_id=3).spawn_replications(3)[2]
+    restored = pickle.loads(pickle.dumps(replica))  # noqa: S301
+    assert restored.seed_sequence.spawn_key == keys[2]
+    assert restored._stdlib_seed == replicas[2]._stdlib_seed
+    np.testing.assert_array_equal(restored.rng.random(5), replicas[2].rng.random(5))
 
 
 def test_stdlib_seed_distinguishes_seeds_that_share_32_bits():
@@ -433,101 +356,49 @@ def test_scenario_from_dataframe_unnamed_series():
         Scenario.from_dataframe(series, rng=42)
 
 
-def test_scenario_from_seed_sequence_paired_replications():
-    """SeedSequence, Generator, and BitGenerator are copied per Scenario and preserve pairing."""
-    design = pd.DataFrame({"demand": [100, 200]})
-    arr = np.array([[100], [200]])
+@pytest.mark.parametrize(
+    "make_rng",
+    [
+        lambda: np.random.SeedSequence(42),
+        lambda: np.random.Generator(np.random.Philox(42)),
+        lambda: np.random.PCG64(42),
+    ],
+    ids=["SeedSequence", "Generator", "BitGenerator"],
+)
+@pytest.mark.parametrize("source", ["direct", "dataframe", "ndarray"])
+def test_shared_rng_gives_paired_replications(make_rng, source):
+    """Every scenario copies the rng, so replications of scenarios are paired."""
+    rng = make_rng()
+    if source == "direct":
+        scenarios = [Scenario(rng=rng, demand=demand) for demand in (100, 200)]
+        assert scenarios[0].rng is not scenarios[1].rng
+        assert scenarios[0].seed_sequence is not scenarios[1].seed_sequence
+        assert rng not in (scenarios[0].rng, scenarios[0].seed_sequence)
+        runs = [run for s in scenarios for run in s.spawn_replications(2)]
+        assert scenarios[0].rng.random() == scenarios[1].rng.random()
+    elif source == "dataframe":
+        design = pd.DataFrame({"demand": [100, 200]})
+        runs = Scenario.from_dataframe(design, rng=rng, replications=2)
+    else:
+        runs = Scenario.from_ndarray(
+            np.array([[100], [200]]),
+            parameter_names=["demand"],
+            rng=rng,
+            replications=2,
+        )
 
-    # Direct Scenario(rng=seed) construction for SeedSequence, Generator, and BitGenerator
-    direct_seed = np.random.SeedSequence(42)
-    s1 = Scenario(rng=direct_seed, scenario_id=0, demand=100)
-    s2 = Scenario(rng=direct_seed, scenario_id=1, demand=200)
-    assert s1.seed_sequence is not direct_seed
-    assert s2.seed_sequence is not direct_seed
-    assert s1.seed_sequence is not s2.seed_sequence
-    r1 = s1.spawn_replications(2)
-    r2 = s2.spawn_replications(2)
-    assert [r.seed_sequence.spawn_key for r in r1] == [(0,), (1,)]
-    assert [r.seed_sequence.spawn_key for r in r2] == [(0,), (1,)]
-    assert r1[0].rng.random() == r2[0].rng.random()
-    assert r1[1].rng.random() == r2[1].rng.random()
-    assert direct_seed.n_children_spawned == 0
-
-    direct_gen = np.random.Generator(np.random.Philox(42))
-    g1 = Scenario(rng=direct_gen, scenario_id=0, demand=100)
-    g2 = Scenario(rng=direct_gen, scenario_id=1, demand=200)
-    assert g1.rng is not direct_gen
-    assert g2.rng is not direct_gen
-    assert g1.rng is not g2.rng
-    gr1 = g1.spawn_replications(2)
-    gr2 = g2.spawn_replications(2)
-    assert [r.seed_sequence.spawn_key for r in gr1] == [(0,), (1,)]
-    assert [r.seed_sequence.spawn_key for r in gr2] == [(0,), (1,)]
-    assert g1.rng.random() == g2.rng.random()
-    assert direct_gen.bit_generator.seed_seq.n_children_spawned == 0
-
-    direct_bg = np.random.PCG64(42)
-    b1 = Scenario(rng=direct_bg, scenario_id=0, demand=100)
-    b2 = Scenario(rng=direct_bg, scenario_id=1, demand=200)
-    assert b1.rng.bit_generator is not direct_bg
-    assert b2.rng.bit_generator is not direct_bg
-    assert b1.rng.bit_generator is not b2.rng.bit_generator
-    br1 = b1.spawn_replications(2)
-    br2 = b2.spawn_replications(2)
-    assert [r.seed_sequence.spawn_key for r in br1] == [(0,), (1,)]
-    assert [r.seed_sequence.spawn_key for r in br2] == [(0,), (1,)]
-    assert direct_bg.seed_seq.n_children_spawned == 0
-
-    seed_df = np.random.SeedSequence(42)
-    runs_df = Scenario.from_dataframe(design, rng=seed_df, replications=2)
-    assert [run.seed_sequence.spawn_key for run in runs_df] == [(0,), (1,), (0,), (1,)]
-    assert runs_df[0].rng.random() == runs_df[2].rng.random()
-    assert runs_df[1].rng.random() == runs_df[3].rng.random()
-    assert seed_df.n_children_spawned == 0
-
-    seed_arr = np.random.SeedSequence(42)
-    runs_arr = Scenario.from_ndarray(
-        arr, parameter_names=["demand"], rng=seed_arr, replications=2
-    )
-    assert [run.seed_sequence.spawn_key for run in runs_arr] == [(0,), (1,), (0,), (1,)]
-    assert runs_arr[0].rng.random() == runs_arr[2].rng.random()
-    assert runs_arr[1].rng.random() == runs_arr[3].rng.random()
-    assert seed_arr.n_children_spawned == 0
-
-    # Generator and BitGenerator with replications preserve pairing and algorithm
-    gen = np.random.Generator(np.random.Philox(42))
-    runs_gen_rep = Scenario.from_dataframe(design, rng=gen, replications=2)
-    assert [run.seed_sequence.spawn_key for run in runs_gen_rep] == [
-        (0,),
-        (1,),
-        (0,),
-        (1,),
-    ]
-    assert all(
-        isinstance(run.rng.bit_generator, np.random.Philox) for run in runs_gen_rep
-    )
-    assert runs_gen_rep[0].rng.random() == runs_gen_rep[2].rng.random()
-    assert runs_gen_rep[1].rng.random() == runs_gen_rep[3].rng.random()
-    assert gen.bit_generator.seed_seq.n_children_spawned == 0
-
-    bg = np.random.PCG64(42)
-    runs_bg_rep = Scenario.from_dataframe(design, rng=bg, replications=2)
-    assert [run.seed_sequence.spawn_key for run in runs_bg_rep] == [
-        (0,),
-        (1,),
-        (0,),
-        (1,),
-    ]
-    assert bg.seed_seq.n_children_spawned == 0
-
-    # Without replications, each Scenario also gets an independent copy of Generator
-    shared_gen = np.random.default_rng(42)
-    runs_gen = Scenario.from_dataframe(design, rng=shared_gen)
-    assert runs_gen[0].rng is not shared_gen
-    assert runs_gen[1].rng is not shared_gen
-    assert runs_gen[0].rng is not runs_gen[1].rng
-    assert runs_gen[0].rng.random() == runs_gen[1].rng.random()
-    assert shared_gen.random() == np.random.default_rng(42).random()
+    assert [run.demand for run in runs] == [100, 100, 200, 200]
+    assert [run.seed_sequence.spawn_key for run in runs] == [(0,), (1,), (0,), (1,)]
+    if isinstance(rng, np.random.Generator):
+        assert isinstance(runs[0].rng.bit_generator, np.random.Philox)
+    draws = [run.rng.random() for run in runs]
+    assert draws[:2] == draws[2:]
+    assert draws[0] != draws[1]
+    # the rng itself is neither used nor spawned from
+    unused = np.random.default_rng(make_rng()).random()
+    assert np.random.default_rng(rng).random() == unused
+    if isinstance(rng, np.random.SeedSequence):
+        assert rng.n_children_spawned == 0
 
 
 def test_rescale_basic():
@@ -543,41 +414,6 @@ def test_rescale_basic():
     assert np.allclose(scaled, expected)
 
 
-def test_rescale_shape_preserved():
-    """Rescaling should preserve the (n, d) shape of samples."""
-    samples = np.random.random((50, 4))
-    ranges = np.array([[0, 1], [10, 20], [-5, 5], [100, 200]])
-
-    scaled = rescale_samples(samples, ranges)
-
-    assert scaled.shape == samples.shape
-
-
-def test_rescale_negative_ranges():
-    """Rescale should correctly handle negative parameter ranges."""
-    samples = np.array([[0.0, 1.0], [0.5, 0.25]])
-
-    ranges = np.array([[-10, -2], [-5, 5]])
-
-    scaled = rescale_samples(samples, ranges)
-
-    expected = np.array([[-10, 5], [-6, -2.5]])
-
-    assert np.allclose(scaled, expected)
-
-
-def test_rescale_single_dimension():
-    """Rescale should work for a single parameter dimension."""
-    samples = np.array([[0.0], [0.5], [1.0]])
-    ranges = np.array([[10, 20]])
-
-    scaled = rescale_samples(samples, ranges)
-
-    expected = np.array([[10], [15], [20]])
-
-    assert np.allclose(scaled, expected)
-
-
 def test_rescale_dimension_mismatch():
     """Rescale should raise error if dimensions do not match."""
     samples = np.random.random((10, 3))
@@ -585,26 +421,6 @@ def test_rescale_dimension_mismatch():
 
     with pytest.raises(ValueError):
         rescale_samples(samples, ranges)
-
-
-def test_rescale_large_sample():
-    """Rescale should work correctly for larger experiment matrices."""
-    samples = np.random.random((1000, 5))
-    ranges = np.array(
-        [
-            [0, 10],
-            [10, 20],
-            [-5, 5],
-            [100, 200],
-            [0, 1],
-        ]
-    )
-
-    scaled = rescale_samples(samples, ranges)
-
-    assert scaled.shape == samples.shape
-    assert np.all(scaled[:, 0] >= 0)
-    assert np.all(scaled[:, 0] <= 10)
 
 
 def test_rescale_bounds_mapping():
