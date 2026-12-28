@@ -15,7 +15,7 @@ from shapely import LineString, Point, box  # noqa: E402
 from mesa import Agent, Model  # noqa: E402
 from mesa.exceptions import SpaceException  # noqa: E402
 from mesa.experimental.continuous_space import ContinuousSpace  # noqa: E402
-from mesa.experimental.geo import Raster, RegionSpace  # noqa: E402
+from mesa.experimental.geo import Raster, RegionSpace, road_graph  # noqa: E402
 from mesa.experimental.locations import CellLocation, ContinuousLocation  # noqa: E402
 
 RD = "EPSG:28992"
@@ -251,3 +251,25 @@ def test_raster_grid_follows_point(dataset):
     )
     with pytest.raises(ValueError, match="different coordinate"):
         Drop(model).position = (125, 240)
+
+
+def test_road_graph():
+    """Roads connect where they cross, and the shortest of two parallel ones is kept."""
+    nx = pytest.importorskip("networkx")
+    from mesa.discrete_space import Network  # noqa: PLC0415
+
+    main = LineString([(0, 0), (10, 0)])
+    side = LineString([(5, -5), (5, 5)])
+    detour = LineString([(5, 5), (8, 8), (10, 0)])
+    direct = LineString([(5, 5), (10, 0)])
+    apart = LineString([(50, 50), (60, 60)])
+    graph = road_graph([main, side, detour, direct, apart])
+    assert set(graph) == {(0, 0), (5, 0), (10, 0), (5, -5), (5, 5)}
+    assert graph.edges[(5, 5), (10, 0)]["line"].equals(direct)
+    route = nx.shortest_path_length(graph, (0, 0), (5, 5), weight="length")
+    assert route == pytest.approx(10)
+
+    roads = Network(graph, layout={n: n for n in graph}, random=random.Random(1))
+    assert roads.find_nearest_cell((9, 1)).coordinate == (10, 0)
+    with pytest.raises(ValueError, match="no roads"):
+        road_graph([])

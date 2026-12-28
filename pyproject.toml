@@ -55,6 +55,7 @@ network = [
 # Rasters are read from an open rasterio dataset, so rasterio is up to the user
 geo = [
   "geopandas",
+  "networkx",
   "shapely>=2.1",
 ]
 viz = [

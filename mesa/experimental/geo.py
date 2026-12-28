@@ -1,4 +1,4 @@
-"""Geographic data in Mesa's own spaces.
+"""Geographic data in Mesa's own spaces: regions, rasters and roads.
 
 Needs ``pip install mesa[geo]``. There is no geographic agent class. An agent says
 where it is with locations, as in any other model::
@@ -20,6 +20,7 @@ Which one to use:
 - ``RegionSpace``: polygons that agents are in, such as districts.
 - ``Raster``: values that agents look up at a point, such as elevation. Use
   ``Raster.to_grid`` if agents live in its cells.
+- ``road_graph``: a graph of roads, to make a ``Network`` with and to find routes in.
 
 Reproject data when you load it: all spaces of a model that belong together need the
 same coordinate reference system (CRS), in a unit you can measure distances in, such
@@ -47,10 +48,11 @@ from mesa.exceptions import SpaceException
 
 if TYPE_CHECKING:
     import geopandas as gpd
+    import networkx as nx
     from shapely import Geometry
 
 
-__all__ = ["Raster", "RegionCell", "RegionSpace"]
+__all__ = ["Raster", "RegionCell", "RegionSpace", "road_graph"]
 
 
 class RegionCell(Cell):
@@ -329,3 +331,41 @@ class Raster:
         for name, array in self.layers.items():
             grid.add_property_layer(name, array)
         return grid
+
+
+def road_graph(lines: Iterable[Geometry]) -> nx.Graph:
+    """Return a graph of roads, with a node where they meet, cross or end.
+
+    A node is the ``(x, y)`` of that point, so the nodes are their own layout::
+
+        graph = road_graph(gdf.geometry)
+        self.roads = Network(graph, layout={n: n for n in graph}, random=self.random)
+
+    An edge has its shape as ``line``, a LineString in either direction, and its
+    ``length``. Use that to find routes, as in
+    ``nx.shortest_path(graph, a, b, weight="length")``.
+
+    Args:
+        lines: shapely LineStrings or MultiLineStrings
+
+    Notes:
+        Lines that cross are connected, also where one is a bridge over the other.
+        Roads only connect where they really meet, so a small gap in the data
+        separates them. The graph is the largest part that is connected, and has the
+        shortest of several roads between the same two nodes. Loops are left out.
+
+    Raises:
+        ValueError: if there are no roads
+    """
+    import networkx as nx  # noqa: PLC0415
+
+    graph = nx.Graph()
+    noded = shapely.node(shapely.union_all(np.array(list(lines), dtype=object)))
+    for line in shapely.get_parts(noded):
+        start, end = line.coords[0], line.coords[-1]
+        old = graph.get_edge_data(start, end)
+        if start != end and (old is None or line.length < old["length"]):
+            graph.add_edge(start, end, line=line, length=line.length)
+    if not graph:
+        raise ValueError("There are no roads: a graph needs at least one line.")
+    return graph.subgraph(max(nx.connected_components(graph), key=len)).copy()
