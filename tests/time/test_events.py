@@ -1430,6 +1430,35 @@ class TestEventGeneratorExceptions:
         assert gen.state is EventGeneratorState.CANCELED
         assert gen.next_scheduled_time is None
 
+    @pytest.mark.parametrize(
+        ("actions", "state", "next_time"),
+        [
+            (["cancel"], EventGeneratorState.CANCELED, None),
+            (["pause"], EventGeneratorState.PAUSED, None),
+            (["pause", "resume"], EventGeneratorState.ACTIVE, 2),
+        ],
+    )
+    def test_interval_error_keeps_a_changed_state(
+        self, setup, actions, state, next_time
+    ):
+        """An interval that raises doesn't undo its own pause, cancel or resume."""
+        model, fn = setup
+        fail = iter([True])
+
+        def interval(model):
+            if next(fail, False):
+                for action in actions:
+                    getattr(gen, action)()
+                raise RuntimeError("boom")
+            return 1.0
+
+        gen = model.schedule_recurring(fn, Schedule(start=1, interval=interval))
+        with pytest.raises(RuntimeError, match="boom"):
+            model.run_until(1)
+
+        assert gen.state is state
+        assert gen.next_scheduled_time == next_time
+
     def test_interval_error_fails_the_generator(self, setup):
         model, fn = setup
         intervals = iter([1.0])
