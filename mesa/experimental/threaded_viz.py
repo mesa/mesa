@@ -2,32 +2,19 @@
 
 The design comes from https://github.com/mesa/mesa/discussions/4484.
 
-The model thread is the only one that touches the model. Each time the model's time
-is about to move on, it puts one entry in a bounded queue, with what each component
-needs to draw the state at that time. Solara takes entries from the queue at its own
-pace and draws them, so all components always show the same time, and none is drawn
-while events at that time still have to run.
+Only the model thread uses the model. Each time the model's time is about to move on,
+it puts an entry in the queue with what each component needs to draw that time. Solara
+takes the entries at its own pace. When the queue is full, the model waits, so pausing
+only means that Solara stops taking entries.
 
-When the queue is full, the model waits. Pausing therefore only means that Solara
-stops taking entries, and a single step means that it takes one. There is an entry at
-the start and after each time unit, and one for each time in between at which something
-happened.
+A component has two halves, one for each thread:
 
-A model can make a copy of itself and run it, for example to compare two plans. The
-copy isn't shown, and doesn't wait for Solara.
-
-A component has two halves, so that it can work on both threads:
-
-- ``connect(model)`` is called once on the model thread. It returns a function
-  without arguments that is called for every entry and returns the component's
-  part of it. This part may not refer to anything the model still changes.
-  The function is called once all events at a time have run, not for each event.
-  It can be called twice for the last time, so it shouldn't count its own calls.
-- ``draw(history)`` is called by Solara with the parts of the last ``window``
-  entries, or of all of them if ``window`` is None. All parts of a run are then
-  kept, so they should be small. It can get the same part
-  again, so it shouldn't change it. All browser sessions draw with the same
-  component, so it shouldn't keep a chart or a widget on ``self`` either.
+- ``connect(model)`` is called once on the model thread. It returns a function that is
+  called for every entry and returns what to keep for it. That may not refer to
+  anything the model still changes.
+- ``draw(history)`` is called by Solara with what was kept for the last ``window``
+  entries, or for all of them if ``window`` is None. All browser sessions use the same
+  component, so it shouldn't keep a chart or a widget on ``self``.
 
 Example:
     >>> from mesa.examples.basic.boltzmann_wealth_model.model import (
@@ -45,18 +32,16 @@ Example:
 
 from __future__ import annotations
 
-import collections
 import functools
+import queue
 import threading
 import traceback
 from collections.abc import Callable
 from typing import Any, Protocol
 
-import pyarrow as pa
 import solara
 from matplotlib.figure import Figure
 
-from mesa.experimental.data_collection import ModelState
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
@@ -92,18 +77,15 @@ class LinePlot:
         self.window = window
 
     def connect(self, model):
-        """Take a snapshot of the attributes for each entry."""
-        # Without a type, an attribute that is 0 first could not be 0.5 later
-        schema = dict.fromkeys(self.attributes, float)
-        dataset = ModelState("plot", model, list(self.attributes), schema=schema)
-        return lambda: dataset.take_snapshot(model.time)
+        """Read the attributes for each entry."""
+        return lambda: (model.time, *(getattr(model, a) for a in self.attributes))
 
     def draw(self, history):
         """Draw the lines."""
-        data = pa.Table.from_batches(history).to_pandas()
+        time, *lines = zip(*history)
         ax = Figure().add_subplot()
-        for name in self.attributes:
-            ax.plot(data["time"], data[name], label=name)
+        for name, line in zip(self.attributes, lines):
+            ax.plot(time, line, label=name)
         ax.set_xlabel("time")
         ax.legend()
         solara.FigureMatplotlib(ax.figure, format="png")
@@ -155,9 +137,11 @@ class ModelRun:
     """A model on its own thread, and the queue between it and the display.
 
     Attributes:
-        error: the exception that ended the run, if any.
         time: the model time of the entry that is shown, or None before the first.
-        taken: how many entries came from the queue.
+        taken: how many entries were taken from the queue.
+        history: what to draw for each component.
+        finished: whether the model has ended and all its entries were taken.
+        error: the exception that ended the model, if any.
     """
 
     def __init__(
@@ -173,21 +157,17 @@ class ModelRun:
             components: the components that need data from the model.
             queue_size: how many entries the model can be ahead of the display.
         """
-        if queue_size < 1:
-            raise ValueError(f"queue_size must be at least 1, got {queue_size}")
-        self.error: Exception | None = None
         self.time: float | None = None
         self.taken = 0
+        self.history: list[list[Any]] = [[] for _ in components]
+        self.finished = False
+        self.error: Exception | None = None
         self._make_model = make_model
         self._components = components
-        self._queue_size = queue_size
-        self._history = [collections.deque(maxlen=c.window) for c in components]
-        # Not a queue.Queue, because closing one while a thread waits for it
-        # needs Python 3.13. The condition guards everything below.
-        self._changed = threading.Condition()
-        self._queue: collections.deque[tuple[float, list[Any]]] = collections.deque()
+        self._lock = threading.Lock()
+        self._queue = queue.SimpleQueue()  # ends with None
+        self._room = threading.Semaphore(queue_size - 1)
         self._closed = False
-        self._ended = False
 
     def start(self) -> Callable[[], None]:
         """Start the model thread and return the function that ends it."""
@@ -195,11 +175,10 @@ class ModelRun:
         return self.close
 
     def close(self) -> None:
-        """Stop the model at the next entry, which ends its thread."""
-        with self._changed:
-            self._closed = True
-            self._queue.clear()
-            self._changed.notify_all()
+        """Stop the model at its next entry, and don't let ``take`` wait for it."""
+        self._closed = True
+        self._room.release()
+        self._queue.put(None)
 
     def _run(self) -> None:
         try:
@@ -207,89 +186,49 @@ class ModelRun:
             takes = [component.connect(model) for component in self._components]
 
             def put_entry(signal=None):
-                # A copy of the model has these handlers too, and isn't shown
+                # A copy that the model makes of itself has this handler too
                 if signal is not None and signal.owner is not model:
                     return
-                if not self._put(model.time, [take() for take in takes]):
+                if not self._closed:
+                    self._queue.put((model.time, [take() for take in takes]))
+                    self._room.acquire()
+                if self._closed:
                     model.stop()
 
-            # The model waits in here when the queue is full. Everything at the
-            # current time has run and time hasn't moved yet, so its state is complete.
+            # Everything at the current time has run then, and time hasn't moved yet
             model.observe("model", ModelSignals.TIME_ADVANCING, put_entry)
-
             while not model.stopped:
                 model.run_for(1)
             put_entry()  # time doesn't move on from the last state
         except Exception as error:
             traceback.print_exception(error)
             self.error = error
-        finally:
-            with self._changed:
-                self._ended = True
-                self._changed.notify_all()
+        self._queue.put(None)
 
-    def _put(self, time: float, parts: list[Any]) -> bool:
-        """Add an entry and wait for room for the next, or return False if closed."""
-        with self._changed:
-            if self._closed:
+    def take(self) -> bool:
+        """Wait for the next entry and show it, or return False if there is none."""
+        with self._lock:  # so that two clicks can't change the order of the entries
+            entry = self._queue.get()
+            if entry is None:
+                self.finished = True
+                self._queue.put(None)  # for the next take
                 return False
-            self._queue.append((time, parts))
-            self._changed.notify_all()
-            self._changed.wait_for(
-                lambda: self._closed or len(self._queue) < self._queue_size
-            )
-            return not self._closed
-
-    def take(self, wait: bool = False) -> bool:
-        """Show the next entry from the queue.
-
-        Args:
-            wait: wait for the model if the queue is empty.
-
-        Returns:
-            Whether there was an entry.
-        """
-        with self._changed:
-            if wait:
-                self._changed.wait_for(
-                    lambda: self._queue or self._ended or self._closed
-                )
-            if not self._queue:
-                return False
-            time, parts = self._queue.popleft()
-            # A handler of TIME_ADVANCING can stop the model, and then there are two
-            # entries for the last time.
-            replace = time == self.time
-            for history, part in zip(self._history, parts):
-                if replace:
-                    history.pop()
-                history.append(part)
-            self.time = time
+            self.time, parts = entry
             self.taken += 1
-            self._changed.notify_all()
-            return True
-
-    def get_history(self) -> list[list[Any]]:
-        """Return the parts to draw for each component."""
-        with self._changed:
-            return [list(history) for history in self._history]
-
-    @property
-    def finished(self) -> bool:
-        """Whether the model has ended and its last entry is shown."""
-        with self._changed:
-            return self._ended and not self._queue
+            # A new list, because Solara may be drawing the old one
+            self.history = [
+                [*old, part][-(component.window or 0) :]
+                for component, old, part in zip(self._components, self.history, parts)
+            ]
+        self._room.release()
+        return True
 
 
 @solara.component
 def _Entries(run: ModelRun, components: list[Component], taken: int):
-    """Draw what was shown so far.
-
-    Separate from the controls, because Solara only draws a component again when an
-    argument changes. ``taken`` only changes when another entry is shown.
-    """
+    """Draw the components again when ``taken`` changes, and not for every click."""
     with solara.Columns():
-        for component, history in zip(components, run.get_history()):
+        for component, history in zip(components, run.history):
             component.draw(history)
 
 
@@ -300,23 +239,17 @@ def ThreadedViz(
     model_params: dict[str, Any] | None = None,
     *,
     play_interval: int = 100,
-    queue_size: int = 4,
 ):
     """Show a model that runs on its own thread.
 
     Args:
-        make_model: creates the model, at the start and on every reset. Each
-            browser session gets its own model. It is called with the current value
-            of each of the ``model_params`` as keyword arguments, so for a model with
-            a ``Scenario`` it also creates the scenario. After a reset the old model still
-            finishes the step it is in, so more than one model can run at the same
-            time. They shouldn't write to the same file.
+        make_model: creates the model, at the start and on every reset, with the value
+            of each of the ``model_params`` as keyword arguments. After a reset the old
+            model still finishes its step, so two models can run at the same time.
         components: what to show.
         model_params: parameters of the model, in the same form as for ``SolaraViz``.
             A changed value is used from the next reset.
-        play_interval: how long to wait after drawing an entry before showing the
-            next, in milliseconds.
-        queue_size: how many entries the model can be ahead of the display.
+        play_interval: milliseconds to wait between two entries.
     """
     inputs, fixed = split_model_params(model_params or {})
     values, set_values = solara.use_state(
@@ -327,41 +260,31 @@ def ThreadedViz(
     _, redraw = solara.use_state(0)
 
     run = solara.use_memo(
-        lambda: ModelRun(
-            functools.partial(make_model, **values),
-            components,
-            queue_size,
-        ),
-        [resets],
+        lambda: ModelRun(functools.partial(make_model, **values), components), [resets]
     )
     solara.use_effect(run.start, [run])
     drawn = solara.use_memo(threading.Event, [])
     solara.use_effect(drawn.set)  # after every render
 
-    def show_next(wait=False):
-        run.take(wait)
+    def show_next():
+        run.take()
         redraw(lambda count: count + 1)
 
     def step():
-        # In a thread, because waiting for the model here would block the whole page,
-        # also for Reset
-        threading.Thread(target=show_next, args=(True,), daemon=True).start()
+        # Waiting for the model here would block the whole page, also Reset
+        threading.Thread(target=show_next, daemon=True).start()
 
     def play(cancel: threading.Event):
         if run.time is None:
-            show_next(wait=True)
-        while playing.value and not cancel.wait(play_interval / 1000):
-            if run.finished:
-                playing.value = False
-                break
-            # Solara keeps drawing for as long as there is something new, and a click
-            # waits for that. So only take the next entry once this one is drawn.
+            show_next()
+        while playing.value and not run.finished:
+            # A click waits until Solara has nothing left to draw, so don't take the
+            # next entry before this one is drawn
             drawn.clear()
             show_next()
             drawn.wait(timeout=5)
+            cancel.wait(play_interval / 1000)
 
-    # Starts only after the previous one has returned, so there is never more than
-    # one, also after pausing and playing quickly.
     solara.use_thread(play, dependencies=[run, playing.value], intrusive_cancel=False)
 
     def change(name, value):
@@ -375,25 +298,24 @@ def ThreadedViz(
         with solara.Sidebar(), solara.Card("Model Parameters"):
             UserInputs(inputs, on_change=change)
 
-    finished = run.finished
     with solara.Row():
         solara.Button("Reset", color="primary", on_click=reset)
         solara.Button(
-            "❚❚" if playing.value else "▶",
+            "❚❚" if playing.value and not run.finished else "▶",
             color="primary",
             on_click=lambda: playing.set(not playing.value),
-            disabled=finished,
+            disabled=run.finished,
         )
         solara.Button(
             "Step",
             color="primary",
             on_click=step,
-            disabled=playing.value or finished,
+            disabled=playing.value or run.finished,
         )
         if run.time is not None:
             solara.Text(f"Time: {run.time:g}")
 
-    if finished and run.error is not None:
+    if run.finished and run.error is not None:
         solara.Error(f"error in model: {run.error}")
 
     if run.time is not None:
