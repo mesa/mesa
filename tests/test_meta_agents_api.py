@@ -198,6 +198,23 @@ def test_dissolve_cleans_only_target_group():
     assert group_two in meta_agents.groups_of(agent_1)
 
 
+def test_meta_agent_remove_in_time_advancing_handler_keeps_members():
+    """Refusing a meta-agent removal should not detach its members first."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    team = meta_agents.create("Team", [Agent(model), Agent(model)])
+
+    def on_advancing(signal):
+        team.remove()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(1)
+
+    assert team in model.agents
+    assert len(meta_agents.members_of(team)) == 2
+
+
 def test_deactivate_detaches_all_memberships_without_removing_entity():
     """Deactivate should clear memberships but keep the entity registered."""
     model = Model()

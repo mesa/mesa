@@ -370,6 +370,7 @@ class MetaAgents:
 
     def dissolve(self, entity: Hashable) -> MembershipView:
         """Remove an entity's memberships and delete it from the model when possible."""
+        self.model._event_list._check_unlocked()
         snapshot = self._detach_entity(entity)
         if hasattr(entity, "_remove_from_model"):
             entity._remove_from_model()
