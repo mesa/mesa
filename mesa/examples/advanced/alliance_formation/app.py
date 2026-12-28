@@ -89,10 +89,10 @@ def plot_network(model):
             y=y,
             # A categorical scheme, so a level keeps its color during the run
             color=alt.Color("level:N", scale=alt.Scale(scheme="set2"), title="Level"),
-            # A fixed domain, so a level also keeps its size. Levels go up to 5
+            # A fixed domain, so a level also keeps its size. Levels go up to 6
             size=alt.Size(
                 "level:Q",
-                scale=alt.Scale(domain=[0, 5], range=[250, 600]),
+                scale=alt.Scale(domain=[0, 6], range=[250, 600]),
                 legend=None,
             ),
             tooltip=["id:N", "level:N", "power:Q", "position:Q"],
