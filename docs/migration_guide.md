@@ -860,6 +860,15 @@ grid = Network(some_networkx_graph, random=model.random)
 agent.cell = grid[node_id]
 ```
 
+`NetworkGrid` used your own graph, so you could change that graph during a run. `Network` [makes a copy](#a-network-keeps-its-own-copy-of-the-graph), so change the network instead:
+
+| Old | New |
+| --- | --- |
+| `graph.add_node(n)` | `grid.add_cell(NetworkCell(n, position=(x, y)))` |
+| `graph.remove_node(n)` | `grid.remove_cell(grid[n])` |
+| `graph.add_edge(u, v)` | `grid.add_connection(grid[u], grid[v])` |
+| `graph.remove_edge(u, v)` | `grid.remove_connection(grid[u], grid[v])` |
+
 `ContinuousSpace` moved to `mesa.experimental.continuous_space` and is still experimental. Agents subclass `ContinuousSpaceAgent`, get their position when they are created, and move by setting it:
 
 ```python
