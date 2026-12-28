@@ -1856,7 +1856,6 @@ def test_large_radius_neighborhood():
     cells = [Cell((i,), random=random.Random(42)) for i in range(2000)]
     for left, right in itertools.pairwise(cells):
         left.connect(right)
-        right.connect(left)
 
     assert set(cells[0].get_neighborhood(radius=1500)) == set(cells[1:1501])
     with_center = cells[0].get_neighborhood(radius=5000, include_center=True)
