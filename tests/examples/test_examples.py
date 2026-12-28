@@ -33,7 +33,7 @@ from mesa.examples.advanced.epstein_civil_violence.agents import (
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
-from mesa.examples.advanced.wolf_sheep.agents import Sheep, Wolf
+from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
