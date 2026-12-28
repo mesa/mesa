@@ -1,98 +1,130 @@
-<p align="center"><em>Mesa 4 is in active development! Checkout our latest <a href="https://github.com/mesa/mesa/releases">pre-releases</a> and <a href="https://github.com/mesa/mesa/issues/3132">issue tracker</a>.</em></p>
-
 # Mesa: Agent-based modeling in Python
 
-|         | |
-|---------| --- |
-| CI/CD   | [![GitHub Actions build status](https://github.com/mesa/mesa/workflows/build/badge.svg)](https://github.com/mesa/mesa/actions) [![Coverage status](https://codecov.io/gh/mesa/mesa/branch/main/graph/badge.svg)](https://codecov.io/gh/mesa/mesa) |
-| Package | [![PyPI - Version](https://img.shields.io/pypi/v/mesa.svg?logo=pypi&label=PyPI&logoColor=gold)](https://pypi.org/project/Mesa/) [![PyPI - Downloads](https://img.shields.io/pypi/dm/mesa.svg?color=blue&label=Downloads&logo=pypi&logoColor=gold)](https://pypi.org/project/Mesa/) [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/mesa.svg?logo=python&label=Python&logoColor=gold)](https://pypi.org/project/Mesa/) |
-| Meta    | [![linting and formatting - Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff) [![Hatch project](https://img.shields.io/badge/%F0%9F%A5%9A-Hatch-4051b5.svg)](https://github.com/pypa/hatch) [![SPEC 0 — Minimum Supported Dependencies](https://img.shields.io/badge/SPEC-0-green?labelColor=%23004811&color=%235CA038)](https://scientific-python.org/specs/spec-0000/) |
-| Chat    | [![chat](https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/UUGJvdtEJu) |
-| Cite    | [![DOI](https://joss.theoj.org/papers/10.21105/joss.07668/status.svg)](https://doi.org/10.21105/joss.07668) |
+[![PyPI](https://img.shields.io/pypi/v/mesa.svg)](https://pypi.org/project/mesa/) [![Build](https://github.com/mesa/mesa/actions/workflows/build_lint.yml/badge.svg)](https://github.com/mesa/mesa/actions/workflows/build_lint.yml) [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/UUGJvdtEJu) [![DOI](https://joss.theoj.org/papers/10.21105/joss.07668/status.svg)](https://doi.org/10.21105/joss.07668)
 
-Mesa allows users to quickly create agent-based models using built-in
-core components (such as spatial grids and event scheduling) or
-customized implementations; visualize them using a browser-based
-interface; and analyze their results using Python's data analysis
-tools. Its goal is to be the Python-based alternative to NetLogo,
-Repast, or MASON.
+Mesa is an open-source Python library for agent-based modeling (ABM): simulating how the actions and interactions of individual agents, such as people, animals or companies, shape a complex system. Build models from core components like spatial grids, agent activation and event scheduling, visualize them in your browser, and analyze the results with Python's data analysis tools.
 
-![A screenshot of the WolfSheep Model in Mesa](https://raw.githubusercontent.com/mesa/mesa/main/docs/images/wolf_sheep.png)
+If you know NetLogo, Repast or MASON: Mesa is for the same kind of models, written in Python.
 
-*Above: A Mesa implementation of the WolfSheep model, this
-can be displayed in browser windows or Jupyter. An online demo is [available here](https://py.cafe/app/EwoutH/mesa-solara-basic-examples).*
+[Getting started](https://mesa.readthedocs.io/stable/getting_started.html) · [Examples](https://mesa.readthedocs.io/stable/examples.html) · [Documentation](https://mesa.readthedocs.io/stable/) · [Discussions](https://github.com/mesa/mesa/discussions) · [Discord](https://discord.gg/UUGJvdtEJu)
+
+![The Wolf-Sheep model running in the browser, with controls, the meadow and a population plot](https://raw.githubusercontent.com/mesa/mesa/main/docs/images/wolf_sheep.png)
+
+## Try it
+
+```bash
+pip install -U "mesa[rec]"
+solara run mesa.examples.advanced.wolf_sheep.app
+```
+
+This opens the Wolf-Sheep model in your browser. To make your own, follow the [first model tutorial](https://mesa.readthedocs.io/stable/tutorials/0_first_model.html).
+
+`[rec]` adds the recommended dependencies for visualization and networks; `pip install -U mesa` installs only the core.
+
+## What a model looks like
+
+Agents and models are Python classes. This is a compact Wolf-Sheep model: sheep eat grass, wolves eat sheep, and both need energy to survive.
+
+```python
+import mesa
+import numpy as np
+from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
+
+
+class Animal(CellAgent):
+    def __init__(self, model, cell, energy=10):
+        super().__init__(model)
+        self.cell = cell
+        self.energy = energy
+
+    def step(self):
+        self.cell = self.cell.neighborhood.select_random_cell()
+        self.energy += self.eat() - 1
+        if self.energy < 0:
+            self.remove()
+        elif self.random.random() < self.birth_rate:
+            self.energy /= 2  # shared with the newborn
+            type(self)(self.model, self.cell, self.energy)
+
+
+class Sheep(Animal):
+    birth_rate = 0.04
+
+    def eat(self):
+        grass = self.model.grass[self.cell.coordinate]
+        self.model.grass[self.cell.coordinate] = 0
+        return 4 * grass
+
+
+class Wolf(Animal):
+    birth_rate = 0.05
+
+    def eat(self):
+        sheep = [a for a in self.cell.agents if isinstance(a, Sheep)]
+        if not sheep:
+            return 0
+        self.random.choice(sheep).remove()
+        return 20
+
+
+class WolfSheep(mesa.Model):
+    def __init__(self, rng=None):
+        super().__init__(rng=rng)
+        self.grid = OrthogonalMooreGrid((40, 40), torus=True, random=self.random)
+        self.grass = np.ones((40, 40))
+        for species, number in [(Sheep, 200), (Wolf, 40)]:
+            for _ in range(number):
+                species(self, self.grid.all_cells.select_random_cell())
+
+    def step(self):
+        self.grass = np.minimum(self.grass + 1 / 30, 1)  # regrows in 30 steps
+        self.agents_by_type[Sheep].shuffle_do("step")
+        self.agents_by_type[Wolf].shuffle_do("step")
+
+
+model = WolfSheep(rng=42)
+for _ in range(6):
+    model.run_for(25)
+    sheep, wolves = (len(model.agents_by_type[s]) for s in (Sheep, Wolf))
+    print(f"{model.time:.0f}: {sheep} sheep, {wolves} wolves")
+```
+
+No rule describes the population as a whole, but the populations rise and fall together: more sheep feed more wolves, until there are too few sheep left and the wolves starve.
 
 ## Features
 
--   Modular components
--   Browser-based visualization
--   Built-in tools for analysis
--   Example model library
+- **Agent management:** select, group and activate agents in any order with `AgentSet`.
+- **Spaces:** square and hexagonal grids, networks, Voronoi cells and continuous space.
+- **Time and event scheduling:** regular steps, discrete events, or both in one model.
+- **Browser-based visualization:** interactive dashboards in your browser or Jupyter, written in Python.
+- **Data collection:** results as pandas DataFrames, ready for analysis.
+- **Reproducible runs:** the same seed and Mesa version give the same results.
+- **Example library:** classic models ship with Mesa, and [mesa-examples](https://github.com/mesa/mesa-examples) has many more from the community.
 
-## Using Mesa
-To install our latest stable Mesa 3 release, run:
+Extensions: [Mesa-Geo](https://github.com/mesa/mesa-geo) for GIS data and [Mesa-LLM](https://github.com/mesa/mesa-llm) for agents that use language models. Both currently require Mesa 3.
 
-```bash
-pip install -U mesa
-```
-Development of Mesa 4 has started. To install our latest Mesa 4 pre-release, use:
-```bash
-pip install -U --pre mesa
-```
+## Development
 
-Starting with Mesa 3.0, we don't install all our dependencies anymore by default.
-```bash
-# You can customize the additional dependencies you need, if you want. Available are:
-pip install -U "mesa[network,viz]"
+Mesa 3 is the stable version. Mesa 4 is being developed on the `main` branch, so the code here can differ from the version you installed.
 
-# This is equivalent to our recommended dependencies:
-pip install -U "mesa[rec]"
+| Looking for | Go to |
+|---|---|
+| What changed in each version | [Releases](https://github.com/mesa/mesa/releases) and the [migration guide](https://mesa.readthedocs.io/latest/migration_guide.html) |
+| Progress on Mesa 4 | [Tracking issue](https://github.com/mesa/mesa/issues/3132) |
+| Trying Mesa 4 | `pip install -U --pre "mesa[rec]"` and the [development docs](https://mesa.readthedocs.io/latest/) |
+| Reporting a bug | [Issues](https://github.com/mesa/mesa/issues) |
+| Questions, ideas and design discussions | [Discussions](https://github.com/mesa/mesa/discussions) |
+| Development setup and submitting a change | [Contributing guide](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md) |
+| Design principles, standards and past decisions | [Developer guide](https://mesa.readthedocs.io/latest/development/) |
 
-# To install all, including developer, dependencies:
-pip install -U "mesa[all]"
-```
-
-You can also use `pip` to install the latest GitHub version:
-
-``` bash
-pip install -U -e git+https://github.com/mesa/mesa@main#egg=mesa
-```
-
-Or any other (development) branch on this repo or your own fork:
-
-``` bash
-pip install -U -e git+https://github.com/YOUR_FORK/mesa@YOUR_BRANCH#egg=mesa
-```
-
-## Resources
-For resources or help on using Mesa, check out the following:
-
--   [Getting Started](https://mesa.readthedocs.io/stable/getting_started.html) (A collection of tutorials that will walk you through a basic model.)
--   [GSoC at Mesa — Candidates Guide](https://github.com/mesa/mesa/blob/main/docs/GSoC.md) (For candidates interested in participating in the Google Summer of Code at Mesa)
--   [Mesa Examples](https://mesa.readthedocs.io/stable/examples.html) (A repository of seminal ABMs that are part of the Mesa[rec] install and use the most current Mesa release)
--   [Docs](http://mesa.readthedocs.org/) (Mesa's documentation, API and useful snippets)
-    -   [Development version docs](https://mesa.readthedocs.io/latest/) (the latest version docs if you're using a pre-release Mesa version)
--   [Discussions](https://github.com/mesa/mesa/discussions) (GitHub threaded discussions about Mesa)
--   [Discord](https://discord.gg/UUGJvdtEJu) (Chat Forum via Discord to talk about Mesa)
-
-## Contributing to Mesa
-
-Want to join the Mesa team or just curious about what is happening with
-Mesa? You can\...
-
-> -   Join our [Discord server](https://discord.gg/UUGJvdtEJu) in which questions, issues, and
->     ideas can be (informally) discussed.
-> -   Come to a monthly dev session (you can find dev session times,
->     agendas and notes on [Mesa discussions](https://github.com/mesa/mesa/discussions)).
-> -   Just check out the code on [GitHub](https://github.com/mesa/mesa/).
-
-The best way to start is to [build a model](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md#start-with-a-model) of a problem you care about. If you run into a bug or something that's hard to do in Mesa, open an [issue](https://github.com/mesa/mesa/issues) or [discussion](https://github.com/mesa/mesa/discussions). For new features, let's agree on the problem and the design before you write the code.
-
-Our [contributing guide](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md) explains how we work and how to submit a change.
+Want to contribute? The best way to start is to [build a model](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md#start-with-a-model) of a problem you care about. For new features, let's agree on the problem and the design before you write the code.
 
 ## Citing Mesa
 
-To cite Mesa in your publication, you can refer to our peer-reviewed article in the Journal of Open Source Software (JOSS):
-- ter Hoeven, E., Kwakkel, J., Hess, V., Pike, T., Wang, B., rht, & Kazil, J. (2025). Mesa 3: Agent-based modeling with Python in 2025. Journal of Open Source Software, 10(107), 7668. https://doi.org/10.21105/joss.07668
+If you use Mesa in your research, please cite our article in the Journal of Open Source Software:
 
-Our [CITATION.cff](https://github.com/mesa/mesa/blob/main/CITATION.cff) can be used to generate APA, BibTeX and other citation formats.
+> ter Hoeven, E., Kwakkel, J., Hess, V., Pike, T., Wang, B., rht, & Kazil, J. (2025). Mesa 3: Agent-based modeling with Python in 2025. *Journal of Open Source Software*, 10(107), 7668. https://doi.org/10.21105/joss.07668
+
+Our [CITATION.cff](https://github.com/mesa/mesa/blob/main/CITATION.cff) can be used to generate APA, BibTeX and other formats.
+
+Mesa is available under the [Apache 2.0 license](https://github.com/mesa/mesa/blob/main/LICENSE).
