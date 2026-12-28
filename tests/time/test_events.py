@@ -1339,6 +1339,33 @@ class TestEventGeneratorExecution:
         model.run_for(1.5)
         assert order == ["H", "L"]
 
+    def test_order_among_events_at_the_same_time(self):
+        """Its next event counts as scheduled when the last one ran."""
+        model = Model()
+        calls = []
+
+        def single():
+            calls.append((model.time, "single"))
+
+        def recurring():
+            calls.append((model.time, "recurring"))
+
+        generator = model.schedule_recurring(recurring, Schedule(interval=1))
+        model.schedule_event(single, at=2)
+        model.run_until(2)
+        generator.priority = Priority.HIGH
+        model.schedule_event(single, at=4)
+        model.run_until(4)
+
+        assert calls == [
+            (1, "recurring"),
+            (2, "single"),
+            (2, "recurring"),
+            (3, "recurring"),
+            (4, "recurring"),
+            (4, "single"),
+        ]
+
 
 class TestEventGeneratorIntrospection:
     def test_next_scheduled_time(self, setup):

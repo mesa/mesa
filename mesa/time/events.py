@@ -407,7 +407,8 @@ class EventGenerator:
         self.function_kwargs = function_kwargs if function_kwargs else {}
 
         self._state: EventGeneratorState = EventGeneratorState.PENDING
-        self._current_event: Event | None = None
+        self._event: Event | None = None  # the last one scheduled, used again
+        self._current_event: Event | None = None  # the same one, while it is queued
         self._execution_count: int = 0
 
     @property
@@ -570,12 +571,17 @@ class EventGenerator:
 
     def _schedule_next(self, time: float) -> None:
         """Schedule the next event at the given time."""
-        self._current_event = Event(
-            time,
-            self._execute_and_reschedule,
-            priority=self.priority,
-        )
-        self.model._event_list.add_event(self._current_event)
+        event = self._event
+        if event is None or event.CANCELED:
+            event = Event(time, self._execute_and_reschedule, priority=self.priority)
+            self._event = event
+        else:
+            # It ran, so it isn't queued. This is faster than making a new event
+            event.time = time
+            event.priority = self.priority.value
+            event.unique_id = next(Event._ids)
+        self._current_event = event
+        self.model._event_list.add_event(event)
 
     def _end(self, state: EventGeneratorState) -> None:
         """Move to a final state, dropping any scheduled execution."""
