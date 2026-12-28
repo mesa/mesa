@@ -549,6 +549,36 @@ def test_file_recorders_write_in_batches(tmp_path, recorder_class):
     assert data.to_pandas()["time"].tolist() == [3.0] * 5
 
 
+@pytest.mark.parametrize(
+    ("recorder_class", "buffer_size", "sizes"),
+    [
+        (JSONRecorder, None, [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]),
+        # Each write is of the whole file, so a larger file is written less often
+        (ParquetRecorder, None, [1000, 2000, 3000, 4000, 5000, 6300, 7900]),
+        (JSONRecorder, 2500, [2500, 5000, 7500]),
+        (ParquetRecorder, 2500, [2500, 5000, 7500]),
+    ],
+)
+def test_file_recorders_buffer_size(tmp_path, recorder_class, buffer_size, sizes):
+    """The rows are written once there are ``buffer_size``, or the recorder decides."""
+    model = MockModel(n=100)
+    recorder = recorder_class(model, output_dir=tmp_path, buffer_size=buffer_size)
+    data = recorder.record(model.states["agent_data"])
+    (path,) = tmp_path.iterdir()
+
+    rows_in_file = [0]
+    for _ in range(80):
+        model.run_for(1)
+        rows = len(_read_file(path))
+        if rows != rows_in_file[-1]:
+            rows_in_file.append(rows)
+
+    assert rows_in_file == [0, *sizes]
+    assert data.to_pandas()["time"].tolist() == [
+        t for t in range(80) for _ in range(100)
+    ]
+
+
 @pytest.mark.parametrize("directory", ["plain", "scenario=baseline", "model_val=1"])
 def test_parquet_recorder_ignores_partition_keys_in_path(tmp_path, directory):
     """Directory names must not add or override columns on read or rewrite."""
