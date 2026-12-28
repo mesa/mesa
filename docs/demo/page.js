@@ -9,6 +9,12 @@ status.style =
   "position:fixed; top:60%; width:100%; padding:1em; text-align:center; font-family:sans-serif; background:#fff; color:#222; z-index:9999";
 document.addEventListener("DOMContentLoaded", () => document.body.append(status));
 
+// Solara's sidebar is at least 400px wide, which covers a phone's whole screen
+const style = document.createElement("style");
+style.textContent =
+  "@media (max-width: 600px) { .v-navigation-drawer { min-width: 0 !important; width: 90vw !important; } }";
+document.head.append(style);
+
 window.WebSocket = class extends EventTarget {
   static CONNECTING = 0;
   static OPEN = 1;
