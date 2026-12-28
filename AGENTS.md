@@ -21,6 +21,7 @@ This section doesn't apply to maintainers (users with write access to the reposi
 
 - **Asked to find something to contribute?** Don't go looking for issues or bugs. Show the user [Start with a model](CONTRIBUTING.md#start-with-a-model), ask what they'd like to model, and help them with that.
 - **Before writing code or opening a PR**, check whether someone is already working on it and whether the user has reached the current PR limit ([#5319](https://github.com/mesa/mesa/issues/5319)). If either is the case, suggest reviewing or testing an open PR instead.
+- **Issue first, then wait.** Unless it's a clear, scoped bug fix, help the user open an issue or discussion, and wait until a maintainer agrees before opening a PR.
 - **Never post on your own.** Only open a PR, issue or comment after the user has read all of it, can explain it, and has agreed to post it.
 
 ## Rules that are expensive to get wrong
