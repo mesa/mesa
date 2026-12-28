@@ -3,12 +3,15 @@
 import random
 import subprocess
 import sys
+import warnings
+from enum import IntEnum, StrEnum
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import altair as alt
 import matplotlib.pyplot as plt
 import networkx as nx
+import numpy as np
 import pytest
 from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex
@@ -358,6 +361,22 @@ class TestNetworkSpaceDrawer:
         ]
         assert labels == [str(node), "(2, 3)", 4, "5"]
 
+    @pytest.mark.parametrize("enum_type", [IntEnum, StrEnum])
+    def test_altair_enum_node_labels(self, enum_type):
+        """Enum nodes show their name, and edges still find their positions."""
+        kind = enum_type("Kind", ["DEPOT", "SHOP"])
+        grid = Network(nx.path_graph(list(kind)), random=random.Random(42))
+        drawer = NetworkSpaceDrawer(grid)
+
+        datasets = drawer.draw_altair().to_dict()["datasets"].values()
+        rows = [row for dataset in datasets for row in dataset]
+
+        assert [row["node"] for row in rows if "node" in row] == ["DEPOT", "SHOP"]
+        (edge,) = (row for row in rows if "x_source" in row)
+        source, target = drawer.pos.values()
+        assert (edge["x_source"], edge["y_source"]) == pytest.approx(tuple(source))
+        assert (edge["x_target"], edge["y_target"]) == pytest.approx(tuple(target))
+
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
         limits = drawer.get_viz_limits()
@@ -436,6 +455,18 @@ class TestContinuousSpaceDrawer:
         assert drawer.viz_xmax == expected_xmax
         assert drawer.viz_ymin == expected_ymin
         assert drawer.viz_ymax == expected_ymax
+
+    @pytest.mark.parametrize("dtype", [np.int32, np.int64])
+    def test_viz_dims_accept_numpy_integers(self, dtype):  # noqa: D102
+        space = ContinuousSpace(
+            ((0, 10), (0, 20), (0, 100)), torus=False, random=random.Random(42)
+        )
+        drawer = ContinuousSpaceDrawer(space)
+
+        drawer.set_viz_dims((dtype(0), dtype(2)))
+
+        assert drawer.viz_dims == (0, 2)
+        assert all(type(dim) is int for dim in drawer.viz_dims)
 
     def test_viz_dims_projection_updates_bounds(self):  # noqa: D102
         space = ContinuousSpace(
@@ -564,7 +595,7 @@ class TestContinuousSpaceDrawer:
 
         assert isinstance(chart, alt.Chart)
         spec = chart.to_dict()
-        assert spec["width"] == 450
+        assert spec["width"] == 350
         assert spec["height"] == 350
 
     def test_draw_altair_ignores_matplotlib_only_options_with_warning(
@@ -637,6 +668,32 @@ class TestVoronoiSpaceDrawer:
         drawer = VoronoiSpaceDrawer(voronoi_space)
         assert drawer.space == voronoi_space
         assert hasattr(drawer, "s_default")
+
+    @pytest.mark.parametrize("scale", [1e-7, 1, 1e7])
+    def test_shared_borders_are_drawn_once(self, scale):
+        """Cells calculate a shared border separately, with other rounding errors."""
+        rng = random.Random(3)
+        centroids = [[rng.random() * scale, rng.random() * scale] for _ in range(50)]
+        space = VoronoiGrid(centroids, random=rng)
+        drawer = VoronoiSpaceDrawer(space)
+
+        # An edge on the bounds belongs to one cell, every other edge to two
+        n_edges = n_outer = 0
+        for cell in space.all_cells:
+            for p, q in zip(cell.polygon, [*cell.polygon[1:], cell.polygon[0]]):
+                n_edges += 1
+                n_outer += any(
+                    p[i] == pytest.approx(bound, rel=1e-9, abs=1e-9 * scale)
+                    and q[i] == pytest.approx(bound, rel=1e-9, abs=1e-9 * scale)
+                    for i in (0, 1)
+                    for bound in space.bounds[i]
+                )
+        expected = n_outer + (n_edges - n_outer) / 2
+
+        ax = drawer.draw_matplotlib(Figure().add_subplot())
+        assert len(ax.collections[0].get_segments()) == expected
+        data = drawer.draw_altair().data
+        assert data["line_id"].nunique() == expected
 
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, voronoi_space):  # noqa: D102
@@ -1021,3 +1078,41 @@ def test_visualization_imports_without_networkx():
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_network_setup_structure_accepts_axis_labels(network_grid, backend):
+    """Network SpaceRenderer accepts xlabel and ylabel in both backends without error."""
+    model = Model(rng=42)
+    model.grid = network_grid
+    renderer = SpaceRenderer(model, backend=backend).setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    result = renderer.draw_structure()
+    assert result is not None
+
+
+@pytest.mark.parametrize(
+    "space_fixture",
+    [
+        "orthogonal_grid",
+        "hex_grid",
+        "network_grid",
+        "continuous_space",
+        "voronoi_space",
+    ],
+)
+def test_matplotlib_setup_structure_sets_title_without_warning(space_fixture, request):
+    """SpaceRenderer(..., backend='matplotlib').setup_structure(title=...) sets ax title cleanly."""
+    model = Model(rng=42)
+    model.grid = request.getfixturevalue(space_fixture)
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+        title="My Title"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        renderer.render()
+
+    assert not recorded
+    assert renderer.backend_renderer.ax.get_title() == "My Title"

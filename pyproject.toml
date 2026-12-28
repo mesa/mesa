@@ -85,7 +85,7 @@ docs = [
   "pydata_sphinx_theme",
   "seaborn",
   "myst-nb",
-  "myst-parser",  # Markdown in Sphinx
+  "myst-parser>=5.1",  # Markdown in Sphinx
   "sphinx-copybutton", # Add a copy option in docs
 ]
 
@@ -98,7 +98,7 @@ repository = "https://github.com/mesa/mesa"
 doctest_optionflags = ["ELLIPSIS", "NORMALIZE_WHITESPACE"]
 
 [tool.codespell]
-ignore-words-list = ["ist", "hart", "nD"]
+ignore-words-list = ["ist", "hart", "nD", "thron"]
 
 [tool.coverage.run]
 source = ["."]

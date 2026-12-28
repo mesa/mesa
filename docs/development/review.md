@@ -65,6 +65,7 @@ Warm feedback is specific. It doesn't mean avoiding disagreement or lowering the
 - **Give one clear next step.** Ask for the smallest change or piece of evidence that moves the review forward. When several changes are needed, number them.
 - **Separate required from optional.** Label what blocks approval and what is a suggestion or follow-up idea. Interesting cleanup shouldn't hold up a focused change ([#2430](https://github.com/mesa/mesa/issues/2430)).
 - **Consolidate asks.** Check the whole diff and earlier comments before asking for more, and give one current list rather than requests scattered across reviews.
+- **Suggest exact edits inline.** If you know the exact replacement for a few lines in the diff, post it as a [suggested change](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/commenting-on-a-pull-request), as part of the same review. Keep reasoning and design questions in the main review text.
 - **Acknowledge uncertainty.** Say when you're unsure, invite correction, and name the evidence that would settle the question.
 - **Praise specifically.** Point to a useful test, a clear explanation, or a good design choice. It shows what worked, and that we read the change.
 

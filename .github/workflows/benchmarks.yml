@@ -24,72 +24,39 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
-      - name: Add project directory to PYTHONPATH
-        run: echo "PYTHONPATH=$PYTHONPATH:$(pwd)" >> $GITHUB_ENV
       - name: Install uv
         run: pip install uv
       - name: Install dependencies
         run: uv pip install --system numpy pandas tqdm tabulate matplotlib solara networkx scipy pyarrow
 
-      # Benchmarks on main
-      - name: Checkout main branch
+      # As in the tests, the PR is merged into main first. Otherwise a branch that is
+      # behind main would be compared with changes that it doesn't have.
+      - name: Checkout the PR, merged into main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
-          repository: mesa/mesa
+          path: pr
+          fetch-depth: 2
           persist-credentials: false
-      - name: Install Mesa
-        run: pip install --no-deps .
-      - name: Run benchmarks on main branch
-        working-directory: benchmarks
-        run: python global_benchmark.py
-      - name: Fingerprint the examples on main branch
-        working-directory: benchmarks
+      - name: Put the version of main that it was merged into next to it
+        run: git -C pr worktree add ../main HEAD^1
+
+      - name: Time both versions in turns and compare them
+        run: python pr/benchmarks/compare_timings.py main pr > benchmark_output.txt
+
+      - name: Fingerprint the examples on main
+        working-directory: main/benchmarks
         # An example that fails on main shouldn't stop the benchmarks
         run: python fingerprint.py fingerprints_main.json || true
-
-      # Upload main benchmarks, then checkout PR
-      - name: Upload benchmark results
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: timings-main
-          path: |
-            benchmarks/timings_1.pickle
-            benchmarks/fingerprints_main.json
-      - name: Checkout PR branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          fetch-depth: 0
-          persist-credentials: false
-          clean: false
-      - name: Install Mesa of the PR branch
-        run: pip install --no-deps .
-      - name: Download benchmark results
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: timings-main
-          path: benchmarks
-
-      # Run benchmarks on PR and compare
-      - name: Run benchmarks on PR branch
-        working-directory: benchmarks
-        run: python global_benchmark.py
-      - name: Run compare timings
-        working-directory: benchmarks
-        run: python compare_timings.py > benchmark_output.txt
       - name: Compare the examples' seeded results
-        working-directory: benchmarks
-        # The branch may not have the script yet, or an example may fail
+        working-directory: pr/benchmarks
+        # An example may fail
         run: |
-          python fingerprint.py fingerprints_pr.json --compare fingerprints_main.json >> benchmark_output.txt \
-            || printf "\nThe seeded results of the examples could not be compared.\n" >> benchmark_output.txt
+          python fingerprint.py fingerprints_pr.json --compare ../../main/benchmarks/fingerprints_main.json >> ../../benchmark_output.txt \
+            || printf "\nThe seeded results of the examples could not be compared.\n" >> ../../benchmark_output.txt
 
       # Save benchmark results for the comment workflow
       - name: Upload benchmark comparison
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: benchmark-results
-          path: |
-            benchmarks/benchmark_output.txt
+          path: benchmark_output.txt

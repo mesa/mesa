@@ -25,6 +25,11 @@ from mesa.examples import (
     WolfSheep,
 )
 from mesa.examples.advanced.alliance_formation.model import AllianceScenario
+from mesa.examples.advanced.epstein_civil_violence.agents import (
+    Citizen,
+    CitizenState,
+    Cop,
+)
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
 from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
@@ -185,7 +190,7 @@ def test_virus_on_network_spreads_from_start_of_tick():
     for _ in range(10):
         infected = {a for a in model.agents if a.state is State.INFECTED}
         susceptible = {a for a in model.agents if a.state is State.SUSCEPTIBLE}
-        model.step()
+        model.run_for(1)
         for agent in susceptible:
             if agent.state is not State.SUSCEPTIBLE:
                 assert any(n in infected for n in agent.cell.neighborhood.agents)
@@ -294,13 +299,22 @@ def test_pd_grid_first_step_copies_best_neighbor():
             for other in agent.cell.neighborhood.agents
         )
 
-    model.step()
+    model.run_for(1)
 
     for agent in model.agents:
         players = [*agent.cell.neighborhood.agents, agent]
         best = max(payoff(player) for player in players)
         best_moves = {start[p] for p in players if payoff(p) == best}
         assert agent.move in best_moves
+
+
+def test_pd_grid_shows_cooperation_by_default():
+    """With the default parameters, cooperation spreads over most of the grid."""
+    model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42))
+    model.run_for(40)
+
+    cooperating = model.datacollector.get_model_vars_dataframe()["Cooperating_Agents"]
+    assert cooperating.iloc[-1] > 0.5 * len(model.agents)
 
 
 def test_pd_grid():  # noqa: D103
@@ -383,6 +397,18 @@ def test_wolf_sheep():  # noqa: D103
     assert ref() is None
 
 
+def test_wolf_sheep_app_draws_animals_at_their_position():
+    """An animal is as far from the middle of its patch as it is in the meadow."""
+    from mesa.examples.advanced.wolf_sheep import app  # noqa: PLC0415
+
+    model = WolfSheep(scenario=WolfSheepScenario(rng=42))
+    model.run_for(5)
+    for animal in [*model.agents_by_type[Sheep], *model.agents_by_type[Wolf]]:
+        portrayal = app.wolf_sheep_portrayal(animal)
+        offset = np.subtract([portrayal.x, portrayal.y], animal.cell.coordinate)
+        assert offset == pytest.approx(animal.position - animal.cell.position)
+
+
 def test_wolf_sheep_defaults_coexist():
     """Wolves and sheep should both survive with the default parameters."""
     model = WolfSheep(scenario=WolfSheepScenario(rng=42))
@@ -396,12 +422,21 @@ def test_wolf_sheep_grass_disabled():
     """Regression test for #3597: grass=False must not raise StopIteration."""
     model = WolfSheep(scenario=WolfSheepScenario(grass=False, rng=42))
     for _ in range(10):
-        model.step()
+        model.run_for(1)
     df = model.datacollector.get_model_vars_dataframe()
     assert df.shape[0] == 11
     assert "Grass" not in df.columns
     assert "Wolves" in df.columns
     assert "Sheep" in df.columns
+
+
+@pytest.mark.parametrize("grass_regrowth_time", [1, 2])
+def test_wolf_sheep_initial_grass(grass_regrowth_time):
+    """About half of the grass should start fully grown, whatever the regrowth time."""
+    scenario = WolfSheepScenario(grass_regrowth_time=grass_regrowth_time, rng=42)
+    grass = WolfSheep(scenario=scenario).agents_by_type[GrassPatch]
+    share = len(grass.select(lambda a: a.fully_grown)) / len(grass)
+    assert 0.45 < share < 0.55
 
 
 def test_alliance_formation_model():  # noqa: D103
@@ -422,12 +457,32 @@ def test_alliance_formation_model():  # noqa: D103
     assert ref() is None
 
 
+def test_tram_motion_between_events():
+    """Sample each phase on a 100 m segment with a speed cap of 10 m/s."""
+    scenario = TramScenario(
+        n_stations=2,
+        station_spacing=100,
+        cruise_speed=10,
+        acceleration_rate=2,
+        deceleration_rate=2,
+        rng=42,
+    )
+    model = TransitSystem(scenario=scenario)
+    for time, position, speed in [
+        (2.5, 6.25, 5),
+        (7.5, 50, 10),
+        (12.5, 93.75, 5),
+        (15, 100, 0),
+    ]:
+        model.run_until(time)
+        assert model.tram.position == pytest.approx(position)
+        assert model.tram.speed == pytest.approx(speed)
+
+
 def test_tram_model_reaches_every_stop_across_parameters():
     """The tram must stop exactly on each station for any app slider setting.
 
-    Guards two failures: a cruise speed the thresholds ignored, and a brake
-    point computed from cruise speed that falls outside a short segment, so
-    the rising threshold never fires and the tram runs away.
+    On short segments the tram must start braking before it reaches cruise speed.
     """
     for cruise_speed, acceleration, deceleration, spacing in [
         (5.0, 2.0, 3.0, 200.0),
@@ -510,7 +565,7 @@ def test_tram_model():  # noqa: D103
     assert list(df.columns) == ["Position", "Speed", "Acceleration"]
     assert df["Speed"].max() <= scenario.cruise_speed + 1e-9
 
-    recorded = model.recorder.get_table_dataframe("tram_data")
+    recorded = model.recorder.datasets["tram_data"].to_pandas()
     assert list(recorded.columns) == [
         "time",
         "unique_id",
@@ -538,6 +593,20 @@ def test_epstein_defaults_show_outbursts():
     assert active.min() < 10
 
 
+def test_epstein_arrest_probability_floors_cop_ratio():
+    """With more actives than cops in view, the estimated arrest probability is 0."""
+    model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
+    citizen, *others = model.agents_by_type[Citizen]
+    cops = list(model.agents_by_type[Cop])[:2]
+    for other in others[:2]:
+        other.state = CitizenState.ACTIVE
+
+    # 2 cops and 3 actives, the citizen included
+    citizen.update_estimated_arrest_probability(cops + others[:2])
+
+    assert citizen.arrest_probability == 0
+
+
 @pytest.mark.parametrize("max_iters", [10, 100])
 def test_epstein_max_iterations(max_iters):
     """The model should stop at the configured maximum iteration."""
@@ -552,6 +621,37 @@ def test_epstein_max_iterations(max_iters):
     assert model.time == max_iters
     assert model.stopped
     assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
+
+
+def test_epstein_movement_off_keeps_agents_in_place():
+    """With movement off, no agent changes cell during a step."""
+    model = EpsteinCivilViolence(
+        width=10,
+        height=10,
+        scenario=EpsteinScenario(rng=42, movement=False),
+    )
+    cells = {agent.unique_id: agent.cell for agent in model.agents}
+
+    model.run_for(1)
+
+    assert {agent.unique_id: agent.cell for agent in model.agents} == cells
+
+
+def test_epstein_citizen_without_an_empty_cell_stays_put():
+    """A citizen with no empty cell in view does not move."""
+    model = EpsteinCivilViolence(
+        width=3,
+        height=3,
+        scenario=EpsteinScenario(rng=42, citizen_density=0.5, cop_density=0.5),
+    )
+    citizen = next(iter(model.agents_by_type[Citizen]))
+    start = citizen.cell
+    neighborhood = start.get_neighborhood(radius=citizen.vision)
+    assert sum(cell.is_empty for cell in neighborhood) == 0
+
+    citizen.move(neighborhood)
+
+    assert citizen.cell is start
 
 
 @pytest.mark.parametrize("grass", [True, False])
@@ -756,7 +856,7 @@ def test_sugarscape_traders_move_only_in_cardinal_directions():
     model = SugarscapeG1mt(SugarScapeScenario(rng=42))
     start = {agent.unique_id: agent.cell.coordinate for agent in model.agents}
 
-    model.step()
+    model.run_for(1)
 
     assert all(
         start[agent.unique_id][0] == agent.cell.coordinate[0]
