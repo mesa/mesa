@@ -190,7 +190,10 @@ def SolaraViz(
         solara.AppBarTitle(name if name else type(model.value).__name__)
         solara.lab.ThemeToggle()
 
-    with solara.Sidebar(), solara.Column():
+    # Solara renders the sidebar outside this component, so without a key another
+    # SolaraViz that replaces this one would take over the state of its controls
+    controls_key = solara.use_unique_key()
+    with solara.Sidebar(), solara.Column().key(controls_key):
         with solara.Card("Controls"):
             solara.SliderInt(
                 label="Play Interval (ms)",
@@ -696,6 +699,9 @@ def ModelController(
             except Exception as e:
                 error_message.value = f"error in visualization: {e}"
                 traceback.print_exc()
+
+    # The play loop doesn't stop by itself when the controls are removed
+    solara.use_effect(lambda: lambda: playing.set(False), [])
 
     play_task = solara.lab.use_task(
         step if solara.util.has_threads else step_without_threads,

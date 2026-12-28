@@ -1848,6 +1848,38 @@ def test_play_without_threads(mocker, use_threads):
         rc.close()
 
 
+def test_replacing_a_playing_model(mocker):
+    """A model that replaces a playing one starts paused, and the old one stops."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+    old, new = DummyModel(), DummyModel()
+    model = solara.reactive(old)
+
+    @solara.component
+    def Page():
+        # The controls are in the sidebar, which needs an AppLayout
+        with solara.AppLayout():
+            SolaraViz(model.value, play_interval=1).key(str(model.value is old))
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        _button(rc, "▶").click()
+        deadline = time.monotonic() + 30
+        while old.time < 3:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+        model.value = new
+        assert not _button(rc, "▶").disabled
+        time.sleep(0.1)  # let a step that had already started finish
+        stopped_at = old.time
+        time.sleep(0.2)
+        assert old.time == stopped_at
+        assert new.time == 0
+    finally:
+        rc.close()
+
+
 def test_playback_does_not_step_after_pause(mocker):
     """Pausing during the play interval must prevent further steps."""
     model = DummyModel()
