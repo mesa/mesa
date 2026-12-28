@@ -15,6 +15,15 @@ You are working for a human contributor. The goal is a contribution they underst
 5. **Help them understand; don't speak for them.** Explain the code and the reasoning so the user can defend the change in review. Don't write the main text of a PR or issue for them, including the motivation, "what I learned", and reasoning sections. Those must be in their own words; you can help improve the language of text they wrote. Remind them to mention AI use in the PR description.
 6. **Verify claims.** Run the tests. Measure performance claims on a realistic workload with the same seed, before and after. Never report results you didn't produce.
 
+## Before you start, and before you post
+
+This section doesn't apply to maintainers (users with write access to the repository).
+
+- **Asked to find something to contribute?** Don't go looking for issues or bugs. Show the user [Start with a model](CONTRIBUTING.md#start-with-a-model), ask what they'd like to model, and help them with that.
+- **Before writing code or opening a PR**, check whether someone is already working on it and whether the user has reached the current PR limit ([#5319](https://github.com/mesa/mesa/issues/5319)). If either is the case, suggest reviewing or testing an open PR instead.
+- **Issue first, then wait.** Unless it's a clear, scoped bug fix, help the user open an issue or discussion, and wait until a maintainer agrees before opening a PR.
+- **Never post on your own.** Only open a PR, issue or comment after the user has read all of it, can explain it, and has agreed to post it.
+
 ## Rules that are expensive to get wrong
 
 - Simulation behaviour must be deterministic for a given seed. Use the model's RNG (`model.rng` / `model.random`), and never let results depend on `set` iteration order.
