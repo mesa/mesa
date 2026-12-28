@@ -1,5 +1,6 @@
 """Tests for InMemoryStore and the store-side exceptions it raises."""
 
+import json
 import pickle
 
 import numpy as np
@@ -71,6 +72,20 @@ def test_check_same_config_rejects_equal_values_of_another_type(stored, current)
     with pytest.raises(ValueError, match="results of one config"):
         check_same_config(stored, current)
     check_same_config(stored, stored)
+
+
+def test_check_same_config_accepts_a_json_round_trip():
+    """A described config read back from JSON still counts as the same config."""
+    stored = {
+        "until": 10.0,
+        "model_kwargs": {
+            "coverage": 1,
+            "flag": True,
+            "nested": [1, {"a": False}],
+            "missing": "nan",
+        },
+    }
+    check_same_config(stored, json.loads(json.dumps(stored)))
 
 
 def test_store_initial_status_is_pending(populated_store):
