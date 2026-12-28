@@ -40,7 +40,7 @@ It's always easier to move from a discussion to an implementation than to rework
 
 ## Our side of it
 
-Mesa is run entirely by volunteers. Most of us have full-time day jobs and maintain Mesa in our free time. Writing code has become a lot faster, but reviewing it hasn't: for every PR we need to understand the problem, think through the design, and maintain the result for years. So a reply can take a while, and sometimes we say no to code that works.
+Mesa is run entirely by volunteers. Most of us have full-time day jobs and maintain Mesa in our free time. Writing code has become a lot faster, but reviewing it hasn't: for every PR we need to understand the problem, think through the design, and maintain the result for years. So a reply can take a while, and sometimes we say no to code that works. Please don't ping maintainers to speed things up.
 
 What helps us most is a clear problem from a real model, a small PR that you understand yourself, and [reviewing or testing](https://mesa.readthedocs.io/latest/development/review.html#peer-review-by-contributors) someone else's.
 
