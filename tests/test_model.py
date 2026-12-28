@@ -63,7 +63,7 @@ def test_setting_time_warns():
     assert record[0].filename == __file__
 
     with pytest.warns(FutureWarning, match="Mesa's own clock") as record:
-        model.step()
+        model.run_for(1)
     assert record[0].filename == __file__
 
 

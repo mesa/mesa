@@ -422,7 +422,7 @@ You can access it by `Model.steps`, and it's internally in the datacollector, ba
 - Ref: [PR #2223](https://github.com/mesa/mesa/pull/2223), Mesa-examples [PR #161](https://github.com/mesa/mesa-examples/pull/161)
 
 #### Removal of `Model._time` and rename `._steps`
-- `Model._time` is removed. You can define your own time variable if needed.
+- `Model._time` is removed. If your model needs a time of its own, don't call it `time`, see Mesa 3.4.0 above.
 - `Model._steps` steps is renamed to `Model.steps`.
 
 #### Removal of `Model._advance_time()`
