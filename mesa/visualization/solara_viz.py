@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import functools
 import inspect
 import threading
 import time
@@ -182,14 +181,12 @@ def SolaraViz(
     if not isinstance(model, solara.Reactive):
         model = solara.use_reactive(model)  # noqa: RUF100  # noqa: SH102
 
-    is_default_renderer = False
     if components == "default":
         components = []
         if renderer is None:
             renderer = solara.use_memo(  # noqa: RUF100  # noqa: SH102
                 lambda: _default_renderer(model.value), dependencies=[]
             )
-            is_default_renderer = True
 
     reactive_model_parameters = solara.use_reactive({})
     reactive_play_interval = solara.use_reactive(play_interval)
@@ -205,11 +202,7 @@ def SolaraViz(
             renderer = solara.use_memo(  # noqa: RUF100  # noqa: SH102
                 lambda: create_renderer(model.value), dependencies=[]
             )
-        elif (
-            isinstance(renderer, SpaceRenderer)
-            and create_model is not None
-            and not is_default_renderer
-        ):
+        elif isinstance(renderer, SpaceRenderer) and create_model is not None:
             renderer = solara.use_memo(  # noqa: RUF100  # noqa: SH102
                 lambda: copy_renderer(renderer, model.value), dependencies=[]
             )
@@ -775,42 +768,43 @@ def ModelController(
     @function_logger(__name__)
     def do_reset():
         """Reset the model to its initial state."""
-        with render_context or contextlib.nullcontext():
-            error_message.set(None)
-            needs_reset.value = False
-            playing.value = False
-            visualization_pause_event.clear()
-            _mesa_logger.log(
-                10,
-                f"creating new {type(model.value)} instance with {model_parameters.value}",
-            )
-            try:
-                if create_model is not None:
-                    new_model = create_model(**model_parameters.value)
-                else:
-                    kwargs = _build_model_init_kwargs(
-                        model.value,
-                        model_parameters.value,
-                        add_scenario_when_empty=True,
-                        require_model_accepts_scenario=True,
-                    )
-                    new_model = type(model.value)(**kwargs)
-                new_renderer = (
-                    (
-                        create_renderer(new_model)
-                        if create_renderer is not None
-                        else copy_renderer(renderer.value, new_model)
-                    )
-                    if renderer is not None
-                    else None
+        error_message.set(None)
+        needs_reset.value = False
+        playing.value = False
+        visualization_pause_event.clear()
+        _mesa_logger.log(
+            10,
+            f"creating new {type(model.value)} instance with {model_parameters.value}",
+        )
+        try:
+            if create_model is not None:
+                new_model = create_model(**model_parameters.value)
+            else:
+                kwargs = _build_model_init_kwargs(
+                    model.value,
+                    model_parameters.value,
+                    add_scenario_when_empty=True,
+                    require_model_accepts_scenario=True,
                 )
-            except Exception as e:
-                # for example a seed typed as text: keep the page and the current model
-                traceback.print_exception(e)
-                error_message.value = f"error in reset: {e}"
-                needs_reset.value = True
-                return
+                new_model = type(model.value)(**kwargs)
+            new_renderer = (
+                (
+                    create_renderer(new_model)
+                    if create_renderer is not None
+                    else copy_renderer(renderer.value, new_model)
+                )
+                if renderer is not None
+                else None
+            )
+        except Exception as e:
+            # for example a seed typed as text: keep the page and the current model
+            traceback.print_exception(e)
+            error_message.value = f"error in reset: {e}"
+            needs_reset.value = True
+            return
 
+        # Change both at once, so nothing is drawn with only one of them renewed
+        with render_context or contextlib.nullcontext():
             model.value = new_model
             running.value = not new_model.stopped
             if renderer is not None:
@@ -970,11 +964,7 @@ def _check_model_params(model_or_func, model_params):
     Raises:
         ValueError: If a parameter is not valid for the model's initialization function
     """
-    if (
-        inspect.isfunction(model_or_func)
-        or inspect.ismethod(model_or_func)
-        or isinstance(model_or_func, functools.partial)
-    ):
+    if callable(model_or_func):
         init_func = model_or_func
         model = None
     else:
