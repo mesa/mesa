@@ -101,6 +101,7 @@ class RegionSpace(DiscreteSpace[RegionCell]):
         super().__init__(
             capacity=capacity, random=random, cell_klass=cell_klass, crs=crs
         )
+        self._index = None
         self.geometries = np.array(list(geometries), dtype=object)
         if not len(self.geometries):
             raise ValueError("A RegionSpace needs at least one polygon.")
@@ -151,10 +152,13 @@ class RegionSpace(DiscreteSpace[RegionCell]):
         space = cls(gdf.geometry, crs=gdf.crs, **kwargs)
         for name in columns:
             space.add_property_layer(name, gdf[name].to_numpy())
+        space._index = gdf.index
         return space
 
     def to_geodataframe(self) -> gpd.GeoDataFrame:
         """Return the regions with their property layers, to plot or to save.
+
+        The rows have the index of the GeoDataFrame that the space was made from.
 
         ``space.to_geodataframe().plot("income")`` draws a map, and ``explore``
         instead of ``plot`` an interactive one.
@@ -162,7 +166,9 @@ class RegionSpace(DiscreteSpace[RegionCell]):
         import geopandas as gpd  # noqa: PLC0415
 
         columns = {name: array.copy() for name, array in self.property_layers.items()}
-        return gpd.GeoDataFrame(columns, geometry=self.geometries, crs=self.crs)
+        return gpd.GeoDataFrame(
+            columns, index=self._index, geometry=self.geometries, crs=self.crs
+        )
 
     def _connect_cells(self) -> None:
         a, b = self._tree.query(self.geometries, predicate="intersects")

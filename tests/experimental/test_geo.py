@@ -112,6 +112,15 @@ def test_region_layers_and_export():
     assert gdf.geometry.tolist() == POLYGONS
 
 
+def test_export_keeps_index():
+    """A result can be put back into data that rows were removed from."""
+    data = gpd.GeoDataFrame({"income": [1, 2, 3]}, geometry=POLYGONS, crs=RD).iloc[1:]
+    space = RegionSpace.from_geodataframe(data, ["income"], random=random.Random(1))
+    space.income *= 10
+    data["result"] = space.to_geodataframe()["income"]
+    assert data["result"].tolist() == [20, 30]
+
+
 def test_region_queries():
     """Cells are found by geometry, and random points lie in their cell."""
     districts = City().districts
