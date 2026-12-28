@@ -737,6 +737,9 @@ def test_solara_viz_rejects_class_instead_of_instance():
         in str(exc_info.value)
     )
 
+    with pytest.raises(TypeError, match="SpaceRenderer"):
+        solara.render(SolaraViz(DummyModel(), SpaceRenderer), handle_error=False)
+
 
 def test_solara_viz_accepts_model_instance():
     """Verify an instantiated model passes the instance validation check."""
@@ -2012,6 +2015,106 @@ def test_space_renderer_draws_configured_structure(backend, mode):
         renderer.setup_structure(linewidth=3)
         force_update()
         check_grid(3)
+    finally:
+        rc.close()
+
+
+def test_solaraviz_factory_isolates_sessions():
+    """Each SolaraViz session gets its own model and renderer from factories."""
+    models = []
+    renderers = []
+
+    def make_model():
+        m = mesa.Model(rng=42)
+        m.grid = OrthogonalMooreGrid((4, 4), random=m.random)
+        CellAgent(m).cell = m.grid[(0, 0)]
+        models.append(m)
+        return m
+
+    def make_renderer(m):
+        r = SpaceRenderer(m, backend="altair").setup_agents(
+            lambda _a: AgentPortrayalStyle()
+        )
+        r.render()
+        renderers.append(r)
+        return r
+
+    page = SolaraViz(make_model, make_renderer)
+    _, rc1 = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    _, rc2 = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        assert len(models) == 2 and models[0] is not models[1]
+        assert len(renderers) == 2 and renderers[0] is not renderers[1]
+        assert renderers[0].space is models[0].grid
+        assert renderers[1].space is models[1].grid
+
+        _button(rc1, "Step").click()
+        assert (models[0].time, models[1].time) == (1.0, 0.0)
+    finally:
+        rc1.close()
+        rc2.close()
+
+
+def test_solaraviz_reset_calls_factories_with_slider_values():
+    """Opening and resetting call both factories with the current control values."""
+    models = []
+    renderer_models = []
+
+    def make_model(n=1, size=4):
+        m = mesa.Model(rng=42)
+        m.grid = OrthogonalMooreGrid((size, size), random=m.random)
+        for _ in range(n):
+            CellAgent(m).cell = m.grid[(0, 0)]
+        m.colors = dict.fromkeys(m.agents, "blue")
+        models.append(m)
+        return m
+
+    def make_renderer(m):
+        renderer_models.append(m)
+
+        def portrayal(a):
+            color = m.colors[a]
+            return AgentPortrayalStyle(color="red" if m.time else color)
+
+        r = SpaceRenderer(m, backend="altair").setup_agents(portrayal)
+        r.render()
+        return r
+
+    def agent_colors(rc):
+        spec = rc.find(VegaLite).widget.spec
+        return {
+            row["viz_fill_color"]
+            for rows in spec.get("datasets", {}).values()
+            for row in rows
+            if "viz_fill_color" in row
+        }
+
+    page = SolaraViz(
+        make_model,
+        make_renderer,
+        model_params={"n": Slider("n", 3, 1, 5), "size": 5},
+    )
+    _, rc = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        assert len(models) == 1
+        assert len(models[0].agents) == 3
+        assert models[0].grid.dimensions == (5, 5)
+        assert agent_colors(rc) == {"#0000ff"}
+
+        _button(rc, "Step").click()
+        assert models[0].time == 1.0
+        assert agent_colors(rc) == {"#ff0000"}
+
+        slider = next(w.widget for w in rc.find(vw.Slider) if w.widget.label == "n")
+        slider.v_model = 5
+        _button(rc, "Reset").click()
+
+        assert len(models) == 2 and models[1] is not models[0]
+        assert renderer_models == models
+        assert len(models[1].agents) == 5
+        assert models[1].grid.dimensions == (5, 5)
+        assert models[1].time == 0.0
+        assert agent_colors(rc) == {"#0000ff"}
     finally:
         rc.close()
 
