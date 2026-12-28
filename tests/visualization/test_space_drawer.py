@@ -255,8 +255,9 @@ class TestNetworkSpaceDrawer:
             [(0, 0), (0, 1), (0, 2)],
             [(0, 0)],
             [(0, 0), (1, 2), (2, 1)],
+            [(1, 4e-8), (-1, -4e-8)],
         ],
-        ids=["horizontal", "vertical", "single-node", "2d"],
+        ids=["horizontal", "vertical", "single-node", "2d", "nearly-flat"],
     )
     @pytest.mark.filterwarnings("error:Attempting to set identical low and high")
     def test_network_layout_limits(self, positions):
@@ -271,8 +272,10 @@ class TestNetworkSpaceDrawer:
 
         ax = drawer.draw_matplotlib()
         try:
-            assert drawer.viz_xmin < drawer.viz_xmax
-            assert drawer.viz_ymin < drawer.viz_ymax
+            spans = np.ptp(positions, axis=0)
+            expected_spans = spans + (max(spans) or 1) / 10
+            assert np.ptp(ax.get_xlim()) == pytest.approx(expected_spans[0])
+            assert np.ptp(ax.get_ylim()) == pytest.approx(expected_spans[1])
         finally:
             plt.close(ax.figure)
 

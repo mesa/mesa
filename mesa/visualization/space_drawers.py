@@ -729,14 +729,11 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         )
 
         # Parameters for visualization limits
-        # Use the other dimension when an axis has zero span.
-        x_padding = (width or height or 1) / 20
-        y_padding = (height or width or 1) / 20
-
-        self.viz_xmin = xmin - x_padding
-        self.viz_xmax = xmax + x_padding
-        self.viz_ymin = ymin - y_padding
-        self.viz_ymax = ymax + y_padding
+        padding = (max(width, height) or 1) / 20
+        self.viz_xmin = xmin - padding
+        self.viz_xmax = xmax + padding
+        self.viz_ymin = ymin - padding
+        self.viz_ymax = ymax + padding
 
     def draw_matplotlib(self, ax=None, **draw_space_kwargs):
         """Draw the network using matplotlib.
