@@ -253,6 +253,8 @@ def test_the_model_waits_for_the_display_until_it_is_closed(queue_size):
         time.sleep(0.02)
         assert (run.time, model.time) == (shown, shown + queue_size)
     close()
+    assert run.take()  # an entry that was left, which nothing will draw
+    assert run.drawn.is_set()
     thread.join(timeout=5)
     assert not thread.is_alive()
 
@@ -437,6 +439,15 @@ def test_a_long_step_does_not_block_the_page(make_page):
         model.go_on.set()
     page.wait_for_time(3)
     wait_until(lambda: not any(thread.is_alive() for thread in old_threads))
+
+
+def test_reset_while_playing(make_page):
+    """It doesn't wait until the last step of the old model is drawn."""
+    page = make_page(Walkers, Sum(draw_time=0.05))
+    page.click("▶")
+    wait_until(lambda: page.time >= 2)
+    page.click("Reset")
+    wait_until(lambda: page.time == 0, timeout=4)
 
 
 def test_a_new_parameter_waits_for_a_reset(make_page):

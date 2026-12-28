@@ -188,6 +188,7 @@ class ModelRun:
     Attributes:
         time: the model time of the entry that is shown, or None before the first.
         taken: how many entries were taken from the queue.
+        drawn: set once the entry that is shown has been drawn, or when the run is closed.
         history: what to draw for each component.
         finished: whether the model has ended and all its entries were taken.
         error: the exception that ended the model, if any.
@@ -208,6 +209,7 @@ class ModelRun:
         """
         self.time: float | None = None
         self.taken = 0
+        self.drawn = threading.Event()
         self.history: list[list[Any]] = [[] for _ in components]
         self.finished = False
         self.error: Exception | None = None
@@ -226,6 +228,7 @@ class ModelRun:
     def close(self) -> None:
         """Stop the model at its next entry, and don't let ``take`` wait for it."""
         self._closed = True
+        self.drawn.set()
         self._room.release()
         self._queue.put(None)
 
@@ -269,6 +272,9 @@ class ModelRun:
                 [*old, part][-(component.window or 0) :]
                 for component, old, part in zip(self._components, self.history, parts)
             ]
+            self.drawn = threading.Event()
+            if self._closed:
+                self.drawn.set()
         self._room.release()
         return True
 
@@ -276,6 +282,8 @@ class ModelRun:
 @solara.component
 def _Entries(run: ModelRun, components: list[Component], taken: int):
     """Draw the components again when ``taken`` changes, and not for every click."""
+    drawn = run.drawn  # before the history, which can only be newer
+    solara.use_effect(drawn.set, [drawn])
     with solara.Columns():
         for component, history in zip(components, run.history):
             component.draw(history)
@@ -312,8 +320,6 @@ def ThreadedViz(
         lambda: ModelRun(functools.partial(make_model, **values), components), [resets]
     )
     solara.use_effect(run.start, [run])
-    drawn = solara.use_memo(threading.Event, [])
-    solara.use_effect(drawn.set)  # after every render
 
     def show_next():
         run.take()
@@ -329,9 +335,8 @@ def ThreadedViz(
         while playing.value and not run.finished:
             # A click waits until Solara has nothing left to draw, so don't take the
             # next entry before this one is drawn
-            drawn.clear()
             show_next()
-            drawn.wait(timeout=5)
+            run.drawn.wait(timeout=5)
             cancel.wait(play_interval / 1000)
 
     solara.use_thread(play, dependencies=[run, playing.value], intrusive_cancel=False)
