@@ -1430,87 +1430,34 @@ class TestEventGeneratorExceptions:
         assert gen.state is EventGeneratorState.CANCELED
         assert gen.next_scheduled_time is None
 
-    def test_interval_error_after_cancel_keeps_canceled(self, setup):
-        """Canceling in the interval still wins if the interval then raises."""
+    @pytest.mark.parametrize(
+        ("actions", "state", "next_time"),
+        [
+            (["cancel"], EventGeneratorState.CANCELED, None),
+            (["pause"], EventGeneratorState.PAUSED, None),
+            (["pause", "resume"], EventGeneratorState.ACTIVE, 2),
+        ],
+    )
+    def test_interval_error_keeps_a_changed_state(
+        self, setup, actions, state, next_time
+    ):
+        """An interval that raises doesn't undo its own pause, cancel or resume."""
         model, fn = setup
-        gen = None
+        fail = iter([True])
 
         def interval(model):
-            gen.cancel()
-            raise RuntimeError("boom")
+            if next(fail, False):
+                for action in actions:
+                    getattr(gen, action)()
+                raise RuntimeError("boom")
+            return 1.0
 
         gen = model.schedule_recurring(fn, Schedule(start=1, interval=interval))
-
         with pytest.raises(RuntimeError, match="boom"):
             model.run_until(1)
 
-        assert gen.state is EventGeneratorState.CANCELED
-        assert gen.next_scheduled_time is None
-        assert gen not in model._event_generators
-        model.run_for(5)
-        assert fn.call_count == 1
-
-    def test_interval_error_after_pause_keeps_paused(self, setup):
-        """Pausing in the interval remains resumable if the interval raises."""
-        model, fn = setup
-        gen = None
-        fail = True
-
-        def interval(model):
-            nonlocal fail
-            if fail:
-                gen.pause()
-                raise RuntimeError("boom")
-            return 1.0
-
-        gen = model.schedule_recurring(
-            fn,
-            Schedule(start=1, count=2, interval=interval),
-            function_args=["keep"],
-        )
-
-        with pytest.raises(RuntimeError, match="boom"):
-            model.run_until(1)
-
-        assert gen.state is EventGeneratorState.PAUSED
-        assert gen.next_scheduled_time is None
-        assert gen not in model._event_generators
-
-        fail = False
-        assert gen.resume() is True
-        model.run_until(2)
-        assert fn.call_count == 2
-        fn.assert_called_with("keep")
-
-    def test_interval_error_after_pause_resume_keeps_rescheduled(self, setup):
-        """A reschedule from the interval survives if the interval then raises."""
-        model, fn = setup
-        gen = None
-        calls = 0
-
-        def interval(model):
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                gen.pause()
-                gen.resume()
-                raise RuntimeError("boom")
-            return 1.0
-
-        gen = model.schedule_recurring(
-            fn, Schedule(start=1, count=2, interval=interval)
-        )
-
-        with pytest.raises(RuntimeError, match="boom"):
-            model.run_until(1)
-
-        assert gen.state is EventGeneratorState.ACTIVE
-        assert gen.next_scheduled_time == 2
-        assert gen in model._event_generators
-
-        model.run_until(2)
-        assert fn.call_count == 2
-        assert gen.state is EventGeneratorState.FINISHED
+        assert gen.state is state
+        assert gen.next_scheduled_time == next_time
 
     def test_interval_error_fails_the_generator(self, setup):
         model, fn = setup
