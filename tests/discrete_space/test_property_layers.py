@@ -371,12 +371,33 @@ def test_new_cell_needs_a_default_value(kind):
 
     network.remove_property_layer("spice")
     network.remove_property_layer("sugar")
-    with pytest.raises(ValueError):
-        network.add_property_layer("sugar", np.arange(4), default_value="much")
-    assert not network.property_layers
     network.add_property_layer("sugar", np.arange(4), default_value=8)
     network.add_cell(new)
     assert new.sugar == 8
+
+
+@pytest.mark.parametrize(
+    ("dtype", "fits", "too_much"),
+    [
+        (int, [8, 2.0, True], ["much", 2.7, np.nan, np.inf, 2**70, [1, 2]]),
+        (np.uint8, [255], [256, -1]),
+        (bool, [True, 0], [2]),
+        ("U2", ["ab"], ["abc"]),
+        (np.float32, [0.1, 3, np.nan, np.inf], ["much"]),
+        (object, [None, "abc", np.nan], []),
+    ],
+)
+def test_default_value_fits_in_the_layer(dtype, fits, too_much):
+    """A default value that would change in the array raises."""
+    network = SPACES["network"]()
+    array = np.zeros(4, dtype=dtype)
+    for value in too_much:
+        with pytest.raises(ValueError, match="'sugar' doesn't fit in"):
+            network.add_property_layer("sugar", array, default_value=value)
+        assert not network.property_layers
+    for value in fits:
+        network.add_property_layer("sugar", array, default_value=value)
+        network.remove_property_layer("sugar")
 
 
 @pytest.mark.parametrize("kind", NETWORKS)

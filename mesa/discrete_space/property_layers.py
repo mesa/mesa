@@ -23,6 +23,22 @@ def _new_cell(base):
     return base.__new__(base)
 
 
+def _check_default_value(name: str, default_value: Any, dtype: np.dtype) -> None:
+    """Raise a ValueError if a layer can't hold its default value.
+
+    NumPy itself turns 2.7 into 2, and nan into some integer, without an error.
+    """
+    message = f"The default value {default_value!r} of '{name}' doesn't fit in {dtype}."
+    try:
+        with np.errstate(invalid="ignore"):
+            stored = np.full((), default_value, dtype=dtype)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError(message) from e
+    # A float is rounded to the precision of the layer, which is fine
+    if dtype.kind in "biuSU" and stored != default_value:
+        raise ValueError(message)
+
+
 def _reduce_cell(cell):
     """Reduce a cell for pickle or deepcopy.
 
@@ -201,7 +217,7 @@ class PropertyLayersMixin:
                 f"property layers of this {type(self).__name__}."
             )
         if default_value is not None:
-            np.full((), default_value, dtype=array.dtype)  # raises if it doesn't fit
+            _check_default_value(name, default_value, array.dtype)
         self._attach_property_layer(name, array, read_only=read_only)
         if default_value is not None:
             self._layer_defaults[name] = default_value
