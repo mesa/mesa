@@ -373,6 +373,10 @@ cell.connect(other)
 
 If you call `disconnect` on both cells, remove the second call, because it now raises a `ConnectionMissingException`. A cell can no longer be connected to itself, so `cell.connect(cell)` and `space.add_connection(cell, cell)` raise a `ValueError`.
 
+A grid or a `VoronoiGrid` can no longer have a connection that only goes one way, such as a ledge that agents can only go down. `b.disconnect(a)` used to leave the way from `a` to `b` open, and now closes both without an error. Use a `Network` with a directed graph for this, or check the direction in the code that moves your agents.
+
+If your own cell class overrides `connect`, note that a space no longer calls it while it is built.
+
 The cells of a `Network` can't be connected directly anymore, because that left the graph of the network unchanged. `connect` and `disconnect` of a `NetworkCell` raise a `TypeError`. Use `network.add_connection` and `network.remove_connection` instead.
 
 ### Cell connections are keyed by coordinate
