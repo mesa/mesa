@@ -2,6 +2,7 @@
 
 from contextlib import suppress
 
+import matplotlib.pyplot as plt
 import pytest
 import solara
 
@@ -31,3 +32,10 @@ def _close_pages(monkeypatch):
     yield
     for page in pages:
         page.close()
+
+
+@pytest.fixture(autouse=True)
+def _close_figures():
+    """Close the figures a test leaves open."""
+    yield
+    plt.close("all")

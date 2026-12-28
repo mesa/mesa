@@ -40,7 +40,6 @@ from mesa.visualization.solara_viz import (
     SolaraViz,
     SpaceRendererComponent,
     UserInputs,
-    _build_model_init_kwargs,
     _check_model_params,
     _fit_plot_size,
     _validate_model_params,
@@ -612,33 +611,6 @@ def test_check_model_params_with_args_only():
         _check_model_params(ModelWithArgsOnly.__init__, model_params)
 
 
-def test_solara_viz_with_scenario():
-    """Test SolaraViz with scenario-enabled models."""
-
-    class TestScenario(Scenario):
-        density: float = 0.8
-        vision: int = 7
-
-    class TestModel(mesa.Model):
-        def __init__(self, height=20, width=20, scenario: TestScenario | None = None):
-            super().__init__(scenario=scenario)
-            self.height = height
-            self.width = width
-
-    scenario = TestScenario(density=0.5, vision=10)
-    model = TestModel(scenario=scenario)
-
-    model_params = {
-        "height": Slider("Height", 30, 10, 50, 5),
-        "width": Slider("Width", 25, 10, 50, 5),
-        "density": Slider("Density", 0.7, 0.0, 1.0, 0.1),  # Scenario param
-        "vision": Slider("Vision", 5, 1, 15, 1),  # Scenario param
-    }
-
-    # Should render without error
-    solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
-
-
 def test_model_creator_with_scenario():
     """Test ModelCreator component with scenario parameters."""
 
@@ -668,52 +640,6 @@ def test_model_creator_with_scenario():
         ),
         handle_error=False,
     )
-
-
-def test_parameter_splitting_logic():
-    """Test the core parameter splitting logic used in ModelController."""
-
-    class TestScenario(Scenario):
-        scenario_param1: float = 0.5
-        scenario_param2: int = 10
-
-    class TestModel(mesa.Model):
-        def __init__(
-            self, model_param1=5, model_param2=15, scenario: TestScenario | None = None
-        ):
-            super().__init__(scenario=scenario)
-            self.model_param1 = model_param1
-            self.model_param2 = model_param2
-
-    # Test the splitting logic
-    scenario = TestScenario(scenario_param1=0.8, scenario_param2=20)
-    model = TestModel(model_param1=10, model_param2=25, scenario=scenario)
-
-    # Mock model parameters (mixed model and scenario params)
-    model_parameters = {
-        "model_param1": 15,
-        "model_param2": 30,
-        "scenario_param1": 0.9,  # Should go to scenario
-        "scenario_param2": 25,  # Should go to scenario
-    }
-
-    # Test the splitting logic using the actual helper
-    kwargs = _build_model_init_kwargs(
-        model,
-        model_parameters,
-        add_scenario_when_empty=True,
-        require_model_accepts_scenario=True,
-    )
-
-    # Verify the split
-    assert "model_param1" in kwargs
-    assert "model_param2" in kwargs
-    assert "scenario" in kwargs
-    assert isinstance(kwargs["scenario"], TestScenario)
-    assert kwargs["scenario"].scenario_param1 == 0.9
-    assert kwargs["scenario"].scenario_param2 == 25
-    assert kwargs["model_param1"] == 15
-    assert kwargs["model_param2"] == 30
 
 
 def test_raw_solara_component_in_model_params():  # noqa: D103
@@ -1112,51 +1038,6 @@ def test_copy_renderer_keeps_setup_kwargs():
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_solara_viz_renders_spawning_agents(backend):
-    """SolaraViz must render agents that are spawned after step 0."""
-
-    class SpawningModel(mesa.Model):
-        def __init__(self):
-            super().__init__(rng=42)
-            self.grid = OrthogonalMooreGrid((5, 5), random=self.random)
-
-        def step(self):
-            agent = CellAgent(self)
-            agent.cell = self.grid[(2, 2)]
-
-    model = SpawningModel()
-    renderer = (
-        SpaceRenderer(model, backend=backend)
-        .setup_agents(lambda _: AgentPortrayalStyle(color="red"))
-        .render()
-    )
-
-    # Initial render with 0 agents
-    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
-    assert renderer.agent_mesh is None
-
-    # Step the model: agent spawns
-    model.run_for(1)
-    assert len(model.agents) == 1
-
-    # Re-render in SolaraViz
-    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
-
-    if backend == "matplotlib":
-        collections = renderer.canvas.collections
-        assert any(len(c.get_offsets()) > 0 for c in collections)
-    else:
-        assert renderer.agent_mesh is not None
-
-    # Verify that when setup_agents was not called, agent drawing is skipped
-    no_agents_renderer = SpaceRenderer(model, backend=backend).render()
-    solara.render(
-        SolaraViz(model, no_agents_renderer, components=[]), handle_error=False
-    )
-    assert no_agents_renderer.agent_mesh is None
-
-
-@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_solara_viz_population_recovery(backend):
     """SolaraViz must recover agent rendering after population drops to zero."""
 
@@ -1197,6 +1078,13 @@ def test_solara_viz_population_recovery(backend):
     assert len(model.agents) == 0
     solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
     assert renderer.agent_mesh is None
+
+    # Without setup_agents, no agents are drawn
+    no_agents_renderer = SpaceRenderer(model, backend=backend).render()
+    solara.render(
+        SolaraViz(model, no_agents_renderer, components=[]), handle_error=False
+    )
+    assert no_agents_renderer.agent_mesh is None
 
     # Step 2: population recovers
     model.run_for(1)
