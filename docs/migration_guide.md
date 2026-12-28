@@ -200,16 +200,16 @@ models = [Model(rng=child) for child in rng.spawn(10)]
 - Ref: [PR #4772](https://github.com/mesa/mesa/pull/4772)
 
 ### `model.random` is seeded from 128 bits
-`model.random` used to be seeded with the model's seed itself. It is now seeded with 128 bits that NumPy derives from that seed. A model that draws from `model.random`, also through a method such as `shuffle_do`, gives different results for the same seed than in earlier versions. Draws from `model.rng` don't change.
+In Mesa 3, an integer seed was passed to `model.random` as it is. Now `model.random` is seeded with 128 bits that NumPy derives from the seed. A model that draws from `model.random`, also through a method such as `shuffle_do`, gives different results for the same seed than in Mesa 3. With an integer seed, draws from `model.rng` don't change.
 
-To repeat a run from Mesa 3, seed `model.random` with the old seed as well:
+To repeat a run from Mesa 3, also seed `model.random` with the integer you used:
 
 ```python
-class MyModel(Model):
-    def __init__(self, rng=42):
-        super().__init__(rng=rng)
-        self.random.seed(rng)  # the same random numbers as in Mesa 3
+super().__init__(rng=42)
+self.random.seed(42)  # the same random numbers as in Mesa 3
 ```
+
+This only works for integers. A NumPy generator or a list raises a `TypeError`.
 
 - Ref: [Issue #4920](https://github.com/mesa/mesa/issues/4920)
 
