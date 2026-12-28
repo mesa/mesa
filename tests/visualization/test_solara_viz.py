@@ -1810,6 +1810,44 @@ def test_play_button_shows_play_after_the_model_stops(mocker):
         rc.close()
 
 
+@pytest.mark.parametrize("use_threads", [False, True])
+def test_play_without_threads(mocker, use_threads):
+    """In a browser (Pyodide) threads can't start, but play and pause still work."""
+    mocker.patch("solara.util.has_threads", False)
+    mocker.patch.object(
+        threading.Thread, "start", side_effect=RuntimeError("can't start new thread")
+    )
+    task = mocker.patch("solara.lab.use_task")
+    redraw = mocker.patch("mesa.visualization.solara_viz.force_update")
+    model = DummyModel()
+    _, rc = solara.render(
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(1),
+            use_threads=solara.reactive(use_threads),
+        ),
+        handle_error=False,
+    )
+
+    async def pause_after_three_steps(_):
+        if model.time == 3:
+            _button(rc, "❚❚").click()
+
+    try:
+        _button(rc, "▶").click()
+        # Only for the play loop, since Solara's server also uses asyncio.sleep
+        clock = mocker.patch("mesa.visualization.solara_viz.asyncio")
+        clock.sleep = pause_after_three_steps
+        # Run the play loop without an event loop, since it never really waits
+        with pytest.raises(StopIteration):
+            task.call_args.args[0]().send(None)
+        assert model.time == 3
+        assert redraw.call_count == 3
+    finally:
+        rc.close()
+
+
 def test_playback_does_not_step_after_pause(mocker):
     """Pausing during the play interval must prevent further steps."""
     model = DummyModel()

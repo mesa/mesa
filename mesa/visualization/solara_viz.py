@@ -23,6 +23,7 @@ See the Visualization Tutorial and example models for more details.
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import contextlib
 import inspect
@@ -671,6 +672,19 @@ def ModelController(
         except Exception as e:
             show_step_error(e)
 
+    async def step_without_threads():
+        # Browsers (Pyodide) have no threads, so give control back between steps
+        try:
+            while running.value and playing.value:
+                await asyncio.sleep(play_interval.value / 1000)
+                if not (running.value and playing.value):
+                    break
+                do_step()
+                if use_threads.value:
+                    force_update()
+        except Exception as e:
+            show_step_error(e)
+
     def visualization_task():
         if use_threads.value:
             try:
@@ -684,13 +698,16 @@ def ModelController(
                 traceback.print_exc()
 
     play_task = solara.lab.use_task(
-        step, dependencies=[playing.value, running.value], prefer_threaded=True
+        step if solara.util.has_threads else step_without_threads,
+        dependencies=[playing.value, running.value],
+        prefer_threaded=True,
     )
 
-    solara.use_thread(
-        visualization_task,
-        dependencies=[playing.value, running.value],
-    )
+    if solara.util.has_threads:  # constant, so the hook order is stable
+        solara.use_thread(  # noqa: RUF100  # noqa: SH102
+            visualization_task,
+            dependencies=[playing.value, running.value],
+        )
 
     @function_logger(__name__)
     def do_step():
