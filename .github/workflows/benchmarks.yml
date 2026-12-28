@@ -6,7 +6,10 @@ on:
     branches:
       - main
     paths:
-      - '**.py'
+      - 'mesa/**.py'
+      - '!mesa/visualization/**'
+      - '!mesa/examples/**/app.py'
+      - 'benchmarks/*.py'
       - '.github/workflows/benchmarks.yml'
 
 permissions:
