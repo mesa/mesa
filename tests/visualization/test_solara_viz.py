@@ -2177,14 +2177,18 @@ def test_solaraviz_reset_calls_factories_with_slider_values():
         m.grid = OrthogonalMooreGrid((size, size), random=m.random)
         for _ in range(n):
             CellAgent(m).cell = m.grid[(0, 0)]
+        m.colors = dict.fromkeys(m.agents, "blue")
         models.append(m)
         return m
 
     def make_renderer(m):
         renderer_models.append(m)
-        r = SpaceRenderer(m, backend="altair").setup_agents(
-            lambda _a: AgentPortrayalStyle(color="red" if m.time else "blue")
-        )
+
+        def portrayal(a):
+            color = m.colors[a]
+            return AgentPortrayalStyle(color="red" if m.time else color)
+
+        r = SpaceRenderer(m, backend="altair").setup_agents(portrayal)
         r.render()
         return r
 

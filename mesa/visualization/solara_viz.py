@@ -682,6 +682,7 @@ def ModelController(
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
     use_threads = solara.use_reactive(use_threads)
+    render_context = reacton.core.get_render_context(required=False)
     visualization_pause_event = solara.use_memo(threading.Event, [])
     # The Step button and the play loop step the same model from different threads
     step_lock = solara.use_memo(threading.Lock, [])
@@ -774,41 +775,47 @@ def ModelController(
     @function_logger(__name__)
     def do_reset():
         """Reset the model to its initial state."""
-        error_message.set(None)
-        needs_reset.value = False
-        playing.value = False
-        visualization_pause_event.clear()
-        _mesa_logger.log(
-            10,
-            f"creating new {type(model.value)} instance with {model_parameters.value}",
-        )
-        try:
-            if create_model is not None:
-                new_model = create_model(**model_parameters.value)
-            else:
-                kwargs = _build_model_init_kwargs(
-                    model.value,
-                    model_parameters.value,
-                    add_scenario_when_empty=True,
-                    require_model_accepts_scenario=True,
-                )
-                new_model = type(model.value)(**kwargs)
-        except Exception as e:
-            # for example a seed typed as text: keep the page and the current model
-            traceback.print_exception(e)
-            error_message.value = f"error in reset: {e}"
-            needs_reset.value = True
-            return
-
-        model.value = new_model
-        running.value = not new_model.stopped
-        if renderer is not None:
-            renderer.value = (
-                create_renderer(model.value)
-                if create_renderer is not None
-                else copy_renderer(renderer.value, model.value)
+        with render_context or contextlib.nullcontext():
+            error_message.set(None)
+            needs_reset.value = False
+            playing.value = False
+            visualization_pause_event.clear()
+            _mesa_logger.log(
+                10,
+                f"creating new {type(model.value)} instance with {model_parameters.value}",
             )
-            force_update()
+            try:
+                if create_model is not None:
+                    new_model = create_model(**model_parameters.value)
+                else:
+                    kwargs = _build_model_init_kwargs(
+                        model.value,
+                        model_parameters.value,
+                        add_scenario_when_empty=True,
+                        require_model_accepts_scenario=True,
+                    )
+                    new_model = type(model.value)(**kwargs)
+                new_renderer = (
+                    (
+                        create_renderer(new_model)
+                        if create_renderer is not None
+                        else copy_renderer(renderer.value, new_model)
+                    )
+                    if renderer is not None
+                    else None
+                )
+            except Exception as e:
+                # for example a seed typed as text: keep the page and the current model
+                traceback.print_exception(e)
+                error_message.value = f"error in reset: {e}"
+                needs_reset.value = True
+                return
+
+            model.value = new_model
+            running.value = not new_model.stopped
+            if renderer is not None:
+                renderer.value = new_renderer
+                force_update()
 
     @function_logger(__name__)
     def do_play_pause():
