@@ -372,13 +372,19 @@ network.add_connection(a, b, weight=2)
 network.G.edges["a", "b"]["weight"] = 3
 ```
 
+Setting an attribute on your own graph after you made the network no longer has an effect on the network, and gives no error. Set it through `network.G`, as in the last line above.
+
 A `Network` can no longer be made from a multigraph or from a graph with self-loops, because a cell has at most one connection to another cell and none to itself. Some graph generators of NetworkX return such a graph. You can solve it before you make the network:
 
 ```python
-graph = nx.Graph(graph)  # or nx.DiGraph, keeps one of the edges between two nodes
+graph = nx.Graph(graph)  # or nx.DiGraph for a directed graph
 graph.remove_edges_from(list(nx.selfloop_edges(graph)))
 network = Network(graph, random=model.random)
 ```
+
+If there are several edges between two nodes, the new graph has the attributes of the last one. If you need another one, such as the shortest road, choose it yourself before you make the network.
+
+OSMnx also returns street networks as multigraphs. Make the network from a converted copy, and keep the original graph for finding routes and for the functions of OSMnx.
 
 ### Connections between cells go both ways
 `cell.connect` and `cell.disconnect` now change both cells. They used to change only the cell they were called on, while `add_connection` and `remove_connection` of a space already changed both. Only a `Network` with a directed graph has connections that go one way.

@@ -68,11 +68,14 @@ class Network(DiscreteSpace[NetworkCell]):
 
     Note:
         A network can change while a model runs, but it isn't made for changing all
-        the time. Adding or removing a cell copies every property layer, and the
-        first use of ``all_cells``, a neighborhood or ``find_nearest_cell`` after it
-        has to build its result again. The time this takes grows with the size of
-        the network. If cells come and go in every step, consider keeping them in the
-        network and using a property layer to mark which of them take part.
+        the time. Every change to a cell or a connection clears the neighborhoods of
+        all cells, because it can change which cells are within reach of each other.
+        Looking them up again is usually the largest cost, and it grows with the
+        size of the network. Adding or removing a cell also copies every property
+        layer, and ``all_cells`` and the index of ``find_nearest_cell`` are built
+        again when they are next used. If cells come and go in every step, consider
+        keeping them in the network and using a property layer to mark which of them
+        take part.
 
     See :class:`~mesa.discrete_space.discrete_space.DiscreteSpace` for the attributes that all
     discrete spaces share.
