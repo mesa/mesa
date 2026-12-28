@@ -59,11 +59,16 @@ class RegionCell(Cell):
     """A cell with a polygon.
 
     Attributes:
-        geometry: the shapely Polygon or MultiPolygon of the cell. Don't replace it:
-            the space has an index of all geometries.
+        geometry: the shapely Polygon or MultiPolygon of the cell, which can't be
+            replaced
     """
 
-    __slots__ = ["geometry"]
+    __slots__ = ["_geometry"]
+
+    @property
+    def geometry(self) -> Geometry:
+        """The polygon of the cell. Read-only, because the space has an index of it."""
+        return self._geometry
 
 
 class RegionSpace(DiscreteSpace[RegionCell]):
@@ -71,6 +76,10 @@ class RegionSpace(DiscreteSpace[RegionCell]):
 
     Regions can leave gaps. Neighbors are regions whose outlines meet, also in a
     single point. A cell's ``position`` is a point that is certain to be inside it.
+
+    The regions are fixed. If something spreads, such as a flood, let the regions stay
+    the same and change a property layer. If the shapes themselves have to change,
+    make a new space and assign the position of every agent again.
 
     Attributes:
         geometries (np.ndarray): the polygons, in the order of the cells
@@ -137,9 +146,19 @@ class RegionSpace(DiscreteSpace[RegionCell]):
             cell = self.cell_klass(
                 i, position=position, capacity=self.capacity, random=self.random
             )
-            cell.geometry = self.geometries[i]
+            cell._geometry = self.geometries[i]
             self._register_cell(cell)
         self._connect_cells()
+        self._lock()
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore the state, and make the geometry read-only again after copying."""
+        super().__setstate__(state)
+        self._lock()
+
+    def _lock(self) -> None:
+        self.geometries.flags.writeable = False
+        self.dimensions.flags.writeable = False
 
     @classmethod
     def from_geodataframe(

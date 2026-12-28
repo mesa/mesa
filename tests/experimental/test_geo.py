@@ -151,9 +151,18 @@ def test_region_bad_geometries(geometries, message):
         RegionSpace(geometries, random=random.Random(1))
 
 
-def test_regions_are_fixed():
-    """Cells can't be added or removed."""
+@pytest.mark.parametrize("copied", [False, True])
+def test_regions_are_fixed(copied):
+    """Cells can't be added, removed or get another shape, also in a copy."""
     districts = City().districts
+    if copied:
+        districts = copy.deepcopy(districts)
+    with pytest.raises(AttributeError):
+        districts[0].geometry = POLYGONS[1]
+    with pytest.raises(ValueError, match="read-only"):
+        districts.geometries[0] = POLYGONS[1]
+    with pytest.raises(ValueError, match="read-only"):
+        districts.dimensions[0] = 0
     with pytest.raises(SpaceException):
         districts.add_cell(districts[0])
     with pytest.raises(SpaceException):
