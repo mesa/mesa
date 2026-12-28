@@ -247,6 +247,15 @@ def test_boid_isolated_boids_move_at_configured_speed():
         assert np.linalg.norm(delta) == pytest.approx(boid.speed)
 
 
+def test_boids_keep_their_distance():
+    """Flocks don't collapse into clumps of boids on top of each other."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, speed=5))
+    model.run_for(300)
+
+    nearest = [boid.get_nearest_neighbors(k=1)[1][0] for boid in model.agents]
+    assert np.median(nearest) > model.scenario.separation / 2
+
+
 def test_pd_grid_first_step_copies_best_neighbor():
     """The first strategy update should follow the starting moves' payoffs."""
     model = PdGrid(
