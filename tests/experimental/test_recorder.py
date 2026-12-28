@@ -812,23 +812,33 @@ def test_file_recorders_write_in_batches(tmp_path, recorder_class):
     assert data.to_pandas()["time"].tolist() == [3.0] * 5
 
 
-def test_parquet_recorder_writes_larger_batches_to_a_larger_file(tmp_path):
-    """Each write is of the whole file, so a long run needs few of them."""
-    model = MockModel(n=5)
-    recorder = ParquetRecorder(model, output_dir=tmp_path)
-    recorder.buffer_size = 10
+@pytest.mark.parametrize(
+    ("recorder_class", "buffer_size", "sizes"),
+    [
+        (JSONRecorder, None, [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]),
+        # Each write is of the whole file, so a larger file is written less often
+        (ParquetRecorder, None, [1000, 2000, 3000, 4000, 5000, 6300, 7900]),
+        (JSONRecorder, 2500, [2500, 5000, 7500]),
+        (ParquetRecorder, 2500, [2500, 5000, 7500]),
+    ],
+)
+def test_file_recorders_buffer_size(tmp_path, recorder_class, buffer_size, sizes):
+    """The rows are written once there are ``buffer_size``, or the recorder decides."""
+    model = MockModel(n=100)
+    recorder = recorder_class(model, output_dir=tmp_path, buffer_size=buffer_size)
     data = recorder.record(model.states["agent_data"])
     (path,) = tmp_path.iterdir()
 
-    sizes = {}
-    for step in range(1, 201):
+    rows_in_file = [0]
+    for _ in range(80):
         model.run_for(1)
-        sizes[step * 5] = len(_read_file(path))
+        rows = len(_read_file(path))
+        if rows != rows_in_file[-1]:
+            rows_in_file.append(rows)
 
-    assert len(set(sizes.values())) < 20
-    assert all(size >= rows * 0.8 - 10 for rows, size in sizes.items())
+    assert rows_in_file == [0, *sizes]
     assert data.to_pandas()["time"].tolist() == [
-        t for t in range(200) for _ in range(5)
+        t for t in range(80) for _ in range(100)
     ]
 
 

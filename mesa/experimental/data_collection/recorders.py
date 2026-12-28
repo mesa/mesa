@@ -399,9 +399,9 @@ class _DataFile(ABC):
             self._remove_last()
             self.last_time = None
 
-    def is_full(self, buffer_size: int) -> bool:
-        """Return whether there are enough rows in the buffer to write them."""
-        return self.buffered_rows >= buffer_size
+    def default_buffer_size(self) -> int:
+        """Return after how many rows to write, if the user didn't choose."""
+        return 1000
 
     def write(self) -> None:
         """Write the buffer to the file. If that fails, the buffer stays as it was."""
@@ -452,8 +452,8 @@ class _FileRecorder(_OutputRecorder):
     """What the recorders that write one file per dataset have in common.
 
     Snapshots are first kept in memory, and written once there are ``buffer_size``
-    rows, or more for a large Parquet file. What is left is written when a dataset is
-    read, and when the recorder is closed or cleaned up, or Python exits.
+    rows. What is left is written when a dataset is read, and when the recorder is
+    closed or cleaned up, or Python exits.
     """
 
     _file_class: ClassVar[type[_DataFile]]
@@ -463,6 +463,7 @@ class _FileRecorder(_OutputRecorder):
         model: Model,
         output_dir: str | os.PathLike = ".",
         if_exists: IfExists = "fail",
+        buffer_size: int | None = None,
     ):
         """Initialize the recorder.
 
@@ -472,10 +473,14 @@ class _FileRecorder(_OutputRecorder):
             if_exists: what ``record`` does if there is already a file for the
                 dataset. ``"fail"`` raises a ``ValueError``, ``"replace"`` replaces
                 the file right away.
+            buffer_size: write the rows of a dataset once there are this many. Until
+                then they are only in memory, and lost if Python gets killed. ``None``
+                lets the recorder decide: every 1,000 rows, and less often for a large
+                Parquet file.
         """
         self.output_dir = pathlib.Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.buffer_size = 1000
+        self.buffer_size = buffer_size
         self._files: dict[str, _DataFile] = {}
         super().__init__(model, if_exists)
         # Write what is still buffered when the recorder is collected or Python exits.
@@ -506,7 +511,10 @@ class _FileRecorder(_OutputRecorder):
             file.remove(time)
         if snapshot.num_rows > 0:
             file.add(time, snapshot)
-        if file.is_full(self.buffer_size):
+        buffer_size = self.buffer_size
+        if buffer_size is None:
+            buffer_size = file.default_buffer_size()
+        if file.buffered_rows >= buffer_size:
             file.write()
 
     def _read_table(self, name: str) -> pa.Table:
@@ -692,9 +700,9 @@ class _ParquetFile(_DataFile):
     def _write_empty(self, path: pathlib.Path, schema: pa.Schema) -> None:
         self._write_table(schema.empty_table(), path)
 
-    def is_full(self, buffer_size: int) -> bool:
+    def default_buffer_size(self) -> int:
         # The whole file is written again, so do that less often as it grows
-        return self.buffered_rows >= max(buffer_size, self.written_rows // 4)
+        return max(super().default_buffer_size(), self.written_rows // 4)
 
     def _append(self, snapshots: list[Snapshot]) -> None:
         table = _concat_snapshots(snapshots)
@@ -742,10 +750,11 @@ class ParquetRecorder(_FileRecorder):
 
     ``record`` creates the file, and raises if there is already one, so give every run
     its own ``output_dir``. Rows are written in batches, which get larger with the
-    file: up to a fifth of the rows can still be in memory. After the run, call
-    :meth:`close` or use the recorder in a ``with`` block to have all of them in the
-    file. If something else changes the file, using the dataset raises a
-    ``RuntimeError``.
+    file: up to a fifth of the rows can still be in memory. Set ``buffer_size`` to
+    write after a fixed number of rows. That makes a long run slower, because the
+    whole file is written each time. After the run, call :meth:`close` or use the
+    recorder in a ``with`` block to have all rows in the file. If something else
+    changes the file, using the dataset raises a ``RuntimeError``.
     """
 
     _file_class = _ParquetFile
