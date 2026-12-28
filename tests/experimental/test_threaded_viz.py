@@ -6,11 +6,12 @@ import threading
 import time
 
 import ipyvuetify as vw
+import networkx as nx
 import pytest
 import solara
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
+from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid
 from mesa.experimental.threaded_viz import LinePlot, ModelRun, SpaceView, ThreadedViz
 from mesa.time import Schedule
 from mesa.visualization.components import AgentPortrayalStyle
@@ -66,13 +67,13 @@ class Arrivals(Model):
     def __init__(self):
         """Schedule an arrival every 0.75."""
         super().__init__(rng=1)
-        self.waiting = 0
+        self.filled = 0  # a whole number first, and a fraction later
         self.schedule_recurring(self.arrive, Schedule(interval=0.75, start=0.75))
         self.schedule_event(self.stop, at=2.5)
 
     def arrive(self):
-        """Add someone to the queue."""
-        self.waiting += 1
+        """Fill another quarter."""
+        self.filled += 0.25
 
 
 def space_view():
@@ -109,6 +110,11 @@ def take_all(run):
         pass
 
 
+def points(history):
+    """Return the time and the value of each entry of a line plot."""
+    return [tuple(row.values()) for part in history for row in part.to_pylist()]
+
+
 @pytest.mark.parametrize("model_class", [Walkers, Planner])
 def test_entries_match_a_run_without_threads(start, model_class):
     """Every step is there once, also if the model runs a copy of itself."""
@@ -122,15 +128,22 @@ def test_entries_match_a_run_without_threads(start, model_class):
     for _ in range(10):
         model.run_for(1)
         expected.append((model.time, model.x_sum))
-    assert run.history == [expected, expected[-3:]]
+    assert [points(plot) for plot in run.history] == [expected, expected[-3:]]
 
 
 def test_an_event_driven_model_has_an_entry_for_each_time(start):
     """What happens between two whole times is shown too."""
-    run = start(Arrivals, LinePlot("waiting"))
+    run = start(Arrivals, LinePlot("filled"))
     take_all(run)
-    [plot] = run.history
-    assert plot == [(0, 0), (0.75, 1), (1, 1), (1.5, 2), (2, 2), (2.25, 3), (2.5, 3)]
+    assert points(run.history[0]) == [
+        (0, 0),
+        (0.75, 0.25),
+        (1, 0.25),
+        (1.5, 0.5),
+        (2, 0.5),
+        (2.25, 0.75),
+        (2.5, 0.75),
+    ]
 
 
 def test_entries_stay_in_order_if_several_clicks_wait(start):
@@ -139,13 +152,13 @@ def test_entries_stay_in_order_if_several_clicks_wait(start):
     sys.setswitchinterval(1e-6)  # so that the threads get in each other's way
     try:
         for _ in range(20):
-            run = start(lambda: Walkers(stop_at=50), LinePlot("time"))
+            run = start(lambda: Walkers(stop_at=50), LinePlot("x_sum"))
             clicks = [threading.Thread(target=take_all, args=(run,)) for _ in range(4)]
             for click in clicks:
                 click.start()
             for click in clicks:
                 click.join()
-            assert run.history == [[(time, time) for time in range(51)]]
+            assert [time for time, _ in points(run.history[0])] == list(range(51))
     finally:
         sys.setswitchinterval(interval)
 
@@ -156,11 +169,74 @@ def test_components_show_the_same_step(start):
     entries = []
     for _ in range(20):
         run.take()
-        [[(_, agents)], rows] = run.history
-        entries.append((agents["loc"], rows[-1][1]))
+        [[(_, agents)], plot] = run.history
+        entries.append((agents["x"], plot[-1]["x_sum"][0]))
     assert len({x_sum for _, x_sum in entries}) > 1
-    for positions, x_sum in entries:
-        assert positions[:, 0].sum() == x_sum
+    for x, x_sum in entries:
+        assert sum(x.to_pylist()) == x_sum.as_py()
+
+
+def test_the_space_view_draws_the_agents_of_that_step(start, monkeypatch):
+    """The portrayal gets their type, and None for an attribute they don't have."""
+
+    class Runner(CellAgent):
+        energy = 1  # a whole number first, and a fraction after a step
+
+    class Race(Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((9, 9), random=self.random)
+            CellAgent(self).cell = self.grid[(4, 2)]
+            self.runner = Runner(self)
+            self.runner.cell = self.grid[(0, 0)]
+
+        def step(self):
+            self.runner.energy /= 2
+            self.runner.move_relative((1, 0))
+
+    def portrayal(agent):
+        rows.append((agent.x, agent.y, agent.agent_type, agent.energy))
+        return AgentPortrayalStyle()
+
+    rows, figures = [], []
+    monkeypatch.setattr(
+        solara, "FigureMatplotlib", lambda fig, **_: figures.append(fig)
+    )
+    model = Race()
+    view = SpaceView(portrayal, "energy")
+    run = start(lambda: model, view)
+    for shown in range(3):
+        run.take()
+        wait_until(lambda ahead=shown + 4: model.time == ahead)
+        rows.clear()
+        view.draw(run.history[0])
+        assert rows == [
+            (shown, 0, "Runner", 0.5**shown),
+            (4, 2, "CellAgent", None),
+        ]
+        dots = figures[-1].axes[0].collections[-1]
+        assert dots.get_offsets().tolist() == [[shown, 0], [4, 2]]
+
+
+def test_the_space_view_draws_the_network_of_that_step(start):
+    """The model removes a cell at every step, also while an entry waits."""
+
+    class Shrinking(Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = Network(nx.path_graph(9), random=self.random)
+
+        def step(self):
+            self.grid.remove_cell(self.grid[9 - int(self.time)])
+
+    model = Shrinking()
+    run = start(lambda: model, space_view())
+    for shown in range(3):
+        run.take()
+        wait_until(lambda ahead=shown + 4: model.time == ahead)
+        [[(network, _)]] = run.history
+        assert list(network.graph) == list(network.pos) == list(range(9 - shown))
+        assert network.graph.number_of_edges() == 8 - shown
 
 
 @pytest.mark.parametrize("queue_size", [1, 4])

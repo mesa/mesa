@@ -10,8 +10,8 @@ only means that Solara stops taking entries.
 A component has two halves, one for each thread:
 
 - ``connect(model)`` is called once on the model thread. It returns a function that is
-  called for every entry and returns what to keep for it. That may not refer to
-  anything the model still changes.
+  called for every entry and returns what to keep for it, such as a snapshot. That may
+  not refer to anything the model still changes.
 - ``draw(history)`` is called by Solara with what was kept for the last ``window``
   entries, or for all of them if ``window`` is None. All browser sessions use the same
   component, so it shouldn't keep a chart or a widget on ``self``.
@@ -23,9 +23,11 @@ Example:
     ... )
     >>> from mesa.visualization import Slider
     >>> from mesa.visualization.components import AgentPortrayalStyle
+    >>> def agent_portrayal(agent):
+    ...     return AgentPortrayalStyle(color=agent.wealth)
     >>> page = ThreadedViz(  # doctest: +SKIP
     ...     lambda **params: BoltzmannWealth(scenario=BoltzmannScenario(**params)),
-    ...     [SpaceView(lambda agent: AgentPortrayalStyle()), LinePlot("gini")],
+    ...     [SpaceView(agent_portrayal, "wealth"), LinePlot("gini")],
     ...     {"n": Slider("Number of agents", value=50, min=10, max=100, step=1)},
     ... )
 """
@@ -37,16 +39,21 @@ import queue
 import threading
 import traceback
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any, Protocol
 
+import pyarrow as pa
 import solara
 from matplotlib.figure import Figure
 
+from mesa.discrete_space import Network
+from mesa.experimental.data_collection import BaseState, ModelState
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import MatplotlibBackend
 from mesa.visualization.solara_viz import UserInputs, split_model_params
+from mesa.visualization.space_drawers import NetworkSpaceDrawer
 
 __all__ = ["Component", "LinePlot", "ModelRun", "SpaceView", "ThreadedViz"]
 
@@ -77,18 +84,47 @@ class LinePlot:
         self.window = window
 
     def connect(self, model):
-        """Read the attributes for each entry."""
-        return lambda: (model.time, *(getattr(model, a) for a in self.attributes))
+        """Take a snapshot of the attributes for each entry."""
+        # Without a type, an attribute that is 0 first could not be 0.5 later
+        schema = dict.fromkeys(self.attributes, float)
+        state = ModelState("plot", model, list(self.attributes), schema=schema)
+        return lambda: state.take_snapshot(model.time)
 
     def draw(self, history):
         """Draw the lines."""
-        time, *lines = zip(*history)
+        data = pa.Table.from_batches(history).to_pandas()
         ax = Figure().add_subplot()
-        for name, line in zip(self.attributes, lines):
-            ax.plot(time, line, label=name)
+        for name in self.attributes:
+            ax.plot(data["time"], data[name], label=name)
         ax.set_xlabel("time")
         ax.legend()
         solara.FigureMatplotlib(ax.figure, format="png")
+
+
+class _DrawnAgents(BaseState):
+    """The agents in a space: where to draw them, their type and some attributes."""
+
+    def __init__(self, renderer: SpaceRenderer, attributes: tuple[str, ...]):
+        types = {"x": float, "y": float, "agent_type": str}
+        super().__init__("agents", fields=[*types, *attributes], schema=types)
+        self.renderer = renderer
+        self.attributes = attributes
+
+    def _collect_columns(self):
+        space = self.renderer.space
+        position = self.renderer.backend_renderer._get_agent_pos
+        rows = [
+            # An agent of another type may not have the attribute
+            (
+                *position(agent, space),
+                type(agent).__name__,
+                *(getattr(agent, name, None) for name in self.attributes),
+            )
+            for agent in space.agents
+        ]
+        if not rows:
+            return dict.fromkeys(self.columns, ())
+        return dict(zip(self.columns, zip(*rows)))
 
 
 class SpaceView:
@@ -99,37 +135,50 @@ class SpaceView:
 
     window = 1
 
-    def __init__(self, agent_portrayal: Callable):
+    def __init__(self, agent_portrayal: Callable, *attributes: str):
         """Create the view.
 
         Args:
-            agent_portrayal: returns an AgentPortrayalStyle for an agent. It is
-                called on the model thread.
+            agent_portrayal: returns an AgentPortrayalStyle for an agent. It gets a row
+                of a snapshot instead of the agent itself, with ``x``, ``y``, the name
+                of the class as ``agent_type``, and the ``attributes``.
+            attributes: names of the agent attributes that the portrayal uses. They are
+                None for agents that don't have them.
         """
         self.agent_portrayal = agent_portrayal
+        self.attributes = attributes
 
     def connect(self, model):
-        """Collect the position and style of every agent for each entry."""
+        """Take a snapshot of the agents for each entry."""
         renderer = SpaceRenderer(model, backend="matplotlib")
 
         def take():
-            agents = renderer.backend_renderer.collect_agent_data(
-                renderer.space,
-                self.agent_portrayal,
-                default_size=renderer.space_drawer.s_default,
-            )
-            return renderer.space_drawer, renderer._map_coordinates(agents)
+            structure = renderer.space_drawer
+            if isinstance(renderer.space, Network):
+                # The model can change the graph while an entry waits
+                structure = NetworkSpaceDrawer(renderer.space)
+                structure.graph = structure.graph.copy()
+            # A new state, because the first snapshot of a state fixes its types, and an
+            # attribute can be 0 first and 0.5 later
+            agents = _DrawnAgents(renderer, self.attributes)
+            return structure, agents.take_snapshot(model.time)
 
         return take
 
     def draw(self, history):
         """Draw the space and the agents of the last entry."""
-        structure, agents = history[-1]
+        structure, snapshot = history[-1]
+        rows = [SimpleNamespace(**row) for row in snapshot.to_pylist()]
+        # The backend asks a space for its agents and their positions
+        space = SimpleNamespace(agents=rows, _position_of=lambda row: (row.x, row.y))
         backend = MatplotlibBackend(structure)
         backend.initialize_canvas()
         backend.draw_structure()
-        # a copy, because drawing removes keys from it
-        backend.draw_agents(dict(agents))
+        backend.draw_agents(
+            backend.collect_agent_data(
+                space, self.agent_portrayal, default_size=structure.s_default
+            )
+        )
         solara.FigureMatplotlib(backend.fig, format="png")
 
 
