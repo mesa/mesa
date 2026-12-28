@@ -31,7 +31,7 @@ from mesa.experimental.data_collection import (
     SQLRecorder,
 )
 from mesa.experimental.data_collection.recorders import _JSONFile
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 from mesa.time import Schedule
 
@@ -1441,6 +1441,20 @@ def test_record_now_skips_a_disabled_dataset():
     recorder.enable_dataset("agents")
     recorder.record_now("agents")
     assert len(dataset.to_pandas()) == 1
+
+
+def test_record_now_while_time_changes():
+    """The rows from before the change come first, also if the recorder hears it last."""
+    model = MockModel(n=5)
+
+    def record(signal):
+        recorder.record_now()
+
+    model.observe("time", ObservableSignals.CHANGED, record)
+    recorder = Recorder(model)
+    dataset = recorder.record(model.states["model_data"], interval=2)
+    model.run_until(3)
+    assert dataset.to_pandas()["time"].tolist() == [0, 1, 2, 3]
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)

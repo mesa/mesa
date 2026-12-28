@@ -448,6 +448,9 @@ class BaseRecorder(ABC):
 
         for name in names:
             recording = self._recordings[name]
+            if recording.pending_from != self.model.time:
+                # time has changed, but this recorder wasn't told yet
+                self._resolve_pending(name, recording)
             if recording.enabled:
                 # a time within rounding of a grid time gets that grid time, so
                 # the two replace each other
