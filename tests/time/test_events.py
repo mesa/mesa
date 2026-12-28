@@ -1050,7 +1050,7 @@ class TestEventGeneratorExceptions:
         model, fn = setup
         fail = iter([True])
 
-        def interval(model):
+        def interval(m, t):
             if next(fail, False):
                 for action in actions:
                     getattr(gen, action)()

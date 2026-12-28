@@ -834,7 +834,7 @@ def test_empty_recording_has_the_dataset_columns(tmp_path, recorder_class):
     """Without rows, also from a snapshot without agents, the columns are still there."""
     model = MockModel(n=2)
     recorder = _make_recorder(recorder_class, model, tmp_path)
-    recorder.record(model.states["model_data"], start_time=10)
+    recorder.record(model.states["model_data"], start=10)
     recorder.record(model.states["agent_data"])
     recorder.record(model.states["numpy_data"])
     model.remove_all_agents()
@@ -875,7 +875,7 @@ def test_run_ended_records_nothing_when_user_disables_dataset(tmp_path, recorder
     model = MockModel()
 
     recorder = _make_recorder(recorder_class, model, tmp_path)
-    recorder.record(model.states["model_data"], interval=5, end_time=13)
+    recorder.record(model.states["model_data"], interval=5, end=13)
     recorder.disable_dataset("model_data")
 
     model.run_for(12)
@@ -958,7 +958,7 @@ def test_run_ended_respects_start(tmp_path, recorder_class, run_method, stop_tim
     model.value = 4
     model.states.track_model("state", fields=["value"])
     recorder = _make_recorder(recorder_class, model, tmp_path)
-    recorder.record(model.states["state"], start_time=10, interval=5)
+    recorder.record(model.states["state"], start=10, interval=5)
 
     getattr(model, run_method)(stop_time)
     model.stop()
