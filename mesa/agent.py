@@ -131,7 +131,15 @@ class Agent[M: Model]:
             def remove(self):
                 self.model.unobserve("time", ObservableSignals.CHANGED, self.on_time)
                 super().remove()
+
+        Raises:
+            RuntimeError: If called by a handler of TIME_ADVANCING. Removing
+                the agent would stop its pending events from running, which
+                changes what happens before the new time.
         """
+        # Refuse before deregistering, like Model.remove_all_agents, so a
+        # refused removal leaves the agent and its events untouched
+        self.model._event_list._check_unlocked()
         try:
             if self in self.model.agents:
                 self.model.deregister_agent(self)

@@ -728,6 +728,41 @@ def test_time_advancing_handler_cannot_change_the_events(change):
     assert ran == [1.0, 2.0, 3.0]
 
 
+def test_time_advancing_handler_cannot_remove_an_agent():
+    """Removing one agent in a TIME_ADVANCING handler is refused, like removing all.
+
+    The agent's pending event would otherwise silently never run, which is
+    the change to the events the lock exists to prevent.
+    """
+    model = Model()
+    model._default_schedule.pause()
+    ran = []
+
+    class TickAgent(Agent):
+        def tick(self):
+            ran.append(model.time)
+
+    agent = TickAgent(model)
+    model.schedule_event(agent.tick, at=2)
+
+    def on_advancing(signal):
+        agent.remove()
+
+    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+        model.run_until(5)
+
+    assert model.time == 0.0
+    assert agent in model.agents
+
+    # afterwards, the event still runs and the agent can be removed
+    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
+    model.run_until(5)
+    assert ran == [2.0]
+    agent.remove()
+    assert agent not in model.agents
+
+
 def test_running_model_refuses_an_earlier_time_too():
     """An event can't run the model to an earlier time, however it asks for that."""
     model = Model()
