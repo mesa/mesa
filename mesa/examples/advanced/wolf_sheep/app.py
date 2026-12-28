@@ -81,9 +81,18 @@ def post_process_lines(ax):
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.9))
 
 
+def post_process_lines_with_grass(ax):
+    """Plot a quarter of the grass, like NetLogo, so it doesn't flatten the animals."""
+    grass = next(line for line in ax.lines if line.get_label() == "Grass")
+    grass.set(ydata=grass.get_ydata() / 4, label="Grass / 4")
+    ax.relim()
+    ax.autoscale()
+    post_process_lines(ax)
+
+
 lineplot_with_grass, _ = make_plot_component(
     {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"},
-    post_process=post_process_lines,
+    post_process=post_process_lines_with_grass,
 )
 lineplot_without_grass, _ = make_plot_component(
     {"Wolves": "tab:orange", "Sheep": "tab:cyan"},
