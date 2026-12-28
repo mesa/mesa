@@ -325,7 +325,9 @@ def test_reading_after_a_file_changed(populated_disk_store, damage):
     else:
         path.write_bytes(path.read_bytes()[:-20])
 
-    with pytest.raises(ScenarioDataMissingException) as exc_info:
+    with pytest.raises(
+        ScenarioDataMissingException, match="durability='fsync'"
+    ) as exc_info:
         store.retrieve_output(run_ids[-1])
     assert exc_info.value.run_id == run_ids[-1]
     for reader in (store, DiskStore.from_directory(store.store_dir, Scenario)):
