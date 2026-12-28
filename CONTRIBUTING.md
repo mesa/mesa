@@ -6,6 +6,28 @@ Welcome! As an open source project, Mesa welcomes contributions of many forms, f
 
 No contribution is too small. Contributions can be too big, though, so let's talk first.
 
+## Start with a model
+
+Not sure where to start? Build a model. Good features come from people who have a drive to do something that's hard right now.
+
+1. **Model a real problem.** Think about something that's weird in your own city, neighbourhood, community or faculty, and try to model it in Mesa.
+2. **When something is hard to model, ask why.** Is the behaviour not clear? Are you missing data? Do you understand the problem? Or is there something you can't do in Mesa?
+3. **If it's Mesa, find out if others have the same problem.** Think about use cases, look through papers and other libraries, and check open issues, discussions and PRs. Then join the conversation, or start one.
+
+Most importantly: enjoy building models!
+
+Already ran into something in your own model? Go straight to [how we work](#how-we-work-in-short).
+
+### What to learn along the way
+
+**I'm a modeller, but not an experienced developer.** Awesome! You probably already found things Mesa can't do (elegantly), and that's the hardest part to learn. What's left is the tools: an IDE like [PyCharm](https://www.jetbrains.com/pycharm/) or [VSCode](https://code.visualstudio.com/), and Git and GitHub. That takes some time to click, and [GitHub Desktop](https://desktop.github.com/) helps. For small changes to the docs, [github.dev](https://github.dev/mesa/mesa) is enough.
+
+**I'm a developer, but not a modeller.** Awesome! You know the tools, so now start thinking like a modeller. Follow our [Getting Started](https://mesa.readthedocs.io/latest/getting_started.html) tutorials and dive into the source code as you go. Play with the [examples](https://github.com/mesa/mesa-examples) and modify them. If you can, take a course on [ABM concepts](https://ocw.tudelft.nl/course-lectures/agent-based-modeling/) or [ABM with Mesa](https://www.complexityexplorer.org/courses/172-agent-based-models-with-python-an-introduction-to-mesa). The code in them might be a bit outdated, but the concepts are sound.
+
+**I'm both.** That's great! Model something ambitious, and tell us where Mesa holds you back. Start small, but don't be afraid to dream big!
+
+**I'm neither.** Start with the tutorials and build models for fun. The rest comes with experience.
+
 ## How we work, in short
 
 Most of the work in improving Mesa is agreeing on **what problem we are solving, for whom**, and **what a good solution looks like**. Code comes after that. So:
@@ -16,39 +38,11 @@ Most of the work in improving Mesa is agreeing on **what problem we are solving,
 
 It's always easier to move from a discussion to an implementation than to rework a large PR. The [developer guide](https://mesa.readthedocs.io/latest/development/) explains this process in more depth, along with our design principles, standards, and past decisions.
 
-## I have no idea where to start
-That's fine! Here's a rough outline where you could start, depending on your experience:
+## Our side of it
 
-### I'm a modeller (but not an experienced developer)
-You already know how to build Mesa models (if not skip below), and probably have found things Mesa can't do (elegantly). You want to improve that. Awesome!
+Mesa is run entirely by volunteers. Most of us have full-time day jobs and maintain Mesa in our free time. Writing code has become a lot faster, but reviewing it hasn't: for every PR we need to understand the problem, think through the design, and maintain the result for years. So a reply can take a while, and sometimes we say no to code that works. Please don't ping maintainers to speed things up.
 
-First step is to install some proper tools, if you haven't already.
-- A good IDE helps for code development, testing, and formatting. [PyCharm](https://www.jetbrains.com/pycharm/) or [VSCode](https://code.visualstudio.com/) for example.
-- Dive into Git and GitHub. Watch some videos, this takes some time to click. [GitHub Desktop](https://desktop.github.com/) is great.
-- [`https://github.dev/mesa/mesa`](https://github.dev/mesa/mesa) is great for small changes (to docs).
-
-Learn the tools, talk to us about what you want to change, and open a small PR once direction is clear. For enhancements/new features, get maintainer approval in an issue/discussion first. Or update an [example model](https://github.com/mesa/mesa-examples) (check open [issues](https://github.com/mesa/mesa-examples/issues))!
-
-### I'm a developer (but not a modeller)
-Awesome! You have the basics of open source software development (if not check above), but not much modelling experience.
-
-First step is to start thinking like a modeller. To understand the fine details about our library and contribute meaningfully, get some modelling experience:
-- Go through our series of introductory tutorials at [Getting Started](https://mesa.readthedocs.io/latest/getting_started.html). While going through them, dive into the source code to really see what everything does.
-- Follow an ABM course (if possible). They might be a bit outdated programming language wise, but conceptually they're sound.
-  - This MOOC on ABM concepts: [Agent Based Modeling](https://ocw.tudelft.nl/course-lectures/agent-based-modeling/)
-  - This MOOC on practical ABM modelling: [Agent-Based Models with Python: An Introduction to Mesa](https://www.complexityexplorer.org/courses/172-agent-based-models-with-python-an-introduction-to-mesa)
-- Go through multiple of our [examples](https://github.com/mesa/mesa-examples). Play with them, modify things, and get a feel for Mesa and ABMs.
-  - Check our open [issues](https://github.com/mesa/mesa-examples/issues) for the examples.
-  - If you see anything you want to improve, feel free to open a (small) PR for bug fixes/docs. For enhancements/new features, discuss first and wait for maintainer approval.
-- If you have a feel for Mesa, check our [discussions](https://github.com/mesa/mesa/discussions) and [issues](https://github.com/mesa/mesa/issues).
-  - Also go through our [release notes](https://github.com/mesa/mesa/releases) to see what we recently have been working on, and see some examples of successful PRs.
-- Once you found or thought of a nice idea, comment on the issue/discussion (or open a new one) and get to work!
-
-### I'm both
-That's great! You can start with bug fixes, docs, or tests right away. For enhancements/new features, align in an issue/discussion and wait for maintainer approval before opening a PR. Reach out to us anytime, start small but don't be afraid to dream big!
-
-### I'm neither
-Start with creating your own models, for fun. Once you have some experience, move to the topics above.
+What helps us most is a clear problem from a real model, a small PR that you understand yourself, and [reviewing or testing](https://mesa.readthedocs.io/latest/development/review.html#peer-review-by-contributors) someone else's.
 
 ## Setting up and submitting a change
 
