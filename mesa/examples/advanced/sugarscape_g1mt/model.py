@@ -23,7 +23,7 @@ def geometric_mean(list_of_prices):
     """
     # protects against an invalid value if no prices
     if len(list_of_prices) == 0:
-        return -1
+        return np.nan
     return np.exp(np.log(list_of_prices).mean())
 
 
@@ -74,8 +74,8 @@ class SugarscapeG1mt(mesa.Model):
         self.sugar_distribution = np.genfromtxt(Path(__file__).parent / "sugar-map.txt")
         self.spice_distribution = np.flip(self.sugar_distribution, 1)
 
-        self.grid.add_property_layer("sugar", self.sugar_distribution.copy())
-        self.grid.add_property_layer("spice", self.spice_distribution.copy())
+        self.grid.add_property_layer("sugar", self.sugar_distribution)
+        self.grid.add_property_layer("spice", self.spice_distribution)
 
         n = self.scenario.initial_population
         Trader.create_agents(

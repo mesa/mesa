@@ -3,6 +3,238 @@
 ---
 title: Release History
 ---
+# 4.0.0a3 (2026-12-27)
+## Highlights
+Mesa 4.0 alpha 3 is the fourth pre-release of Mesa 4.0. It settles how a model runs: `step()` says what happens in a step, and `run_for()` and `run_until()` make time pass. Every discrete space now has property layers, the experimental data collection and continuous states get a simpler API, and an interrupted parameter sweep can be resumed. This is an alpha release for early testing: expect rough edges and further breaking changes before 4.0.0. Install it with `pip install -U --pre mesa`.
+
+### Breaking changes
+The [migration guide](https://mesa.readthedocs.io/latest/migration_guide.html) has before-and-after code for these changes, except for the last item.
+
+- **Running a model**
+  - Calling `model.step()` to advance a model raises an error (#5209). Use `model.run_for(1)`, or `model.run_for(100)` instead of a loop. Defining `step()` in your model doesn't change.
+  - A model that is already running can't be run again, for example from `step()` or a scheduled event (#5029). Schedule an event instead.
+  - `model.time` is read-only (#5032).
+  - Setting `model.running = False` or reading `model.running` raises an error (#5005). Use `model.stop()` and `model.stopped`.
+  - Scheduling an event or starting an action on a stopped model raises an error (#5067).
+- **Discrete spaces** (#5094): each space has its own cell class, `GridCell`, `NetworkCell` or `VoronoiCell`, and a custom cell class has to subclass the one for its space. Only a `Network` can add and remove cells. `Cell.properties` is removed; a `VoronoiCell` has `polygon` and `area` instead.
+- **`ContinuousSpaceAgent` takes `model` before `space`** (#5017), like every other agent class, so `create_agents` works with it.
+- **Data collection** (#5168): `model.data_registry` is now `model.states`, `DataRecorder` is now `Recorder`, and `recorder.record()` starts a recording. A model can't have its own `states` attribute anymore.
+- **Subclasses of `Scenario` are dataclasses** (#5255), so a misspelled parameter, a missing value or a mutable default now raises an error.
+- **Visualization**: portrayal dictionaries and passing a portrayal to the draw methods (#5220), and `make_plot_measure` (#5230), are removed after their deprecation in Mesa 3.
+- **Only if you used an earlier 4.0 alpha**: `AgentSet.select_random` no longer has `replace`, which returned fewer agents than asked for (#5004). Handlers of `ModelSignals.TIME_ADVANCING` can't schedule or cancel events (#5006). Results that an earlier alpha saved with `DiskStore` can't be read anymore (#5085), so export what you need before upgrading.
+
+### Property layers for every discrete space
+`create_property_layer` now also works on `Network` and `VoronoiGrid` (#5094). A layer is a NumPy array on the space, and each cell has its own value as an attribute: `network.infected += 1` changes every cell, and `cell.infected = 3` changes one.
+
+### Experimental
+- **Data collection**: `recorder.record(state)` returns a dataset that you can read with `to_pandas()` or `to_arrow()`, and one state can be recorded on several schedules (#5168). `model.states.track_table` adds tables whose rows can be removed by hand or on a schedule (#5169). `AgentColumn` declares an agent attribute that is stored in a NumPy column on the model (#4600).
+- **`ContinuousValue` replaces `ContinuousState`** (#5045, #5279). It is an ordinary object with a `value` and a `rate`, and calls a method when it reaches a limit set with `when_below` or `when_above`.
+- **Scenarios**: `resume_scenarios` continues a sweep that was interrupted, and can repeat failed runs after you fix a bug. Runs that succeeded are kept (#5085). `run_scenarios` warns when runs fail (#5002), and `max_failures` stops a sweep after too many failures (#5033).
+- **Signals**: handlers always read up-to-date computed properties, so recording or drawing a model no longer changes what they see (#5132). Many other fixes cover computed properties and batches (#4238, #5104, #5145, #5171, #5196, #5245).
+
+### Visualization
+- `SpaceRenderer` can draw any space of a model by name, so a model with several spaces can show each of them (#5141).
+- Continuous spaces and Voronoi grids are drawn in proportion (#5222), and image markers at the right size (#5175, #5228).
+- The command console runs on IPython (#4911).
+- Many fixes cover play and pause in SolaraViz (#4922, #4923, #5187), colorbars (#4950, #5147, #5234) and network drawing (#5089, #5253).
+
+### Other improvements
+- Mesa can log which events run and when a run starts and ends (#4949).
+- The defaults of the Epstein civil violence (#5077) and Wolf-Sheep (#5111) examples now show the behavior they are meant to show, and Sugarscape traders move in the four cardinal directions (#5110). Seeded results of these examples change.
+
+## What's Changed
+### ⚠️ Breaking changes
+* Remove replace from AgentSet.select_random by @EwoutH in #5004
+* Lock event list during TIME_ADVANCING by @quaquel in #5006
+* Make model.time read-only by @quaquel in #5032
+* Raise when scheduling on a stopped model by @AshNicolus in #5067
+* fix(continuous_space): put model before space in ContinuousSpaceAgent init by @AshNicolus in #5017
+* Raise when a model sets running to False by @EwoutH in #5005
+* Property layers for all discrete spaces by @quaquel in #5094
+* No nested runs by @quaquel in #5029
+* Record states with recorder.record by @quaquel in #5168
+* Raise when model.step() is called to advance a model by @AshNicolus in #5209
+* Remove portrayal dicts and portrayal arguments of draw methods by @HarshDubey23 in #5220
+* Remove make_plot_measure by @HarshDubey23 in #5230
+* Make subclasses of Scenario dataclasses by @quaquel in #5255
+### 🧪 Experimental
+* Store text columns with several chunks in DiskStore by @EwoutH in #5003
+* Fix stale meta-agent memberships when removal signals are suppressed by @YuvrajVerma09arch in #4183
+* Warn when runs fail in run_scenarios by @EwoutH in #5002
+* Fire a Threshold that is due when the rate changes at that same time by @codebreaker32 in #4713
+* perf(signals): keep subscribers in a dict so unobserve is a lookup by @RITVIKKAMASETTY in #4976
+* fix(continuous_space): preserve interior coordinates when another axis wraps by @DipayanDasgupta in #4985
+* fix(data_collection): normalize NaN in Arrow-backed pandas snapshots by @Saumya252 in #5019
+* perf(signals): copy an ObservableList once per batch by @RITVIKKAMASETTY in #4970
+* fix(data_collection): ignore Hive partition keys when reading Parquet recorder files by @krishnasharma1493 in #5046
+* fix(scenarios): return copies from InMemoryStore.retrieve_output by @DineshThumma9 in #5041
+* fix(scenarios): support DiskStore fsync on PyArrow before 25 by @krishnasharma1493 in #5084
+* fix(data_collection): preserve recorder state after failed dataset registration by @Saumya252 in #5043
+* fix(data_collection): escape double quotes in SQL identifiers by @prajwalsinha-ai in #5065
+* fix(data_collection): keep float type when replacing NaN in Python columns by @shreyansh-prasad in #5074
+* fix: handle explicit and dynamic computed dependencies together by @sangitabera in #4238
+* fix(signals): make SignalingList.reverse and clear atomic by @DYHARDx in #5073
+* Keep table rows that were added before the run stops by @atul-upadhyay-7 in #5093
+* Raise when RunConfiguration ends before the model starts by @AshNicolus in #5095
+* Fix signal ordering and list snapshots during batch flush by @pavitar-bhargav in #5104
+* Mark computed properties dirty before any handler runs by @HarshDubey23 in #5132
+* fix(continuous_space): return k nearest agents sorted by distance by @T-Priyanshu in #5137
+* SQLDataRecorder: add close() and context manager support by @tanushbhootra576 in #5133
+* Name the action and its agent in the event log by @HarshDubey23 in #5117
+* Don't let a computed property or ObservableList keep a removed agent alive by @AshNicolus in #5122
+* Fix removing an agent that has already left its cell or space by @AshNicolus in #5144
+* Add a weak reference that can be copied and pickled by @EwoutH in #5189
+* Let a computed property use super() by @AshNicolus in #5145
+* Raise when a model sets its own subscribers by @AshNicolus in #5148
+* fix(meta_agents): prevent partial group updates when method validation fails by @falloficaruss in #4936
+* Declare NumPy agent state with AgentColumn and keep it in model.agent_tables by @codebreaker32 in #4600
+* Add max_failures to run_scenarios by @quaquel in #5033
+* Make TableState plain state, cleared by hand or on a schedule by @quaquel in #5169
+* Convert NumPy values inside list seeds in Scenario.to_dict by @UtkarshRana22 in #5191
+* Keep computed signal order when a handler changes another dependency by @pavitar-bhargav in #5171
+* Convert NumPy integer scenario ids to Python ints by @ItWasYou-SAM in #5224
+* Don't fail on a value that a computed property no longer needs by @AshNicolus in #5196
+* fix(signals): key _SerializableMethod handlers by owner and function by @Yuki638 in #5182
+* Ask for a tuple when a dependency is a string by @AshNicolus in #5212
+* Explain when the handlers of a computed property are called by @AshNicolus in #5199
+* Keep a computed property up to date after an error by @AshNicolus in #5245
+* docs(continuous_space): fix typos and clarify ordering in docstrings by @T-Priyanshu in #5262
+* Remove unused code of the spaces by @HarshDubey23 in #5231
+* Replace ContinuousState with ContinuousValue, an ordinary object with when_below and when_above by @EwoutH in #5045
+* fix(scenarios): accept Recorder dataset names in DiskStore output names by @prajwalsinha-ai in #5264
+* Refuse temporary callbacks in ContinuousValue thresholds by @EwoutH in #5279
+* fix(signals): keep reverse-slice indexes usable on ObservableList by @ArinDixit06 in #5277
+* Resume scenarios by @quaquel in #5085
+* Show the parameters of a scenario in its signature by @quaquel in #5278
+* fix: make geometry that defines spaces read-only by @DineshThumma9 in #5226
+### 🛠 Enhancements made
+* Keep DEBUG off after log_to_stderr(INFO) by @HarshDubey23 in #5030
+* Log event execution and runs in the core by @HarshDubey23 in #4949
+* Use IPython's InteractiveShell behind CommandConsole by @NitinGangwal in #4911
+* Let SpaceRenderer draw a space with a name of its own by @AshNicolus in #5141
+* Show a readable error when an Altair chart exceeds the row limit by @arzaanxeng in #5265
+* Show enum names in Altair network tooltips by @ItWasYou-SAM in #5266
+### 🐛 Bugs fixed
+* fix(discrete_space): preserve read-only Voronoi centroids across copy and pickle by @DipayanDasgupta in #4984
+* fix(time): finish recurring schedules before requesting an interval at the end time by @DipayanDasgupta in #4987
+* Fix NumPy timedelta64 tooltip serialization by @MandarShimpi in #5010
+* Draw the property layer colorbar on the renderer's own figure by @HarshDubey23 in #4950
+* fix(agentset): broadcast 0-D numpy arrays instead of calling len() by @Rohan-Dedhia in #4942
+* Allow explicit model stop after a callback error by @teight-spec in #4990
+* ui:Fix repeated Step labels on Altair plots in the first two steps by @jahnavigajjala-3 in #5016
+* fix(viz): use symmetric plot margins in HexSpaceDrawer by @Dilraj07 in #5028
+* Keep one play loop when pausing and playing during a step by @AshNicolus in #4922
+* fix(viz): apply configured viz_dims when draw_agents runs before draw_structure by @kushaldave002 in #5031
+* fix(time): preserve queued event ownership across cyclic pickle restores by @DipayanDasgupta in #4988
+* Show the play button after the model stops while playing by @AshNicolus in #4923
+* fix(viz): correctly detect NumPy floating-point values in Slider by @Athul-205 in #5054
+* Keep a model stepping when it was copied inside step() by @AshNicolus in #5040
+* Import networkx lazily so mesa[viz] can import the visualization by @RealAdhi in #5079
+* fix(viz): support xlabel and ylabel in Hex, Continuous, and Voronoi drawers by @DYHARDx in #5078
+* Keep an agent's scheduled partial when a model is deep-copied by @HarshDubey23 in #5096
+* Only reject raw Solara components in SolaraViz model_params by @ojassug in #5098
+* Draw a Network with the nodes it has now by @AshNicolus in #5089
+* fix(viz): redraw Matplotlib spaces when render() is called again by @its-harsh-here in #5097
+* ui: Keep the Altair shape legend in a stable order by @jahnavigajjala-3 in #5115
+* fix(viz): accept lw/ls aliases for the continuous space border by @prajwalsinha-ai in #5130
+* Show errors in the command console in red again by @AshNicolus in #5146
+* Fix paused event generator memory retention by @arzaanxeng in #5183
+* model: end the run when an exception interrupts a stop by @atul-upadhyay-7 in #5024
+* fix(visualization): use container chart size for every Altair layer by @prajwalsinha-ai in #5184
+* Allow negative scalar color values in AgentPortrayalStyle by @NitinGangwal in #5119
+* Draw image markers at the right size by @HarshDubey23 in #5175
+* Disable Use Threads while the model is playing by @arzaanxeng in #5187
+* Let the color scale of a norm follow the agents in every frame by @AshNicolus in #5147
+* fix(viz): preserve an explicit scenario's RNG when Reset applies overrides by @DipayanDasgupta in #5164
+* Keep continuous spaces and Voronoi grids in proportion by @RITVIKKAMASETTY in #5222
+* fix(viz): handle NetworkSpaceDrawer labels and Matplotlib structure title by @DYHARDx in #5253
+* Keep the neighborhood caches of spaces apart by @HarshDubey23 in #5229
+* fix(discrete_space): reject empty dimensions in Grid by @DYHARDx in #5251
+* Show image agents when the grid isn't drawn by @HarshDubey23 in #5250
+* Keep the size of the space when colorbars are drawn again by @HarshDubey23 in #5234
+* Size image markers after the agents' colorbar is drawn by @RITVIKKAMASETTY in #5228
+* fix(model): stop before executing event when time observer calls stop() by @DYHARDx in #5252
+* Keep sliders usable when their label is long by @abdullahautomates in #5259
+* Reject every sequence type in Agent.from_dataframe kwargs by @Antra1705 in #5200
+* fix(viz): normalize chart size kwargs and drop None in both setup methods by @DipayanDasgupta in #5235
+### ⚡ Performance improvements
+* perf(model): create one weak reference per scheduled event by @HarshDubey23 in #5271
+### 🔍 Examples updated
+* Fix Schelling Homophily slider step to match 0.4 default by @Mjlonir29 in #5072
+* Use run_for(1) in SolaraViz and the Streamlit apps by @AshNicolus in #5080
+* fix(examples): set Sugarscape property layer vmax to 4 by @Dilraj07 in #5026
+* Fix off-by-one progress and step counter in Conway Streamlit example by @manavredhu in #4948
+* fix(examples): show outbursts with the default Epstein parameters by @HarshDubey23 in #5077
+* docs(sugarscape): clarify visualization backends by @Soham-S-Kakade in #5109
+* Fix Sugarscape trader movement to use cardinal directions by @Anaghanpatil in #5110
+* fix(examples): let wolves and sheep coexist with the default Wolf-Sheep parameters by @HarshDubey23 in #5111
+* Remove sys.path change from the boid flockers model by @RITVIKKAMASETTY in #5124
+* Make the Boltzmann wealth README match the code by @RITVIKKAMASETTY in #5129
+* Record NaN as the Sugarscape price when there are no trades by @RITVIKKAMASETTY in #5126
+* Simplify the neighborhoods in the Epstein example by @atul-upadhyay-7 in #4927
+* Correct docs and READMEs that describe older code by @AshNicolus in #5153
+* fix(examples): prevent node crowding in alliance_formation with Altair by @N-koder in #4669
+* Draw Wolf-Sheep animals at their exact position by @AshNicolus in #5254
+* fix(examples): floor the cop-to-active ratio in the Epstein example by @jahnavigajjala-3 in #5248
+### 📜 Documentation improvements
+* Match tutorial Colab and Binder links to the docs version by @EwoutH in #5000
+* docs(meta_agents): clarify the differences between remove_member, deactivate, dissolve, and remove by @falloficaruss in #4995
+* docs(meta_agents): demonstrate how to gate membership changes by @falloficaruss in #5047
+* docs(viz): clarify backend-specific post_process callbacks by @manavredhu in #4944
+* Say that removing an agent leaves it in AgentSets the modeller keeps by @AshNicolus in #4924
+* docs: pass the customer to the completion event in the M/M/c hint by @manav4u in #5053
+* Fix Adding Space tutorial text about neighbours and torus by @anshaiml369 in #5138
+* Say in the migration guide that a position is a copy now by @AshNicolus in #5142
+* docs: show SpaceRenderer with named spaces in overview by @abcreativeakshay in #5180
+* Say that a model can't go on after an error by @HarshDubey23 in #5207
+* docs: fix width/height note in Grid docstring by @arzaanxeng in #4803
+* Say in the Agent docs not to change unique_id by @AshNicolus in #5268
+* Say how to draw a space with a name of its own by @NamanSingh69 in #5258
+* docs: plot final agent wealth in tutorials 6-10 by @yosrkharrat in #5257
+* Fix broken Examples sections in space drawer docstrings by @anshaiml369 in #5275
+* docs: ask AI agents to trim their diff before finishing by @EwoutH in #5287
+* Suggest exact edits inline in the review guide by @EwoutH in #5281
+### 🔧 Maintenance
+* Remove the leftover pythran dependency on macOS by @EwoutH in #4999
+* test(scenarios): check the DiskStore layout against its format version by @HarshDubey23 in #5075
+* Use the same seeds for both benchmark runs by @HarshDubey23 in #5101
+* Show the change in function calls in the benchmark comment by @HarshDubey23 in #5102
+* Report changes to the examples' seeded results in the benchmark comment by @AshNicolus in #4926
+* CI: remove the pip cache from the build jobs by @RITVIKKAMASETTY in #5215
+* Close rendered pages after each visualization test by @EwoutH in #5289
+
+## New Contributors
+* @YuvrajVerma09arch made their first contribution in #4183
+* @Saumya252 made their first contribution in #5019
+* @jahnavigajjala-3 made their first contribution in #5016
+* @Mjlonir29 made their first contribution in #5072
+* @kushaldave002 made their first contribution in #5031
+* @krishnasharma1493 made their first contribution in #5046
+* @Athul-205 made their first contribution in #5054
+* @prajwalsinha-ai made their first contribution in #5065
+* @RealAdhi made their first contribution in #5079
+* @manav4u made their first contribution in #5053
+* @ojassug made their first contribution in #5098
+* @NitinGangwal made their first contribution in #4911
+* @its-harsh-here made their first contribution in #5097
+* @pavitar-bhargav made their first contribution in #5104
+* @Soham-S-Kakade made their first contribution in #5109
+* @Anaghanpatil made their first contribution in #5110
+* @anshaiml369 made their first contribution in #5138
+* @tanushbhootra576 made their first contribution in #5133
+* @N-koder made their first contribution in #4669
+* @abcreativeakshay made their first contribution in #5180
+* @UtkarshRana22 made their first contribution in #5191
+* @ItWasYou-SAM made their first contribution in #5224
+* @Yuki638 made their first contribution in #5182
+* @NamanSingh69 made their first contribution in #5258
+* @yosrkharrat made their first contribution in #5257
+* @abdullahautomates made their first contribution in #5259
+* @Antra1705 made their first contribution in #5200
+* @ArinDixit06 made their first contribution in #5277
+
+**Full Changelog**: https://github.com/mesa/mesa/compare/v4.0.0a2...v4.0.0a3
+
 # 4.0.0a2 (2026-12-22)
 ## Highlights
 Mesa 4.0 alpha 2 is the third pre-release of Mesa 4.0. It makes spaces and random number generation more predictable, brings the Matplotlib and Altair visualization backends much closer together, and reworks the experimental data collection around snapshots. Fixes that were also released in Mesa 3.5.5 are not repeated here, so see its release notes as well. This is an alpha release for early testing: expect rough edges and further breaking changes before 4.0.0. Install it with `pip install -U --pre mesa`.

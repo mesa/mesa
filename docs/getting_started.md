@@ -42,7 +42,7 @@ To further explore Mesa and its features, we have the following resources availa
 - [Mesa Examples repository](https://github.com/mesa/mesa-examples): A collection of example models demonstrating various Mesa features and modeling techniques.
 
 ### Migration guide
-- [Mesa 3.0 Migration guide](migration_guide): If you're upgrading from an earlier version of Mesa, this guide will help you navigate the changes in Mesa 3.0.
+- [Migration guide](migration_guide): If you're upgrading from an earlier version of Mesa, this guide will help you navigate the changes in each major version.
 
 ### Source Code and development
 - [Mesa GitHub repository](https://github.com/mesa/mesa): Access the full source code of Mesa, contribute to its development, or report issues.

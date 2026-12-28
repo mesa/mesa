@@ -26,7 +26,6 @@ from __future__ import annotations
 import collections
 import contextlib
 import inspect
-import itertools
 import threading
 import time
 import traceback
@@ -45,9 +44,10 @@ from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import BaseSpaceDrawer
 from mesa.visualization.space_renderer import SpaceRenderer
-from mesa.visualization.user_param import Slider, UserParam
+from mesa.visualization.user_param import Slider
 from mesa.visualization.utils import (
     _MARKER_ZOOM,
+    check_altair_row_limit,
     force_update,
     get_marker_zoom,
     update_counter,
@@ -58,7 +58,6 @@ if TYPE_CHECKING:
 
 _mesa_logger = create_module_logger()
 
-_SUPPORTED_MODEL_PARAM_TYPES = (UserParam, dict, int, float, bool, str)
 _NON_KEYWORD_PARAM_KINDS = (
     inspect.Parameter.POSITIONAL_ONLY,
     inspect.Parameter.VAR_POSITIONAL,
@@ -66,12 +65,14 @@ _NON_KEYWORD_PARAM_KINDS = (
 
 
 def _validate_model_params(model_params: dict) -> None:
+    # Any value that isn't a user-adjustable parameter is a fixed parameter and is
+    # passed to the model as it is, so only raw Solara components are rejected.
     for key, val in model_params.items():
-        if not isinstance(val, _SUPPORTED_MODEL_PARAM_TYPES):
+        if isinstance(val, solara.Element):
             raise TypeError(
                 f"model_params['{key}'] has unsupported type '{type(val).__name__}'. "
-                "Use Mesa's Slider wrapper or a primitive (int, float, bool, str) "
-                "from mesa.visualization instead of raw Solara components."
+                "Use Mesa's Slider wrapper from mesa.visualization instead of raw "
+                "Solara components."
             )
 
 
@@ -114,7 +115,9 @@ def SolaraViz(
         use_threads: Flag for indicating whether to utilize multi-threading for model execution.
             When checked, the model will utilize multiple threads,adjust based on system capabilities.
         model_params (dict, optional): Parameters for (re-)instantiating a model.
-            Can include user-adjustable parameters and fixed parameters. Defaults to None.
+            Can include user-adjustable parameters and fixed parameters. A fixed value
+            is passed on as it is. If the model changes it, make a copy in `__init__`,
+            or Reset won't start from the original. Defaults to None.
         name (str | None, optional): Name of the visualization. Defaults to the model's class name.
         **console_kwargs (dict, optional): Arguments to pass to the command console.
             Currently supported arguments:
@@ -202,18 +205,6 @@ def SolaraViz(
                 min=1,
                 max=100,
             )
-            if reactive_use_threads.value:
-                solara.Text("Increase play interval to avoid skipping plots")
-
-            def set_reactive_use_threads(value):
-                reactive_use_threads.set(value)
-
-            solara.Checkbox(
-                label="Use Threads",
-                value=reactive_use_threads,
-                on_value=set_reactive_use_threads,
-            )
-
             ModelController(
                 model,
                 renderer=renderer,
@@ -314,6 +305,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
     if not isinstance(chart, alt.Chart | alt.LayerChart):
         # A chart from post_process that is placed side by side or stacked
         # (hconcat, vconcat) has no single plot to size, so draw it as it is.
+        check_altair_row_limit(chart)
         solara.FigureAltair(chart, on_click=None, on_hover=None)
         return
 
@@ -340,6 +332,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
             zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
             for param in chart.params
         ]
+    check_altair_row_limit(chart)
     solara.FigureAltair(
         chart,
         on_click=None,
@@ -364,41 +357,31 @@ def SpaceRendererComponent(
     update_counter.get()
 
     # update renderer's space according to the model's space/grid
-    renderer.space = getattr(model, "grid", getattr(model, "space", None))
+    renderer.space = renderer._find_space(model)
 
     viz_dependencies = [update_counter.value]
     if dependencies:
         viz_dependencies.extend(dependencies)
 
     if renderer.backend == "matplotlib":
-        # Clear the previous plotted data and agents
-        all_artists = [
-            renderer.canvas.lines[:],
-            renderer.canvas.collections[:],
-            renderer.canvas.patches[:],
-            renderer.canvas.images[:],
-            renderer.canvas.artists[:],
-            renderer.canvas.texts[:],
-        ]
-
-        # Remove duplicate colorbars from the canvas
-        for cbar in renderer.backend_renderer._active_colorbars:
-            cbar.remove()
-        renderer.backend_renderer._active_colorbars.clear()
-
-        # Chain them together into a single iterable
-        for artist in itertools.chain.from_iterable(all_artists):
-            artist.remove()
+        # Remove what was drawn last time, keeping artists added by the user
+        renderer.backend_renderer.clear()
 
         if renderer._structure_enabled:
             renderer.draw_structure()
-        if renderer.agent_portrayal is not None:
-            renderer.draw_agents()
+        # The same order as in SpaceRenderer.render()
         if renderer.property_layer_portrayal is not None:
             renderer.draw_property_layer()
+        if renderer.agent_portrayal is not None:
+            renderer.draw_agents()
 
         if renderer.post_process:
+            before = set(renderer.canvas.get_children())
             renderer.post_process(renderer.canvas)
+            # Remove these on the next draw too, or they would pile up
+            renderer.backend_renderer._drawn_artists.update(
+                set(renderer.canvas.get_children()) - before
+            )
 
         solara.FigureMatplotlib(
             renderer.canvas.get_figure(),
@@ -419,7 +402,7 @@ def SpaceRendererComponent(
         if renderer.property_layer_portrayal is not None:
             props = renderer.draw_property_layer()
 
-        spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
+        spatial_charts_list = renderer._stack_charts(structure, props, agents)
 
         final_chart = None
         if spatial_charts_list:
@@ -617,7 +600,12 @@ def _build_model_init_kwargs(
             # A model takes its rng from the scenario when it gets one.
             if "rng" in kwargs:
                 scenario_kwargs["rng"] = kwargs.pop("rng")
-            kwargs["scenario"] = scenario_class(**{**dict(scenario), **scenario_kwargs})
+            if isinstance(model_parameters.get("scenario"), Scenario):
+                scenario_kwargs.setdefault("rng", scenario.rng)
+            rng = scenario_kwargs.pop("rng", None)
+            kwargs["scenario"] = scenario_class._create_from(
+                {**dict(scenario), **scenario_kwargs}, rng=rng
+            )
     else:
         kwargs = {**model_parameters}
 
@@ -650,7 +638,10 @@ def ModelController(
     if model_parameters is None:
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
+    use_threads = solara.use_reactive(use_threads)
     visualization_pause_event = solara.use_memo(threading.Event, [])
+    # The Step button and the play loop step the same model from different threads
+    step_lock = solara.use_memo(threading.Lock, [])
 
     error_message = solara.use_reactive(None)
     # After an error the model can only be reset, not continued: after an error
@@ -668,9 +659,11 @@ def ModelController(
 
     def step():
         try:
-            while running.value and playing.value:
+            # Pausing and playing again starts this task anew, so a loop that
+            # is still inside a step must stop when it gets out
+            while running.value and playing.value and play_task.is_current():
                 time.sleep(play_interval.value / 1000)
-                if not running.value or not playing.value:
+                if not (running.value and playing.value and play_task.is_current()):
                     break
                 do_step()
                 if use_threads.value:
@@ -690,7 +683,7 @@ def ModelController(
                 error_message.value = f"error in visualization: {e}"
                 traceback.print_exc()
 
-    solara.lab.use_task(
+    play_task = solara.lab.use_task(
         step, dependencies=[playing.value, running.value], prefer_threaded=True
     )
 
@@ -707,7 +700,10 @@ def ModelController(
             return
         if playing.value:
             for _ in range(render_interval.value):
-                model.value.step()
+                with step_lock:
+                    # the step we waited for may have stopped the model
+                    if not model.value.stopped:
+                        model.value.run_for(1)
                 running.value = not model.value.stopped
                 if not playing.value or not running.value:
                     break
@@ -716,7 +712,10 @@ def ModelController(
 
         else:
             for _ in range(render_interval.value):
-                model.value.step()
+                with step_lock:
+                    # the step we waited for may have stopped the model
+                    if not model.value.stopped:
+                        model.value.run_for(1)
                 running.value = not model.value.stopped
                 if not running.value:
                     break
@@ -766,10 +765,21 @@ def ModelController(
         """Toggle play/pause."""
         playing.value = not playing.value
 
+    if use_threads.value:
+        solara.Text("Increase play interval to avoid skipping plots")
+
+    # Changing this during a play freezes the view or causes a render loop (#4704)
+    solara.Checkbox(
+        label="Use Threads",
+        value=use_threads,
+        disabled=playing.value and running.value,
+    )
+
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
         solara.Button(
-            label="▶" if not playing.value else "❚❚",
+            # A model that stops by itself while playing leaves `playing` set
+            label="❚❚" if playing.value and running.value else "▶",
             color="primary",
             on_click=do_play_pause,
             disabled=not running.value or needs_reset.value,
@@ -952,6 +962,8 @@ def UserInputs(user_params, on_change=None):
         user_params: Dictionary with options for the input, including label, min and max values, and other fields specific to the input type.
         on_change: Function to be called with (name, value) when the value of an input changes.
     """
+    solara.Style(_SLIDER_LABEL_CSS)
+
     for name, options in user_params.items():
 
         def change_handler(value, name=name):
@@ -1031,6 +1043,19 @@ def UserInputs(user_params, on_change=None):
             raise ValueError(f"{input_type} is not a supported input type")
 
 
+# A slider's label takes all the width it wants, and the slider gets what is left.
+# Wrap a long label instead, so that it can't push the slider out of the sidebar.
+_SLIDER_LABEL_CSS = """
+.v-input.v-slider {
+    grid-template-columns: fit-content(65%) minmax(0, 1fr) max-content;
+}
+.v-input.v-slider .v-slider__label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+"""
+
+
 # Space views are drawn as images at their natural size. Scale them down to fit
 # their grid card instead of letting the tab window cut off the bottom.
 _GRID_ITEM_IMAGE_CSS = """
@@ -1066,7 +1091,9 @@ def make_initial_grid_layout(num_components):
 
 def copy_renderer(renderer: SpaceRenderer, model: Model):
     """Create a new renderer instance with the same configuration as the original."""
-    new_renderer = type(renderer)(model=model, backend=renderer.backend)
+    # A subclass may have its own __init__, without the space option
+    space = {} if renderer.space_name is None else {"space": renderer.space_name}
+    new_renderer = type(renderer)(model=model, backend=renderer.backend, **space)
 
     attributes_to_copy = [
         "agent_portrayal",

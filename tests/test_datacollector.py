@@ -235,7 +235,7 @@ def test_failed_agenttype_reporter_preserves_snapshots(failing_type, collection)
     if collection != "first":
         collector.collect(model)
     if collection == "next_time":
-        model.step()
+        model.run_for(1)
     expected = deepcopy(collector._agenttype_records)
 
     for agent in agents:
@@ -336,7 +336,7 @@ class TestDataCollector(unittest.TestCase):
         for i in range(7):
             if i == 4:
                 self.model.agents[3].remove()
-            self.model.step()
+            self.model.run_for(1)
 
         # Write to table:
         for agent in self.model.agents:
@@ -454,7 +454,7 @@ class TestDataCollectorWithAgentTypes(unittest.TestCase):
         """Create the model and run it a set number of steps."""
         self.model = MockModelWithAgentTypes()
         for _ in range(5):
-            self.model.step()
+            self.model.run_for(1)
 
     def test_agenttype_vars(self):
         """Test agent-type-specific variable collection."""
@@ -463,6 +463,7 @@ class TestDataCollectorWithAgentTypes(unittest.TestCase):
         # Test MockAgentA data
         agent_a_data = data_collector.get_agenttype_vars_dataframe(MockAgentA)
         self.assertIn("type_a_val", agent_a_data.columns)
+        self.assertNotIn("type_b_val", agent_a_data.columns)
         self.assertEqual(len(agent_a_data), 25)  # 5 agents * 5 steps
         for (step, agent_id), value in agent_a_data["type_a_val"].items():
             expected_value = (agent_id - 1) * 2 + step * 2
@@ -475,23 +476,6 @@ class TestDataCollectorWithAgentTypes(unittest.TestCase):
         for (step, agent_id), value in agent_b_data["type_b_val"].items():
             expected_value = (agent_id - 1) * 3 + step * 3
             self.assertEqual(value, expected_value)
-
-    def test_agenttype_and_agent_vars(self):
-        """Test that agent-type-specific and general agent variables are collected correctly."""
-        data_collector = self.model.datacollector
-
-        agent_vars = data_collector.get_agent_vars_dataframe()
-        agent_a_vars = data_collector.get_agenttype_vars_dataframe(MockAgentA)
-        agent_b_vars = data_collector.get_agenttype_vars_dataframe(MockAgentB)
-
-        # Check that general agent variables are present for all agents
-        self.assertIn("value", agent_vars.columns)
-
-        # Check that agent-type-specific variables are only present in their respective dataframes
-        self.assertIn("type_a_val", agent_a_vars.columns)
-        self.assertNotIn("type_a_val", agent_b_vars.columns)
-        self.assertIn("type_b_val", agent_b_vars.columns)
-        self.assertNotIn("type_b_val", agent_a_vars.columns)
 
     def test_nonexistent_agenttype(self):
         """Test that requesting data for a non-existent agent type raises a warning."""
@@ -523,7 +507,7 @@ class TestDataCollectorWithAgentTypes(unittest.TestCase):
         """Test agent-type-specific reporter with string attribute."""
         model = MockModelWithAgentTypes()
         model.datacollector._new_agenttype_reporter(MockAgentA, "string_attr", "val")
-        model.step()
+        model.run_for(1)
 
         agent_a_data = model.datacollector.get_agenttype_vars_dataframe(MockAgentA)
         self.assertIn("string_attr", agent_a_data.columns)
@@ -531,489 +515,114 @@ class TestDataCollectorWithAgentTypes(unittest.TestCase):
             expected_value = agent_id
             self.assertEqual(value, expected_value)
 
-    def test_agenttype_reporter_function_with_params(self):
-        """Test agent-type-specific reporter with function and parameters."""
-
-        def test_func(agent, multiplier):
-            return agent.val * multiplier
-
-        model = MockModelWithAgentTypes()
-        model.datacollector._new_agenttype_reporter(
-            MockAgentB, "func_param", [test_func, [2]]
-        )
-        model.step()
-
-        agent_b_data = model.datacollector.get_agenttype_vars_dataframe(MockAgentB)
-        self.assertIn("func_param", agent_b_data.columns)
-        for (_step, agent_id), value in agent_b_data["func_param"].items():
-            expected_value = agent_id * 2
-            self.assertEqual(value, expected_value)
-
-    def test_agenttype_reporter_multiple_types(self):
-        """Test adding reporters for multiple agent types."""
-        model = MockModelWithAgentTypes()
-        model.datacollector._new_agenttype_reporter(
-            MockAgentA, "type_a_val", lambda a: a.type_a_val
-        )
-        model.datacollector._new_agenttype_reporter(
-            MockAgentB, "type_b_val", lambda a: a.type_b_val
-        )
-        model.step()
-
-        agent_a_data = model.datacollector.get_agenttype_vars_dataframe(MockAgentA)
-        agent_b_data = model.datacollector.get_agenttype_vars_dataframe(MockAgentB)
-
-        self.assertIn("type_a_val", agent_a_data.columns)
-        self.assertIn("type_b_val", agent_b_data.columns)
-        self.assertNotIn("type_b_val", agent_a_data.columns)
-        self.assertNotIn("type_a_val", agent_b_data.columns)
-
-    def test_agenttype_superclass_reporter_excludes_subclasses(self):
-        """A superclass reporter collects no agents when only subclasses exist.
-
-        Agenttype reporters are exact-type: MockAgent and Agent have no direct
-        instances in this model (only MockAgentA / MockAgentB subclasses), so their
-        reporters collect nothing.
-        """
-        model = MockModelWithAgentTypes()
-        model.datacollector._new_agenttype_reporter(MockAgent, "val", lambda a: a.val)
-        model.datacollector._new_agenttype_reporter(Agent, "val", lambda a: a.val)
-        for _ in range(3):
-            model.step()
-
-        super_data = model.datacollector.get_agenttype_vars_dataframe(MockAgent)
-        agent_data = model.datacollector.get_agenttype_vars_dataframe(Agent)
-        self.assertEqual(len(super_data), 0)
-        self.assertEqual(len(agent_data), 0)
-
-    def test_agenttype_reporter_is_exact_type_with_direct_instances(self):
-        """An agenttype reporter collects only exact-type agents, excluding subclasses.
-
-        Regression: collection previously used exact-type lookup when the type had
-        direct instances but an isinstance scan otherwise, so the result silently
-        flipped depending on whether a direct instance existed. It is now
-        consistently exact-type.
-        """
-        model = Model()
-        for i in range(2):
-            MockAgent(model, val=i)  # direct instances of the reported type
-        for i in range(3):
-            MockAgentA(model, val=i)  # subclass instances, must be excluded
-
-        dc = DataCollector(agenttype_reporters={MockAgent: {"v": lambda a: a.val}})
-        dc.collect(model)
-
-        df = dc.get_agenttype_vars_dataframe(MockAgent)
-        # Only the 2 exact-type MockAgent instances, not the 3 MockAgentA subclasses.
-        assert len(df) == 2
-
-
-class MockModelForErrors(Model):
-    """Test model for error handling."""
-
-    def __init__(self):
-        """Initialize the test model for error handling."""
-        super().__init__()
-        self.num_agents = 10
-        self.valid_attribute = "test"
-
-    def valid_method(self):
-        """Valid method for testing."""
-        return self.num_agents
-
-
-def helper_function(model, param1):
-    """Test function with parameters."""
-    return model.num_agents * param1
-
-
-class TestDataCollectorErrorHandling(unittest.TestCase):
-    """Test error handling in DataCollector."""
-
-    def setUp(self):
-        """Set up test cases."""
-        self.model = MockModelForErrors()
-
-    def test_lambda_error(self):
-        """Test error when lambda tries to access non-existent attribute."""
-        dc_lambda = DataCollector(
-            model_reporters={"bad_lambda": lambda m: m.nonexistent_attr}
-        )
-        with self.assertRaises(RuntimeError):
-            dc_lambda.collect(self.model)
-
-    def test_method_error(self):
-        """Test error when accessing non-existent method."""
-
-        def bad_method(model):
-            raise RuntimeError("This method is not valid.")
-
-        dc_method = DataCollector(model_reporters={"test": bad_method})
-
-        with self.assertRaises(RuntimeError):
-            dc_method.collect(self.model)
-
-    def test_attribute_error(self):
-        """Test error when accessing non-existent attribute."""
-        dc_attribute = DataCollector(
-            model_reporters={"bad_attribute": "nonexistent_attribute"}
-        )
-        with self.assertRaises(Exception):
-            dc_attribute.collect(self.model)
-
-    def test_agent_missing_attribute_error(self):
-        """Test that DataCollector raises AttributeError for missing agent attributes.
-
-        This tests the fix for GitHub issue: DataCollector silently skips reporters
-        for non-existent attributes. Now it should raise an informative error.
-        """
-        model = Model()
-        agent = Agent(model)
-        agent.wealth = 100
-        agent.status = "active"
-        # Note: agent does NOT have 'health' attribute
-
-        # Create DataCollector with reporter for missing attribute
-        dc = DataCollector(
-            agent_reporters={
-                "wealth": "wealth",  # Exists
-                "health": "health",  # Does NOT exist
-                "status": "status",  # Exists
-            }
-        )
-
-        # Should raise AttributeError when trying to collect
-        with self.assertRaises(AttributeError) as cm:
+    def test_agenttype_reporter_only_collects_that_exact_type(self):
+        """Agents of a subclass don't count, with or without agents of the type."""
+        for n_direct in (0, 2):
+            model = Model()
+            for i in range(n_direct):
+                MockAgent(model, val=i)
+            for i in range(3):
+                MockAgentA(model, val=i)
+            dc = DataCollector(agenttype_reporters={MockAgent: {"v": lambda a: a.val}})
             dc.collect(model)
+            assert len(dc.get_agenttype_vars_dataframe(MockAgent)) == n_direct
 
-        # Check error message is informative
-        error_msg = str(cm.exception)
-        self.assertIn("health", error_msg)
-        self.assertIn("Agent", error_msg)
 
-    def test_agent_valid_attributes_still_work(self):
-        """Test that valid agent attribute reporters still work correctly."""
-        model = Model()
-        agent = Agent(model)
-        agent.wealth = 100
-        agent.status = "active"
+def _raise(model):
+    raise ValueError("went wrong")
 
-        # Create DataCollector with only valid reporters
-        dc = DataCollector(agent_reporters={"wealth": "wealth", "status": "status"})
 
-        # Should work without errors
+@pytest.mark.parametrize(
+    ("reporter", "message"),
+    [
+        (lambda m: m.nonexistent_attr, "nonexistent_attr"),
+        (_raise, "went wrong"),
+        ("raising_method", "went wrong"),
+        ("nonexistent_attribute", "nonexistent_attribute"),
+    ],
+)
+def test_failing_model_reporter(reporter, message):
+    """The error names the reporter and says what went wrong, also for a method."""
+
+    class FailingModel(Model):
+        def raising_method(self):
+            raise ValueError("went wrong")
+
+    model = FailingModel()
+    if reporter == "raising_method":
+        reporter = model.raising_method
+    with pytest.raises(Exception, match=message) as exc_info:
+        DataCollector(model_reporters={"bad": reporter}).collect(model)
+    assert "bad" in str(exc_info.value)
+    if callable(reporter):
+        assert type(exc_info.value) is RuntimeError
+
+
+def test_agent_reporter_of_a_missing_attribute():
+    """It used to be skipped without an error."""
+    model = Model()
+    Agent(model).wealth = 100
+    dc = DataCollector(agent_reporters={"wealth": "wealth", "health": "health"})
+    with pytest.raises(AttributeError, match=r"(?s)Agent.*health|health.*Agent"):
         dc.collect(model)
 
-        # Verify data was collected
-        self.assertIn(0, dc._agent_records)
-        records = dc._agent_records[0]
-        self.assertEqual(len(records), 1)
 
-        _step, _agent_id, wealth, status = records[0]
-        self.assertEqual(wealth, 100)
-        self.assertEqual(status, "active")
-
-    def test_lambda_reporters_still_work(self):
-        """Test that lambda and callable reporters still work correctly."""
-        model = Model()
-        agent = Agent(model)
-        agent.wealth = 100
-
-        # Create DataCollector with callable reporters
-        dc = DataCollector(
-            agent_reporters={
-                "wealth": lambda a: a.wealth,
-                "doubled": lambda a: a.wealth * 2,
-            }
-        )
-
-        # Should work without errors
-        dc.collect(model)
-
-        # Verify data was collected correctly
-        _step, _agent_id, wealth, doubled = dc._agent_records[0][0]
-        self.assertEqual(wealth, 100)
-        self.assertEqual(doubled, 200)
-
-    def test_function_error(self):
-        """Test error when function list is not callable."""
-        with self.assertRaises(ValueError) as context:
-            DataCollector(model_reporters={"bad_function": ["not_callable", [1, 2]]})
-
-        self.assertIn("bad_function", str(context.exception))
-        self.assertIn("[function, [param1, param2]]", str(context.exception))
-
-    def test_function_error_missing_params_list(self):
-        """Test error when function list is missing parameter list."""
-        with self.assertRaises(ValueError) as context:
-            DataCollector(model_reporters={"bad_function": [lambda m: len(m.agents)]})
-
-        self.assertIn("bad_function", str(context.exception))
-        self.assertIn("[function, [param1, param2]]", str(context.exception))
-
-    def test_function_error_invalid_params_type(self):
-        """Test error when function list has non-list/tuple params."""
-        with self.assertRaises(ValueError) as context:
-            DataCollector(
-                model_reporters={"bad_function": [lambda m, x: len(m.agents) + x, 1]}
-            )
-
-        self.assertIn("bad_function", str(context.exception))
-        self.assertIn("list or tuple of parameters", str(context.exception))
-
-    def test_function_error_after_validation(self):
-        """Test collect defensively rejects invalid reporter after validation."""
-        dc_function = DataCollector(
-            model_reporters={"bad_function": lambda m: len(m.agents)}
-        )
-        dc_function._validated = True
-        dc_function.model_reporters["bad_function"] = [lambda m: len(m.agents)]
-
-        with self.assertRaises(ValueError) as context:
-            dc_function.collect(self.model)
-
-        self.assertIn("bad_function", str(context.exception))
-        self.assertIn("[function, [param1, param2]]", str(context.exception))
-
-    def test_agent_reporter_error_missing_params_list(self):
-        """Test agent reporters reject malformed list reporters at init time."""
-        with self.assertRaises(ValueError) as context:
-            DataCollector(agent_reporters={"bad_agent": [lambda a: a]})
-
-        self.assertIn("bad_agent", str(context.exception))
-        self.assertIn("[function, [param1, param2]]", str(context.exception))
-
-    def test_agenttype_reporter_error_missing_params_list(self):
-        """Test agenttype reporters reject malformed list reporters at init time."""
-        with self.assertRaises(ValueError) as context:
-            DataCollector(
-                agenttype_reporters={MockAgent: {"bad_agenttype": [lambda a: a]}}
-            )
-
-        self.assertIn("bad_agenttype", str(context.exception))
-        self.assertIn("[function, [param1, param2]]", str(context.exception))
-
-    def test_valid_model_list_reporter_with_empty_params(self):
-        """Test valid model list reporters still work with empty params."""
-
-        def constant_value():
-            return self.model.num_agents
-
-        dc_function = DataCollector(
-            model_reporters={"agent_count": [constant_value, []]}
-        )
-        dc_function.collect(self.model)
-
-        data = dc_function.get_model_vars_dataframe()
-        self.assertEqual(data["agent_count"][0], self.model.num_agents)
-
-    def test_valid_agent_reporter_with_complex_params(self):
-        """Test agent reporters still accept complex parameter values."""
-
-        def describe_agent(agent, prefix, config):
-            return f"{prefix}:{agent.unique_id}:{config['scale']}"
-
-        model = Model()
-        Agent(model)
-        dc_function = DataCollector(
-            agent_reporters={"descriptor": [describe_agent, ["agent", {"scale": 2}]]}
-        )
-        dc_function.collect(model)
-
-        records = dc_function._agent_records[0]
-        self.assertEqual(records[0][2], "agent:1:2")
-
-    def test_valid_agenttype_reporter_with_tuple_params(self):
-        """Test agenttype reporters still work with tuple params."""
-
-        def scale_value(agent, multiplier):
-            return agent.val * multiplier
-
-        model = MockModelWithAgentTypes()
-        model.datacollector._new_agenttype_reporter(
-            MockAgentA, "scaled_val", [scale_value, (3,)]
-        )
-        model.step()
-
-        agent_a_data = model.datacollector.get_agenttype_vars_dataframe(MockAgentA)
-        self.assertEqual(agent_a_data["scaled_val"].iloc[0], 3)
-
-
-class TestMethodReporterValidation(unittest.TestCase):
-    """Tests for method reporter validation fix.
-
-    These tests verify that the fix for method reporter validation in
-    DataCollector._validate_model_reporter() works correctly.
-
-    The fix changes:
-        BEFORE: if not callable(reporter) and not isinstance(reporter, types.LambdaType):
-                    pass
-
-        AFTER:  if callable(reporter) and not isinstance(reporter, types.LambdaType):
-                    try:
-                        reporter()
-                    except Exception as e:
-                        raise RuntimeError(...)
-    """
-
-    def test_broken_method_reporter_raises_runtime_error(self):
-        """Test that a broken method reporter raises RuntimeError with clear message.
-
-        ORIGINAL BUG: The condition `not callable(reporter)` is False for methods,
-        so method reporters were never validated. Broken methods would only fail
-        during collect(), with an unclear error message.
-
-        FIX: Changed to `callable(reporter)` so methods ARE validated.
-        """
-
-        class BrokenModel(Model):
-            def __init__(self):
-                super().__init__()
-                self.datacollector = DataCollector(
-                    model_reporters={"Broken": self.broken_method}
-                )
-
-            def broken_method(self):
-                # This method has a bug - references non-existent attribute
-                return self.nonexistent_attr
-
-        model = BrokenModel()
-
-        # Before fix: This would raise AttributeError without context
-        # After fix: This raises RuntimeError with reporter name
-        with self.assertRaises(RuntimeError) as context:
-            model.datacollector.collect(model)
-
-        # Verify error message contains the reporter name for easy debugging
-        self.assertIn("Broken", str(context.exception))
-        self.assertIn("failed validation", str(context.exception))
-
-    def test_working_method_reporter_succeeds(self):
-        """Test that working method reporters continue to work correctly.
-
-        This ensures the fix doesn't break valid use cases.
-        """
-
-        class WorkingModel(Model):
-            def __init__(self):
-                super().__init__()
-                self.value = 42
-                self.datacollector = DataCollector(
-                    model_reporters={"Value": self.get_value}
-                )
-
-            def get_value(self):
-                return self.value
-
-        model = WorkingModel()
-        model.datacollector.collect(model)
-
-        data = model.datacollector.get_model_vars_dataframe()
-        self.assertEqual(data["Value"][0], 42)
-
-    def test_method_reporter_exception_is_wrapped(self):
-        """Test that exceptions from method reporters are wrapped in RuntimeError.
-
-        This provides better error messages for debugging.
-        """
-
-        class ExceptionModel(Model):
-            def __init__(self):
-                super().__init__()
-                self.datacollector = DataCollector(
-                    model_reporters={"Raises": self.raising_method}
-                )
-
-            def raising_method(self):
-                raise ValueError("Something went wrong in the reporter")
-
-        model = ExceptionModel()
-
-        with self.assertRaises(RuntimeError) as context:
-            model.datacollector.collect(model)
-
-        # Error message should contain both reporter name and original error
-        error_msg = str(context.exception)
-        self.assertIn("Raises", error_msg)
-        self.assertIn("Something went wrong", error_msg)
-
-    def test_mixed_lambda_and_method_reporters(self):
-        """Test that lambdas and method reporters work together correctly.
-
-        Validates that the fix doesn't interfere with lambda reporter handling.
-        """
-
-        class MixedModel(Model):
-            def __init__(self):
-                super().__init__()
-                self.value = 10
-                self.datacollector = DataCollector(
-                    model_reporters={
-                        "Lambda": lambda m: m.value,
-                        "Method": self.double_value,
-                    }
-                )
-
-            def double_value(self):
-                return self.value * 2
-
-        model = MixedModel()
-        model.datacollector.collect(model)
-
-        data = model.datacollector.get_model_vars_dataframe()
-        self.assertEqual(data["Lambda"][0], 10)
-        self.assertEqual(data["Method"][0], 20)
-
-    def test_method_reporter_called_without_args(self):
-        """Test that method reporters are called without arguments.
-
-        Bound methods (self.method) already have 'self' bound, so they should
-        be called with reporter() not reporter(model).
-
-        This matches how collect() calls them at line 341:
-            self.model_vars[var].append(deepcopy(reporter()))
-        """
-
-        class ArgCheckModel(Model):
-            def __init__(self):
-                super().__init__()
-                self.call_count = 0
-                self.datacollector = DataCollector(
-                    model_reporters={"CallCount": self.count_calls}
-                )
-
-            def count_calls(self):
-                # This method takes no args besides self (which is already bound)
-                self.call_count += 1
-                return self.call_count
-
-        model = ArgCheckModel()
-        model.datacollector.collect(model)
-
-        # Validation call + actual collect call = at least 1
-        self.assertGreaterEqual(model.call_count, 1)
-
-
-class TestPartialReporterValidation(unittest.TestCase):
-    """Tests for partial function model reporters."""
-
-    def test_partial_model_reporter(self):
-        """Test that partial model reporters receive the model argument."""
-
-        def count_agents(model, multiplier):
-            return len(model.agents) * multiplier
-
-        model = Model()
-        for _ in range(3):
-            Agent(model)
-
-        dc = DataCollector(
-            model_reporters={"AgentsTimesTwo": partial(count_agents, multiplier=2)}
-        )
-        dc.collect(model)
-
-        data = dc.get_model_vars_dataframe()
-        self.assertEqual(data["AgentsTimesTwo"][0], 6)
+@pytest.mark.parametrize(
+    ("reporter", "message"),
+    [
+        (["not_callable", [1, 2]], r"\[function, \[param1, param2\]\]"),
+        ([len], r"\[function, \[param1, param2\]\]"),
+        ([len, 1], "list or tuple of parameters"),
+    ],
+)
+def test_malformed_list_reporter(reporter, message):
+    """It raises when the collector is made, or when it is changed later."""
+    for kwargs in (
+        {"model_reporters": {"bad": reporter}},
+        {"agent_reporters": {"bad": reporter}},
+        {"agenttype_reporters": {MockAgent: {"bad": reporter}}},
+    ):
+        with pytest.raises(ValueError, match=message) as exc_info:
+            DataCollector(**kwargs)
+        assert "bad" in str(exc_info.value)
+
+    dc = DataCollector(model_reporters={"bad": lambda m: 1})
+    dc._validated = True
+    dc.model_reporters["bad"] = reporter
+    with pytest.raises(ValueError, match=message):
+        dc.collect(Model())
+
+
+def test_kinds_of_reporters():
+    """Attributes, functions, methods, partials and lists with parameters all work."""
+
+    class ReportingModel(Model):
+        value = 10
+
+        def double(self):
+            return self.value * 2
+
+    model = ReportingModel()
+    MockAgent(model, val=3)
+    dc = DataCollector(
+        model_reporters={
+            "attribute": "value",
+            "function": lambda m: m.value + 1,
+            "method": model.double,
+            "partial": partial(lambda m, factor: m.value * factor, factor=3),
+            "list": [lambda: 5, []],
+        },
+        agent_reporters={
+            "attribute": "val",
+            "function": lambda a: a.val + 1,
+            "list": [lambda a, x, config: a.val * x + config["b"], [2, {"b": 1}]],
+        },
+        agenttype_reporters={MockAgent: {"tuple": [lambda a, x: a.val * x, (4,)]}},
+    )
+    dc.collect(model)
+    assert dc.get_model_vars_dataframe().iloc[0].tolist() == [10, 11, 20, 30, 5]
+    assert dc.get_agent_vars_dataframe().iloc[0].tolist() == [3, 4, 7]
+    assert dc.get_agenttype_vars_dataframe(MockAgent).iloc[0].tolist() == [12]
 
 
 def test_mutable_data_independence():
@@ -1040,9 +649,9 @@ def test_mutable_data_independence():
 
     model = MutableModel()
 
-    model.step()
-    model.step()
-    model.step()
+    model.run_for(1)
+    model.run_for(1)
+    model.run_for(1)
 
     df = model.datacollector.get_agent_vars_dataframe()
 
@@ -1175,7 +784,7 @@ def test_agent_and_agenttype_reporters_mixed_types():
     # Mutable attributes must remain isolated from later mutations.
     w.items.append(3)
     w.wealth = 25
-    model.time = 1.0
+    model.run_until(1)
     dc._new_agent_reporter("wealth", lambda a: a.wealth + 1)
     dc._new_agenttype_reporter(Worker, "wealth", lambda a: a.wealth * 3)
     dc.collect(model)
@@ -1237,7 +846,7 @@ def test_datacollector_pickle_with_string_agent_reporters():
 
     restored = pickle.loads(pickle.dumps(dc))  # noqa: S301
     agent.wealth = 99
-    model.time = 1.0
+    model.run_until(1)
     restored.collect(model)
 
     assert restored.get_agent_vars_dataframe()["wealth"].tolist() == [42, 99]

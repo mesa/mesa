@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable
 
 import matplotlib.pyplot as plt
@@ -10,15 +9,6 @@ import solara
 from matplotlib.figure import Figure
 
 from mesa.visualization.utils import missing_measure_message, update_counter
-
-
-def make_plot_measure(*args, **kwargs):  # noqa: D103
-    warnings.warn(
-        "make_plot_measure has been renamed to make_plot_component",
-        FutureWarning,
-        stacklevel=2,
-    )
-    return make_mpl_plot_component(*args, **kwargs)
 
 
 def make_mpl_plot_component(
@@ -91,8 +81,10 @@ def PlotMatplotlib(
         if m not in df.columns:
             raise KeyError(missing_measure_message(m, df.columns))
 
+    marker = "o" if len(df) == 1 else None
+
     if isinstance(measure, str):
-        ax.plot(df.loc[:, measure])
+        ax.plot(df.loc[:, measure], marker=marker)
         ax.set_ylabel(measure)
     elif isinstance(measure, dict):
         for m, color in measure.items():
@@ -101,11 +93,11 @@ def PlotMatplotlib(
                     f"Color for measure '{m}' cannot be None; "
                     "provide a color or use a list of measures instead."
                 )
-            ax.plot(df.loc[:, m], label=m, color=color)
+            ax.plot(df.loc[:, m], label=m, color=color, marker=marker)
         ax.legend(loc="best")
     elif isinstance(measure, list | tuple):
         for m in measure:
-            ax.plot(df.loc[:, m], label=m)
+            ax.plot(df.loc[:, m], label=m, marker=marker)
         ax.legend(loc="best")
 
     ax.set_xlabel("Step")

@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from mesa.agent import Agent
 from mesa.experimental.continuous_space import ContinuousSpace
 
-
-class HasPositionProtocol(Protocol):
-    """Protocol for continuous space position holders."""
-
-    position: np.ndarray
+if TYPE_CHECKING:
+    from mesa.model import Model
 
 
 class ContinuousSpaceAgent(Agent):
@@ -36,17 +33,26 @@ class ContinuousSpaceAgent(Agent):
     def position(self, value: np.ndarray) -> None:
         self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
 
-    def __init__(self, space: ContinuousSpace, model, *, position: np.ndarray):
+    def __init__(self, model: Model, space: ContinuousSpace, *, position: np.ndarray):
         """Initialize a continuous space agent.
 
         Args:
-            space: the continuous space in which the agent is located
             model: the model to which the agent belongs
+            space: the continuous space in which the agent is located
             position: the position of the agent. It is checked before the agent
                 is created, so an invalid position raises a ValueError and leaves
                 no agent and no row in the space behind.
 
+        Raises:
+            TypeError: If space is not a ContinuousSpace, for example because
+                model and space are swapped.
+
         """
+        if not isinstance(space, ContinuousSpace):
+            raise TypeError(
+                f"space must be a ContinuousSpace, got {type(space).__name__}. "
+                "The arguments are (model, space, *, position)."
+            )
         position = space._check_point(position)
         super().__init__(model)
         self.space: ContinuousSpace = space
@@ -60,7 +66,8 @@ class ContinuousSpaceAgent(Agent):
         try:
             super().remove()
         finally:
-            if self._removed:
+            # No space anymore if a handler of the removal removed the agent too
+            if self._removed and self.space is not None:
                 self.space._remove_agent(self)
                 self._mesa_index = None
                 self.space = None
@@ -72,6 +79,10 @@ class ContinuousSpaceAgent(Agent):
 
         Args:
             radius: radius within which to look for neighbors
+
+        Notes:
+            The agent itself is excluded, and neighbors are not guaranteed
+            to be sorted by distance (see ``ContinuousSpace.get_agents_in_radius``).
 
         """
         # the position setter keeps the position inside the space, and the
@@ -90,6 +101,11 @@ class ContinuousSpaceAgent(Agent):
 
         Args:
             k: the number of nearest neighbors to return
+
+        Notes:
+            The agent itself is excluded. Neighbors are returned nearest
+            first, with ties broken by creation order (see
+            ``ContinuousSpace.get_k_nearest_agents``).
 
         """
         return self.space.get_k_nearest_agents(
