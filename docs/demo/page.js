@@ -6,7 +6,7 @@ let socket;
 const status = document.createElement("div");
 status.id = "demo-status";
 status.style =
-  "position:fixed; bottom:0; width:100%; padding:1em; text-align:center; font-family:sans-serif; background:#fff; color:#222; z-index:9999";
+  "position:fixed; top:60%; width:100%; padding:1em; text-align:center; font-family:sans-serif; background:#fff; color:#222; z-index:9999";
 document.addEventListener("DOMContentLoaded", () => document.body.append(status));
 
 window.WebSocket = class extends EventTarget {
