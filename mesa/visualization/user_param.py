@@ -30,7 +30,9 @@ class Slider(UserParam):
         value: Initial value (Python or NumPy integer or floating-point number)
         min: Minimum value (Python or NumPy integer or floating-point number)
         max: Maximum value (Python or NumPy integer or floating-point number)
-        step: Step size (Python or NumPy integer or floating-point number)
+        step: Step size (Python or NumPy integer or floating-point number).
+            Defaults to 1 for an integer slider and to a hundredth of the range
+            for a float slider.
         dtype: either int or float
     """
 
@@ -40,7 +42,7 @@ class Slider(UserParam):
         value: int | float | np.integer | np.floating | None = None,
         min: int | float | np.integer | np.floating | None = None,
         max: int | float | np.integer | np.floating | None = None,
-        step: int | float | np.integer | np.floating = 1,
+        step: int | float | np.integer | np.floating | None = None,
         dtype: type[int] | type[float] | None = None,
     ):
         """Initializes a slider accepting Python and NumPy numeric values.
@@ -50,7 +52,9 @@ class Slider(UserParam):
             value: Initial value (Python or NumPy integer or floating-point number)
             min: Minimum value (Python or NumPy integer or floating-point number)
             max: Maximum value (Python or NumPy integer or floating-point number)
-            step: Step size (Python or NumPy integer or floating-point number)
+            step: Step size (Python or NumPy integer or floating-point number).
+                Defaults to 1 for an integer slider and to a hundredth of the
+                range for a float slider.
             dtype: either int or float
         """
         value, min, max, step = (
@@ -74,6 +78,10 @@ class Slider(UserParam):
             self.is_float_slider = self._check_values_are_float(value, min, max, step)
         else:
             self.is_float_slider = dtype is float
+
+        if step is None:
+            # A step of 1 would leave a range such as 0.0 to 1.0 with only its ends
+            self.step = (max - min) / 100 if self.is_float_slider else 1
 
     def _check_values_are_float(self, value, min, max, step):  # D103
         return any(isinstance(n, float) for n in (value, min, max, step))
