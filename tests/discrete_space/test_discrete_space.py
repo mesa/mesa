@@ -947,18 +947,18 @@ def test_grid_validate_parameters():
 
 
 def test_grid_accepts_numpy_integer_dimensions():
-    """Grid dimensions accept NumPy integers and are stored as plain Python ints."""
+    """Grid dimensions accept NumPy integers and are stored as Python int tuples."""
     grid = OrthogonalMooreGrid((np.int64(3), np.int32(2)), random=random.Random(42))
-    assert grid.dimensions == [3, 2]
+    assert grid.dimensions == (3, 2)
     assert all(type(dim) is int for dim in grid.dimensions)
     assert (grid.width, grid.height) == (3, 2)
     assert len(list(grid.all_cells)) == 6
 
     grid = OrthogonalMooreGrid(np.array([2, 2]), random=random.Random(42))
-    assert grid.dimensions == [2, 2]
+    assert grid.dimensions == (2, 2)
 
     grid = HexGrid((np.int64(2), np.int64(2)), random=random.Random(42))
-    assert grid.dimensions == [2, 2]
+    assert grid.dimensions == (2, 2)
 
     with pytest.raises(
         ValueError, match="Dimensions must be a list of positive integers"
@@ -3137,6 +3137,39 @@ def test_voronoi_cell_positions_are_read_only_arrays() -> None:
         assert cell.position.tolist() == _VORONOI_CENTROIDS[i]
         with pytest.raises(ValueError, match="read-only"):
             cell.position[0] = 5.0
+
+
+@pytest.mark.parametrize("method", ["original", "deepcopy", "pickle"])
+def test_grid_dimensions_are_read_only(method) -> None:
+    """Dimensions are an immutable tuple so cells cannot desync from the grid."""
+    grid = OrthogonalMooreGrid((4, 4), random=random.Random(42))
+    if method == "deepcopy":
+        grid = copy.deepcopy(grid)
+    elif method == "pickle":
+        grid = pickle.loads(pickle.dumps(grid))  # noqa: S301
+
+    assert isinstance(grid.dimensions, tuple)
+    assert grid.dimensions == (4, 4)
+    with pytest.raises(TypeError):
+        grid.dimensions[0] = 10
+    assert len(grid.all_cells) == 16
+
+
+@pytest.mark.parametrize("method", ["deepcopy", "pickle"])
+def test_voronoi_bounds_remain_read_only(method) -> None:
+    """Copying or pickling a grid preserves its read-only bounds."""
+    grid = VoronoiGrid(
+        _VORONOI_CENTROIDS, random=random.Random(42), bounds=[[0, 2], [0, 2]]
+    )
+    assert not grid.bounds.flags.writeable
+    if method == "deepcopy":
+        restored = copy.deepcopy(grid)
+    else:
+        restored = pickle.loads(pickle.dumps(grid))  # noqa: S301
+
+    assert restored.bounds.flags.writeable is False
+    with pytest.raises(ValueError, match="read-only"):
+        restored.bounds[0, 1] = 4.0
 
 
 @pytest.mark.parametrize(

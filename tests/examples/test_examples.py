@@ -308,6 +308,15 @@ def test_pd_grid_first_step_copies_best_neighbor():
         assert agent.move in best_moves
 
 
+def test_pd_grid_shows_cooperation_by_default():
+    """With the default parameters, cooperation spreads over most of the grid."""
+    model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42))
+    model.run_for(40)
+
+    cooperating = model.datacollector.get_model_vars_dataframe()["Cooperating_Agents"]
+    assert cooperating.iloc[-1] > 0.5 * len(model.agents)
+
+
 def test_pd_grid():  # noqa: D103
     from mesa.examples.advanced.pd_grid import app  # noqa: PLC0415
 
@@ -419,6 +428,15 @@ def test_wolf_sheep_grass_disabled():
     assert "Grass" not in df.columns
     assert "Wolves" in df.columns
     assert "Sheep" in df.columns
+
+
+@pytest.mark.parametrize("grass_regrowth_time", [1, 2])
+def test_wolf_sheep_initial_grass(grass_regrowth_time):
+    """About half of the grass should start fully grown, whatever the regrowth time."""
+    scenario = WolfSheepScenario(grass_regrowth_time=grass_regrowth_time, rng=42)
+    grass = WolfSheep(scenario=scenario).agents_by_type[GrassPatch]
+    share = len(grass.select(lambda a: a.fully_grown)) / len(grass)
+    assert 0.45 < share < 0.55
 
 
 def test_alliance_formation_model():  # noqa: D103

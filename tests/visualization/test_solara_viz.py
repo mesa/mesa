@@ -432,6 +432,27 @@ def test_slider():
     assert slider_dtype_float.is_float_slider
 
 
+@pytest.mark.parametrize(
+    ("args", "kwargs", "expected"),
+    [
+        ((0.5, 0.0, 1.0), {}, 0.01),
+        ((50.0, 0.0, 200.0), {}, 2.0),
+        ((0.02, 0.0, 0.05), {}, 0.0005),
+        ((0.5, 0.2, 0.9), {}, 0.007),
+        ((np.float32(0.5), 0, 1), {}, 0.01),
+        ((5, 0, 10), {"dtype": float}, 0.1),
+        ((5, 0, 10), {}, 1),
+        ((0.5, 0, 1), {"dtype": int}, 1),
+        ((0.5, 0.0, 1.0, 0.25), {}, 0.25),
+        ((0.0, 0.0, 10.0, 1), {}, 1),
+    ],
+)
+def test_slider_default_step(args, kwargs, expected):
+    """An omitted step depends on the slider type, a given one is kept."""
+    slider = Slider("x", *args, **kwargs)
+    assert slider.step == expected
+
+
 def test_slider_numpy_float_types():
     """Test that NumPy floating-point scalars are detected as float sliders."""
     for dtype in (np.float16, np.float32, np.float64):
@@ -2163,6 +2184,36 @@ def test_use_threads_is_unlocked_when_model_stops_itself():
         rc.close()
 
 
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(
+    "measure",
+    ["Wolves", ["Wolves", "Sheep"], {"Wolves": "red", "Sheep": "blue"}],
+)
+def test_single_collected_point_is_drawn(backend, measure):
+    """A line needs two points, so the first collected values are drawn as dots."""
+    model = mesa.Model(rng=42)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Wolves": lambda m: 10, "Sheep": lambda m: 100}
+    )
+
+    def has_dots():
+        model.datacollector.collect(model)
+        plots = []
+
+        def keep(plot):
+            plots.append(plot)
+            return plot
+
+        component = PLOT_COMPONENTS[backend](model, measure, post_process=keep)
+        solara.render(component, handle_error=False)
+        if backend == "altair":
+            return plots[0].to_dict()["mark"].get("point", False)
+        return all(line.get_marker() == "o" for line in plots[0].lines)
+
+    assert has_dots()
+    assert not has_dots()
+
+
 def _collected_model(measures, steps):
     """A model that has collected the given number of rows for each measure."""
     model = mesa.Model(rng=1)
@@ -2281,3 +2332,23 @@ def test_space_renderer_component_draws_all_agents_when_allowed(number, lifted):
         rc.close()
 
     assert rows == number
+
+
+def test_space_renderer_component_keeps_user_artists():
+    """SolaraViz redraws its own artists and keeps the ones the user added."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[1, 1]
+
+    renderer = SpaceRenderer(model).setup_agents(lambda a: AgentPortrayalStyle())
+    renderer.post_process = lambda ax: ax.axhline(1)
+    renderer.render()
+    user_line = renderer.canvas.axvline(2)
+
+    for _ in range(2):
+        solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+
+    assert user_line in renderer.canvas.lines
+    # the user's line and one line from post_process, not one per redraw
+    assert len(renderer.canvas.lines) == 2

@@ -3,8 +3,11 @@
 import copy
 import dataclasses
 import functools
+import inspect
+import itertools
 import json
 import pickle
+import sys
 from typing import ClassVar
 
 import numpy as np
@@ -937,6 +940,30 @@ def test_scenario_field_without_init():
         City(rng=42, version=2)
 
 
+def test_scenario_replications_keep_a_field_without_init():
+    """They share the value of their parent, so its factory isn't called again."""
+    made = itertools.count(1)
+    checked = []
+
+    class City(Scenario):
+        size: int = 10
+        version: int = dataclasses.field(default_factory=lambda: next(made), init=False)
+        tax: float = 0.2
+
+        def __post_init__(self):
+            checked.append(self.version)
+
+    parent = City(rng=42, size=3)
+    replications = parent.spawn_replications(2)
+
+    expected = [("size", 3), ("version", 1), ("tax", 0.2)]
+    assert [list(item) for item in (parent, *replications)] == [expected] * 3
+    assert checked == [1, 1, 1]
+    assert next(made) == 2  # only called for the parent
+    with pytest.raises(TypeError, match="no parameter 'version'"):
+        City(rng=42, version=2)
+
+
 @pytest.mark.parametrize("name", ["rng", "seed", "scenario_id", "seed_sequence"])
 @pytest.mark.parametrize("hint", [True, False])
 def test_scenario_reserved_names(name, hint):
@@ -1105,6 +1132,95 @@ def test_scenario_with_a_parent_that_is_no_scenario():
     assert dict(Fast(rng=42, size=1)) == {"speed": 5.0, "size": 1, "people": 10}
     with pytest.raises(TypeError, match="needs a value for 'size'"):
         City(rng=42)
+
+
+def test_scenario_signature():
+    """It shows the parameters of the class instead of ``**kwargs``."""
+
+    class City(Scenario):
+        people: int
+        tax: float = 0.2
+        limit: ClassVar[int] = 5
+        roads: list = dataclasses.field(default_factory=list)
+        version: int = dataclasses.field(default=1, init=False)
+
+    class Town(City):
+        tax = 0.5
+
+    class Plain(Scenario):
+        pass
+
+    class Own(Scenario):
+        people: int = 10
+
+        def __init__(self, people, **kwargs):
+            super().__init__(people=people, **kwargs)
+
+    ids = ["rng", "scenario_id", "replication_id"]
+    for scenario_class in (Scenario, Plain):
+        assert list(inspect.signature(scenario_class).parameters) == [*ids, "kwargs"]
+    assert str(inspect.signature(Own)) == "(people, **kwargs)"
+    assert Own(people=5).people == 5
+
+    for scenario_class, tax in ((City, 0.2), (Town, 0.5)):
+        signature = inspect.signature(scenario_class)
+        assert list(signature.parameters) == [*ids, "people", "tax", "roads"]
+        assert signature.parameters["people"].default is inspect.Parameter.empty
+        assert signature.parameters["people"].annotation is int
+        assert signature.parameters["tax"].default == tax
+        assert "roads: list = <factory>" in str(signature)
+
+
+def test_scenario_docstring_shows_the_signature():
+    """As in a dataclass, but only for a class without a docstring of its own."""
+
+    class City(Scenario):
+        people: int = 10
+
+    class Town(City):
+        houses: int = 5
+
+    class Documented(City):
+        """A city with a docstring."""
+
+    for scenario_class in (City, Town):
+        signature = inspect.signature(scenario_class)
+        assert scenario_class.__doc__ == f"{scenario_class.__name__}{signature}"
+    assert "people: int = 10, houses: int = 5" in Town.__doc__
+    assert Documented.__doc__ == "A city with a docstring."
+
+
+def test_scenario_signature_of_decorated_init():
+    """All arguments stay if a decorator hides those of ``__init__``."""
+
+    def decorate(function):
+        def wrapper(*args, **kwargs):
+            return function(*args, **kwargs)
+
+        return wrapper
+
+    class City(Scenario):
+        people: int = 1
+
+        @decorate
+        def __init__(self, people, **kwargs):
+            super().__init__(people=people, **kwargs)
+
+    assert str(inspect.signature(City)) == "(*args, **kwargs)"
+    assert City(5).people == 5
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="Python evaluates the hint")
+def test_scenario_signature_unavailable_type_hint():
+    """A type hint in ``__init__`` can refer to the class itself."""
+
+    class City(Scenario):
+        people: int = 1
+
+        def __init__(self, parent: City | None = None, **kwargs):  # noqa: F821
+            super().__init__(**kwargs)
+
+    assert list(inspect.signature(City).parameters) == ["parent", "kwargs"]
 
 
 def test_scenario_repr():

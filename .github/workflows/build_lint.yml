@@ -30,7 +30,11 @@ jobs:
     strategy:
       fail-fast: False
       matrix:
-        os: [windows, ubuntu, macos]
+        # macOS only runs weekly and on manual dispatch: GitHub is short on macOS
+        # runners, which fails the job before it starts. Restore it for all events
+        # when that's resolved (expected early 2027), see
+        # https://github.com/orgs/community/discussions/211885
+        os: ${{ fromJSON(contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '["windows", "ubuntu", "macos"]' || '["windows", "ubuntu"]') }}
         python-version: ["3.15"]
         pip-pre: [""]
         include:

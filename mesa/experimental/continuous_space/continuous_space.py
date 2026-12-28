@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from itertools import compress
 from random import Random
 from typing import TYPE_CHECKING
@@ -85,6 +85,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.random = random
 
         self.dimensions: np.array = np.array(dimensions, dtype=float, copy=True)
+        self.dimensions.flags.writeable = False
         if (
             self.dimensions.ndim != 2
             or self.dimensions.shape[0] == 0
@@ -105,7 +106,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             )
 
         self.size: np.array = self.dimensions[:, 1] - self.dimensions[:, 0]
+        self.size.flags.writeable = False
         self.center: np.array = np.sum(self.dimensions, axis=1) / 2
+        self.center.flags.writeable = False
 
         # Plain Python copies of the bounds, used by _wrap_point for a cheap bounds check.
         self._lower: tuple[float, ...] = tuple(float(v) for v in self.dimensions[:, 0])
@@ -135,12 +138,16 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self._holders: dict[Agent, object] = {}
 
     def __setstate__(self, state):
-        """Restore the state, and the view on the position array.
+        """Restore the state, read-only geometry arrays, and the position view.
 
         Pickling turns a view into an independent array, so the view has to be
-        taken again.
+        taken again, and ``copy.deepcopy`` or pickle protocols below 5 restore
+        NumPy arrays as writeable.
         """
         self.__dict__.update(state)
+        self.dimensions.flags.writeable = False
+        self.size.flags.writeable = False
+        self.center.flags.writeable = False
         self.agent_positions = self._agent_positions[0 : self._n_agents]
 
     @property
@@ -469,12 +476,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         agents = [agents[i] for i in indices]
         return agents, dists[indices]
 
-    def in_bounds(self, point: ArrayLike) -> bool:
+    def in_bounds(self, point: np.ndarray) -> bool:
         """Check if a point, or every point in an array of points, is inside the bounds.
 
         Args:
-            point: One point with a coordinate per dimension, or several points
-                as an array (or nested sequence) of shape ``(n_points, n_dims)``.
+            point: An array of shape ``(n_dims,)`` for one point or
+                ``(n_points, n_dims)`` for several points. Use ``np.asarray``
+                to convert other array-like values before calling this method.
 
         Returns:
             True if the point, or every one of the points, is inside the bounds.
@@ -483,14 +491,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         Raises:
             ValueError: If a point doesn't have one coordinate per dimension.
         """
-        # Only lists and tuples use positional indexing directly.
-        if not isinstance(point, np.ndarray) and (
-            type(point) not in (list, tuple)
-            or (point and isinstance(point[0], Sequence | np.ndarray))
-        ):
-            point = np.asarray(point)
-
-        if isinstance(point, np.ndarray) and point.ndim != 1:
+        if point.ndim != 1:
             n_coordinates = point.shape[-1] if point.ndim else 0
             if n_coordinates != self.ndims:
                 subject = "points have" if point.ndim > 1 else "point has"
@@ -501,11 +502,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 ).all()
             )
 
-        # A single point: plain floats are faster than numpy for so few values
+        # A single point: Python numbers are faster than NumPy for so few values
         if len(point) != self.ndims:
             raise ValueError(self._describe_dimension_error(len(point), "point has"))
-        for value, lower, upper in zip(point, self._lower, self._upper):
-            if not lower <= float(value) <= upper:
+        for value, lower, upper in zip(point.tolist(), self._lower, self._upper):
+            if not lower <= value <= upper:
                 return False
         return True
 

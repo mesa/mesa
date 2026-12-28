@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import inspect
 import sys
 import warnings
 from collections import defaultdict
@@ -93,6 +94,14 @@ def _get_own_annotations(cls: type) -> dict[str, Any]:
     return dict(vars(cls).get("__annotations__", {}))
 
 
+class _Factory:
+    """Stands for a default that is made by a function, in a signature."""
+
+    def __repr__(self):
+        """Look the same as in the signature of a dataclass."""
+        return "<factory>"
+
+
 class Scenario:
     """A Scenario class for defining model parameters and experiments.
 
@@ -164,10 +173,15 @@ class Scenario:
         """Make each subclass a dataclass."""
         super().__init_subclass__()
         cls._declare_inherited_parameters()
+        has_docstring = bool(cls.__doc__)
         # Scenario keeps its own __init__, so this only collects the fields
         dataclasses.dataclass(cls, init=False, repr=False, eq=False, kw_only=True)
         cls._check_reserved_names()
         cls._warn_for_ignored_attributes()
+        cls._set_signature()
+        if not has_docstring:
+            # Before Python 3.15, dataclass makes one with the signature of the parent
+            cls.__doc__ = f"{cls.__name__}{cls.__signature__}"
 
     def __new__(cls, *args, **kwargs):
         """Explain what is wrong if the ``__init__`` of a dataclass is in the way."""
@@ -249,6 +263,42 @@ class Scenario:
                 UserWarning,
                 stacklevel=3,
             )
+
+    @classmethod
+    def _set_signature(cls):
+        """Show the parameters of the class in its signature, for example in ``help``.
+
+        Python would otherwise show ``(*args, **kwargs)``, because of ``__new__``.
+        """
+        options = {}
+        if sys.version_info >= (3, 14):
+            import annotationlib  # noqa: PLC0415
+
+            # A name in a type hint may not exist yet, such as the class itself
+            options["annotation_format"] = annotationlib.Format.FORWARDREF
+        # As a bound method, so without self
+        signature = inspect.signature(cls.__init__.__get__(cls), **options)
+        parameters = list(signature.parameters.values())
+        fields = cls._get_fields()
+        if fields and cls.__init__ is Scenario.__init__:
+            parameters.pop()  # **kwargs, which stands for these fields
+            for f in fields:
+                if not f.init:
+                    continue
+                default = f.default
+                if f.default_factory is not dataclasses.MISSING:
+                    default = _Factory()
+                elif default is dataclasses.MISSING:
+                    default = inspect.Parameter.empty
+                parameters.append(
+                    inspect.Parameter(
+                        f.name,
+                        inspect.Parameter.KEYWORD_ONLY,
+                        default=default,
+                        annotation=f.type,
+                    )
+                )
+        cls.__signature__ = signature.replace(parameters=parameters)
 
     @classmethod
     def _reset_counter(cls):
@@ -335,6 +385,8 @@ class Scenario:
         for f in fields:
             if f.name in given:
                 parameters[f.name] = given[f.name]
+            elif f.name in self.__dict__:  # a copy or a loaded scenario has it already
+                parameters[f.name] = self.__dict__[f.name]
             elif f.default is not dataclasses.MISSING:
                 parameters[f.name] = f.default
             elif f.default_factory is not dataclasses.MISSING:
@@ -358,11 +410,12 @@ class Scenario:
         accepted = {f.name for f in fields if f.init} if fields else set(parameters)
         # A scenario that was saved earlier can have a seed, which did nothing
         accepted.discard("seed")
-        scenario = cls(
+        scenario = cls.__new__(cls)
+        # Before __init__, so that it doesn't make new values for those it can't accept
+        scenario.__dict__.update(parameters)
+        scenario.__init__(
             **{k: v for k, v in parameters.items() if k in accepted}, **kwargs
         )
-        for name, value in parameters.items():
-            scenario.__dict__.setdefault(name, value)
         return scenario
 
     def _check_loaded(self):
@@ -733,3 +786,6 @@ class Scenario:
             rng=rng,
             replications=replications,
         )
+
+
+Scenario._set_signature()  # __init_subclass__ only does this for subclasses

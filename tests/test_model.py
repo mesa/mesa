@@ -385,6 +385,18 @@ def test_rng(rng=23):
     )
 
 
+def test_seed_points_to_rng():
+    """A Mesa 3 model that passes a seed raises an error that says to use rng."""
+
+    class Mesa3Model(Model):
+        def __init__(self, seed=None):
+            super().__init__(seed=seed)
+
+    for kwargs in ({}, {"seed": 42}):
+        with pytest.raises(TypeError, match=r"no parameter 'seed'.*Use rng"):
+            Mesa3Model(**kwargs)
+
+
 def test_reusing_a_generator_or_scenario_gives_the_same_draws():
     """A model draws from a copy of its generator, so it doesn't advance it."""
     scenario = Scenario(rng=42)
