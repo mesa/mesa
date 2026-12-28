@@ -482,21 +482,66 @@ def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
 
     image_artists = mb.ax.artists
 
-    assert len(image_artists) == 4
-
     expected_alphas = {
         tuple(position): alpha for position, alpha in zip(locations, alphas)
     }
 
     actual_alphas_by_position = {
-        tuple(artist.xy): artist.offsetbox.image.get_alpha() for artist in image_artists
+        tuple(position): artist.get_alpha()
+        for artist in image_artists
+        for position in artist.positions
     }
 
     assert actual_alphas_by_position == pytest.approx(expected_alphas)
 
 
+def test_matplotlib_image_markers_draw_alpha(tmp_path):
+    """The alpha of an image marker shows in the picture."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 1), random=model.random)
+    for cell in model.grid.all_cells:
+        CellAgent(model).cell = cell
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(
+            marker=str(path), alpha=1 if agent.cell.coordinate[0] else 0.5
+        )
+    )
+    ax = renderer.render().canvas
+    canvas = FigureCanvasAgg(ax.figure)
+    canvas.draw()
+    pixels = np.asarray(canvas.buffer_rgba())[::-1]
+
+    for position, green in (((0, 0), 127), ((1, 0), 0)):
+        x, y = ax.transData.transform(position).astype(int)
+        assert pixels[y, x, 1] == pytest.approx(green, abs=2)
+
+
+def test_matplotlib_image_markers_keep_their_size_in_svg(tmp_path):
+    """An image marker fills its cell in vector formats too."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    CellAgent(model).cell = model.grid[0, 0]
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=str(path), size=100)
+    )
+    ax = renderer.render().canvas
+    svg = io.StringIO()
+    ax.figure.savefig(svg, format="svg")
+
+    width = float(re.search(r'<image[^>]* width="([\d.]+)"', svg.getvalue())[1])
+    # An SVG is in points
+    cell = np.ptp(ax.transData.transform([(0, 0), (1, 0)])[:, 0]) * 72 / ax.figure.dpi
+    assert width == pytest.approx(cell, abs=1)
+
+
 def test_matplotlib_backend_image_markers_apply_axis_labels(tmp_path):
-    """Image markers apply setup labels without passing them to AnnotationBbox."""
+    """Image markers apply setup labels without passing them to the images."""
     image_path = tmp_path / "marker.png"
     Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
 
@@ -519,7 +564,7 @@ def test_matplotlib_backend_image_markers_apply_axis_labels(tmp_path):
 
 
 def test_matplotlib_backend_image_markers_ignore_scatter_arguments(tmp_path):
-    """Image markers only get the setup arguments AnnotationBbox accepts."""
+    """Image markers only get the setup arguments they accept."""
     image_path = tmp_path / "marker.png"
     Image.new("RGBA", (24, 24), (255, 0, 0, 255)).save(image_path)
 
@@ -541,8 +586,9 @@ def test_matplotlib_backend_image_markers_ignore_scatter_arguments(tmp_path):
     )
     ax = renderer.draw_agents()
 
-    assert len(ax.artists) == 2
-    assert all(artist.get_gid() == "agents" for artist in ax.artists)
+    (images,) = ax.artists
+    assert len(images.positions) == 2
+    assert images.get_gid() == "agents"
     assert ax.collections[0].get_cmap().name == "coolwarm"
 
 
@@ -597,9 +643,7 @@ def test_matplotlib_preserves_image_marker_order(tmp_path):
         )
         try:
             ax = renderer.draw_agents()
-            assert [
-                int(a.offsetbox.get_data()[0, 0, 0]) for a in ax.artists
-            ] == expected
+            assert [a.image.getpixel((0, 0))[0] for a in ax.artists] == expected
         finally:
             plt.close(renderer.canvas.figure)
 
@@ -639,10 +683,10 @@ def test_matplotlib_image_marker_size(tmp_path, dpi, colorbar):
         ax = renderer.canvas
         assert ax.figure.dpi == dpi
         ax.figure.draw_without_rendering()
-        image = ax.artists[0].offsetbox.get_window_extent()
+        image_width, _ = ax.artists[0].get_size()
         (left, _), (right, _) = ax.transData.transform([(0.5, 1), (1.5, 1)])
         # The layout of a colorbar is only final after a second drawing
-        assert image.width == pytest.approx(right - left, rel=1e-3)
+        assert image_width == pytest.approx(right - left, abs=0.6)  # whole pixels
 
 
 def test_matplotlib_image_markers_without_structure(tmp_path):
@@ -663,9 +707,9 @@ def test_matplotlib_image_markers_without_structure(tmp_path):
         plt.close(renderer.canvas.figure)
 
     assert limits[1] == limits[0]
-    image = ax.artists[0].offsetbox.get_window_extent()
+    image_width, _ = ax.artists[0].get_size()
     (left, _), (right, _) = ax.transData.transform([(0.5, 1), (1.5, 1)])
-    assert image.width == pytest.approx(right - left, rel=1e-3)
+    assert image_width == pytest.approx(right - left, abs=0.6)  # whole pixels
 
 
 def test_matplotlib_backend_draw_agents():
@@ -3035,7 +3079,7 @@ def test_matplotlib_image_markers_preserve_numeric_color_normalization(
     canvas.draw()
 
     assert len(backend.ax.artists) == 1
-    assert tuple(backend.ax.artists[0].xy) == (2, 0)
+    assert backend.ax.artists[0].positions.tolist() == [[2, 0]]
     assert len(backend.ax.collections) == 2
 
     for collection in backend.ax.collections:
