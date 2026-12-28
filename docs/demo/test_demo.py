@@ -24,7 +24,7 @@ def demo_url(tmp_path_factory):
 
 
 def test_play_models(page, demo_url):
-    """Each model plays after pressing play, and stops after pressing pause."""
+    """Each model plays, also if the one before it was still playing, and can be paused."""
     # Pytest shows this output if the test fails
     page.on("console", lambda message: print(message.text))
     page.goto(demo_url)
@@ -39,5 +39,6 @@ def test_play_models(page, demo_url):
         expect(page.get_by_text(re.compile("Time: [3-9]"))).to_be_visible(
             timeout=60_000
         )
-        page.get_by_role("button", name="❚❚").click()
-        expect(play).to_be_visible()
+
+    page.get_by_role("button", name="❚❚").click()
+    expect(play).to_be_visible()
