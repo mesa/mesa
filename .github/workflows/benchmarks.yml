@@ -19,7 +19,7 @@ jobs:
   run-benchmarks:
     if: >
       github.event.action == 'labeled' && contains(github.event.pull_request.labels.*.name, 'trigger-benchmarks') ||
-      github.event.action == 'opened' ||
+      github.event.action == 'opened' && !github.event.pull_request.draft ||
       github.event.action == 'ready_for_review'
     runs-on: ubuntu-latest
     steps:
