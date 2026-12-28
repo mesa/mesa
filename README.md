@@ -2,7 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/mesa.svg)](https://pypi.org/project/mesa/) [![Build](https://github.com/mesa/mesa/actions/workflows/build_lint.yml/badge.svg)](https://github.com/mesa/mesa/actions/workflows/build_lint.yml) [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/UUGJvdtEJu) [![DOI](https://joss.theoj.org/papers/10.21105/joss.07668/status.svg)](https://doi.org/10.21105/joss.07668)
 
-Mesa is an open-source Python library for agent-based modeling (ABM): simulating how the actions and interactions of individual agents, such as people, animals or companies, shape a complex system. Build models from core components like spatial grids, agent activation and event scheduling, visualize them in your browser, and analyze the results with Python's data analysis tools.
+Mesa is an open-source Python library for agent-based modeling (ABM): simulating how the actions and interactions of individual agents, such as people, animals or companies, shape a complex system. Build models from modular core components like spatial grids, agent activation and event scheduling, or your own implementations, visualize them in your browser, and analyze the results with Python's data analysis tools.
 
 If you know NetLogo, Repast or MASON: Mesa is for the same kind of models, written in Python.
 
@@ -94,7 +94,7 @@ No rule describes the population as a whole, but the populations rise and fall t
 ## Features
 
 - **Agent management:** select, group and activate agents in any order with `AgentSet`.
-- **Spaces:** square and hexagonal grids, networks, Voronoi cells and continuous space.
+- **Spaces:** square and hexagonal grids, networks, Voronoi cells and continuous space (experimental).
 - **Time and event scheduling:** regular steps, discrete events, or both in one model.
 - **Browser-based visualization:** interactive dashboards in your browser or Jupyter, written in Python.
 - **Data collection:** results as pandas DataFrames, ready for analysis.

@@ -1,6 +1,8 @@
 # Mesa: Agent-based modeling in Python
 
-Mesa is an open-source Python library for agent-based modeling (ABM): simulating how the actions and interactions of individual agents, such as people, animals or companies, shape a complex system. Build models from core components like spatial grids, agent activation and event scheduling, visualize them in your browser, and analyze the results with Python's data analysis tools.
+Mesa is an open-source Python library for agent-based modeling (ABM): simulating how the actions and interactions of individual agents, such as people, animals or companies, shape a complex system. Build models from modular core components like spatial grids, agent activation and event scheduling, or your own implementations, visualize them in your browser, and analyze the results with Python's data analysis tools.
+
+Our goal is to make simulations accessible to everyone, so humanity can more effectively understand and solve complex problems.
 
 ![The Wolf-Sheep model running in the browser, with controls, the meadow and a population plot](images/wolf_sheep.png)
 
@@ -33,7 +35,7 @@ Then open an example model in your browser:
 solara run mesa.examples.advanced.wolf_sheep.app
 ```
 
-To install only the core, use `pip install -U mesa`.
+Mesa requires Python 3.12 or newer. To install only the core, use `pip install -U mesa`. You can also add only `[viz]` or only `[network]`.
 
 Mesa 4 is in development. To try the latest pre-release, add `--pre`:
 
@@ -42,6 +44,14 @@ pip install -U --pre "mesa[rec]"
 ```
 
 The [stable docs](https://mesa.readthedocs.io/stable/) describe Mesa 3, and the [latest docs](https://mesa.readthedocs.io/latest/) describe the development version of Mesa 4.
+
+To try an unreleased change, install a branch from GitHub:
+
+```bash
+pip install -U "mesa[rec] @ git+https://github.com/mesa/mesa@main"
+```
+
+Replace `mesa/mesa` and `main` to use a fork or another branch.
 
 If the sidebar or fullscreen mode of a visualization doesn't work in a Jupyter notebook, install the Vue 2 versions of `ipyvue` and `ipyvuetify`: `pip install -U "ipyvue<3" "ipyvuetify<3"`. Solara doesn't fully support their Vue 3 versions yet ([solara#1293](https://github.com/widgetti/solara/pull/1293)).
 
