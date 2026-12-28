@@ -11,7 +11,7 @@ import copyreg
 import functools
 from collections.abc import Callable, Iterable
 from copy import deepcopy
-from inspect import getattr_static, isdatadescriptor
+from inspect import isdatadescriptor, ismemberdescriptor
 from operator import attrgetter
 from types import MethodType, prepare_class
 from typing import Any, cast
@@ -107,20 +107,29 @@ class _MethodSlot:
         return _method_slot, (self.group_type, self.name)
 
 
-def _method_slot(cls: type[MetaAgent], name: str) -> _MethodSlot:
-    """Share only the lookup for a name, never the callable or the binding."""
-    namespace = vars(cls)
-    existing = namespace.get(name)
+def _method_slot(cls: type[MetaAgent], name: str) -> _MethodSlot | None:
+    """Return the shared lookup slot, or None if a setter needs the binding."""
+    # Only descriptors in the instance's MRO participate in assignment.
+    existing = None
+    for base in cls.__mro__:
+        attrs = vars(base)
+        if name in attrs:
+            existing = attrs[name]
+            break
+
     if isinstance(existing, _MethodSlot):
         return existing
+    # Plain __slots__ store the value unchanged. Other setters can validate
+    # it or pass it on to observers before the first attribute lookup.
+    slotted = ismemberdescriptor(existing)
+    if isdatadescriptor(existing) and not slotted:
+        return None
+
+    namespace = vars(cls)
     slot = _MethodSlot(cls, name)
     if namespace.get("__getattribute__") is MetaAgent._get_meta_attribute:
         return slot
-    if (
-        name in namespace
-        or name.startswith("__")
-        or isdatadescriptor(getattr_static(cls, name, None))
-    ):
+    if name in namespace or name.startswith("__") or slotted:
         # Replacing a Python special method or a base descriptor on the class
         # would change its behavior even for groups without this injection.
         cls.__getattribute__ = MetaAgent._get_meta_attribute
@@ -191,15 +200,17 @@ def _apply_meta_methods(
     meta_agent: Agent,
     meta_methods: dict[str, Callable] | None,
 ) -> None:
-    """Bind on access for meta-agents and directly for reused ordinary agents."""
+    """Bind on access unless a setter or a reused ordinary agent needs a binding."""
     for name, method in (meta_methods or {}).items():
-        if isinstance(meta_agent, MetaAgent) and isinstance(name, str):
-            slot = _method_slot(type(meta_agent), name)
+        # Until #4525 limits reuse to meta-agents, create() can reuse an
+        # ordinary agent passed to add_member(). Leave its class unchanged.
+        if (
+            isinstance(meta_agent, MetaAgent)
+            and isinstance(name, str)
+            and (slot := _method_slot(type(meta_agent), name)) is not None
+        ):
             setattr(meta_agent, name, _MetaMethod(slot, method))
         else:
-            # create() can reuse an ordinary agent passed to add_member().
-            # Bind directly to avoid modifying its class. Remove this fallback
-            # once reuse is limited to meta-agents (see #4525).
             setattr(meta_agent, name, _SerializableMethod(method, meta_agent))
 
 

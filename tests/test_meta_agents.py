@@ -11,7 +11,7 @@ from mesa import Agent, Model
 from mesa.agentset import AgentSet
 from mesa.discrete_space.cell_agent import CellAgent
 from mesa.discrete_space.grid import OrthogonalMooreGrid
-from mesa.experimental.mesa_signals import ObservableSignals
+from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import (
     _build_meta_agent_class,
@@ -38,6 +38,12 @@ class Listener(Agent):
     def receive(self):
         """Identify the inherited implementation."""
         return "listener"
+
+
+class Slotted(Agent):
+    """Agent that stores its handler in a slot."""
+
+    __slots__ = ("receive",)
 
 
 class Other:
@@ -213,10 +219,6 @@ def test_meta_method_can_share_a_name_with_an_attribute(setup_agents):
 
 def test_meta_method_respects_an_inherited_slot(setup_agents):
     """Injecting a method must leave an existing peer's slot accessible."""
-
-    class Slotted(Agent):
-        __slots__ = ("receive",)
-
     model, agents = setup_agents
     peer = model.meta_agents.create(
         "SlottedTeam", agents[:1], Slotted, meta_attributes={"receive": "original"}
@@ -230,6 +232,54 @@ def test_meta_method_respects_an_inherited_slot(setup_agents):
     assert peer.receive == "original"
     del peer.receive
     assert not hasattr(peer, "receive")
+
+
+def test_meta_method_passes_a_bound_method_to_property_setter(setup_agents):
+    """The setter must receive a callable even after a special method override."""
+
+    class WithHandler(Agent):
+        @property
+        def receive(self):
+            return self.handler
+
+        @receive.setter
+        def receive(self, value):
+            if not callable(value):
+                raise TypeError("receive must be callable")
+            self.handler = value
+
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "HandlerTeam",
+        agents,
+        WithHandler,
+        meta_methods={"__str__": Other.receive, "receive": Other.receive},
+    )
+
+    assert team.handler is team.receive
+    assert team.handler.__self__ is team
+    assert team.receive() == "other"
+
+
+def test_observable_meta_method_emits_only_when_the_binding_changes(setup_agents):
+    """Subscribers can call the new method, and reinjecting it emits no change."""
+
+    class WithObservable(Agent, HasEmitters):
+        receive = Observable()
+
+    model, agents = setup_agents
+    groups = model.meta_agents
+    team = groups.create("ObservableTeam", agents, WithObservable)
+    calls = []
+
+    def on_change(message):
+        calls.append(message.additional_kwargs["new"]())
+
+    team.observe("receive", ObservableSignals.CHANGED, on_change)
+    for _ in range(2):
+        groups.create("ObservableTeam", agents, meta_methods={"receive": Other.receive})
+
+    assert calls == ["other"]
 
 
 def test_injected_special_method_only_affects_explicit_lookup(setup_agents):
@@ -281,7 +331,13 @@ def test_meta_method_leaves_ordinary_agent_class_unchanged(setup_agents):
 
 
 @pytest.mark.parametrize("removal", ["remove", "dissolve"])
-def test_removed_team_stops_receiving_signals_without_gc(setup_agents, removal):
+@pytest.mark.parametrize(
+    ("base", "extra_methods"),
+    [(Agent, {}), (Slotted, {"receive": Other.receive, "__str__": Other.receive})],
+)
+def test_removed_team_stops_receiving_signals_without_gc(
+    setup_agents, removal, base, extra_methods
+):
     """A meta method should not keep its own team alive until cyclic GC runs."""
     model, agents = setup_agents
     calls = []
@@ -289,7 +345,9 @@ def test_removed_team_stops_receiving_signals_without_gc(setup_agents, removal):
     def on_time(team, message):
         calls.append(team.name)
 
-    team = model.meta_agents.create("Team", agents, meta_methods={"on_time": on_time})
+    team = model.meta_agents.create(
+        "Team", agents, base, meta_methods={"on_time": on_time, **extra_methods}
+    )
     teams = AgentSet([team], random=model.random)
     model.observe("time", ObservableSignals.CHANGED, team.on_time)
     if removal == "remove":
