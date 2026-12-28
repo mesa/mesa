@@ -248,7 +248,13 @@ def _commit(agent: Agent, targets) -> None:
 
 # The kinds of primary and follower space that are known to line up
 _SUPPORTED = frozenset(
-    {("point", "grid"), ("point", "hex"), ("point", "voronoi"), ("grid", "grid")}
+    {
+        ("point", "grid"),
+        ("point", "hex"),
+        ("point", "voronoi"),
+        ("point", "region"),
+        ("grid", "grid"),
+    }
 )
 
 
@@ -262,7 +268,7 @@ def _kind(space) -> str:
         return "grid"
     if isinstance(space, VoronoiGrid):
         return "voronoi"
-    return type(space).__name__
+    return getattr(space, "_mesa_kind", type(space).__name__)
 
 
 def _bounds(space) -> list[tuple[float, float]] | None:
@@ -527,8 +533,8 @@ class CellLocation(_Location):
             )
         if not (torus or outer_torus):
             return
-        # bounds is not None, so space is a grid with a cell size
-        tolerance = 1e-9 * min(space._mapping[1])
+        cell_size = space._mapping[1] if isinstance(space, Grid) else (1,)
+        tolerance = 1e-9 * min(cell_size)
         where = (
             f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
             f"model.{self.space_name}"

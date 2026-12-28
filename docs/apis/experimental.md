@@ -197,6 +197,13 @@ model.run_until(31)
 recorder.record_now("peaks")
 ```
 
+## Geographic data
+
+```{eval-rst}
+.. automodule:: experimental.geo
+   :members:
+```
+
 ## Locations
 
 ```{eval-rst}
