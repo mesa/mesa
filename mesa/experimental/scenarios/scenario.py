@@ -385,6 +385,8 @@ class Scenario:
         for f in fields:
             if f.name in given:
                 parameters[f.name] = given[f.name]
+            elif f.name in self.__dict__:  # a copy or a loaded scenario has it already
+                parameters[f.name] = self.__dict__[f.name]
             elif f.default is not dataclasses.MISSING:
                 parameters[f.name] = f.default
             elif f.default_factory is not dataclasses.MISSING:
@@ -408,11 +410,12 @@ class Scenario:
         accepted = {f.name for f in fields if f.init} if fields else set(parameters)
         # A scenario that was saved earlier can have a seed, which did nothing
         accepted.discard("seed")
-        scenario = cls(
+        scenario = cls.__new__(cls)
+        # Before __init__, so that it doesn't make new values for those it can't accept
+        scenario.__dict__.update(parameters)
+        scenario.__init__(
             **{k: v for k, v in parameters.items() if k in accepted}, **kwargs
         )
-        for name, value in parameters.items():
-            scenario.__dict__.setdefault(name, value)
         return scenario
 
     def _check_loaded(self):
