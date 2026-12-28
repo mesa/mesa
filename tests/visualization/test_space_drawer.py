@@ -11,6 +11,7 @@ from uuid import UUID
 import altair as alt
 import matplotlib.pyplot as plt
 import networkx as nx
+import numpy as np
 import pytest
 from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex
@@ -427,6 +428,18 @@ class TestContinuousSpaceDrawer:
         assert drawer.viz_ymin == expected_ymin
         assert drawer.viz_ymax == expected_ymax
 
+    @pytest.mark.parametrize("dtype", [np.int32, np.int64])
+    def test_viz_dims_accept_numpy_integers(self, dtype):  # noqa: D102
+        space = ContinuousSpace(
+            ((0, 10), (0, 20), (0, 100)), torus=False, random=random.Random(42)
+        )
+        drawer = ContinuousSpaceDrawer(space)
+
+        drawer.set_viz_dims((dtype(0), dtype(2)))
+
+        assert drawer.viz_dims == (0, 2)
+        assert all(type(dim) is int for dim in drawer.viz_dims)
+
     def test_viz_dims_projection_updates_bounds(self):  # noqa: D102
         space = ContinuousSpace(
             ((0, 10), (0, 20), (0, 100)), torus=False, random=random.Random(42)
@@ -627,6 +640,32 @@ class TestVoronoiSpaceDrawer:
         drawer = VoronoiSpaceDrawer(voronoi_space)
         assert drawer.space == voronoi_space
         assert hasattr(drawer, "s_default")
+
+    @pytest.mark.parametrize("scale", [1e-7, 1, 1e7])
+    def test_shared_borders_are_drawn_once(self, scale):
+        """Cells calculate a shared border separately, with other rounding errors."""
+        rng = random.Random(3)
+        centroids = [[rng.random() * scale, rng.random() * scale] for _ in range(50)]
+        space = VoronoiGrid(centroids, random=rng)
+        drawer = VoronoiSpaceDrawer(space)
+
+        # An edge on the bounds belongs to one cell, every other edge to two
+        n_edges = n_outer = 0
+        for cell in space.all_cells:
+            for p, q in zip(cell.polygon, [*cell.polygon[1:], cell.polygon[0]]):
+                n_edges += 1
+                n_outer += any(
+                    p[i] == pytest.approx(bound, rel=1e-9, abs=1e-9 * scale)
+                    and q[i] == pytest.approx(bound, rel=1e-9, abs=1e-9 * scale)
+                    for i in (0, 1)
+                    for bound in space.bounds[i]
+                )
+        expected = n_outer + (n_edges - n_outer) / 2
+
+        ax = drawer.draw_matplotlib(Figure().add_subplot())
+        assert len(ax.collections[0].get_segments()) == expected
+        data = drawer.draw_altair().data
+        assert data["line_id"].nunique() == expected
 
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, voronoi_space):  # noqa: D102

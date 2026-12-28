@@ -198,6 +198,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             a Scenario class is valid — rng is forwarded to the class constructor.
 
         """
+        if "seed" in kwargs:
+            raise TypeError(
+                "Model has no parameter 'seed' anymore. Use rng, for example "
+                "super().__init__(rng=42)."
+            )
         super().__init__(*args, **kwargs)
         self._stopped: bool = False
         self._stop_requested: bool = False

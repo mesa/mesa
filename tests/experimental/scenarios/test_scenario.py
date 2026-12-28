@@ -4,6 +4,7 @@ import copy
 import dataclasses
 import functools
 import inspect
+import itertools
 import json
 import pickle
 import sys
@@ -935,6 +936,30 @@ def test_scenario_field_without_init():
     scenario = City(rng=42, size=3)
     for item in (scenario, City.from_dict(scenario.to_dict())):
         assert dict(item) == {"size": 3, "version": 1}
+    with pytest.raises(TypeError, match="no parameter 'version'"):
+        City(rng=42, version=2)
+
+
+def test_scenario_replications_keep_a_field_without_init():
+    """They share the value of their parent, so its factory isn't called again."""
+    made = itertools.count(1)
+    checked = []
+
+    class City(Scenario):
+        size: int = 10
+        version: int = dataclasses.field(default_factory=lambda: next(made), init=False)
+        tax: float = 0.2
+
+        def __post_init__(self):
+            checked.append(self.version)
+
+    parent = City(rng=42, size=3)
+    replications = parent.spawn_replications(2)
+
+    expected = [("size", 3), ("version", 1), ("tax", 0.2)]
+    assert [list(item) for item in (parent, *replications)] == [expected] * 3
+    assert checked == [1, 1, 1]
+    assert next(made) == 2  # only called for the parent
     with pytest.raises(TypeError, match="no parameter 'version'"):
         City(rng=42, version=2)
 

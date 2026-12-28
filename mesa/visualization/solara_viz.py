@@ -26,7 +26,6 @@ from __future__ import annotations
 import collections
 import contextlib
 import inspect
-import itertools
 import threading
 import time
 import traceback
@@ -388,22 +387,8 @@ def SpaceRendererComponent(
         viz_dependencies.extend(dependencies)
 
     if renderer.backend == "matplotlib":
-        # Clear the previous plotted data and agents
-        all_artists = [
-            renderer.canvas.lines[:],
-            renderer.canvas.collections[:],
-            renderer.canvas.patches[:],
-            renderer.canvas.images[:],
-            renderer.canvas.artists[:],
-            renderer.canvas.texts[:],
-        ]
-
-        # Remove duplicate colorbars from the canvas
-        renderer.backend_renderer._remove_colorbars()
-
-        # Chain them together into a single iterable
-        for artist in itertools.chain.from_iterable(all_artists):
-            artist.remove()
+        # Remove what was drawn last time, keeping artists added by the user
+        renderer.backend_renderer.clear()
 
         if renderer._structure_enabled:
             renderer.draw_structure()
@@ -414,7 +399,12 @@ def SpaceRendererComponent(
             renderer.draw_agents()
 
         if renderer.post_process:
+            before = set(renderer.canvas.get_children())
             renderer.post_process(renderer.canvas)
+            # Remove these on the next draw too, or they would pile up
+            renderer.backend_renderer._drawn_artists.update(
+                set(renderer.canvas.get_children()) - before
+            )
 
         solara.FigureMatplotlib(
             renderer.canvas.get_figure(),
@@ -435,7 +425,7 @@ def SpaceRendererComponent(
         if renderer.property_layer_portrayal is not None:
             props = renderer.draw_property_layer()
 
-        spatial_charts_list = [chart for chart in [props, structure, agents] if chart]
+        spatial_charts_list = renderer._stack_charts(structure, props, agents)
 
         final_chart = None
         if spatial_charts_list:
