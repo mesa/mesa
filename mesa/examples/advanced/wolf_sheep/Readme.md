@@ -9,7 +9,7 @@ If wolves and sheep have enough energy, they reproduce, creating a new wolf or s
 The model demonstrates several Mesa concepts and features:
  - Locations (`mesa.experimental.locations`): each animal has a `position` in the continuous meadow, and a grid `cell` that follows it
  - Drawing agents at their exact position on top of a grid, with `x` and `y` in the portrayal
- - A `ContinuousValue` (`mesa.experimental.continuous_values`): the energy of an animal goes down by itself, and the animal starves at the moment it reaches 0
+ - A `ContinuousValue` (`mesa.experimental.continuous_values`): the energy of an animal goes down by itself, and the animal starves at the moment it reaches 0. In NetLogo's model it still takes its next step first, and survives if it finds food there
  - Multiple agent types (wolves, sheep, grass)
  - Agents inheriting a behavior (random movement) from an abstract parent
  - Writing a model composed of multiple files.
