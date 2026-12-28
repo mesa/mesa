@@ -421,6 +421,15 @@ def test_wolf_sheep_grass_disabled():
     assert "Sheep" in df.columns
 
 
+@pytest.mark.parametrize("grass_regrowth_time", [1, 2])
+def test_wolf_sheep_initial_grass(grass_regrowth_time):
+    """About half of the grass should start fully grown, whatever the regrowth time."""
+    scenario = WolfSheepScenario(grass_regrowth_time=grass_regrowth_time, rng=42)
+    grass = WolfSheep(scenario=scenario).agents_by_type[GrassPatch]
+    share = len(grass.select(lambda a: a.fully_grown)) / len(grass)
+    assert 0.45 < share < 0.55
+
+
 def test_alliance_formation_model():  # noqa: D103
     from mesa.examples.advanced.alliance_formation import app  # noqa: PLC0415
 

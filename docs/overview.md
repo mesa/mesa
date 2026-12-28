@@ -129,6 +129,8 @@ elevation[:] = 0  # raises a ValueError, because this is the old array
 network.elevation[:] = 0  # this changes the cells
 ```
 
+`SpaceRenderer` can draw the layers of every discrete space. A layer fills the cells of a grid or a `VoronoiGrid`, and colors the nodes of a `Network`.
+
 #### Continuous Space
 For models requiring continuous movement:
 
