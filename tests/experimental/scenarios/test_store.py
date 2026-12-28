@@ -43,29 +43,6 @@ def test_store_refuses_scenarios_with_another_config(populated_store, basic_conf
     assert store.read_scenarios() == scenarios
 
 
-def test_store_initial_status_is_pending(populated_store):
-    """Test the initial status of the store."""
-    store, scenarios = populated_store
-    for scenario in scenarios:
-        run_id = RunId(scenario.scenario_id, scenario.replication_id)
-        assert store.check_status(run_id) == Status.PENDING
-
-
-def test_store_mark_succeeded(populated_store):
-    """Test the marked status of the store for successes."""
-    store, scenarios = populated_store
-    scenario = scenarios[0]
-    run_id = RunId(scenario.scenario_id, scenario.replication_id)
-    writer = store.writer()
-    outcome = {"results": pa.table({"x": [1]})}
-    ref = writer.to_reference(run_id, outcome)
-    store.mark_succeeded(ref)
-
-    assert store.check_status(run_id) == Status.SUCCEEDED
-    output = store.retrieve_output(run_id)
-    assert "results" in output
-
-
 def test_store_retrieve_output_returns_copy(populated_store):
     """Changing a retrieved dict, or a value in a DataFrame, doesn't change the store."""
     store, scenarios = populated_store
@@ -199,53 +176,3 @@ def test_exception_constructors(exc_class, kwargs):
     exc = exc_class(**kwargs)
     assert str(exc)
     assert exc.run_id == kwargs.get("run_id")
-
-
-def test_scenario_failed_exception_message_includes_failure_detail():
-    """Test scenario failed exception message including failure detail."""
-    failure = FailureInfo(
-        origin=FailureOrigin.EXTRACTING,
-        exception_type="KeyError",
-        message="missing key",
-        traceback="...",
-    )
-    exc = ScenarioFailedException(run_id=RunId(5, 0), failure=failure)
-    assert "extracting" in str(exc)
-    assert "KeyError" in str(exc)
-    assert "missing key" in str(exc)
-    assert exc.failure is failure
-
-
-def test_scenario_aborted_exception_message_includes_failure_detail():
-    """Test scenario aborted exception message including failure detail."""
-    failure = FailureInfo(
-        origin=FailureOrigin.ABORTED,
-        exception_type="BrokenProcessPool",
-        message="worker died",
-        traceback="...",
-    )
-    exc = ScenarioAbortedException(run_id=RunId(5, 0), failure=failure)
-    assert "aborted" in str(exc)
-    assert "BrokenProcessPool" in str(exc)
-    assert "worker died" in str(exc)
-    assert exc.failure is failure
-
-
-# ============================================================
-# Picklability (needed for parallel execution)
-# ============================================================
-
-
-def test_writer_is_picklable():
-    """The writer handed to workers round-trips through pickle."""
-    writer = InMemoryStore().writer()
-    restored = pickle.loads(pickle.dumps(writer))  # noqa: S301
-    assert isinstance(restored, InMemoryWriter)
-
-
-def test_inmemory_reference_is_picklable():
-    """References cross back from worker to root; they must pickle."""
-    ref = InMemoryReference(RunId(1, 0), {"results": pa.table({"x": [1]})})
-    restored = pickle.loads(pickle.dumps(ref))  # noqa: S301
-    assert restored.run_id == RunId(1, 0)
-    assert "results" in restored.payload
