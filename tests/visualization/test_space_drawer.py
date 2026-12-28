@@ -11,6 +11,7 @@ from uuid import UUID
 import altair as alt
 import matplotlib.pyplot as plt
 import networkx as nx
+import numpy as np
 import pytest
 from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex
@@ -426,6 +427,18 @@ class TestContinuousSpaceDrawer:
         assert drawer.viz_xmax == expected_xmax
         assert drawer.viz_ymin == expected_ymin
         assert drawer.viz_ymax == expected_ymax
+
+    @pytest.mark.parametrize("dtype", [np.int32, np.int64])
+    def test_viz_dims_accept_numpy_integers(self, dtype):  # noqa: D102
+        space = ContinuousSpace(
+            ((0, 10), (0, 20), (0, 100)), torus=False, random=random.Random(42)
+        )
+        drawer = ContinuousSpaceDrawer(space)
+
+        drawer.set_viz_dims((dtype(0), dtype(2)))
+
+        assert drawer.viz_dims == (0, 2)
+        assert all(type(dim) is int for dim in drawer.viz_dims)
 
     def test_viz_dims_projection_updates_bounds(self):  # noqa: D102
         space = ContinuousSpace(
