@@ -102,6 +102,24 @@ def test_face(torus, at_most, expected):
     assert math.degrees(bird.flight.heading) == pytest.approx(expected)
 
 
+def test_face_a_point_outside_the_space():
+    """An agent can face a point that it can't go to."""
+    bird = make((5, 5))
+    bird.flight.face((5, 20))
+    assert math.degrees(bird.flight.heading) == pytest.approx(90)
+    with pytest.raises(ValueError, match="outside the bounds"):
+        bird.flight.go_towards((5, -20), 1)
+    assert math.degrees(bird.flight.heading) == pytest.approx(90)
+
+
+def test_forward_along_a_border():
+    """Rounding doesn't put an agent outside the space."""
+    bird = make((10, 10))
+    bird.flight.face((0, 10))
+    bird.flight.forward(10)  # sin(pi) is just above 0
+    assert np.array_equal(bird.position, (0, 10))
+
+
 def test_go_towards():
     """An agent faces its target, and stops there."""
     bird = make((5, 1), torus=True)

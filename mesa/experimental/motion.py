@@ -28,10 +28,11 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, overload
 
+import numpy as np
+
 from mesa.experimental.locations import ContinuousLocation
 
 if TYPE_CHECKING:
-    import numpy as np
     from numpy.typing import ArrayLike
 
     from mesa.agent import Agent
@@ -139,6 +140,8 @@ class AgentMotion:
     def face(self, point: ArrayLike, at_most: float = math.inf) -> None:
         """Turn to a point, the shortest way on a torus. At the point, don't turn.
 
+        The point can also be outside a bounded space.
+
         Args:
             point: the point to turn to
             at_most: the largest turn the agent can make
@@ -149,9 +152,14 @@ class AgentMotion:
 
     def forward(self, distance: float) -> None:
         """Move in the direction of the heading, or backward if distance is negative."""
-        _, position = self._place()
+        space, position = self._place()
         heading = self.heading
         position += (distance * math.cos(heading), distance * math.sin(heading))
+        if not space.torus and not space.in_bounds(position):
+            # Rounding can put an agent that moves along a border just outside it
+            inside = np.clip(position, *space.dimensions.T)
+            if (abs(position - inside) <= 1e-12 * space.size).all():
+                position = inside
         self._move(position)
 
     def go_towards(self, point: ArrayLike, distance: float) -> None:
@@ -162,8 +170,9 @@ class AgentMotion:
             distance: how far to go at most
         """
         space, position = self._place()
+        target = space.towards(position, point, distance)
         heading = self._heading_to(point)
-        self._move(space.towards(position, point, distance))
+        self._move(target)
         # Only now, because the move can be refused
         if heading is not None:
             self.heading = heading
@@ -171,7 +180,10 @@ class AgentMotion:
     def _heading_to(self, point: ArrayLike) -> float | None:
         """Return the heading to a point, or None if the agent is there."""
         space, position = self._place()
-        x, y = space._difference(position, space._check_point(point))
+        if space.torus:
+            point = space._check_point(point)
+        x, y = point
+        x, y = space._difference(position, np.array([x, y], dtype=float))
         return math.atan2(y, x) if x or y else None
 
     def _place(self) -> tuple[ContinuousSpace, np.ndarray]:
