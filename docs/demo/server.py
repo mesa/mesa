@@ -43,10 +43,8 @@ def empty_class(name):
 
 sys.meta_path.insert(0, UnavailableModules())
 
-import solara  # noqa: E402
 from solara.server import app, kernel_context, server, websocket  # noqa: E402
 
-solara.settings.assets.proxy = False
 app.apps["__default__"] = app.AppScript("app.py")
 app.apps["__default__"].init()
 
