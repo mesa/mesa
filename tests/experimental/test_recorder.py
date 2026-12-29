@@ -1457,6 +1457,21 @@ def test_record_now_while_time_changes():
     assert dataset.to_pandas()["time"].tolist() == [0, 1, 2, 3]
 
 
+def test_record_now_just_before_time_changes():
+    """The rows that the recorder just took are still there after record_now."""
+    model = MockModel(n=5)
+    recorder = Recorder(model)
+    dataset = recorder.record(model.states["model_data"], interval=0.5)
+
+    def record(signal):
+        recorder.record_now()
+
+    # added after the recorder, so the recorder has already taken its rows
+    model.observe("model", ModelSignals.TIME_ADVANCING, record)
+    model.run_until(2)
+    assert dataset.to_pandas()["time"].tolist() == [0, 0.5, 1, 1.5]
+
+
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
 def test_clear_while_time_changes(kind, tmp_path):
     """The rows from before the change are gone, also if the recorder hears it last."""
