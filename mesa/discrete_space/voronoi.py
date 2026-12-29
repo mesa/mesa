@@ -167,6 +167,7 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
             raise ValueError(
                 "bounds must be [[x_min, x_max], [y_min, y_max]] and contain every centroid"
             )
+        self.bounds.flags.writeable = False
         # Work around the center of the bounds: large absolute coordinates
         # (e.g. UTM) lose floating-point precision in the triangulation.
         self._offset = self.bounds.mean(axis=1)
@@ -176,9 +177,10 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
         self._build_cell_polygons()
 
     def __setstate__(self, state: dict) -> None:
-        """Restore connections and make centroids read-only after copying or unpickling."""
+        """Restore connections and make geometry read-only after copying or unpickling."""
         super().__setstate__(state)
         self.centroids_coordinates.flags.writeable = False
+        self.bounds.flags.writeable = False
 
     def find_nearest_cell(self, position: np.ndarray) -> VoronoiCell:
         """Find the Voronoi cell nearest to the given position.
@@ -213,7 +215,7 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
 
         for i, cell in self._cells.items():
             for j in neighbors[i]:
-                cell.connect(self._cells[int(j)])
+                cell._connect_one_way(self._cells[int(j)])
 
     def _validate_parameters(self) -> None:
         if self.centroids_coordinates.ndim != 2 or len(self.centroids_coordinates) == 0:
@@ -258,7 +260,6 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
                 if not (touches(i, j) or touches(j, i)):
                     other = self._cells[j]
                     cell.disconnect(other)
-                    other.disconnect(cell)
 
     @staticmethod
     def _compute_polygon_area(polygon: list) -> float:

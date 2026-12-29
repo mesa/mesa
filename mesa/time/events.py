@@ -375,7 +375,8 @@ class EventGenerator:
         to the caller. After a callback raises, the generator continues as
         if the callback had returned, and the call counts toward
         ``schedule.count``. If computing the next time raises, the generator
-        becomes FAILED.
+        becomes FAILED unless the interval callable paused, canceled, or
+        rescheduled it.
 
     """
 
@@ -544,7 +545,8 @@ class EventGenerator:
 
         Raises:
             Exception: Whatever computing the interval raised; the generator
-                is then FAILED.
+                is then FAILED unless the interval callable paused, canceled,
+                or rescheduled it.
         """
         if self.schedule.end is not None and self.model.time >= self.schedule.end:
             self._end(EventGeneratorState.FINISHED)
@@ -552,7 +554,11 @@ class EventGenerator:
         try:
             next_time = self.model.time + self._get_interval()
         except Exception:
-            self._end(EventGeneratorState.FAILED)
+            if (
+                self._state is EventGeneratorState.ACTIVE
+                and self._current_event is None
+            ):
+                self._end(EventGeneratorState.FAILED)
             raise
         if (
             self._state is not EventGeneratorState.ACTIVE
@@ -661,7 +667,9 @@ class EventGenerator:
                 started by the model.
             RuntimeError: If the model has been stopped.
             Exception: Whatever a callable interval raised, or ValueError if
-                it returned an invalid interval; the generator is then FAILED.
+                it returned an invalid interval; the generator is then FAILED
+                unless the interval callable paused, canceled, or rescheduled
+                it.
         """
         if self._state is EventGeneratorState.ACTIVE:
             return False

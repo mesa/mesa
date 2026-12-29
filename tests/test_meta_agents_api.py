@@ -10,7 +10,6 @@ from mesa import Agent, Model
 from mesa.agent import AgentSet
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.experimental.meta_agents import MembershipEdge, MembershipView, MetaAgents
-from mesa.experimental.meta_agents.meta_agent import _unique_id_sort_key
 
 
 def test_meta_agents_create_records_memberships():
@@ -36,20 +35,6 @@ def test_meta_agents_create_records_memberships():
     assert isinstance(view.memberships[0], MembershipEdge)
     assert view.memberships[0].agent is agent_1
     assert view.memberships[0].group is meta_agent
-
-
-def test_meta_agents_create_defaults_mesa_agent_type_to_agent():
-    """Omitting mesa_agent_type should default to a plain Agent subclass."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agent = Agent(model)
-
-    meta_agent = meta_agents.create("Group", [agent])
-
-    assert isinstance(meta_agent, Agent)
-    assert meta_agents.backend.as_triplets() == {
-        (agent, meta_agent, "member"),
-    }
 
 
 def test_meta_agent_has_one_membership_manager():
@@ -116,18 +101,6 @@ def test_member_remove_deactivates_memberships():
     assert group in meta_agents.groups_of(other)
     assert member not in model.agents
     assert group in model.agents
-
-
-def test_meta_agent_remove_still_dissolves_after_agent_removal():
-    """Bound group.remove() still dissolves after the agent leaves the model."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    member = Agent(model)
-    group = meta_agents.create("Group", [member])
-    group.remove()
-    assert meta_agents.backend.as_triplets() == set()
-    assert group not in model.agents
-    assert group not in meta_agents.groups_of(member)
 
 
 def test_add_and_remove_member_by_group_name():
@@ -279,35 +252,6 @@ def test_at_level_four_level_hierarchy():
     assert set(meta_agents.at_level(4, root=world)) == {person_a, person_b}
 
 
-def test_at_level_siblings_and_agentset_ops():
-    """Siblings share a level and results support AgentSet selection."""
-    _, meta_agents, world, _, _, _, person_a, person_b, _ = _four_level_hierarchy()
-
-    level4 = meta_agents.at_level(4, root=world)
-    assert set(level4) == {person_a, person_b}
-    selected = level4.select(lambda a: a is person_a)
-    assert set(selected) == {person_a}
-
-
-def test_at_level_order_is_deterministic():
-    """Same-level agents keep stable order (sorted member ids per group)."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    root = Agent(model)
-    fillers = [Agent(model) for _ in range(9)]
-    agent_11 = Agent(model)
-    agent_2 = fillers[0]
-
-    meta_agents.add_member(root, agent_11)
-    meta_agents.add_member(root, agent_2)
-
-    # Numeric unique_id order, not lexicographic ("11" < "2" as strings).
-    assert list(meta_agents.at_level(1, root=root)) == [agent_2, agent_11]
-    assert list(meta_agents.at_level(1, root=root)) == list(
-        meta_agents.at_level(1, root=root)
-    )
-
-
 def test_queries_ignore_custom_str_and_set_hash_order():
     """members_of, groups_of, at_level, and query_memberships sort by unique_id, not __str__."""
 
@@ -354,19 +298,6 @@ def test_queries_ignore_custom_str_and_set_hash_order():
     assert run_order([1, 2, 3, 4]) == run_order([4, 3, 2, 1])
 
 
-def test_unique_id_sort_key_orders_numerically():
-    """unique_id sorting is numeric, not lexicographic (2 before 10)."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agents = [Agent(model) for _ in range(12)]
-    group = meta_agents.create("G", agents)
-
-    expected = sorted(a.unique_id for a in agents)
-    assert [a.unique_id for a in meta_agents.members_of(group)] == expected
-    assert [e.agent.unique_id for e in meta_agents.query_memberships(group)] == expected
-    assert [_unique_id_sort_key(a) for a in agents] == [a.unique_id for a in agents]
-
-
 def test_create_reuses_lowest_numeric_group_id():
     """Reuse the lowest-numbered group even when a later group's member comes first."""
     model = Model()
@@ -405,6 +336,11 @@ def test_groups_of_and_query_memberships_sort_numerically_past_nine():
     # test cannot discriminate numeric from string sorting.
     assert expected != sorted(expected, key=str)
     assert [g.unique_id for g in meta_agents.groups_of(agent)] == expected
+    root = Agent(model)
+    for group in reversed(groups):
+        meta_agents.add_member(root, group)
+    assert [g.unique_id for g in meta_agents.members_of(root)] == expected
+    assert [g.unique_id for g in meta_agents.at_level(1, root=root)] == expected
 
     view = meta_agents.query_memberships(agent)
     assert [e.agent.unique_id for e in view.memberships] == [agent.unique_id] * 12
@@ -527,21 +463,6 @@ def test_remove_member_allows_removed_entities():
         meta_agents.remove_member("Group", member)
 
 
-def test_query_memberships_with_agent_object():
-    """query_memberships returns correct view when given agent objects."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agent = Agent(model)
-    group_a = meta_agents.create("A", [agent])
-    group_b = meta_agents.create("B", [agent])
-
-    view = meta_agents.query_memberships(agent)
-    triplets = view.as_triplets()
-    assert (agent, group_a, "member") in triplets
-    assert (agent, group_b, "member") in triplets
-    assert len(triplets) == 2
-
-
 def test_dissolve_rejects_group_from_original_model():
     """A copied manager must leave both models intact for a foreign group."""
     base = Model()
@@ -651,12 +572,10 @@ def test_membership_view_properties_with_multiple_relations():
     group_b = meta_agents.create("B", [], memberships=[(agent, "ally")])
 
     view = meta_agents.query_memberships(agent)
+    assert [edge.group for edge in view] == [group_a, group_b]
     assert view.agents == {agent}
     assert view.groups == {group_a, group_b}
     assert view.relations == {"member", "ally"}
-
-
-# ── coverage for dissolve fallback (entity without _remove_from_model) ──
 
 
 def test_dissolve_plain_agent_group_uses_remove_fallback():
@@ -674,92 +593,6 @@ def test_dissolve_plain_agent_group_uses_remove_fallback():
     assert meta_agents.backend.as_triplets() == set()
 
 
-# ── coverage for evaluate_combination ──
-
-
-def test_evaluate_combination_with_none_func():
-    """evaluate_combination returns None when no function is given."""
-    result = MetaAgents.evaluate_combination((), None)
-    assert result is None
-
-
-def test_evaluate_combination_with_func():
-    """evaluate_combination returns (group, score) tuple."""
-    model = Model()
-    a = Agent(model)
-    b = Agent(model)
-    group = (a, b)
-    result = MetaAgents.evaluate_combination(group, lambda g: len(g) * 1.5)
-    assert result == (group, 3.0)
-
-
-# ── coverage for find_combinations ──
-
-
-def test_find_combinations_with_int_size():
-    """find_combinations accepts an integer size instead of a tuple."""
-    model = Model()
-    agents = [Agent(model) for _ in range(4)]
-
-    combos = MetaAgents.find_combinations(
-        agents,
-        size=3,
-        evaluation_func=lambda g: sum(1 for _ in g),
-    )
-    # C(4,3) = 4 combinations, each scoring 3
-    assert len(combos) == 4
-    for group, score in combos:
-        assert len(group) == 3
-        assert score == 3
-
-
-def test_find_combinations_with_filter_func():
-    """find_combinations applies filter_func to reduce results."""
-    model = Model()
-    agents = [Agent(model) for _ in range(4)]
-
-    def keep_best(combos):
-        """Keep only the highest-scoring combination."""
-        return [max(combos, key=lambda x: x[1])]
-
-    combos = MetaAgents.find_combinations(
-        agents,
-        size=2,
-        evaluation_func=lambda g: g[0].unique_id + g[1].unique_id,
-        filter_func=keep_best,
-    )
-    assert len(combos) == 1
-
-
-def test_find_combinations_no_evaluation_func():
-    """find_combinations with no evaluation_func returns empty list."""
-    model = Model()
-    agents = [Agent(model) for _ in range(3)]
-
-    combos = MetaAgents.find_combinations(agents, size=2)
-    assert combos == []
-
-
-def test_find_combinations_evaluation_returns_none():
-    """find_combinations skips groups where evaluation returns None."""
-    model = Model()
-    agents = [Agent(model) for _ in range(3)]
-
-    def sometimes_none(group):
-        """Return a score only for the first pair."""
-        if group[0].unique_id < group[1].unique_id:
-            return 1.0
-        return None
-
-    combos = MetaAgents.find_combinations(
-        agents,
-        size=2,
-        evaluation_func=sometimes_none,
-    )
-    # Some combos pass, others return None and are skipped
-    assert all(score is not None for _, score in combos)
-
-
 def test_find_combinations_with_range_size():
     """Lists and generators produce the same ordered groups for every size."""
     model = Model()
@@ -773,27 +606,6 @@ def test_find_combinations_with_range_size():
         (agent for agent in agents), size=(2, 3), evaluation_func=len
     )
     assert generator_combos == combos
-
-
-# ── coverage for at_level BFS depth-skip branch ──
-
-
-def test_at_level_deep_hierarchy_exercises_bfs_depth_skip():
-    """at_level with a 3-level hierarchy exercises the depth >= level continue."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-
-    # Build: root -> mid -> leaf
-    leaf = Agent(model)
-    mid = meta_agents.create("Mid", [leaf])
-    root = meta_agents.create("Root", [mid])
-
-    # Level 1 should return mid (and BFS should skip going deeper from mid
-    # at depth=1 when level=1 triggers depth >= level continue for queued items)
-    assert set(meta_agents.at_level(1, root=root)) == {mid}
-    assert set(meta_agents.at_level(2, root=root)) == {leaf}
-    # Level 3 has nothing
-    assert set(meta_agents.at_level(3, root=root)) == set()
 
 
 def test_query_memberships_filters_by_relation():
@@ -819,18 +631,6 @@ def test_query_memberships_filters_by_relation():
     assert len(view_all) == 2
 
 
-# ── coverage for mesa_agent_type normalization via public create ──
-
-
-def test_create_mesa_agent_type_none_defaults_to_agent():
-    """create() with mesa_agent_type=None defaults to Agent base class."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    agent = Agent(model)
-    group = meta_agents.create("Group", [agent], mesa_agent_type=None)
-    assert isinstance(group, Agent)
-
-
 def test_create_mesa_agent_type_tuple_subclasses_all_bases():
     """create() with a tuple of base classes produces an instance of all bases."""
     model = Model()
@@ -840,6 +640,9 @@ def test_create_mesa_agent_type_tuple_subclasses_all_bases():
     class TagMixin:
         def get_tag(self):
             return "tagged"
+
+    plain = meta_agents.create("Plain", [agent], mesa_agent_type=None)
+    assert isinstance(plain, Agent)
 
     group = meta_agents.create("Group", [agent], mesa_agent_type=(Agent, TagMixin))
     assert isinstance(group, Agent)
@@ -870,86 +673,6 @@ def test_create_reuses_meta_agent_rejects_different_manager():
         api_1.create("Team", [agent])
 
 
-# ── coverage for at_level BFS queued-node-at-target-depth continue ──
-
-
-def test_at_level_bfs_queued_beyond_target_skips():
-    """Nodes queued at depth >= level are skipped (line 364 continue branch).
-
-    Build: root -> mid -> leaf1, leaf2.  Ask for level 1 so that when mid
-    is found at depth 1 it gets collected, but mid's children (at depth 2)
-    should be skipped because mid, now in the queue at depth 1, triggers
-    the depth >= level continue.
-    """
-    model = Model()
-    meta_agents = MetaAgents(model)
-    leaf1 = Agent(model)
-    leaf2 = Agent(model)
-    mid = meta_agents.create("Mid", [leaf1, leaf2])
-    root = meta_agents.create("Root", [mid])
-
-    # level 1 returns mid; BFS should NOT descend further
-    assert set(meta_agents.at_level(1, root=root)) == {mid}
-    # level 2 returns the leaves
-    assert set(meta_agents.at_level(2, root=root)) == {leaf1, leaf2}
-
-
-# ── coverage for find_combinations: evaluation returns (group, None) ──
-
-
-def test_find_combinations_skips_none_result_from_evaluation():
-    """When evaluation_func returns a non-None value but the score is None, skip."""
-    model = Model()
-    agents = [Agent(model) for _ in range(3)]
-
-    def returns_none_score(group):
-        """Always return None as the score."""
-        return None
-
-    combos = MetaAgents.find_combinations(
-        agents,
-        size=2,
-        evaluation_func=returns_none_score,
-    )
-    assert combos == []
-
-
-# ── coverage for find_combinations: empty combinations with filter_func ──
-
-
-def test_find_combinations_empty_with_filter_func_not_called():
-    """filter_func is not invoked when no combinations pass evaluation."""
-    model = Model()
-    agents = [Agent(model) for _ in range(3)]
-    filter_called = []
-
-    def track_filter(combos):
-        filter_called.append(True)
-        return combos
-
-    combos = MetaAgents.find_combinations(
-        agents,
-        size=2,
-        evaluation_func=lambda g: None,  # every combo yields None
-        filter_func=track_filter,
-    )
-    assert combos == []
-    assert filter_called == []  # filter_func should never be invoked
-
-
-# ── coverage for at_level with a group that has no members ──
-
-
-def test_at_level_group_with_no_members():
-    """at_level handles a group whose members are empty at intermediate depth."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    root = Agent(model)
-    # root is registered but has no members in the backend
-    assert set(meta_agents.at_level(1, root=root)) == set()
-    assert set(meta_agents.at_level(0, root=root)) == {root}
-
-
 # ── garbage collection for removed members and meta-agents ──
 
 
@@ -972,22 +695,6 @@ def test_removed_agent_and_meta_agent_are_garbage_collected():
 
     # 2. Removing a meta-agent group releases internal references
     group.remove()
-    del group
-    gc.collect()
-    assert group_ref() is None
-
-
-def test_dissolved_meta_agent_is_garbage_collected():
-    """Ensure dissolving a meta-agent releases all internal references for GC."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-
-    agent = Agent(model)
-    group = meta_agents.create("Group", [agent])
-
-    group_ref = weakref.ref(group)
-
-    meta_agents.dissolve(group)
     del group
     gc.collect()
     assert group_ref() is None

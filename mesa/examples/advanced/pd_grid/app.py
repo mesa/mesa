@@ -37,7 +37,7 @@ model_params = {
     "height": Slider("Grid Height", value=50, min=10, max=100, step=1),
     "activation_order": {
         "type": "Select",
-        "value": "Random",
+        "value": "Simultaneous",
         "values": PdGrid.activation_regimes,
         "label": "Activation Regime",
     },

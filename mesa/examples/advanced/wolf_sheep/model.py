@@ -74,16 +74,14 @@ class WolfSheep(Model):
         self.width = scenario.width
         self.grass = scenario.grass
 
-        # Create grid using experimental cell space
-        self.grid = OrthogonalVonNeumannGrid(
-            [self.width, self.height],
-            torus=True,
-            random=self.random,
-        )
-        # The meadow the animals move through, covering the same area as the grid
+        # The meadow the animals move through
         size = [self.width, self.height]
         self.meadow = ContinuousSpace(
             [[0, self.width], [0, self.height]], torus=True, random=self.random
+        )
+        # The cells of the meadow, in which the grass grows
+        self.grid = OrthogonalVonNeumannGrid.covering(
+            self.meadow, cell_size=1, random=self.random
         )
 
         # Set up data collection
@@ -129,7 +127,7 @@ class WolfSheep(Model):
                 countdown = (
                     0
                     if fully_grown
-                    else self.random.randrange(0, scenario.grass_regrowth_time)
+                    else self.random.randrange(1, scenario.grass_regrowth_time + 1)
                 )
                 GrassPatch(self, countdown, scenario.grass_regrowth_time, cell)
 

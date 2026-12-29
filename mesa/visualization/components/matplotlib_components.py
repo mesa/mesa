@@ -81,8 +81,10 @@ def PlotMatplotlib(
         if m not in df.columns:
             raise KeyError(missing_measure_message(m, df.columns))
 
+    marker = "o" if len(df) == 1 else None
+
     if isinstance(measure, str):
-        ax.plot(df.loc[:, measure])
+        ax.plot(df.loc[:, measure], marker=marker)
         ax.set_ylabel(measure)
     elif isinstance(measure, dict):
         for m, color in measure.items():
@@ -91,16 +93,16 @@ def PlotMatplotlib(
                     f"Color for measure '{m}' cannot be None; "
                     "provide a color or use a list of measures instead."
                 )
-            ax.plot(df.loc[:, m], label=m, color=color)
+            ax.plot(df.loc[:, m], label=m, color=color, marker=marker)
         ax.legend(loc="best")
     elif isinstance(measure, list | tuple):
         for m in measure:
-            ax.plot(df.loc[:, m], label=m)
+            ax.plot(df.loc[:, m], label=m, marker=marker)
         ax.legend(loc="best")
 
     ax.set_xlabel("Step")
-    # Set integer x axis
-    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    # Set integer x axis, also before the first step, when only 0 fits
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True, min_n_ticks=1))
     ax.grid(grid)
 
     if post_process is not None:
