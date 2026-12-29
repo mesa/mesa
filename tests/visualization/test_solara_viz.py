@@ -34,6 +34,7 @@ from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyl
 from mesa.visualization.components.altair_components import PlotAltair
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
 from mesa.visualization.solara_viz import (
+    ComponentsView,
     ModelController,
     ModelCreator,
     Slider,
@@ -46,7 +47,7 @@ from mesa.visualization.solara_viz import (
     copy_renderer,
 )
 from mesa.visualization.space_renderer import SpaceRenderer
-from mesa.visualization.utils import force_update
+from mesa.visualization.utils import force_update, update_counter
 
 
 class TestMakeUserInput(unittest.TestCase):  # noqa: D101
@@ -1927,6 +1928,30 @@ def test_pause_and_play_during_a_step_keeps_one_play_loop(mocker):
     assert model.time == len(model.threads)
 
 
+@pytest.mark.parametrize("use_threads", [False, True])
+def test_pause_works_if_drawing_takes_longer_than_the_play_interval(use_threads):
+    """The play loop waits while another thread, such as that of a click, draws."""
+    model = solara.reactive(mesa.Model(rng=42))
+
+    @solara.component
+    def SlowPlot():
+        update_counter.get()
+        time.sleep(0.05)
+
+    @solara.component
+    def Page():
+        ModelController(model, play_interval=20, use_threads=use_threads)
+        SlowPlot()
+
+    _, rc = solara.render(Page(), handle_error=False)
+    _button(rc, "▶").click()
+    # Draw the page in this thread, as a click can do. If the play loop kept changing
+    # the page, this would never end, and Solara would raise a RuntimeError.
+    force_update()
+    _button(rc, "❚❚").click()
+    rc.find(vw.Btn, children=["▶"]).wait_for(timeout=10)
+
+
 @pytest.mark.parametrize("button", ["Step", "▶"])
 def test_model_controller_advances_with_run_for(mocker, button):
     """The controls make time pass with run_for, not by calling the model's step."""
@@ -2474,3 +2499,48 @@ def test_space_renderer_component_keeps_user_artists():
     assert user_line in renderer.canvas.lines
     # the user's line and one line from post_process, not one per redraw
     assert len(renderer.canvas.lines) == 2
+
+
+def test_components_view_keeps_state_of_plain_function_component(mocker):
+    """Moving a card doesn't reset the state of a component that isn't decorated."""
+    grid = mocker.spy(solara, "GridDraggable")
+    state = {}
+
+    def Component(model):
+        state["value"], state["set_value"] = solara.use_state(0)
+        solara.Text(str(state["value"]))
+
+    _, rc = solara.render(
+        ComponentsView([(Component, 0)], mesa.Model()), handle_error=False
+    )
+    state["set_value"](5)
+
+    layout = grid.call_args.kwargs["grid_layout"]
+    grid.call_args.kwargs["on_grid_layout"]([{**layout[0], "x": 6}])
+
+    assert grid.call_args.kwargs["grid_layout"][0]["x"] == 6
+    assert state["value"] == 5
+    rc.close()
+
+
+def test_components_view_passes_new_model_to_plain_function_component():
+    """A reused wrapper draws the model of the latest render, such as after Reset."""
+    drawn = []
+
+    def Component(model):
+        drawn.append(model)
+        solara.Text("component")
+
+    first, second = mesa.Model(), mesa.Model()
+    current = solara.reactive(first)
+
+    @solara.component
+    def Page():
+        ComponentsView([(Component, 0)], current.value)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    assert drawn[-1] is first
+
+    current.value = second
+    assert drawn[-1] is second
+    rc.close()
