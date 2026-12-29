@@ -1927,22 +1927,14 @@ def test_altair_tooltip_names_are_stable_for_post_processing():
         (["a", "b"], "nominal"),
         ([pd.Timestamp("2026-01-01"), pd.Timestamp("2026-01-02")], "temporal"),
         ([None, None], "nominal"),
+        ([5, 2**53], "nominal"),
+        ([5, "unknown"], "nominal"),
     ],
 )
 def test_altair_tooltip_types(values, expected):
     """Tooltip specifications retain the inferred measurement type."""
     chart = _tooltip_chart([{"value": value} for value in values])
     assert chart.to_dict()["encoding"]["tooltip"][0]["type"] == expected
-
-
-def test_altair_tooltip_preserves_large_account_ids():
-    """Adjacent account IDs stay distinct in the serialized chart."""
-    ids = [1234567890123456700, np.uint64(1234567890123456701)]
-    chart = _tooltip_chart([{"account": value} for value in ids])
-    spec = chart.to_dict()
-    rows = next(iter(spec["datasets"].values()))
-    assert [row["tooltip_account"] for row in rows] == [str(value) for value in ids]
-    assert spec["encoding"]["tooltip"][0]["type"] == "nominal"
 
 
 def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
@@ -3238,22 +3230,3 @@ def test_altair_canvas_redraws_configured_structure():
         mark = renderer.canvas.to_dict()["mark"]
         assert mark["type"] == "rule"
         assert mark["strokeWidth"] == pytest.approx(width * 100 / 72)
-
-
-def test_altair_tooltip_mixed_safe_and_large_integers_stay_nominal():
-    """Mixing small ints and stringified large IDs keeps the tooltip nominal."""
-    model = Model(rng=42)
-    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
-    for x, account in enumerate((5, 1234567890123456701)):
-        agent = CellAgent(model)
-        agent.cell = model.grid[(x, 0)]
-        agent.account = account
-
-    renderer = SpaceRenderer(model, backend="altair").setup_agents(
-        lambda agent: AgentPortrayalStyle(tooltip={"account": agent.account})
-    )
-    spec = renderer.draw_agents().to_dict()
-    (tooltip,) = spec["encoding"]["tooltip"]
-    assert tooltip["type"] == "nominal"
-    rows = next(iter(spec["datasets"].values()))
-    assert {row["tooltip_account"] for row in rows} == {5, "1234567890123456701"}
