@@ -10,6 +10,7 @@ import solara
 from matplotlib import rcParams
 
 from mesa.visualization.utils import (
+    check_altair_row_limit,
     convert_to_vega_color,
     missing_measure_message,
     update_counter,
@@ -40,8 +41,8 @@ def make_altair_plot_component(
         Altair embeds the chart data in the chart specification and limits it
         to 5000 rows by default. The plot has one row per step for each
         measure, so a long run passes the limit, for example after about 1667
-        steps with three measures. The plot then fails with ``KeyError: 0``,
-        raised by Solara after Altair's ``MaxRowsError``. To lift the limit, call
+        steps with three measures. The plot then fails with Altair's
+        ``MaxRowsError``. To lift the limit, call
         ``alt.data_transformers.disable_max_rows()`` once at the start of your
         app, before launching ``SolaraViz``.
     """
@@ -78,8 +79,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         Altair embeds the chart data in the chart specification and limits it
         to 5000 rows by default. The plot has one row per step for each
         measure, so a long run passes the limit, for example after about 1667
-        steps with three measures. The plot then fails with ``KeyError: 0``,
-        raised by Solara after Altair's ``MaxRowsError``. To lift the limit, call
+        steps with three measures. The plot then fails with Altair's
+        ``MaxRowsError``. To lift the limit, call
         ``alt.data_transformers.disable_max_rows()`` once at the start of your
         app, before launching ``SolaraViz``.
     """
@@ -111,7 +112,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     chart = (
         alt.Chart(df_long)
-        .mark_line()
+        .mark_line(point=len(df) == 1)
         .encode(
             x=alt.X(
                 "Step:Q",
@@ -162,4 +163,5 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     if post_process is not None:
         chart = post_process(chart)
 
+    check_altair_row_limit(chart)
     return solara.FigureAltair(chart)

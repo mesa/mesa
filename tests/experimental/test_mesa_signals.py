@@ -8,8 +8,9 @@ import gc
 import pickle
 import weakref
 from functools import partial
+from operator import delitem, setitem
 from typing import ClassVar
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -51,27 +52,28 @@ def test_core_docstrings():
     assert result.failed == 0
 
 
-def test_observables():
-    """Test Observable."""
+def test_observable_signals_a_change():
+    """Assigning another value sends one signal, and the same value sends none."""
 
-    class MyAgent(Agent, HasEmitters):
-        some_attribute = Observable()
+    class Owner(HasEmitters):
+        value = Observable()
 
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.some_attribute = value
-
+    owner = Owner()
+    owner.value = 10
     handler = Mock()
+    owner.observe("value", ObservableSignals.CHANGED, handler)
+    owner.value = 10
+    handler.assert_not_called()
 
-    model = Model(rng=42)
-    agent = MyAgent(model, 10)
-    agent.observe("some_attribute", ObservableSignals.CHANGED, handler)
-
-    agent.some_attribute = 10
-    handler.assert_not_called()  # we change it to the same value so no signal
-
-    agent.some_attribute = 20
-    handler.assert_called_once()
+    owner.value = 20
+    handler.assert_called_once_with(
+        Message(
+            name="value",
+            signal_type=ObservableSignals.CHANGED,
+            owner=owner,
+            additional_kwargs={"old": 10, "new": 20},
+        )
+    )
 
 
 def test_observable_class_level_access():
@@ -99,142 +101,44 @@ def test_observable_class_level_access():
     assert agent.value == 10
 
 
-def test_HasEmitters():
-    """Test Observable."""
+def test_subscriptions():
+    """Subscribing, unsubscribing and clearing take one name, several names or ALL."""
 
-    class MyAgent(Agent, HasEmitters):
-        some_attribute = Observable()
-        some_other_attribute = Observable()
+    class Owner(HasEmitters):
+        a = Observable(0)
+        b = Observable(0)
+        c = Observable(0)
 
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.some_attribute = value
-            self.some_other_attribute = 5
+    owner = Owner()
+    heard = []
 
-    handler = Mock()
+    def handler(signal):
+        heard.append(signal.name)
 
-    model = Model(rng=42)
-    agent = MyAgent(model, 10)
-    agent.observe("some_attribute", ObservableSignals.CHANGED, handler)
+    def change_all():
+        heard.clear()
+        for name in "abc":
+            setattr(owner, name, getattr(owner, name) + 1)
+        return heard
 
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert handler in subscribers
+    changed = ObservableSignals.CHANGED
+    for names in ("a", ["a", "b"], ALL):
+        expected = list("abc") if names is ALL else list(names)
+        owner.observe(names, changed, handler)
+        assert change_all() == expected
+        owner.unobserve(names, changed, handler)
+        assert change_all() == []
 
-    agent.unobserve("some_attribute", ObservableSignals.CHANGED, handler)
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert handler not in subscribers
-
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_other_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert len(subscribers) == 0
-
-    agent.observe(ALL, ObservableSignals.CHANGED, handler)
-
-    for attr in ["some_attribute", "some_other_attribute"]:
-        subscribers = {
-            entry()
-            for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)].values()
-        }
-        assert handler in subscribers
-
-    agent.unobserve(ALL, ObservableSignals.CHANGED, handler)
-    for attr in ["some_attribute", "some_other_attribute"]:
-        subscribers = {
-            entry()
-            for entry in agent.subscribers[(attr, ObservableSignals.CHANGED)].values()
-        }
-        assert handler not in subscribers
-        assert len(subscribers) == 0
-
-    # testing for clear_all_subscriptions
-    ## test single string
-    nr_observers = 3
-    handlers = [Mock() for _ in range(nr_observers)]
-    for handler in handlers:
-        agent.observe("some_attribute", ObservableSignals.CHANGED, handler)
-        agent.observe("some_other_attribute", ObservableSignals.CHANGED, handler)
-
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert len(subscribers) == nr_observers
-
-    agent.clear_all_subscriptions("some_attribute")
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert len(subscribers) == 0
-
-    ## test All
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_other_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert len(subscribers) == 3
-
-    agent.clear_all_subscriptions(ALL)
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert len(subscribers) == 0
-
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_other_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert len(subscribers) == 0
-
-    ## test list of strings
-    nr_observers = 3
-    handlers = [Mock() for _ in range(nr_observers)]
-    for handler in handlers:
-        agent.observe("some_attribute", ObservableSignals.CHANGED, handler)
-        agent.observe("some_other_attribute", ObservableSignals.CHANGED, handler)
-
-    subscribers = {
-        entry()
-        for entry in agent.subscribers[
-            ("some_other_attribute", ObservableSignals.CHANGED)
-        ].values()
-    }
-    assert len(subscribers) == 3
-
-    agent.clear_all_subscriptions(["some_attribute", "some_other_attribute"])
-    assert len(agent.subscribers) == 0
-
-    # test raises
-    with pytest.raises(ValueError):
-        agent.observe("some_attribute", "unknonw_signal", handler)
+        owner.observe(ALL, changed, handler)
+        owner.clear_all_subscriptions(names)
+        assert change_all() == [name for name in "abc" if name not in expected]
+        owner.clear_all_subscriptions(ALL)
+        assert change_all() == []
 
     with pytest.raises(ValueError):
-        agent.observe("unknonw_attribute", ObservableSignals.CHANGED, handler)
+        owner.observe("a", "unknown_signal", handler)
+    with pytest.raises(ValueError):
+        owner.observe("unknown_attribute", changed, handler)
 
 
 def test_observe_all_on_an_object_with_emitters():
@@ -301,201 +205,78 @@ def test_model_with_an_observable_called_subscribers(kind, value):
     assert model.subscribers == value
 
 
-def test_ObservableList():
-    """Test ObservableList."""
+@pytest.mark.parametrize(
+    ("change", "signal_type", "payload"),
+    [
+        (lambda x: x.append(9), ListSignals.APPENDED, {"index": 5, "new": 9}),
+        (lambda x: x.remove(3), ListSignals.REMOVED, {"index": 2, "old": 3}),
+        (lambda x: x.pop(1), ListSignals.REMOVED, {"index": 1, "old": 2}),
+        (lambda x: delitem(x, -1), ListSignals.REMOVED, {"index": 4, "old": 5}),
+        (lambda x: delitem(x, -5), ListSignals.REMOVED, {"index": 0, "old": 1}),
+        (
+            lambda x: delitem(x, slice(1, 3)),
+            ListSignals.REMOVED,
+            {"index": slice(1, 3, 1), "old": [2, 3]},
+        ),
+        (
+            lambda x: delitem(x, slice(None, None, 2)),
+            ListSignals.REMOVED,
+            {"index": slice(0, 5, 2), "old": [1, 3, 5]},
+        ),
+        (
+            lambda x: delitem(x, slice(-3, -1)),
+            ListSignals.REMOVED,
+            {"index": slice(2, 4, 1), "old": [3, 4]},
+        ),
+        # a negative or a too large index is the position where the value ends up
+        (lambda x: x.insert(1, 9), ListSignals.INSERTED, {"index": 1, "new": 9}),
+        (lambda x: x.insert(-1, 9), ListSignals.INSERTED, {"index": 4, "new": 9}),
+        (lambda x: x.insert(-100, 9), ListSignals.INSERTED, {"index": 0, "new": 9}),
+        (lambda x: x.insert(100, 9), ListSignals.INSERTED, {"index": 5, "new": 9}),
+        (
+            lambda x: setitem(x, -1, 9),
+            ListSignals.REPLACED,
+            {"index": 4, "old": 5, "new": 9},
+        ),
+        (
+            lambda x: setitem(x, -5, 9),
+            ListSignals.REPLACED,
+            {"index": 0, "old": 1, "new": 9},
+        ),
+        (
+            lambda x: setitem(x, slice(1, 4), [9]),
+            ListSignals.REPLACED,
+            {"index": slice(1, 4, 1), "old": [2, 3, 4], "new": [9]},
+        ),
+        (
+            lambda x: setitem(x, slice(-2, None), iter([7, 8, 9])),
+            ListSignals.REPLACED,
+            {"index": slice(3, 5, 1), "old": [4, 5], "new": [7, 8, 9]},
+        ),
+    ],
+)
+def test_observable_list_signals(change, signal_type, payload):
+    """A change has the same result as for a list, and one signal says what changed."""
 
-    class MyAgent(Agent, HasEmitters):
-        my_list = ObservableList()
+    class Owner(HasEmitters):
+        items = ObservableList()
 
-        def __init__(
-            self,
-            model,
-        ):
-            super().__init__(model)
-            self.my_list = []
-
-    model = Model(rng=42)
-    agent = MyAgent(model)
-
-    assert len(agent.my_list) == 0
-
-    # add
+    owner, expected = Owner(), [1, 2, 3, 4, 5]
+    owner.items = [1, 2, 3, 4, 5]
     handler = Mock()
-    agent.observe("my_list", ListSignals.APPENDED, handler)
+    owner.observe("items", ALL, handler)
 
-    agent.my_list.append(1)
-    assert len(agent.my_list) == 1
-    handler.assert_called_once()
+    change(expected)
+    change(owner.items)
+    assert list(owner.items) == expected
     handler.assert_called_once_with(
         Message(
-            name="my_list",
-            signal_type=ListSignals.APPENDED,
-            owner=agent,
-            additional_kwargs={"index": 0, "new": 1},
+            name="items",
+            signal_type=signal_type,
+            owner=owner,
+            additional_kwargs=payload,
         )
     )
-    agent.unobserve("my_list", ListSignals.APPENDED, handler)
-
-    # remove
-    handler = Mock()
-    agent.observe("my_list", ListSignals.REMOVED, handler)
-
-    agent.my_list.remove(1)
-    assert len(agent.my_list) == 0
-    handler.assert_called_once()
-
-    agent.unobserve("my_list", ListSignals.REMOVED, handler)
-
-    # overwrite the existing list
-    a_list = [1, 2, 3, 4, 5]
-    handler = Mock()
-    agent.observe("my_list", ListSignals.SET, handler)
-    agent.my_list = a_list
-    assert len(agent.my_list) == len(a_list)
-    handler.assert_called_once()
-
-    agent.my_list = a_list
-    assert len(agent.my_list) == len(a_list)
-    handler.assert_called()
-    agent.unobserve("my_list", ListSignals.SET, handler)
-
-    # pop
-    handler = Mock()
-    agent.observe("my_list", ListSignals.REMOVED, handler)
-
-    index = 4
-    entry = agent.my_list.pop(index)
-    assert entry == a_list.pop(index)
-    assert len(agent.my_list) == len(a_list)
-    handler.assert_called_once()
-    agent.unobserve("my_list", ListSignals.REMOVED, handler)
-
-    # insert
-    handler = Mock()
-    agent.observe("my_list", ListSignals.INSERTED, handler)
-    agent.my_list.insert(0, 5)
-    handler.assert_called()
-    agent.unobserve("my_list", ListSignals.INSERTED, handler)
-
-    # overwrite
-    handler = Mock()
-    agent.observe("my_list", ListSignals.REPLACED, handler)
-    agent.my_list[0] = 10
-    assert agent.my_list[0] == 10
-    handler.assert_called_once()
-    agent.unobserve("my_list", ListSignals.REPLACED, handler)
-
-    # combine two lists
-    handler = Mock()
-    agent.observe("my_list", ListSignals.APPENDED, handler)
-    a_list = [1, 2, 3, 4, 5]
-    agent.my_list = a_list
-    assert len(agent.my_list) == len(a_list)
-    agent.my_list += a_list
-    assert len(agent.my_list) == 2 * len(a_list)
-    handler.assert_called()
-
-    # some more non signalling functionality tests
-    assert 5 in agent.my_list
-    assert agent.my_list.index(5) == 4
-
-
-def test_Message():
-    """Test Message."""
-
-    class MyAgent(Agent, HasEmitters):
-        some_attribute = Observable()
-
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.some_attribute = value
-
-    def on_change(signal: Message):
-        assert signal.name == "some_attribute"
-        assert signal.signal_type == ObservableSignals.CHANGED
-        assert signal.additional_kwargs["old"] == 10
-        assert signal.additional_kwargs["new"] == 5
-        assert signal.owner == agent
-        assert signal.additional_kwargs == {
-            "old": 10,
-            "new": 5,
-        }
-
-        items = dir(signal)
-        for entry in ["name", "signal_type", "owner", "additional_kwargs"]:
-            assert entry in items
-
-    model = Model(rng=42)
-    agent = MyAgent(model, 10)
-    agent.observe("some_attribute", ObservableSignals.CHANGED, on_change)
-    agent.some_attribute = 5
-
-
-def test_computed_property():
-    """Test @computed_property."""
-
-    class MyAgent(Agent, HasEmitters):
-        some_other_attribute = Observable()
-
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.some_other_attribute = value
-
-        @computed_property
-        def some_attribute(self):
-            return self.some_other_attribute * 2
-
-    model = Model(rng=42)
-    agent = MyAgent(model, 10)
-    # Initial Access (Calculates 10 * 2)
-    assert agent.some_attribute == 20
-
-    # Dependency Tracking
-    handler = Mock()
-    agent.observe("some_attribute", ObservableSignals.CHANGED, handler)
-
-    agent.some_other_attribute = 9  # Update Observable dependency
-
-    # ComputedState._set_dirty triggers owner.notify immediately
-    handler.assert_called_once()
-
-    agent.unobserve("some_attribute", ObservableSignals.CHANGED, handler)
-
-    # Value Update
-    handler = Mock()
-    agent.observe("some_attribute", ObservableSignals.CHANGED, handler)
-
-    assert agent.some_attribute == 18  # Re-calculation happens here
-
-    # Note: Accessing the value does NOT trigger 'change' again,
-    # it was triggered when the dirty flag was set by the parent.
-    handler.assert_not_called()
-
-    agent.unobserve("some_attribute", ObservableSignals.CHANGED, handler)
-
-    # Cyclical dependencies
-    # Scenario: A computed property tries to modify an observable
-    # that it also reads (or that is currently locked).
-    class CyclicalAgent(Agent, HasEmitters):
-        o1 = Observable()
-
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.o1 = value
-
-        @computed_property
-        def c1(self):
-            # c1 depends on o1 (read) but also tries to write to it.
-            # Writing to o1 triggers notify -> sets c1 dirty -> checks cycles.
-            # But here we are *inside* c1 evaluation.
-            self.o1 = self.o1 - 1
-            return self.o1
-
-    agent = CyclicalAgent(model, 10)
-
-    # Error should be raised when we try to evaluate the property
-    with pytest.raises(ValueError, match="cyclical dependency"):
-        _ = agent.c1
 
 
 @pytest.mark.parametrize("interruption", ["notification", "peek"])
@@ -664,117 +445,29 @@ def test_computed_dynamic_dependencies():
     assert agent.result == 30
 
 
-def test_chained_computations():
-    """Test that a computed property can depend on another computed property."""
+def test_chained_computed_properties():
+    """A change reaches a computed property that depends on another one."""
 
-    class ChainedAgent(Agent, HasEmitters):
+    class Owner(HasEmitters):
         base = Observable()
 
-        def __init__(self, model, val):
-            super().__init__(model)
-            self.base = val
-
         @computed_property
-        def intermediate(self):
-            # When this runs, CURRENT_COMPUTED should be 'final'
+        def double(self):
             return self.base * 2
 
         @computed_property
         def final(self):
-            # This sets CURRENT_COMPUTED = final_state
-            # Then it accesses self.intermediate
-            return self.intermediate + 1
+            return self.double + 1
 
-    model = Model(rng=42)
-    agent = ChainedAgent(model, 10)
+    owner = Owner()
+    owner.base = 10
+    assert owner.final == 21
 
-    # Trigger the chain
-    # Access final -> Sets CURRENT_COMPUTED = final -> Access intermediate
-    # intermediate sees CURRENT_COMPUTED is final -> registers dependency
-    assert agent.final == 21
-
-    # Verify dependency flows through the chain
-    # Changing 'base' should invalidate 'intermediate', which invalidates 'final'
-    agent.base = 20
-    assert agent.final == 41
-
-
-def test_dead_parent_fallback():
-    """Test defensive check for garbage collected parents."""
-
-    class SimpleAgent(Agent, HasEmitters):
-        @computed_property
-        def prop(self):
-            return 1
-
-    model = Model(rng=42)
-    agent = SimpleAgent(model)
-
-    _ = agent.prop
-
-    # Get the internal state object (name is _computed_{func_name})
-    state = agent._computed_prop
-
-    # Mark it dirty so it enters the re-evaluation check loop
-    state.is_dirty = True
-
-    # Mock parents.items() to simulate a dead parent (None key).
-    # WeakKeyDictionary usually prevents this, so we must mock it to hit the defensive line.
-    with patch.object(state.parents, "items", return_value=[(None, {})]):
-        # Accessing the property calls the wrapper.
-        # It sees is_dirty=True -> iterates parents -> finds None -> sets changed=True
-        val = agent.prop
-
-    # parents disappearing
-    # Ensure it re-calculated
-    assert val == 1
-
-
-def test_list_support():
-    """Test using list of strings for name and signal_type in observe/unobserve."""
-
-    class MyAgent(Agent, HasEmitters):
-        attr1 = Observable()
-        attr2 = Observable()
-        attr3 = Observable()
-
-        def __init__(self, model):
-            super().__init__(model)
-            self.attr1 = 1
-            self.attr2 = 2
-            self.attr3 = 3
-
-    model = Model(rng=42)
-    agent = MyAgent(model)
     handler = Mock()
-
-    # Test observe with list of names
-    agent.observe(["attr1", "attr2"], ObservableSignals.CHANGED, handler)
-
-    # Check subscriptions
-    assert handler in [
-        ref()
-        for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)].values()
-    ]
-    assert handler in [
-        ref()
-        for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)].values()
-    ]
-    assert handler not in [
-        ref()
-        for ref in agent.subscribers[("attr3", ObservableSignals.CHANGED)].values()
-    ]
-
-    # Test unobserve with list of names
-    agent.unobserve(["attr1", "attr2"], ObservableSignals.CHANGED, handler)
-    assert handler not in [
-        ref()
-        for ref in agent.subscribers[("attr1", ObservableSignals.CHANGED)].values()
-    ]
-    assert handler not in [
-        ref()
-        for ref in agent.subscribers[("attr2", ObservableSignals.CHANGED)].values()
-    ]
+    owner.observe("final", ObservableSignals.CHANGED, handler)
+    owner.base = 20
+    assert owner.final == 41
+    handler.assert_called_once()
 
 
 def test_emit():
@@ -928,28 +621,6 @@ def test_handler_reads_the_new_value_with_an_explicit_dependency():
     assert seen == [("agents", 0.1), ("pressure", 0.1)]
 
 
-def test_dynamic_dependency_recomputes():
-    """Test that changes to dynamically tracked dependencies trigger recomputation."""
-
-    class Model(HasEmitters):
-        a = Observable()
-        b = Observable()
-
-        @computed_property
-        def total(self):
-            return self.a + self.b
-
-    model = Model()
-    model.a = 1
-    model.b = 2
-
-    assert model.total == 3
-
-    model.b = 5
-
-    assert model.total == 6
-
-
 def test_computed_property_skips_recompute_when_dependency_changes_back():
     """Test recomputation when a dependency changes and returns to its original value."""
     evaluations = []
@@ -1006,207 +677,6 @@ def test_computed_property_chain_stops_at_unchanged_value():
     chain.a = 2
     assert chain.third is False
     assert evaluations == ["first", "second"]
-
-
-def test_ObservableList_negative_index_normalization():
-    """Test that __setitem__ with negative index emits normalized positive index."""
-
-    class MyAgent(Agent, HasEmitters):
-        my_list = ObservableList()
-
-        def __init__(self, model):
-            super().__init__(model)
-            self.my_list = [1, 2, 3]
-
-    # replaced
-    model = Model(rng=42)
-    agent = MyAgent(model)
-    handler = Mock()
-    agent.observe("my_list", ListSignals.REPLACED, handler)
-
-    # Replace last element with -1
-    agent.my_list[-1] = 99
-    assert agent.my_list[2] == 99
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REPLACED,
-            owner=agent,
-            additional_kwargs={"index": 2, "old": 3, "new": 99},
-        )
-    )
-
-    # Replace first element with -len
-    handler.reset_mock()
-    agent.my_list[-3] = 50
-    assert agent.my_list[0] == 50
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REPLACED,
-            owner=agent,
-            additional_kwargs={"index": 0, "old": 1, "new": 50},
-        )
-    )
-
-    # removed
-    model = Model(rng=42)
-    agent = MyAgent(model)
-    handler = Mock()
-    agent.observe("my_list", ListSignals.REMOVED, handler)
-
-    # Delete last element with -1
-    del agent.my_list[-1]
-    assert list(agent.my_list) == [1, 2]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REMOVED,
-            owner=agent,
-            additional_kwargs={"index": 2, "old": 3},
-        )
-    )
-
-    # Delete first element with -2 (on now 2-element list)
-    handler.reset_mock()
-    del agent.my_list[-2]
-    assert list(agent.my_list) == [2]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REMOVED,
-            owner=agent,
-            additional_kwargs={"index": 0, "old": 1},
-        )
-    )
-
-    # inserted
-    model = Model(rng=42)
-    agent = MyAgent(model)
-    handler = Mock()
-    agent.observe("my_list", ListSignals.INSERTED, handler)
-
-    # Insert with -1 (before last element, normalized to index 2)
-    agent.my_list.insert(-1, 99)
-    assert list(agent.my_list) == [1, 2, 99, 3]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.INSERTED,
-            owner=agent,
-            additional_kwargs={"index": 2, "new": 99},
-        )
-    )
-
-    # Insert with large negative (clamped to 0)
-    handler.reset_mock()
-    agent.my_list.insert(-100, 50)
-    assert agent.my_list[0] == 50
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.INSERTED,
-            owner=agent,
-            additional_kwargs={"index": 0, "new": 50},
-        )
-    )
-
-    # Insert beyond length (clamped to len)
-    handler.reset_mock()
-    current_len = len(agent.my_list)
-    agent.my_list.insert(100, 77)
-    assert agent.my_list[-1] == 77
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.INSERTED,
-            owner=agent,
-            additional_kwargs={"index": current_len, "new": 77},
-        )
-    )
-
-
-def test_ObservableList_slice_setitem():
-    """Test that __setitem__ with a slice emits a REPLACED signal with normalized index."""
-
-    class MyAgent(Agent, HasEmitters):
-        my_list = ObservableList()
-
-        def __init__(self, model):
-            super().__init__(model)
-            self.my_list = [1, 2, 3, 4, 5]
-
-    model = Model(rng=42)
-    agent = MyAgent(model)
-    handler = Mock()
-    agent.observe("my_list", ListSignals.REPLACED, handler)
-
-    # Replace a slice
-    agent.my_list[1:3] = [20, 30]
-    assert list(agent.my_list) == [1, 20, 30, 4, 5]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REPLACED,
-            owner=agent,
-            additional_kwargs={
-                "index": slice(1, 3, 1),
-                "old": [2, 3],
-                "new": [20, 30],
-            },
-        )
-    )
-
-    # Replace with different length (shrink)
-    handler.reset_mock()
-    agent.my_list[1:4] = [99]
-    assert list(agent.my_list) == [1, 99, 5]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REPLACED,
-            owner=agent,
-            additional_kwargs={
-                "index": slice(1, 4, 1),
-                "old": [20, 30, 4],
-                "new": [99],
-            },
-        )
-    )
-
-    # Replace with a generator
-    handler.reset_mock()
-    agent.my_list[0:2] = (x * 10 for x in range(3))
-    assert list(agent.my_list) == [0, 10, 20, 5]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REPLACED,
-            owner=agent,
-            additional_kwargs={
-                "index": slice(0, 2, 1),
-                "old": [1, 99],
-                "new": [0, 10, 20],
-            },
-        )
-    )
-
-    # Replace with negative slice
-    handler.reset_mock()
-    agent.my_list[-2:] = [10, 20, 30]
-    assert list(agent.my_list) == [0, 10, 10, 20, 30]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REPLACED,
-            owner=agent,
-            additional_kwargs={
-                "index": slice(2, 4, 1),
-                "old": [20, 5],
-                "new": [10, 20, 30],
-            },
-        )
-    )
 
 
 def test_overridden_observable_is_not_registered():
@@ -1525,63 +995,6 @@ def test_emit_and_notify_share_an_emitter_name():
     assert Sender.observables["phases"] == frozenset({PhaseSignals.ENDED})
 
 
-def test_ObservableList_slice_delitem():
-    """Test that __delitem__ with a slice emits a REMOVED signal with normalized index."""
-
-    class MyAgent(Agent, HasEmitters):
-        my_list = ObservableList()
-
-        def __init__(self, model):
-            super().__init__(model)
-            self.my_list = [1, 2, 3, 4, 5]
-
-    model = Model(rng=42)
-    agent = MyAgent(model)
-    handler = Mock()
-    agent.observe("my_list", ListSignals.REMOVED, handler)
-
-    del agent.my_list[1:3]
-    assert list(agent.my_list) == [1, 4, 5]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REMOVED,
-            owner=agent,
-            additional_kwargs={"index": slice(1, 3, 1), "old": [2, 3]},
-        )
-    )
-
-    # Step slice
-    handler.reset_mock()
-    agent.my_list = [1, 2, 3, 4, 5]
-    handler.reset_mock()
-    del agent.my_list[::2]
-    assert list(agent.my_list) == [2, 4]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REMOVED,
-            owner=agent,
-            additional_kwargs={"index": slice(0, 5, 2), "old": [1, 3, 5]},
-        )
-    )
-
-    # Negative slice
-    handler.reset_mock()
-    agent.my_list = [1, 2, 3, 4, 5]
-    handler.reset_mock()
-    del agent.my_list[-3:-1]
-    assert list(agent.my_list) == [1, 2, 5]
-    handler.assert_called_once_with(
-        Message(
-            name="my_list",
-            signal_type=ListSignals.REMOVED,
-            owner=agent,
-            additional_kwargs={"index": slice(2, 4, 1), "old": [3, 4]},
-        )
-    )
-
-
 @pytest.mark.parametrize(
     ("values", "index"),
     [
@@ -1591,6 +1004,7 @@ def test_ObservableList_slice_delitem():
         ([1, 2, 3, 4, 5], slice(10, -10, -2)),
         ([1, 2, 3, 4, 5], slice(4, 0, -2)),
         ([1, 2, 3, 4, 5], slice(None, -1, -1)),
+        ([1, 2, 3, 4, 5], slice(-99, None, -1)),
         ([], slice(None, None, -1)),
     ],
 )
@@ -1605,7 +1019,12 @@ def test_observable_list_reverse_slice(values, index, delete):
     owner.items = values
     expected = list(values)
     old = expected[index]
-    normalized_index = slice(*index.indices(len(values)))
+    start, stop, step = index.indices(len(values))
+    if start < 0:
+        normalized_index = slice(0, 0, step)
+    else:
+        normalized_index = slice(start, None if stop < 0 else stop, step)
+    assert values[normalized_index] == old
     handler = Mock()
     signal_type = ListSignals.REMOVED if delete else ListSignals.REPLACED
     owner.observe("items", signal_type, handler)
@@ -1739,40 +1158,6 @@ def test_observable_list_set_old_payload_is_detached():
     old.append(4)
     handler.assert_not_called()
     assert list(first.items) == [3]
-
-
-def test_observable_list_mutation():
-    """Test that in-place mutations of ObservableList trigger computed property updates."""
-
-    class ListAgent(Agent, HasEmitters):
-        inventory = ObservableList()
-
-        def __init__(self, model):
-            super().__init__(model)
-            self.inventory = [1, 2]
-
-        @computed_property
-        def inventory_size(self):
-            return len(self.inventory)
-
-    model = Model(rng=42)
-    agent = ListAgent(model)
-
-    # Initial access builds the dependency graph and caches the value
-    assert agent.inventory_size == 2
-
-    # In-place mutation
-    # Append
-    agent.inventory.append(3)
-    assert agent.inventory_size == 3
-
-    # Remove
-    agent.inventory.remove(1)
-    assert agent.inventory_size == 2
-
-    state = agent._computed_inventory_size
-    value = state.parents[agent]["inventory"]
-    assert value is None
 
 
 def test_observable_list_out_of_range_negative_index():
@@ -2820,6 +2205,13 @@ class _Firm(HasEmitters):
         return self.budget / self.staff
 
     @computed_property
+    def offer(self):
+        try:
+            return self.pay
+        except ZeroDivisionError:
+            return 0
+
+    @computed_property
     def is_rich(self):
         return self.budget > 50
 
@@ -2876,8 +2268,188 @@ def test_computed_property_does_not_compute_what_it_no_longer_needs(copier):
     assert worker.wage == 50
 
 
+@pytest.mark.parametrize("copier", [lambda obj: obj, copy.deepcopy, _pickle_round_trip])
+def test_computed_property_handles_an_error(copier):
+    """It follows a value that can't be computed for a while."""
+    firm = _Firm()
+    for staff, offer in [(0, 0), (4, 25), (0, 0), (0, 0), (5, 20)]:
+        firm.staff = staff
+        assert firm.offer == offer
+        firm = copier(firm)
+
+
+@pytest.mark.parametrize("name", ["pay", "offer"])
+def test_observer_hears_about_changes_after_an_error(name):
+    """Also when nothing but the observer reads the computed property."""
+    firm = _Firm()
+    heard = []
+
+    def read(signal):
+        try:
+            heard.append(getattr(firm, name))
+        except ZeroDivisionError:
+            heard.append(0)
+
+    firm.observe(name, ObservableSignals.CHANGED, read)
+    assert getattr(firm, name) == 100
+    for staff in (0, 4, 0, 5):
+        firm.staff = staff
+    assert heard == [0, 25, 0, 20]
+
+
+def test_computed_property_reads_attributes_that_are_not_set_yet():
+    """It changes when they are set, and may set one itself."""
+
+    class Robot(HasEmitters):
+        target = Observable()
+        tasks = ObservableList()
+        plan = Observable()
+
+        @computed_property
+        def is_busy(self):
+            return getattr(self, "target", None) is not None or hasattr(self, "tasks")
+
+        @computed_property
+        def next_step(self):
+            if not hasattr(self, "plan"):
+                self.plan = "start"
+            return self.plan
+
+    robots = Robot(), Robot()
+    assert not any(robot.is_busy for robot in robots)
+    robots[0].target = (3, 4)
+    robots[1].tasks = ["clean"]
+    assert all(robot.is_busy for robot in robots)
+
+    assert robots[0].next_step == "start"
+    robots[0].plan = "go"
+    assert robots[0].next_step == "go"
+
+
+def test_computed_property_repairs_a_value_that_failed():
+    """The error from checking for changes isn't raised once the value is fine again."""
+
+    class Investor(HasEmitters):
+        invests = False
+
+        @computed_property
+        def pay(self):
+            if self.invests:
+                self.firm.staff = 2
+            return self.firm.pay
+
+    investor = Investor()
+    investor.firm = _Firm()
+    assert investor.pay == 100
+    investor.firm.staff = 0
+    investor.invests = True
+    assert investor.pay == 50
+
+
+def test_computed_property_reads_a_failed_value_again():
+    """The error from checking for changes is raised once, then the value is computed."""
+
+    class Farm(HasEmitters):
+        workers = Observable()
+        helpers = 0  # not an Observable, so changing it sends no signal
+
+        @computed_property
+        def share(self):
+            return 100 / (self.workers + self.helpers)
+
+    class Owner(HasEmitters):
+        @computed_property
+        def share(self):
+            try:
+                return self.farm.share
+            except ZeroDivisionError:
+                self.farm.helpers = 2
+                return self.farm.share
+
+    owner = Owner()
+    owner.farm = Farm()
+    owner.farm.workers = 4
+    assert owner.share == 25
+    owner.farm.workers = 0
+    assert owner.share == 50
+
+
+def test_computed_property_raises_the_error_of_what_it_reads():
+    """Not the error of what it read before, if it doesn't read that anymore."""
+
+    class Worker(HasEmitters):
+        firm = None  # not an Observable
+
+        @computed_property
+        def pay(self):
+            return self.firm.pay
+
+    worker = Worker()
+    worker.firm = _Firm()
+    assert worker.pay == 100
+    worker.firm.staff = 0
+
+    other = _Firm()
+    other.budget = None
+    with pytest.raises(TypeError):
+        _ = other.pay
+    # Keep the first firm, so that Mesa checks it first
+    first, worker.firm = worker.firm, other
+    with pytest.raises(TypeError):
+        _ = worker.pay
+    with pytest.raises(ZeroDivisionError):
+        _ = first.pay
+
+
+def test_computed_property_after_an_object_is_gone():
+    """What it read from that object can't change anymore, so only the rest is checked."""
+
+    class Worker(HasEmitters):
+        hours = Observable()
+
+        @computed_property
+        def wage(self):
+            firm = self.firm()
+            return (firm.pay if firm else 0) + self.hours
+
+    firm = _Firm()
+    worker = Worker()
+    worker.firm = weakref.ref(firm)
+    worker.hours = 8
+    assert worker.wage == 108
+    del firm
+    gc.collect()
+    worker.hours = 7
+    assert worker.wage == 7
+
+
+def test_handled_error_does_not_keep_an_object_alive():
+    """Python frees it right away, also without its garbage collector."""
+
+    class Worker(HasEmitters):
+        @computed_property
+        def offer(self):
+            try:
+                return self.firm().pay
+            except ZeroDivisionError:
+                return 0
+
+    firm = _Firm()
+    worker = Worker()
+    worker.firm = weakref.ref(firm)
+    assert worker.offer == 100
+    gc.disable()
+    try:
+        firm.staff = 0
+        assert worker.offer == 0
+        del firm
+        assert worker.firm() is None
+    finally:
+        gc.enable()
+
+
 def test_computed_property_chain_computes_a_failing_value_once():
-    """Computing it again at each step would double the work with every step."""
+    """Each step may handle the error, but the value isn't computed again for it."""
     calculated = []
 
     class Firm(HasEmitters):
@@ -2902,12 +2474,12 @@ def test_computed_property_chain_computes_a_failing_value_once():
     firms[0].staff = 0
     with pytest.raises(ZeroDivisionError):
         _ = firms[-1].price
-    assert calculated == firms[:1]
+    assert calculated == firms
 
     calculated.clear()
     firms[0].staff = 2
     assert firms[-1].price == 4.5
-    assert calculated == firms
+    assert calculated == firms[::-1]  # after an error, the last one starts
 
 
 def test_computed_property_only_depends_on_what_it_reads():

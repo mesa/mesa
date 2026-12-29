@@ -108,12 +108,6 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         self.property_layers: dict[str, np.ndarray] = {}
         self._read_only_layers: set[str] = set()
 
-        self._empties: dict[tuple[int, ...], None] = {}
-
-    @property
-    def cutoff_empties(self):  # noqa
-        return 7.953 * len(self._cells) ** 0.384
-
     @property
     def agents(self) -> AgentSet:
         """Return an AgentSet with the agents in the space."""
@@ -155,46 +149,47 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         return None
 
     def add_connection(self, cell1: T, cell2: T):
-        """Add a connection between the two cells.
+        """Add a connection between the two cells, in both directions.
 
         Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
+            This clears the cached neighborhoods of all cells in the space, and each is
+            built again when it is next used.
 
         Raises:
-            ValueError: If one of the cells is not in this space.
+            ValueError: If one of the cells is not in this space, or if they are the
+                same cell.
 
         """
-        self._check_in_space(cell1, cell2)
+        self._check_can_connect(cell1, cell2)
         cell1.connect(cell2)
-        cell2.connect(cell1)
 
-    def _check_in_space(self, *cells: T) -> None:
-        """Raise if a cell is not in this space.
+    def _check_can_connect(self, cell1: T, cell2: T) -> None:
+        """Raise if a cell is not in this space, or if the cells are the same.
 
         Connections are stored by coordinate, so a cell of another space would
         replace the neighbor that has the same coordinate.
         """
-        for cell in cells:
+        if cell1 is cell2:
+            raise ValueError(f"{cell1} can't be connected to itself.")
+        for cell in (cell1, cell2):
             if self._cells.get(cell.coordinate) is not cell:
                 raise ValueError(
                     f"{cell} is not in this space, so it can't be connected here."
                 )
 
     def remove_connection(self, cell1: T, cell2: T):
-        """Remove a connection between the two cells.
+        """Remove the connection between the two cells, in both directions.
 
         Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
+            This clears the cached neighborhoods of all cells in the space, and each is
+            built again when it is next used.
+
+        Raises:
+            ConnectionMissingException: If the cells are not connected. Nothing is
+                changed in that case.
 
         """
         cell1.disconnect(cell2)
-        cell2.disconnect(cell1)
 
     @cached_property
     def all_cells(self):

@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from .state import State
 
 
-def _check_dataset_name(name: str, used_names: Iterable[str]) -> None:
+def check_dataset_name(name: str, used_names: Iterable[str] = ()) -> None:
     """Raise if a recorder can't use this name for a new dataset.
 
     Depending on the recorder, the name of a dataset is also the name of a file, a
@@ -271,7 +271,7 @@ class BaseRecorder(ABC):
         self._check_state(state)
         if name is None:
             name = state.name
-        _check_dataset_name(name, self._recordings)
+        check_dataset_name(name, self._recordings)
         self._initialize_dataset_storage(name, state)
         self._recordings[name] = _Recording(state, policy)
         return Dataset(self, name)
@@ -308,7 +308,7 @@ class BaseRecorder(ABC):
         They are also discarded if an error interrupts the run before time
         moves on, and time is later announced again from the same time.
 
-        A state computed from model.time, such as a ContinuousState, is read at
+        A state computed from model.time, such as a ContinuousValue, is read at
         the current time, also for a snapshot under a later grid time.
         """
         current_time = self.model.time
@@ -380,6 +380,12 @@ class BaseRecorder(ABC):
         recording.pending.clear()
         recording.pending_from = None
 
+    def _store_pending(self, name: str) -> None:
+        """Store what was taken before time changed, if the recorder wasn't told yet."""
+        recording = self._recordings[name]
+        if recording.pending_from != self.model.time:
+            self._resolve_pending(name, recording)
+
     def _store(
         self, name: str, recording: _Recording, time: float, snapshot: Snapshot
     ) -> None:
@@ -447,6 +453,7 @@ class BaseRecorder(ABC):
                 raise KeyError(f"Dataset '{name}' not found")
 
         for name in names:
+            self._store_pending(name)
             recording = self._recordings[name]
             if recording.enabled:
                 # a time within rounding of a grid time gets that grid time, so

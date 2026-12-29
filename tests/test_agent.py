@@ -80,12 +80,13 @@ def test_agent_create():
 
 
 class _ValueAgent(Agent):
-    """Agent that just records the value it was created with."""
+    """Agent that just records the values it was created with."""
 
-    def __init__(self, model, value=None):
-        """Store the per-agent value."""
+    def __init__(self, model, value=None, name=None):
+        """Store the per-agent values."""
         super().__init__(model)
         self.value = value
+        self.name = name
 
 
 @pytest.mark.parametrize(
@@ -108,12 +109,14 @@ def test_create_agents_spreads_any_sized_sequence(make_sequence):
     model = Model(rng=42)
     n = 4
 
-    _ValueAgent.create_agents(model, n, value=make_sequence(n))
-
-    values = [agent.value for agent in model.agents]
-    # One element each, not the whole sequence (pandas arrays compare truthy)
-    assert all(np.ndim(value) == 0 for value in values)
-    assert values == list(range(n))
+    for agents in (
+        _ValueAgent.create_agents(model, n, make_sequence(n)),
+        _ValueAgent.create_agents(model, n, value=make_sequence(n)),
+    ):
+        values = [agent.value for agent in agents]
+        # One element each, not the whole sequence (pandas arrays compare truthy)
+        assert all(np.ndim(value) == 0 for value in values)
+        assert values == list(range(n))
 
 
 @pytest.mark.parametrize(
@@ -167,42 +170,6 @@ def test_create_agents_broadcasts_scalars_and_unordered_values(value):
     assert len({id(v) for v in values}) == 1
 
 
-class _OrderedSet(collections.abc.Set, collections.abc.Sequence):
-    """A container that is both a Set and a Sequence, as AgentSet is."""
-
-    def __init__(self, items):
-        self._items = list(items)
-
-    def __contains__(self, item):
-        return item in self._items
-
-    def __iter__(self):
-        return iter(self._items)
-
-    def __len__(self):
-        return len(self._items)
-
-    def __getitem__(self, index):
-        return self._items[index]
-
-
-def test_create_agents_broadcasts_an_ordered_set():
-    """A Set is shared with every agent even when it is also a Sequence.
-
-    A set is a group to hand over whole, not a row of per-agent values, so it
-    is broadcast whatever order it carries.
-    """
-    ordered = _OrderedSet([0, 1, 2])
-    assert isinstance(ordered, collections.abc.Sequence)
-    assert isinstance(ordered, collections.abc.Set)
-
-    for n in (3, 5):
-        model = Model(rng=42)
-        _ValueAgent.create_agents(model, n, value=ordered)
-        values = [agent.value for agent in model.agents]
-        assert values == [ordered] * n
-
-
 def test_create_agents_broadcasts_an_agentset():
     """An AgentSet is a Set, and lists Sequence among its own bases.
 
@@ -233,37 +200,6 @@ def test_agentset_set_broadcasts_an_agentset():
 
     values = [agent.value for agent in model.agents_by_type[_ValueAgent]]
     assert len({id(v) for v in values}) == 1
-
-
-def test_agent_create_with_pandas():
-    """Test create_agents with pandas Series to improve coverage."""
-
-    class TestAgent(Agent):
-        def __init__(self, model, series_attr=None, kw_series_attr=None):
-            super().__init__(model)
-            self.series_attr = series_attr
-            self.kw_series_attr = kw_series_attr
-
-    model = Model()
-    n = 5
-
-    # Test pandas Series as positional argument (should hit pandas detection logic)
-    series_data = pd.Series([10, 20, 30, 40, 50])
-    agents = TestAgent.create_agents(model, n, series_data)
-    for i, agent in enumerate(agents):
-        assert agent.series_attr == series_data.iloc[i]
-
-    # Test pandas Series as keyword argument
-    kw_series_data = pd.Series([100, 200, 300, 400, 500])
-    agents = TestAgent.create_agents(model, n, kw_series_attr=kw_series_data)
-    for i, agent in enumerate(agents):
-        assert agent.kw_series_attr == kw_series_data.iloc[i]
-
-    # A sequence whose length does not match n now raises instead of
-    # broadcasting the whole sequence to every agent.
-    short_series = pd.Series([1, 2])  # length 2, but n=5
-    with pytest.raises(ValueError, match="does not match the number of agents"):
-        TestAgent.create_agents(model, n, short_series)
 
 
 def test_agent_from_dataframe():
@@ -307,11 +243,6 @@ def test_agent_from_dataframe():
         assert agent.tuple_attr == (1, 2)
         assert agent.extra_attr == 5
 
-    # Test that passing a sequence in kwargs raises TypeError
-    for bad in ([1, 2, 3], (1, 2, 3), np.array([1, 2, 3]), pd.Series([1, 2, 3])):
-        with pytest.raises(TypeError, match="does not support sequence data in kwargs"):
-            TestAgent.from_dataframe(model, df, list_attr=bad)
-
     # kwargs should override DataFrame columns on key collision
     agents = TestAgent.from_dataframe(model, df, value=999)
     assert all(a.value == 999 for a in agents)
@@ -328,6 +259,60 @@ def test_agent_from_dataframe():
     assert [a.value for a in agents] == list(range(n))
 
 
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        pytest.param([1, 2, 3], id="list"),
+        pytest.param((1, 2, 3), id="tuple"),
+        pytest.param(range(3), id="range"),
+        pytest.param(collections.deque([1, 2, 3]), id="deque"),
+        pytest.param(array.array("i", [1, 2, 3]), id="array"),
+        pytest.param(np.array([1, 2, 3]), id="ndarray"),
+        pytest.param(pd.Series([1, 2, 3]), id="series"),
+        pytest.param(pd.Index([1, 2, 3]), id="index"),
+        pytest.param(pd.array([1, 2, 3]), id="pandas-array"),
+        pytest.param(pd.Categorical([1, 2, 3]), id="categorical"),
+    ],
+)
+def test_from_dataframe_rejects_sequence_kwargs(sequence):
+    """Per-agent values belong in the DataFrame, whatever sequence type holds them."""
+    df = pd.DataFrame({"name": ["Ann", "Bob", "Cy"]})
+
+    with pytest.raises(TypeError, match="does not support sequence data in kwargs"):
+        _ValueAgent.from_dataframe(Model(rng=42), df, value=sequence)
+
+
+@pytest.mark.parametrize(
+    "make_value",
+    [
+        pytest.param(lambda model: "abc", id="str"),
+        pytest.param(lambda model: {1, 2, 3}, id="set"),
+        pytest.param(lambda model: AgentSet([], random=model.random), id="agentset"),
+    ],
+)
+def test_from_dataframe_shares_non_sequence_kwargs(make_value):
+    """Strings and sets, including an AgentSet, are one value for every agent."""
+    model = Model(rng=42)
+    value = make_value(model)
+
+    agents = _ValueAgent.from_dataframe(
+        model, pd.DataFrame({"name": ["Ann", "Bob", "Cy"]}), value=value
+    )
+
+    assert len(agents) == 3
+    assert all(agent.value is value for agent in agents)
+
+
+def test_from_dataframe_shares_zero_dimensional_array_value():
+    """An array without dimensions holds one value, so every agent gets that value."""
+    df = pd.DataFrame({"name": ["Ann", "Bob", "Cy"]})
+
+    agents = _ValueAgent.from_dataframe(Model(rng=42), df, value=np.array(5))
+
+    assert [agent.value for agent in agents] == [5, 5, 5]
+    assert not any(isinstance(agent.value, np.ndarray) for agent in agents)
+
+
 def test_agent_str():
     """Test __str__ returns human-readable string."""
     model = Model()
@@ -336,53 +321,24 @@ def test_agent_str():
 
 
 def test_agent_repr():
-    """Test __repr__ returns unambiguous string with agent state."""
+    """It shows the class, the id and the attributes, but nothing internal."""
 
     class Wolf(Agent):
         def __init__(self, model):
             super().__init__(model)
-            self.wealth = 100
-            self.energy = 50
+            self.name = "Alpha"
+            self.energy = None
+            self.items = [1, 2]
+            self.current_action = None
+            self._cache = "private"
 
-    model = Model()
-    wolf = Wolf(model)
-
+    wolf = Wolf(Model())
     r = repr(wolf)
-
-    assert "Wolf" in r
-    assert "id=0" in r or "id=" in r
-    assert "wealth=100" in r
-    assert "energy=50" in r
-    assert "object at 0x" not in r
-
-
-def test_agent_repr_basic():
-    """Test __repr__ on basic Agent with no custom attributes."""
-    model = Model()
-    agent = Agent(model)
-
-    r = repr(agent)
-
-    assert "Agent" in r
-    assert "id=" in r
-    assert "model=" not in r
-    assert "current_action=" not in r
-
-
-def test_agent_repr_subclass():
-    """Test __repr__ uses subclass name, not base Agent name."""
-
-    class Wolf(Agent):
-        pass
-
-    model = Model()
-    wolf = Wolf(model)
-
-    r = repr(wolf)
-
-    assert "Wolf" in r
-    assert str(wolf.unique_id) in r
-    assert "Agent" not in r
+    for part in ("Wolf", f"id={wolf.unique_id}", "name='Alpha'", "energy=None"):
+        assert part in r
+    assert "items=[1, 2]" in r
+    for part in ("Agent", "model=", "current_action=", "_cache", "private", "0x"):
+        assert part not in r
 
 
 def test_agent_repr_extensible():
@@ -408,69 +364,6 @@ def test_agent_repr_extensible():
     assert "wealth=100" in r
     assert "internal_cache" not in r
     assert "secret_data" not in r
-
-
-def test_agent_repr_filters_mesa_fields():
-    """Test that Mesa internal fields are filtered from __repr__."""
-
-    class Wolf(Agent):
-        def __init__(self, model):
-            super().__init__(model)
-            self.wealth = 100
-            self.model = model
-            self.current_action = None
-
-    model = Model()
-    wolf = Wolf(model)
-
-    r = repr(wolf)
-
-    assert "wealth=100" in r
-    assert "model=" not in r
-    assert "current_action=" not in r
-
-
-def test_agent_repr_filters_private_attributes():
-    """Test that private attributes (starting with _) are filtered from __repr__."""
-
-    class Wolf(Agent):
-        def __init__(self, model):
-            super().__init__(model)
-            self.wealth = 100
-            self._internal_state = "processing"
-            self._cache = {"data": "sensitive"}
-
-    model = Model()
-    wolf = Wolf(model)
-
-    r = repr(wolf)
-
-    assert "wealth=100" in r
-    assert "_internal_state" not in r
-    assert "_cache" not in r
-    assert "processing" not in r
-
-
-def test_agent_repr_with_various_types():
-    """Test __repr__ with different attribute types (strings, numbers, None, lists)."""
-
-    class Wolf(Agent):
-        def __init__(self, model):
-            super().__init__(model)
-            self.name = "Alpha"
-            self.count = 42
-            self.status = None
-            self.items = [1, 2, 3]
-
-    model = Model()
-    wolf = Wolf(model)
-
-    r = repr(wolf)
-
-    assert "name='Alpha'" in r or 'name="Alpha"' in r
-    assert "count=42" in r
-    assert "status=None" in r
-    assert "items=[1, 2, 3]" in r
 
 
 def test_agent_remove_raises_a_keyerror_from_a_removal_handler():

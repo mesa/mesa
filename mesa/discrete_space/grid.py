@@ -17,16 +17,19 @@ import math
 from collections.abc import Sequence
 from itertools import product
 from random import Random
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 import numpy as np
 from scipy.spatial import KDTree
 
-from mesa.discrete_space.cell import _ACTIVE_NEIGHBORHOOD_CELLS, Cell, Coordinate
+from mesa.discrete_space.cell import Cell, Coordinate
 from mesa.discrete_space.cell_collection import CellCollection
 from mesa.discrete_space.discrete_space import DiscreteSpace
 from mesa.exceptions import SpaceException
 from mesa.utils import FLOAT_TYPES, INT_TYPES, normalize_count
+
+if TYPE_CHECKING:
+    from mesa.experimental.continuous_space import ContinuousSpace
 
 T = TypeVar("T", bound="GridCell")
 
@@ -141,22 +144,24 @@ class GridCell(Cell):
         """Also reset the directions, as they follow from the connections."""
         self._directions = None
         # Checked here as well, since this runs for every connection of a new grid
-        if _ACTIVE_NEIGHBORHOOD_CELLS:
+        if self._cells_with_cache:
             super()._clear_cache()
 
 
 class Grid(DiscreteSpace[T]):
     """Base class for all grid classes.
 
+    See :class:`~mesa.discrete_space.discrete_space.DiscreteSpace` for the attributes that all
+    discrete spaces share.
+
     Attributes:
         dimensions (Sequence[int]): the dimensions of the grid
         torus (bool): whether the grid is a torus
-        capacity (int): the capacity of a grid cell
-        random (Random): the random number generator
         _try_random (bool): whether to get empty cell be repeatedly trying random cell
 
     Notes:
-        width and height are accessible via property_layers, higher dimensions can be retrieved via dimensions
+        The width and height of a two-dimensional grid are accessible via
+        ``width`` and ``height``. All dimensions are available via ``dimensions``.
 
     """
 
@@ -222,6 +227,44 @@ class Grid(DiscreteSpace[T]):
         self._celllist = list(self._cells.values())
         self._connect_cells()
         self.create_property_layer("empty", default_value=True, dtype=bool)
+
+    @classmethod
+    def covering(
+        cls, space: ContinuousSpace, cell_size: float | Sequence[float], **kwargs
+    ) -> Self:
+        """Create a grid that covers a continuous space.
+
+        The grid gets its bounds and its torus setting from the space, so the two
+        always line up. You only choose the size of the cells::
+
+            model.air = ContinuousSpace([[-50, 50], [0, 100]], torus=True, random=rng)
+            model.ground = OrthogonalMooreGrid.covering(model.air, 2, random=rng)
+
+        Args:
+            space: the ContinuousSpace to cover. The grid doesn't refer to it later.
+            cell_size: the size of a cell, as one number or one per dimension
+            **kwargs: other arguments of the grid: capacity, random and cell_klass
+
+        Raises:
+            ValueError: if a whole number of cells doesn't fit the space exactly
+        """
+        with np.errstate(divide="ignore"):
+            counts = space.size / np.array(cell_size)
+        dimensions = np.rint(counts)
+        # The tolerance is for a size such as 100 / 3
+        whole = np.isclose(counts, dimensions, rtol=1e-9, atol=0)
+        if not np.all(whole & (counts > 0) & np.isfinite(counts)):
+            raise ValueError(
+                f"A space of {' by '.join(f'{size:g}' for size in space.size)} can't "
+                f"be divided into a whole number of cells of {cell_size}."
+            )
+        return cls(
+            [int(n) for n in dimensions],
+            torus=bool(space.torus),
+            cell_size=space.size / dimensions,
+            origin=space.dimensions[:, 0],
+            **kwargs,
+        )
 
     def _set_cell_constants(self) -> None:
         """Tell the cells what they need to know about the grid.
@@ -357,16 +400,17 @@ class Grid(DiscreteSpace[T]):
             connect(cell, cell_offsets)
 
     def _validate_parameters(self):
-        if not all(
+        if len(self.dimensions) == 0 or not all(
             isinstance(dim, INT_TYPES)
             and not isinstance(dim, bool | np.bool_)
             and dim > 0
             for dim in self.dimensions
         ):
             raise ValueError("Dimensions must be a list of positive integers.")
-        # Store plain ints, as DiscreteSpace does for capacity, so NumPy
-        # integer dimensions behave exactly like Python ones downstream.
-        self.dimensions = [int(dim) for dim in self.dimensions]
+        # Store plain ints as a tuple, as DiscreteSpace does for capacity, so
+        # NumPy integer dimensions behave exactly like Python ones downstream
+        # and cannot be changed in place.
+        self.dimensions = tuple(int(dim) for dim in self.dimensions)
         if not isinstance(self.torus, bool):
             raise TypeError("Torus must be a boolean.")
 
@@ -489,7 +533,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 n_coord = tuple(nc % d for nc, d in zip(n_coord, self.dimensions))
             if all(0 <= nc < d for nc, d in zip(n_coord, self.dimensions)):
-                cell.connect(self._cells[n_coord])
+                cell._connect_one_way(self._cells[n_coord])
 
     def _connect_single_cell_2d(self, cell: T, offsets: list[tuple[int, int]]) -> None:
         i, j = cell.coordinate
@@ -500,7 +544,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 ni, nj = ni % height, nj % width
             if 0 <= ni < height and 0 <= nj < width:
-                cell.connect(self._cells[ni, nj])
+                cell._connect_one_way(self._cells[ni, nj])
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore the grid, and what its cells need to know about it."""

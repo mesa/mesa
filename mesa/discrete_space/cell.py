@@ -68,6 +68,11 @@ class Cell:
     # space makes for its cells, see DiscreteSpace.__setstate__.
     _restored_cells: ClassVar[dict[Any, Cell] | None] = None
 
+    # The cells with cached neighborhoods. Each space has its own set, on the class
+    # it makes for its cells, so models in different threads don't share one. The
+    # references are weak, so the set doesn't keep the cells or their model alive.
+    _cells_with_cache: ClassVar[WeakSet[Cell]] = WeakSet()
+
     @property
     def empty(self) -> bool:  # noqa: D102
         return self._empty
@@ -121,24 +126,55 @@ class Cell:
         self._neighborhood_radius1: CellCollection[Cell] | None = None
 
     def connect(self, other: Cell) -> None:
-        """Connects this cell to another cell.
+        """Connect this cell and another cell to each other.
 
-        Connections are keyed by the coordinate of the other cell.
+        Connections are keyed by the coordinate of the other cell. If the cells are
+        in a space, use its ``add_connection``, which also checks that they are.
 
         Args:
             other (Cell): other cell to connect to
 
+        Raises:
+            ValueError: If ``other`` is this cell itself, or if one of the cells is
+                already connected to another cell with the same coordinate.
+
         """
-        self._clear_cache()
-        self.connections[other.coordinate] = other
+        if other is self:
+            raise ValueError(f"{self} can't be connected to itself.")
+        # Replacing a neighbor would leave that one connected in one direction only
+        for cell, neighbor in ((self, other), (other, self)):
+            if cell.connections.get(neighbor.coordinate, neighbor) is not neighbor:
+                raise ValueError(
+                    f"{cell} is already connected to another cell with the coordinate "
+                    f"{neighbor.coordinate}."
+                )
+        self._connect_one_way(other)
+        other._connect_one_way(self)
 
     def disconnect(self, other: Cell) -> None:
-        """Disconnects this cell from another cell.
+        """Remove the connection between this cell and another cell.
 
         Args:
             other (Cell): other cell to remove from connections
 
+        Raises:
+            ConnectionMissingException: If the cells are not connected.
+
         """
+        self._disconnect_one_way(other)
+        if other is not self:  # the graph of a network can have self-loops
+            other._disconnect_one_way(self)
+
+    def _connect_one_way(self, other: Cell) -> None:
+        """Make another cell a neighbor of this one, but not the other way around.
+
+        For a space that connects its cells one by one, and for directed networks.
+        """
+        self._clear_cache()
+        self.connections[other.coordinate] = other
+
+    def _disconnect_one_way(self, other: Cell) -> None:
+        """Remove another cell from the neighbors of this one only."""
         if self.connections.get(other.coordinate) is not other:
             raise ConnectionMissingException(self, other)
 
@@ -205,7 +241,7 @@ class Cell:
         if neighborhood is None:
             neighborhood = self._create_neighborhood(1, False)
             self._neighborhood_radius1 = neighborhood
-            _ACTIVE_NEIGHBORHOOD_CELLS.add(self)
+            self._cells_with_cache.add(self)
 
         return neighborhood
 
@@ -242,7 +278,7 @@ class Cell:
         except KeyError:
             neighborhood = self._create_neighborhood(radius, include_center)
             self._neighborhood_cache[cache_key] = neighborhood
-            _ACTIVE_NEIGHBORHOOD_CELLS.add(self)
+            self._cells_with_cache.add(self)
             return neighborhood
 
     def _neighborhood(
@@ -338,21 +374,16 @@ class Cell:
         }
 
     def _clear_cache(self) -> None:
-        """Invalidate all live neighborhood caches after a topology change.
+        """Clear all cached neighborhoods of the space after a topology change.
 
-        The weak registry tracks cells with populated caches without retaining
-        them. Cached CellCollections may hold strong references to neighboring
-        cells, but those references belong to the cell object graph rather than
-        making the global registry a root for that graph.
+        A neighborhood with a larger radius can change by a connection between two
+        other cells, so it isn't enough to clear those of this cell.
         """
-        if not _ACTIVE_NEIGHBORHOOD_CELLS:
+        cells = self._cells_with_cache
+        if not cells:
             return
 
-        for cell in _ACTIVE_NEIGHBORHOOD_CELLS:
+        for cell in cells:
             cell._neighborhood_cache.clear()
             cell._neighborhood_radius1 = None
-        _ACTIVE_NEIGHBORHOOD_CELLS.clear()
-
-
-# Weak references avoid making this registry a root for Cells or their models.
-_ACTIVE_NEIGHBORHOOD_CELLS: WeakSet[Cell] = WeakSet()
+        cells.clear()

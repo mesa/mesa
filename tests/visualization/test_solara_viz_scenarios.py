@@ -1,5 +1,7 @@
 """Test Solara visualizations with Scenarios."""
 
+import functools
+
 import ipyvuetify as vw
 import numpy as np
 import pytest
@@ -48,90 +50,6 @@ def test_mixed_params_rendering():
 
     # Check if it renders without error.
     solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
-
-
-def test_scenario_subclass_with_type_hints():
-    """Test that scenario subclasses with type hints work correctly."""
-
-    class TypedScenario(Scenario):
-        agent_density: float = 0.8
-        agent_vision: int = 7
-        movement_enabled: bool = True
-        speed: float = 1.0
-
-    class TypedModel(mesa.Model):
-        def __init__(self, grid_size=10, scenario: TypedScenario | None = None):
-            super().__init__(scenario=scenario)
-            self.grid_size = grid_size
-
-    scenario = TypedScenario(agent_density=0.5, agent_vision=10)
-    model = TypedModel(scenario=scenario)
-
-    model_params = {
-        "grid_size": 20,
-        "agent_density": Slider("Density", 0.7, 0.0, 1.0, 0.1),
-        "movement_enabled": Slider("Movement", False, True, True, True),
-    }
-
-    # Should render without error.
-    solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
-
-    # Verify type hints are preserved.
-    assert isinstance(scenario.agent_density, float)
-    assert isinstance(scenario.agent_vision, int)
-    assert isinstance(scenario.movement_enabled, bool)
-
-
-def test_empty_scenario_params():
-    """Test handling of empty scenario parameters."""
-
-    class EmptyScenario(Scenario):
-        pass
-
-    class ModelWithEmptyScenario(mesa.Model):
-        def __init__(self, height=20, scenario: EmptyScenario | None = None):
-            super().__init__(scenario=scenario)
-            self.height = height
-
-    scenario = EmptyScenario()
-    model = ModelWithEmptyScenario(scenario=scenario)
-
-    model_params = {
-        "height": 25,
-    }
-
-    # Should work without errors.
-    solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
-
-
-def test_scenario_with_defaults():
-    """Test scenario with default values."""
-
-    class ScenarioWithDefaults(Scenario):
-        density: float = 0.5
-        vision: int = 5
-        speed: float = 1.0
-
-    class ModelWithDefaults(mesa.Model):
-        def __init__(self, width=10, scenario: ScenarioWithDefaults | None = None):
-            super().__init__(scenario=scenario)
-            self.width = width
-
-    # Test with default scenario values.
-    scenario = ScenarioWithDefaults()
-    ModelWithDefaults(scenario=scenario)
-
-    assert scenario.density == 0.5
-    assert scenario.vision == 5
-    assert scenario.speed == 1.0
-
-    # Test with overridden values.
-    scenario = ScenarioWithDefaults(density=0.8, vision=10)
-    ModelWithDefaults(scenario=scenario)
-
-    assert scenario.density == 0.8
-    assert scenario.vision == 10
-    assert scenario.speed == 1.0  # Still default.
 
 
 def test_reset_with_scenario():
@@ -216,6 +134,12 @@ def test_reset_preserves_existing_scenario_parameters(model_parameters, expected
         rc.close()
 
 
+class PopulationScenario(Scenario):
+    """A scenario that declares its population."""
+
+    population: int = 100
+
+
 class PopulationModel(mesa.Model):
     """A population model configured through a scenario."""
 
@@ -225,9 +149,9 @@ class PopulationModel(mesa.Model):
         mesa.Agent.create_agents(self, scenario.population)
 
 
-@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+@pytest.mark.parametrize("scenario_class", [Scenario, PopulationScenario])
 def test_dynamic_scenario_parameter_validation(scenario_class):
-    """Accept parameters supplied directly to a scenario instance."""
+    """Accept the parameters of a scenario, declared or not."""
     model = PopulationModel(scenario=scenario_class(rng=42, population=50))
 
     _check_model_params(
@@ -236,9 +160,9 @@ def test_dynamic_scenario_parameter_validation(scenario_class):
     )
 
 
-@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+@pytest.mark.parametrize("scenario_class", [Scenario, PopulationScenario])
 def test_reset_with_dynamic_scenario_parameters(scenario_class):
-    """Route instance-defined scenario parameters correctly on reset."""
+    """Route the parameters of a scenario, declared or not, correctly on reset."""
     model = solara.reactive(
         PopulationModel(scenario=scenario_class(rng=42, population=50))
     )
@@ -394,3 +318,32 @@ def test_reset_with_explicit_rng_and_custom_scenario():
     assert isinstance(reset_model.scenario, CustomScenario)
     assert reset_model.scenario.n == 9
     assert reset_model.scenario.seed_sequence.entropy == 7
+
+
+@pytest.mark.parametrize("declares_parameter", [True, False])
+@pytest.mark.parametrize("kind", [property, functools.cached_property])
+def test_reset_computes_a_property_again(kind, declares_parameter):
+    """A property, cached or not, follows the new parameters after a reset."""
+
+    class City(Scenario):
+        if declares_parameter:
+            people: int = 10
+
+        @kind
+        def double(self):
+            return 2 * self.people
+
+    class Town(mesa.Model):
+        def __init__(self, scenario):
+            super().__init__(scenario=scenario)
+
+    model = Town(City(rng=42, people=10))
+    assert model.scenario.double == 20
+
+    kwargs = _build_model_init_kwargs(
+        model,
+        {"people": 50, "rng": 1},
+        add_scenario_when_empty=False,
+        require_model_accepts_scenario=False,
+    )
+    assert kwargs["scenario"].double == 100

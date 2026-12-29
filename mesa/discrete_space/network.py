@@ -37,6 +37,20 @@ class NetworkCell(Cell):
 
     __slots__ = []
 
+    def connect(self, other: Cell) -> None:
+        """Raise, because a cell can't add the edge to the graph of its network."""
+        raise TypeError(
+            "Use add_connection of the network to connect its cells. It also adds the "
+            "edge to the graph."
+        )
+
+    def disconnect(self, other: Cell) -> None:
+        """Raise, because a cell can't remove the edge from the graph of its network."""
+        raise TypeError(
+            "Use remove_connection of the network to disconnect its cells. It also "
+            "removes the edge from the graph."
+        )
+
 
 class Network(DiscreteSpace[NetworkCell]):
     """A networked discrete space.
@@ -44,6 +58,9 @@ class Network(DiscreteSpace[NetworkCell]):
     The coordinate of a cell is its node in the graph, so ``network["home"]`` is the
     cell of the node ``"home"``. The values of a property layer are in the order of
     the cells, and ``cell.layer_index`` says where those of a cell are.
+
+    See :class:`~mesa.discrete_space.discrete_space.DiscreteSpace` for the attributes that all
+    discrete spaces share.
     """
 
     _cell_base = NetworkCell
@@ -135,7 +152,7 @@ class Network(DiscreteSpace[NetworkCell]):
 
     def _connect_single_cell(self, cell: NetworkCell):
         for node_id in self.G.neighbors(cell.coordinate):
-            cell.connect(self._cells[node_id])
+            cell._connect_one_way(self._cells[node_id])
 
     def find_nearest_cell(self, position: np.ndarray) -> NetworkCell:
         """Find the network node nearest to the given position.
@@ -177,10 +194,8 @@ class Network(DiscreteSpace[NetworkCell]):
                 it has none.
 
         Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
+            This clears the cached neighborhoods of all cells in the space, and each is
+            built again when it is next used.
 
         Raises:
             TypeError: If the cell is of another class, or belongs to another space.
@@ -204,6 +219,8 @@ class Network(DiscreteSpace[NetworkCell]):
             )
         self._check_no_layers()
 
+        # The new class doesn't know that this cell has cached neighborhoods
+        cell._clear_cache()
         cell.__class__ = self.cell_klass
         if cell.capacity is None:
             cell.capacity = self.capacity
@@ -222,10 +239,8 @@ class Network(DiscreteSpace[NetworkCell]):
         loses its connections, and can be added again to this or another network.
 
         Note:
-            Discrete spaces rely on caching neighborhood relations for speedups. Adding or removing cells and
-            connections at runtime is possible. However, only the caches of cells directly affected will be cleared. So
-            if you rely on getting neighborhoods of cells with a radius higher than 1, these might not be cleared
-            correctly if you are adding or removing cells and connections at runtime.
+            This clears the cached neighborhoods of all cells in the space, and each is
+            built again when it is next used.
 
         Raises:
             CellMissingException: If the cell does not belong to this network.
@@ -246,7 +261,7 @@ class Network(DiscreteSpace[NetworkCell]):
             others = list(cell.connections.values())
         for other in others:
             if other is not cell:
-                other.disconnect(cell)
+                other._disconnect_one_way(cell)
         cell.connections.clear()
         cell._clear_cache()
 
@@ -278,22 +293,26 @@ class Network(DiscreteSpace[NetworkCell]):
         single edge added to the graph.
 
         Raises:
-            ValueError: If one of the cells is not in this network.
+            ValueError: If one of the cells is not in this network, or if they are the
+                same cell.
         """
+        self._check_can_connect(cell1, cell2)
         if self.G.is_directed():
-            self._check_in_space(cell1, cell2)
-            cell1.connect(cell2)
+            cell1._connect_one_way(cell2)
         else:
-            super().add_connection(cell1, cell2)
+            Cell.connect(cell1, cell2)
         self.G.add_edge(cell1.coordinate, cell2.coordinate)
 
     def remove_connection(self, cell1: NetworkCell, cell2: NetworkCell):
         """Remove a connection between the two cells.
 
         On a directed graph, only the connection from cell1 to cell2 is removed.
+
+        Raises:
+            ConnectionMissingException: If the cells are not connected.
         """
         if self.G.is_directed():
-            cell1.disconnect(cell2)
+            cell1._disconnect_one_way(cell2)
         else:
-            super().remove_connection(cell1, cell2)
+            Cell.disconnect(cell1, cell2)
         self.G.remove_edge(cell1.coordinate, cell2.coordinate)

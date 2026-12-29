@@ -92,6 +92,19 @@ def _resolve_weights(
     return w
 
 
+def _is_per_agent_sequence(value: Any) -> bool:
+    """Return whether ``value`` holds one value per agent, rather than one to share.
+
+    See ``_resolve_per_agent_values`` for the reasoning behind the rule.
+    Handle a zero-dimensional array first: it holds one value, but counts as a
+    sequence here.
+    """
+    return isinstance(
+        value,
+        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
+    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet))
+
+
 def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Iterable:
     """Resolve ``value`` into an iterable of ``n`` per-agent values.
 
@@ -137,10 +150,7 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
     if isinstance(value, np.ndarray) and value.ndim == 0:
         # It has no length, so broadcast the NumPy scalar it holds
         return itertools.repeat(value[()], n)
-    if isinstance(
-        value,
-        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
-    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
+    if _is_per_agent_sequence(value):
         if len(value) == n:
             _warn_if_object_shared_between_agents(value)
             return value
@@ -760,6 +770,8 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     def do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
         """Invoke a method or function on each agent in the AgentSet.
 
+        The agents act one by one, so each agent sees the changes made by the agents before it.
+
         Args:
             method (str, callable): the callable to do on each agent
 
@@ -789,7 +801,8 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     def shuffle_do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
         """Shuffle the agents in the AgentSet and then invoke a method or function on each agent.
 
-        It's a fast, optimized version of calling shuffle() followed by do().
+        It's a fast, optimized version of calling shuffle() followed by do(). As with do(),
+        each agent sees the changes made by the agents before it.
         """
         weakrefs = list(self._agents.keyrefs())
         self.random.shuffle(weakrefs)

@@ -18,7 +18,11 @@ import pandas as pd
 if TYPE_CHECKING:
     from mesa.model import Model
 
-from mesa.agentset import AgentSet, _resolve_per_agent_values
+from mesa.agentset import (
+    AgentSet,
+    _is_per_agent_sequence,
+    _resolve_per_agent_values,
+)
 
 
 def _collect_locations(cls: type) -> tuple:
@@ -44,13 +48,14 @@ class Agent[M: Model]:
 
     Attributes:
         model (Model): A reference to the model instance.
-        unique_id (int): A unique identifier for this agent.
+        unique_id (int): The number Mesa gives this agent, starting from 1 in each
+            model. Mesa uses it to identify the agent in recorded data, so don't
+            change it. Store your own id under another name, such as ``person_id``.
 
     Notes:
         Agents must be hashable to be used in an AgentSet.
         In Python 3, defining `__eq__` without `__hash__` makes an object unhashable,
         which will break AgentSet usage.
-        unique_id is unique relative to a model instance and starts from 1
 
     """
 
@@ -242,7 +247,10 @@ class Agent[M: Model]:
             to the DataFrame before calling this method.
         """
         for key, value in kwargs.items():
-            if isinstance(value, (list, np.ndarray, tuple, pd.Series)):
+            if isinstance(value, np.ndarray) and value.ndim == 0:
+                # It has no length, so share the NumPy scalar it holds
+                kwargs[key] = value[()]
+            elif _is_per_agent_sequence(value):
                 raise TypeError(
                     f"from_dataframe does not support sequence data in kwargs ('{key}'). "
                     "Please add this data to the DataFrame before calling from_dataframe."
