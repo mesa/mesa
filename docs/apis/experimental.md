@@ -259,7 +259,16 @@ Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hung
 
 Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the whole object, while the old one and its thresholds keep running.
 
-To collect the value or use it in `AgentSet` methods such as `agg`, add a property to the agent:
+To record a value, use the attribute that holds the `ContinuousValue` as the field. The recorder then stores the value at each recording time, also if no event happens at that time:
+
+```python
+energy = model.states.track_agents(model.agents, "energy", "energy")
+recorder.record(energy, interval=0.5)
+```
+
+Don't record a property that returns `self.energy.value`. It is read at the current model time, which is the time of the last event, so it gives an old value for the recording times after that. The same holds for a property that uses `model.time`. If something changes between events, use a `ContinuousValue` for it. With `repeat_unchanged=False`, only the first recording time after an event gets a row, although the value does change after that.
+
+To use the value in `AgentSet` methods such as `agg`, add a property to the agent:
 
 ```python
 @property

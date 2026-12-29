@@ -308,8 +308,9 @@ class BaseRecorder(ABC):
         They are also discarded if an error interrupts the run before time
         moves on, and time is later announced again from the same time.
 
-        A state computed from model.time, such as a ContinuousValue, is read at
-        the current time, also for a snapshot under a later grid time.
+        A field that holds a ContinuousValue is read at the grid time. A property
+        computed from model.time is read at the current time, also for a snapshot
+        under a later grid time.
         """
         current_time = self.model.time
         new_time = signal.additional_kwargs["new_time"]

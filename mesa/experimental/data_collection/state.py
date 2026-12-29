@@ -12,6 +12,7 @@ import pyarrow as pa
 
 from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
+from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection.agent_columns import (
     AgentTables,
     _check_rows,
@@ -320,12 +321,36 @@ class BaseState(abc.ABC):
         self._closed = True
 
 
+def _read_value(value: Any, time: float) -> Any:
+    """Return what a ContinuousValue is at the given time, and other values as they are."""
+    if not isinstance(value, ContinuousValue):
+        return value
+    # A recording time can be just before the model time through rounding
+    return value.value_at(max(time, value.model.time))
+
+
 class _AttributeState(BaseState):
-    """A state that reads its fields as attributes of objects."""
+    """A state that reads its fields as attributes of objects.
+
+    A field that holds a ContinuousValue gives the value it has at the time of the
+    snapshot, which can lie between the current model time and the next event.
+    """
 
     def __init__(self, name, *, fields=None, schema=None):
         super().__init__(name, fields=fields, schema=schema)
         self._collector = operator.attrgetter(*self.columns)
+
+    def take_snapshot(self, time: float) -> Snapshot:
+        """Return a snapshot of the state at the given time."""
+        self._check_closed()
+        columns = self._collect_columns()
+        for name, values in columns.items():
+            # Checking each type once keeps this cheap for all other fields
+            if any(
+                issubclass(kind, ContinuousValue) for kind in set(map(type, values))
+            ):
+                columns[name] = [_read_value(value, time) for value in values]
+        return self._build_snapshot(time, columns)
 
     def close(self):
         """Close the state."""
