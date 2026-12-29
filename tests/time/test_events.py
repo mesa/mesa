@@ -844,6 +844,21 @@ class TestEventGeneratorExecution:
         assert gen.state is EventGeneratorState.FINISHED
         assert gen.execution_count == 3
 
+    @pytest.mark.parametrize("extra_gaps", [[], [1e-13]])
+    def test_rounded_schedule_end(self, setup, extra_gaps):
+        """Roundoff ends the schedule, while a distinct final gap still fires."""
+        model, fn = setup
+        gaps = iter([0.1] * 8 + extra_gaps)
+        schedule = Schedule(
+            start=0, end=0.8 + sum(extra_gaps), interval=lambda _: next(gaps)
+        )
+        gen = model.schedule_recurring(fn, schedule)
+
+        model.run_until(1)
+
+        assert fn.call_count == 9 + len(extra_gaps)
+        assert gen.state is EventGeneratorState.FINISHED
+
     def test_no_interval_draw_at_end(self, setup):
         """A visit at end leaves the RNG untouched."""
         model, fn = setup

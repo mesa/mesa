@@ -24,6 +24,7 @@ from __future__ import annotations
 import itertools
 import logging
 import math
+import sys
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -548,7 +549,11 @@ class EventGenerator:
                 is then FAILED unless the interval callable paused, canceled,
                 or rescheduled it.
         """
-        if self.schedule.end is not None and self.model.time >= self.schedule.end:
+        end = self.schedule.end
+        if end is not None and (
+            self.model.time >= end
+            or math.isclose(self.model.time, end, rel_tol=4 * sys.float_info.epsilon)
+        ):
             self._end(EventGeneratorState.FINISHED)
             return False
         try:
