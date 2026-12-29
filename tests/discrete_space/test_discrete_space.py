@@ -2479,6 +2479,18 @@ def test_grid_covering_a_continuous_space(
         assert np.all(distance <= grid.cell_size / 2 + 1e-9)
 
 
+def test_grid_covering_torus_seam():
+    """Rounded cell edges and both ends of a periodic axis land in the right cell."""
+    space = ContinuousSpace([(0, 100), (0, 10)], torus=True, random=random.Random(42))
+    grid = OrthogonalMooreGrid.covering(space, (100 / 11, 5), random=space.random)
+    point = space.calculate_point_towards((99, 2), (100, 2), 1)
+
+    assert grid.find_nearest_cell(point).coordinate == (0, 0)
+    assert grid.find_nearest_cell((0, 2)).coordinate == (0, 0)
+    for i in range(11):
+        assert grid.find_nearest_cell((i * 100 / 11, 2)).coordinate == (i, 0)
+
+
 @pytest.mark.parametrize("cell_size", [30, 200, 0, -10, np.inf, (10, np.nan)])
 def test_grid_covering_needs_a_whole_number_of_cells(cell_size):
     """The bounds or the cell size aren't changed silently to make the cells fit."""
