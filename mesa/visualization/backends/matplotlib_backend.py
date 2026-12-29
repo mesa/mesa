@@ -213,6 +213,22 @@ class MatplotlibBackend(AbstractRenderer):
                 artist.remove()
         self._drawn_artists.clear()
 
+    def _draw_colorbar(self, norm, cmap, label, uniform_color):
+        """Draw a colorbar, in a single color if all values are equal."""
+        ticks = None
+        if norm.vmin == norm.vmax:
+            # Colorbar expands equal limits in place, so give it its own norm.
+            ticks = [norm.vmin]
+            norm = Normalize(norm.vmin, norm.vmin)
+            cmap = ListedColormap([uniform_color])
+        mappable = ScalarMappable(norm=norm, cmap=cmap)
+        mappable.set_array([])
+        cbar = self.ax.get_figure().colorbar(
+            mappable, ax=self.ax, label=label, ticks=ticks
+        )
+        self._active_colorbars.append(cbar)
+        return cbar
+
     def _remove_colorbars(self):
         """Remove the colorbars and give the axes their space back."""
         for colorbar in self._active_colorbars:
@@ -527,24 +543,16 @@ class MatplotlibBackend(AbstractRenderer):
             for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
                 kwargs.pop(key, None)
             if colorbar:
-                ticks = None
-                if numeric_color_norm.vmin == numeric_color_norm.vmax:
-                    # Colorbar expands equal limits in place. Keep the scatter's
-                    # norm intact and show its mapped color across the whole bar.
-                    value = numeric_color_norm.vmin
-                    color = mapped[np.argmax(np.isfinite(numeric_values))]
-                    mappable = ScalarMappable(
-                        norm=Normalize(value, value), cmap=ListedColormap([color])
-                    )
-                    ticks = [value]
-                else:
-                    mappable = ScalarMappable(
-                        norm=numeric_color_norm, cmap=numeric_color_map
-                    )
-                self._active_colorbars.append(
-                    self.ax.get_figure().colorbar(
-                        mappable, ax=self.ax, label=colorbar_label or "", ticks=ticks
-                    )
+                uniform_color = (
+                    mapped[np.argmax(np.isfinite(numeric_values))]
+                    if numeric_color_norm.vmin == numeric_color_norm.vmax
+                    else None
+                )
+                self._draw_colorbar(
+                    numeric_color_norm,
+                    numeric_color_map,
+                    colorbar_label or "",
+                    uniform_color,
                 )
         elif colorbar:
             warnings.warn(
@@ -828,12 +836,11 @@ class MatplotlibBackend(AbstractRenderer):
 
             # Add colorbar if requested
             if portrayal.colorbar:
-                norm = Normalize(vmin=vmin, vmax=vmax)
-                sm = ScalarMappable(norm=norm, cmap=cmap)
-                sm.set_array([])
                 label = portrayal.colorbar_label
-                cbar = self.ax.get_figure().colorbar(
-                    sm, ax=self.ax, label=layer_name if label is None else label
+                cbar = self._draw_colorbar(
+                    Normalize(vmin=vmin, vmax=vmax),
+                    cmap,
+                    layer_name if label is None else label,
+                    cmap(0.0),
                 )
-                self._active_colorbars.append(cbar)
         return self.ax, cbar
