@@ -51,7 +51,9 @@ The output will show:
   - 🟢 Faster performance (>3% improvement)
   - 🔴 Slower performance (>3% regression)
   - 🔵 Insignificant change (within ±3%)
-- The change in the number of function calls. If it's the same in all benchmarks, the pull request comment says so in one line, with the table folded under it
+- The change in the number of function calls
+
+If all times are 🔵 and the number of calls is the same in all benchmarks, the pull request comment says so in one line, with the table folded under it.
 
 > Some care is required in the interpretation since it only shows percentage changes and not the absolute changes. The init times in general are tiny so slower performance here is not necessarily as much of an issue.
 
