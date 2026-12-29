@@ -1202,3 +1202,46 @@ def test_calculate_point_towards_invalid_distance(distance):
     space = ContinuousSpace([[0, 100], [0, 100]], random=Model(rng=42).random)
     with pytest.raises(ValueError, match="distance"):
         space.calculate_point_towards((1, 1), (1, 1), distance)
+
+
+def test_calculate_difference_vector_to_points():
+    """Points can be used instead of agents, one or several at a time."""
+    random = Model(rng=42).random
+    space = ContinuousSpace([[0, 100], [0, 100]], torus=True, random=random)
+    vector = space.calculate_difference_vector((10, 50), points=(90, 60))
+    np.testing.assert_allclose(vector, (-20, 10))
+    # the second point is outside the bounds, and wraps to (90, 60)
+    vectors = space.calculate_difference_vector((10, 50), points=[(20, 50), (190, 60)])
+    np.testing.assert_allclose(vectors, [(10, 0), (-20, 10)])
+    # a point on the upper bound stays there, like an agent
+    vector = space.calculate_difference_vector((50, 50), points=(100, 50))
+    np.testing.assert_allclose(vector, (-50, 0))
+    assert space.calculate_difference_vector((10, 50), points=[]).shape == (0, 2)
+
+    space = ContinuousSpace([[0, 100], [0, 100]], random=random)
+    vector = space.calculate_difference_vector((10, 50), points=(190, 60))
+    np.testing.assert_allclose(vector, (180, 10))  # nothing wraps without a torus
+
+    with pytest.raises(ValueError, match="coordinates"):
+        space.calculate_difference_vector((10, 50), points=(1, 2, 3))
+    with pytest.raises(ValueError, match="not both"):
+        space.calculate_difference_vector((10, 50), agents=[], points=(1, 2))
+
+
+@pytest.mark.parametrize(
+    ("torus", "point", "expected"),
+    [
+        (False, (5, 5), (5, 5)),
+        (False, (12, 5), (10, 5)),
+        (False, (-1, 12), (0, 10)),
+        (True, (12, 5), (2, 5)),
+    ],
+)
+def test_clip(torus, point, expected):
+    """A point outside ends at the closest point inside, or wraps on a torus."""
+    space = ContinuousSpace(
+        [[0, 10], [0, 10]], torus=torus, random=Model(rng=42).random
+    )
+    np.testing.assert_allclose(space.clip(point), expected)
+    with pytest.raises(ValueError, match="coordinate"):
+        space.clip((5,))
