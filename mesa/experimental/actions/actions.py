@@ -525,7 +525,16 @@ class Action:
         """
         if self._state is ActionState.ACTIVE:
             self._freeze_progress()
-            self._end_attempt(ActionState.CANCELED, self.on_cancel)
+            try:
+                self._report_progress()
+            finally:
+                # Don't leave the action ACTIVE or scheduled if on_progress raises.
+                self._cancel_event()
+                self._state = ActionState.CANCELED
+                self.agent._untrack(self)
+                self._release_agent()
+            self.agent._guarded("on_stop()", self.on_stop)
+            self.on_cancel()
         else:
             self._state = ActionState.CANCELED
             self.agent._untrack(self)
@@ -730,6 +739,8 @@ class HasActions:
         self._guarded_in: str | None = None
         # Set when removal begins: no new attempts, no wakes.
         self._actions_closed: bool = False
+        # True while removal hooks are running, so recursive remove() is a no-op.
+        self._removing: bool = False
         # Actions this agent started that haven't ended, by id, in start order.
         # Weak, so an interrupted action the model dropped isn't kept alive.
         self._started_actions = _StartedActions()
@@ -770,20 +781,39 @@ class HasActions:
                 decision callable of this agent's actions.
         """
         self._check_lifecycle_call()
-        if self._actions_closed and not getattr(self, "_removed", False):
+        if self._removing:
             return  # a hook removed the agent while its removal was running
-        if not self._actions_closed:
-            self._actions_closed = True
-            if self._wake_event is not None:
-                self._wake_event.cancel()
-                self._wake_event = None
-                self._wake_previous = None
+        self._removing = True
+        first_error: Exception | None = None
+
+        def cancel(action: Action) -> None:
+            nonlocal first_error
+            try:
+                action._cancel()
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+                else:
+                    first_error.add_note(f"Also failed canceling {action}: {exc!r}")
+
+        try:
+            if not self._actions_closed:
+                self._actions_closed = True
+                if self._wake_event is not None:
+                    self._wake_event.cancel()
+                    self._wake_event = None
+                    self._wake_previous = None
             if self._current_action is not None:
-                self._current_action._cancel()
-            for action in list(self._started_actions.values()):
-                if action.state is ActionState.INTERRUPTED:
-                    action._cancel()
-        super().remove()
+                cancel(self._current_action)
+            if self._started_actions:
+                for action in list(self._started_actions.values()):
+                    if action.state is ActionState.INTERRUPTED:
+                        cancel(action)
+            super().remove()
+        finally:
+            self._removing = False
+        if first_error is not None:
+            raise first_error
 
     def start_action(self, action: Action) -> Action:
         """Start a PENDING action.

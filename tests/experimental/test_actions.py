@@ -715,6 +715,83 @@ class TestAgentRemoval:
         assert len(calls) == 1
         assert agent not in model.agents
 
+    def test_remove_finishes_cleanup_when_on_cancel_raises(self):
+        from mesa.discrete_space import CellAgent, OrthogonalMooreGrid  # noqa: PLC0415
+
+        class Worker(HasActions, CellAgent):
+            pass
+
+        class FailCancel(Action):
+            def __init__(self, agent, exc):
+                super().__init__(agent, duration=4)
+                self._exc = exc
+
+            def on_cancel(self):
+                raise self._exc
+
+        model = Model(rng=42)
+        grid = OrthogonalMooreGrid((2, 2), capacity=1, random=model.random)
+        worker = Worker(model)
+        worker.move_to(grid[0, 0])
+        interrupted = worker.start_action(FailCancel(worker, ValueError("second")))
+        interrupted.interrupt()
+        active = worker.start_action(FailCancel(worker, OSError("first")))
+        model.run_for(1)
+
+        with pytest.raises(OSError, match="first") as exc_info:
+            worker.remove()
+
+        assert active.state is ActionState.CANCELED
+        assert interrupted.state is ActionState.CANCELED
+        assert any("second" in note for note in exc_info.value.__notes__)
+        assert worker not in model.agents
+        assert grid[0, 0].is_empty
+        worker.remove()  # safe no-op after removal completed
+
+    def test_remove_cancels_event_when_on_progress_raises(self):
+        class FailingProgress(Action):
+            def on_progress(self, delta):
+                raise RuntimeError("progress failed")
+
+        model, agent = make_model_and_agent()
+        action = agent.start_action(FailingProgress(agent, duration=4))
+        model.run_for(1)
+
+        with pytest.raises(RuntimeError, match="progress failed"):
+            agent.remove()
+
+        assert action.state is ActionState.CANCELED
+        assert agent.current_action is None
+        assert agent not in model.agents
+        model.run_for(5)  # scheduled completion event must not fire
+
+    def test_remove_retries_after_deregistration_failure(self, monkeypatch):
+        canceled = []
+
+        class TrackCancel(Action):
+            def on_cancel(self):
+                canceled.append(self)
+
+        model, agent = make_model_and_agent()
+        action = agent.start_action(TrackCancel(agent, duration=4))
+
+        def fail_deregistration(_agent):
+            raise KeyError("deregistration failed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(model, "deregister_agent", fail_deregistration)
+            with pytest.raises(KeyError, match="deregistration failed"):
+                agent.remove()
+
+        assert canceled == [action]
+        assert agent in model.agents
+        assert not agent._removed
+
+        agent.remove()
+        assert canceled == [action]  # on_cancel() must not re-run on retry
+        assert agent not in model.agents
+        assert agent._removed
+
     def test_on_complete_may_remove_the_agent(self):
         model = Model()
         agent = IdleRecorder(model)
