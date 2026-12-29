@@ -170,7 +170,7 @@ class AgentMotion:
             distance: how far to go at most
         """
         space, position = self._place()
-        target = space.towards(position, point, distance)
+        target = space.calculate_point_towards(position, point, distance)
         heading = self._heading_to(point)
         self._move(target)
         # Only now, because the move can be refused
