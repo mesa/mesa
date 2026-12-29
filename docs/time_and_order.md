@@ -113,6 +113,61 @@ With a tick of one day, the order changes the peak by two days: if people act in
 
 So a shorter tick tells you two things: whether your tick is short enough, and which order was closer. That only works if the tick stands for continuous time. If one tick is a real round, the order is part of what you model, and you have to choose it.
 
+### Check it without ticks
+
+This model can also run without a tick. Then every infection and recovery is an [event](tutorials/3_event_scheduling) at its own moment. The time until it happens is drawn from an exponential distribution, with the same chances per day:
+
+```{code-cell} ipython3
+from math import log
+
+
+class EventPerson(Agent):
+    state = "healthy"
+
+    def fall_ill(self):
+        if self.state != "healthy":
+            return
+        self.state = "ill"
+        self.model.count_ill(1)
+        days_ill = self.random.expovariate(-log(1 - 0.1))
+        self.model.schedule_event(self.recover, after=days_ill)
+        for friend in self.friends:
+            delay = self.random.expovariate(-log(1 - 0.4))
+            if delay < days_ill:
+                self.model.schedule_event(friend.fall_ill, after=delay)
+
+    def recover(self):
+        self.state = "recovered"
+        self.model.count_ill(-1)
+
+
+class EventOutbreak(Model):
+    def __init__(self, rng=None):
+        super().__init__(rng=rng)
+        self.n_ill, self.most_ill, self.peak_day = 0, 0, 0
+        people = list(EventPerson.create_agents(self, 200))
+        for person in people:
+            person.friends = self.random.sample(people, 4)
+        for person in people[:5]:
+            person.fall_ill()
+
+    def count_ill(self, change):
+        self.n_ill += change
+        if self.n_ill > self.most_ill:
+            self.most_ill, self.peak_day = self.n_ill, self.time
+
+
+days = []
+for seed in range(seeds):
+    model = EventOutbreak(rng=seed)
+    model.run_for(30)
+    days.append(model.peak_day)
+error = 1.96 * np.std(days, ddof=1) / seeds**0.5
+print(f"no ticks  day {np.mean(days):.1f} ± {error:.1f}")
+```
+
+There's no order and no tick to choose here, so this shows what both orders should get closer to. It confirms that acting in turn was about right with a tick of one day.
+
 ## What to do with the result
 
 **Nothing changes.** Keep the simplest version, and write down what you tested.
@@ -126,7 +181,7 @@ So a shorter tick tells you two things: whether your tick is short enough, and w
 
 ## It depends on the model
 
-- **[Flocking](examples/basic/boid_flockers):** the order hardly matters. After 150 steps, boids are 2.4 from the nearest one if they fly in turn, and 2.5 if they all decide first and then all move. With a tick of 0.25, that's 2.2 and 2.3.
+- **[Flocking](examples/basic/boid_flockers):** the order matters a little. After 150 steps, boids are 3.2 from the nearest one if they fly in turn, and 3.8 if they all decide first and then all move. With a tick of 0.25, that's 2.7 and 2.9.
 - **[Schelling](examples/basic/schelling):** the order hardly matters. Agents end up with 83% similar neighbours, whether they judge their neighbourhood in turn or all at once.
 - **[Prisoner's Dilemma](examples/advanced/pd_grid):** the order can decide whether cooperation survives at all. You can choose it in the example.
 
