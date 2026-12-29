@@ -543,6 +543,21 @@ def test_matplotlib_image_markers_skip_positions_that_are_not_finite(tmp_path):
     assert draw_image.call_count == 1
 
 
+@pytest.mark.parametrize(("size", "artist_count"), [(0, 0), (0.001, 1)])
+def test_matplotlib_image_marker_visibility(tmp_path, size, artist_count):
+    """Only positive marker sizes create image artists."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    CellAgent(model).cell = model.grid[0, 0]
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(marker=str(path), size=size)
+    )
+
+    assert len(renderer.render().canvas.artists) == artist_count
+
+
 def test_matplotlib_image_markers_keep_their_size_in_svg(tmp_path):
     """An image marker fills its cell in vector formats too."""
     path = tmp_path / "marker.png"

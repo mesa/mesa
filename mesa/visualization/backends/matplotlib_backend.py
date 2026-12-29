@@ -590,6 +590,9 @@ class MatplotlibBackend(AbstractRenderer):
             unique_sizes = np.unique(msize[mask_marker])
 
             for m_size in unique_sizes:
+                zoom = cache_entry["base_zoom"] * m_size
+                if zoom == 0:
+                    continue
                 size_marker_mask = mask_marker & (msize == m_size)
 
                 unique_zorders = np.unique(zorder[size_marker_mask])
@@ -604,7 +607,7 @@ class MatplotlibBackend(AbstractRenderer):
                             continue
                         markers = _ImageMarkers(
                             cache_entry["image"],
-                            cache_entry["base_zoom"] * m_size,
+                            zoom,
                             loc[final_mask],
                         )
                         markers.set(
