@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import warnings
 from collections.abc import Iterable
 from itertools import compress
@@ -253,19 +254,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             else self._agent_positions[self._indices(agents)]
         )
 
-        delta = positions - point
-
-        if self.torus:
-            inverse_delta = delta - np.sign(delta) * self.size
-
-            # we need to use the lowest absolute value from delta and inverse delta
-            delta = np.where(
-                np.abs(delta) < np.abs(inverse_delta),
-                delta,
-                inverse_delta,
-            ).astype(float, copy=False)
-
-        return delta
+        return self._difference(point, positions)
 
     def calculate_distances(
         self,
@@ -475,6 +464,54 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         agents = [agents[i] for i in indices]
         return agents, dists[indices]
+
+    def calculate_point_towards(
+        self, point: ArrayLike, target: ArrayLike, distance: float
+    ) -> np.ndarray:
+        """Return the point you reach by going from a point straight to a target.
+
+        It stops at the target, and on a torus it takes the shortest way. It doesn't
+        move anyone, so assign the result::
+
+            self.position = space.calculate_point_towards(self.position, target, 1)
+
+        Args:
+            point: where to start
+            target: where to go
+            distance: how far to go at most
+
+        Raises:
+            ValueError: If distance is negative or NaN, or if a point is not in the
+                space. A torus wraps points instead.
+        """
+        if not distance >= 0:
+            raise ValueError(f"distance must be 0 or more, got {distance}")
+        point, target = self._check_point(point), self._check_point(target)
+        difference = self._difference(point, target)
+        length = math.sqrt(difference @ difference)
+        # Without isclose, rounding can leave an agent just short of the target
+        if length <= distance or math.isclose(length, distance):
+            return target.copy()
+        return self._check_point(point + difference * (distance / length))
+
+    def _difference(self, point: np.ndarray, targets: np.ndarray) -> np.ndarray:
+        """Return the shortest vector from a point to one or more others.
+
+        On a torus, all points have to be inside the bounds.
+        """
+        delta = targets - point
+
+        if self.torus:
+            inverse_delta = delta - np.sign(delta) * self.size
+
+            # we need to use the lowest absolute value from delta and inverse delta
+            delta = np.where(
+                np.abs(delta) < np.abs(inverse_delta),
+                delta,
+                inverse_delta,
+            ).astype(float, copy=False)
+
+        return delta
 
     def in_bounds(self, point: np.ndarray) -> bool:
         """Check if a point, or every point in an array of points, is inside the bounds.
