@@ -31,11 +31,15 @@ from mesa.examples.advanced.epstein_civil_violence.agents import (
 )
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
-from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
+from mesa.examples.advanced.sugarscape_g1mt.model import (
+    SugarScapeScenario,
+    price_spread,
+)
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
+from mesa.examples.basic.schelling.agents import SchellingAgent
 from mesa.examples.basic.schelling.model import SchellingScenario
 
 
@@ -141,6 +145,27 @@ def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
     assert model.stopped
     assert model.time == 1.0
     assert model.happy == len(model.agents)
+
+
+def test_schelling_pct_similar():
+    """The share of similar neighbors counts all neighbors of all agents."""
+    model = Schelling(scenario=SchellingScenario(rng=42, density=0))
+    # Four agents in a row, and one without neighbors
+    for coordinate, agent_type in [
+        ((0, 0), 0),
+        ((0, 1), 0),
+        ((0, 2), 0),
+        ((0, 3), 1),
+        ((9, 9), 1),
+    ]:
+        SchellingAgent(model, model.grid[coordinate], agent_type)
+
+    model.agents.do("assign_state")
+    model.datacollector.collect(model)
+
+    # 4 of the 6 neighbors have the same type
+    pct_similar = model.datacollector.model_vars["pct_similar"][-1]
+    assert pct_similar == pytest.approx(100 * 4 / 6)
 
 
 def test_schelling_homophily_slider_aligns_with_default():
@@ -788,6 +813,12 @@ def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
 
     assert dict(model.scenario) == dict(reset.scenario)
     assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy
+
+
+def test_sugarscape_price_spread():
+    """Prices of 2 and 1/2 are equally far from 1, on a logarithmic scale."""
+    assert price_spread([2, 1 / 2]) == pytest.approx(math.log(2))
+    assert price_spread([2, 2]) == 0
 
 
 def test_sugarscape_price_is_nan_without_trades():
