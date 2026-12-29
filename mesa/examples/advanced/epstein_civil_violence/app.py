@@ -78,16 +78,25 @@ chart_component = make_plot_component(
     {state.name.lower(): agent_colors[state] for state in CitizenState}
 )
 
-epstein_model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
-renderer = SpaceRenderer(epstein_model, backend="matplotlib").setup_agents(
-    citizen_cop_portrayal
-)
-renderer.render()
-renderer.post_process = post_process
+
+def create_model(width=40, height=40, **params):
+    return EpsteinCivilViolence(
+        width=width, height=height, scenario=EpsteinScenario(**params)
+    )
+
+
+def create_renderer(model):
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        citizen_cop_portrayal
+    )
+    renderer.render()
+    renderer.post_process = post_process
+    return renderer
+
 
 page = SolaraViz(
-    epstein_model,
-    renderer,
+    create_model,
+    create_renderer,
     components=[chart_component],
     model_params=model_params,
     name="Epstein Civil Violence",

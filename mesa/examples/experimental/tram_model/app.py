@@ -54,10 +54,12 @@ SpeedPlot = make_plot_component({"Speed": SPEED_COLOR})
 PositionPlot = make_plot_component({"Position": POSITION_COLOR})
 
 
-model = TransitSystem(scenario=TramScenario(rng=42))
+def create_model(**params):
+    return TransitSystem(scenario=TramScenario(**params))
+
 
 page = SolaraViz(
-    model,
+    create_model,
     components=[SpeedPlot, PositionPlot, plot_track],
     model_params=model_params,
     name="Tram Route Model",
