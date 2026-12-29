@@ -27,11 +27,14 @@ def generate_notes(tag: str, previous: str, exclude: set[int]) -> str:
     notes = json.loads(output)["body"].replace("\r\n", "\n")
     notes = re.sub(r"<!--.*?-->\s*", "", notes, flags=re.DOTALL)
     # Both PRs and new contributors are lines that end with the link of a PR
-    return "\n".join(
+    notes = "\n".join(
         line
         for line in notes.strip().split("\n")
         if not ((pr := re.search(r"/pull/(\d+)$", line)) and int(pr[1]) in exclude)
     )
+    # Drop headings with nothing left under them
+    empty = r"^(### .*|## New Contributors)\n(?!\* )"
+    return re.sub(empty, "", notes + "\n", flags=re.MULTILINE).strip()
 
 
 def update_history(version: str, notes: str) -> None:

@@ -84,7 +84,7 @@ python .github/scripts/release_notes.py vX.Y.Z vPREVIOUS highlights.md
 gh release create vX.Y.Z --repo mesa/mesa --draft --target main --title "vX.Y.Z" --notes-file release_notes.md  # add --prerelease for pre-releases
 ```
 
-The script combines the _Highlights_ with the generated notes, and writes them to `release_notes.md` for the draft release and to `HISTORY.md`. Don't commit `highlights.md` and `release_notes.md`.
+The script combines the _Highlights_ with the generated notes, and writes them to `release_notes.md` for the draft release and to `HISTORY.md`. It doesn't update the version in `mesa/__init__.py` (step 7).
 
 When another PR is merged before the release, rebase the branch, run the script again and update the draft. The script replaces the notes it wrote before, so change labels, PR titles or `highlights.md` instead of editing the result:
 
