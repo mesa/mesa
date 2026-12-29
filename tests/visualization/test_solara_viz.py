@@ -2090,6 +2090,26 @@ def test_space_renderer_draws_configured_structure(backend, mode):
         rc.close()
 
 
+def test_solaraviz_callable_model_instance():
+    """A callable model renders and steps as the supplied instance."""
+
+    class Forecast(mesa.Model):
+        def __init__(self, rng=42):
+            super().__init__(rng=rng)
+
+        def __call__(self, horizon):
+            return self.run_for(horizon)
+
+    model = Forecast(rng=42)
+    page = SolaraViz(model, components=[])
+    _, rc = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        _button(rc, "Step").click()
+        assert model.time == 1
+    finally:
+        rc.close()
+
+
 def test_solaraviz_factory_isolates_sessions():
     """Each SolaraViz session gets its own model and renderer from factories."""
     models = []

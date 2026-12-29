@@ -31,7 +31,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 import altair as alt
 import pandas as pd
@@ -41,6 +41,7 @@ import solara.lab
 
 from mesa.experimental.scenarios import Scenario
 from mesa.mesa_logging import create_module_logger, function_logger
+from mesa.model import Model
 from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import BaseSpaceDrawer
@@ -53,9 +54,6 @@ from mesa.visualization.utils import (
     get_marker_zoom,
     update_counter,
 )
-
-if TYPE_CHECKING:
-    from mesa.model import Model
 
 _mesa_logger = create_module_logger()
 
@@ -172,7 +170,7 @@ def SolaraViz(
         )
 
     # A callable creates each session's model from the control start values
-    create_model = model if callable(model) else None
+    create_model = model if callable(model) and not isinstance(model, Model) else None
     if create_model is not None:
         model = solara.use_memo(  # noqa: RUF100  # noqa: SH102
             lambda: create_model(**_start_values(model_params)), dependencies=[]
@@ -988,7 +986,7 @@ def _check_model_params(model_or_func, model_params):
     Raises:
         ValueError: If a parameter is not valid for the model's initialization function
     """
-    if callable(model_or_func):
+    if callable(model_or_func) and not isinstance(model_or_func, Model):
         init_func = model_or_func
         model = None
     else:
