@@ -7,6 +7,7 @@ This is Epstein & Axtell's Sugarscape model with Traders, a detailed description
 Chapter four of *Growing Artificial Societies: Social Science from the Bottom Up (1996)*.
 <!-- vale Google.WordList = YES -->
 The model shows an emergent price equilibrium can happen via a decentralized dynamics.
+The *Price Spread* plot next to the map shows this: it is the standard deviation of the logarithm of all trade prices in a step, and after a rise in the first steps it falls as the traders' prices converge.
 
 This code generally matches the code in the Complexity Explorer Tutorial, but in `.py` instead of `.ipynb` format.
 

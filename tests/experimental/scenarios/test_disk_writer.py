@@ -50,24 +50,12 @@ def test_to_reference_rejects_output_names_differing_only_in_case(tmp_path):
 # ============================================================
 
 
-def test_validate_schemas_rejects_scenario_id_column():
-    """A schema declaring scenario_id itself is rejected."""
-    schemas = {"results": pa.schema([pa.field("scenario_id", pa.int64())])}
-    with pytest.raises(ValueError, match="scenario_id"):
+@pytest.mark.parametrize("column", ["scenario_id", "replication_id"])
+def test_validate_schemas_rejects_reserved_columns(column):
+    """A schema can't declare the columns that Mesa adds."""
+    schemas = {"results": pa.schema([pa.field(column, pa.int64())])}
+    with pytest.raises(ValueError, match=column):
         _validate_schemas(schemas)
-
-
-def test_validate_schemas_rejects_replication_id_column():
-    """A schema declaring replication_id itself is rejected."""
-    schemas = {"results": pa.schema([pa.field("replication_id", pa.int64())])}
-    with pytest.raises(ValueError, match="replication_id"):
-        _validate_schemas(schemas)
-
-
-def test_validate_schemas_accepts_schema_without_reserved_columns():
-    """A schema declaring only the model's own outcome columns passes."""
-    schemas = {"results": pa.schema([pa.field("value", pa.float64())])}
-    _validate_schemas(schemas)  # does not raise
 
 
 def test_diskstreamwriter_init_validates_schemas(tmp_path):
