@@ -247,6 +247,20 @@ def test_boid_isolated_boids_move_at_configured_speed():
         assert np.linalg.norm(delta) == pytest.approx(boid.speed)
 
 
+def test_boid_turns_away_from_a_close_boid():
+    """Separation is strong enough to work, also in a large flock."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=22))
+    boid, close, *flock = model.agents
+    boid.position, close.position = (50, 50), (51, 50)
+    for i, other in enumerate(flock):
+        other.position = (55 if i % 2 else 45, 50)
+    for other in model.agents:
+        other.direction[:] = (0, 1)
+
+    boid.step()
+    assert boid.direction[0] < -0.1
+
+
 def test_pd_grid_first_step_copies_best_neighbor():
     """The first strategy update should follow the starting moves' payoffs."""
     model = PdGrid(
