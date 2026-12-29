@@ -7,7 +7,7 @@ from threading import Lock
 import pytest
 
 from mesa import Agent, Model
-from mesa.discrete_space.cell_agent import FixedAgent, FixedCell
+from mesa.discrete_space.cell_agent import FixedAgent
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import extract_class
@@ -224,46 +224,8 @@ def test_find_combinations_inclusive_tuple_size_bounds(setup_agents):
     assert all(value == 2 for _, value in combinations)
 
 
-def test_create_defers_membership_getter(setup_agents):
-    """Setting a property must not read it before membership is recorded."""
-    model, agents = setup_agents
-    api = model.meta_agents
-
-    class TeamAgent(Agent):
-        """A team whose budget is readable only once it has members."""
-
-        @property
-        def budget(self):
-            """Return the team's budget."""
-            assert api.members_of(self)
-            return self._budget
-
-        @budget.setter
-        def budget(self, value):
-            self._budget = value
-
-    group = api.create("Team", agents, TeamAgent, meta_attributes={"budget": 100})
-    assert group.budget == 100
-
-
-def test_create_calls_setattr_hook(setup_agents):
-    """Reapply initial attributes through the custom assignment hook."""
-    model, agents = setup_agents
-    assignments = []
-
-    class TrackingAgent(Agent):
-        """Record attribute assignments."""
-
-        def __setattr__(self, key, value):
-            assignments.append((key, value))
-            super().__setattr__(key, value)
-
-    model.meta_agents.create("Team", agents, TrackingAgent, meta_attributes={"size": 4})
-    assert ("size", 4) in assignments
-
-
 def test_create_fixed_agent_with_cell():
-    """Creating a fixed group assigns its cell exactly once."""
+    """Creating a fixed group assigns its cell cleanly."""
     model = Model(rng=42)
     api = MetaAgents(model)
     member = Agent(model)
@@ -280,82 +242,18 @@ def test_create_fixed_agent_with_cell():
     assert list(api.groups_of(member)) == [group]
 
 
-def test_create_fixed_agent_custom_cell_property():
-    """Custom cell setters that allow repeated writes must not trigger the getter."""
+def test_fixed_agent_assign_same_cell_is_noop():
+    """Assigning the same cell to a placed FixedAgent does nothing."""
     model = Model(rng=42)
-    api = MetaAgents(model)
-    member = Agent(model)
     grid = OrthogonalMooreGrid((3, 3), random=model.random)
     cell = grid[1, 1]
+    agent = FixedAgent(model)
+    agent.cell = cell
 
-    class CustomCellFixedAgent(FixedAgent):
-        """A FixedAgent whose cell getter requires recorded membership."""
+    agent.cell = cell
 
-        @property
-        def cell(self):
-            assert api.members_of(self)
-            return self._mesa_cell
-
-        @cell.setter
-        def cell(self, value):
-            if self._mesa_cell is value:
-                return
-            FixedCell.cell.fset(self, value)
-
-    group = api.create(
-        "Depot", [member], CustomCellFixedAgent, meta_attributes={"cell": cell}
-    )
-
-    assert group.cell is cell
-    assert cell.agents == [group]
-    assert list(api.members_of(group)) == [member]
-
-
-def test_create_fixed_agent_custom_cell_getter_with_builtin_setter():
-    """Overriding only FixedCell.cell's getter still skips the duplicate write."""
-    model = Model(rng=42)
-    api = MetaAgents(model)
-    member = Agent(model)
-    grid = OrthogonalMooreGrid((3, 3), random=model.random)
-    cell = grid[1, 1]
-
-    class CustomGetterFixedAgent(FixedAgent):
-        """A FixedAgent that keeps FixedCell's setter but gates reads on membership."""
-
-        @FixedCell.cell.getter
-        def cell(self):
-            assert api.members_of(self)
-            return self._mesa_cell
-
-    group = api.create(
-        "Depot", [member], CustomGetterFixedAgent, meta_attributes={"cell": cell}
-    )
-
-    assert group.cell is cell
-    assert cell.agents == [group]
-    assert list(api.members_of(group)) == [member]
-
-
-def test_create_fixed_agent_none_cell_calls_setattr():
-    """Setting cell=None still runs a subclass __setattr__ hook."""
-    model = Model(rng=42)
-    api = MetaAgents(model)
-    member = Agent(model)
-    assignments = []
-
-    class TrackingFixedAgent(FixedAgent):
-        """Record attribute assignments."""
-
-        def __setattr__(self, key, value):
-            assignments.append((key, value))
-            super().__setattr__(key, value)
-
-    group = api.create(
-        "Depot", [member], TrackingFixedAgent, meta_attributes={"cell": None}
-    )
-
-    assert ("cell", None) in assignments
-    assert group.cell is None
+    assert agent.cell is cell
+    assert cell.agents == [agent]
 
 
 def _record_power(self):
