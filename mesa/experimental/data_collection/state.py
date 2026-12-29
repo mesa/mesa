@@ -321,12 +321,20 @@ class BaseState(abc.ABC):
         self._closed = True
 
 
-def _read_value(value: Any, time: float) -> Any:
-    """Return what a ContinuousValue is at the given time, and other values as they are."""
-    if not isinstance(value, ContinuousValue):
-        return value
-    # A recording time can be just before the model time through rounding
-    return value.value_at(max(time, value.model.time))
+def _read_values(
+    columns: dict[str, Any], fields: set[str], time: float
+) -> dict[str, Any]:
+    """Return the columns, with each ContinuousValue in the fields read at the time."""
+    return columns | {
+        name: [
+            # A recording time can be just before the model time through rounding
+            value.value_at(max(time, value.model.time))
+            if isinstance(value, ContinuousValue)
+            else value
+            for value in columns[name]
+        ]
+        for name in fields
+    }
 
 
 class _AttributeState(BaseState):
@@ -339,18 +347,28 @@ class _AttributeState(BaseState):
     def __init__(self, name, *, fields=None, schema=None):
         super().__init__(name, fields=fields, schema=schema)
         self._collector = operator.attrgetter(*self.columns)
+        self._continuous_fields: set[str] = set()  # those seen with a ContinuousValue
 
     def take_snapshot(self, time: float) -> Snapshot:
         """Return a snapshot of the state at the given time."""
         self._check_closed()
         columns = self._collect_columns()
-        for name, values in columns.items():
-            # Checking each type once keeps this cheap for all other fields
-            if any(
-                issubclass(kind, ContinuousValue) for kind in set(map(type, values))
-            ):
-                columns[name] = [_read_value(value, time) for value in values]
-        return self._build_snapshot(time, columns)
+        try:
+            return self._build_snapshot(
+                time, _read_values(columns, self._continuous_fields, time)
+            )
+        except TypeError:
+            # Only look for a ContinuousValue in a field that can't be stored, and
+            # remember the field, so that other fields never need to be checked
+            found = {
+                name
+                for name, values in columns.items()
+                if any(isinstance(value, ContinuousValue) for value in values)
+            }
+            if found <= self._continuous_fields:
+                raise
+            self._continuous_fields |= found
+        return self._build_snapshot(time, _read_values(columns, found, time))
 
     def close(self):
         """Close the state."""
