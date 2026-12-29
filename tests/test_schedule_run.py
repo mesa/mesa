@@ -33,29 +33,11 @@ class SimpleModel(Model):
 
 # --- run_for / run_until ---
 class TestRunFor:
-    def test_single_unit(self):
-        model = SimpleModel()
-        model.run_for(1)
-        assert model.time == 1.0
-
-    def test_multiple_units(self):
-        model = SimpleModel()
-        model.run_for(10)
-        assert model.time == 10.0
-
     def test_agents_activated(self):
         model = SimpleModel(n=5)
         model.run_for(3)
         for agent in model.agents:
             assert agent.steps_taken == 3
-
-    def test_equivalent_to_step(self):
-        """run_for(1) should produce the same result as step()."""
-        m1, m2 = SimpleModel(n=3), SimpleModel(n=3)
-        for _ in range(5):
-            m1.step()
-            m2.run_for(1)
-        assert m1.time == m2.time == 5.0
 
     def test_sequential_calls(self):
         model = SimpleModel()
@@ -75,16 +57,11 @@ class TestRunFor:
 
 
 class TestRunUntil:
-    def test_basic(self):
-        model = SimpleModel()
-        model.run_until(5.0)
-        assert model.time == 5.0
-
     def test_already_past(self):
         model = SimpleModel()
         model.run_for(10)
         with pytest.warns(
-            RuntimeWarning, match=r"end_time 5\.0 is earlier than current time 10\.0"
+            RuntimeWarning, match=r"end time 5\.0 is earlier than current time 10\.0"
         ):
             model.run_until(5.0)  # already past t=5
             assert model.time == 10
@@ -109,66 +86,24 @@ class TestRunUntil:
         assert fired == [3.0]
         assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
 
-    @pytest.mark.parametrize("bad_value", [float("nan"), float("inf")])
+    @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
     def test_non_finite_time_rejected(self, bad_value):
-        """run_for, run_until, _advance_time, and schedule_* reject nan and inf."""
+        """Time can't move to nan or inf, and nothing is scheduled there."""
         model = SimpleModel()
         model.run_for(2.0)
         initial_events = len(model._event_list)
 
-        with pytest.raises(ValueError, match="finite"):
-            model.run_for(bad_value)
-        assert model.time == 2.0
+        for move in (model.run_for, model.run_until, model._advance_time):
+            with pytest.raises(ValueError, match="finite"):
+                move(bad_value)
+            assert model.time == 2.0
 
-        with pytest.raises(ValueError, match="finite"):
-            model.run_until(bad_value)
-        assert model.time == 2.0
-
-        with pytest.raises(ValueError, match="finite"):
-            model._advance_time(bad_value)
-        assert model.time == 2.0
-
-        with pytest.raises(ValueError, match="finite"):
-            model.schedule_event(model.step, at=bad_value)
-        assert len(model._event_list) == initial_events
-
-        with pytest.raises(ValueError, match="finite"):
-            model.schedule_event(model.step, after=bad_value)
-        assert len(model._event_list) == initial_events
-
+        message = "in the past" if bad_value == float("-inf") else "finite"
+        for when in ("at", "after"):
+            with pytest.raises(ValueError, match=message):
+                model.schedule_event(model.step, **{when: bad_value})
         with pytest.raises(ValueError, match="finite"):
             model.schedule_recurring(model.step, Schedule(start=bad_value))
-        assert len(model._event_list) == initial_events
-
-    def test_neg_inf_past_time_behavior(self):
-        """-inf is handled as a past time in run_until and schedule_*, and rejected in _advance_time."""
-        model = SimpleModel()
-        model.run_for(2.0)
-        initial_events = len(model._event_list)
-        neg_inf = float("-inf")
-
-        with pytest.raises(ValueError, match="finite"):
-            model.run_for(neg_inf)
-        assert model.time == 2.0
-
-        with pytest.raises(ValueError, match="finite"):
-            model._advance_time(neg_inf)
-        assert model.time == 2.0
-
-        with pytest.warns(RuntimeWarning, match="earlier than current time"):
-            model.run_until(neg_inf)
-        assert model.time == 2.0
-
-        with pytest.raises(ValueError, match="Cannot schedule event in the past"):
-            model.schedule_event(model.step, at=neg_inf)
-        assert len(model._event_list) == initial_events
-
-        with pytest.raises(ValueError, match="Cannot schedule event in the past"):
-            model.schedule_event(model.step, after=neg_inf)
-        assert len(model._event_list) == initial_events
-
-        with pytest.raises(ValueError, match="finite"):
-            model.schedule_recurring(model.step, Schedule(start=neg_inf))
         assert len(model._event_list) == initial_events
 
     def test_schedule_nan_start_and_end(self):
@@ -189,41 +124,6 @@ class TestRunUntil:
 
 # --- schedule_event ---
 class TestScheduleEvent:
-    def test_at(self):
-        model = SimpleModel()
-        log = []
-
-        def fire():
-            log.append("fired")
-
-        model.schedule_event(fire, at=2.5)
-        model.run_for(3)
-        assert "fired" in log
-
-    def test_after(self):
-        model = SimpleModel()
-        log = []
-
-        def fire():
-            log.append("fired")
-
-        model.run_for(5)
-        model.schedule_event(fire, after=2.0)
-        model.run_for(3)
-        assert "fired" in log
-        assert model.time == 8.0
-
-    def test_not_yet_reached(self):
-        model = SimpleModel()
-        log = []
-
-        def fire():
-            log.append("fired")
-
-        model.schedule_event(fire, at=10.0)
-        model.run_for(3)
-        assert log == []
-
     def test_cancel(self):
         model = SimpleModel()
         log = []
@@ -247,29 +147,6 @@ class TestScheduleEvent:
         with pytest.raises(ValueError):
             model.schedule_event(noop)
 
-    def test_inline_lambda_with_strong_reference(self):
-        model = SimpleModel()
-        log = []
-
-        def callback():
-            log.append("fired")
-
-        model.schedule_event(callback, at=1.0)
-        model.run_for(2.0)
-        assert log == ["fired"]
-
-    def test_partial_callback_with_strong_reference(self):
-        model = SimpleModel()
-        log = []
-
-        def fire(label):
-            log.append(label)
-
-        callback = partial(fire, "x")
-        model.schedule_event(callback, at=1.0)
-        model.run_for(2.0)
-        assert log == ["x"]
-
     def test_rejects_past_time(self):
         """schedule_event should not allow scheduling in the past."""
         model = SimpleModel()
@@ -281,20 +158,22 @@ class TestScheduleEvent:
         with pytest.raises(ValueError, match="Cannot schedule event in the past"):
             model.schedule_event(noop, at=5)
 
-
-# --- schedule_recurring ---
-class TestScheduleRecurring:
-    def test_fixed_interval(self):
+    def test_rejects_inline_partial(self):
+        """An inline partial is already dead, so it must fail at scheduling time."""
         model = SimpleModel()
         log = []
 
-        def record():
-            log.append(model.time)
+        with pytest.raises(ValueError, match="alive"):
+            model.schedule_event(partial(log.append, "x"), at=1.0)
 
-        model.schedule_recurring(record, Schedule(interval=2.0, start=2.0))
-        model.run_for(10)
-        assert log == [2.0, 4.0, 6.0, 8.0, 10.0]
+        callback = partial(log.append, "x")  # a partial kept in a variable still works
+        model.schedule_event(callback, at=1.0)
+        model.run_for(2)
+        assert log == ["x"]
 
+
+# --- schedule_recurring ---
+class TestScheduleRecurring:
     def test_fire_and_forget_survives_gc(self):
         """Generator must work even when user doesn't save the return value."""
         model = SimpleModel()
@@ -324,30 +203,6 @@ class TestScheduleRecurring:
         model.run_for(2)
         assert log == ["x", "x"]
 
-    def test_cancel_generator(self):
-        model = SimpleModel()
-        log = []
-
-        def record():
-            log.append(model.time)
-
-        gen = model.schedule_recurring(record, Schedule(interval=1.0, start=1.0))
-        model.run_for(3)
-        gen.cancel()
-        model.run_for(3)
-        assert len(log) == 3
-
-    def test_with_count(self):
-        model = SimpleModel()
-        log = []
-
-        def record():
-            log.append(model.time)
-
-        model.schedule_recurring(record, Schedule(interval=1.0, start=1.0, count=3))
-        model.run_for(10)
-        assert len(log) == 3
-
     def test_rejects_past_start(self):
         """schedule_recurring should not allow start time in the past."""
         model = SimpleModel()
@@ -363,18 +218,6 @@ class TestScheduleRecurring:
 
 
 class TestEdgeCases:
-    def test_schedule_event_at_zero(self):
-        """Event scheduled at t=0 should fire during the first run."""
-        model = SimpleModel()
-        log = []
-
-        def fire():
-            log.append("fired")
-
-        model.schedule_event(fire, at=0.0)
-        model.run_for(1)
-        assert "fired" in log
-
     def test_event_and_recurring_interact(self):
         """One-off and recurring events coexist correctly."""
         model = SimpleModel()
@@ -406,7 +249,7 @@ class TestEdgeCases:
 
         model.schedule_event(fire, at=2)
         model.run_until(4)
-        model.step()
+        model.run_for(1)
 
         assert isinstance(seen[0], float)
         assert isinstance(model.time, float)

@@ -11,9 +11,9 @@ The model payoff table is:
 | **Cooperate** | 1, 1      | 0, D  |
 | **Defect**    | D, 0      | 0, 0  |
 
-Where *D* is the defection bonus, generally set higher than 1. In these runs, the defection bonus is set to $D=1.6$.
+Where *D* is the defection bonus, generally set higher than 1. In these runs, the defection bonus is set to $D=1.4$. The [original NetLogo model](https://ccl.northwestern.edu/netlogo/models/Prisoner%27sDilemmaBasicEvolutionary) uses $D=1.59$, starts with two thirds of the agents cooperating instead of half, and scores each round separately instead of adding up the scores.
 
-The Demographic Prisoner's Dilemma demonstrates how simple rules can lead to the emergence of widespread cooperation, despite the Defection strategy dominating each individual interaction game. However, it is also interesting for another reason: it is known to be sensitive to the activation regime employed in it.
+The Demographic Prisoner's Dilemma demonstrates how simple rules can lead to the emergence of widespread cooperation, despite the Defection strategy dominating each individual interaction game. However, it is also interesting for another reason: it is known to be sensitive to the activation regime employed in it. With the default regime, Simultaneous, cooperation recovers after a sharp drop in the first steps and spreads over most of the grid. With Random activation it sometimes dies out within a few steps, and with Sequential activation it often does.
 
 ## How to Run
 
@@ -36,7 +36,7 @@ Open the displayed local URL in your browser.
 
 This model is adapted from:
 
-Wilensky, U. (2002). NetLogo PD Basic Evolutionary model. http://ccl.northwestern.edu/netlogo/models/PDBasicEvolutionary. Center for Connected Learning and Computer-Based Modeling, Northwestern University, Evanston, IL.
+Wilensky, U. (2002). NetLogo Prisoner's Dilemma Basic Evolutionary model. https://ccl.northwestern.edu/netlogo/models/Prisoner%27sDilemmaBasicEvolutionary. Center for Connected Learning and Computer-Based Modeling, Northwestern University, Evanston, IL.
 
 The Demographic Prisoner's Dilemma originates from:
 

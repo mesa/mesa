@@ -1,6 +1,6 @@
 import solara
 
-from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
+from mesa.examples.advanced.wolf_sheep.agents import Animal, GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheep, WolfSheepScenario
 from mesa.visualization import (
     CommandConsole,
@@ -32,6 +32,13 @@ def wolf_sheep_portrayal(agent):
         else:
             portrayal.update(("color", "tab:brown"))
         portrayal.update(("marker", "s"), ("size", 125), ("zorder", 1))
+
+    if isinstance(agent, Animal):
+        # Draw animals at their exact position in the meadow, not in the middle of
+        # their grid cell. On the plot, cell (0, 0) goes from -0.5 to 0.5.
+        grid = agent.model.grid
+        x, y = (agent.position - grid.origin) / grid.cell_size - 0.5
+        portrayal.update(("x", x), ("y", y))
 
     return portrayal
 

@@ -205,7 +205,9 @@ class MetaAgents:
             The group agent (newly created or existing).
 
         Raises:
-            TypeError: If an initial member is not an ``Agent``.
+            TypeError: If an initial member is not an ``Agent`` or a value in
+                ``meta_methods`` is not callable. Both checks happen before
+                creating or updating a group.
             ValueError: If an initial member is not registered in the model.
 
         Examples:
@@ -256,6 +258,12 @@ class MetaAgents:
 
         for agent in agents:
             self._validate_agent(agent, role="member")
+
+        for name, method in (meta_methods or {}).items():
+            if not callable(method):
+                raise TypeError(
+                    f"meta_methods[{name!r}] must be callable, got {type(method).__name__}"
+                )
 
         meta_agent = _create_meta_agent_instance(
             self.model,

@@ -29,9 +29,9 @@ class VirusOnNetwork(Model):
 
     def __init__(
         self,
-        num_nodes=10,
+        num_nodes=50,
         avg_node_degree=3,
-        initial_outbreak_size=1,
+        initial_outbreak_size=3,
         virus_spread_chance=0.4,
         virus_check_frequency=0.4,
         recovery_chance=0.3,

@@ -15,7 +15,7 @@ environmental conditions.
 from __future__ import annotations
 
 from random import Random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, ClassVar
 from weakref import WeakSet
 
 import numpy as np
@@ -38,7 +38,11 @@ class Cell:
     """The cell represents a position in a discrete space.
 
     Attributes:
-        coordinate (Coordinate) : the logical position(or index) of the cell in the discrete space
+        coordinate (Coordinate) : the logical position (or index) of the cell in the discrete space. It says
+            which cell this is, and ``space[cell.coordinate]`` is the cell.
+        layer_index (tuple[int, ...] | int): where the values of the cell are in a property layer, so
+            ``space.heat[cell.layer_index]``. The space sets it, and a cell that isn't in a space doesn't
+            have it.
         position (np.ndarray | None): the physical position of the cell in the discrete space
         agents (List[Agent]): the agents occupying the cell
         capacity (int): the maximum number of agents that can simultaneously occupy the cell
@@ -49,7 +53,6 @@ class Cell:
     __slots__ = [
         "__weakref__",
         "_agents",
-        "_directions",  # built on first use from connections, see directions
         "_empty",
         "_neighborhood_cache",
         "_neighborhood_radius1",
@@ -57,9 +60,18 @@ class Cell:
         "capacity",
         "connections",
         "coordinate",  # Logical index
-        "properties",
+        "layer_index",  # Set by the space, see DiscreteSpace._register_cell
         "random",
     ]
+
+    # The cells of the space by coordinate. Only set on the class that a restored
+    # space makes for its cells, see DiscreteSpace.__setstate__.
+    _restored_cells: ClassVar[dict[Any, Cell] | None] = None
+
+    # The cells with cached neighborhoods. Each space has its own set, on the class
+    # it makes for its cells, so models in different threads don't share one. The
+    # references are weak, so the set doesn't keep the cells or their model alive.
+    _cells_with_cache: ClassVar[WeakSet[Cell]] = WeakSet()
 
     @property
     def empty(self) -> bool:  # noqa: D102
@@ -69,38 +81,16 @@ class Cell:
     def empty(self, value: bool) -> None:
         self._empty = value
 
-    # How a grid maps cell coordinates to positions. Grid sets these on the cell
-    # class it creates, so cells need no reference to their space.
-    _mesa_scale = None
-    _mesa_offset = None
-
-    # The relative offsets of a grid's neighbors, its dimensions and whether it
-    # wraps. Grid sets these on the cell class it creates. Cells use them to work
-    # out which neighbor lies in which direction. Offsets is a tuple of offset
-    # lists: one list, or, for a hex grid, one list per row parity.
-    _mesa_offsets = None
-    _mesa_dimensions = None
-    _mesa_torus = False
-
     @property
     def position(self) -> np.ndarray:
         """Get the physical position of the cell.
-
-        For grid cells this is the center of the cell.
 
         Returns:
             np.ndarray: Physical position of the cell
         """
         if self._position is not None:
             return self._position
-        position = np.asarray(self.coordinate, dtype=float)
-        scale = self._mesa_scale
-        if scale is not None:
-            # Grid cell: computed on first use, so cellular automata never pay for it
-            position = (position + 0.5) * scale + self._mesa_offset
-            position.flags.writeable = False
-            self._position = position
-        return position
+        return np.asarray(self.coordinate, dtype=float)
 
     def __init__(
         self,
@@ -126,38 +116,65 @@ class Cell:
             position.flags.writeable = False
         self._position = position  # Physical position
         self.connections: dict[Coordinate, Cell] = {}
-        self._directions: dict[Coordinate, Cell] | None = None
         self._agents: list[
             CellAgent
         ] = []  # TODO:: change to AgentSet or weakrefs? (neither is very performant, )
         self._empty: bool = True  # a freshly created cell holds no agents
         self.capacity: int | None = capacity
-        self.properties: dict[
-            Coordinate, object
-        ] = {}  # fixme still used by voronoi mesh
         self.random = random
         self._neighborhood_cache: dict[tuple[int, bool], CellCollection[Cell]] = {}
         self._neighborhood_radius1: CellCollection[Cell] | None = None
 
     def connect(self, other: Cell) -> None:
-        """Connects this cell to another cell.
+        """Connect this cell and another cell to each other.
 
-        Connections are keyed by the coordinate of the other cell.
+        Connections are keyed by the coordinate of the other cell. If the cells are
+        in a space, use its ``add_connection``, which also checks that they are.
 
         Args:
             other (Cell): other cell to connect to
 
+        Raises:
+            ValueError: If ``other`` is this cell itself, or if one of the cells is
+                already connected to another cell with the same coordinate.
+
         """
-        self._clear_cache()
-        self.connections[other.coordinate] = other
+        if other is self:
+            raise ValueError(f"{self} can't be connected to itself.")
+        # Replacing a neighbor would leave that one connected in one direction only
+        for cell, neighbor in ((self, other), (other, self)):
+            if cell.connections.get(neighbor.coordinate, neighbor) is not neighbor:
+                raise ValueError(
+                    f"{cell} is already connected to another cell with the coordinate "
+                    f"{neighbor.coordinate}."
+                )
+        self._connect_one_way(other)
+        other._connect_one_way(self)
 
     def disconnect(self, other: Cell) -> None:
-        """Disconnects this cell from another cell.
+        """Remove the connection between this cell and another cell.
 
         Args:
             other (Cell): other cell to remove from connections
 
+        Raises:
+            ConnectionMissingException: If the cells are not connected.
+
         """
+        self._disconnect_one_way(other)
+        if other is not self:  # the graph of a network can have self-loops
+            other._disconnect_one_way(self)
+
+    def _connect_one_way(self, other: Cell) -> None:
+        """Make another cell a neighbor of this one, but not the other way around.
+
+        For a space that connects its cells one by one, and for directed networks.
+        """
+        self._clear_cache()
+        self.connections[other.coordinate] = other
+
+    def _disconnect_one_way(self, other: Cell) -> None:
+        """Remove another cell from the neighbors of this one only."""
         if self.connections.get(other.coordinate) is not other:
             raise ConnectionMissingException(self, other)
 
@@ -215,51 +232,6 @@ class Cell:
         return f"Cell({self.coordinate}, {self.agents})"
 
     @property
-    def directions(self) -> dict[Coordinate, Cell]:
-        """Returns the neighbors of a grid cell, keyed by their direction.
-
-        A direction is the offset from this cell to the neighbor, such as
-        ``(0, 1)``. On a torus, the neighbor across the edge is included. A
-        connection that is not one of the grid's offsets has no direction.
-
-        The mapping is built on first use and rebuilt after the connections of
-        this cell change.
-
-        Raises:
-            AttributeError: if the cell is not part of a grid, so that
-                ``hasattr(cell, "directions")`` is False for such a cell.
-        """
-        if self._directions is None:
-            self._directions = self._build_directions()
-        return self._directions
-
-    def _build_directions(self) -> dict[Coordinate, Cell]:
-        offsets = self._mesa_offsets
-        if offsets is None:
-            raise AttributeError(
-                f"{type(self).__name__} has no directions: directions are only "
-                "defined for cells in a grid."
-            )
-        coordinate = self.coordinate
-        # hex grids have different offsets for even and odd rows
-        offsets = (
-            offsets[0] if len(offsets) == 1 else offsets[coordinate[1] % len(offsets)]
-        )
-        dimensions = self._mesa_dimensions
-        torus = self._mesa_torus
-        connections = self.connections
-
-        directions = {}
-        for offset in offsets:
-            target = tuple(c + d for c, d in zip(coordinate, offset))
-            if torus:
-                target = tuple(t % n for t, n in zip(target, dimensions))
-            neighbor = connections.get(target)
-            if neighbor is not None:
-                directions[offset] = neighbor
-        return directions
-
-    @property
     def neighborhood(self) -> CellCollection[Cell]:
         """Returns the direct neighborhood of the cell.
 
@@ -269,7 +241,7 @@ class Cell:
         if neighborhood is None:
             neighborhood = self._create_neighborhood(1, False)
             self._neighborhood_radius1 = neighborhood
-            _ACTIVE_NEIGHBORHOOD_CELLS.add(self)
+            self._cells_with_cache.add(self)
 
         return neighborhood
 
@@ -306,7 +278,7 @@ class Cell:
         except KeyError:
             neighborhood = self._create_neighborhood(radius, include_center)
             self._neighborhood_cache[cache_key] = neighborhood
-            _ACTIVE_NEIGHBORHOOD_CELLS.add(self)
+            self._cells_with_cache.add(self)
             return neighborhood
 
     def _neighborhood(
@@ -374,7 +346,6 @@ class Cell:
         state[1]["connections"] = {
             key: neighbor.coordinate for key, neighbor in self.connections.items()
         }
-        state[1]["_directions"] = None  # rebuilt on first use
         return state
 
     def __setstate__(self, state):
@@ -391,25 +362,28 @@ class Cell:
         if self._position is not None:
             self._position.flags.writeable = False
 
+        # A copy that starts at this cell reaches the space through an agent in the
+        # cell, so the space was restored first and couldn't connect this cell yet.
+        if self._restored_cells is not None:
+            self._restore_connections(self._restored_cells)
+
+    def _restore_connections(self, cells: dict[Any, Cell]) -> None:
+        """Replace the coordinates in the connections by the cells themselves."""
+        self.connections = {
+            key: cells[coordinate] for key, coordinate in self.connections.items()
+        }
+
     def _clear_cache(self) -> None:
-        """Invalidate all live neighborhood caches after a topology change.
+        """Clear all cached neighborhoods of the space after a topology change.
 
-        The weak registry tracks cells with populated caches without retaining
-        them. Cached CellCollections may hold strong references to neighboring
-        cells, but those references belong to the cell object graph rather than
-        making the global registry a root for that graph. The directions of this
-        cell are derived from its own connections, so only those are reset here.
+        A neighborhood with a larger radius can change by a connection between two
+        other cells, so it isn't enough to clear those of this cell.
         """
-        self._directions = None
-
-        if not _ACTIVE_NEIGHBORHOOD_CELLS:
+        cells = self._cells_with_cache
+        if not cells:
             return
 
-        for cell in _ACTIVE_NEIGHBORHOOD_CELLS:
+        for cell in cells:
             cell._neighborhood_cache.clear()
             cell._neighborhood_radius1 = None
-        _ACTIVE_NEIGHBORHOOD_CELLS.clear()
-
-
-# Weak references avoid making this registry a root for Cells or their models.
-_ACTIVE_NEIGHBORHOOD_CELLS: WeakSet[Cell] = WeakSet()
+        cells.clear()

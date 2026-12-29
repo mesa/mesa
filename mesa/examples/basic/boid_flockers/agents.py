@@ -33,7 +33,7 @@ class Boid(ContinuousSpaceAgent):
         vision=1,
         separation=1,
         cohere=0.03,
-        separate=0.015,
+        separate=0.4,
         match=0.05,
     ):
         """Create a new Boid flocker agent.
@@ -45,7 +45,7 @@ class Boid(ContinuousSpaceAgent):
             vision: Radius to look around for nearby Boids
             separation: Minimum distance to maintain from other Boids
             cohere: Relative importance of matching neighbors' positions (default: 0.03)
-            separate: Relative importance of avoiding close neighbors (default: 0.015)
+            separate: Relative importance of avoiding close neighbors (default: 0.4)
             match: Relative importance of matching neighbors' directions (default: 0.05)
         """
         super().__init__(model, space, position=position)
@@ -71,17 +71,20 @@ class Boid(ContinuousSpaceAgent):
         delta = self.space.calculate_difference_vector(self.position, agents=neighbors)
 
         cohere_vector = delta.sum(axis=0) * self.cohere_factor
+        # Relative to the separation, so a larger one doesn't also push harder
         separation_vector = (
-            -1 * delta[distances < self.separation].sum(axis=0) * self.separate_factor
+            -1
+            * (delta[distances < self.separation] / self.separation).sum(axis=0)
+            * self.separate_factor
         )
         match_vector = (
             np.asarray([n.direction for n in neighbors]).sum(axis=0) * self.match_factor
         )
 
         # Update direction based on the three behaviors
-        self.direction += (cohere_vector + separation_vector + match_vector) / len(
-            neighbors
-        )
+        self.direction += (cohere_vector + match_vector) / len(neighbors)
+        # Not averaged, as that would weaken separation in larger flocks
+        self.direction += separation_vector
 
         # Normalize direction vector
         self.direction /= np.linalg.norm(self.direction)
