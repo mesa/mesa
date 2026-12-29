@@ -64,8 +64,13 @@ class AgentMissingException(MesaException):
         super().__init__(f"Agent {agent.unique_id} is not in cell {coordinate}.")
 
 
-class CellMissingException(SpaceException):
-    """Raised when attempting to access or remove a cell that does not exist."""
+class CellMissingException(SpaceException, KeyError):  # noqa: N818
+    """Raised when attempting to access or remove a cell that does not exist.
+
+    It is also a KeyError, as looking up a cell works like looking up a key.
+    """
+
+    __str__ = Exception.__str__  # KeyError puts quotes around the message
 
     def __init__(self, coordinate):
         """Initialize the exception.

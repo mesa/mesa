@@ -7,6 +7,7 @@ This is Epstein & Axtell's Sugarscape model with Traders, a detailed description
 Chapter four of *Growing Artificial Societies: Social Science from the Bottom Up (1996)*.
 <!-- vale Google.WordList = YES -->
 The model shows an emergent price equilibrium can happen via a decentralized dynamics.
+The *Price Spread* plot next to the map shows this: it is the standard deviation of the logarithm of all trade prices in a step, and after a rise in the first steps it falls as the traders' prices converge.
 
 This code generally matches the code in the Complexity Explorer Tutorial, but in `.py` instead of `.ipynb` format.
 
@@ -16,7 +17,7 @@ This code generally matches the code in the Complexity Explorer Tutorial, but in
   The interactive view shows the sugar layer in blue and the spice layer in red.
 - **Traders**: Trader agents have the following attributes: (1) metabolism for sugar, (2) metabolism for spice, (3) vision,
   (4) initial sugar endowment and (5) initial spice endowment. They traverse the landscape harvesting sugar and spice and
-trading with other agents. If they run out of sugar or spice then they are removed from the model. (red circle if you do the interactive run)
+trading with other agents. If they run out of sugar or spice then they are removed from the model. (black circle if you do the interactive run)
 
 The trader agents traverse the landscape according to rule **M**:
 - Look out as far as vision permits in the four principal lattice directions and identify the unoccupied site(s).
@@ -58,7 +59,7 @@ Open the displayed local URL in your browser.
 ## Files
 
 * `model.py`: The Sugarscape Constant Growback with Traders model.
-* `agents.py`: Defines the Trader agent class and the Resource agent class which contains an amount of sugar and spice.
+* `agents.py`: Defines the Trader agent class. Sugar and spice are property layers of the grid, see `model.py`.
 * `app.py`: Runs a visualization server via Solara (`solara run app.py`).
 * `sugar-map.txt`: Provides sugar and spice landscape in raster type format.
 

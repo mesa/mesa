@@ -28,10 +28,10 @@ model_params = {
     },
     "n": {
         "type": "SliderInt",
-        "value": 50,
+        "value": 100,
         "label": "Number of agents:",
         "min": 10,
-        "max": 100,
+        "max": 200,
         "step": 1,
     },
     "width": 10,
@@ -39,14 +39,7 @@ model_params = {
 }
 
 
-model = BoltzmannWealth(
-    scenario=BoltzmannScenario(
-        rng=42,
-        n=50,
-        width=10,
-        height=10,
-    )
-)
+model = BoltzmannWealth(scenario=BoltzmannScenario(rng=42))
 
 # The SpaceRenderer is responsible for drawing the model's space and agents.
 # It builds the visualization in layers, first drawing the grid structure,

@@ -43,12 +43,20 @@ def _reset_disk_writer_registry():
     disk_writer._REGISTRY_PID = None
 
 
-class _DummyRecorder:
-    def get_all_dataframes(self):
-        return {"results": pd.DataFrame({"x": [1]})}
+class _DummyDataset:
+    """Gives a fixed table, in place of a recorded dataset."""
 
-    def get_table_dataframe(self, key):
-        return pd.DataFrame({"x": [1]})
+    def __init__(self, table):
+        self._table = table
+
+    def to_pandas(self):
+        return self._table
+
+
+class _DummyRecorder:
+    @property
+    def datasets(self):
+        return {"results": _DummyDataset(pd.DataFrame({"x": [1]}))}
 
 
 class _DummyModel(Model):
@@ -72,7 +80,8 @@ class _RunFailModel(Model):
 
 
 class _FailingRecorder:
-    def get_all_dataframes(self):
+    @property
+    def datasets(self):
         raise RuntimeError("extraction failed")
 
 
@@ -132,11 +141,10 @@ class _VariableRowsRecorder:
     def __init__(self, n_rows):
         self._n_rows = n_rows
 
-    def get_all_dataframes(self):
-        return {"results": pd.DataFrame({"value": list(range(self._n_rows))})}
-
-    def get_table_dataframe(self, key):
-        return self.get_all_dataframes()[key]
+    @property
+    def datasets(self):
+        table = pd.DataFrame({"value": list(range(self._n_rows))})
+        return {"results": _DummyDataset(table)}
 
 
 class _VariableRowsModel(Model):
