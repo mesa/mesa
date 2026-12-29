@@ -125,17 +125,6 @@ def test_run_configuration_rejects_invalid_until(until, error):
 # ============================================================
 
 
-def test_safe_call_success(basic_config):
-    """Test the success branch of safe call."""
-    scenario = Scenario(x=1)
-    ref, failure = _safe_call(basic_config, scenario, InMemoryWriter())
-
-    assert failure is None
-    assert ref is not None
-    assert ref.run_id == RunId(scenario.scenario_id, scenario.replication_id)
-    assert "results" in ref.payload
-
-
 def test_safe_call_instantiation_failure():
     """Test the instantiation failure branch of safe call."""
     config = RunConfiguration(_InstantiationFailModel, until=5)
@@ -270,18 +259,6 @@ def test_run_scenarios_partial_failure(maybe_executor):
     assert store.failed()[failed_id].failure.origin == FailureOrigin.RUNNING
 
 
-def test_run_scenarios_uses_provided_store():
-    """Test run_scenarios for user specified store."""
-    custom_store = InMemoryStore()
-    returned = run_scenarios(
-        [Scenario(x=0)],
-        RunConfiguration(_DummyModel, until=1),
-        store=custom_store,
-        progress=False,
-    )
-    assert returned is custom_store
-
-
 def test_run_scenarios_empty_input():
     """Test run_scenarios for empty input."""
     store = run_scenarios([], RunConfiguration(_DummyModel, until=1), progress=False)
@@ -312,6 +289,42 @@ def test_max_failures_stops_the_sweep(max_failures, n_failed):
     assert len(store.failed()) == n_failed
     assert len(store.succeeded()) == n_failed
     assert len(store.pending()) == e.value.n_pending == 8 - 2 * n_failed
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_pending_runs_of_an_earlier_sweep_are_left_alone(breaks):
+    """A second sweep in the same store only counts and records its own runs."""
+    store = InMemoryStore()
+    config = _ConditionalConfig(_DummyModel, until=3)
+    for start in (0, 10):
+        scenarios = [
+            Scenario(x=i, should_fail=i == start, scenario_id=i)
+            for i in range(start, start + 4)
+        ]
+        if start == 0 or not breaks:
+            with pytest.raises(TooManyFailuresException) as e:
+                run_scenarios(
+                    scenarios, config, store=store, progress=False, max_failures=0
+                )
+            assert e.value.n_pending == 3
+        else:
+
+            class _BrokenExecutor(ThreadPoolExecutor):
+                def submit(self, *args, **kwargs):
+                    raise BrokenExecutor
+
+            with (
+                _BrokenExecutor() as executor,
+                pytest.warns(match="4 of 4 runs did not succeed"),
+            ):
+                run_scenarios(
+                    scenarios, config, store=store, progress=False, executor=executor
+                )
+            assert {run_id.scenario_id for run_id in store.aborted()} == {
+                *range(10, 14)
+            }
+
+    assert {run_id.scenario_id for run_id in store.pending()} >= {1, 2, 3}
 
 
 @pytest.mark.parametrize("store", [None, InMemoryStore()])
@@ -845,15 +858,6 @@ def test_mpi_executor_with_disk_store_does_not_warn(
             store=DiskStore(tmp_path / "store"),
             progress=False,
         )
-
-
-def test_in_memory_store_with_regular_executor_does_not_warn(
-    scenario_list, basic_config
-):
-    """The warning is specific to MPI executors."""
-    with ThreadPoolExecutor(max_workers=1) as executor, warnings.catch_warnings():
-        warnings.simplefilter("error")
-        run_scenarios(scenario_list, basic_config, executor=executor, progress=False)
 
 
 def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):

@@ -84,6 +84,16 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    mesh = mesa.discrete_space.VoronoiGrid(points, random=model.random)
    ```
 
+#### Changing connections
+The connections between cells can change while a model runs, in every discrete space. For example, you can put a wall between two neighboring cells of a grid and take it away later:
+
+```python
+grid.remove_connection(grid[3, 4], grid[3, 5])  # agents can't cross here anymore
+grid.add_connection(grid[3, 4], grid[3, 5])  # and now they can again
+```
+
+A connection goes both ways, so both cells are changed. The exception is a `Network` with a directed graph, where a connection only goes from the first cell to the second. A cell can't be connected to itself. In a `Network`, the edges of the graph change along with the connections.
+
 #### Property Layers
 All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.layer_index]`, and the cell has it as an attribute:
 
@@ -97,6 +107,8 @@ grid.elevation[:] = 0  # gives every cell a new value
 ```
 
 In a grid and a `VoronoiGrid`, the layer index is the same as the coordinate of the cell. In a `Network`, the coordinate is the node, and the values of a layer are in the order of `network.all_cells`. A `Network` can't add or remove cells while it has property layers.
+
+`SpaceRenderer` can draw the layers of every discrete space. A layer fills the cells of a grid or a `VoronoiGrid`, and colors the nodes of a `Network`.
 
 #### Continuous Space
 For models requiring continuous movement:
@@ -374,6 +386,7 @@ Creating Your First Model <tutorials/0_first_model>
 AgentSet <tutorials/1_agentset>
 Agent Activation <tutorials/2_agent_activation>
 Event Scheduling <tutorials/3_event_scheduling>
+Time Step and Update Order <time_and_order>
 Adding Space <tutorials/4_adding_space>
 Collecting Data <tutorials/5_collecting_data>
 Basic Visualization <tutorials/6_visualization_basic>

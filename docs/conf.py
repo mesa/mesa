@@ -50,8 +50,8 @@ extensions = [
     "sphinx_copybutton",  # For copying the code in the documentation
 ]
 
-# Render $...$ and $$...$$ as math in Markdown and notebook cells
-myst_enable_extensions = ["dollarmath"]
+# Render > [!NOTE] callouts, and $...$ and $$...$$ as math, in Markdown and notebook cells
+myst_enable_extensions = ["alert", "dollarmath"]
 
 # Link [source] to the module where an object is defined, not to a re-export
 viewcode_follow_imported_members = False
@@ -332,7 +332,7 @@ def setup_examples_pages():
     # create md files for all examples
     # check what examples exist
     examples_folder = osp.abspath(osp.join(HERE, "..", "mesa", "examples"))
-    kinds = ("basic", "advanced", "experimental")
+    kinds = ("basic", "advanced")
     examples = [
         (kind, f.path)
         for kind in kinds
