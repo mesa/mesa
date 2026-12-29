@@ -91,6 +91,38 @@ def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
 @pytest.mark.parametrize(
     "dimensions",
     [
+        [[0, np.inf], [0, 10]],
+        [[-np.inf, 0], [0, 10]],
+        [[0, 10], [0, np.inf]],
+        [[0, 10], [-np.inf, 0]],
+    ],
+    ids=["inf-upper-x", "inf-lower-x", "inf-upper-y", "inf-lower-y"],
+)
+def test_continuous_space_rejects_infinite_torus_bounds(dimensions):
+    """A torus needs finite bounds to wrap around (#5064)."""
+    with pytest.raises(ValueError, match="torus requires finite bounds"):
+        ContinuousSpace(dimensions, torus=True, random=Model(rng=42).random)
+
+
+def test_continuous_space_allows_infinite_bounds_without_torus():
+    """Infinite bounds are allowed when the space is not wrapped."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, np.inf], [0, 10]], torus=False, random=model.random)
+    agent = ContinuousSpaceAgent(model, space, position=[1.0, 5.0])
+
+    assert space.in_bounds(np.array([1.0, 5.0]))
+    agent.position = [2.0, 6.0]
+    np.testing.assert_array_equal(agent.position, [2.0, 6.0])
+    np.testing.assert_allclose(
+        space.calculate_difference_vector([1.0, 6.0]), [[1.0, 0.0]]
+    )
+    distances, _ = space.calculate_distances([1.0, 6.0])
+    np.testing.assert_allclose(distances, [1.0])
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
         10,
         [0, 10],
         [[0], [10]],

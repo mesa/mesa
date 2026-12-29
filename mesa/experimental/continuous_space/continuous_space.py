@@ -71,7 +71,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         Raises:
             ValueError: If dimensions is not a non-empty (n_dims, 2) array-like, if a
-                lower bound is not less than its upper bound, or if n_agents is negative.
+                lower bound is not less than its upper bound, if torus is True with
+                non-finite bounds, or if n_agents is negative.
             TypeError: If n_agents is not an integer.
 
         """
@@ -102,6 +103,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         if not np.all(lower < upper):
             raise ValueError(
                 "each lower bound must be less than its upper bound, "
+                f"got dimensions {self.dimensions.tolist()}"
+            )
+        if torus and not np.all(np.isfinite(self.dimensions)):
+            raise ValueError(
+                "a torus requires finite bounds, "
                 f"got dimensions {self.dimensions.tolist()}"
             )
 
