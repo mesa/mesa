@@ -683,24 +683,20 @@ def test_no_event_is_lost_if_a_clear_interval_raises():
 def test_event_canceled_by_a_clear_interval_that_raises():
     """It stays canceled, and the error is that of the interval."""
     model = Model(rng=1)
-    log = []
 
     def find_interval(model):
         event.cancel()
         raise ValueError("no interval")
 
-    def visit():
-        log.append(model.time)
-
     model.states.track_table(
         "table", "value", clear_schedule=Schedule(interval=find_interval)
     )
-    event = model.schedule_event(visit, at=0.5)
+    event = model.schedule_event(model.stop, at=0.5)
     with pytest.raises(ValueError, match="no interval"):
         model.run_until(0.9)
     model.states.close()
     model.run_until(0.9)
-    assert log == []
+    assert model.time == 0.9  # not stopped at 0.5
 
 
 def test_clear_interval_is_not_called_after_the_last_time():
