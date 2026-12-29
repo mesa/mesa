@@ -111,7 +111,7 @@ Mesa 3 is the stable version. Mesa 4 is being developed on the `main` branch, so
 |---|---|
 | What changed in each version | [Releases](https://github.com/mesa/mesa/releases) and the [migration guide](https://mesa.readthedocs.io/latest/migration_guide.html) |
 | Progress on Mesa 4 | [Tracking issue](https://github.com/mesa/mesa/issues/3132) |
-| Trying Mesa 4 | `pip install -U --pre "mesa[rec]"` and the [development docs](https://mesa.readthedocs.io/latest/) |
+| Trying Mesa 4 | `pip install -U "mesa[rec]>=4.0.0a0"` and the [development docs](https://mesa.readthedocs.io/latest/) |
 | Reporting a bug | [Issues](https://github.com/mesa/mesa/issues) |
 | Questions, ideas and design discussions | [Discussions](https://github.com/mesa/mesa/discussions) |
 | Development setup and submitting a change | [Contributing guide](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md) |

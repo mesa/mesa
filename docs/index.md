@@ -38,10 +38,10 @@ solara run mesa.examples.advanced.wolf_sheep.app
 
 Mesa requires Python 3.12 or newer. To install only the core, use `pip install -U mesa`. You can also add only `[viz]` or only `[network]`.
 
-Mesa 4 is in development. To try the latest pre-release, add `--pre`:
+Mesa 4 is in development. To try the latest pre-release, use:
 
 ```bash
-pip install -U --pre "mesa[rec]"
+pip install -U "mesa[rec]>=4.0.0a0"
 ```
 
 The [stable docs](https://mesa.readthedocs.io/stable/) describe Mesa 3, and the [latest docs](https://mesa.readthedocs.io/latest/) describe the development version of Mesa 4.
