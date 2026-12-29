@@ -355,9 +355,29 @@ x, y = cell.coordinate  # 5, 5: the index
 x, y = cell.position  # 5.5, 5.5: the center of the cell
 ```
 
-Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100. The visualization still draws orthogonal grids in cell coordinates, so a portrayal on one of those grids positions agents by `cell.coordinate`, not `cell.position`.
+Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100. The visualization still draws orthogonal grids in cell coordinates, so a portrayal on one of those grids positions agents by `cell.coordinate`, not `cell.position`. To give a grid the bounds and the torus of a `ContinuousSpace`, use `OrthogonalMooreGrid.covering(space, cell_size=2)`.
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
+
+### Connections between cells go both ways
+`cell.connect` and `cell.disconnect` now change both cells. They used to change only the cell they were called on, while `add_connection` and `remove_connection` of a space already changed both. Only a `Network` with a directed graph has connections that go one way.
+
+```python
+# Old
+cell.connect(other)
+other.connect(cell)
+
+# New
+cell.connect(other)
+```
+
+If you call `disconnect` on both cells, remove the second call, because it now raises a `ConnectionMissingException`. A cell can no longer be connected to itself, so `cell.connect(cell)` and `space.add_connection(cell, cell)` raise a `ValueError`.
+
+A grid or a `VoronoiGrid` can no longer have a connection that only goes one way, such as a ledge that agents can only go down. `b.disconnect(a)` used to leave the way from `a` to `b` open, and now closes both without an error. Use a `Network` with a directed graph for this, or check the direction in the code that moves your agents.
+
+If your own cell class overrides `connect`, note that a space no longer calls it while it is built.
+
+The cells of a `Network` can't be connected directly anymore, because that left the graph of the network unchanged. `connect` and `disconnect` of a `NetworkCell` raise a `TypeError`. Use `network.add_connection` and `network.remove_connection` instead.
 
 ### Cell connections are keyed by coordinate
 `Cell.connections` is now keyed by the coordinate of the neighboring cell in every space. Grids used to key it by the offset to the neighbor, so the same lookup now returns a different cell, without an error. On a 3 by 3 grid, `grid[1, 1].connections[(0, 1)]` used to be the cell at `(1, 2)`, one step away in the direction `(0, 1)`, and is now the cell at `(0, 1)`. Because the keys are coordinates, `add_connection` can no longer overwrite an existing neighbor that happened to share a key.

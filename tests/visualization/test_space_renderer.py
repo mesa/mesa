@@ -1158,7 +1158,8 @@ def test_matplotlib_render_again_moves_image_markers(tmp_path):
     model.agents[0].cell = model.grid[3, 2]
     sr.render()
 
-    assert [tuple(image.xy) for image in sr.canvas.artists] == [(3, 2)]
+    (images,) = sr.canvas.artists
+    assert images.positions.tolist() == [[3, 2]]
 
 
 def test_matplotlib_render_again_replaces_colorbars():

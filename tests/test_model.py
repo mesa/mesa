@@ -19,23 +19,26 @@ from mesa.model import Model
 from mesa.time import EventGeneratorState, Priority, Schedule
 
 
-def test_model_set_up():
-    """Test Model initialization."""
+def test_run_moves_time():
+    """A run method that returns is a pause; only stop() ends the run."""
     model = Model()
-    assert model.stopped is False
+    ended = []
+
+    def on_ended(signal):
+        ended.append(model.time)
+
+    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
     assert model.time == 0.0
+    model.run_for(3)
+    assert model.time == 3.0
+    model.run_until(5)
+    assert model.time == 5.0
+    assert not model.stopped
+    assert ended == []
 
-    model.run_for(1)
-    assert model.time == 1.0
-
-
-def test_model_time_increment():
-    """Test that time increments correctly with steps."""
-    model = Model()
-
-    for i in range(5):
-        model.run_for(1)
-        assert model.time == float(i + 1)
+    model.stop()
+    model.stop()
+    assert ended == [5.0]
 
 
 def test_stop_ends_the_run():
@@ -60,34 +63,14 @@ def test_stop_ends_the_run():
         model.run_for(1)
 
 
-def test_run_ended_is_only_sent_by_stop():
-    """A run method that returns is a pause; only stop() ends the run."""
-    model = Model()
-    ended = []
-
-    def on_ended(signal):
-        ended.append(1)
-
-    model.observe("model", ModelSignals.RUN_ENDED, on_ended)
-
-    model.run_for(3)
-    model.run_until(5)
-    assert ended == []
-    assert model.stopped is False
-
-    model.stop()
-    assert ended == [1]
-    model.stop()
-    assert ended == [1]
-
-
 def test_stop_followed_by_an_exception_ends_the_run():
     """A stop that is followed by an exception still ends the run.
 
     The exception reaches the caller and the model is left stopped, so a
     later stop() or run call does not find it half stopped. The stop is
     finished the way any other stop is, so RUN_ENDED is sent once, at the
-    time the run ended, and a recorder keeps the state the run ended in.
+    time the run ended and with the run no longer active, and a recorder keeps
+    the state the run ended in.
     """
 
     class RaisingModel(Model):
@@ -99,7 +82,7 @@ def test_stop_followed_by_an_exception_ends_the_run():
     ended = []
 
     def on_ended(signal):
-        ended.append(1)
+        ended.append(model._run_active)
 
     model.observe("model", ModelSignals.RUN_ENDED, on_ended)
 
@@ -108,12 +91,12 @@ def test_stop_followed_by_an_exception_ends_the_run():
 
     assert model.stopped is True
     assert model.time == 1.0
-    assert ended == [1]
+    assert ended == [False]
 
     # a second stop() on a model that already ended sends nothing more
     model.stop()
     assert model.stopped is True
-    assert ended == [1]
+    assert ended == [False]
 
     with pytest.raises(RuntimeError, match="Cannot advance a stopped model"):
         model.run_for(1)
@@ -122,7 +105,7 @@ def test_stop_followed_by_an_exception_ends_the_run():
     other = Model(rng=42)
     other.observe("model", ModelSignals.RUN_ENDED, on_ended)
     other.stop()
-    assert ended == [1, 1]
+    assert len(ended) == 2
 
 
 def test_an_exception_without_a_stop_leaves_the_model_open():
@@ -170,35 +153,6 @@ def test_an_error_while_finishing_the_stop_is_raised_with_the_original_chained()
     assert isinstance(excinfo.value.__context__, ValueError)
     assert str(excinfo.value.__context__) == "boom"
     assert model.stopped is True
-
-
-def test_run_ended_handlers_see_the_same_state_after_an_error():
-    """A stop after an error reaches handlers like a stop on a normal run."""
-    states = []
-
-    class RaisingModel(Model):
-        def step(self):
-            self.stop()
-            raise ValueError("boom")
-
-    model = RaisingModel(rng=42)
-
-    def on_ended_after_error(signal):
-        states.append(model._run_active)
-
-    model.observe("model", ModelSignals.RUN_ENDED, on_ended_after_error)
-    with pytest.raises(ValueError, match="boom"):
-        model.run_for(10)
-
-    normal = Model(rng=42)
-
-    def on_ended_normal(signal):
-        states.append(normal._run_active)
-
-    normal.observe("model", ModelSignals.RUN_ENDED, on_ended_normal)
-    normal.stop()
-
-    assert states == [False, False]
 
 
 def test_stop_outside_a_run_ends_it_immediately():
@@ -409,20 +363,8 @@ def test_reusing_a_generator_or_scenario_gives_the_same_draws():
     assert generator.random() == np.random.default_rng(42).random()
 
 
-def test_agent_types():
-    """Test Model.agent_types property."""
-
-    class TestAgent(Agent):
-        pass
-
-    model = Model()
-    test_agent = TestAgent(model)
-    assert test_agent in model.agents
-    assert type(test_agent) in model.agent_types
-
-
 def test_agents_by_type():
-    """Test getting agents by type from Model."""
+    """A type stays listed, with an empty set, after its last agent is removed."""
 
     class Wolf(Agent):
         pass
@@ -433,25 +375,13 @@ def test_agents_by_type():
     model = Model()
     wolf = Wolf(model)
     sheep = Sheep(model)
-
     assert model.agents_by_type[Wolf] == AgentSet([wolf], random=model.random)
     assert model.agents_by_type[Sheep] == AgentSet([sheep], random=model.random)
-    assert len(model.agents_by_type) == 2
 
-
-def test_agent_remove():
-    """Test removing all agents from the model."""
-
-    class TestAgent(Agent):
-        pass
-
-    model = Model()
-    for _ in range(100):
-        TestAgent(model)
-    assert len(model.agents) == 100
-
-    model.remove_all_agents()
-    assert len(model.agents) == 0
+    sheep.remove()
+    assert set(model.agent_types) == {Wolf, Sheep}
+    assert len(model.agents_by_type[Sheep]) == 0
+    assert len(model.agents_by_type[Wolf]) == 1
 
 
 def test_remove_all_agents_keeps_datasets_open():
@@ -517,35 +447,6 @@ def test_agents_hashed_by_unique_id():
     buildings[0].remove()
     assert buildings[0] not in model.agents
     assert len(model.agents) == len(model.agents_by_type[Building]) == 9
-
-
-def test_agents_by_type_keeps_empty_bucket():
-    """Removing all agents of a type keeps its empty bucket in agents_by_type.
-
-    The per-type AgentSet is retained (as an empty set) after the last agent of
-    that type is removed, and the type stays listed in agent_types. Models such
-    as WolfSheep rely on this: they index agents_by_type[SomeType] every step and
-    expect an empty set rather than a KeyError once that type goes extinct.
-    """
-
-    class Predator(Agent):
-        pass
-
-    class Prey(Agent):
-        pass
-
-    model = Model()
-    for _ in range(3):
-        Predator(model)
-    for _ in range(2):
-        Prey(model)
-
-    for agent in list(model.agents_by_type[Prey]):
-        agent.remove()
-
-    assert Prey in model.agent_types
-    assert len(model.agents_by_type[Prey]) == 0
-    assert len(model.agents_by_type[Predator]) == 3
 
 
 def test_creating_a_model_sends_no_time_signal():

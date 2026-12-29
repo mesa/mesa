@@ -770,6 +770,8 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     def do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
         """Invoke a method or function on each agent in the AgentSet.
 
+        The agents act one by one, so each agent sees the changes made by the agents before it.
+
         Args:
             method (str, callable): the callable to do on each agent
 
@@ -799,7 +801,8 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     def shuffle_do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
         """Shuffle the agents in the AgentSet and then invoke a method or function on each agent.
 
-        It's a fast, optimized version of calling shuffle() followed by do().
+        It's a fast, optimized version of calling shuffle() followed by do(). As with do(),
+        each agent sees the changes made by the agents before it.
         """
         weakrefs = list(self._agents.keyrefs())
         self.random.shuffle(weakrefs)

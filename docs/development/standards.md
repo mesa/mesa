@@ -58,6 +58,8 @@ Core examples in `mesa/examples` are classic, canonical models. They are tested 
 
 Community models go to [mesa-examples](https://github.com/mesa/mesa-examples), which accepts contributions liberally: include a README, an environment file, and code that runs on at least one Mesa major version. Improvements to existing examples are welcome in both repositories. Background: [#2330](https://github.com/mesa/mesa/discussions/2330), [#2349](https://github.com/mesa/mesa/issues/2349).
 
+If a breaking change in Mesa breaks a model in mesa-examples, fix it if that's simple. Otherwise, open an issue there that links the Mesa PR and says what needs to change. Do this before you merge the Mesa PR, because the `examples` check runs mesa-examples on every PR. Failures in mesa-examples don't block a Mesa PR.
+
 ## Experimental code
 
 Experimental features live in `mesa.experimental` and are clearly marked. They can change or be removed in any release, as long as the release notes say so ([#2675](https://github.com/mesa/mesa/issues/2675)). Experimental status is for learning from real use, not for skipping agreement on a coherent design.
