@@ -369,7 +369,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                     break
 
                 event_list.pop_event()
-                self._set_time(event.time)
+                try:
+                    self._set_time(event.time)
+                except BaseException:
+                    # If a clear_schedule raised, time hasn't moved and the event is
+                    # still due. Without it, a recurring event would never run again.
+                    if self._time != event.time and not event.CANCELED:
+                        event_list.add_event(event)
+                    raise
                 if self._stop_requested:
                     break
                 self._events_run += 1

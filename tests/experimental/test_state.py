@@ -1,6 +1,7 @@
 """Tests for experimental states."""
 
 import copy
+import itertools
 import pickle
 
 import numpy as np
@@ -17,7 +18,7 @@ from mesa.experimental.data_collection import (
     TableState,
 )
 from mesa.experimental.data_collection.state import State
-from mesa.time import Schedule
+from mesa.time import Priority, Schedule
 
 
 def test_state_registry():
@@ -642,6 +643,64 @@ def test_no_table_loses_rows_if_a_clear_interval_raises():
 
     model.run_until(1)
     assert [len(table.data) for table in tables] == [0, 0]
+
+
+def test_no_event_is_lost_if_a_clear_interval_raises():
+    """The time hasn't moved then, so the next event still runs once it is fixed."""
+
+    class Clinic(Model):
+        def __init__(self, intervals):
+            super().__init__(rng=1)
+            self.log = []
+            self.states.track_table(
+                "table",
+                "value",
+                clear_schedule=Schedule(interval=lambda model: next(intervals)),
+            )
+            self.schedule_event(self.visit, at=1, priority=Priority.HIGH)
+            self.schedule_recurring(self.visit, Schedule(start=1, interval=1))
+
+        def step(self):
+            self.log.append(("step", self.time))
+
+        def visit(self):
+            self.log.append(("visit", self.time))
+
+    expected = Clinic(itertools.repeat(1))
+    expected.run_until(3)
+    assert len(expected.log) == 7
+
+    model = Clinic(itertools.chain([0], itertools.repeat(1)))
+    with pytest.raises(ValueError, match="interval must be finite and > 0"):
+        model.run_until(3)
+    assert model.time == 0
+    assert model.log == []
+
+    model.run_until(3)
+    assert model.log == expected.log
+
+
+def test_event_canceled_by_a_clear_interval_that_raises():
+    """It stays canceled, and the error is that of the interval."""
+    model = Model(rng=1)
+    log = []
+
+    def find_interval(model):
+        event.cancel()
+        raise ValueError("no interval")
+
+    def visit():
+        log.append(model.time)
+
+    model.states.track_table(
+        "table", "value", clear_schedule=Schedule(interval=find_interval)
+    )
+    event = model.schedule_event(visit, at=0.5)
+    with pytest.raises(ValueError, match="no interval"):
+        model.run_until(0.9)
+    model.states.close()
+    model.run_until(0.9)
+    assert log == []
 
 
 def test_clear_interval_is_not_called_after_the_last_time():
