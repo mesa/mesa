@@ -98,6 +98,7 @@ No rule describes the population as a whole, but the wolves follow the sheep: mo
 - **Time and event scheduling:** regular steps, discrete events, or both in one model.
 - **Browser-based visualization:** interactive dashboards in your browser or Jupyter, written in Python.
 - **Data collection:** results as pandas DataFrames, ready for analysis.
+- **Experiments:** run a model for many parameter settings and seeds, on several cores if you want.
 - **Reproducible runs:** the same seed and Mesa version give the same results.
 - **Example library:** classic models ship with Mesa, and [mesa-examples](https://github.com/mesa/mesa-examples) has many more from the community.
 

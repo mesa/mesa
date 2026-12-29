@@ -24,7 +24,7 @@ Our goal is to make simulations accessible to everyone, so humanity can more eff
 
 ## Installation options
 
-Install the latest stable release, Mesa 3, with the recommended dependencies for visualization and networks:
+Install the latest stable release with the recommended dependencies for visualization and networks:
 
 ```bash
 pip install -U "mesa[rec]"
@@ -38,13 +38,13 @@ solara run mesa.examples.advanced.wolf_sheep.app
 
 Mesa requires Python 3.12 or newer. To install only the core, use `pip install -U mesa`. You can also add only `[viz]` or only `[network]`.
 
-Mesa 4 is in development. To try the latest pre-release, use:
+To try the latest pre-release, use:
 
 ```bash
 pip install -U "mesa[rec]>=4.0.0a0"
 ```
 
-The [stable docs](https://mesa.readthedocs.io/stable/) describe Mesa 3, and the [latest docs](https://mesa.readthedocs.io/latest/) describe the development version of Mesa 4.
+The [stable docs](https://mesa.readthedocs.io/stable/) describe the latest stable release, and the [latest docs](https://mesa.readthedocs.io/latest/) describe the development version.
 
 To try an unreleased change, install a branch from GitHub:
 
