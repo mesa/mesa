@@ -661,10 +661,13 @@ def test_wolf_sheep_starvation_depends_on_grass(grass):
         scenario=WolfSheepScenario(rng=42, grass=grass, sheep_reproduce=0)
     )
 
+    for patch in model.agents_by_type.get(GrassPatch, ()):
+        patch.fully_grown = False
+
     sheep = next(iter(model.agents_by_type[Sheep]))
     sheep.energy.value = 0.5
 
-    model.run_for(0.5)  # it starves between two steps
+    model.run_for(1)
 
     if grass:
         assert sheep not in model.agents

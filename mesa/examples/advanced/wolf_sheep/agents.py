@@ -26,7 +26,6 @@ class Animal(Agent):
         """
         super().__init__(model)
         self.energy = ContinuousValue(self, energy, rate=-1)
-        self.energy.when_below(0, self.remove)
         self.p_reproduce = p_reproduce
         self.energy_from_food = energy_from_food
         self.heading = self.random.uniform(0, 2 * math.pi)
@@ -57,7 +56,9 @@ class Animal(Agent):
         """Execute one step of the animal's behavior."""
         self.move()
         self.feed()
-        if self.random.random() < self.p_reproduce:
+        if self.energy.value < 0:
+            self.remove()
+        elif self.random.random() < self.p_reproduce:
             self.spawn_offspring()
 
 
