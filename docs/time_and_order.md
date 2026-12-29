@@ -118,7 +118,7 @@ So a shorter tick tells you two things: whether your tick is short enough, and w
 **Nothing changes.** Keep the simplest version, and write down what you tested.
 
 **The tick matters.** If it stands for continuous time, you can:
-- make it shorter, until the result stops changing
+- make it shorter, until the result stops changing. When you halve it, the change you see is about as large as the error that's left
 - calculate what happens within a tick, such as how close two agents came
 - [schedule events](tutorials/3_event_scheduling) at the moment things happen, instead of using ticks
 
