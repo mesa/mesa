@@ -6,6 +6,8 @@ An implementation of Craig Reynolds's Boids flocker model. Agents (simulated bir
 
 This model tests Mesa's continuous space feature, and uses numpy arrays to represent vectors.
 
+In each step, the boids look, turn and move one by one, so a boid sees some neighbors before their move and others after it. That's a modeling choice. If all boids first choose a direction and then all move, they end up a bit further apart. See [Choosing a time step and an update order](https://mesa.readthedocs.io/latest/time_and_order.html).
+
 ## How to Run
 
 Install Mesa with the recommended dependencies, following the [installation instructions](https://mesa.readthedocs.io/latest/#installation-options). Then run the example from this folder:

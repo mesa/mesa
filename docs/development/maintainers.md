@@ -63,7 +63,7 @@ Feature releases (`X.Y.0`) and pre-releases are made from `main`, following the 
 
 To create a new release, follow these steps:
 
-1. Ensure all pull requests (PRs) have a clear title and are labeled with at least one label. Check [this link](https://github.com/mesa/mesa/pulls?q=is%3Apr+is%3Amerged+no%3Alabel+merged%3A%3E%3D2024-03-01+) to see if all PRs are labeled. These labels will be used when drafting the changelog using the [`.github/release.yml`](https://github.com/mesa/mesa/blob/main/.github/release.yml) configuration.
+1. Ensure all pull requests (PRs) have a clear title and a label for one of the categories in [`.github/release.yml`](https://github.com/mesa/mesa/blob/main/.github/release.yml), which is used to draft the changelog. [This search](https://github.com/mesa/mesa/pulls?q=is%3Apr+is%3Amerged+base%3Amain+-author%3Aapp%2Fdependabot+-author%3Aapp%2Fpre-commit-ci+-label%3Aignore-for-release%2Cbreaking%2Cdeprecation%2Cexperimental%2Cfeature%2Cenhancement%2Cbug%2Cperformance%2Cexample%2Cdocs%2Cci%2Cdependency%2Cdependencies%2Cmaintenance%2Cpackaging+merged%3A%3E%3D2026-12-22) lists the PRs without one, or with only `testing`; change the date at the end to that of the previous release.
 2. Navigate to the [Releases](https://github.com/mesa/mesa/releases) section in the GitHub UI and click the _Draft a new release_ button.
 3. Specify the upcoming tag in the _Choose a tag_ and _Release title_ fields (e.g., `v3.0.0`).
    - For pre-releases, add a `a`, `b`, or `rc` and a number behind the version tag (see [Versioning](https://packaging.python.org/en/latest/discussions/versioning/)), and check the box _Set as a pre-release_.
@@ -71,19 +71,31 @@ To create a new release, follow these steps:
 5. Write a _Highlights_ section summarizing the most important features or changes in this release.
 6. Copy the release notes and save them by clicking the grey _Save draft_ button. The generated notes link PRs by full URL; in `HISTORY.md`, write them as `#1234`.
 7. Open a new PR to update the version number in [`mesa/__init__.py`](https://github.com/mesa/mesa/blob/main/mesa/__init__.py) and add the copied release notes to the [`HISTORY.md`](https://github.com/mesa/mesa/blob/main/HISTORY.md). For stable releases, `docs/_static/switcher.json` is updated automatically when the release tag is pushed.
-8. Once this PR is merged, return to the _Releases_ section and publish the draft release.
+8. Once this PR is merged, return to the _Releases_ section, set _Target_ to the merge commit of this PR, and publish the draft release. With `main` as target, the release would include any PRs merged later.
 9. The [`release.yml`](https://github.com/mesa/mesa/blob/main/.github/workflows/release.yml) CI workflow should automatically create and upload the package to PyPI. Verify this on [PyPI.org](https://pypi.org/project/mesa/).
 10. Finally, after release, open a new PR to update the version number in [`mesa/__init__.py`](https://github.com/mesa/mesa/blob/main/mesa/__init__.py) for the next release (e.g., `"3.1.0.dev"`).
 
 A recorded video of this process is [available here](https://youtu.be/JE44jkegmns).
 
-Steps 2–6 can also be done with the `gh` CLI:
+Steps 2–8 can also be done from the terminal, with the [GitHub CLI](https://cli.github.com/) and [`release_notes.py`](https://github.com/mesa/mesa/blob/main/.github/scripts/release_notes.py). Write the _Highlights_ in a file, starting with the `## Highlights` heading, and run this on the branch of the release PR:
 
 ```bash
-gh api repos/mesa/mesa/releases/generate-notes -f tag_name=vX.Y.Z \
-  -f target_commitish=main -f previous_tag_name=vPREVIOUS -q .body > notes.md
-# edit notes.md: fix categories, add Highlights
-gh release create vX.Y.Z --draft --target main --title "vX.Y.Z" --notes-file notes.md  # add --prerelease for pre-releases
+python .github/scripts/release_notes.py vX.Y.Z vPREVIOUS highlights.md
+gh release create vX.Y.Z --repo mesa/mesa --draft --target main --title "vX.Y.Z" --notes-file release_notes.md  # add --prerelease for pre-releases
+```
+
+The script combines the _Highlights_ with the generated notes, and writes them to `release_notes.md` for the draft release and to `HISTORY.md`. It doesn't update the version in `mesa/__init__.py` (step 7).
+
+When another PR is merged before the release, rebase the branch, run the script again and update the draft. The script replaces the notes it wrote before, so change labels, PR titles or `highlights.md` instead of editing the result:
+
+```bash
+gh release edit vX.Y.Z --repo mesa/mesa --notes-file release_notes.md
+```
+
+After the release PR is merged, publish the draft for its merge commit:
+
+```bash
+gh release edit vX.Y.Z --repo mesa/mesa --target <merge-sha> --draft=false
 ```
 
 ### Releases after patch releases
@@ -92,6 +104,8 @@ The generated notes list every PR merged into `main` since the previous release 
 - PRs listed in the release notes of those patch releases.
 - Contributors already listed under _New Contributors_ there.
 - A PR and its revert, when both are in the range.
+
+`release_notes.py` leaves out the PRs you pass to `--exclude`, and new contributors whose first PR is one of them.
 
 A backport PR can adapt part of a `main` PR, for example only the bug fix and not the API change. Keep the `main` PR in the notes when the part it adds to this release wasn't backported.
 

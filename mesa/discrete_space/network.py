@@ -37,6 +37,20 @@ class NetworkCell(Cell):
 
     __slots__ = []
 
+    def connect(self, other: Cell) -> None:
+        """Raise, because a cell can't add the edge to the graph of its network."""
+        raise TypeError(
+            "Use add_connection of the network to connect its cells. It also adds the "
+            "edge to the graph."
+        )
+
+    def disconnect(self, other: Cell) -> None:
+        """Raise, because a cell can't remove the edge from the graph of its network."""
+        raise TypeError(
+            "Use remove_connection of the network to disconnect its cells. It also "
+            "removes the edge from the graph."
+        )
+
 
 class Network(DiscreteSpace[NetworkCell]):
     """A networked discrete space.
@@ -138,7 +152,7 @@ class Network(DiscreteSpace[NetworkCell]):
 
     def _connect_single_cell(self, cell: NetworkCell):
         for node_id in self.G.neighbors(cell.coordinate):
-            cell.connect(self._cells[node_id])
+            cell._connect_one_way(self._cells[node_id])
 
     def find_nearest_cell(self, position: np.ndarray) -> NetworkCell:
         """Find the network node nearest to the given position.
@@ -247,7 +261,7 @@ class Network(DiscreteSpace[NetworkCell]):
             others = list(cell.connections.values())
         for other in others:
             if other is not cell:
-                other.disconnect(cell)
+                other._disconnect_one_way(cell)
         cell.connections.clear()
         cell._clear_cache()
 
@@ -279,22 +293,26 @@ class Network(DiscreteSpace[NetworkCell]):
         single edge added to the graph.
 
         Raises:
-            ValueError: If one of the cells is not in this network.
+            ValueError: If one of the cells is not in this network, or if they are the
+                same cell.
         """
+        self._check_can_connect(cell1, cell2)
         if self.G.is_directed():
-            self._check_in_space(cell1, cell2)
-            cell1.connect(cell2)
+            cell1._connect_one_way(cell2)
         else:
-            super().add_connection(cell1, cell2)
+            Cell.connect(cell1, cell2)
         self.G.add_edge(cell1.coordinate, cell2.coordinate)
 
     def remove_connection(self, cell1: NetworkCell, cell2: NetworkCell):
         """Remove a connection between the two cells.
 
         On a directed graph, only the connection from cell1 to cell2 is removed.
+
+        Raises:
+            ConnectionMissingException: If the cells are not connected.
         """
         if self.G.is_directed():
-            cell1.disconnect(cell2)
+            cell1._disconnect_one_way(cell2)
         else:
-            super().remove_connection(cell1, cell2)
+            Cell.disconnect(cell1, cell2)
         self.G.remove_edge(cell1.coordinate, cell2.coordinate)

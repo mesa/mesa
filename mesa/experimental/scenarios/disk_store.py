@@ -7,7 +7,7 @@ over the per-worker Arrow files.
 Layout::
 
     store_dir/
-    ├── store.json          # format version, sessions, durability, provenance (written once)
+    ├── store.json          # format version, sessions with provenance, durability, config, schemas
     ├── scenarios.json      # authoritative, seed-complete (written once)
     ├── status.log          # append-only, root-written, torn-tail-tolerant, session-tagged
     └── outputs/
@@ -23,9 +23,9 @@ Two construction paths:
   ``store.json`` exclusively (failing if the directory already holds one).
 - ``DiskStore.from_directory(store_dir, scenario_class)`` attaches to an
   EXISTING store to read it back: it reads the manifests and the status log
-  into the run set instead of writing anything. Read-only — resuming an
-  incomplete sweep (dispatching only the still-pending runs) is not yet
-  supported.
+  into the run set instead of writing anything. It is read-only, until
+  ``resume_scenarios`` calls ``start_session``, which adds a new session to
+  ``store.json``.
 
 Status lives on the RunRecord in ``self._records`` and is the in-process source
 of truth; ``status.log`` is its durable, replayable shadow. Every ``mark_*``
@@ -49,17 +49,23 @@ the two. The design makes every such outcome safe without any rollback:
   failure): same thing, the leftover rows are never read;
 - a run repeated in a later session: only the later session's rows are read.
 
+A SUCCEEDED line also holds the number of rows the run wrote to each output.
+``start_session`` compares those with the files, so a run whose data was lost is
+found and repeated when the sweep is resumed. ``retrieve_output`` raises for
+such a run.
+
 What the status line does not guarantee, unless ``durability="fsync"``, is that
 the data survived a crash of the *node* the worker ran on (see ``DiskStore``).
 """
 
 from __future__ import annotations
 
+import base64
 import uuid
 import warnings
 import weakref
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import pyarrow as pa
@@ -75,17 +81,29 @@ from mesa.experimental.scenarios.disk_writer import (
 )
 from mesa.experimental.scenarios.exceptions import (
     ScenarioAbortedException,
+    ScenarioDataMissingException,
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
 )
-from mesa.experimental.scenarios.store import ID_COLUMNS, RunId, RunRecord, Status
+from mesa.experimental.scenarios.store import (
+    ID_COLUMNS,
+    RunId,
+    RunRecord,
+    Status,
+    check_same_config,
+)
 
 if TYPE_CHECKING:
     from mesa.experimental.scenarios.exceptions import FailureInfo
     from mesa.experimental.scenarios.runner import RunConfiguration
     from mesa.experimental.scenarios.scenario import Scenario
     from mesa.experimental.scenarios.store import Reference
+
+
+def _new_session() -> str:
+    """Return a unique token to identify a single session."""
+    return uuid.uuid4().hex[:12]
 
 
 class DiskStore:
@@ -121,6 +139,17 @@ class DiskStore:
     open files). A closed store can still be read, but not written to. If you
     forget to close, a finalizer closes the status log at garbage collection
     or interpreter exit.
+
+    To continue a sweep that didn't finish, load its store and pass it to
+    ``resume_scenarios``::
+
+        with DiskStore.from_directory("results", MyScenario) as store:
+            resume_scenarios(config, store)
+
+    Only one process at a time may write to a store. Make sure that the first
+    job has ended before you resume its sweep, and never resume the same store
+    from two jobs at the same time. This isn't checked, and it damages the
+    status log.
     """
 
     def __init__(
@@ -187,9 +216,7 @@ class DiskStore:
         self.durability = durability
         self.schemas = schemas or {}
         _validate_schemas(self.schemas)
-        self.session: str | None = uuid.uuid4().hex[
-            :12
-        ]  # unique token to identify a single session
+        self.session: str | None = _new_session()
 
         self.store_dir.mkdir(parents=True, exist_ok=True)
         (self.store_dir / "outputs").mkdir(exist_ok=True)
@@ -202,6 +229,9 @@ class DiskStore:
         # For each SUCCEEDED run, the session whose files hold its data. This
         # is what makes the SUCCEEDED status line the commit point.
         self._commit_session: dict[RunId, str] = {}
+
+        # For each SUCCEEDED run, the number of rows it wrote to each output.
+        self._rows: dict[RunId, dict[str, int]] = {}
 
         # status.log handle, opened on the first status write and closed by
         # close() or, as a safety net, by the finalizer.
@@ -219,7 +249,7 @@ class DiskStore:
         *,
         on_schema_conflict: str = "warn",
     ) -> DiskStore:
-        """Attach to an existing store to read it back, without resuming it.
+        """Attach to an existing store, to read it back or to resume its sweep.
 
         Reconstructs the run set from ``scenarios.json`` and ``status.log``
         instead of writing anything: every recorded scenario becomes a
@@ -227,14 +257,13 @@ class DiskStore:
         log never mentions default to PENDING, same as a fresh
         ``write_scenarios`` call).
 
-        This is read-back only: no session is minted, so ``self.session`` is
+        The store is read-only: no session is minted, so ``self.session`` is
         ``None`` rather than reused from the manifest — reusing a prior,
         already-closed session would let ``writer()`` silently mint writes
         under a stale identity instead of failing loudly. ``writer()`` raises
-        if called on a store returned by this method. Resuming an incomplete
-        sweep (minting a new session, reconciling the
-        write-succeeded-but-status-missing gap, and dispatching only the
-        still-pending runs) is a separate, not yet implemented, capability.
+        if called on a store returned by this method. Pass the store to
+        ``resume_scenarios`` to do the runs that are missing, which starts a
+        new session.
 
         Args:
             store_dir: root directory of the store.
@@ -261,7 +290,10 @@ class DiskStore:
         self.store_dir = store_dir
         self.on_schema_conflict = on_schema_conflict
         self.durability = manifest["durability"]
-        self.schemas = {}
+        self.schemas = {
+            name: pa_ipc.read_schema(pa.py_buffer(base64.b64decode(text)))
+            for name, text in manifest["schemas"].items()
+        }
         self.session = None
         self._status_log = None
         self._finalizer = None
@@ -269,6 +301,7 @@ class DiskStore:
 
         self._records = {}
         self._commit_session = {}
+        self._rows = {}
         for scenario in scenarios:
             run_id = RunId(scenario.scenario_id, scenario.replication_id)
             entry = statuses.get(run_id)
@@ -278,6 +311,7 @@ class DiskStore:
                 status, failure = entry.status, entry.failure
                 if status == Status.SUCCEEDED:
                     self._commit_session[run_id] = entry.session
+                    self._rows[run_id] = entry.rows or {}
             self._records[run_id] = RunRecord(
                 scenario=scenario, status=status, failure=failure
             )
@@ -328,8 +362,19 @@ class DiskStore:
         will actually execute these scenarios — rather than from a value
         supplied separately at construction time, so recorded provenance can
         never diverge from the config that actually ran.
+
+        Raises:
+            FileExistsError: if the directory holds files of an earlier sweep.
         """
         self._check_writable()
+        if (self.store_dir / store_metadata.STATUS_LOG).exists():
+            # New lines would be added to it, so the old ones would count as well
+            raise FileExistsError(
+                f"{self.store_dir} holds the {store_metadata.STATUS_LOG} of an "
+                "earlier sweep. Load the store with DiskStore.from_directory and use "
+                "resume_scenarios to continue that sweep. To start a new one, use "
+                "another directory or delete this one completely"
+            )
         store_metadata.write_scenarios_manifest(self.store_dir, scenarios)
         store_metadata.write_store_manifest(
             self.store_dir,
@@ -338,6 +383,11 @@ class DiskStore:
             provenance=store_metadata.collect_provenance(
                 model_class=config.model_class
             ),
+            config=config.describe(),
+            schemas={
+                name: base64.b64encode(schema.serialize()).decode()
+                for name, schema in self.schemas.items()
+            },
         )
 
         for scenario in scenarios:
@@ -348,6 +398,127 @@ class DiskStore:
         """Return the recorded scenarios."""
         return [r.scenario for r in self._records.values()]
 
+    def start_session(self, config: RunConfiguration) -> None:
+        """Start a new session, to resume the sweep in this store.
+
+        Makes a store that was loaded with ``from_directory`` writable. Workers
+        write to new files in the new session, because an Arrow file can't be
+        continued. Runs that succeeded but whose data isn't on disk anymore,
+        which can happen when a node crashes, are marked as pending.
+
+        Raises:
+            RuntimeError: if the store was closed.
+            ValueError: if ``config`` differs from the one the sweep was
+                started with.
+
+        Warns:
+            UserWarning: if the Mesa version or the git commit of the model
+                differs from the previous session, or if data is missing.
+        """
+        if self._closed:
+            raise RuntimeError(
+                "this DiskStore is closed; load it with DiskStore.from_directory "
+                "to resume its sweep"
+            )
+        manifest = store_metadata.read_store_manifest(self.store_dir)
+        check_same_config(manifest["config"], config.describe())
+        provenance = store_metadata.collect_provenance(model_class=config.model_class)
+        self._warn_if_changed(manifest["sessions"][-1]["provenance"], provenance)
+        lost = self._find_lost_runs()
+
+        if self.session is not None:
+            _close_session_streams(self.session)
+        session = _new_session()
+        store_metadata.add_session(self.store_dir, session, provenance)
+        self.session = session
+
+        if lost:
+            warnings.warn(
+                f"the data of {len(lost)} runs that had succeeded is missing or "
+                "incomplete, so these runs are repeated",
+                UserWarning,
+                stacklevel=3,
+            )
+        for run_id in lost:
+            self.mark_pending(run_id)
+
+    @staticmethod
+    def _warn_if_changed(previous: dict[str, Any], current: dict[str, Any]) -> None:
+        """Warn if the code differs from that of the previous session.
+
+        Only what is known for both sessions is compared. Whether there were
+        uncommitted changes is not, because the store itself can cause that.
+        """
+        versions = [
+            (name, old, new)
+            for name, old, new in (
+                (
+                    "Mesa version",
+                    previous.get("mesa_version"),
+                    current.get("mesa_version"),
+                ),
+                (
+                    "git commit of the model",
+                    previous.get("git", {}).get("commit"),
+                    current.get("git", {}).get("commit"),
+                ),
+            )
+            if old and new and old != new
+        ]
+        for name, old, new in versions:
+            warnings.warn(
+                f"the {name} was {old} in the previous session and is now {new}, "
+                "so the results in this store come from different code",
+                UserWarning,
+                stacklevel=4,
+            )
+
+    def _find_lost_runs(self) -> list[RunId]:
+        """Return the succeeded runs with other row counts on disk than recorded.
+
+        A run that wrote zero rows to an output isn't found if its file is gone.
+        It only loses the names of the columns of that empty output.
+        """
+        counts: dict[tuple[str, str, RunId], int] = {}
+        for session in set(self._commit_session.values()):
+            for name in self._output_names(session):
+                output_dir = self.store_dir / "outputs" / name
+                for path in output_dir.glob(self._session_glob(session)):
+                    for run_id, n_rows in self._count_rows(path):
+                        key = (session, name, run_id)
+                        counts[key] = counts.get(key, 0) + n_rows
+        return [
+            run_id
+            for run_id, session in self._commit_session.items()
+            if any(
+                counts.get((session, name, run_id), 0) != n_rows
+                for name, n_rows in self._rows[run_id].items()
+            )
+        ]
+
+    @staticmethod
+    def _count_rows(path: Path) -> list[tuple[RunId, int]]:
+        """Return the run and the number of rows of each batch in a worker file.
+
+        Every batch holds a single run (see ``DiskStreamWriter._append``), so its
+        first row tells which one. The file is memory-mapped, so the data itself
+        isn't read. Tolerates a truncated file like ``_read_stream_file``.
+        """
+        counts = []
+        try:
+            with pa.memory_map(str(path)) as source:
+                for batch in pa_ipc.open_stream(source):
+                    if batch.num_rows:
+                        run_id = RunId(*(batch[name][0].as_py() for name in ID_COLUMNS))
+                        counts.append((run_id, batch.num_rows))
+        except (pa.ArrowInvalid, OSError):
+            pass  # torn tail: everything before it is intact
+        return counts
+
+    def mark_pending(self, run_id: RunId) -> None:
+        """Record that a run still has to be done, so it can be repeated."""
+        self._record_status(run_id, Status.PENDING, None)
+
     def mark_succeeded(self, ref: Reference) -> None:
         """Record that a run completed. Writes through to log and record.
 
@@ -355,7 +526,7 @@ class DiskStore:
         outcome is already on disk in the worker's Arrow files. Only status is
         recorded here; the output is resolved lazily by ``retrieve_output``.
         """
-        self._record_status(ref.run_id, Status.SUCCEEDED, None)
+        self._record_status(ref.run_id, Status.SUCCEEDED, None, ref.rows)
 
     def mark_failed(self, run_id: RunId, failure: FailureInfo) -> None:
         """Record that a run failed, with diagnostics."""
@@ -366,7 +537,11 @@ class DiskStore:
         self._record_status(run_id, Status.ABORTED, failure)
 
     def _record_status(
-        self, run_id: RunId, status: Status, failure: FailureInfo | None
+        self,
+        run_id: RunId,
+        status: Status,
+        failure: FailureInfo | None,
+        rows: dict[str, int] | None = None,
     ) -> None:
         """Write one status transition through to the log and the record.
 
@@ -377,28 +552,32 @@ class DiskStore:
         if record is None:
             raise ScenarioNotFoundException(run_id)
         self._check_writable()
-        self._get_status_log().append(run_id, status, failure, session=self.session)
+        self._get_status_log().append(
+            run_id, status, failure, session=self.session, rows=rows
+        )
         record.status = status
         record.failure = failure
         if status == Status.SUCCEEDED:
             self._commit_session[run_id] = self.session
+            self._rows[run_id] = rows or {}
         else:
             self._commit_session.pop(run_id, None)
+            self._rows.pop(run_id, None)
 
     def _check_writable(self) -> None:
         """Raise if this store can't be written to.
 
         Raises:
             RuntimeError: if the store was closed, or loaded with
-                ``from_directory``, which is read-only.
+                ``from_directory``, which is read-only until its sweep is resumed.
         """
         if self._closed:
             raise RuntimeError("this DiskStore is closed and can only be read")
         if self.session is None:
             raise RuntimeError(
                 "this DiskStore has no active session (it was loaded via "
-                "from_directory, which is read-only); resuming a sweep is "
-                "not yet supported, so it cannot be written to"
+                "from_directory, which is read-only); use resume_scenarios to "
+                "continue its sweep"
             )
 
     def _get_status_log(self) -> store_metadata.StatusLog:
@@ -491,9 +670,8 @@ class DiskStore:
         Every output present in that session appears as a key. A frame may be
         empty (zero rows): the run wrote a valid zero-row batch, or — in
         sweeps where not every run produces every output — the run never
-        wrote to that output at all. The two are indistinguishable on read
-        (the reference is key-only; per-run output membership is not
-        recorded). The frame carries the output's *unified* schema (columns
+        wrote to that output at all. A run with fewer rows on disk than it wrote
+        raises a ``ScenarioDataMissingException``. The frame carries the output's *unified* schema (columns
         as reconciled across workers), which equals the run's original
         columns in the common stable-schema case.
 
@@ -523,6 +701,14 @@ class DiskStore:
                 pc.equal(table["replication_id"], run_id.replication_id),
             )
             result[output_name] = table.filter(keep).to_pandas()
+
+        incomplete = [
+            name
+            for name, n_rows in self._rows[run_id].items()
+            if len(result.get(name, ())) != n_rows
+        ]
+        if incomplete:
+            raise ScenarioDataMissingException(run_id, incomplete)
         return result
 
     @staticmethod

@@ -2,10 +2,9 @@
 This repository contains a curated set of classic agent-based models implemented using Mesa. These core examples are maintained by the Mesa development team and serve as both demonstrations of Mesa's capabilities and starting points for your own models.
 
 ## Overview
-The examples are categorized into three groups:
+The examples are categorized into two groups:
 1. **Basic Examples** - Simpler models that use only stable Mesa features; ideal for beginners
 2. **Advanced Examples** - More complex models that demonstrate additional concepts and may use some experimental features
-3. **Experimental Examples** - Models built on experimental Mesa APIs that may change without notice
 
 > **Note:** Looking for more examples? Visit the [mesa-examples](https://github.com/mesa/mesa-examples) repository for user-contributed models and showcases.
 
@@ -42,6 +41,9 @@ This model is based on the NetLogo [Virus on a Network](https://ccl.northwestern
 ## Advanced Examples
 The advanced examples are more complex and may use experimental Mesa features. They are good starting points for learning how to build more complex models.
 
+### [Alliance Formation Model](advanced/alliance_formation)
+Demonstrates `mesa.experimental.meta_agents`: agents form alliances through a game-theoretic process, and the resulting alliances become meta-agents that can themselves form higher-level alliances.
+
 ### [Epstein Civil Violence Model](advanced/epstein_civil_violence)
 Joshua Epstein's [model](https://www.pnas.org/doi/10.1073/pnas.092080199) of how a decentralized uprising can be suppressed or reach a critical mass of support.
 
@@ -57,12 +59,3 @@ The model shows how emergent price equilibrium can happen via decentralized dyna
 
 ### [Wolf-Sheep Predation Model](advanced/wolf_sheep)
 Implementation of an ecological model of predation and reproduction, based on the NetLogo [Wolf Sheep Predation](http://ccl.northwestern.edu/netlogo/models/WolfSheepPredation) model.
-
-## Experimental Examples
-The experimental examples are built on Mesa APIs that live under `mesa.experimental` and carry no semver guarantees. They show where Mesa is heading, but both the models and the APIs they use may change without notice.
-
-### [Alliance Formation Model](advanced/alliance_formation)
-Demonstrates `mesa.experimental.meta_agents`: agents form alliances through a game-theoretic process, and the resulting alliances become meta-agents that can themselves form higher-level alliances.
-
-### [Tram Route Model](experimental/tram_model)
-Demonstrates continuous motion with scheduled events: a tram accelerates, coasts, brakes and dwells its way along a route, with every transition solved for analytically and scheduled on the event queue rather than polled for on each tick.

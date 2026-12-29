@@ -40,3 +40,19 @@ def test_plot_matplotlib_post_process_can_change_x_axis():
     # x axis changes made in post_process are kept
     assert changed_ax.get_xlabel() == "Time Step"
     assert changed_ax.xaxis.get_major_locator() is every_five_steps
+
+
+def test_plot_matplotlib_uses_integer_ticks_before_the_first_step():
+    """At the start of a run, step 0 is the only label on the x axis."""
+    model = Model(rng=42)
+    model.datacollector = DataCollector(model_reporters={"value": lambda m: 1})
+    model.datacollector.collect(model)
+
+    axes = []
+    solara.render(
+        PlotMatplotlib(model, "value", post_process=axes.append),
+        handle_error=False,
+    )
+
+    left, right = axes[0].get_xlim()
+    assert [t for t in axes[0].get_xticks() if left <= t <= right] == [0]

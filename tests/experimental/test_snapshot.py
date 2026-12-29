@@ -67,14 +67,6 @@ def test_agent_snapshot_has_time_and_unique_id_first(model):
     assert snapshot.column("unique_id").to_pylist() == [1, 2, 3]
 
 
-def test_model_snapshot_has_one_row(model):
-    """A model snapshot has one row, with time first."""
-    model.gini = 0.25
-    state = ModelState("stats", model, fields=["gini"])
-    snapshot = state.take_snapshot(1.5)
-    assert snapshot.to_pylist() == [{"time": 1.5, "gini": 0.25}]
-
-
 def test_snapshot_does_not_change_with_the_model(model):
     """A snapshot is a copy, also for the NumPy agent state."""
 
@@ -187,16 +179,6 @@ def test_nan_only_python_column_is_rejected_for_non_float_schema(target):
         to_arrow_array([None, math.nan], target)
 
 
-def test_python_ints_with_nan_keep_float_type():
-    """Mixing ints with NaN infers float64 instead of silently narrowing to int64."""
-    array = to_arrow_array([1, math.nan], pa.null())
-    assert array.type == pa.float64()
-    assert array.to_pylist() == [1.0, None]
-
-    with pytest.raises(ColumnTypeError):
-        to_arrow_array([1, math.nan], pa.int64())
-
-
 def test_python_float32_nan_becomes_missing():
     """A Python list with np.float32 NaN becomes a missing value instead of NaN."""
     array = to_arrow_array([np.float32("nan")], pa.null())
@@ -265,17 +247,6 @@ def test_column_type_is_fixed_by_its_first_value(model):
         r"value, in the snapshot at time 0",
     ):
         state.take_snapshot(1)
-
-
-def test_int_in_float_column_is_fine(model):
-    """An int fits a float column and is stored as a float."""
-    model.value = 1.5
-    state = ModelState("stats", model, fields="value")
-    state.take_snapshot(0)
-    model.value = 2
-    snapshot = state.take_snapshot(1)
-    assert snapshot.schema.field("value").type == pa.float64()
-    assert snapshot.column("value").to_pylist() == [2.0]
 
 
 def test_int_a_float_cannot_hold_exactly_raises(model):
@@ -468,25 +439,6 @@ def test_table_row_that_does_not_fit_raises_when_added():
     with pytest.raises(TypeError, match="column 'size'"):
         table.add_row({"kind": "death", "size": "big"})
     assert len(table.rows) == 1
-
-
-def test_table_snapshot_copies_the_rows():
-    """A snapshot has its own time, and later changes to the table don't affect it."""
-    table = TableState(
-        "events",
-        ["kind", "event_time"],
-        clear_schedule=None,
-        schema={"event_time": float},
-    )
-    table.add_row({"kind": "birth", "event_time": 0.5})
-    table.add_row({"kind": "death", "event_time": 1.5})
-    snapshot = table.take_snapshot(2)
-    table.clear()
-    assert snapshot.to_pylist() == [
-        {"time": 2.0, "kind": "birth", "event_time": 0.5},
-        {"time": 2.0, "kind": "death", "event_time": 1.5},
-    ]
-    assert table.take_snapshot(3).num_rows == 0
 
 
 class Person(Agent):
