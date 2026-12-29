@@ -115,10 +115,12 @@ class MultiLevelAllianceModel(mesa.Model):
         """
         # Agents at the same hierarchy level can form an alliance. Meta-agents
         # use dynamically generated classes, so grouping by concrete type would
-        # isolate every meta-agent and prevent higher-level alliances.
+        # isolate every meta-agent and prevent higher-level alliances. Agents that
+        # already have an alliance don't join another one.
         agents_by_level = {}
         for agent in self.agents:
-            agents_by_level.setdefault(agent.level, []).append(agent)
+            if not self.meta_agents.groups_of(agent):
+                agents_by_level.setdefault(agent.level, []).append(agent)
 
         for similar_agents in agents_by_level.values():
             # Find the best combinations using find_combinations
