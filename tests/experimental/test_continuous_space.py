@@ -1214,6 +1214,10 @@ def test_calculate_difference_vector_to_points():
     vectors = space.calculate_difference_vector((10, 50), points=[(20, 50), (190, 60)])
     np.testing.assert_allclose(vectors, [(10, 0), (-20, 10)])
 
+    space = ContinuousSpace([[0, 100], [0, 100]], random=random)
+    vector = space.calculate_difference_vector((10, 50), points=(190, 60))
+    np.testing.assert_allclose(vector, (180, 10))  # nothing wraps without a torus
+
     with pytest.raises(ValueError, match="coordinates"):
         space.calculate_difference_vector((10, 50), points=(1, 2, 3))
     with pytest.raises(ValueError, match="not both"):
