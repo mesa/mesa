@@ -678,6 +678,8 @@ def ModelController(
     if model_parameters is None:
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
+    play_interval = solara.use_reactive(play_interval)
+    render_interval = solara.use_reactive(render_interval)
     use_threads = solara.use_reactive(use_threads)
     render_context = reacton.core.get_render_context(required=False)
     visualization_pause_event = solara.use_memo(threading.Event, [])
