@@ -350,6 +350,22 @@ def test_other_config_raises(new_store, config, match):
         assert len(manifest["sessions"]) == 1
 
 
+def test_resume_preserves_mapping_key_types(new_store):
+    """Both stores accept the original key and reject lookalikes on resume."""
+
+    def config(key):
+        return RunConfiguration(_DummyModel, until=1, model_args=[{key: 20}])
+
+    make, reload = new_store
+    store = make()
+    store.write_scenarios(_scenarios(1), config(1))
+    store = reload(store)
+    store.start_session(config(1))
+    for key in ("1", True, 1.0, "~builtins.int:1"):
+        with pytest.raises(ValueError, match="model_args"):
+            store.start_session(config(key))
+
+
 def test_describe_survives_json():
     """The description is the same after a round trip through JSON."""
     config = RunConfiguration(
@@ -376,7 +392,7 @@ def test_describe_survives_json():
         ],
         "model_kwargs": {
             "n": 3,
-            "flags": {"1": True},
+            "flags": {"~builtins.int:1": True},
             "array": {"object": "ndarray"},
         },
         "until": 5,

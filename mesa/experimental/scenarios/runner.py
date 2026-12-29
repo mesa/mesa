@@ -35,10 +35,17 @@ if TYPE_CHECKING:
     from mesa.model import Model
 
 
+def _describe_key(key: Any) -> str:
+    """Keep ordinary string keys intact and reserve ~ for typed keys."""
+    if type(key) is str:
+        return "~" + key if key.startswith("~") else key
+    return f"~{type(key).__module__}.{type(key).__qualname__}:{key}"
+
+
 def _describe_value(value: Any) -> Any:
     """Return value as something that is the same after a round trip through JSON."""
     if isinstance(value, dict):
-        return {str(k): _describe_value(v) for k, v in value.items()}
+        return {_describe_key(k): _describe_value(v) for k, v in value.items()}
     if isinstance(value, list | tuple):
         return [_describe_value(v) for v in value]
     if isinstance(value, np.generic):
