@@ -20,7 +20,6 @@ from mesa.examples import (
     PdGrid,
     Schelling,
     SugarscapeG1mt,
-    TransitSystem,
     VirusOnNetwork,
     WolfSheep,
 )
@@ -38,7 +37,6 @@ from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
 from mesa.examples.basic.schelling.model import SchellingScenario
-from mesa.examples.experimental.tram_model.model import TramScenario
 
 
 @pytest.mark.parametrize(
@@ -69,10 +67,6 @@ from mesa.examples.experimental.tram_model.model import TramScenario
             "advanced.alliance_formation",
             lambda: MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42)),
         ),
-        (
-            "experimental.tram_model",
-            lambda: TransitSystem(scenario=TramScenario(n_stations=4, rng=42)),
-        ),
     ],
     ids=lambda value: value if isinstance(value, str) else "",
 )
@@ -100,7 +94,6 @@ def test_example_runs_and_leaves_memory(app, make_model):
         PdGrid,
         Schelling,
         SugarscapeG1mt,
-        TransitSystem,
         VirusOnNetwork,
         WolfSheep,
     ],
@@ -372,58 +365,6 @@ def test_alliance_formation_network_has_every_agent():
     assert len(model.agents) == len(model.network.nodes)
 
 
-def test_tram_motion_between_events():
-    """Sample each phase on a 100 m segment with a speed cap of 10 m/s."""
-    scenario = TramScenario(
-        n_stations=2,
-        station_spacing=100,
-        cruise_speed=10,
-        acceleration_rate=2,
-        deceleration_rate=2,
-        rng=42,
-    )
-    model = TransitSystem(scenario=scenario)
-    for time, position, speed in [
-        (2.5, 6.25, 5),
-        (7.5, 50, 10),
-        (12.5, 93.75, 5),
-        (15, 100, 0),
-    ]:
-        model.run_until(time)
-        assert model.tram.position == pytest.approx(position)
-        assert model.tram.speed == pytest.approx(speed)
-
-
-def test_tram_model_reaches_every_stop_across_parameters():
-    """The tram must stop exactly on each station for any app slider setting.
-
-    On short segments the tram must start braking before it reaches cruise speed.
-    """
-    for cruise_speed, acceleration, deceleration, spacing in [
-        (5.0, 2.0, 3.0, 200.0),
-        (30.0, 2.0, 3.0, 200.0),
-        (15.0, 0.5, 0.5, 100.0),
-        (15.0, 5.0, 0.5, 100.0),
-        (30.0, 0.5, 0.5, 100.0),
-    ]:
-        scenario = TramScenario(
-            n_stations=4,
-            station_spacing=spacing,
-            cruise_speed=cruise_speed,
-            acceleration_rate=acceleration,
-            deceleration_rate=deceleration,
-        )
-        model = TransitSystem(scenario=scenario)
-        model.run_until(5000.0)
-
-        assert model.tram.route_complete
-        assert model.tram.position == pytest.approx(model.route[-1])
-        assert model.tram.speed == pytest.approx(0.0)
-
-        peak = model.datacollector.get_model_vars_dataframe()["Speed"].max()
-        assert peak <= cruise_speed + 1e-9
-
-
 def agent_states(model):
     """Return the simple attributes of every agent, to compare two models."""
     simple = (int, float, str, bool, tuple)
@@ -458,33 +399,6 @@ def test_alliance_formation_deepcopy_behaves_like_the_original():
     assert clone.time == model.time
     assert clone.random.getstate() == model.random.getstate()
     assert agent_states(clone) == agent_states(model)
-
-
-def test_tram_model():  # noqa: D103
-    scenario = TramScenario(n_stations=4, station_spacing=200.0, rng=42)
-    model = TransitSystem(scenario=scenario)
-
-    model.run_until(500.0)
-
-    # Every station is reached exactly, and the tram ends the route at rest.
-    assert model.tram.route_complete
-    assert model.tram.position == pytest.approx(model.route[-1])
-    assert model.tram.speed == pytest.approx(0.0)
-
-    df = model.datacollector.get_model_vars_dataframe()
-    assert list(df.columns) == ["Position", "Speed", "Acceleration"]
-    assert df["Speed"].max() <= scenario.cruise_speed + 1e-9
-
-    recorded = model.recorder.datasets["tram_data"].to_pandas()
-    assert list(recorded.columns) == [
-        "time",
-        "unique_id",
-        "position",
-        "speed",
-        "acceleration",
-    ]
-    assert (recorded["unique_id"] == model.tram.unique_id).all()
-    assert recorded["position"].iloc[-1] == pytest.approx(model.route[-1])
 
 
 def test_epstein_defaults_show_outbursts():
@@ -837,7 +751,6 @@ def test_sugarscape_trader_stops_at_grid_boundary():
         "mesa.examples.advanced.pd_grid.app",
         "mesa.examples.advanced.sugarscape_g1mt.app",
         "mesa.examples.advanced.wolf_sheep.app",
-        "mesa.examples.experimental.tram_model.app",
     ],
 )
 def test_app_factories_build_isolated_models_from_controls(app_module):
