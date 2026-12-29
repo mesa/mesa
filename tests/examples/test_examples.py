@@ -129,7 +129,8 @@ def test_boltzmann_wealth_legend_matches_agent_colors():
     """The Wealth legend reads the values the agents are colored by."""
     from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
 
-    spec = app.renderer.canvas.to_dict()
+    renderer = app.create_renderer(app.create_model())
+    spec = renderer.canvas.to_dict()
     colorbar, agents = spec["layer"][-1]["layer"]
     assert colorbar["encoding"]["fill"]["legend"]["title"] == "Wealth"
     assert colorbar["encoding"]["fill"]["field"] == agents["encoding"]["fill"]["field"]
@@ -346,7 +347,7 @@ def test_sugarscape_g1mt():  # noqa: D103
     assert app.property_layer_portrayal("sugar").vmax == sugar_max
     assert app.property_layer_portrayal("spice").vmax == spice_max
 
-    spec = app.renderer.canvas.to_dict()
+    spec = app.create_renderer(model).canvas.to_dict()
     domains = {
         sub["encoding"]["color"]["title"]: sub["encoding"]["color"]["scale"]["domain"]
         for sub in spec["layer"][0]["layer"]
@@ -777,42 +778,28 @@ def test_sugarscape_trader_stops_at_grid_boundary():
 
 
 @pytest.mark.parametrize(
-    ("app_module", "model_name"),
+    "app_module",
     [
-        ("mesa.examples.basic.boltzmann_wealth_model.app", "model"),
-        ("mesa.examples.basic.boid_flockers.app", "model"),
-        ("mesa.examples.basic.conways_game_of_life.app", "model1"),
-        ("mesa.examples.basic.schelling.app", "model1"),
-        ("mesa.examples.basic.virus_on_network.app", "model1"),
-        ("mesa.examples.advanced.alliance_formation.app", "model"),
-        ("mesa.examples.advanced.epstein_civil_violence.app", "epstein_model"),
-        ("mesa.examples.advanced.pd_grid.app", "initial_model"),
-        ("mesa.examples.advanced.sugarscape_g1mt.app", "model"),
-        ("mesa.examples.advanced.wolf_sheep.app", "model"),
+        "mesa.examples.basic.boltzmann_wealth_model.app",
+        "mesa.examples.basic.boid_flockers.app",
+        "mesa.examples.basic.conways_game_of_life.app",
+        "mesa.examples.basic.schelling.app",
+        "mesa.examples.basic.virus_on_network.app",
+        "mesa.examples.advanced.alliance_formation.app",
+        "mesa.examples.advanced.epstein_civil_violence.app",
+        "mesa.examples.advanced.pd_grid.app",
+        "mesa.examples.advanced.sugarscape_g1mt.app",
+        "mesa.examples.advanced.wolf_sheep.app",
     ],
 )
-def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
-    """Reset with untouched controls builds the same model the app started with."""
-    from mesa.visualization.solara_viz import (  # noqa: PLC0415
-        _build_model_init_kwargs,
-        split_model_params,
-    )
+def test_app_creates_its_model_from_the_controls(app_module):
+    """An app can create its model and renderer with the values of its controls."""
+    from mesa.visualization.solara_viz import _start_values  # noqa: PLC0415
 
     app = importlib.import_module(app_module)
-    model = getattr(app, model_name)
-    user_params, fixed_params = split_model_params(app.model_params)
-    controls = {**fixed_params, **{k: v.get("value") for k, v in user_params.items()}}
-    reset = type(model)(
-        **_build_model_init_kwargs(
-            model,
-            controls,
-            add_scenario_when_empty=True,
-            require_model_accepts_scenario=True,
-        )
-    )
-
-    assert dict(model.scenario) == dict(reset.scenario)
-    assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy
+    model = app.create_model(**_start_values(app.model_params))
+    if hasattr(app, "create_renderer"):
+        app.create_renderer(model)
 
 
 def test_sugarscape_price_spread():
