@@ -126,7 +126,7 @@ So a shorter tick tells you two things: whether your tick is short enough, and w
 
 ## It depends on the model
 
-- **[Flocking](examples/basic/boid_flockers):** here it's the other way around. If the boids fly in turn, they end up closer together (1.1 from the nearest one, against 1.4 if they all decide first and then all move). With a tick of 0.25, both give about 1.4 to 1.5, so deciding all at once was already close.
+- **[Flocking](examples/basic/boid_flockers):** the order hardly matters. After 150 steps, boids are 2.4 from the nearest one if they fly in turn, and 2.5 if they all decide first and then all move. With a tick of 0.25, that's 2.2 and 2.3.
 - **[Schelling](examples/basic/schelling):** the order hardly matters. Agents end up with 83% similar neighbours, whether they judge their neighbourhood in turn or all at once.
 - **[Prisoner's Dilemma](examples/advanced/pd_grid):** the order can decide whether cooperation survives at all. You can choose it in the example.
 
