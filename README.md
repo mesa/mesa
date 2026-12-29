@@ -19,7 +19,7 @@ solara run mesa.examples.advanced.wolf_sheep.app
 
 This opens the Wolf-Sheep model in your browser. To make your own, follow the [first model tutorial](https://mesa.readthedocs.io/stable/tutorials/0_first_model.html).
 
-`[rec]` adds the recommended dependencies for visualization and networks; `pip install -U mesa` installs only the core.
+You need Python 3.12 or newer. On an older version, pip installs an older Mesa, and the example below won't run. `[rec]` adds the recommended dependencies for visualization and networks; `pip install -U mesa` installs only the core.
 
 ## What a model looks like
 
@@ -89,7 +89,7 @@ for _ in range(6):
     print(f"{model.time:.0f}: {sheep} sheep, {wolves} wolves")
 ```
 
-No rule describes the population as a whole, but the populations rise and fall together: more sheep feed more wolves, until there are too few sheep left and the wolves starve.
+No rule describes the population as a whole, but the wolves follow the sheep: more sheep feed more wolves, until there are too few sheep left and the wolves starve. Then the sheep can recover.
 
 ## Features
 

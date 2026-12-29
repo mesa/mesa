@@ -15,6 +15,7 @@ Our goal is to make simulations accessible to everyone, so humanity can more eff
 | See what Mesa can do | [Overview](overview) |
 | Start from an existing model | [Examples](examples), and more in [mesa-examples](https://github.com/mesa/mesa-examples) |
 | Look up a class or method | [API documentation](apis/api_main) |
+| See what's new in each version | [Releases](https://github.com/mesa/mesa/releases) |
 | Upgrade to a new major version | [Migration guide](migration_guide) |
 | Use GIS data or scale up | [Mesa extensions](mesa_extension) |
 | Ask a question | [GitHub Discussions](https://github.com/mesa/mesa/discussions) or [Discord](https://discord.gg/UUGJvdtEJu) |
@@ -57,11 +58,7 @@ If the sidebar or fullscreen mode of a visualization doesn't work in a Jupyter n
 
 ## Citing Mesa
 
-If you use Mesa in your research, please cite our article in the Journal of Open Source Software:
-
-> ter Hoeven, E., Kwakkel, J., Hess, V., Pike, T., Wang, B., rht, & Kazil, J. (2025). Mesa 3: Agent-based modeling with Python in 2025. *Journal of Open Source Software*, 10(107), 7668. https://doi.org/10.21105/joss.07668
-
-Our [CITATION.cff](https://github.com/mesa/mesa/blob/main/CITATION.cff) can be used to generate APA, BibTeX and other formats. The original Mesa conference paper from 2015 is [available here](http://conference.scipy.org.s3-website-us-east-1.amazonaws.com/proceedings/scipy2015/jacqueline_kazil.html).
+If you use Mesa in your research, please cite our [article in the Journal of Open Source Software](https://doi.org/10.21105/joss.07668). Our [CITATION.cff](https://github.com/mesa/mesa/blob/main/CITATION.cff) has the full citation, and can be used to generate APA, BibTeX and other formats. The original Mesa conference paper from 2015 is [available here](http://conference.scipy.org.s3-website-us-east-1.amazonaws.com/proceedings/scipy2015/jacqueline_kazil.html).
 
 ```{toctree}
 :hidden: true
