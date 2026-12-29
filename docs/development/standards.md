@@ -58,7 +58,7 @@ Core examples in `mesa/examples` are classic, canonical models. They are tested 
 
 Community models go to [mesa-examples](https://github.com/mesa/mesa-examples), which accepts contributions liberally: include a README, an environment file, and code that runs on at least one Mesa major version. Improvements to existing examples are welcome in both repositories. Background: [#2330](https://github.com/mesa/mesa/discussions/2330), [#2349](https://github.com/mesa/mesa/issues/2349).
 
-If a breaking change in Mesa breaks a model in mesa-examples, fix it if that's simple. Otherwise, open an issue there that links the Mesa PR and says what needs to change. Do this before you merge the Mesa PR, because the `examples` check runs mesa-examples on every PR. Failures in mesa-examples don't block a Mesa PR.
+If a breaking change in Mesa breaks a model in mesa-examples, fix that model if it's simple, or open an issue there that links the Mesa PR and says what needs to change. Do this before you merge the Mesa PR: once it's merged, the `examples` check fails on every other PR until the model is fixed. The Mesa PR doesn't have to wait for that fix.
 
 ## Experimental code
 
