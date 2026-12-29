@@ -44,7 +44,7 @@ from mesa.exceptions import TableMissingException
 with contextlib.suppress(ImportError):
     import pandas as pd
 
-_IMMUTABLE_TYPES = (type(None), str, int, float, tuple)
+_IMMUTABLE_TYPES = (type(None), str, int, float)
 
 
 class DataCollector:

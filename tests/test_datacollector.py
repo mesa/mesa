@@ -661,6 +661,27 @@ def test_mutable_data_independence():
     assert df.loc[(3, 1), "Data"] == [1, 2]
 
 
+def test_agent_reporters_copy_mutable_values_in_tuples():
+    """Mutating a tuple's contents must leave earlier agent snapshots intact."""
+    model = Model()
+    agent = Agent(model)
+    agent.state = ([1], {"score": 10})
+    dc = DataCollector(
+        agent_reporters={"state": "state"},
+        agenttype_reporters={Agent: {"state": "state", "id": "unique_id"}},
+    )
+    dc.collect(model)
+
+    agent.state[0].append(2)
+    agent.state[1]["score"] = 99
+    model.run_for(1)
+    dc.collect(model)
+
+    expected = [([1], {"score": 10}), ([1, 2], {"score": 99})]
+    assert dc.get_agent_vars_dataframe()["state"].tolist() == expected
+    assert dc.get_agenttype_vars_dataframe(Agent)["state"].tolist() == expected
+
+
 def test_get_model_vars_dataframe_no_reporters():
     """Test that get_model_vars_dataframe warns and returns empty DataFrame when no reporters defined."""
     dc = DataCollector()
