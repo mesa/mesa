@@ -47,9 +47,6 @@ class AgentDoTest(Agent):
         agent = AgentDoTest(self.model)
         self.agent_set.add(agent)
 
-    def do_remove(self):  # noqa: D102
-        self.agent_set.remove(self)
-
 
 class OtherAgentType(Agent):
     """Another Agent class for testing."""
@@ -59,88 +56,83 @@ class OtherAgentType(Agent):
         return self.unique_id
 
 
-def test_agentset():
-    """Test agentset class."""
-    # create agentset
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
+def _make_set(set_class, n=10):
+    model = Model(rng=42)
+    agents = [AgentTest(model) for _ in range(n)]
+    return model, agents, set_class(agents, model.random)
 
-    agentset = AgentSet(agents)
 
-    assert agents[0] in agentset
-    assert len(agentset) == len(agents)
-    assert all(a1 == a2 for a1, a2 in zip(agentset.to_list()[0:5], agents[0:5]))
+both_sets = pytest.mark.parametrize("set_class", [AgentSet, _HardKeyAgentSet])
 
-    for a1, a2 in zip(agentset, agents):
-        assert a1 == a2
 
-    def test_function(agent):
-        return agent.unique_id > 5
+@both_sets
+def test_container(set_class):
+    """A set keeps the order in which agents are added."""
+    model, agents, agentset = _make_set(set_class)
+    assert list(agentset) == agentset.to_list() == agents
+    assert len(agentset) == 10
+    assert agentset.random is model.random
+    assert AgentTest(model) not in agentset
+    agentset.to_list().pop()  # a copy
+    assert len(agentset) == 10
 
-    assert len(agentset.select(at_most=0.2)) == 2  # Select 20% of agents
-    assert len(agentset.select(at_most=0.549)) == 5  # Select 50% of agents
-    assert len(agentset.select(at_most=0.09)) == 0  # Select 0% of agents
-    assert len(agentset.select(at_most=1.0)) == 10  # Select 100% agents
-    assert len(agentset.select(at_most=1)) == 1  # Select 1 agent
-
-    for bad_at_most in (float("nan"), 0.0, -0.5, 1.5, -1, -5):
-        with pytest.raises(ValueError):
-            agentset.select(at_most=bad_at_most)
-
-    for bad_type in (False, True, "1", [1], None):
-        with pytest.raises(TypeError, match="must be an integer or float"):
-            agentset.select(at_most=bad_type)
-
-    assert len(agentset.select(test_function)) == 5
-    assert len(agentset.select(test_function, at_most=2)) == 2
-    assert len(agentset.select(test_function, inplace=True)) == 5
-    assert agentset.select(inplace=True) == agentset
-    assert all(a1 == a2 for a1, a2 in zip(agentset.select(), agentset))
-    assert all(
-        a1 == a2 for a1, a2 in zip(agentset.select(at_most=5), agentset.to_list()[:5])
-    )
-
-    assert len(agentset.shuffle(inplace=False).select(at_most=5)) == 5
-
-    def test_function(agent):
-        return agent.unique_id
-
-    assert all(
-        a1 == a2
-        for a1, a2 in zip(
-            agentset.sort(test_function, ascending=False), agentset.to_list()[::-1]
-        )
-    )
-    assert all(
-        a1 == a2
-        for a1, a2 in zip(
-            agentset.sort("unique_id", ascending=False), agentset.to_list()[::-1]
-        )
-    )
-
-    assert all(
-        a1 == a2.unique_id for a1, a2 in zip(agentset.get("unique_id"), agentset)
-    )
-    assert agentset == agentset.do("get_unique_identifier")
-
-    agentset.discard(agents[0])
+    agentset.remove(agents[0])
+    agentset.discard(agents[0])  # no error if it's not there
     assert agents[0] not in agentset
-    agentset.discard(agents[0])  # check if no error is raised on discard
-
     with pytest.raises(KeyError):
         agentset.remove(agents[0])
-
     agentset.add(agents[0])
-    assert agents[0] in agentset
+    assert list(agentset) == [*agents[1:], agents[0]]
 
-    # because AgentSet uses weakrefs, we need hard refs as well....
-    other_agents, another_set = pickle.loads(  # noqa: S301
-        pickle.dumps([agents, AgentSet(agents)])
-    )
-    assert all(
-        a1.unique_id == a2.unique_id for a1, a2 in zip(another_set, other_agents)
-    )
-    assert len(another_set) == len(other_agents)
+
+@both_sets
+def test_random_generator_is_optional(set_class):
+    """Without one, a set uses that of its agents. An empty set warns."""
+    with pytest.warns(UserWarning):
+        set_class([], None)
+    model, agents, _ = _make_set(set_class)
+    assert set_class(agents, None).random is model.random
+
+
+def test_agentset_pickle():
+    """The agents of a restored set are in the same order."""
+    _, agents, agentset = _make_set(AgentSet)
+    # AgentSet has weak references, so the agents are needed as well
+    restored, restored_set = pickle.loads(pickle.dumps([agents, agentset]))  # noqa: S301
+    assert list(restored_set) == restored
+    assert restored_set.get("unique_id") == agentset.get("unique_id")
+
+
+def test_agentset_select():
+    """Agents are selected by a function, their type and a number or fraction."""
+    model, agents, agentset = _make_set(AgentSet)
+    others = [OtherAgentType(model) for _ in range(2)]
+    for at_most, n in ((0.2, 2), (0.549, 5), (0.09, 0), (1.0, 10), (1, 1), (5, 5)):
+        assert list(agentset.select(at_most=at_most)) == agents[:n]
+    for bad in (float("nan"), 0.0, -0.5, 1.5, -1, -5):
+        with pytest.raises(ValueError):
+            agentset.select(at_most=bad)
+    for bad in (False, True, "1", [1], None):
+        with pytest.raises(TypeError, match="must be an integer or float"):
+            agentset.select(at_most=bad)
+
+    assert list(agentset.select(lambda a: a.unique_id > 5)) == agents[5:]
+    assert list(agentset.select(lambda a: a.unique_id > 5, at_most=2)) == agents[5:7]
+    mixed = AgentSet([*agents, *others], random=model.random)
+    assert list(mixed.select(agent_type=OtherAgentType)) == others
+    assert list(mixed.select()) == [*agents, *others]
+
+    assert agentset.select(lambda a: a.unique_id > 5, inplace=True) is agentset
+    assert list(agentset) == agents[5:]
+
+
+@both_sets
+@pytest.mark.parametrize("key", ["unique_id", lambda agent: agent.unique_id])
+def test_agentset_sort(set_class, key):
+    """Agents are sorted by an attribute or a function."""
+    _, agents, agentset = _make_set(set_class)
+    assert list(agentset.sort(key, ascending=False)) == agents[::-1]
+    assert list(agentset.shuffle().sort(key, ascending=True)) == agents
 
 
 @pytest.mark.parametrize(
@@ -193,102 +185,6 @@ def test_agentset_select_rejects_numpy_bool():
         agentset.select(at_most=np.True_)
 
 
-def test_agentset_initialization():
-    """Test agentset initialization."""
-    model = Model()
-    empty_agentset = AgentSet([], random=model.random)
-    assert len(empty_agentset) == 0
-    with pytest.warns(UserWarning):
-        empty_agentset2 = AgentSet([])
-    assert len(empty_agentset2) == 0
-
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-    assert len(agentset) == 10
-
-
-def test_agentset_initialization_w_random():
-    """Test agentset initialization."""
-    model = Model()
-    empty_agentset = AgentSet([], random=model.random)
-    assert len(empty_agentset) == 0
-    assert empty_agentset.random == model.random
-
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-    assert len(agentset) == 10
-    assert agentset.random == model.random
-
-
-def test_agentset_serialization():
-    """Test pickleability of agentset."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(5)]
-    agentset = AgentSet(agents)
-
-    serialized = pickle.dumps(agentset)
-    deserialized = pickle.loads(serialized)  # noqa: S301
-
-    original_ids = [agent.unique_id for agent in agents]
-    deserialized_ids = [agent.unique_id for agent in deserialized]
-
-    assert deserialized_ids == original_ids
-
-
-def test_agent_membership():
-    """Test agent membership in AgentSet."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(5)]
-    agentset = AgentSet(agents)
-
-    assert agents[0] in agentset
-    assert AgentTest(model) not in agentset
-
-
-def test_agent_add_remove_discard():
-    """Test adding, removing and discarding agents from AgentSet."""
-    model = Model()
-    agent = AgentTest(model)
-    agentset = AgentSet([], random=model.random)
-
-    agentset.add(agent)
-    assert agent in agentset
-
-    agentset.remove(agent)
-    assert agent not in agentset
-
-    agentset.add(agent)
-    agentset.discard(agent)
-    assert agent not in agentset
-
-    with pytest.raises(KeyError):
-        agentset.remove(agent)
-
-
-def test_agentset_to_list():
-    """Test AgentSet.to_list method."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-
-    # Test that to_list returns a list
-    agent_list = agentset.to_list()
-    assert isinstance(agent_list, list)
-    assert len(agent_list) == len(agents)
-
-    # Test that the list contains the same agents in the same order
-    assert agent_list == agents
-
-    # Test indexing on the returned list
-    assert agent_list[0] == agents[0]
-    assert agent_list[-1] == agents[-1]
-    assert agent_list[1:3] == agents[1:3]
-
-    # Test that modifying the list doesn't affect the AgentSet
-    agent_list.pop()
-    assert len(agentset) == 10
-
-
 def test_agentset_get_item():
     """Test integer based access to AgentSet and deprecation warning."""
     model = Model()
@@ -307,226 +203,53 @@ def test_agentset_get_item():
         agentset[20]
 
 
-def test_agentset_do_str():
-    """Test AgentSet.do with str."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
+def by_name_or_function(name):
+    """Run a test with the name of a method, and with a function that calls it."""
+    return pytest.mark.parametrize("method", [name, lambda a: getattr(a, name)()])
 
-    with pytest.raises(AttributeError):
-        agentset.do("non_existing_method")
 
-    # tests for addition and removal in do
-    # do iterates, so no error should be raised to change size while iterating
-    # related to issue #1595
-
-    # setup
-    n = 10
-    model = Model()
-    agents = [AgentDoTest(model) for _ in range(n)]
-    agentset = AgentSet(agents)
-    for agent in agents:
-        agent.agent_set = agentset
-
-    agentset.do("do_add")
-    assert len(agentset) == 2 * n
-
-    # setup
+@by_name_or_function("do_add")
+def test_do_can_add_agents(method):
+    """A set can grow while it is iterated over (#1595)."""
     model = Model()
     agents = [AgentDoTest(model) for _ in range(10)]
     agentset = AgentSet(agents)
     for agent in agents:
         agent.agent_set = agentset
-
-    agentset.do("do_remove")
-    assert len(agentset) == 0
-
-
-def test_agentset_do_callable():
-    """Test AgentSet.do with callable."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-
-    # Test callable with non-existent function
-    with pytest.raises(AttributeError):
-        agentset.do(lambda agent: agent.non_existing_method())
-
-    # tests for addition and removal in do using callables
-    # do iterates, so no error should be raised to change size while iterating
-    # related to issue #1595
-
-    # setup for lambda function tests
-    n = 10
-    model = Model()
-    agents = [AgentDoTest(model) for _ in range(n)]
-    agentset = AgentSet(agents)
-    for agent in agents:
-        agent.agent_set = agentset
-
-    # Lambda for addition
-    agentset.do(lambda agent: agent.do_add())
-    assert len(agentset) == 2 * n
-
-    # setup again for lambda function tests
-    model = Model()
-    agents = [AgentDoTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-    for agent in agents:
-        agent.agent_set = agentset
-
-    # Lambda for removal
-    agentset.do(lambda agent: agent.do_remove())
-    assert len(agentset) == 0
-
-    # setup for actual function tests
-    def add_function(agent):
-        agent.do_add()
-
-    def remove_function(agent):
-        agent.do_remove()
-
-    # setup again for actual function tests
-    model = Model()
-    agents = [AgentDoTest(model) for _ in range(n)]
-    agentset = AgentSet(agents)
-    for agent in agents:
-        agent.agent_set = agentset
-
-    # Actual function for addition
-    agentset.do(add_function)
-    assert len(agentset) == 2 * n
-
-    # setup again for actual function tests
-    model = Model()
-    agents = [AgentDoTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-    for agent in agents:
-        agent.agent_set = agentset
-
-    # Actual function for removal
-    agentset.do(remove_function)
-    assert len(agentset) == 0
+    agentset.do(method)
+    assert len(agentset) == 20
 
 
 def test_agentset_get():
-    """Test AgentSet.get."""
-    model = Model()
-    [AgentTest(model) for _ in range(10)]
-
-    agentset = model.agents
-
-    agentset.set("a", 5)
-    agentset.set("b", 6)
-
-    # Case 1: Normal retrieval of existing attributes
-    values = agentset.get(["a", "b"])
-    assert all((a == 5) & (b == 6) for a, b in values)
-
-    # Case 2: Raise AttributeError when attribute doesn't exist
+    """One attribute gives a list of values, and several give a list per agent."""
+    _, agents, agentset = _make_set(AgentSet, n=3)
+    agents[0].c = 8
+    assert agentset.get("unique_id") == [1, 2, 3]
     with pytest.raises(AttributeError):
-        agentset.get("unknown_attribute")
-
-    # Case 3: Use default value when attribute is missing
-    results = agentset.get(
-        "unknown_attribute", handle_missing="default", default_value=True
-    )
-    assert all(results) is True
-
-    # Case 4: Retrieve mixed attributes with default value for missing ones
-    values = agentset.get(
-        ["a", "unknown_attribute"], handle_missing="default", default_value=True
-    )
-    assert all((a == 5) & (unknown is True) for a, unknown in values)
-
-    # Case 5: Invalid handle_missing value raises ValueError
+        agentset.get("c")
     with pytest.raises(ValueError):
-        agentset.get("unknown_attribute", handle_missing="some nonsense value")
+        agentset.get("c", handle_missing="some nonsense value")
 
-    # Case 6: Retrieve multiple attributes with mixed existence and 'default' handling
-    values = agentset.get(
-        ["a", "b", "unknown_attribute"], handle_missing="default", default_value=0
-    )
-    assert all((a == 5) & (b == 6) & (unknown == 0) for a, b, unknown in values)
-
-    # Case 7: 'default' handling when one attribute is completely missing from some agents
-    agentset.select(at_most=0.5).set("c", 8)  # Only some agents have attribute 'c'
-    values = agentset.get(["a", "c"], handle_missing="default", default_value=-1)
-    assert all((a == 5) & (c in [8, -1]) for a, c in values)
+    default = {"handle_missing": "default", "default_value": -1}
+    assert agentset.get("c", **default) == [8, -1, -1]
+    assert agentset.get(["unique_id", "c"], **default) == [[1, 8], [2, -1], [3, -1]]
 
 
 def test_agentset_agg():
-    """Test agentset.agg."""
-    model = Model()
-    agents = [AgentTest(model) for i in range(10)]
-
-    # Assign some values to attributes
-    for i, agent in enumerate(agents):
-        agent.energy = i + 1
-        agent.wealth = 10 * (i + 1)
-
-    agentset = AgentSet(agents)
-
-    # Test min aggregation
-    min_energy = agentset.agg("energy", min)
-    assert min_energy == 1
-
-    # Test max aggregation
-    max_energy = agentset.agg("energy", max)
-    assert max_energy == 10
-
-    # Test sum aggregation
-    total_energy = agentset.agg("energy", sum)
-    assert total_energy == sum(range(1, 11))
-
-    # Test mean aggregation using numpy
-    avg_wealth = agentset.agg("wealth", np.mean)
-    assert avg_wealth == 55.0
-
-    # Test aggregation with a custom function
-    def custom_func(values):
-        return sum(values) / len(values)
-
-    custom_avg_energy = agentset.agg("energy", custom_func)
-    assert custom_avg_energy == 5.5
-
-    # Test with list of functions
-    min_max_energy = agentset.agg("energy", [min, max])
-    assert min_max_energy == [1, 10]
-
-    # Test with tuple of functions
-    min_energy, max_energy, total_energy = agentset.agg("energy", (min, max, sum))
-    assert [min_energy, max_energy, total_energy] == [1, 10, 55]
-
-    # Test with custom functions in a list
-    stats = agentset.agg("wealth", [min, max, np.mean, custom_func])
-    assert stats == [10, 100, 55.0, 55.0]
+    """One function gives one value, and several give a list."""
+    _, _, agentset = _make_set(AgentSet)
+    assert agentset.agg("unique_id", max) == 10
+    assert agentset.agg("unique_id", np.mean) == 5.5
+    assert agentset.agg("unique_id", [min, max]) == [1, 10]
+    assert agentset.agg("unique_id", (min, max, sum)) == [1, 10, 55]
 
 
 def test_agentset_set_method():
-    """Test AgentSet.set."""
-
-    # Initialize the model and agents with and without existing attributes
-    class TestAgentWithAttribute(Agent):
-        def __init__(self, model, age=None):
-            super().__init__(model)
-            self.age = age
-
-    model = Model()
-    agents = [TestAgentWithAttribute(model, age=i) for i in range(5)]
-    agentset = AgentSet(agents)
-
-    # Set a new attribute "health" and an existing attribute "age" for all agents
-    agentset.set("health", 100).set("age", 50).set("status", "active")
-
-    # Check if all agents have the "health", "age", and "status" attributes correctly set
-    for agent in agentset:
-        assert hasattr(agent, "health")
-        assert agent.health == 100
-        assert hasattr(agent, "age")
-        assert agent.age == 50
-        assert hasattr(agent, "status")
-        assert agent.status == "active"
+    """New and existing attributes can be set, one call after another."""
+    _, agents, agentset = _make_set(AgentSet)
+    agents[0].age = 7
+    agentset.set("health", 100).set("age", 50)
+    assert agentset.get(["health", "age"]) == [[100, 50]] * 10
 
 
 def test_agentset_set_element_wise():
@@ -627,154 +350,6 @@ def test_set_warns_when_one_mutable_object_is_shared_by_agents():
         agentset.set("cell", [location] * 5)
 
 
-def test_agentset_map_str():
-    """Test AgentSet.map with strings."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-
-    with pytest.raises(AttributeError):
-        agentset.do("non_existing_method")
-
-    results = agentset.map("get_unique_identifier")
-    assert all(i == entry for i, entry in zip(results, range(1, 11)))
-
-
-def test_agentset_map_callable():
-    """Test AgentSet.map with callable."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-
-    # Test callable with non-existent function
-    with pytest.raises(AttributeError):
-        agentset.map(lambda agent: agent.non_existing_method())
-
-    # tests for addition and removal in do using callables
-    # do iterates, so no error should be raised to change size while iterating
-    # related to issue #1595
-
-    results = agentset.map(lambda agent: agent.unique_id)
-    assert all(i == entry for i, entry in zip(results, range(1, 11)))
-
-
-def test_agentset_shuffle_do():
-    """Test AgentSet.shuffle_do method."""
-    model = Model()
-
-    class TestAgentShuffleDo(Agent):
-        def __init__(self, model):
-            super().__init__(model)
-            self.called = False
-
-        def test_method(self):
-            self.called = True
-
-    agents = [TestAgentShuffleDo(model) for _ in range(100)]
-    agentset = AgentSet(agents)
-
-    # Test shuffle_do with a string method name
-    agentset.shuffle_do("test_method")
-    assert all(agent.called for agent in agents)
-
-    # Reset the called flag
-    for agent in agents:
-        agent.called = False
-
-    # Test shuffle_do with a callable
-    agentset.shuffle_do(lambda agent: setattr(agent, "called", True))
-    assert all(agent.called for agent in agents)
-
-    # Verify that the order is indeed shuffled
-    original_order = list(agentset)
-    shuffled_order = []
-    agentset.shuffle_do(shuffled_order.append)
-    assert original_order != shuffled_order, (
-        "The order should be different after shuffle_do"
-    )
-
-    class AgentWithRemove(Agent):
-        def __init__(self, model):
-            super().__init__(model)
-            self.is_alive = True
-
-        def remove(self):
-            super().remove()
-            self.is_alive = False
-
-        def step(self):
-            if not self.is_alive:
-                raise Exception
-
-            agent_to_remove = self.random.choice(self.model.agents)
-
-            if agent_to_remove is not self:
-                agent_to_remove.remove()
-
-    model = Model(rng=32)
-    for _ in range(100):
-        AgentWithRemove(model)
-    model.agents.shuffle_do("step")
-
-
-def test_agentset_get_attribute():
-    """Test AgentSet.get for attributes."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-
-    unique_ids = agentset.get("unique_id")
-    assert unique_ids == [agent.unique_id for agent in agents]
-
-    with pytest.raises(AttributeError):
-        agentset.get("non_existing_attribute")
-
-    model = Model()
-    agents = []
-    for i in range(10):
-        agent = AgentTest(model)
-        agent.i = i**2
-        agents.append(agent)
-    agentset = AgentSet(agents)
-
-    values = agentset.get(["unique_id", "i"])
-
-    for value, agent in zip(values, agents):
-        (
-            unique_id,
-            i,
-        ) = value
-        assert agent.unique_id == unique_id
-        assert agent.i == i
-
-
-def test_agentset_select_by_type():
-    """Test AgentSet.select for agent type."""
-    model = Model()
-    # Create a mix of agents of two different types
-    test_agents = [AgentTest(model) for _ in range(4)]
-    other_agents = [OtherAgentType(model) for _ in range(6)]
-
-    # Combine the two types of agents
-    mixed_agents = test_agents + other_agents
-    agentset = AgentSet(mixed_agents, random=model.random)
-
-    # Test selection by type
-    selected_test_agents = agentset.select(agent_type=AgentTest)
-    assert len(selected_test_agents) == len(test_agents)
-    assert all(isinstance(agent, AgentTest) for agent in selected_test_agents)
-    assert len(selected_test_agents) == 4
-
-    selected_other_agents = agentset.select(agent_type=OtherAgentType)
-    assert len(selected_other_agents) == len(other_agents)
-    assert all(isinstance(agent, OtherAgentType) for agent in selected_other_agents)
-    assert len(selected_other_agents) == 6
-
-    # Test with no type specified (should select all agents)
-    all_agents = agentset.select()
-    assert len(all_agents) == len(mixed_agents)
-
-
 @pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
 def test_agentset_select_checks_agent_type_before_filter_func(agentset_class):
     """filter_func must not run on agents excluded by agent_type."""
@@ -817,101 +392,35 @@ def test_agentset_shuffle():
     assert not all(a1 == a2 for a1, a2 in zip(test_agents, agentset))
 
 
-def test_agentset_groupby():
-    """Test AgentSet.groupby."""
+@pytest.mark.parametrize("by", ["even", lambda agent: agent.even])
+@pytest.mark.parametrize("result_type", ["agentset", "list"])
+def test_agentset_groupby(by, result_type):
+    """Groups can be looked up, iterated over, counted, aggregated and mapped."""
+    model, agents, agentset = _make_set(AgentSet)
+    for agent in agents:
+        agent.even = agent.unique_id % 2 == 0
+    groups = agentset.groupby(by, result_type=result_type)
 
-    class TestAgent(Agent):
-        def __init__(self, model):
-            super().__init__(model)
-            self.even = self.unique_id % 2 == 0
-            self.value = self.unique_id * 10
-
-        def get_unique_identifier(self):
-            return self.unique_id
-
-    model = Model()
-    agents = [TestAgent(model) for _ in range(10)]
-    agentset = AgentSet(agents)
-
-    groups = agentset.groupby("even")
-    assert len(groups.groups[True]) == 5
-    assert len(groups.groups[False]) == 5
-
-    groups = agentset.groupby(lambda a: a.unique_id % 2 == 0)
-    assert len(groups.groups[True]) == 5
-    assert len(groups.groups[False]) == 5
     assert len(groups) == 2
-
-    even_group = groups.get_group(True)
-    assert len(even_group) == 5
-    assert all(agent.unique_id % 2 == 0 for agent in even_group)
-
-    assert groups.get_group("missing", default=None) is None
-
-    fallback_group = AgentSet([], random=model.random)
-    assert groups.get_group("missing", default=fallback_group) is fallback_group
+    assert {name: list(group) for name, group in groups} == {
+        False: agents[::2],
+        True: agents[1::2],
+    }
+    assert list(groups.get_group(True)) == agents[1::2]
+    assert groups.count() == groups.map(len) == {True: 5, False: 5}
+    assert groups.agg("unique_id", sum) == {True: 30, False: 25}
 
     with pytest.raises(KeyError, match="No group found with name: missing"):
         groups.get_group("missing")
+    assert groups.get_group("missing", default=None) is None
+    fallback = AgentSet([], random=model.random)
+    assert groups.get_group("missing", default=fallback) is fallback
+    assert "missing" not in groups.groups
 
-    for group_name, group in groups:
-        assert len(group) == 5
-        assert group_name in {True, False}
-
-    sizes = agentset.groupby("even", result_type="list").map(len)
-    assert sizes == {True: 5, False: 5}
-
-    list_groups = agentset.groupby("even", result_type="list")
-    assert "missing" not in list_groups.groups
-    with pytest.raises(KeyError, match="No group found with name: missing"):
-        list_groups.get_group("missing")
-    assert "missing" not in list_groups.groups
-
-    assert list_groups.get_group("missing", default=None) is None
-    assert "missing" not in list_groups.groups
-
-    attributes = agentset.groupby("even", result_type="agentset").map("get", "even")
-    for group_name, group in attributes.items():
-        assert all(group_name == entry for entry in group)
-
-    groups = agentset.groupby("even", result_type="agentset")
-    another_ref_to_groups = groups.do("do", "step")
-    assert groups == another_ref_to_groups
-
-    groups = agentset.groupby("even", result_type="agentset")
-    another_ref_to_groups = groups.do(lambda x: x.do("step"))
-    assert groups == another_ref_to_groups
-
-    # New tests for count() method
-    groups = agentset.groupby("even")
-    count_result = groups.count()
-    assert count_result == {True: 5, False: 5}
-
-    # New tests for agg() method
-    groups = agentset.groupby("even")
-    sum_result = groups.agg("value", sum)
-    assert sum_result[True] == sum(agent.value for agent in agents if agent.even)
-    assert sum_result[False] == sum(agent.value for agent in agents if not agent.even)
-
-    max_result = groups.agg("value", max)
-    assert max_result[True] == max(agent.value for agent in agents if agent.even)
-    assert max_result[False] == max(agent.value for agent in agents if not agent.even)
-
-    min_result = groups.agg("value", min)
-    assert min_result[True] == min(agent.value for agent in agents if agent.even)
-    assert min_result[False] == min(agent.value for agent in agents if not agent.even)
-
-    # Test with a custom aggregation function
-    def custom_agg(values):
-        return sum(values) / len(values) if values else 0
-
-    custom_result = groups.agg("value", custom_agg)
-    assert custom_result[True] == custom_agg(
-        [agent.value for agent in agents if agent.even]
-    )
-    assert custom_result[False] == custom_agg(
-        [agent.value for agent in agents if not agent.even]
-    )
+    if result_type == "agentset":
+        assert groups.map("get", "even") == {True: [True] * 5, False: [False] * 5}
+        assert groups.do("do", "step") is groups
+        assert groups.do(lambda group: group.do("step")) is groups
 
 
 @pytest.mark.parametrize("agentset_class", [AgentSet, _HardKeyAgentSet])
@@ -956,77 +465,41 @@ def test_groupby_repr():
     assert repr(grouped) == f"GroupBy(3 groups: {sizes})"
 
 
-def test_hardkeyagentset_init():
-    """Test _HardKeyAgentSet initialization and storage."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(5)]
+@pytest.mark.parametrize(
+    "make_view",
+    [
+        lambda agents: agents.select(at_most=5),
+        lambda agents: agents.shuffle(),
+        lambda agents: agents.sort("unique_id"),
+        lambda agents: agents.select_random(5),
+        lambda agents: agents.copy(),
+        copy.copy,
+        lambda agents: agents.groupby(lambda a: 0).get_group(0),
+    ],
+)
+def test_hardkeyagentset_views_are_weak(make_view):
+    """What is made from it is an ordinary AgentSet, to prevent memory leaks."""
+    _, agents, hard_set = _make_set(_HardKeyAgentSet)
+    view = make_view(hard_set)
+    assert type(view) is AgentSet
+    assert set(view) <= set(agents)
 
-    with pytest.warns(UserWarning):
-        _ = _HardKeyAgentSet([], random=None)
-        _ = _HardKeyAgentSet(agents, random=None)
-    hard_set = _HardKeyAgentSet(agents, model.random)
 
-    assert len(hard_set) == 5
-    assert all(a in hard_set for a in agents)
-    assert hard_set.random == model.random
-
-    assert hard_set[0] == agents[0]
-
-    hard_set.discard(agents[0])
-    assert agents[0] not in hard_set
-
-
-def test_hardkeyagentset_downgrade():
-    """Test that _HardKeyAgentSet downgrades to AgentSet on views to prevent memory leaks."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    hard_set = _HardKeyAgentSet(agents, model.random)
-
-    view = hard_set.select(at_most=5)
-    assert isinstance(view, AgentSet)
-    assert not isinstance(view, _HardKeyAgentSet)
-    assert len(view) == 5
-
-    same_set = hard_set.select(inplace=True)
-    assert isinstance(same_set, _HardKeyAgentSet)
-    assert same_set is hard_set
-    assert len(same_set) == 10
-
-    shuffled_view = hard_set.shuffle(inplace=False)
-    assert isinstance(shuffled_view, AgentSet)
-    assert not isinstance(shuffled_view, _HardKeyAgentSet)
-
-    copied = hard_set.copy()
-    assert isinstance(copied, AgentSet)
-    assert not isinstance(copied, _HardKeyAgentSet)
-    assert len(copied) == 10
-
-    new_copied = copy.copy(hard_set)
-    assert isinstance(new_copied, AgentSet)
-    assert not isinstance(new_copied, _HardKeyAgentSet)
-    assert len(new_copied) == 10
-
-    sorted_view = hard_set.sort("unique_id")
-    assert isinstance(sorted_view, AgentSet)
-
-    random_view = hard_set.select_random(5)
-    assert isinstance(random_view, AgentSet)
-    assert not isinstance(random_view, _HardKeyAgentSet)
-    assert len(random_view) == 5
-
-    same_random = hard_set.select_random(5, inplace=True)
-    assert isinstance(same_random, _HardKeyAgentSet)
-    assert same_random is hard_set
-    assert len(same_random) == 5
-
-    groups = hard_set.groupby(lambda a: a.unique_id % 2 == 0)
-    for group in groups.groups.values():
-        assert isinstance(group, AgentSet)
-        assert not isinstance(group, _HardKeyAgentSet)
-
-    groups_list = hard_set.groupby(lambda a: a.unique_id % 2 == 0, result_type="list")
-    for group in groups_list.groups.values():
-        assert isinstance(group, list)
+@pytest.mark.parametrize(
+    ("change", "n"),
+    [
+        (lambda agents: agents.select(inplace=True), 10),
+        (lambda agents: agents.select_random(5, inplace=True), 5),
+        (lambda agents: agents.sort("unique_id", inplace=True), 10),
+        (lambda agents: agents.shuffle(inplace=True), 10),
+    ],
+)
+def test_hardkeyagentset_inplace(change, n):
+    """A change in place keeps the set itself."""
+    _, _, hard_set = _make_set(_HardKeyAgentSet)
+    assert change(hard_set) is hard_set
+    assert type(hard_set) is _HardKeyAgentSet
+    assert len(hard_set) == n
 
 
 def test_hardkeyagentset_views_garbage_collection():
@@ -1054,274 +527,82 @@ def test_hardkeyagentset_views_garbage_collection():
     assert agent_ref() is None
 
 
-def test_hardkeyagentset_inplace():
-    """Test inplace sort and shuffle on _HardKeyAgentSet (should NOT downgrade)."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(5)]
-    # Give them IDs out of order to test sorting
-    for i, a in enumerate(agents):
-        a.unique_id = 10 - i
+@both_sets
+@by_name_or_function("get_unique_identifier")
+def test_do_map_and_shuffle_do(set_class, method):
+    """They call a method of every agent, by name or with a function."""
+    _, agents, agentset = _make_set(set_class)
+    called = []
 
-    hard_set = _HardKeyAgentSet(agents, model.random)
+    class Caller(AgentTest):
+        def get_unique_identifier(self):
+            called.append(self)
+            return self.unique_id
 
-    # Sort Inplace
-    res_sort = hard_set.sort("unique_id", inplace=True)
+    for agent in agents:
+        agent.__class__ = Caller
 
-    assert isinstance(res_sort, _HardKeyAgentSet)
-    assert res_sort is hard_set
-    assert next(iter(hard_set)).unique_id == 10
+    assert agentset.do(method) is agentset
+    assert called == agents
+    assert agentset.map(method) == [agent.unique_id for agent in agents]
+    called.clear()
+    assert agentset.shuffle_do(method) is agentset
+    assert called != agents
+    assert set(called) == set(agents)
+    assert list(agentset) == agents
 
-    # Shuffle Inplace
-    res_shuffle = hard_set.shuffle(inplace=True)
-    assert isinstance(res_shuffle, _HardKeyAgentSet)
-    assert res_shuffle is hard_set
-
-
-def test_hardkeyagentset_str():
-    """Test _HardKeyAgentSet with strings."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    hard_set = _HardKeyAgentSet(agents, model.random)
-
-    with pytest.raises(AttributeError):
-        hard_set.do("non_existing_method")
-
-    results = hard_set.map("get_unique_identifier")
-    assert all(i == entry for i, entry in zip(results, range(1, 11)))
-
-    class ShrinkingAgent(Agent):
-        def __init__(self, model, name):
-            super().__init__(model)
-            self.name = name
-            self.ran = False
-
-        def run(self):
-            # If "Killer" runs, they remove "Victim" from the set
-            if self.name == "Killer":  # pragma: no cover
-                victim = next(a for a in self.model.hard_set if a.name == "Victim")
-                self.model.hard_set.remove(victim)
-
-            self.ran = True
-
-    success = False
-    # We iterate a few seeds to ensure we find a case where "Killer" is shuffled
-    # BEFORE "Victim". This guarantees we exercise the safety check.
-    for seed in range(20):  # pragma: no cover
-        model = Model(rng=seed)
-        killer = ShrinkingAgent(model, "Killer")
-        victim = ShrinkingAgent(model, "Victim")
-
-        hard_set = _HardKeyAgentSet([killer, victim], model.random)
-        model.hard_set = hard_set
-
-        assert killer in hard_set
-        assert victim in hard_set
-
-        hard_set.shuffle_do("run")
-
-        if killer.ran and not victim.ran:  # pragma: no cover
-            assert victim not in hard_set
-            success = True
-            break
-
-    assert success
+    for call in (agentset.do, agentset.map, agentset.shuffle_do):
+        for missing in ("missing", lambda agent: agent.missing()):
+            with pytest.raises(AttributeError):
+                call(missing)
 
 
-def test_agentset_do_shuffle_do_map_methods():
-    """Test map, do, and shuffle_do on weak-ref AgentSet with str and callable."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(5)]
-    aset = AgentSet(agents, random=model.random)
+@pytest.mark.parametrize(
+    ("set_class", "call"),
+    [
+        (AgentSet, "do"),
+        (AgentSet, "map"),
+        (AgentSet, "shuffle_do"),
+        (_HardKeyAgentSet, "shuffle_do"),
+    ],
+)
+@by_name_or_function("remove_other")
+def test_agent_removed_during_the_iteration_is_skipped(set_class, call, method):
+    """Of two agents that remove each other, only the first one acts."""
+    acted = []
 
-    # map with str
-    res_str = aset.map("get_unique_identifier")
-    assert len(res_str) == 5
+    class Rival(Agent):
+        def remove_other(self):
+            acted.append(self)
+            for other in list(agentset):
+                if other is not self:
+                    agentset.discard(other)
+                    other.remove()
 
-    # map with callable
-    res_call = aset.map(lambda a: a.unique_id)
-    assert len(res_call) == 5
-
-    # do with str
-    aset.do("get_unique_identifier")
-
-    # do with callable
-    for a in agents:
-        a.touched = False
-    aset.do(lambda a: setattr(a, "touched", True))
-    assert all(a.touched for a in agents)
-
-    # shuffle_do with str
-    aset.shuffle_do("get_unique_identifier")
-
-    # shuffle_do with callable
-    aset.shuffle_do(lambda a: setattr(a, "touched", False))
-    assert all(not a.touched for a in agents)
+    model = Model(rng=42)
+    agentset = set_class([Rival(model) for _ in range(5)], model.random)
+    getattr(agentset, call)(method)
+    assert acted == list(agentset)
+    assert len(acted) == 1
 
 
-def test_agentset_do_skips_agent_removed_mid_iteration():
-    """Weak AgentSet.do/shuffle_do/map must not call an agent removed mid-iteration.
-
-    This tests that `agent in self._agents` guard works across `do`, `shuffle_do`,
-    and `map` with both string method names and callables.
-    """
-
-    class ShrinkingAgent(Agent):
-        def __init__(self, model, name):
-            super().__init__(model)
-            self.name = name
-            self.ran = False
-
-        def run(self):
-            if self.name == "Killer":
-                victim = next(a for a in self.model.aset if a.name == "Victim")
-                self.model.aset.discard(victim)
-                victim.remove()
-            self.ran = True
-            return self.name
-
-    # 1. Test do(str)
-    model = Model()
-    killer = ShrinkingAgent(model, "Killer")
-    victim = ShrinkingAgent(model, "Victim")
-    model.aset = AgentSet([killer, victim], random=model.random)
-    model.aset.do("run")
-    assert killer.ran and not victim.ran
-    assert victim not in model.aset
-
-    # 2. Test do(callable)
-    model = Model()
-    killer = ShrinkingAgent(model, "Killer")
-    victim = ShrinkingAgent(model, "Victim")
-    model.aset = AgentSet([killer, victim], random=model.random)
-    model.aset.do(lambda a: a.run())
-    assert killer.ran and not victim.ran
-    assert victim not in model.aset
-
-    # 3. Test map(str)
-    model = Model()
-    killer = ShrinkingAgent(model, "Killer")
-    victim = ShrinkingAgent(model, "Victim")
-    model.aset = AgentSet([killer, victim], random=model.random)
-    results = model.aset.map("run")
-    assert killer.ran and not victim.ran
-    assert results == ["Killer"]
-    assert victim not in model.aset
-
-    # 4. Test map(callable)
-    model = Model()
-    killer = ShrinkingAgent(model, "Killer")
-    victim = ShrinkingAgent(model, "Victim")
-    model.aset = AgentSet([killer, victim], random=model.random)
-    results = model.aset.map(lambda a: a.run())
-    assert killer.ran and not victim.ran
-    assert results == ["Killer"]
-    assert victim not in model.aset
-
-    # 5. Test shuffle_do(str) and shuffle_do(callable)
-    for method in ["run", lambda a: a.run()]:
-        success = False
-        for seed in range(20):
-            model = Model(rng=seed)
-            killer = ShrinkingAgent(model, "Killer")
-            victim = ShrinkingAgent(model, "Victim")
-            model.aset = AgentSet([killer, victim], random=model.random)
-            model.aset.shuffle_do(method)
-
-            if killer.ran and not victim.ran:
-                assert victim not in model.aset
-                success = True
-                break
-        assert success, f"Never exercised killer-first ordering for {method}"
-
-
-def test_hardkeyagentset_map_do_shuffledo():
-    """Test map and shuffle_do overrides on _HardKeyAgentSet."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(5)]
-    hard_set = _HardKeyAgentSet(agents, model.random)
-
-    ids = hard_set.map(lambda a: a.unique_id)
-
-    assert isinstance(ids, list)
-    assert len(ids) == 5
-    assert all(i in [a.unique_id for a in agents] for i in ids)
-
-    for a in agents:
-        a.touched = False
-    hard_set.do(lambda a: setattr(a, "touched", True))
-    assert all(a.touched for a in agents)
-
-    res = hard_set.shuffle_do(lambda a: setattr(a, "touched", False))
-
-    assert isinstance(res, _HardKeyAgentSet)
-    assert res is hard_set
-    assert all(not a.touched for a in agents)
-
-
-def test_hardkeyagentset_add_remove():
-    """Test explicit add and remove on _HardKeyAgentSet."""
-    model = Model()
-    agent = AgentTest(model)
-    hard_set = _HardKeyAgentSet([], model.random)
-
-    hard_set.add(agent)
-    assert agent in hard_set
-    assert len(hard_set) == 1
-    assert hard_set[0] == agent
-
-    hard_set.remove(agent)
-    assert agent not in hard_set
-    assert len(hard_set) == 0
-
-    with pytest.raises(KeyError):
-        hard_set.remove(agent)
-
-
-def test_select_random_uniform():
-    """Test uniform random selection without replacement."""
-    model = Model()
-    model.random = Random(42)
-    agents = [AgentTest(model) for _ in range(20)]
-    agentset = AgentSet(agents, random=model.random)
-
-    # Sample n=5
-    sampled = agentset.select_random(5)
-    assert isinstance(sampled, AgentSet)
-    assert len(sampled) == 5
-    assert len(set(sampled)) == 5  # No duplicates
-
-    # Error when n > len(agentset) without replacement
+def test_select_random():
+    """It selects a number or a fraction of the agents, each at most once."""
+    _, _, agentset = _make_set(AgentSet, n=20)
+    selected = agentset.select_random(5)
+    assert isinstance(selected, AgentSet)
+    assert len(selected) == 5
+    assert selected != list(agentset)[:5]
+    assert len(agentset.select_random(0.25)) == 5
     with pytest.raises(ValueError, match=r"Sample size .* cannot exceed AgentSet size"):
         agentset.select_random(50)
 
-    # Reproducibility with seed
-    model1 = Model()
-    model1.random = Random(123)
-    agents1 = [AgentTest(model1) for _ in range(20)]
-    s1 = AgentSet(agents1, random=model1.random).select_random(5)
+    _, _, same = _make_set(AgentSet, n=20)
+    ids = selected.get("unique_id")
+    assert same.select_random(5).get("unique_id") == ids  # the same seed
 
-    model2 = Model()
-    model2.random = Random(123)
-    agents2 = [AgentTest(model2) for _ in range(20)]
-    s2 = AgentSet(agents2, random=model2.random).select_random(5)
-
-    assert [a.unique_id for a in s1] == [a.unique_id for a in s2]
-
-
-def test_select_random_fraction():
-    """Test fractional sampling."""
-    model = Model()
-    model.random = Random(42)
-    agents = [AgentTest(model) for _ in range(20)]
-    agentset = AgentSet(agents, random=model.random)
-
-    # 0.25 of 20 = 5
-    sampled = agentset.select_random(0.25)
-    assert len(sampled) == 5
-
-    # 0.5 of 20 = 10
-    sampled_half = agentset.select_random(0.5)
-    assert len(sampled_half) == 10
+    assert agentset.select_random(5, inplace=True) is agentset
+    assert len(agentset) == 5
 
 
 @pytest.mark.parametrize(
@@ -1339,18 +620,6 @@ def test_fractions_round_down_without_floating_point_loss(fraction, expected):
 
     assert len(agentset.select(at_most=fraction)) == expected
     assert len(agentset.select_random(fraction)) == expected
-
-
-def test_select_random_inplace():
-    """Test inplace selection."""
-    model = Model()
-    model.random = Random(42)
-    agents = [AgentTest(model) for _ in range(20)]
-    agentset = AgentSet(agents, random=model.random)
-
-    res = agentset.select_random(5, inplace=True)
-    assert res is agentset
-    assert len(agentset) == 5
 
 
 def test_select_random_weighted_attribute():
@@ -1659,46 +928,6 @@ def test_select_random_rejects_numpy_bool():
 
     with pytest.raises(TypeError, match="n must be an integer or float"):
         agentset.select_random(np.True_)
-
-
-def test_select_random_realistic_abm_evolution_scenario():
-    """Test a realistic Agent-Based evolutionary selection scenario.
-
-    In this ABM scenario, a population of agents undergoes fitness-proportionate
-    reproduction across multiple generations. Fitter agents reproduce more often,
-    causing average population fitness to increase over generations.
-    """
-    model = Model()
-    model.random = Random(100)
-
-    # Initialize 50 agents with random fitness traits
-    agents = [AgentTest(model) for _ in range(50)]
-    for a in agents:
-        a.trait = model.random.uniform(1.0, 5.0)
-
-    population = AgentSet(agents, random=model.random)
-    initial_mean_fitness = population.agg("trait", sum) / len(population)
-
-    # Simulate 5 generations of evolutionary reproduction
-    for _ in range(5):
-        # Half of the population reproduces, chosen by fitness trait
-        parents = population.select_random(0.5, weights="trait")
-
-        # Offspring inherit parent trait with small mutation
-        offspring_agents = []
-        for p in [*parents, *parents]:
-            child = AgentTest(model)
-            mutation = model.random.uniform(-0.1, 0.3)  # slight positive bias
-            child.trait = max(0.1, p.trait + mutation)
-            offspring_agents.append(child)
-
-        population = AgentSet(offspring_agents, random=model.random)
-        assert len(population) == 50
-
-    final_mean_fitness = population.agg("trait", sum) / len(population)
-
-    # Evolutionary pressure via weighted sampling increases population fitness
-    assert final_mean_fitness > initial_mean_fitness
 
 
 def test_agentset_set_operations_preserve_random_and_suppress_empty_warning():

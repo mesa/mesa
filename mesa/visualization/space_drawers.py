@@ -25,6 +25,7 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.utils import INT_TYPES
 from mesa.visualization.utils import (
     _POINTS_TO_PIXELS,
     convert_to_vega_color,
@@ -398,8 +399,9 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         ax.set_xlim(self.viz_xmin, self.viz_xmax)
         ax.set_ylim(self.viz_ymin, self.viz_ymax)
         ax.set_aspect("equal", adjustable="box")
-        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        # Only one whole number fits next to a single row or column
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
 
         # Draw the grid lines along the cell edges, one collection per direction
         ax.vlines(
@@ -781,7 +783,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_kwargs.update(draw_space_kwargs.get("node_kwargs", {}))
         edge_kwargs.update(draw_space_kwargs.get("edge_kwargs", {}))
 
-        node_zorder = node_kwargs.pop("zorder", 1)
+        # Below the agents, with room for a property layer in between
+        node_zorder = node_kwargs.pop("zorder", 0.5)
         edge_zorder = edge_kwargs.pop("zorder", 0)
 
         nodes = nx.draw_networkx_nodes(self.graph, self.pos, ax=ax, **node_kwargs)
@@ -938,7 +941,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
             raise ValueError("viz_dims must contain exactly two distinct dimensions")
 
         i, j = viz_dims
-        if not isinstance(i, int) or not isinstance(j, int) or i == j:
+        if not isinstance(i, INT_TYPES) or not isinstance(j, INT_TYPES) or i == j:
             raise ValueError("viz_dims must contain exactly two distinct dimensions")
 
         if any(dim < 0 or dim >= ndims for dim in (i, j)):
@@ -1107,14 +1110,26 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
     def _get_unique_segments(self):
         """Extract unique edges from the polygons already clipped by VoronoiGrid."""
-        unique_segments = set()
-        for cell in self.space.all_cells.cells:
-            vertices = [tuple(v) for v in cell.polygon]
-            for p1, p2 in pairwise([*vertices, vertices[0]]):
-                # Sort to avoid duplicate segments going in opposite directions
-                unique_segments.add(tuple(sorted((p1, p2))))
+        # Cells calculate a shared edge separately, so its coordinates can differ in
+        # the last digits. Compare them rounded, relative to the size of the grid.
+        bounds = np.asarray(self.space.bounds, dtype=float)
+        origin = bounds[:, 0]
+        size = np.ptp(bounds, axis=1).max() or 1.0
 
-        return list(unique_segments)
+        unique_segments = {}
+        for cell in self.space.all_cells.cells:
+            polygon = np.asarray(cell.polygon)
+            vertices = [tuple(v) for v in polygon]
+            keys = [tuple(k) for k in np.round((polygon - origin) / size, 9)]
+            for (p1, k1), (p2, k2) in pairwise(
+                [*zip(vertices, keys), (vertices[0], keys[0])]
+            ):
+                # Sort to avoid duplicate segments going in opposite directions
+                unique_segments.setdefault(
+                    tuple(sorted((k1, k2))), tuple(sorted((p1, p2)))
+                )
+
+        return list(unique_segments.values())
 
     def draw_matplotlib(self, ax=None, **draw_space_kwargs):
         """Draw the Voronoi diagram using matplotlib.

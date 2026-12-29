@@ -85,7 +85,7 @@ docs = [
   "pydata_sphinx_theme",
   "seaborn",
   "myst-nb",
-  "myst-parser",  # Markdown in Sphinx
+  "myst-parser>=5.1",  # Markdown in Sphinx
   "sphinx-copybutton", # Add a copy option in docs
 ]
 
