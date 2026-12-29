@@ -54,7 +54,7 @@ pip install -U "mesa[rec] @ git+https://github.com/mesa/mesa@main"
 
 Replace `mesa/mesa` and `main` to use a fork or another branch.
 
-If the sidebar or fullscreen mode of a visualization doesn't work in a Jupyter notebook, install the Vue 2 versions of `ipyvue` and `ipyvuetify`: `pip install -U "ipyvue<3" "ipyvuetify<3"`. Solara doesn't fully support their Vue 3 versions yet ([solara#1293](https://github.com/widgetti/solara/pull/1293)).
+If the sidebar or fullscreen mode of a visualization doesn't work in a Jupyter notebook, update Solara to 1.66.4 or newer: `pip install -U solara`.
 
 ## Citing Mesa
 
