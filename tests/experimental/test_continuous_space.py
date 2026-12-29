@@ -1202,3 +1202,19 @@ def test_calculate_point_towards_invalid_distance(distance):
     space = ContinuousSpace([[0, 100], [0, 100]], random=Model(rng=42).random)
     with pytest.raises(ValueError, match="distance"):
         space.calculate_point_towards((1, 1), (1, 1), distance)
+
+
+def test_calculate_difference_vector_to_points():
+    """Points can be used instead of agents, one or several at a time."""
+    random = Model(rng=42).random
+    space = ContinuousSpace([[0, 100], [0, 100]], torus=True, random=random)
+    vector = space.calculate_difference_vector((10, 50), points=(90, 60))
+    np.testing.assert_allclose(vector, (-20, 10))
+    # the second point is outside the bounds, and wraps to (90, 60)
+    vectors = space.calculate_difference_vector((10, 50), points=[(20, 50), (190, 60)])
+    np.testing.assert_allclose(vectors, [(10, 0), (-20, 10)])
+
+    with pytest.raises(ValueError, match="coordinates"):
+        space.calculate_difference_vector((10, 50), points=(1, 2, 3))
+    with pytest.raises(ValueError, match="not both"):
+        space.calculate_difference_vector((10, 50), agents=[], points=(1, 2))
