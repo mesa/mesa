@@ -1560,6 +1560,47 @@ def test_no_error_when_every_measure_is_collected(model, backend):
     plot_component.f(model, ["Wolves", "Sheep"])
 
 
+def _find_chart_fit(rc):
+    """Return the widgets that measure the card of a chart."""
+    widgets = rc.find(ipyvue.VueTemplate).widgets
+    return [widget for widget in widgets if hasattr(widget, "vue_measured")]
+
+
+def test_altair_plot_shrinks_to_fit_its_card(model):
+    """A plot keeps its own size, except where its card has less room."""
+    _, rc = solara.render(PlotAltair(model, ["Wolves", "Sheep"]), handle_error=False)
+    (chart_fit,) = _find_chart_fit(rc)
+
+    def get_size():
+        spec = rc.find(VegaLite).widget.spec
+        return spec["width"], spec["height"]
+
+    assert get_size() == (450, 350)
+    # The axes and the legend take 80 px of the width and 47 px of the height
+    for card, expected in [
+        ((456, 390), (376, 343)),
+        ((733, 390), (450, 343)),
+        ((733, 600), (450, 350)),
+    ]:
+        width, height = get_size()
+        chart_fit.vue_measured({"card": card, "chart": (width + 80, height + 47)})
+        assert get_size() == expected
+
+
+@pytest.mark.parametrize(
+    "post_process",
+    [lambda c: c.properties(width="container"), lambda c: alt.hconcat(c, c)],
+    ids=["container", "hconcat"],
+)
+def test_altair_plot_without_a_size_is_not_fitted(model, post_process):
+    """A chart that sizes itself, or that has several plots, is drawn as it is."""
+    _, rc = solara.render(
+        PlotAltair(model, "Sheep", post_process=post_process), handle_error=False
+    )
+    assert len(rc.find(VegaLite).widgets) == 1
+    assert not _find_chart_fit(rc)
+
+
 def test_plot_component_is_built_from_the_measures():
     """make_plot_component hands the measures to the plot component."""
     plot, _ = make_plot_component(["Wolves", "Sheep"], backend="matplotlib")
