@@ -109,64 +109,9 @@ for order in ("in turn", "all at once"):
 
 The ± is a 95% confidence interval of the mean. Compare the differences with that: if they're about as small, you need more seeds to say anything. The same seed doesn't give the same luck in two versions, as they draw their random numbers in a different order.
 
-With a tick of one day, the order changes the peak by two days: if people act in turn, someone who just became ill can infect others in the same tick. With shorter ticks, that matters less, and the two orders get closer. In turn, the result was already about right with a tick of one day. All at once, it wasn't.
+With a tick of one day, the order changes the peak by two days: if people act in turn, someone who just became ill can infect others in the same tick. With shorter ticks, that matters less, and the two orders get closer. In turn, the result was already about right with a tick of one day. All at once, it wasn't: in [a version with events instead of ticks](https://github.com/mesa/mesa/pull/5291#pullrequestreview-6522874263), the peak is on day 4.4.
 
 So a shorter tick tells you two things: whether your tick is short enough, and which order was closer. That only works if the tick stands for continuous time. If one tick is a real round, the order is part of what you model, and you have to choose it.
-
-### Check it without ticks
-
-This model can also run without a tick. Then every infection and recovery is an [event](tutorials/3_event_scheduling) at its own moment. The time until it happens is drawn from an exponential distribution, with the same chances per day:
-
-```{code-cell} ipython3
-from math import log
-
-
-class EventPerson(Agent):
-    state = "healthy"
-
-    def fall_ill(self):
-        if self.state != "healthy":
-            return
-        self.state = "ill"
-        self.model.count_ill(1)
-        days_ill = self.random.expovariate(-log(1 - 0.1))
-        self.model.schedule_event(self.recover, after=days_ill)
-        for friend in self.friends:
-            delay = self.random.expovariate(-log(1 - 0.4))
-            if delay < days_ill:
-                self.model.schedule_event(friend.fall_ill, after=delay)
-
-    def recover(self):
-        self.state = "recovered"
-        self.model.count_ill(-1)
-
-
-class EventOutbreak(Model):
-    def __init__(self, rng=None):
-        super().__init__(rng=rng)
-        self.n_ill, self.most_ill, self.peak_day = 0, 0, 0
-        people = list(EventPerson.create_agents(self, 200))
-        for person in people:
-            person.friends = self.random.sample(people, 4)
-        for person in people[:5]:
-            person.fall_ill()
-
-    def count_ill(self, change):
-        self.n_ill += change
-        if self.n_ill > self.most_ill:
-            self.most_ill, self.peak_day = self.n_ill, self.time
-
-
-days = []
-for seed in range(seeds):
-    model = EventOutbreak(rng=seed)
-    model.run_for(30)
-    days.append(model.peak_day)
-error = 1.96 * np.std(days, ddof=1) / seeds**0.5
-print(f"no ticks  day {np.mean(days):.1f} ± {error:.1f}")
-```
-
-There's no order and no tick to choose here, so this shows what both orders should get closer to. It confirms that acting in turn was about right with a tick of one day.
 
 ## What to do with the result
 
