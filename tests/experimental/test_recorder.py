@@ -1473,6 +1473,27 @@ def test_record_now_skips_a_disabled_dataset():
     assert len(dataset.to_pandas()) == 1
 
 
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+@pytest.mark.parametrize("method", ["to_arrow", "to_pandas"])
+def test_read_while_time_changes(kind, method, tmp_path):
+    """An observer registered before the recorder can read the completed advance."""
+    model = MockModel(n=5)
+    observed = []
+
+    def read(signal):
+        observed.append(read_dataset())
+
+    model.observe("time", ObservableSignals.CHANGED, read)
+    recorder = _recorder_for(kind, model, tmp_path)
+    dataset = recorder.record(model.states["model_data"])
+    read_dataset = getattr(dataset, method)
+    model.run_until(1)
+    (during,) = observed
+    after = read_dataset()
+    assert after["time"].to_numpy().tolist() == [0.0]
+    assert during.equals(after)
+
+
 def test_record_now_while_time_changes():
     """The rows from before the change come first, also if the recorder hears it last."""
     model = MockModel(n=5)
