@@ -810,6 +810,17 @@ def test_sql_recorder_closes_from_another_thread():
         conn.execute("SELECT 1")
 
 
+def test_sql_recorder_creates_the_folder_of_db_path(tmp_path):
+    """A run can get its own folder, like with the other file recorders."""
+    db_path = tmp_path / "results" / "seed-1" / "run.sqlite"
+    recorder = SQLRecorder(MockModel(n=1), db_path=db_path)
+    data = recorder.record(recorder.model.states["model_data"])
+    recorder.record_now()
+    assert data.to_pandas()["model_val"].tolist() == [0]
+    recorder.close()
+    assert db_path.exists()
+
+
 def test_sql_recorder_rolls_back_failed_first_write(tmp_path, monkeypatch):
     """After a failed first write, the table is empty and can still be written to."""
     recorder = SQLRecorder(MockModel(n=1), db_path=str(tmp_path / "runs.sqlite"))
