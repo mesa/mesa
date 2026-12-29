@@ -34,6 +34,6 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install uv
-      - run: uv pip install --system .[rec] -r docs/demo/requirements.txt pytest-playwright
+      - run: uv pip install --system .[rec] pytest-playwright
       - run: playwright install chromium-headless-shell
       - run: pytest docs/demo
