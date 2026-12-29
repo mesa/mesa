@@ -51,6 +51,39 @@ from mesa.visualization import make_plot_component
 
 - Ref: [PR #2446](https://github.com/mesa/mesa/pull/2446) (deprecation)
 
+### Plots show attributes of the model
+
+`make_plot_component` no longer reads the `DataCollector`. It takes the names of attributes of the model, and keeps their values at every time itself. If a reporter is a function, make it a property of the model:
+
+```python
+# Old
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.datacollector = DataCollector({"Wolves": lambda m: len(m.agents_by_type[Wolf])})
+        self.datacollector.collect(self)
+
+    def step(self):
+        ...
+        self.datacollector.collect(self)
+
+make_plot_component("Wolves")
+
+# New
+class MyModel(Model):
+    @property
+    def n_wolves(self):
+        return len(self.agents_by_type[Wolf])
+
+make_plot_component("n_wolves")
+```
+
+The x-axis is now the time of the model, and was the number of the row in the `DataCollector`. A plot has the state after all events at a time, so also after events that run after `step()`.
+
+A plot starts when the page opens. If the model already ran before that, the plot doesn't show those steps. The attributes have to be numbers, so use `int(...)` for a `bool`.
+
+- Ref: [Discussion #4484](https://github.com/mesa/mesa/discussions/4484)
+
 ### Grid movement directions follow the physical x/y axes
 
 `Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree

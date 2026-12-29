@@ -86,13 +86,11 @@ class WolfSheep(Model):
 
         # Set up data collection
         model_reporters = {
-            "Wolves": lambda m: len(m.agents_by_type[Wolf]),
-            "Sheep": lambda m: len(m.agents_by_type[Sheep]),
+            "Wolves": "n_wolves",
+            "Sheep": "n_sheep",
         }
         if self.grass:
-            model_reporters["Grass"] = lambda m: len(
-                m.agents_by_type[GrassPatch].select(lambda a: a.fully_grown)
-            )
+            model_reporters["Grass"] = "n_grass"
 
         self.datacollector = DataCollector(model_reporters)
 
@@ -142,3 +140,18 @@ class WolfSheep(Model):
 
         # Collect data
         self.datacollector.collect(self)
+
+    @property
+    def n_wolves(self):
+        """Number of wolves."""
+        return len(self.agents_by_type[Wolf])
+
+    @property
+    def n_sheep(self):
+        """Number of sheep."""
+        return len(self.agents_by_type[Sheep])
+
+    @property
+    def n_grass(self):
+        """Number of patches with fully grown grass, if grass is enabled."""
+        return len(self.agents_by_type[GrassPatch].select(lambda a: a.fully_grown))

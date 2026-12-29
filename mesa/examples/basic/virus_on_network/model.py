@@ -27,6 +27,10 @@ def number_resistant(model):
 class VirusOnNetwork(Model):
     """A virus model with some number of agents."""
 
+    infected = property(number_infected)
+    susceptible = property(number_susceptible)
+    resistant = property(number_resistant)
+
     def __init__(
         self,
         num_nodes=50,

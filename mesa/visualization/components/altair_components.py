@@ -1,5 +1,6 @@
 """Altair based solara components for plotting model measures."""
 
+import functools
 import math
 import warnings
 from collections.abc import Callable
@@ -16,7 +17,7 @@ from mesa.visualization.utils import (
     _fit_plot_size,
     check_altair_row_limit,
     convert_to_vega_color,
-    missing_measure_message,
+    get_plot_data,
     update_counter,
 )
 
@@ -31,7 +32,8 @@ def make_altair_plot_component(
     """Create a plotting function for a specified measure.
 
     Args:
-        measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
+        measure (str | dict[str, str] | list[str] | tuple[str]): Name(s) of the
+            model attribute(s) to plot.
         post_process: Optional callable that receives an Altair chart.
             The callable must return the resulting chart.
         page: Page number where the plot should be displayed.
@@ -61,6 +63,7 @@ def make_altair_plot_component(
     def MakePlotAltair(model):
         return PlotAltair(model, measure, post_process=post_process, grid=grid)
 
+    MakePlotAltair.connect = functools.partial(get_plot_data, measure=measure)
     return (MakePlotAltair, page)
 
 
@@ -70,7 +73,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
 
     Args:
         model (mesa.Model): The model instance.
-        measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
+        measure (str | dict[str, str] | list[str] | tuple[str]): Name(s) of the
+            model attribute(s) to plot.
             If a dict is given, keys are measure names and values are colors.
         post_process: Optional callable that receives an Altair chart.
             The callable must return the resulting chart.
@@ -89,7 +93,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         app, before launching ``SolaraViz``.
     """
     update_counter.get()
-    df = model.datacollector.get_model_vars_dataframe()
+    df = get_plot_data(model, measure).to_pandas().set_index("time")
 
     # As in Matplotlib, only a single measure gives the y-axis a title
     y_title = None
@@ -99,16 +103,10 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     else:
         measures_to_plot = list(dict.fromkeys(measure))
 
-    # A measure that the collector never created is an error, not something to
-    # plot around: a typo in a measure name has to fail loudly.
-    for m in measures_to_plot:
-        if m not in df.columns:
-            raise KeyError(missing_measure_message(m, df.columns))
-
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
         {
-            "Step": np.tile(values.index, len(measures_to_plot)),
+            "Time": np.tile(values.index, len(measures_to_plot)),
             "Measure": np.repeat(measures_to_plot, len(values)),
             "Value": values.to_numpy().ravel(order="F"),
         }
@@ -119,18 +117,18 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         .mark_line(point=len(df) == 1)
         .encode(
             x=alt.X(
-                "Step:Q",
+                "Time:Q",
                 axis=alt.Axis(
                     tickMinStep=1,
                     format="d",
                     # Vega-Lite 5 can still place half-step ticks, leave them blank
                     labelExpr="datum.value % 1 === 0 ? datum.label : ''",
-                    title="Step",
+                    title="Time",
                     grid=grid,
                 ),
             ),
             y=alt.Y("Value:Q", axis=alt.Axis(title=y_title, grid=grid)),
-            tooltip=["Step", "Measure", "Value"],
+            tooltip=["Time", "Measure", "Value"],
         )
         .properties(width=450, height=350)
         .interactive()

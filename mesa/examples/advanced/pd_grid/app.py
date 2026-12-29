@@ -45,7 +45,7 @@ model_params = {
 
 
 # Create plot for tracking cooperating agents over time
-plot_component = make_plot_component("Cooperating_Agents", backend="altair", grid=True)
+plot_component = make_plot_component("cooperating_agents", backend="altair", grid=True)
 
 
 def create_model(**params):

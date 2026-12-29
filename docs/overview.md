@@ -283,9 +283,13 @@ class MyModel(mesa.Model):
         super().__init__()
         # ... (model initialization code)
         self.datacollector = mesa.DataCollector(
-            model_reporters={"mean_age": lambda m: m.agents.agg("age", np.mean)},
+            model_reporters={"mean_age": "mean_age"},
             agent_reporters={"age": "age"}
         )
+
+    @property
+    def mean_age(self):
+        return self.agents.agg("age", np.mean)
 
     def step(self):
         self.agents.shuffle_do("step")

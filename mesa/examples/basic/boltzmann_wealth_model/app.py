@@ -65,8 +65,8 @@ def create_renderer(model):
     )
 
 
-# Creates a line plot component from the model's "Gini" datacollector.
-GiniPlot = make_plot_component("Gini")
+# Creates a line plot of the model's gini attribute.
+GiniPlot = make_plot_component("gini")
 
 # The SolaraViz page combines the model, renderer, and components into a web interface.
 # To run the visualization, save this code as app.py and run `solara run app.py`

@@ -1,12 +1,22 @@
 """Utils shared by the visualization components."""
 
+from __future__ import annotations
+
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from enum import Enum
+from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 import solara
 from matplotlib.colors import to_hex
+
+from mesa.experimental.data_collection import ModelState
+from mesa.experimental.mesa_signals import ModelSignals
+
+if TYPE_CHECKING:
+    from mesa.model import Model
 
 # Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
 _POINTS_TO_PIXELS = 100 / 72
@@ -168,18 +178,67 @@ def convert_to_vega_value(value):
     return str(value)
 
 
-def missing_measure_message(measure, columns) -> str:
-    """Describe a measure that the collector never created.
+class PlotData:
+    """The values of model attributes over time, for a plot.
+
+    It takes a snapshot each time before the model's time moves on.
+    """
+
+    def __init__(self, model: Model, attributes: tuple[str, ...]):
+        """Take the first snapshot, and one for every later time.
+
+        Args:
+            model: The model to plot.
+            attributes: The names of the model attributes, which are numbers.
+        """
+        self._model = model
+        # Without a type, an attribute that is 0 first could not be 0.5 later
+        schema = dict.fromkeys(attributes, float)
+        self._state = ModelState("plot", model, list(attributes), schema=schema)
+        self._rows = {}
+        self._take()
+        model.observe("model", ModelSignals.TIME_ADVANCING, self._take)
+
+    def _take(self, signal=None):
+        self._rows[self._model.time] = self._read()
+
+    def _read(self) -> dict[str, float]:
+        # As numbers, because a copy of the model also copies them
+        return self._state.take_snapshot(self._model.time).to_pylist()[0]
+
+    def to_pandas(self) -> pd.DataFrame:
+        """Return a row for every time until now, with ``time`` as the first column."""
+        rows = self._rows.copy()
+        # Another thread can be in the middle of a step, so its state isn't shown yet
+        if not self._model._run_active:
+            rows[self._model.time] = self._read()
+        return pd.DataFrame(list(rows.values()), dtype=float)
+
+
+def get_plot_data(model: Model, measure: str | Iterable[str]) -> PlotData:
+    """Return the data of a plot, which is made the first time that you ask for it.
+
+    It is kept on the model. So it also has the values from while the plot was on a page
+    that wasn't open, and all plots of the same attributes share it.
 
     Args:
-        measure: The measure the plot was asked for.
-        columns: The columns of the collected dataframe.
+        model: The model to plot.
+        measure: The names of one or more attributes of the model.
 
-    Returns:
-        str: A message naming the measure and the measures that do exist.
+    Raises:
+        AttributeError: If the model doesn't have one of the attributes.
     """
-    available = ", ".join(sorted(str(column) for column in columns)) or "none"
-    return (
-        f"Measure {measure!r} is not in the collected data. "
-        f"Collected measures: {available}."
+    attributes = (
+        (measure,) if isinstance(measure, str) else tuple(dict.fromkeys(measure))
     )
+    plots = vars(model).setdefault("_plot_data", {})
+    if attributes not in plots:
+        try:
+            plots[attributes] = PlotData(model, attributes)
+        except AttributeError as error:
+            error.add_note(
+                "A plot shows attributes of the model, such as a property. It doesn't "
+                "read the reporters of a DataCollector."
+            )
+            raise
+    return plots[attributes]

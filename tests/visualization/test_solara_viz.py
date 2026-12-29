@@ -134,42 +134,43 @@ class TestMakeUserInput(unittest.TestCase):  # noqa: D101
 
 
 @pytest.mark.parametrize(
-    ("reporter", "measure"),
+    ("attribute", "measure"),
     [
         ("Volume", "Balance"),
         ("index", "Balance"),
         ("Value", "Balance"),
         ("index", "index"),
-        ("Step", "Step"),
+        ("Time", "Time"),
         ("Value", "Value"),
         ("Measure", "Measure"),
-        ("Step", {"Step": "red", "Balance": "blue"}),
+        ("Time", {"Time": "red", "Balance": "blue"}),
     ],
 )
-def test_altair_plot_reporter_names(reporter, measure, mocker):
-    """Reporter names must preserve the step index and the values of each series."""
+def test_altair_plot_attribute_names(attribute, measure, mocker):
+    """Attribute names must preserve the time and the values of each series."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(
-        model_reporters={"Balance": "balance", reporter: "indicator"}
-    )
-    values = {"Balance": [37, 51], reporter: [108, 103]}
-    for model.balance, model.indicator in zip(values["Balance"], values[reporter]):
-        model.datacollector.collect(model)
-
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    values = {"Balance": [37, 51], attribute: [108, 103]}
+    for name, (first, _) in values.items():
+        setattr(model, name, first)
+    plot.connect(model)
+    model.run_for(1)
+    for name, (_, second) in values.items():
+        setattr(model, name, second)
+
     _, context = solara.render(plot(model), handle_error=False)
     context.close()
 
     chart = post_process.call_args.args[0]
     names = [measure] if isinstance(measure, str) else list(measure)
     assert list(chart.data.itertuples(index=False, name=None)) == [
-        (step, name, value) for name in names for step, value in enumerate(values[name])
+        (time, name, value) for name in names for time, value in enumerate(values[name])
     ]
     encoding = chart.to_dict()["encoding"]
-    assert encoding["x"]["field"] == "Step"
+    assert encoding["x"]["field"] == "Time"
     assert encoding["y"]["field"] == "Value"
-    assert [tip["field"] for tip in encoding["tooltip"]] == ["Step", "Measure", "Value"]
+    assert [tip["field"] for tip in encoding["tooltip"]] == ["Time", "Measure", "Value"]
     if isinstance(measure, dict):
         assert encoding["color"]["field"] == "Measure"
         assert encoding["color"]["scale"] == {
@@ -178,34 +179,10 @@ def test_altair_plot_reporter_names(reporter, measure, mocker):
         }
 
 
-def test_altair_plot_preserves_named_index(mocker):
-    """Use the collector index as Step without altering the source frame."""
-    frame = pd.DataFrame({"Balance": [37, 51]}, index=pd.Index([26, 7], name="tick"))
-    original = frame.copy(deep=True)
+def test_altair_plot_labels_times_as_whole_numbers(mocker):
+    """The Time axis asks for whole-number labels in a way Vega-Lite 5 keeps."""
     model = mesa.Model(rng=1)
-    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
-    model.datacollector.get_model_vars_dataframe.return_value = frame
-
-    post_process = mocker.Mock(side_effect=lambda chart: chart)
-    plot, _ = make_plot_component(
-        "Balance", backend="altair", post_process=post_process
-    )
-    _, context = solara.render(plot(model), handle_error=False)
-    context.close()
-
-    chart = post_process.call_args.args[0]
-    assert chart.data["Step"].tolist() == [26, 7]
-    assert chart.data["Value"].tolist() == [37, 51]
-    pd.testing.assert_frame_equal(frame, original)
-
-
-def test_altair_plot_labels_steps_as_whole_numbers(mocker):
-    """The Step axis asks for whole-number labels in a way Vega-Lite 5 keeps."""
-    model = mesa.Model(rng=1)
-    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
-    model.datacollector.get_model_vars_dataframe.return_value = pd.DataFrame(
-        {"Balance": [37, 51]}
-    )
+    model.Balance = 37
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(
@@ -227,9 +204,7 @@ def test_altair_plot_labels_steps_as_whole_numbers(mocker):
 def test_altair_plot_converts_matplotlib_colors(color, expected, mocker):
     """Matplotlib colors reach Vega as hex, with their alpha kept."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
-    model.balance = 37
-    model.datacollector.collect(model)
+    model.Balance = 37
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(
@@ -249,11 +224,7 @@ def test_altair_plot_converts_matplotlib_colors(color, expected, mocker):
 def test_altair_plot_titles_y_axis_like_matplotlib(measure, title, mocker):
     """As in Matplotlib, only a single measure titles the y-axis."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(
-        model_reporters={"Balance": "balance", "Debt": "debt"}
-    )
-    model.balance, model.debt = 37, 5
-    model.datacollector.collect(model)
+    model.Balance, model.Debt = 37, 5
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
@@ -274,11 +245,7 @@ def test_altair_plot_titles_y_axis_like_matplotlib(measure, title, mocker):
 def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
     """Measures get Matplotlib's colors in the order given, and one measure no legend."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(
-        model_reporters={"Balance": "balance", "Debt": "debt", "Income": "income"}
-    )
-    model.balance, model.debt, model.income = 37, 5, 12
-    model.datacollector.collect(model)
+    model.Balance, model.Debt, model.Income = 37, 5, 12
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
@@ -297,11 +264,7 @@ def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
 def test_altair_plot_without_cycle_colors(measure, count, mocker, monkeypatch):
     """Use Matplotlib's line color when the cycle only sets linestyles."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(
-        model_reporters={"Balance": "balance", "Debt": "debt"}
-    )
-    model.balance, model.debt = 37, 5
-    model.datacollector.collect(model)
+    model.Balance, model.Debt = 37, 5
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
@@ -323,11 +286,7 @@ def test_altair_plot_without_cycle_colors(measure, count, mocker, monkeypatch):
 def test_plot_component_rejects_none_dict_color(plot_component):
     """Dict measures with a None color raise ValueError in both backends."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(
-        model_reporters={"Balance": "balance", "Debt": "debt"}
-    )
-    model.balance, model.debt = 37, 5
-    model.datacollector.collect(model)
+    model.Balance, model.Debt = 37, 5
 
     with pytest.raises(ValueError, match="Color for measure 'Balance' cannot be None"):
         plot_component.f(model, {"Debt": "red", "Balance": None})
@@ -1280,9 +1239,7 @@ def test_space_renderer_component_draws_concat_charts_as_they_are():
 def test_plot_component_draws_grid_in_both_backends(backend, mocker):
     """grid=True draws grid lines with either backend."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
-    model.balance = 37
-    model.datacollector.collect(model)
+    model.Balance = 37
 
     post_process = mocker.Mock(side_effect=lambda canvas: canvas)
     plot, _ = make_plot_component(
@@ -1306,9 +1263,7 @@ def test_plot_component_draws_grid_in_both_backends(backend, mocker):
 def test_matplotlib_plot_grid_overrides_style_before_post_process(restore_grid):
     """grid=False hides style gridlines, but post_process can restore them."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
-    model.balance = 37
-    model.datacollector.collect(model)
+    model.Balance = 37
     axes = []
 
     def post_process(ax):
@@ -1498,49 +1453,34 @@ PLOT_COMPONENTS = {"matplotlib": PlotMatplotlib, "altair": PlotAltair}
 
 
 class _Model(mesa.Model):
-    """Collects Wolves and Sheep, never Grass, like wolf_sheep with grass off."""
+    """Has Wolves and Sheep, but no Grass."""
 
     def __init__(self):
         super().__init__(rng=42)
-        self.wolves = 10
-        self.sheep = 100
-        self.datacollector = mesa.DataCollector(
-            model_reporters={
-                "Wolves": lambda m: m.wolves,
-                "Sheep": lambda m: m.sheep,
-            }
-        )
-        for _ in range(5):
-            self.datacollector.collect(self)
+        self.Wolves = 10
+        self.Sheep = 100
 
 
 @pytest.fixture
 def model():
-    """A model whose collector has no Grass column."""
+    """A model without the attribute Grass."""
     return _Model()
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_missing_measure_raises(model, backend):
-    """A measure that was never collected raises instead of being skipped."""
+    """An attribute that doesn't exist raises, and the error says what a plot shows."""
     plot_component = PLOT_COMPONENTS[backend]
-    with pytest.raises(KeyError, match="Measure 'Grass' is not in the collected data"):
+    with pytest.raises(AttributeError, match="no attribute 'Grass'") as error:
         plot_component.f(model, "Grass")
-
-
-@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_error_lists_the_collected_measures(model, backend):
-    """The error names the measures that do exist, not just the missing one."""
-    plot_component = PLOT_COMPONENTS[backend]
-    with pytest.raises(KeyError, match=r"Collected measures: Sheep, Wolves\."):
-        plot_component.f(model, "Grass")
+    assert "shows attributes of the model" in error.value.__notes__[0]
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_dict_with_one_missing_measure_raises(model, backend):
-    """A dict of measures raises for the one that was never collected."""
+    """A dict of measures raises for the one that doesn't exist."""
     plot_component = PLOT_COMPONENTS[backend]
-    with pytest.raises(KeyError, match="Measure 'Grass'"):
+    with pytest.raises(AttributeError, match="no attribute 'Grass'"):
         plot_component.f(
             model, {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"}
         )
@@ -1548,14 +1488,14 @@ def test_dict_with_one_missing_measure_raises(model, backend):
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_list_with_one_missing_measure_raises(model, backend):
-    """A list of measures raises for the one that was never collected."""
+    """A list of measures raises for the one that doesn't exist."""
     plot_component = PLOT_COMPONENTS[backend]
-    with pytest.raises(KeyError, match="Measure 'Grass'"):
+    with pytest.raises(AttributeError, match="no attribute 'Grass'"):
         plot_component.f(model, ["Wolves", "Grass"])
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_no_error_when_every_measure_is_collected(model, backend):
+def test_no_error_when_every_measure_exists(model, backend):
     """Nothing fails when the measures all exist."""
     plot_component = PLOT_COMPONENTS[backend]
     plot_component.f(model, ["Wolves", "Sheep"])
@@ -2312,15 +2252,10 @@ def test_use_threads_is_unlocked_when_model_stops_itself():
     "measure",
     ["Wolves", ["Wolves", "Sheep"], {"Wolves": "red", "Sheep": "blue"}],
 )
-def test_single_collected_point_is_drawn(backend, measure):
-    """A line needs two points, so the first collected values are drawn as dots."""
-    model = mesa.Model(rng=42)
-    model.datacollector = mesa.DataCollector(
-        model_reporters={"Wolves": lambda m: 10, "Sheep": lambda m: 100}
-    )
+def test_single_point_is_drawn(model, backend, measure):
+    """A line needs two points, so the first values are drawn as dots."""
 
     def has_dots():
-        model.datacollector.collect(model)
         plots = []
 
         def keep(plot):
@@ -2334,17 +2269,18 @@ def test_single_collected_point_is_drawn(backend, measure):
         return all(line.get_marker() == "o" for line in plots[0].lines)
 
     assert has_dots()
+    model.run_for(1)
     assert not has_dots()
 
 
-def _collected_model(measures, steps):
-    """A model that has collected the given number of rows for each measure."""
+def _shown_model(plot, measures, rows):
+    """A model for which the plot has the given number of rows for each measure."""
     model = mesa.Model(rng=1)
-    model.datacollector = mesa.DataCollector(
-        model_reporters={name: lambda _: 1 for name in measures}
-    )
-    for _ in range(steps):
-        model.datacollector.collect(model)
+    for name in measures:
+        setattr(model, name, 1)
+    plot.connect(model)
+    for _ in range(rows - 1):
+        model.run_for(1)
     return model
 
 
@@ -2369,7 +2305,7 @@ def _space_renderer_with_agents(number):
 def test_altair_plot_over_row_limit_raises_readable_error(measures, steps):
     """A plot over the limit names the fix instead of failing with KeyError: 0."""
     plot, _ = make_plot_component(measures, backend="altair")
-    model = _collected_model(measures, steps)
+    model = _shown_model(plot, measures, steps)
 
     with (
         alt.data_transformers.enable("default"),
@@ -2390,7 +2326,7 @@ def test_altair_plot_over_row_limit_raises_readable_error(measures, steps):
 def test_altair_plot_draws_all_rows_when_allowed(measures, steps, lifted):
     """A plot within the limit, or with the limit lifted, draws every row."""
     plot, _ = make_plot_component(measures, backend="altair")
-    model = _collected_model(measures, steps)
+    model = _shown_model(plot, measures, steps)
 
     with alt.data_transformers.enable("default"):
         if lifted:
@@ -2405,18 +2341,18 @@ def test_altair_plot_draws_all_rows_when_allowed(measures, steps, lifted):
 
 def test_altair_plot_checks_the_chart_returned_by_post_process():
     """The limit applies to what is drawn, including data added by post_process."""
-    extra = alt.Chart(pd.DataFrame({"Step": range(5001)})).mark_point()
+    extra = alt.Chart(pd.DataFrame({"Time": range(5001)})).mark_point()
     plot, _ = make_plot_component(
         "A",
         backend="altair",
-        post_process=lambda chart: chart + extra.encode(x="Step:Q"),
+        post_process=lambda chart: chart + extra.encode(x="Time:Q"),
     )
 
     with (
         alt.data_transformers.enable("default"),
         pytest.raises(alt.MaxRowsError, match="disable_max_rows"),
     ):
-        solara.render(plot(_collected_model(["A"], 2)), handle_error=False)
+        solara.render(plot(_shown_model(plot, ["A"], 2)), handle_error=False)
 
 
 @pytest.mark.parametrize(

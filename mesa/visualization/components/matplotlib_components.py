@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 
 import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
-from mesa.visualization.utils import missing_measure_message, update_counter
+from mesa.visualization.utils import get_plot_data, update_counter
 
 
 def make_mpl_plot_component(
@@ -21,7 +22,8 @@ def make_mpl_plot_component(
     """Create a plotting function for a specified measure.
 
     Args:
-        measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
+        measure (str | dict[str, str] | list[str] | tuple[str]): Name(s) of the
+            model attribute(s) to plot.
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         page: Page number where the plot should be displayed.
         save_format: save format of figure in solara backend
@@ -40,6 +42,7 @@ def make_mpl_plot_component(
             grid=grid,
         )
 
+    MakePlotMatplotlib.connect = functools.partial(get_plot_data, measure=measure)
     return (MakePlotMatplotlib, page)
 
 
@@ -56,7 +59,8 @@ def PlotMatplotlib(
 
     Args:
         model (mesa.Model): The model instance.
-        measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
+        measure (str | dict[str, str] | list[str] | tuple[str]): Name(s) of the
+            model attribute(s) to plot.
         dependencies (list[any] | None): Optional dependencies for the plot.
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         save_format: format used for saving the figure.
@@ -68,19 +72,7 @@ def PlotMatplotlib(
     update_counter.get()
     fig = Figure()
     ax = fig.subplots()
-    df = model.datacollector.get_model_vars_dataframe()
-    # A measure that the collector never created is an error, not something to
-    # plot around: a typo in a measure name has to fail loudly.
-    if isinstance(measure, str):
-        measures = [measure]
-    elif isinstance(measure, dict | list | tuple):
-        measures = list(measure)
-    else:
-        measures = []
-    for m in measures:
-        if m not in df.columns:
-            raise KeyError(missing_measure_message(m, df.columns))
-
+    df = get_plot_data(model, measure).to_pandas().set_index("time")
     marker = "o" if len(df) == 1 else None
 
     if isinstance(measure, str):
@@ -100,7 +92,7 @@ def PlotMatplotlib(
             ax.plot(df.loc[:, m], label=m, marker=marker)
         ax.legend(loc="best")
 
-    ax.set_xlabel("Step")
+    ax.set_xlabel("Time")
     # Set integer x axis, also before the first step, when only 0 fits
     ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True, min_n_ticks=1))
     ax.grid(grid)

@@ -481,6 +481,11 @@ def ComponentsView(
     for component, page_index in components:
         pages[page_index].append(wrappers.current[id(component)])
 
+    # A plot on a page that isn't open also needs its data from the start of the run
+    for component, _ in components:
+        if connect := getattr(component, "connect", None):
+            connect(model)
+
     # Fill in missing page indices for sequential tab order
     all_indices = sorted(pages.keys())
     if len(all_indices) > 1:

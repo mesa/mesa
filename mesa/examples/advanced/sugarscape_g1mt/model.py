@@ -70,14 +70,10 @@ class SugarscapeG1mt(mesa.Model):
         # initiate datacollector
         self.datacollector = mesa.DataCollector(
             model_reporters={
-                "#Traders": lambda m: len(m.agents),
+                "#Traders": "n_traders",
                 "Trade Volume": lambda m: sum(len(a.trade_partners) for a in m.agents),
-                "Price": lambda m: geometric_mean(
-                    flatten([a.prices for a in m.agents])
-                ),
-                "Price Spread": lambda m: price_spread(
-                    flatten([a.prices for a in m.agents])
-                ),
+                "Price": "price",
+                "Price Spread": "price_spread",
             },
             agent_reporters={"Trade Network": "trade_partners"},
         )
@@ -139,3 +135,18 @@ class SugarscapeG1mt(mesa.Model):
         if self.enable_trade:
             self.agents.shuffle_do("trade_with_neighbors")
         self.datacollector.collect(self)
+
+    @property
+    def n_traders(self):
+        """Number of traders that are alive."""
+        return len(self.agents)
+
+    @property
+    def price(self):
+        """Geometric mean of the prices of the last step."""
+        return geometric_mean(flatten([a.prices for a in self.agents]))
+
+    @property
+    def price_spread(self):
+        """Standard deviation of the logarithm of the prices of the last step."""
+        return price_spread(flatten([a.prices for a in self.agents]))

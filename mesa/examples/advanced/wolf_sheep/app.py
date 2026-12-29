@@ -82,22 +82,18 @@ def post_process_lines(ax):
 
 
 lineplot_with_grass, _ = make_plot_component(
-    {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"},
+    {"n_wolves": "tab:orange", "n_sheep": "tab:cyan", "n_grass": "tab:green"},
     post_process=post_process_lines,
 )
 lineplot_without_grass, _ = make_plot_component(
-    {"Wolves": "tab:orange", "Sheep": "tab:cyan"},
+    {"n_wolves": "tab:orange", "n_sheep": "tab:cyan"},
     post_process=post_process_lines,
 )
 
 
 @solara.component
 def lineplot_component(model):
-    """Plot the measures this model collects.
-
-    The collector only has a Grass column when grass is enabled, so asking the
-    plot for it with grass off would fail.
-    """
+    """Plot the animals, and the grass if it is enabled."""
     plot = lineplot_with_grass if model.grass else lineplot_without_grass
     return plot(model)
 
