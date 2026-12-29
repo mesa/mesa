@@ -1213,6 +1213,10 @@ def test_calculate_difference_vector_to_points():
     # the second point is outside the bounds, and wraps to (90, 60)
     vectors = space.calculate_difference_vector((10, 50), points=[(20, 50), (190, 60)])
     np.testing.assert_allclose(vectors, [(10, 0), (-20, 10)])
+    # a point on the upper bound stays there, like an agent
+    vector = space.calculate_difference_vector((50, 50), points=(100, 50))
+    np.testing.assert_allclose(vector, (-50, 0))
+    assert space.calculate_difference_vector((10, 50), points=[]).shape == (0, 2)
 
     space = ContinuousSpace([[0, 100], [0, 100]], random=random)
     vector = space.calculate_difference_vector((10, 50), points=(190, 60))

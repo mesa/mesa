@@ -257,13 +257,20 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             if agents is not None:
                 raise ValueError("give either agents or points, not both")
             positions = np.asarray(points, dtype=float)
+            if positions.size == 0:
+                positions = positions.reshape(0, self.ndims)
             if positions.shape[-1:] != (self.ndims,):
                 raise ValueError(
                     f"points must have {self.ndims} coordinates each, "
                     f"got an array of shape {positions.shape}"
                 )
             if self.torus:
-                positions = self.torus_correct(positions)
+                # Like _wrap_point: a point on the upper bound stays there
+                lower, upper = self.dimensions.T
+                inside = ((positions >= lower) & (positions <= upper)).all(
+                    axis=-1, keepdims=True
+                )
+                positions = np.where(inside, positions, self.torus_correct(positions))
         elif agents is None:
             positions = self.agent_positions
         else:
