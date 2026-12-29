@@ -1079,13 +1079,23 @@ def UserInputs(user_params, on_change=None):
                 step=options.get("step"),
             )
         elif input_type == "SliderFloat":
+            min_val = options.get("min")
+            max_val = options.get("max")
+            step = options.get("step")
+            if (
+                step is None
+                and min_val is not None
+                and max_val is not None
+                and max_val > min_val
+            ):
+                step = float(f"{(max_val - min_val) / 100:.12g}")
             solara.SliderFloat(
                 label,
                 value=options.get("value"),
                 on_value=change_handler,
-                min=options.get("min"),
-                max=options.get("max"),
-                step=options.get("step"),
+                min=min_val,
+                max=max_val,
+                step=step,
             )
         elif input_type == "Select":
             solara.Select(

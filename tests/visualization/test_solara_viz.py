@@ -100,6 +100,36 @@ class TestMakeUserInput(unittest.TestCase):  # noqa: D101
         assert slider_int.max == options["max"]
         assert slider_int.step == options["step"]
 
+    def test_slider_float_default_step(self):
+        """A dict SliderFloat without step defaults to a hundredth of the range."""
+
+        @solara.component
+        def Test(user_params):
+            UserInputs(user_params)
+
+        cases = [
+            (
+                {"type": "SliderFloat", "value": 0.5, "min": 0.0, "max": 1.0},
+                0.01,
+            ),
+            (
+                {
+                    "type": "SliderFloat",
+                    "value": 0.5,
+                    "min": 0.0,
+                    "max": 1.0,
+                    "step": 0.25,
+                },
+                0.25,
+            ),
+            ({"type": "SliderFloat", "value": 0.5}, None),
+        ]
+        for options, expected_step in cases:
+            with self.subTest(options=options):
+                _, rc = solara.render(Test({"f": options}), handle_error=False)
+                slider_float = rc.find(vw.Slider).widget
+                assert slider_float.step == expected_step
+
     def test_checkbox(self):  # noqa: D102
         @solara.component
         def Test(user_params):
