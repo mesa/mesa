@@ -24,7 +24,7 @@ class BoidsScenario(Scenario):
         vision: How far each Boid can see (default: 10)
         separation: Minimum distance between Boids (default: 2)
         cohere: Weight of cohesion behavior (default: 0.03)
-        separate: Weight of separation behavior (default: 0.2)
+        separate: Weight of separation behavior (default: 0.4)
         match: Weight of alignment behavior (default: 0.05)
         rng: Random rng for reproducibility (default: None)
     """
@@ -36,7 +36,7 @@ class BoidsScenario(Scenario):
     vision: float = 10.0
     separation: float = 2.0
     cohere: float = 0.03
-    separate: float = 0.2
+    separate: float = 0.4
     match: float = 0.05
 
 
