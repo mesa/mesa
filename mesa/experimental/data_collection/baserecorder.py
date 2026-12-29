@@ -160,6 +160,7 @@ class Dataset:
 
     def to_arrow(self) -> pa.Table:
         """Return the recorded data as an Arrow table, with ``time`` as first column."""
+        self.recorder._store_pending(self.name)
         return self.recorder._read_table(self.name)
 
     def to_pandas(self) -> pd.DataFrame:

@@ -921,6 +921,8 @@ class SQLRecorder(_OutputRecorder):
 
     def query(self, sql: str) -> pd.DataFrame:
         """Execute custom SQL query."""
+        for name in self._recordings:
+            self._store_pending(name)
         return pd.read_sql(sql, self.conn)
 
     def clear(self, dataset_name: str | None = None) -> None:

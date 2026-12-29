@@ -1473,6 +1473,35 @@ def test_record_now_skips_a_disabled_dataset():
     assert len(dataset.to_pandas()) == 1
 
 
+def test_read_while_time_changes():
+    """The rows from before the change can be read, also if the recorder hears it last."""
+    model = MockModel(n=5)
+    times = []
+
+    def read(signal):
+        times.append(dataset.to_pandas()["time"].tolist())
+
+    model.observe("time", ObservableSignals.CHANGED, read)
+    dataset = Recorder(model).record(model.states["model_data"])
+    model.run_until(2)
+    assert times == [[0], [0, 1]]
+
+
+def test_sql_query_while_time_changes():
+    """SQLRecorder.query() sees rows from before the change if the recorder hears it last."""
+    model = MockModel(n=5)
+    times = []
+
+    def read(signal):
+        times.append(recorder.query("SELECT time FROM model_data")["time"].tolist())
+
+    model.observe("time", ObservableSignals.CHANGED, read)
+    recorder = SQLRecorder(model, db_path=":memory:")
+    recorder.record(model.states["model_data"])
+    model.run_until(2)
+    assert times == [[0], [0, 1]]
+
+
 def test_record_now_while_time_changes():
     """The rows from before the change come first, also if the recorder hears it last."""
     model = MockModel(n=5)
