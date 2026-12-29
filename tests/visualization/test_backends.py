@@ -1927,6 +1927,8 @@ def test_altair_tooltip_names_are_stable_for_post_processing():
         (["a", "b"], "nominal"),
         ([pd.Timestamp("2026-01-01"), pd.Timestamp("2026-01-02")], "temporal"),
         ([None, None], "nominal"),
+        ([5, 2**53], "nominal"),
+        ([5, "unknown"], "nominal"),
     ],
 )
 def test_altair_tooltip_types(values, expected):
