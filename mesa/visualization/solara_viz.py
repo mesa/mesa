@@ -493,16 +493,25 @@ def ComponentsView(
     # State for current tab and layouts
     current_tab_index, set_current_tab_index = solara.use_state(0)
     layouts, set_layouts = solara.use_state({})
+    # Wrappers of the last render. A new wrapper is a new component type, which
+    # remounts the component and loses its state.
+    wrappers = solara.use_ref({})
 
     # Backward's compatibility, page = 0 if not passed.
     for i, comp in enumerate(components):
         if not isinstance(comp, tuple):
             components[i] = (comp, 0)
 
+    # By id, because a callable object may not be hashable
+    wrappers.current = {
+        id(component): wrappers.current.get(id(component)) or _wrap_component(component)
+        for component, _ in components
+    }
+
     # Build pages mapping
     pages = collections.defaultdict(list)
     for component, page_index in components:
-        pages[page_index].append(_wrap_component(component))
+        pages[page_index].append(wrappers.current[id(component)])
 
     # Fill in missing page indices for sequential tab order
     all_indices = sorted(pages.keys())

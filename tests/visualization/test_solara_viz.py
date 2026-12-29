@@ -34,6 +34,7 @@ from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyl
 from mesa.visualization.components.altair_components import PlotAltair
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
 from mesa.visualization.solara_viz import (
+    ComponentsView,
     ModelController,
     ModelCreator,
     Slider,
@@ -2343,3 +2344,48 @@ def test_space_renderer_component_keeps_user_artists():
     assert user_line in renderer.canvas.lines
     # the user's line and one line from post_process, not one per redraw
     assert len(renderer.canvas.lines) == 2
+
+
+def test_components_view_keeps_state_of_plain_function_component(mocker):
+    """Moving a card doesn't reset the state of a component that isn't decorated."""
+    grid = mocker.spy(solara, "GridDraggable")
+    state = {}
+
+    def Component(model):
+        state["value"], state["set_value"] = solara.use_state(0)
+        solara.Text(str(state["value"]))
+
+    _, rc = solara.render(
+        ComponentsView([(Component, 0)], mesa.Model()), handle_error=False
+    )
+    state["set_value"](5)
+
+    layout = grid.call_args.kwargs["grid_layout"]
+    grid.call_args.kwargs["on_grid_layout"]([{**layout[0], "x": 6}])
+
+    assert grid.call_args.kwargs["grid_layout"][0]["x"] == 6
+    assert state["value"] == 5
+    rc.close()
+
+
+def test_components_view_passes_new_model_to_plain_function_component():
+    """A reused wrapper draws the model of the latest render, such as after Reset."""
+    drawn = []
+
+    def Component(model):
+        drawn.append(model)
+        solara.Text("component")
+
+    first, second = mesa.Model(), mesa.Model()
+    current = solara.reactive(first)
+
+    @solara.component
+    def Page():
+        ComponentsView([(Component, 0)], current.value)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    assert drawn[-1] is first
+
+    current.value = second
+    assert drawn[-1] is second
+    rc.close()
