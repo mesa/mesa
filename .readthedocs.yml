@@ -18,8 +18,9 @@ build:
     python: latest
   jobs:
     post_build:
-      # Each version of the docs gets a demo with its own version of Mesa
-      - python docs/demo/build.py $READTHEDOCS_OUTPUT/html/demo
+      # Each version of the docs gets a demo with its own version of Mesa. The
+      # docs are still published if building the demo fails.
+      - python docs/demo/build.py $READTHEDOCS_OUTPUT/html/demo || echo "Building the demo failed"
 
 # Optionally set the version of Python and requirements required to build your docs
 python:

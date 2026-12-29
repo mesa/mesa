@@ -140,7 +140,9 @@ Once `main` has moved on to work for the next feature or major release, patch re
 When you merge a PR on `main` that should go into the next patch release, add the `backport-candidate` label so it's easy to find later.
 
 ## Online demo
-Read the Docs builds the online demo with each version of the docs, so `stable/demo/` and `latest/demo/` always run the Mesa version they document. The code is in [`docs/demo`](https://github.com/mesa/mesa/tree/main/docs/demo), and the `demo` job in CI plays every model in it. The demo depends on Solara's internals, so its versions are pinned in `docs/demo/requirements.txt`. To update them, change the pins and check that the `demo` job passes.
+Read the Docs builds the online demo with each version of the docs, so `stable/demo/` and `latest/demo/` always run the Mesa version they document. The code is in [`docs/demo`](https://github.com/mesa/mesa/tree/main/docs/demo), and the `demo` workflow plays every model in it, weekly and when a PR changes the demo or the visualization. The docs are still published if building the demo fails, so check the Read the Docs log if the demo is missing.
+
+The demo depends on Solara's internals, so its versions are pinned in `docs/demo/requirements.txt`. To update them, change the pins and check that the `demo` workflow passes. If keeping the demo working takes too much work, we can drop it and go back to [py.cafe](https://py.cafe).
 
 To try the demo locally, run in the root of the repository:
 
