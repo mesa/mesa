@@ -23,6 +23,7 @@ See the Visualization Tutorial and example models for more details.
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import contextlib
 import inspect
@@ -214,7 +215,10 @@ def SolaraViz(
         solara.AppBarTitle(name if name else type(model.value).__name__)
         solara.lab.ThemeToggle()
 
-    with solara.Sidebar(), solara.Column():
+    # Solara renders the sidebar outside this component, so without a key another
+    # SolaraViz that replaces this one would take over the state of its controls
+    controls_key = solara.use_unique_key()
+    with solara.Sidebar(), solara.Column().key(controls_key):
         with solara.Card("Controls"):
             solara.SliderInt(
                 label="Play Interval (ms)",
@@ -708,6 +712,19 @@ def ModelController(
         except Exception as e:
             show_step_error(e)
 
+    async def step_without_threads():
+        # Browsers (Pyodide) have no threads, so give control back between steps
+        try:
+            while running.value and playing.value:
+                await asyncio.sleep(play_interval.value / 1000)
+                if not (running.value and playing.value):
+                    break
+                do_step()
+                if use_threads.value:
+                    force_update()
+        except Exception as e:
+            show_step_error(e)
+
     def visualization_task():
         if use_threads.value:
             try:
@@ -720,14 +737,20 @@ def ModelController(
                 error_message.value = f"error in visualization: {e}"
                 traceback.print_exc()
 
+    # The play loop doesn't stop by itself when the controls are removed
+    solara.use_effect(lambda: lambda: playing.set(False), [])
+
     play_task = solara.lab.use_task(
-        step, dependencies=[playing.value, running.value], prefer_threaded=True
+        step if solara.util.has_threads else step_without_threads,
+        dependencies=[playing.value, running.value],
+        prefer_threaded=True,
     )
 
-    solara.use_thread(
-        visualization_task,
-        dependencies=[playing.value, running.value],
-    )
+    if solara.util.has_threads:  # constant, so the hook order is stable
+        solara.use_thread(  # noqa: RUF100  # noqa: SH102
+            visualization_task,
+            dependencies=[playing.value, running.value],
+        )
 
     @function_logger(__name__)
     def do_step():
@@ -816,15 +839,16 @@ def ModelController(
         """Toggle play/pause."""
         playing.value = not playing.value
 
-    if use_threads.value:
-        solara.Text("Increase play interval to avoid skipping plots")
+    if solara.util.has_threads:
+        if use_threads.value:
+            solara.Text("Increase play interval to avoid skipping plots")
 
-    # Changing this during a play freezes the view or causes a render loop (#4704)
-    solara.Checkbox(
-        label="Use Threads",
-        value=use_threads,
-        disabled=playing.value and running.value,
-    )
+        # Changing this during a play freezes the view or causes a render loop (#4704)
+        solara.Checkbox(
+            label="Use Threads",
+            value=use_threads,
+            disabled=playing.value and running.value,
+        )
 
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)

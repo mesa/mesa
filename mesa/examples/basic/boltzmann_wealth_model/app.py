@@ -28,10 +28,10 @@ model_params = {
     },
     "n": {
         "type": "SliderInt",
-        "value": 50,
+        "value": 100,
         "label": "Number of agents:",
         "min": 10,
-        "max": 100,
+        "max": 200,
         "step": 1,
     },
     "width": 10,

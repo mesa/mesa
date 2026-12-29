@@ -1,7 +1,5 @@
 import os
 
-import solara
-
 from mesa.examples.basic.schelling.model import Schelling, SchellingScenario
 from mesa.visualization import (
     Slider,
@@ -10,12 +8,6 @@ from mesa.visualization import (
     make_plot_component,
 )
 from mesa.visualization.components import AgentPortrayalStyle
-
-
-def get_happy_agents(model):
-    """Display a text count of how many happy agents there are."""
-    return solara.Markdown(f"**Happy agents: {model.happy}**")
-
 
 path = os.path.dirname(os.path.abspath(__file__))
 
@@ -65,7 +57,7 @@ model_params = {
         "label": "Random Seed",
     },
     "density": Slider("Agent density", 0.8, 0.1, 1.0, 0.1),
-    "minority_pc": Slider("Fraction minority", 0.2, 0.0, 1.0, 0.05),
+    "minority_pc": Slider("Fraction minority", 0.5, 0.0, 1.0, 0.05),
     "homophily": Slider("Homophily", 0.4, 0.0, 1.0, 0.05),
     "width": 20,
     "height": 20,
@@ -88,15 +80,14 @@ def create_renderer(model):
     )
 
 
-HappyPlot = make_plot_component({"happy": "tab:green"})
+SegregationPlot = make_plot_component(
+    {"pct_similar": "tab:purple", "pct_happy": "tab:green"}
+)
 
 page = SolaraViz(
     create_model,
     create_renderer,
-    components=[
-        HappyPlot,
-        get_happy_agents,
-    ],
+    components=[SegregationPlot],
     model_params=model_params,
 )
 page  # noqa

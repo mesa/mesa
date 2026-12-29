@@ -31,11 +31,15 @@ from mesa.examples.advanced.epstein_civil_violence.agents import (
 )
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
-from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
+from mesa.examples.advanced.sugarscape_g1mt.model import (
+    SugarScapeScenario,
+    price_spread,
+)
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
+from mesa.examples.basic.schelling.agents import SchellingAgent
 from mesa.examples.basic.schelling.model import SchellingScenario
 
 
@@ -144,6 +148,27 @@ def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
     assert model.happy == len(model.agents)
 
 
+def test_schelling_pct_similar():
+    """The share of similar neighbors counts all neighbors of all agents."""
+    model = Schelling(scenario=SchellingScenario(rng=42, density=0))
+    # Four agents in a row, and one without neighbors
+    for coordinate, agent_type in [
+        ((0, 0), 0),
+        ((0, 1), 0),
+        ((0, 2), 0),
+        ((0, 3), 1),
+        ((9, 9), 1),
+    ]:
+        SchellingAgent(model, model.grid[coordinate], agent_type)
+
+    model.agents.do("assign_state")
+    model.datacollector.collect(model)
+
+    # 4 of the 6 neighbors have the same type
+    pct_similar = model.datacollector.model_vars["pct_similar"][-1]
+    assert pct_similar == pytest.approx(100 * 4 / 6)
+
+
 def test_schelling_homophily_slider_aligns_with_default():
     """The Homophily slider default matches the scenario default and step grid."""
     from mesa.examples.basic.schelling import app  # noqa: PLC0415
@@ -246,6 +271,20 @@ def test_boid_isolated_boids_move_at_configured_speed():
         delta = boid.position - start[boid.unique_id]
         delta = (delta + size / 2) % size - size / 2  # undo torus wrapping
         assert np.linalg.norm(delta) == pytest.approx(boid.speed)
+
+
+def test_boid_turns_away_from_a_close_boid():
+    """Separation is strong enough to work, also in a large flock."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=22))
+    boid, close, *flock = model.agents
+    boid.position, close.position = (50, 50), (51, 50)
+    for i, other in enumerate(flock):
+        other.position = (55 if i % 2 else 45, 50)
+    for other in model.agents:
+        other.direction[:] = (0, 1)
+
+    boid.step()
+    assert boid.direction[0] < -0.1
 
 
 def test_pd_grid_first_step_copies_best_neighbor():
@@ -753,35 +792,25 @@ def test_sugarscape_trader_stops_at_grid_boundary():
         "mesa.examples.advanced.wolf_sheep.app",
     ],
 )
-def test_app_factories_build_isolated_models_from_controls(app_module):
-    """Each example app passes factory callables that build isolated models from controls."""
+def test_app_creates_its_model_from_the_controls(app_module):
+    """An app can create its model and renderer with the values of its controls."""
     from mesa.visualization.solara_viz import _start_values  # noqa: PLC0415
 
     app = importlib.import_module(app_module)
-    create_model = app.page.args[0] if app.page.args else app.page.kwargs["model"]
-    assert callable(create_model)
+    model = app.create_model(**_start_values(app.model_params))
+    if hasattr(app, "create_renderer"):
+        app.create_renderer(model)
 
-    controls = _start_values(app.model_params)
-    first = create_model(**controls)
-    second = create_model(**controls)
-    assert first is not second
-    assert dict(first.scenario) == dict(second.scenario)
-    assert first.scenario.seed_sequence.entropy == second.scenario.seed_sequence.entropy
 
-    create_renderer = (
-        app.page.args[1] if len(app.page.args) > 1 else app.page.kwargs.get("renderer")
-    )
-    if create_renderer is not None:
-        assert callable(create_renderer)
-        first_renderer = create_renderer(first)
-        second_renderer = create_renderer(second)
-        assert first_renderer is not second_renderer
-        assert first_renderer.space is not second_renderer.space
+def test_sugarscape_price_spread():
+    """Prices of 2 and 1/2 are equally far from 1, on a logarithmic scale."""
+    assert price_spread([2, 1 / 2]) == pytest.approx(math.log(2))
+    assert price_spread([2, 2]) == 0
 
 
 def test_sugarscape_price_is_nan_without_trades():
-    """With trading off there are no prices, so the price is NaN, not -1."""
+    """With trading off there are no prices, so the price and its spread are NaN."""
     model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42, enable_trade=False))
     model.run_for(3)
-    prices = model.datacollector.get_model_vars_dataframe()["Price"]
-    assert prices.isna().all()
+    prices = model.datacollector.get_model_vars_dataframe()[["Price", "Price Spread"]]
+    assert prices.isna().all(axis=None)

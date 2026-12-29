@@ -91,42 +91,23 @@ class MultiLevelAllianceModel(mesa.Model):
 
     def only_best_combination(self, combinations):
         """
-        Filter to keep only the best combination for each agent.
+        Select the combinations with the highest utility, using each agent once.
 
         Args:
             combinations (list): List of combinations.
 
         Returns:
-            dict: Unique combinations.
+            list: The selected combinations, without shared agents.
         """
-        best = {}
-        # Determine best option for EACH agent
-        for group, value in combinations:
-            agent_ids = sorted(a.unique_id for a in group)
-            entry_a = best.get(agent_ids[0])
-            entry_b = best.get(agent_ids[1])
-            if entry_a is not None and value[0] <= entry_a[1][0]:
-                continue
-            if entry_b is not None and value[0] <= entry_b[1][0]:
-                continue
-
-            # Remove the old partners of any dissolved alliances before reassigning
-            for aid, entry in ((agent_ids[0], entry_a), (agent_ids[1], entry_b)):
-                if entry is not None:
-                    for old_id in entry[2]:
-                        if old_id != aid:
-                            best.pop(old_id, None)
-
-            new_entry = [group, value, agent_ids]
-            best[agent_ids[0]] = new_entry
-            best[agent_ids[1]] = new_entry
-
-        # Create a unique dictionary of the best combinations
-        unique_combinations = {}
-        for group, value, agents_nums in best.values():
-            unique_combinations[tuple(agents_nums)] = [group, value]
-
-        return unique_combinations.values()
+        allied = set()
+        selected = []
+        for group, value in sorted(
+            combinations, key=lambda combination: combination[1][0], reverse=True
+        ):
+            if allied.isdisjoint(group):
+                allied.update(group)
+                selected.append((group, value))
+        return selected
 
     def step(self):
         """
@@ -134,10 +115,12 @@ class MultiLevelAllianceModel(mesa.Model):
         """
         # Agents at the same hierarchy level can form an alliance. Meta-agents
         # use dynamically generated classes, so grouping by concrete type would
-        # isolate every meta-agent and prevent higher-level alliances.
+        # isolate every meta-agent and prevent higher-level alliances. Agents that
+        # already have an alliance don't join another one.
         agents_by_level = {}
         for agent in self.agents:
-            agents_by_level.setdefault(agent.level, []).append(agent)
+            if not self.meta_agents.groups_of(agent):
+                agents_by_level.setdefault(agent.level, []).append(agent)
 
         for similar_agents in agents_by_level.values():
             # Find the best combinations using find_combinations

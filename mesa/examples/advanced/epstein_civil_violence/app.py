@@ -79,7 +79,7 @@ chart_component = make_plot_component(
 )
 
 
-def create_model(width=40, height=40, **params):
+def create_model(width, height, **params):
     return EpsteinCivilViolence(
         width=width, height=height, scenario=EpsteinScenario(**params)
     )
