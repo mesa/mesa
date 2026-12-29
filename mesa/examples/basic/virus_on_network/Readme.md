@@ -14,8 +14,6 @@ For more information about this model, read the NetLogo's web page: http://ccl.n
 
 The defaults differ from NetLogo: 50 nodes instead of 150, an average degree of 3 instead of 6, and faster spread and recovery, so an outbreak is over in about 50 steps.
 
-JavaScript library used in this example to render the network: [d3.js](https://d3js.org/).
-
 
 ## How to Run
 

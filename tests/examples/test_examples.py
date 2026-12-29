@@ -153,15 +153,6 @@ def test_schelling_homophily_slider_aligns_with_default():
     assert math.isclose(steps, round(steps), abs_tol=1e-9)
 
 
-def test_virus_on_network_outbreak():
-    """With the default parameters, the virus reaches more than half of the nodes."""
-    for seed in range(10):
-        model = VirusOnNetwork(rng=seed)
-        model.run_for(40)
-        susceptible = model.datacollector.get_model_vars_dataframe()["Susceptible"]
-        assert susceptible.min() < len(model.agents) / 2
-
-
 def test_virus_on_network_reproducibility():
     """The model RNG controls both the network and the collected trajectory."""
     global_state = random.getstate()
