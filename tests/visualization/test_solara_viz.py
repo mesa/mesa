@@ -2106,6 +2106,8 @@ def test_solaraviz_callable_model_instance():
     try:
         _button(rc, "Step").click()
         assert model.time == 1
+        model(1)
+        assert model.time == 2
     finally:
         rc.close()
 
