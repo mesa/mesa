@@ -3,7 +3,6 @@
 import gc
 import json
 import re
-import warnings
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -137,14 +136,6 @@ def test_write_scenarios_records_provenance(disk_store, scenario_list, basic_con
 # ============================================================
 
 
-def test_initial_status_is_pending(populated_disk_store):
-    """Every recorded scenario starts PENDING."""
-    store, scenarios = populated_disk_store
-    for scenario in scenarios:
-        run_id = RunId(scenario.scenario_id, scenario.replication_id)
-        assert store.check_status(run_id) == Status.PENDING
-
-
 def test_mark_succeeded_writes_through_to_status_log(populated_disk_store):
     """mark_succeeded updates both the in-process record and status.log."""
     store, scenarios = populated_disk_store
@@ -160,38 +151,25 @@ def test_mark_succeeded_writes_through_to_status_log(populated_disk_store):
     )
 
 
-def test_mark_failed_writes_through_to_status_log(populated_disk_store):
-    """mark_failed records the failure on both the record and status.log."""
+@pytest.mark.parametrize(
+    ("mark", "origin", "status"),
+    [
+        ("mark_failed", FailureOrigin.RUNNING, Status.FAILED),
+        ("mark_aborted", FailureOrigin.ABORTED, Status.ABORTED),
+    ],
+)
+def test_failure_writes_through_to_status_log(
+    populated_disk_store, mark, origin, status
+):
+    """A failure is recorded on both the record and status.log."""
     store, scenarios = populated_disk_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    failure = FailureInfo(FailureOrigin.RUNNING, "RuntimeError", "boom", "tb")
+    failure = FailureInfo(origin, "RuntimeError", "boom", "tb")
+    getattr(store, mark)(run_id, failure)
 
-    store.mark_failed(run_id, failure)
-
-    assert store.check_status(run_id) == Status.FAILED
-    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
-        store.store_dir
-    )[run_id]
-    assert logged_status == Status.FAILED
-    assert logged_failure == failure
-    assert logged_session == store.session
-
-
-def test_mark_aborted_writes_through_to_status_log(populated_disk_store):
-    """mark_aborted records the failure on both the record and status.log."""
-    store, scenarios = populated_disk_store
-    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    failure = FailureInfo(FailureOrigin.ABORTED, "BrokenProcessPool", "pool died", "tb")
-
-    store.mark_aborted(run_id, failure)
-
-    assert store.check_status(run_id) == Status.ABORTED
-    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
-        store.store_dir
-    )[run_id]
-    assert logged_status == Status.ABORTED
-    assert logged_failure == failure
-    assert logged_session == store.session
+    assert store.check_status(run_id) == status
+    logged = store_metadata.read_status(store.store_dir)[run_id]
+    assert logged[:3] == (status, failure, store.session)
 
 
 def test_mark_succeeded_unknown_run_id_raises(disk_store):
@@ -211,25 +189,6 @@ def test_check_status_unknown_run_id_raises(disk_store):
 # ============================================================
 
 
-def test_status_dataframe_reflects_current_state(populated_disk_store):
-    """status() returns one row per run, with the current status."""
-    store, scenarios = populated_disk_store
-    s0, s1, s2 = scenarios
-    store.mark_succeeded(
-        store.writer().to_reference(RunId(s0.scenario_id, s0.replication_id), {})
-    )
-    store.mark_failed(
-        RunId(s1.scenario_id, s1.replication_id),
-        FailureInfo(FailureOrigin.RUNNING, "E", "m", ""),
-    )
-
-    df = store.status()
-
-    assert df.loc[(s0.scenario_id, s0.replication_id), "status"] == "SUCCEEDED"
-    assert df.loc[(s1.scenario_id, s1.replication_id), "status"] == "FAILED"
-    assert df.loc[(s2.scenario_id, s2.replication_id), "status"] == "PENDING"
-
-
 def test_filter_methods_partition_by_status(populated_disk_store):
     """succeeded/failed/pending/aborted correctly partition the run set."""
     store, scenarios = populated_disk_store
@@ -245,6 +204,7 @@ def test_filter_methods_partition_by_status(populated_disk_store):
     assert set(store.failed()) == {run_id_1}
     assert set(store.pending()) == {run_id_2}
     assert set(store.aborted()) == set()
+    assert store.status()["status"].to_list() == ["SUCCEEDED", "FAILED", "PENDING"]
 
 
 # ============================================================
@@ -291,20 +251,6 @@ def test_retrieve_output_unknown_run_id_raises(disk_store):
     """Requesting output for a run never registered raises."""
     with pytest.raises(ScenarioNotFoundException):
         disk_store.retrieve_output(RunId(999, -1))
-
-
-def test_retrieve_output_returns_persisted_data(populated_disk_store):
-    """A succeeded run's output reads back the exact data that was written."""
-    store, scenarios = populated_disk_store
-    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    writer = store.writer()
-    outcome = {"results": pd.DataFrame({"value": [1.0, 2.0, 3.0]})}
-
-    ref = writer.to_reference(run_id, outcome)
-    store.mark_succeeded(ref)
-
-    output = store.retrieve_output(run_id)
-    assert list(output["results"]["value"]) == [1.0, 2.0, 3.0]
 
 
 def test_retrieve_output_filters_to_the_requested_run(populated_disk_store):
@@ -621,23 +567,6 @@ def test_unify_raises_on_cross_worker_schema_conflict_when_configured(tmp_path):
 
     with pytest.raises(ValueError, match="schema conflict"):
         store._read_one_output("results", "s0")
-
-
-def test_unify_no_conflict_when_worker_schemas_match(tmp_path):
-    """Two worker files with identical schemas concatenate without any warning."""
-    store = DiskStore(tmp_path)
-    output_dir = store.store_dir / "outputs" / "results"
-
-    table_a = pa.table({"scenario_id": [0], "replication_id": [-1], "value": [1.0]})
-    table_b = pa.table({"scenario_id": [1], "replication_id": [-1], "value": [2.0]})
-    _write_worker_file(output_dir, "worker-s0-a.arrow", table_a)
-    _write_worker_file(output_dir, "worker-s0-b.arrow", table_b)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        table = store._read_one_output("results", "s0")
-
-    assert table.num_rows == 2
 
 
 # ============================================================

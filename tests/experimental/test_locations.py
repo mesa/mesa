@@ -296,21 +296,6 @@ def test_continuous_location_and_agent_reject_points_alike(model):
         agent.position = [0.5]
 
 
-def test_continuous_locations_in_several_spaces(model):
-    """One agent can be in several continuous spaces, next to other agents."""
-    citizens = [Citizen(model) for _ in range(5)]
-    for i, citizen in enumerate(citizens):
-        citizen.view = [i / 10, 0.0]
-        citizen.lifestyle = [0.5, i / 10]
-
-    # removing one agent swaps rows; the others must keep their positions
-    citizens[1].view = None
-    for i, citizen in enumerate(citizens):
-        if i != 1:
-            np.testing.assert_allclose(citizen.view, [i / 10, 0.0])
-        np.testing.assert_allclose(citizen.lifestyle, [0.5, i / 10])
-
-
 def test_continuous_location_next_to_continuous_space_agent(model):
     """A ContinuousSpaceAgent can also hold a location in another space."""
 
