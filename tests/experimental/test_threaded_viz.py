@@ -469,5 +469,6 @@ def test_an_error_is_shown_on_the_page(make_page):
     """The page stays, with the last good step and the error."""
     page = make_page(lambda: Walkers(fail_at=3))
     page.play_to_the_end()
+    wait_until(lambda: page.rc.find(vw.Alert).widgets)
     assert page.time == 2
     assert "out of food" in str(page.rc.find(vw.Alert).widget.children)
