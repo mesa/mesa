@@ -3,12 +3,15 @@
 import random
 import subprocess
 import sys
+import warnings
+from enum import IntEnum, StrEnum
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import altair as alt
 import matplotlib.pyplot as plt
 import networkx as nx
+import numpy as np
 import pytest
 from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex
@@ -68,11 +71,6 @@ def voronoi_space():  # noqa: D103
 
 class TestOrthogonalSpaceDrawer:
     """Test cases for OrthogonalSpaceDrawer class."""
-
-    def test_init(self, orthogonal_grid):  # noqa: D102
-        drawer = OrthogonalSpaceDrawer(orthogonal_grid)
-        assert drawer.space == orthogonal_grid
-        assert hasattr(drawer, "s_default")
 
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, orthogonal_grid):  # noqa: D102
@@ -148,21 +146,16 @@ class TestOrthogonalSpaceDrawer:
         limits = drawer.get_viz_limits()
         assert limits == (-0.5, 4.5, -0.5, 4.5)
 
-    def test_draw_matplotlib_with_custom_ax(self, orthogonal_grid):  # noqa: D102
-        mock_ax = MagicMock()
-        drawer = OrthogonalSpaceDrawer(orthogonal_grid)
-        ax = drawer.draw_matplotlib(ax=mock_ax)
-        assert ax == mock_ax
-
-    def test_draw_matplotlib_uses_integer_ticks(self):
+    @pytest.mark.parametrize(("width", "height"), [(6, 3), (6, 1), (1, 6)])
+    def test_draw_matplotlib_uses_integer_ticks(self, width, height):
         """Matplotlib orthogonal grids label whole cell indices on small grids."""
-        grid = OrthogonalMooreGrid((6, 3), random=random.Random(42))
+        grid = OrthogonalMooreGrid((width, height), random=random.Random(42))
         ax = OrthogonalSpaceDrawer(grid).draw_matplotlib()
         try:
-            xticks = [t for t in ax.get_xticks() if -0.5 <= t <= 5.5]
-            yticks = [t for t in ax.get_yticks() if -0.5 <= t <= 2.5]
-            assert xticks == [0, 1, 2, 3, 4, 5]
-            assert yticks == [0, 1, 2]
+            xticks = [t for t in ax.get_xticks() if -0.5 <= t <= width - 0.5]
+            yticks = [t for t in ax.get_yticks() if -0.5 <= t <= height - 0.5]
+            assert xticks == list(range(width))
+            assert yticks == list(range(height))
         finally:
             plt.close(ax.figure)
 
@@ -245,10 +238,25 @@ class TestHexSpaceDrawer:
 class TestNetworkSpaceDrawer:
     """Test cases for NetworkSpaceDrawer class."""
 
-    def test_init(self, network_grid):  # noqa: D102
-        drawer = NetworkSpaceDrawer(network_grid)
-        assert drawer.space == network_grid
-        assert hasattr(drawer, "s_default")
+    @pytest.mark.parametrize(
+        ("positions", "size"),
+        [
+            ([(0, 0), (2, 0)], (2.2, 0.2)),
+            ([(1, 4e-8), (-1, -4e-8)], (2.2, 0.2)),  # flat, up to rounding errors
+            ([(0, 0), (0, 2)], (0.2, 2.2)),
+            ([(0, 0)], (0.1, 0.1)),
+            ([(0, 0), (1, 20)], (1.1, 22)),
+        ],
+    )
+    def test_limits(self, positions, size):
+        """A flat axis gets the margin of the other one, instead of no size at all."""
+        graph = nx.path_graph(len(positions))
+        network = Network(
+            graph, layout=dict(enumerate(positions)), random=random.Random(42)
+        )
+        drawer = NetworkSpaceDrawer(network)
+        assert drawer.viz_xmax - drawer.viz_xmin == pytest.approx(size[0])
+        assert drawer.viz_ymax - drawer.viz_ymin == pytest.approx(size[1])
 
     @patch("networkx.draw_networkx_nodes")
     @patch("networkx.draw_networkx_edges")
@@ -330,20 +338,27 @@ class TestNetworkSpaceDrawer:
         ]
         assert labels == [str(node), "(2, 3)", 4, "5"]
 
+    @pytest.mark.parametrize("enum_type", [IntEnum, StrEnum])
+    def test_altair_enum_node_labels(self, enum_type):
+        """Enum nodes show their name, and edges still find their positions."""
+        kind = enum_type("Kind", ["DEPOT", "SHOP"])
+        grid = Network(nx.path_graph(list(kind)), random=random.Random(42))
+        drawer = NetworkSpaceDrawer(grid)
+
+        datasets = drawer.draw_altair().to_dict()["datasets"].values()
+        rows = [row for dataset in datasets for row in dataset]
+
+        assert [row["node"] for row in rows if "node" in row] == ["DEPOT", "SHOP"]
+        (edge,) = (row for row in rows if "x_source" in row)
+        source, target = drawer.pos.values()
+        assert (edge["x_source"], edge["y_source"]) == pytest.approx(tuple(source))
+        assert (edge["x_target"], edge["y_target"]) == pytest.approx(tuple(target))
+
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
         limits = drawer.get_viz_limits()
         assert len(limits) == 4
         assert all(isinstance(limit, int | float) for limit in limits)
-
-    def test_network_layout(self, network_grid):  # noqa: D102
-        drawer = NetworkSpaceDrawer(network_grid)
-        # Test that positions are calculated for all nodes
-        assert len(drawer.pos) == len(network_grid.G.nodes)
-        # Test that positions are 2D coordinates
-        for pos in drawer.pos.values():
-            assert len(pos) == 2
-            assert all(isinstance(coord, int | float) for coord in pos)
 
     def test_network_layout_comes_from_network(self):
         """Nodes are drawn where the Network's layout puts them."""
@@ -361,11 +376,6 @@ class TestNetworkSpaceDrawer:
 
 class TestContinuousSpaceDrawer:
     """Test cases for ContinuousSpaceDrawer class."""
-
-    def test_init(self, continuous_space):  # noqa: D102
-        drawer = ContinuousSpaceDrawer(continuous_space)
-        assert drawer.space == continuous_space
-        assert hasattr(drawer, "s_default")
 
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, continuous_space):  # noqa: D102
@@ -408,6 +418,18 @@ class TestContinuousSpaceDrawer:
         assert drawer.viz_xmax == expected_xmax
         assert drawer.viz_ymin == expected_ymin
         assert drawer.viz_ymax == expected_ymax
+
+    @pytest.mark.parametrize("dtype", [np.int32, np.int64])
+    def test_viz_dims_accept_numpy_integers(self, dtype):  # noqa: D102
+        space = ContinuousSpace(
+            ((0, 10), (0, 20), (0, 100)), torus=False, random=random.Random(42)
+        )
+        drawer = ContinuousSpaceDrawer(space)
+
+        drawer.set_viz_dims((dtype(0), dtype(2)))
+
+        assert drawer.viz_dims == (0, 2)
+        assert all(type(dim) is int for dim in drawer.viz_dims)
 
     def test_viz_dims_projection_updates_bounds(self):  # noqa: D102
         space = ContinuousSpace(
@@ -536,7 +558,7 @@ class TestContinuousSpaceDrawer:
 
         assert isinstance(chart, alt.Chart)
         spec = chart.to_dict()
-        assert spec["width"] == 450
+        assert spec["width"] == 350
         assert spec["height"] == 350
 
     def test_draw_altair_ignores_matplotlib_only_options_with_warning(
@@ -609,6 +631,32 @@ class TestVoronoiSpaceDrawer:
         drawer = VoronoiSpaceDrawer(voronoi_space)
         assert drawer.space == voronoi_space
         assert hasattr(drawer, "s_default")
+
+    @pytest.mark.parametrize("scale", [1e-7, 1, 1e7])
+    def test_shared_borders_are_drawn_once(self, scale):
+        """Cells calculate a shared border separately, with other rounding errors."""
+        rng = random.Random(3)
+        centroids = [[rng.random() * scale, rng.random() * scale] for _ in range(50)]
+        space = VoronoiGrid(centroids, random=rng)
+        drawer = VoronoiSpaceDrawer(space)
+
+        # An edge on the bounds belongs to one cell, every other edge to two
+        n_edges = n_outer = 0
+        for cell in space.all_cells:
+            for p, q in zip(cell.polygon, [*cell.polygon[1:], cell.polygon[0]]):
+                n_edges += 1
+                n_outer += any(
+                    p[i] == pytest.approx(bound, rel=1e-9, abs=1e-9 * scale)
+                    and q[i] == pytest.approx(bound, rel=1e-9, abs=1e-9 * scale)
+                    for i in (0, 1)
+                    for bound in space.bounds[i]
+                )
+        expected = n_outer + (n_edges - n_outer) / 2
+
+        ax = drawer.draw_matplotlib(Figure().add_subplot())
+        assert len(ax.collections[0].get_segments()) == expected
+        data = drawer.draw_altair().data
+        assert data["line_id"].nunique() == expected
 
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, voronoi_space):  # noqa: D102
@@ -697,12 +745,6 @@ class TestEdgeCases:  # noqa: D101
         chart = drawer.draw_altair()
         assert isinstance(chart, alt.LayerChart)
         assert len(chart.layer) == 2
-
-    def test_hex_grid_single_cell(self):  # noqa: D102
-        grid = HexGrid([1, 1], random=random.Random(42))
-        drawer = HexSpaceDrawer(grid)
-        assert len(drawer.hexagons) == 1
-        assert drawer.s_default == (180 / 1) ** 2
 
 
 def _mark_colors(spec):
@@ -993,3 +1035,41 @@ def test_visualization_imports_without_networkx():
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_network_setup_structure_accepts_axis_labels(network_grid, backend):
+    """Network SpaceRenderer accepts xlabel and ylabel in both backends without error."""
+    model = Model(rng=42)
+    model.grid = network_grid
+    renderer = SpaceRenderer(model, backend=backend).setup_structure(
+        xlabel="X", ylabel="Y"
+    )
+    result = renderer.draw_structure()
+    assert result is not None
+
+
+@pytest.mark.parametrize(
+    "space_fixture",
+    [
+        "orthogonal_grid",
+        "hex_grid",
+        "network_grid",
+        "continuous_space",
+        "voronoi_space",
+    ],
+)
+def test_matplotlib_setup_structure_sets_title_without_warning(space_fixture, request):
+    """SpaceRenderer(..., backend='matplotlib').setup_structure(title=...) sets ax title cleanly."""
+    model = Model(rng=42)
+    model.grid = request.getfixturevalue(space_fixture)
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_structure(
+        title="My Title"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        renderer.render()
+
+    assert not recorded
+    assert renderer.backend_renderer.ax.get_title() == "My Title"

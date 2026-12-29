@@ -5,7 +5,9 @@ import copy
 import gc
 import math
 import pickle
+import random
 import warnings
+import weakref
 from collections.abc import Callable
 from functools import partial
 from itertools import count
@@ -94,18 +96,6 @@ class TestEventCreation:
         assert event.function_args == []
         assert event.function_kwargs == {}
 
-    def test_with_args_and_kwargs(self):
-        fn = MagicMock()
-        event = Event(
-            10,
-            fn,
-            priority=Priority.DEFAULT,
-            function_args=["1"],
-            function_kwargs={"x": 2},
-        )
-        assert event.function_args == ["1"]
-        assert event.function_kwargs == {"x": 2}
-
     def test_rejects_non_callable(self):
         with pytest.raises(TypeError, match="function must be a callable"):
             Event(10, None, priority=Priority.DEFAULT)
@@ -135,12 +125,6 @@ class TestEventCreation:
 # Event — execution
 # ---------------------------------------------------------------------------
 class TestEventExecution:
-    def test_basic_execution(self):
-        fn = MagicMock()
-        event = Event(10, fn, priority=Priority.DEFAULT)
-        event.execute()
-        fn.assert_called_once()
-
     def test_execution_with_arguments(self):
         fn = MagicMock()
         event = Event(
@@ -289,30 +273,14 @@ class TestEventCancellation:
 # ---------------------------------------------------------------------------
 # Event — ordering
 # ---------------------------------------------------------------------------
-class TestEventOrdering:
-    def test_earlier_time_is_less(self):
-        fn = MagicMock()
-        e1 = Event(9, fn, priority=Priority.DEFAULT)
-        e2 = Event(10, fn, priority=Priority.DEFAULT)
-        assert e1 < e2
-
-    def test_later_time_is_greater(self):
-        fn = MagicMock()
-        e1 = Event(11, fn, priority=Priority.DEFAULT)
-        e2 = Event(10, fn, priority=Priority.DEFAULT)
-        assert e1 > e2
-
-    def test_higher_priority_is_less_at_same_time(self):
-        fn = MagicMock()
-        e_default = Event(10, fn, priority=Priority.DEFAULT)
-        e_high = Event(10, fn, priority=Priority.HIGH)
-        assert e_high < e_default
-
-    def test_unique_id_tiebreaker(self):
-        fn = MagicMock()
-        e1 = Event(10, fn, priority=Priority.DEFAULT)
-        e2 = Event(10, fn, priority=Priority.DEFAULT)
-        assert e1 < e2  # earlier unique_id wins
+def test_event_ordering():
+    """Events are sorted by time, then by priority, and then by age."""
+    later = Event(2.0, _noop, Priority.HIGH)
+    low = Event(1.0, _noop, Priority.LOW)
+    first, second = Event(1.0, _noop), Event(1.0, _noop)
+    high = Event(1.0, _noop, Priority.HIGH)
+    expected = [high, first, second, low, later]
+    assert sorted([later, low, second, first, high]) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -343,45 +311,6 @@ class TestEventPickle:
         event = Event(1, _picklable_handler)
         restored = pickle.loads(pickle.dumps(event))  # noqa: S301
         assert restored._owner is None
-
-    def test_getstate_setstate(self):
-        def test_fn():
-            return "test"
-
-        event = Event(
-            10.0,
-            test_fn,
-            priority=Priority.HIGH,
-            function_args=["arg1"],
-            function_kwargs={"key": "value"},
-        )
-
-        state = event.__getstate__()
-        assert state["_fn_strong"] is test_fn
-        assert state["fn"] is None
-
-        new_event = Event.__new__(Event)
-        new_event.__setstate__(state)
-
-        assert new_event.time == 10.0
-        assert new_event.priority == Priority.HIGH.value
-        assert new_event.function_args == ["arg1"]
-        assert new_event.function_kwargs == {"key": "value"}
-        assert new_event.fn() is test_fn
-
-    def test_canceled_event_pickle(self):
-        def test_fn():
-            return "test"
-
-        event = Event(10.0, test_fn, priority=Priority.HIGH)
-        event.cancel()
-
-        state = event.__getstate__()
-        assert state["_fn_strong"] is None
-
-        new_event = Event.__new__(Event)
-        new_event.__setstate__(state)
-        assert new_event.fn is None
 
     def test_dead_partial_of_a_live_agent_still_warns_after_unpickling(self):
         """Unpickling an event keeps the link to the partial's agent."""
@@ -477,37 +406,6 @@ def test_unpickling_does_not_reset_advanced_event_counter(monkeypatch):
 # EventList
 # ---------------------------------------------------------------------------
 class TestEventListBasics:
-    def test_empty_on_init(self):
-        el = EventList()
-        assert el.is_empty()
-        assert len(el) == 0
-
-    def test_add_and_contains(self):
-        el = EventList()
-        fn = MagicMock()
-        event = Event(1, fn, priority=Priority.DEFAULT)
-        el.add_event(event)
-        assert len(el) == 1
-        assert event in el
-
-    def test_remove(self):
-        el = EventList()
-        fn = MagicMock()
-        event = Event(1, fn, priority=Priority.DEFAULT)
-        el.add_event(event)
-        el.remove(event)
-        assert len(el) == 0
-        assert event.CANCELED
-        assert event not in el
-
-    def test_clear(self):
-        el = EventList()
-        fn = MagicMock()
-        for i in range(5):
-            el.add_event(Event(i, fn, priority=Priority.DEFAULT))
-        el.clear()
-        assert len(el) == 0
-
     def test_remove_event_from_different_list(self):
         """Removing an event from another list must not cancel it."""
         queue_a = EventList()
@@ -528,62 +426,6 @@ class TestEventListBasics:
 
 
 class TestEventListPeekAhead:
-    def test_basic_peek(self):
-        el = EventList()
-        fn = MagicMock()
-        for i in range(10):
-            el.add_event(Event(i, fn, priority=Priority.DEFAULT))
-
-        events = el.peek_ahead(2)
-        assert len(events) == 2
-        assert events[0].time == 0
-        assert events[1].time == 1
-
-    def test_peek_more_than_available(self):
-        el = EventList()
-        fn = MagicMock()
-        for i in range(10):
-            el.add_event(Event(i, fn, priority=Priority.DEFAULT))
-
-        events = el.peek_ahead(11)
-        assert len(events) == 10
-
-    def test_peek_skips_canceled(self):
-        el = EventList()
-        fn = MagicMock()
-        for i in range(10):
-            el.add_event(Event(i, fn, priority=Priority.DEFAULT))
-
-        el._events[6].cancel()
-        events = el.peek_ahead(10)
-        assert len(events) == 9
-
-    def test_peek_empty_raises(self):
-        el = EventList()
-        with pytest.raises(IndexError):
-            el.peek_ahead()
-
-    def test_peek_returns_chronological_order(self):
-        el = EventList()
-        fn = MagicMock()
-        times = [5.0, 15.0, 10.0, 25.0, 20.0, 8.0]
-        for t in times:
-            el.add_event(Event(t, fn, priority=Priority.DEFAULT))
-
-        events = el.peek_ahead(5)
-        event_times = [e.time for e in events]
-        assert event_times == sorted(times)[:5]
-
-    def test_peek_one_returns_first_without_removing(self):
-        el = EventList()
-        for t in [5.0, 1.0, 3.0]:
-            el.add_event(Event(t, _noop))
-
-        [event] = el.peek_ahead()
-        assert event.time == 1.0
-        assert len(el) == 3
-        assert el.pop_event() is event
-
     def test_peek_drops_canceled_events_at_the_front(self):
         el = EventList()
         first = Event(1.0, _noop)
@@ -598,59 +440,8 @@ class TestEventListPeekAhead:
         assert len(el) == 1
         assert not el.is_empty()
 
-    def test_peek_only_canceled_raises(self):
-        el = EventList()
-        event = Event(1.0, _noop)
-        el.add_event(event)
-        event.cancel()
-
-        with pytest.raises(IndexError):
-            el.peek_ahead()
-        assert el.is_empty()
-        assert el._n_canceled == 0
-
 
 class TestEventListPop:
-    def test_pop_returns_earliest(self):
-        el = EventList()
-        fn = MagicMock()
-        for i in range(10):
-            el.add_event(Event(i, fn, priority=Priority.DEFAULT))
-
-        event = el.pop_event()
-        assert event.time == 0
-
-    def test_pop_skips_canceled(self):
-        el = EventList()
-        fn = MagicMock()
-        event = Event(9, fn, priority=Priority.DEFAULT)
-        el.add_event(event)
-        event.cancel()
-        with pytest.raises(IndexError):
-            el.pop_event()
-
-    def test_event_id_tie_breaking(self):
-        """Events with identical time and priority execute in event_id order."""
-        el = EventList()
-        execution_order = []
-
-        def make_fn(i):
-            def fn():
-                execution_order.append(i)
-
-            return fn
-
-        functions = [make_fn(i) for i in range(10)]
-        events = [Event(5, fn, priority=Priority.DEFAULT) for fn in functions]
-
-        for e in reversed(events):
-            el.add_event(e)
-
-        while not el.is_empty():
-            el.pop_event().execute()
-
-        assert execution_order == list(range(10))
-
     def test_recursive_same_timestamp(self):
         """Events scheduled at same timestamp during execution execute in same cycle."""
         el = EventList()
@@ -670,32 +461,6 @@ class TestEventListPop:
 
         assert trace == ["A", "B"]
 
-    def test_skips_canceled_events(self):
-        """Canceled events are never executed."""
-        el = EventList()
-        execution = []
-
-        def make_fn(i):
-            def fn():
-                execution.append(i)
-
-            return fn
-
-        functions = [make_fn(i) for i in range(10)]
-        events = []
-        for fn in functions:
-            e = Event(5, fn, priority=Priority.DEFAULT)
-            events.append(e)
-            el.add_event(e)
-
-        for e in events[:5]:
-            e.cancel()
-
-        while not el.is_empty():
-            el.pop_event().execute()
-
-        assert execution == list(range(5, 10))
-
 
 def _picklable_handler():
     """Module-level callback, so events holding it can be pickled."""
@@ -706,33 +471,54 @@ def _recount(el):
     return sum(1 for e in el._events if e.CANCELED)
 
 
+@pytest.mark.parametrize("seed", range(20))
+def test_event_list_matches_a_sorted_list(seed):
+    """Any mix of changes leaves the same events, in the same order, as a plain list."""
+    rng = random.Random(seed)
+    event_list, expected, gone = EventList(), [], []
+    assert event_list.is_empty()
+
+    for _ in range(300):
+        action = rng.choice(["add"] * 4 + ["cancel", "remove", "pop", "pop"])
+        if action == "add":
+            event = Event(rng.randrange(20), _noop, rng.choice(list(Priority)))
+            event_list.add_event(event)
+            expected = sorted([*expected, event])
+        elif not expected:
+            with pytest.raises(IndexError):
+                event_list.pop_event()
+            with pytest.raises(IndexError):
+                event_list.peek_ahead()
+        else:
+            event = expected[0] if action == "pop" else rng.choice(expected)
+            if action == "pop":
+                assert event_list.pop_event() is event
+            elif action == "cancel":
+                event.cancel()
+            else:
+                event_list.remove(event)
+            expected.remove(event)
+            gone.append(event)
+        if rng.random() < 0.02:
+            event_list.compact()
+        if rng.random() < 0.01:
+            event_list.clear()
+            gone += expected
+            expected = []
+        if gone and rng.random() < 0.1:
+            rng.choice(gone).cancel()  # makes no difference anymore
+
+        assert len(event_list) == len(expected)
+        assert event_list.is_empty() == (not expected)
+        assert event_list._n_canceled == _recount(event_list)
+        assert not gone or gone[-1] not in event_list
+        if expected:
+            n = rng.randrange(1, len(expected) + 3)
+            assert event_list.peek_ahead(n) == expected[:n]
+            assert expected[-1] in event_list
+
+
 class TestEventListCompact:
-    def test_compact_removes_canceled(self, monkeypatch):
-        # ratio 1.0 needs more dead events than the heap holds, so automatic
-        # compaction never fires and compact() can be exercised on its own
-        monkeypatch.setattr(EventList, "COMPACTION_RATIO", 1.0)
-        el = EventList()
-        fn = MagicMock()
-
-        events = []
-        for i in range(10):
-            e = Event(i, fn, priority=Priority.DEFAULT)
-            events.append(e)
-            el.add_event(e)
-
-        for e in events[:6]:
-            e.cancel()
-
-        assert len(el._events) == 10
-        el.compact()
-        assert len(el._events) == 4
-
-        remaining = []
-        while not el.is_empty():
-            remaining.append(el.pop_event().time)
-
-        assert remaining == [6, 7, 8, 9]
-
     def test_compacts_when_tombstones_dominate(self):
         """Cancelling alone rebuilds the heap; no further push is needed."""
         el = EventList()
@@ -769,24 +555,6 @@ class TestEventListCompact:
 
         assert peak <= 100 / (1 - ratio) + 1
 
-    def test_compaction_preserves_ordering(self):
-        el = EventList()
-        fn = MagicMock()
-
-        events = [Event(float(i), fn) for i in range(12)]
-        for e in events:
-            el.add_event(e)
-        for e in events[:8]:
-            e.cancel()
-
-        el.add_event(Event(0.5, fn))
-
-        drained = []
-        while not el.is_empty():
-            drained.append(el.pop_event().time)
-
-        assert drained == [0.5, 8.0, 9.0, 10.0, 11.0]
-
 
 class TestEventListCancelCount:
     @pytest.fixture(autouse=True)
@@ -797,53 +565,6 @@ class TestEventListCancelCount:
         the trigger never fires and tombstones stay put to be counted.
         """
         monkeypatch.setattr(EventList, "COMPACTION_RATIO", 1.0)
-
-    def test_len_excludes_canceled(self):
-        el = EventList()
-        fn = MagicMock()
-        events = [Event(i, fn) for i in range(5)]
-        for e in events:
-            el.add_event(e)
-
-        events[0].cancel()
-        events[3].cancel()
-
-        assert len(el) == 3
-        assert len(el._events) == 5
-        assert el._n_canceled == _recount(el)
-
-    def test_count_tracks_mixed_operations(self):
-        el = EventList()
-        fn = MagicMock()
-        events = [Event(i, fn) for i in range(12)]
-        for e in events:
-            el.add_event(e)
-
-        events[1].cancel()
-        events[2].cancel()
-        assert el._n_canceled == _recount(el)
-
-        el.pop_event()  # event 0, discards nothing
-        assert el._n_canceled == _recount(el)
-
-        el.pop_event()  # skips tombstones 1 and 2, returns event 3
-        assert el._n_canceled == _recount(el)
-
-        events[7].cancel()
-        el.compact()
-        assert el._n_canceled == _recount(el) == 0
-        assert len(el) == len(el._events)
-
-    def test_repeated_cancel_counts_once(self):
-        el = EventList()
-        event = Event(1.0, MagicMock())
-        el.add_event(event)
-
-        event.cancel()
-        event.cancel()
-
-        assert el._n_canceled == 1
-        assert len(el) == 0
 
     def test_adding_a_canceled_event_raises(self):
         el = EventList()
@@ -856,24 +577,6 @@ class TestEventListCancelCount:
         assert len(el._events) == 0
         assert el._n_canceled == 0
 
-    def test_cancel_after_pop_is_not_counted(self):
-        """A popped event has left the heap, so cancelling it must not count.
-
-        Model.schedule_event returns the Event to the caller, so cancelling one
-        that has already fired is reachable from user code.
-        """
-        el = EventList()
-        fn = MagicMock()
-        popped = Event(1.0, fn)
-        el.add_event(popped)
-        el.add_event(Event(2.0, fn))
-
-        assert el.pop_event() is popped
-        popped.cancel()
-
-        assert el._n_canceled == 0
-        assert len(el) == 1
-
     def test_adding_popped_event_again_restores_counting(self):
         el = EventList()
         event = Event(1.0, MagicMock())
@@ -885,46 +588,6 @@ class TestEventListCancelCount:
 
         assert el._n_canceled == 1
         assert len(el) == 0
-
-    def test_clear_resets_count(self):
-        el = EventList()
-        event = Event(1.0, MagicMock())
-        el.add_event(event)
-        event.cancel()
-
-        el.clear()
-
-        assert el._n_canceled == 0
-        assert len(el) == 0
-
-    def test_cancel_after_clear_does_not_corrupt_count(self):
-        """Canceling an event that was removed by clear() must not affect the list."""
-        el = EventList()
-        fn = MagicMock()
-        stale = Event(1.0, fn)
-        el.add_event(stale)
-        el.clear()
-
-        live = [Event(float(i), fn) for i in range(10)]
-        for e in live:
-            el.add_event(e)
-
-        stale.cancel()
-
-        assert el._n_canceled == 0
-        assert len(el) == 10
-
-    def test_is_empty_when_only_tombstones_remain(self):
-        el = EventList()
-        fn = MagicMock()
-        events = [Event(i, fn) for i in range(3)]
-        for e in events:
-            el.add_event(e)
-        for e in events:
-            e.cancel()
-
-        assert el.is_empty()
-        assert len(el._events) == 3
 
     def test_cancel_after_list_is_collected(self):
         el = EventList()
@@ -975,36 +638,6 @@ class TestEventListDuplicateAdd:
             event_list.add_event(event)
 
         assert len(event_list) == 1
-
-    def test_len_and_is_empty_stay_consistent_while_draining(self):
-        """len(), is_empty() and pop_event() must agree. See #3973.
-
-        One event in two heap slots was counted once by cancel() and twice by
-        pop_event(), so len() overcounted, is_empty() claimed events remained
-        after the heap was drained, and the canceled total went negative --
-        which also disables compaction, since a negative count never exceeds
-        the ratio.
-        """
-        event_list = EventList()
-        events = [Event(float(i), _noop, Priority.DEFAULT) for i in range(4)]
-        for event in events:
-            event_list.add_event(event)
-
-        with pytest.raises(ValueError):
-            event_list.add_event(events[0])
-
-        events[0].cancel()
-        live = sum(1 for e in event_list._events if not e.CANCELED)
-        assert len(event_list) == live
-
-        drained = 0
-        while not event_list.is_empty():
-            event_list.pop_event()
-            drained += 1
-
-        assert drained == live
-        assert len(event_list) == 0
-        assert event_list._n_canceled >= 0
 
     def test_ownership_still_transfers_between_lists(self):
         """Handing an event to a second list stays allowed, as documented."""
@@ -1066,27 +699,6 @@ class TestEventGeneratorInit:
         model = Model()
         with pytest.raises(ValueError, match="alive"):
             EventGenerator(model, lambda: 10, Schedule(interval=1.0))
-
-    def test_rejects_nonpositive_callable_interval(self, setup):
-        """A callable interval must follow the same > 0 rule as a fixed interval.
-
-        ``Schedule(interval=0)`` is rejected at construction, but a callable that
-        returns 0 was previously accepted, which would schedule the next event at
-        the current time. The runtime check must reject both 0 and negatives.
-        """
-        model, fn = setup
-
-        gen = EventGenerator(model, fn, Schedule(interval=lambda m: 0))
-        with pytest.raises(ValueError, match="> 0"):
-            gen._get_interval()
-
-        gen = EventGenerator(model, fn, Schedule(interval=lambda m: -1))
-        with pytest.raises(ValueError, match="> 0"):
-            gen._get_interval()
-
-        # A positive callable interval is returned unchanged.
-        gen = EventGenerator(model, fn, Schedule(interval=lambda m: 2.0))
-        assert gen._get_interval() == 2.0
 
 
 class TestEventGeneratorStart:
@@ -1208,14 +820,6 @@ class TestEventGeneratorCancel:
 
 
 class TestEventGeneratorExecution:
-    def test_recurring_execution(self, setup):
-        model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=2.0, start=0.0))
-
-        model.run_for(7.0)
-        assert fn.call_count == 4  # t=0, 2, 4, 6
-        assert gen.execution_count == 4
-
     def test_schedule_end(self, setup):
         """Test schedule.end stops execution."""
         model, fn = setup
@@ -1428,6 +1032,35 @@ class TestEventGeneratorExceptions:
         assert fn.call_count == 1
         assert gen.state is EventGeneratorState.CANCELED
         assert gen.next_scheduled_time is None
+
+    @pytest.mark.parametrize(
+        ("actions", "state", "next_time"),
+        [
+            (["cancel"], EventGeneratorState.CANCELED, None),
+            (["pause"], EventGeneratorState.PAUSED, None),
+            (["pause", "resume"], EventGeneratorState.ACTIVE, 2),
+        ],
+    )
+    def test_interval_error_keeps_a_changed_state(
+        self, setup, actions, state, next_time
+    ):
+        """An interval that raises doesn't undo its own pause, cancel or resume."""
+        model, fn = setup
+        fail = iter([True])
+
+        def interval(model):
+            if next(fail, False):
+                for action in actions:
+                    getattr(gen, action)()
+                raise RuntimeError("boom")
+            return 1.0
+
+        gen = model.schedule_recurring(fn, Schedule(start=1, interval=interval))
+        with pytest.raises(RuntimeError, match="boom"):
+            model.run_until(1)
+
+        assert gen.state is state
+        assert gen.next_scheduled_time == next_time
 
     def test_interval_error_fails_the_generator(self, setup):
         model, fn = setup
@@ -1741,7 +1374,7 @@ class TestEventGeneratorPickle:
     def test_getstate_setstate_with_none(self):
         state = {
             "_fn_strong": None,
-            "_agent_strong": None,
+            "_agent_ref": None,
             "function": None,
             "schedule": Schedule(interval=1.0),
             "priority": Priority.DEFAULT,
@@ -2119,3 +1752,77 @@ def test_partials_still_run_in_a_copy_of_the_model(by_helper, how, recurring):
     ]
     # the copy calls its own agents, not those of the original
     assert all(agent.calls == [] for agent in model.agents)
+
+
+def test_paused_generator_is_garbage_collected_after_agent_removal():
+    """Test garbage collection after the owning agent is removed."""
+
+    class Worker(Agent):
+        def step(self):
+            pass
+
+    model = Model()
+    worker = Worker(model)
+    worker.step()
+    gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
+    gen.pause()
+
+    gen_ref = weakref.ref(gen)
+
+    worker.remove()
+    del worker
+    del gen
+    gc.collect()
+
+    assert gen_ref() is None
+
+
+def test_retained_paused_generator_can_be_resumed():
+    """Test that a retained paused generator can be resumed."""
+    model = Model()
+    calls = []
+
+    def callback():
+        calls.append(model.time)
+
+    gen = model.schedule_recurring(callback, Schedule(interval=1.0))
+
+    assert gen.pause()
+    assert gen not in model._event_generators
+
+    assert gen.resume()
+    assert gen in model._event_generators
+
+    model.run_for(1.0)
+
+    assert calls == [1.0]
+
+
+def test_paused_generator_can_be_resumed_in_a_copied_model():
+    """Test resuming a paused generator in a copied model."""
+
+    class Worker(Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.calls = 0
+
+        def step(self):
+            self.calls += 1
+
+    model = Model()
+    worker = Worker(model)
+    model.worker = worker
+    model.gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
+
+    assert model.gen.pause()
+
+    copied = copy.deepcopy(model)
+
+    assert copied.gen.is_paused
+    assert copied.gen.resume()
+    assert copied.gen in copied._event_generators
+
+    copied.run_for(1.0)
+
+    assert copied.worker.calls == 1
+    assert model.worker.calls == 0

@@ -40,7 +40,6 @@ from mesa.visualization.solara_viz import (
     SolaraViz,
     SpaceRendererComponent,
     UserInputs,
-    _build_model_init_kwargs,
     _check_model_params,
     _fit_plot_size,
     _validate_model_params,
@@ -432,6 +431,27 @@ def test_slider():
     assert slider_dtype_float.is_float_slider
 
 
+@pytest.mark.parametrize(
+    ("args", "kwargs", "expected"),
+    [
+        ((0.5, 0.0, 1.0), {}, 0.01),
+        ((50.0, 0.0, 200.0), {}, 2.0),
+        ((0.02, 0.0, 0.05), {}, 0.0005),
+        ((0.5, 0.2, 0.9), {}, 0.007),
+        ((np.float32(0.5), 0, 1), {}, 0.01),
+        ((5, 0, 10), {"dtype": float}, 0.1),
+        ((5, 0, 10), {}, 1),
+        ((0.5, 0, 1), {"dtype": int}, 1),
+        ((0.5, 0.0, 1.0, 0.25), {}, 0.25),
+        ((0.0, 0.0, 10.0, 1), {}, 1),
+    ],
+)
+def test_slider_default_step(args, kwargs, expected):
+    """An omitted step depends on the slider type, a given one is kept."""
+    slider = Slider("x", *args, **kwargs)
+    assert slider.step == expected
+
+
 def test_slider_numpy_float_types():
     """Test that NumPy floating-point scalars are detected as float sliders."""
     for dtype in (np.float16, np.float32, np.float64):
@@ -591,33 +611,6 @@ def test_check_model_params_with_args_only():
         _check_model_params(ModelWithArgsOnly.__init__, model_params)
 
 
-def test_solara_viz_with_scenario():
-    """Test SolaraViz with scenario-enabled models."""
-
-    class TestScenario(Scenario):
-        density: float = 0.8
-        vision: int = 7
-
-    class TestModel(mesa.Model):
-        def __init__(self, height=20, width=20, scenario: TestScenario | None = None):
-            super().__init__(scenario=scenario)
-            self.height = height
-            self.width = width
-
-    scenario = TestScenario(density=0.5, vision=10)
-    model = TestModel(scenario=scenario)
-
-    model_params = {
-        "height": Slider("Height", 30, 10, 50, 5),
-        "width": Slider("Width", 25, 10, 50, 5),
-        "density": Slider("Density", 0.7, 0.0, 1.0, 0.1),  # Scenario param
-        "vision": Slider("Vision", 5, 1, 15, 1),  # Scenario param
-    }
-
-    # Should render without error
-    solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
-
-
 def test_model_creator_with_scenario():
     """Test ModelCreator component with scenario parameters."""
 
@@ -647,52 +640,6 @@ def test_model_creator_with_scenario():
         ),
         handle_error=False,
     )
-
-
-def test_parameter_splitting_logic():
-    """Test the core parameter splitting logic used in ModelController."""
-
-    class TestScenario(Scenario):
-        scenario_param1: float = 0.5
-        scenario_param2: int = 10
-
-    class TestModel(mesa.Model):
-        def __init__(
-            self, model_param1=5, model_param2=15, scenario: TestScenario | None = None
-        ):
-            super().__init__(scenario=scenario)
-            self.model_param1 = model_param1
-            self.model_param2 = model_param2
-
-    # Test the splitting logic
-    scenario = TestScenario(scenario_param1=0.8, scenario_param2=20)
-    model = TestModel(model_param1=10, model_param2=25, scenario=scenario)
-
-    # Mock model parameters (mixed model and scenario params)
-    model_parameters = {
-        "model_param1": 15,
-        "model_param2": 30,
-        "scenario_param1": 0.9,  # Should go to scenario
-        "scenario_param2": 25,  # Should go to scenario
-    }
-
-    # Test the splitting logic using the actual helper
-    kwargs = _build_model_init_kwargs(
-        model,
-        model_parameters,
-        add_scenario_when_empty=True,
-        require_model_accepts_scenario=True,
-    )
-
-    # Verify the split
-    assert "model_param1" in kwargs
-    assert "model_param2" in kwargs
-    assert "scenario" in kwargs
-    assert isinstance(kwargs["scenario"], TestScenario)
-    assert kwargs["scenario"].scenario_param1 == 0.9
-    assert kwargs["scenario"].scenario_param2 == 25
-    assert kwargs["model_param1"] == 15
-    assert kwargs["model_param2"] == 30
 
 
 def test_raw_solara_component_in_model_params():  # noqa: D103
@@ -789,6 +736,9 @@ def test_solara_viz_rejects_class_instead_of_instance():
         "Did you mean: SolaraViz(DummyModel(), ...) instead of SolaraViz(DummyModel, ...)?"
         in str(exc_info.value)
     )
+
+    with pytest.raises(TypeError, match="SpaceRenderer"):
+        solara.render(SolaraViz(DummyModel(), SpaceRenderer), handle_error=False)
 
 
 def test_solara_viz_accepts_model_instance():
@@ -1029,21 +979,13 @@ def test_format_command_html_escapes_html_and_preserves_indentation():
     assert "<b>" not in html
 
 
-def test_command_console_markdown_preserves_angle_brackets():
-    """Angle brackets in Python commands must not be stripped or parsed as HTML tags."""
-    entry = ConsoleEntry(command="x<y and y>z", output="True\n")
-    raw_html = format_command_html(entry) + format_output_html(entry)
-    box, rc = solara.render(solara.Markdown(raw_html), handle_error=False)
-    try:
-        widget = box.children[0]
-        # Support both HTML-based and template-based Markdown widgets.
-        rendered = widget.html if hasattr(widget, "html") else widget.template
-
-        assert "x&lt;y" in rendered
-        assert "y&gt;z" in rendered
-        assert "<span>xz</span>" not in rendered
-    finally:
-        rc.close()
+def test_console_entries_escape_angle_brackets():
+    """Commands and output are escaped, because solara.HTML shows them as they are."""
+    entry = ConsoleEntry(command="x<y and y>z", output="<Agent>\n")
+    html = format_command_html(entry) + format_output_html(entry)
+    assert "x&lt;y" in html
+    assert "y&gt;z" in html
+    assert "&lt;Agent&gt;" in html
 
 
 def test_console_entries_readable_in_dark_theme():
@@ -1059,6 +1001,23 @@ def test_console_entries_readable_in_dark_theme():
     assert backgrounds  # commands are still highlighted
     for background in backgrounds:
         assert background.startswith("rgba(") or background == "transparent"
+
+
+def test_console_entries_keep_their_styles(monkeypatch):
+    """The browser gets the inline styles, so errors are red and output is monospaced."""
+    console = ConsoleManager()
+    console.execute_code("1 / 0", lambda _: None)
+    monkeypatch.setattr(command_console, "ConsoleManager", lambda **_: console)
+
+    _, rc = solara.render(CommandConsole(), handle_error=False)
+    try:
+        entries = rc.find(solara.widgets.HTML).widgets
+        rendered = "".join(entry.unsafe_innerHTML or "" for entry in entries)
+        assert "ZeroDivisionError" in rendered
+        assert "color: #ff3860;" in rendered
+        assert "monospace" in rendered
+    finally:
+        rc.close()
 
 
 def test_copy_renderer_keeps_setup_kwargs():
@@ -1079,51 +1038,6 @@ def test_copy_renderer_keeps_setup_kwargs():
     # the copies should not share the same dict with the original renderer
     assert new_renderer.draw_space_kwargs is not renderer.draw_space_kwargs
     assert new_renderer.draw_agent_kwargs is not renderer.draw_agent_kwargs
-
-
-@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_solara_viz_renders_spawning_agents(backend):
-    """SolaraViz must render agents that are spawned after step 0."""
-
-    class SpawningModel(mesa.Model):
-        def __init__(self):
-            super().__init__(rng=42)
-            self.grid = OrthogonalMooreGrid((5, 5), random=self.random)
-
-        def step(self):
-            agent = CellAgent(self)
-            agent.cell = self.grid[(2, 2)]
-
-    model = SpawningModel()
-    renderer = (
-        SpaceRenderer(model, backend=backend)
-        .setup_agents(lambda _: AgentPortrayalStyle(color="red"))
-        .render()
-    )
-
-    # Initial render with 0 agents
-    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
-    assert renderer.agent_mesh is None
-
-    # Step the model: agent spawns
-    model.step()
-    assert len(model.agents) == 1
-
-    # Re-render in SolaraViz
-    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
-
-    if backend == "matplotlib":
-        collections = renderer.canvas.collections
-        assert any(len(c.get_offsets()) > 0 for c in collections)
-    else:
-        assert renderer.agent_mesh is not None
-
-    # Verify that when setup_agents was not called, agent drawing is skipped
-    no_agents_renderer = SpaceRenderer(model, backend=backend).render()
-    solara.render(
-        SolaraViz(model, no_agents_renderer, components=[]), handle_error=False
-    )
-    assert no_agents_renderer.agent_mesh is None
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
@@ -1163,13 +1077,20 @@ def test_solara_viz_population_recovery(backend):
     assert renderer.agent_mesh is not None
 
     # Step 1: population drops to 0
-    model.step()
+    model.run_for(1)
     assert len(model.agents) == 0
     solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
     assert renderer.agent_mesh is None
 
+    # Without setup_agents, no agents are drawn
+    no_agents_renderer = SpaceRenderer(model, backend=backend).render()
+    solara.render(
+        SolaraViz(model, no_agents_renderer, components=[]), handle_error=False
+    )
+    assert no_agents_renderer.agent_mesh is None
+
     # Step 2: population recovers
-    model.step()
+    model.run_for(1)
     assert len(model.agents) == 1
     solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
     if backend == "matplotlib":
@@ -1400,15 +1321,15 @@ def test_console_history_after_reexecuting_command():
     recalled = []
 
     console.execute_code("model.time", lambda _: None)
-    console.execute_code("model.step()", lambda _: None)
+    console.execute_code("model.run_for(1)", lambda _: None)
 
     console.prev_command("", recalled.append)
-    assert recalled[-1] == "model.step()"
+    assert recalled[-1] == "model.run_for(1)"
 
     console.execute_code(recalled[-1], lambda _: None)
     console.prev_command("", recalled.append)
 
-    assert recalled[-1] == "model.step()"
+    assert recalled[-1] == "model.run_for(1)"
 
 
 def test_console_history_restores_current_input_after_execution():
@@ -1475,7 +1396,7 @@ def test_console_multiline_completion_triggers_force_update(monkeypatch):
     monkeypatch.setattr(command_console, "force_update", fake_force_update)
 
     console.execute_code("for _ in range(3):", lambda _: None)
-    console.execute_code("    model.step()", lambda _: None)
+    console.execute_code("    model.run_for(1)", lambda _: None)
     updates_before_completion = updates
 
     console.execute_code("", lambda _: None)
@@ -1543,7 +1464,7 @@ def test_console_exit_shows_as_an_error():
     inputs = []
 
     console.execute_code("exit()", inputs.append)
-    console.execute_code("model.step()", inputs.append)
+    console.execute_code("model.run_for(1)", inputs.append)
 
     exit_entry, step_entry = console.get_entries()
     assert exit_entry.is_error
@@ -1702,7 +1623,7 @@ def test_solara_viz_property_layer_visibility_recovers(backend, initially_visibl
     try:
         assert has_overlay() == initially_visible
         for _ in range(3):
-            model.step()
+            model.run_for(1)
             force_update()
             assert has_overlay() == bool(model.grid.property_layers["water"].any())
     finally:
@@ -1776,6 +1697,77 @@ def test_play_button_shows_play_after_the_model_stops(mocker):
         play = rc.find(vw.Btn, children=["▶"]).widget
         assert play.disabled
         assert not rc.find(vw.Btn, children=["❚❚"]).widgets
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("use_threads", [False, True])
+def test_play_without_threads(mocker, use_threads):
+    """In a browser (Pyodide) threads can't start, but play and pause still work."""
+    mocker.patch("solara.util.has_threads", False)
+    mocker.patch.object(
+        threading.Thread, "start", side_effect=RuntimeError("can't start new thread")
+    )
+    task = mocker.patch("solara.lab.use_task")
+    redraw = mocker.patch("mesa.visualization.solara_viz.force_update")
+    model = DummyModel()
+    _, rc = solara.render(
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(1),
+            use_threads=solara.reactive(use_threads),
+        ),
+        handle_error=False,
+    )
+
+    async def pause_after_three_steps(_):
+        if model.time == 3:
+            _button(rc, "❚❚").click()
+
+    try:
+        assert not rc.find(vw.Checkbox, label="Use Threads").widgets
+        _button(rc, "▶").click()
+        # Only for the play loop, since Solara's server also uses asyncio.sleep
+        clock = mocker.patch("mesa.visualization.solara_viz.asyncio")
+        clock.sleep = pause_after_three_steps
+        # Run the play loop without an event loop, since it never really waits
+        with pytest.raises(StopIteration):
+            task.call_args.args[0]().send(None)
+        assert model.time == 3
+        assert redraw.call_count == 3
+    finally:
+        rc.close()
+
+
+def test_replacing_a_playing_model(mocker):
+    """A model that replaces a playing one starts paused, and the old one stops."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+    old, new = DummyModel(), DummyModel()
+    model = solara.reactive(old)
+
+    @solara.component
+    def Page():
+        # The controls are in the sidebar, which needs an AppLayout
+        with solara.AppLayout():
+            SolaraViz(model.value, play_interval=1).key(str(model.value is old))
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        _button(rc, "▶").click()
+        deadline = time.monotonic() + 30
+        while old.time < 3:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+        model.value = new
+        assert not _button(rc, "▶").disabled
+        time.sleep(0.1)  # let a step that had already started finish
+        stopped_at = old.time
+        time.sleep(0.2)
+        assert old.time == stopped_at
+        assert new.time == 0
     finally:
         rc.close()
 
@@ -2018,6 +2010,26 @@ def test_model_controller_reset_uses_explicit_scenario():
         rc.close()
 
 
+@pytest.mark.parametrize(("overrides", "seed"), [({}, 42), ({"rng": 7}, 7)])
+def test_model_controller_reset_explicit_scenario_rng(overrides, seed):
+    """Reset preserves the explicit scenario's RNG unless overridden."""
+
+    class Run(Scenario):
+        population: int = 10
+
+    model = solara.reactive(ScenarioModel(Run(rng=1)))
+    params = {"scenario": Run(rng=42), "population": 50, **overrides}
+    rc = _render_controller(model, model_parameters=params)
+
+    try:
+        _button(rc, "Reset").click()
+        expected = ScenarioModel(Run(rng=seed, population=50))
+        assert model.value.scenario.population == 50
+        assert model.value.rng.bit_generator.state == expected.rng.bit_generator.state
+    finally:
+        rc.close()
+
+
 @pytest.mark.parametrize("reset", [False, True])
 def test_model_controller_does_not_step_stopped_model(reset):
     """Controls cannot advance a model that is already stopped."""
@@ -2078,6 +2090,106 @@ def test_space_renderer_draws_configured_structure(backend, mode):
         rc.close()
 
 
+def test_solaraviz_factory_isolates_sessions():
+    """Each SolaraViz session gets its own model and renderer from factories."""
+    models = []
+    renderers = []
+
+    def make_model():
+        m = mesa.Model(rng=42)
+        m.grid = OrthogonalMooreGrid((4, 4), random=m.random)
+        CellAgent(m).cell = m.grid[(0, 0)]
+        models.append(m)
+        return m
+
+    def make_renderer(m):
+        r = SpaceRenderer(m, backend="altair").setup_agents(
+            lambda _a: AgentPortrayalStyle()
+        )
+        r.render()
+        renderers.append(r)
+        return r
+
+    page = SolaraViz(make_model, make_renderer)
+    _, rc1 = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    _, rc2 = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        assert len(models) == 2 and models[0] is not models[1]
+        assert len(renderers) == 2 and renderers[0] is not renderers[1]
+        assert renderers[0].space is models[0].grid
+        assert renderers[1].space is models[1].grid
+
+        _button(rc1, "Step").click()
+        assert (models[0].time, models[1].time) == (1.0, 0.0)
+    finally:
+        rc1.close()
+        rc2.close()
+
+
+def test_solaraviz_reset_calls_factories_with_slider_values():
+    """Opening and resetting call both factories with the current control values."""
+    models = []
+    renderer_models = []
+
+    def make_model(n=1, size=4):
+        m = mesa.Model(rng=42)
+        m.grid = OrthogonalMooreGrid((size, size), random=m.random)
+        for _ in range(n):
+            CellAgent(m).cell = m.grid[(0, 0)]
+        m.colors = dict.fromkeys(m.agents, "blue")
+        models.append(m)
+        return m
+
+    def make_renderer(m):
+        renderer_models.append(m)
+
+        def portrayal(a):
+            color = m.colors[a]
+            return AgentPortrayalStyle(color="red" if m.time else color)
+
+        r = SpaceRenderer(m, backend="altair").setup_agents(portrayal)
+        r.render()
+        return r
+
+    def agent_colors(rc):
+        spec = rc.find(VegaLite).widget.spec
+        return {
+            row["viz_fill_color"]
+            for rows in spec.get("datasets", {}).values()
+            for row in rows
+            if "viz_fill_color" in row
+        }
+
+    page = SolaraViz(
+        make_model,
+        make_renderer,
+        model_params={"n": Slider("n", 3, 1, 5), "size": 5},
+    )
+    _, rc = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        assert len(models) == 1
+        assert len(models[0].agents) == 3
+        assert models[0].grid.dimensions == (5, 5)
+        assert agent_colors(rc) == {"#0000ff"}
+
+        _button(rc, "Step").click()
+        assert models[0].time == 1.0
+        assert agent_colors(rc) == {"#ff0000"}
+
+        slider = next(w.widget for w in rc.find(vw.Slider) if w.widget.label == "n")
+        slider.v_model = 5
+        _button(rc, "Reset").click()
+
+        assert len(models) == 2 and models[1] is not models[0]
+        assert renderer_models == models
+        assert len(models[1].agents) == 5
+        assert models[1].grid.dimensions == (5, 5)
+        assert models[1].time == 0.0
+        assert agent_colors(rc) == {"#0000ff"}
+    finally:
+        rc.close()
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_space_renderer_without_structure_stays_empty(backend):
     """Redrawing does not add a structure when none has been requested."""
@@ -2093,3 +2205,212 @@ def test_space_renderer_without_structure_stays_empty(backend):
             assert rc.find(VegaLite).widget.spec["mark"]["type"] == "point"
     finally:
         rc.close()
+
+
+def _use_threads_checkbox(rc):
+    return rc.find(vw.Checkbox, label="Use Threads").widget
+
+
+def test_use_threads_is_locked_while_playing():
+    """Use Threads can only be changed while the model is not playing."""
+    rc = _render_controller(mesa.Model(rng=42))
+    try:
+        assert not _use_threads_checkbox(rc).disabled
+
+        _button(rc, "▶").click()
+        assert _use_threads_checkbox(rc).disabled
+
+        _button(rc, "❚❚").click()
+        assert not _use_threads_checkbox(rc).disabled
+    finally:
+        rc.close()
+
+
+def test_use_threads_is_unlocked_when_model_stops_itself():
+    """A model that stops during a play leaves the checkbox usable."""
+
+    class StoppingModel(mesa.Model):
+        def step(self):
+            self.stop()
+
+    rc = _render_controller(StoppingModel(rng=42))
+    try:
+        _button(rc, "▶").click()
+
+        deadline = time.monotonic() + 10
+        while _use_threads_checkbox(rc).disabled and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        assert not _use_threads_checkbox(rc).disabled
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(
+    "measure",
+    ["Wolves", ["Wolves", "Sheep"], {"Wolves": "red", "Sheep": "blue"}],
+)
+def test_single_collected_point_is_drawn(backend, measure):
+    """A line needs two points, so the first collected values are drawn as dots."""
+    model = mesa.Model(rng=42)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Wolves": lambda m: 10, "Sheep": lambda m: 100}
+    )
+
+    def has_dots():
+        model.datacollector.collect(model)
+        plots = []
+
+        def keep(plot):
+            plots.append(plot)
+            return plot
+
+        component = PLOT_COMPONENTS[backend](model, measure, post_process=keep)
+        solara.render(component, handle_error=False)
+        if backend == "altair":
+            return plots[0].to_dict()["mark"].get("point", False)
+        return all(line.get_marker() == "o" for line in plots[0].lines)
+
+    assert has_dots()
+    assert not has_dots()
+
+
+def _collected_model(measures, steps):
+    """A model that has collected the given number of rows for each measure."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={name: lambda _: 1 for name in measures}
+    )
+    for _ in range(steps):
+        model.datacollector.collect(model)
+    return model
+
+
+def _space_renderer_with_agents(number):
+    """A rendered Altair space holding the given number of agents."""
+    model = mesa.Model(rng=1)
+    model.grid = OrthogonalMooreGrid((80, 80), random=model.random)
+    for cell in list(model.grid)[:number]:
+        CellAgent(model).cell = cell
+    renderer = SpaceRenderer(model, backend="altair").setup_agents(
+        lambda _: AgentPortrayalStyle()
+    )
+    renderer.render()
+    return model, renderer
+
+
+@pytest.mark.parametrize(
+    ("measures", "steps"),
+    [(["A"], 5001), (["A", "B", "C"], 1667)],
+    ids=["one-measure", "rows-add-up-over-measures"],
+)
+def test_altair_plot_over_row_limit_raises_readable_error(measures, steps):
+    """A plot over the limit names the fix instead of failing with KeyError: 0."""
+    plot, _ = make_plot_component(measures, backend="altair")
+    model = _collected_model(measures, steps)
+
+    with (
+        alt.data_transformers.enable("default"),
+        pytest.raises(alt.MaxRowsError, match="disable_max_rows"),
+    ):
+        solara.render(plot(model), handle_error=False)
+
+
+@pytest.mark.parametrize(
+    ("measures", "steps", "lifted"),
+    [
+        (["A"], 5000, False),
+        (["A", "B", "C"], 1666, False),
+        (["A"], 5001, True),
+    ],
+    ids=["at-limit", "just-under-with-three-measures", "limit-lifted"],
+)
+def test_altair_plot_draws_all_rows_when_allowed(measures, steps, lifted):
+    """A plot within the limit, or with the limit lifted, draws every row."""
+    plot, _ = make_plot_component(measures, backend="altair")
+    model = _collected_model(measures, steps)
+
+    with alt.data_transformers.enable("default"):
+        if lifted:
+            alt.data_transformers.disable_max_rows()
+        _, rc = solara.render(plot(model), handle_error=False)
+        (chart,) = rc.find(VegaLite).widgets
+        rows = next(iter(chart.spec["datasets"].values()))
+        rc.close()
+
+    assert len(rows) == len(measures) * steps
+
+
+def test_altair_plot_checks_the_chart_returned_by_post_process():
+    """The limit applies to what is drawn, including data added by post_process."""
+    extra = alt.Chart(pd.DataFrame({"Step": range(5001)})).mark_point()
+    plot, _ = make_plot_component(
+        "A",
+        backend="altair",
+        post_process=lambda chart: chart + extra.encode(x="Step:Q"),
+    )
+
+    with (
+        alt.data_transformers.enable("default"),
+        pytest.raises(alt.MaxRowsError, match="disable_max_rows"),
+    ):
+        solara.render(plot(_collected_model(["A"], 2)), handle_error=False)
+
+
+@pytest.mark.parametrize(
+    "post_process",
+    [None, lambda chart: alt.hconcat(chart, chart)],
+    ids=["fitted-chart", "concat-chart"],
+)
+def test_space_renderer_component_over_row_limit_raises_readable_error(post_process):
+    """Both ways of drawing a space chart report the row limit."""
+    with alt.data_transformers.enable("default"):
+        model, renderer = _space_renderer_with_agents(5001)
+        renderer.post_process = post_process
+
+        with pytest.raises(alt.MaxRowsError, match="disable_max_rows"):
+            solara.render(
+                SpaceRendererComponent(model, renderer, []), handle_error=False
+            )
+
+
+@pytest.mark.parametrize(
+    ("number", "lifted"),
+    [(5000, False), (5001, True)],
+    ids=["at-limit", "limit-lifted"],
+)
+def test_space_renderer_component_draws_all_agents_when_allowed(number, lifted):
+    """A space within the limit, or with the limit lifted, draws every agent."""
+    with alt.data_transformers.enable("default"):
+        if lifted:
+            alt.data_transformers.disable_max_rows()
+        model, renderer = _space_renderer_with_agents(number)
+        _, rc = solara.render(
+            SpaceRendererComponent(model, renderer, []), handle_error=False
+        )
+        (chart,) = rc.find(VegaLite).widgets
+        rows = max(len(data) for data in chart.spec["datasets"].values())
+        rc.close()
+
+    assert rows == number
+
+
+def test_space_renderer_component_keeps_user_artists():
+    """SolaraViz redraws its own artists and keeps the ones the user added."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = model.grid[1, 1]
+
+    renderer = SpaceRenderer(model).setup_agents(lambda a: AgentPortrayalStyle())
+    renderer.post_process = lambda ax: ax.axhline(1)
+    renderer.render()
+    user_line = renderer.canvas.axvline(2)
+
+    for _ in range(2):
+        solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+
+    assert user_line in renderer.canvas.lines
+    # the user's line and one line from post_process, not one per redraw
+    assert len(renderer.canvas.lines) == 2
