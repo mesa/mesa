@@ -325,6 +325,7 @@ def test_resume_with_used_generator(new_store):
     ("config", "match"),
     [
         (_Config(_RandomModel, until=4), "until was 3 and is now 4"),
+        (_Config(_RandomModel, until=3.0), "until was 3 and is now 3.0"),
         (_Config(_DummyModel, until=3), "model_class"),
         (RunConfiguration(_RandomModel, until=3), "class was '_Config'"),
         (_Config(_RandomModel, until=3, model_kwargs={"a": 1}), "model_kwargs"),

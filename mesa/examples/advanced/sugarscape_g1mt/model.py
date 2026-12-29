@@ -27,6 +27,15 @@ def geometric_mean(list_of_prices):
     return np.exp(np.log(list_of_prices).mean())
 
 
+def price_spread(list_of_prices):
+    """
+    find the standard deviation of the logarithm of a list of prices
+    """
+    if len(list_of_prices) == 0:
+        return np.nan
+    return np.log(list_of_prices).std()
+
+
 class SugarScapeScenario(Scenario):
     """Sugarscape scenario class."""
 
@@ -64,6 +73,9 @@ class SugarscapeG1mt(mesa.Model):
                 "#Traders": lambda m: len(m.agents),
                 "Trade Volume": lambda m: sum(len(a.trade_partners) for a in m.agents),
                 "Price": lambda m: geometric_mean(
+                    flatten([a.prices for a in m.agents])
+                ),
+                "Price Spread": lambda m: price_spread(
                     flatten([a.prices for a in m.agents])
                 ),
             },

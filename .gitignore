@@ -96,3 +96,7 @@ mesa/visualization/templates/js/external/
 
 # Vale styles (downloaded via vale sync)
 .github/styles/Google/
+
+# Release notes files (.github/scripts/release_notes.py)
+/highlights.md
+/release_notes.md

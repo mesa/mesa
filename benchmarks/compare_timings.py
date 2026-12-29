@@ -107,11 +107,22 @@ for model, size in before[0]:
     )
     rows.append(row)
 
+fold = not any(emoji in str(rows) for emoji in "🔴🟢") and all(
+    row["Calls (init, run)"] == "same, same" for row in rows
+)
+if fold:
+    print(
+        "<details><summary>No significant change in the times, and the same function "
+        "calls in all benchmarks.</summary>\n"
+    )
 print(pd.DataFrame(rows).to_markdown(index=False, tablefmt="github"))
 print(
     "\n**Calls** is the change in the number of function calls. Two runs of the same code "
     "make exactly as many calls, so this shows small changes that the times can't. It "
-    "doesn't measure speed: slower NumPy code makes the same number of calls. And if a PR "
-    "changes the random draws, the benchmark runs a different model, so the number can "
-    "change a lot without the code being slower."
+    "doesn't measure speed: code can get faster or slower with the same number of calls, "
+    "for example with a shorter loop or other NumPy code. And if a PR changes the random "
+    "draws, the benchmark runs a different model, so the number can change a lot without "
+    "the code being slower."
 )
+if fold:
+    print("\n</details>")
