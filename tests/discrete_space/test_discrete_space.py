@@ -194,9 +194,33 @@ def test_network_directed_connections():
     assert _connected_to(grid._cells[0]) == {1, 2}
     assert _connected_to(cell) == set()
 
+    # removing it keeps the connection in the other direction
+    grid.add_connection(cell, grid._cells[0])
     grid.remove_connection(grid._cells[0], cell)
-    assert list(grid.G.edges) == [(0, 1)]
+    assert list(grid.G.edges) == [(0, 1), (2, 0)]
     assert _connected_to(grid._cells[0]) == {1}
+    assert _connected_to(cell) == {0}
+
+
+@pytest.mark.parametrize("graph_type", [nx.Graph, nx.DiGraph])
+def test_network_self_loops(graph_type):
+    """A self-loop of the graph can be removed, but not added."""
+    network = Network(graph_type([(0, 0), (0, 1)]), random=random.Random(42))
+    cell = network[0]
+    network.remove_connection(cell, cell)
+    with pytest.raises(ValueError, match="can't be connected to itself"):
+        network.add_connection(cell, cell)
+    assert list(network.G.edges) == [(0, 1)]
+    assert _connected_to(cell) == {1}
+
+
+def test_network_cells_are_connected_by_the_network():
+    """A cell can't change the graph, so it says which method to use."""
+    network = Network(nx.path_graph(2), random=random.Random(42))
+    with pytest.raises(TypeError, match="Use add_connection"):
+        network[0].connect(network[1])
+    with pytest.raises(TypeError, match="Use remove_connection"):
+        network[0].disconnect(network[1])
 
 
 def test_network_undirected_remove_cell_unchanged():
@@ -532,15 +556,25 @@ def test_cell():
     cell1 = Cell((1,), capacity=None, random=random.Random())
     cell2 = Cell((2,), capacity=None, random=random.Random())
 
-    # connect
+    # connecting changes both cells, and doing it again changes nothing
     cell1.connect(cell2)
-    assert cell2 in cell1.connections.values()
+    cell2.connect(cell1)
+    assert cell1.connections == {(2,): cell2}
+    assert cell2.connections == {(1,): cell1}
 
-    # disconnect
+    # a cell is not its own neighbor, and doesn't replace one at the same coordinate
+    with pytest.raises(ValueError, match="can't be connected to itself"):
+        cell1.connect(cell1)
+    twin = Cell((2,), capacity=None, random=random.Random())
+    for first, second in ((cell1, twin), (twin, cell1)):
+        with pytest.raises(ValueError, match="already connected to another cell"):
+            first.connect(second)
+    assert cell1.connections == {(2,): cell2}
+    assert twin.connections == {}
+
+    # disconnecting changes both cells as well, and raises if they aren't connected
     cell1.disconnect(cell2)
-    assert cell2 not in cell1.connections.values()
-
-    # remove cell not in connections
+    assert cell1.connections == cell2.connections == {}
     with pytest.raises(ConnectionMissingException):
         cell1.disconnect(cell2)
 
@@ -1677,7 +1711,6 @@ def test_neighborhood_cache_does_not_keep_discarded_models_alive():
 
         for left, right in itertools.pairwise(cells):
             left.connect(right)
-            right.connect(left)
 
         for cell in cells:
             cell.get_neighborhood(radius=2)
@@ -1802,7 +1835,6 @@ def test_neighborhood_cache_is_reused_and_invalidated_for_each_query_key(
     cells = [Cell((i,), random=random.Random(42)) for i in range(4)]
     for left, right in itertools.pairwise(cells):
         left.connect(right)
-        right.connect(left)
 
     cell = cells[0]
     cached = cell.get_neighborhood(radius=radius, include_center=include_center)
@@ -1824,7 +1856,6 @@ def test_large_radius_neighborhood():
     cells = [Cell((i,), random=random.Random(42)) for i in range(2000)]
     for left, right in itertools.pairwise(cells):
         left.connect(right)
-        right.connect(left)
 
     assert set(cells[0].get_neighborhood(radius=1500)) == set(cells[1:1501])
     with_center = cells[0].get_neighborhood(radius=5000, include_center=True)
@@ -2491,19 +2522,9 @@ def test_cell_collection_select_falsey_callable():
 def test_neighborhood_bfs_preserves_order(radius, include_center):
     """BFS preserves discovery order and live agent-list references."""
     model = Model(rng=42)
-    a, b, c, d, e, f = (Cell((i,), random=model.random) for i in range(6))
-
-    a.connect(a)
-    a.connect(b)
-    a.connect(c)
-    a.connect(b)  # connecting again keeps a single connection
-
-    b.connect(d)
-    c.connect(d)
-    c.connect(e)
-    d.connect(a)
-    e.connect(f)
-    f.connect(b)
+    graph = nx.DiGraph(["aa", "ab", "ac", "bd", "cd", "ce", "da", "ef", "fb"])
+    network = Network(graph, random=model.random)
+    a, b, c, d, e, f = (network[node] for node in "abcdef")
 
     expected = [b, c, d, e]
     if radius >= 3:
