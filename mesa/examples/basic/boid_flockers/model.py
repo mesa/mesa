@@ -20,7 +20,7 @@ class BoidsScenario(Scenario):
         population_size: Number of Boids in the simulation (default: 100)
         width: Width of the space (default: 100)
         height: Height of the space (default: 100)
-        speed: How fast the Boids move (default: 1)
+        speed: How fast the Boids move (default: 5)
         vision: How far each Boid can see (default: 10)
         separation: Minimum distance between Boids (default: 2)
         cohere: Weight of cohesion behavior (default: 0.03)
@@ -32,7 +32,7 @@ class BoidsScenario(Scenario):
     population_size: int = 100
     width: int = 100
     height: int = 100
-    speed: float = 1.0
+    speed: float = 5.0
     vision: float = 10.0
     separation: float = 2.0
     cohere: float = 0.03
