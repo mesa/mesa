@@ -181,7 +181,7 @@ class Network(DiscreteSpace[NetworkCell]):
             raise ValueError(
                 "A Network has at most one connection from one cell to another, so it "
                 f"can't use a multigraph. Pass networkx.{simple}(G) instead, which "
-                "keeps one of the edges between two nodes."
+                "makes one edge of parallel edges, with a mix of their attributes."
             )
         loops = [node for node, neighbors in graph.adjacency() if node in neighbors]
         if loops:

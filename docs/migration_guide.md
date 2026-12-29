@@ -382,9 +382,9 @@ graph.remove_edges_from(list(nx.selfloop_edges(graph)))
 network = Network(graph, random=model.random)
 ```
 
-If there are several edges between two nodes, the new graph has the attributes of the last one. If you need another one, such as the shortest road, choose it yourself before you make the network.
+If there are several edges between two nodes, the new graph has a mix of their attributes. If you need one of them, remove the others before you convert the graph.
 
-OSMnx also returns street networks as multigraphs. Make the network from a converted copy, and keep the original graph for finding routes and for the functions of OSMnx.
+OSMnx also returns street networks as multigraphs. Use `osmnx.convert.to_digraph(graph)` in place of `nx.DiGraph(graph)`, because it keeps the shortest road between two nodes. Make the network from the converted copy, and keep the original graph for finding routes and for the functions of OSMnx.
 
 ### Connections between cells go both ways
 `cell.connect` and `cell.disconnect` now change both cells. They used to change only the cell they were called on, while `add_connection` and `remove_connection` of a space already changed both. Only a `Network` with a directed graph has connections that go one way.
