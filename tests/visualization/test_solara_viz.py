@@ -737,6 +737,9 @@ def test_solara_viz_rejects_class_instead_of_instance():
         in str(exc_info.value)
     )
 
+    with pytest.raises(TypeError, match="SpaceRenderer"):
+        solara.render(SolaraViz(DummyModel(), SpaceRenderer), handle_error=False)
+
 
 def test_solara_viz_accepts_model_instance():
     """Verify an instantiated model passes the instance validation check."""
@@ -1698,6 +1701,77 @@ def test_play_button_shows_play_after_the_model_stops(mocker):
         rc.close()
 
 
+@pytest.mark.parametrize("use_threads", [False, True])
+def test_play_without_threads(mocker, use_threads):
+    """In a browser (Pyodide) threads can't start, but play and pause still work."""
+    mocker.patch("solara.util.has_threads", False)
+    mocker.patch.object(
+        threading.Thread, "start", side_effect=RuntimeError("can't start new thread")
+    )
+    task = mocker.patch("solara.lab.use_task")
+    redraw = mocker.patch("mesa.visualization.solara_viz.force_update")
+    model = DummyModel()
+    _, rc = solara.render(
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(1),
+            use_threads=solara.reactive(use_threads),
+        ),
+        handle_error=False,
+    )
+
+    async def pause_after_three_steps(_):
+        if model.time == 3:
+            _button(rc, "❚❚").click()
+
+    try:
+        assert not rc.find(vw.Checkbox, label="Use Threads").widgets
+        _button(rc, "▶").click()
+        # Only for the play loop, since Solara's server also uses asyncio.sleep
+        clock = mocker.patch("mesa.visualization.solara_viz.asyncio")
+        clock.sleep = pause_after_three_steps
+        # Run the play loop without an event loop, since it never really waits
+        with pytest.raises(StopIteration):
+            task.call_args.args[0]().send(None)
+        assert model.time == 3
+        assert redraw.call_count == 3
+    finally:
+        rc.close()
+
+
+def test_replacing_a_playing_model(mocker):
+    """A model that replaces a playing one starts paused, and the old one stops."""
+    # the play loop redraws from its own thread, which could redraw other tests
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+    old, new = DummyModel(), DummyModel()
+    model = solara.reactive(old)
+
+    @solara.component
+    def Page():
+        # The controls are in the sidebar, which needs an AppLayout
+        with solara.AppLayout():
+            SolaraViz(model.value, play_interval=1).key(str(model.value is old))
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        _button(rc, "▶").click()
+        deadline = time.monotonic() + 30
+        while old.time < 3:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+        model.value = new
+        assert not _button(rc, "▶").disabled
+        time.sleep(0.1)  # let a step that had already started finish
+        stopped_at = old.time
+        time.sleep(0.2)
+        assert old.time == stopped_at
+        assert new.time == 0
+    finally:
+        rc.close()
+
+
 def test_playback_does_not_step_after_pause(mocker):
     """Pausing during the play interval must prevent further steps."""
     model = DummyModel()
@@ -2012,6 +2086,106 @@ def test_space_renderer_draws_configured_structure(backend, mode):
         renderer.setup_structure(linewidth=3)
         force_update()
         check_grid(3)
+    finally:
+        rc.close()
+
+
+def test_solaraviz_factory_isolates_sessions():
+    """Each SolaraViz session gets its own model and renderer from factories."""
+    models = []
+    renderers = []
+
+    def make_model():
+        m = mesa.Model(rng=42)
+        m.grid = OrthogonalMooreGrid((4, 4), random=m.random)
+        CellAgent(m).cell = m.grid[(0, 0)]
+        models.append(m)
+        return m
+
+    def make_renderer(m):
+        r = SpaceRenderer(m, backend="altair").setup_agents(
+            lambda _a: AgentPortrayalStyle()
+        )
+        r.render()
+        renderers.append(r)
+        return r
+
+    page = SolaraViz(make_model, make_renderer)
+    _, rc1 = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    _, rc2 = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        assert len(models) == 2 and models[0] is not models[1]
+        assert len(renderers) == 2 and renderers[0] is not renderers[1]
+        assert renderers[0].space is models[0].grid
+        assert renderers[1].space is models[1].grid
+
+        _button(rc1, "Step").click()
+        assert (models[0].time, models[1].time) == (1.0, 0.0)
+    finally:
+        rc1.close()
+        rc2.close()
+
+
+def test_solaraviz_reset_calls_factories_with_slider_values():
+    """Opening and resetting call both factories with the current control values."""
+    models = []
+    renderer_models = []
+
+    def make_model(n=1, size=4):
+        m = mesa.Model(rng=42)
+        m.grid = OrthogonalMooreGrid((size, size), random=m.random)
+        for _ in range(n):
+            CellAgent(m).cell = m.grid[(0, 0)]
+        m.colors = dict.fromkeys(m.agents, "blue")
+        models.append(m)
+        return m
+
+    def make_renderer(m):
+        renderer_models.append(m)
+
+        def portrayal(a):
+            color = m.colors[a]
+            return AgentPortrayalStyle(color="red" if m.time else color)
+
+        r = SpaceRenderer(m, backend="altair").setup_agents(portrayal)
+        r.render()
+        return r
+
+    def agent_colors(rc):
+        spec = rc.find(VegaLite).widget.spec
+        return {
+            row["viz_fill_color"]
+            for rows in spec.get("datasets", {}).values()
+            for row in rows
+            if "viz_fill_color" in row
+        }
+
+    page = SolaraViz(
+        make_model,
+        make_renderer,
+        model_params={"n": Slider("n", 3, 1, 5), "size": 5},
+    )
+    _, rc = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        assert len(models) == 1
+        assert len(models[0].agents) == 3
+        assert models[0].grid.dimensions == (5, 5)
+        assert agent_colors(rc) == {"#0000ff"}
+
+        _button(rc, "Step").click()
+        assert models[0].time == 1.0
+        assert agent_colors(rc) == {"#ff0000"}
+
+        slider = next(w.widget for w in rc.find(vw.Slider) if w.widget.label == "n")
+        slider.v_model = 5
+        _button(rc, "Reset").click()
+
+        assert len(models) == 2 and models[1] is not models[0]
+        assert renderer_models == models
+        assert len(models[1].agents) == 5
+        assert models[1].grid.dimensions == (5, 5)
+        assert models[1].time == 0.0
+        assert agent_colors(rc) == {"#0000ff"}
     finally:
         rc.close()
 

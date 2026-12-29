@@ -73,6 +73,7 @@ page = SolaraViz(
     model,
     renderer,
     components=[
+        make_plot_component("Price Spread"),
         make_plot_component("#Traders", page=1),
         make_plot_component("Price", page=1),
     ],

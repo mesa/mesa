@@ -19,10 +19,10 @@ from mesa.visualization.components import AgentPortrayalStyle
 def agent_portrayal(agent):
     node_color_dict = {
         State.INFECTED: "red",
-        State.SUSCEPTIBLE: "green",
+        State.SUSCEPTIBLE: "blue",
         State.RESISTANT: "gray",
     }
-    return AgentPortrayalStyle(color=node_color_dict[agent.state], size=20)
+    return AgentPortrayalStyle(color=node_color_dict[agent.state], size=60)
 
 
 def get_resistant_susceptible_ratio(model):
@@ -43,7 +43,7 @@ model_params = {
     },
     "num_nodes": Slider(
         label="Number of agents",
-        value=10,
+        value=50,
         min=10,
         max=100,
         step=1,
@@ -57,7 +57,7 @@ model_params = {
     ),
     "initial_outbreak_size": Slider(
         label="Initial Outbreak Size",
-        value=1,
+        value=3,
         min=1,
         max=10,
         step=1,
@@ -112,7 +112,7 @@ model1 = VirusOnNetwork(rng=42)
 renderer = (
     SpaceRenderer(model1, backend="altair")
     .setup_structure(  # Do this to draw the underlying network and customize it
-        node_kwargs={"color": "black", "filled": False, "strokeWidth": 5},
+        node_kwargs={"color": "black", "filled": False, "strokeWidth": 1, "size": 180},
         edge_kwargs={"strokeDash": [6, 1]},
     )
     .setup_agents(agent_portrayal)
@@ -122,7 +122,7 @@ renderer.render()
 
 # Plot components can also be in altair and support post_process
 StatePlot = make_plot_component(
-    {"Infected": "red", "Susceptible": "green", "Resistant": "gray"},
+    {"Infected": "red", "Susceptible": "blue", "Resistant": "gray"},
     backend="altair",
     post_process=post_process_lineplot,
 )

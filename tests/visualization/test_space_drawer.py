@@ -146,15 +146,16 @@ class TestOrthogonalSpaceDrawer:
         limits = drawer.get_viz_limits()
         assert limits == (-0.5, 4.5, -0.5, 4.5)
 
-    def test_draw_matplotlib_uses_integer_ticks(self):
+    @pytest.mark.parametrize(("width", "height"), [(6, 3), (6, 1), (1, 6)])
+    def test_draw_matplotlib_uses_integer_ticks(self, width, height):
         """Matplotlib orthogonal grids label whole cell indices on small grids."""
-        grid = OrthogonalMooreGrid((6, 3), random=random.Random(42))
+        grid = OrthogonalMooreGrid((width, height), random=random.Random(42))
         ax = OrthogonalSpaceDrawer(grid).draw_matplotlib()
         try:
-            xticks = [t for t in ax.get_xticks() if -0.5 <= t <= 5.5]
-            yticks = [t for t in ax.get_yticks() if -0.5 <= t <= 2.5]
-            assert xticks == [0, 1, 2, 3, 4, 5]
-            assert yticks == [0, 1, 2]
+            xticks = [t for t in ax.get_xticks() if -0.5 <= t <= width - 0.5]
+            yticks = [t for t in ax.get_yticks() if -0.5 <= t <= height - 0.5]
+            assert xticks == list(range(width))
+            assert yticks == list(range(height))
         finally:
             plt.close(ax.figure)
 
