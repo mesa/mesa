@@ -1226,3 +1226,22 @@ def test_calculate_difference_vector_to_points():
         space.calculate_difference_vector((10, 50), points=(1, 2, 3))
     with pytest.raises(ValueError, match="not both"):
         space.calculate_difference_vector((10, 50), agents=[], points=(1, 2))
+
+
+@pytest.mark.parametrize(
+    ("torus", "point", "expected"),
+    [
+        (False, (5, 5), (5, 5)),
+        (False, (12, 5), (10, 5)),
+        (False, (-1, 12), (0, 10)),
+        (True, (12, 5), (2, 5)),
+    ],
+)
+def test_clip(torus, point, expected):
+    """A point outside ends at the closest point inside, or wraps on a torus."""
+    space = ContinuousSpace(
+        [[0, 10], [0, 10]], torus=torus, random=Model(rng=42).random
+    )
+    np.testing.assert_allclose(space.clip(point), expected)
+    with pytest.raises(ValueError, match="coordinate"):
+        space.clip((5,))

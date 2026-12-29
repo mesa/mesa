@@ -535,6 +535,22 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         return delta
 
+    def clip(self, point: ArrayLike) -> np.ndarray:
+        """Return the closest point inside the bounds. A torus wraps the point instead.
+
+        It doesn't move anyone, so assign the result::
+
+            self.position = space.clip(self.position + step)
+
+        Raises:
+            ValueError: If the point doesn't have one coordinate per dimension.
+        """
+        point = np.array(point, dtype=float)
+        self._validate_point(point)
+        if self.torus:
+            return self._wrap_point(point)
+        return np.clip(point, *self.dimensions.T)
+
     def in_bounds(self, point: np.ndarray) -> bool:
         """Check if a point, or every point in an array of points, is inside the bounds.
 
