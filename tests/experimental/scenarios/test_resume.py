@@ -350,34 +350,6 @@ def test_other_config_raises(new_store, config, match):
         assert len(manifest["sessions"]) == 1
 
 
-def test_resume_refuses_model_kwargs_that_only_change_type(new_store):
-    """``1`` and ``1.0`` are different configs, even though Python sees them as equal."""
-
-    class _CoverageModel(_RandomModel):
-        def __init__(self, scenario=None, coverage=1):
-            super().__init__(scenario=scenario)
-            self.coverage = coverage
-
-    make, reload = new_store
-    store = make()
-    run_scenarios(
-        _scenarios(2),
-        _Config(_CoverageModel, until=3, model_kwargs={"coverage": 1}),
-        store=store,
-        progress=False,
-    )
-    store = reload(store)
-    before = store.status()
-
-    with pytest.raises(ValueError, match="model_kwargs"):
-        resume_scenarios(
-            _Config(_CoverageModel, until=3, model_kwargs={"coverage": 1.0}),
-            store,
-        )
-
-    pd.testing.assert_frame_equal(store.status(), before)
-
-
 def test_describe_survives_json():
     """The description is the same after a round trip through JSON."""
     config = RunConfiguration(

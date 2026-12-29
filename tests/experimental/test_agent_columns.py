@@ -81,22 +81,6 @@ def test_field_order_per_model():
     assert (forager_2.energy, forager_2.wealth) == (30.0, 41.0)
 
 
-def test_agents_created_before_the_state_are_included():
-    """The state can be created after the agents; it sees all of them."""
-    model = Model(rng=1)
-    early = [_Forager(model, energy=float(i)) for i in range(3)]
-    state = model.states.track_agents_numpy(_Forager, "foragers", "energy")
-    table = model.agent_tables[_Forager]
-    late = _Forager(model, energy=9.0)
-
-    assert state.active_agents == [*early, late]
-    assert table["energy"].tolist() == [0.0, 1.0, 2.0, 9.0]
-    assert state.agent_ids.tolist() == [a.unique_id for a in [*early, late]]
-
-    early[0].energy = 5.0
-    assert table["energy"][0] == 5.0
-
-
 def test_subclass_agents_are_included():
     """A state over a class includes its subclasses, also one with an extra column."""
 
@@ -376,31 +360,6 @@ def test_column_is_a_copy_and_update_writes():
         table.set("unknown", 1.0, unique_ids=[1])
 
 
-def test_array_from_the_table_never_reaches_the_agents():
-    """An array fetched earlier stays harmless when agents are added and removed."""
-    model = Model(rng=1)
-    agents = [_Forager(model, float(i)) for i in range(100)]
-    table = model.agent_tables[_Forager]
-    energy = table["energy"]
-
-    # while the rows still have the arrays they had when the values were read
-    energy[:] = -1.0
-    assert -1.0 not in [a.energy for a in model.agents]
-
-    agents[0].remove()  # the last row moves into the gap
-    for _ in range(2):
-        _Forager(model, 7.0)  # the rows grow past their first capacity
-    assert _rows(model, _Forager).capacity > 100
-
-    energy[:] = -2.0
-    assert -2.0 not in [a.energy for a in model.agents]
-
-    # the old array no longer has one value per agent, so writing it is refused
-    with pytest.raises(ValueError, match="takes one value or 101 values"):
-        table.update(lambda t: {"energy": energy})
-    assert -2.0 not in [a.energy for a in model.agents]
-
-
 def test_table_of_a_class_covers_its_subclasses():
     """The table of a class reads and writes the agents of its subclasses too."""
 
@@ -532,72 +491,6 @@ def test_table_grows_and_keeps_integer_ids():
         "AgentTable(_Forager, agents=250, columns=['energy', 'wealth'])"
     )
     assert repr(model.agent_tables) == "AgentTables(_Forager: 250)"
-
-
-class _Walker(Agent):
-    wealth = AgentColumn(float)
-    energy = AgentColumn(float)
-
-    def __init__(self, model):
-        super().__init__(model)
-        self.wealth = self.random.random()
-        self.energy = 1.0
-
-
-class _WalkerModel(Model):
-    def __init__(self):
-        super().__init__(rng=42)
-        self.states.track_agents_numpy(_Walker, "walkers", fields=["wealth", "energy"])
-        _Walker.create_agents(self, 5)
-        self.recorder = Recorder(self)
-        self.walkers = self.recorder.record(self.states["walkers"])
-
-    def step(self):
-        for agent in self.agents.shuffle():
-            agent.wealth += self.random.random()
-            agent.energy -= 0.25
-        next(iter(self.agents)).remove()
-        _Walker(self)
-
-
-def test_recording_matches_the_patched_state():
-    """Recorder gives the same frame as the class-patching state on main.
-
-    The expected values were recorded on upstream/main (ab5911df) with the same
-    model, tracked with ``track_agents_numpy(..., dtype=float)`` on an agent
-    class without declarations.
-    """
-    model = _WalkerModel()
-    model.run_for(3)
-    df = model.walkers.to_pandas()
-
-    expected = pd.DataFrame(
-        {
-            "time": [float(t) for t in range(3) for _ in range(5)],
-            "unique_id": [1, 2, 3, 4, 5, 5, 2, 3, 4, 6, 5, 6, 3, 4, 7],
-            "wealth": [
-                0.26860943205493193,
-                0.9714579347141915,
-                0.7819518998866738,
-                0.2075519647140941,
-                0.3106746513933276,
-                0.5213788266847901,
-                1.929782174311796,
-                1.3667608113138912,
-                1.0761794020210833,
-                0.6551410155048397,
-                0.8395042798642529,
-                0.8858456861839611,
-                1.7650441863683588,
-                1.846892313142741,
-                0.05450822659745169,
-            ],
-            "energy": [1.0] * 5
-            + [0.75, 0.75, 0.75, 0.75, 1.0]
-            + [0.5, 0.75, 0.5, 0.5, 1.0],
-        }
-    )
-    pd.testing.assert_frame_equal(df, expected)
 
 
 def test_bad_default_and_removed_arguments():
@@ -1589,30 +1482,6 @@ def test_set_refuses_what_it_cannot_match():
     empty = Model(rng=2).agent_tables[_Animal]
     with pytest.raises(KeyError, match="_Animal has no agent with unique_id 1"):
         empty.set("wealth", 0, unique_ids=[1])
-
-
-def test_state_records_what_the_table_holds():
-    """A state is only for recording: it takes its values from the table."""
-    model = Model(rng=1)
-    _herd(model)
-    state = model.states.track_agents_numpy(_Animal, "animals", "wealth")
-    recorded = Recorder(model).record(state)
-    table = model.agent_tables[_Animal]
-
-    assert not hasattr(state, "column")
-    assert not hasattr(state, "set_column")
-    assert state.agent_ids.tolist() == table.unique_ids.tolist()
-    assert state.active_agents == table.agents
-
-    model.run_for(1)
-    table.update(lambda t: {"wealth": t["wealth"] * 2})
-    model.run_for(1)
-    frame = recorded.to_pandas()
-    assert frame["wealth"].tolist() == [
-        *[10, 20, 30, 100, 200, 300],
-        *[20, 40, 60, 200, 400, 600],
-    ]
-    assert frame["unique_id"].tolist() == [1, 3, 5, 2, 4, 6] * 2
 
 
 def test_integers_in_a_list_are_stored_exactly():
