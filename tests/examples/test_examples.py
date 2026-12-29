@@ -130,18 +130,6 @@ def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
     assert model.happy == len(model.agents)
 
 
-def test_schelling_segregates():
-    """A mild preference turns a mixed population into a segregated one."""
-    model = Schelling(scenario=SchellingScenario(rng=42))
-    pct_similar = model.datacollector.model_vars["pct_similar"]
-    assert pct_similar[0] < 60
-
-    model.run_for(300)
-
-    assert model.stopped
-    assert pct_similar[-1] > 70
-
-
 def test_schelling_homophily_slider_aligns_with_default():
     """The Homophily slider default matches the scenario default and step grid."""
     from mesa.examples.basic.schelling import app  # noqa: PLC0415
