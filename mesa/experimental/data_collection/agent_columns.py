@@ -314,20 +314,27 @@ class AgentColumn:
         elif given in "iu":
             fits = self._min <= int(array.min()) and int(array.max()) <= self._max
         elif given == "f":
-            # NaN and infinity fail the comparison, so they are refused as well
-            fits = bool(self._low <= array.min() and array.max() < self._high)
+            # A Python list mixing large ints (e.g. 2**63 - 1) with a float
+            # becomes float64 and can round up to self._high, so inspect the
+            # original elements when values lie near the boundary.
             if (
-                fits
-                and not isinstance(values, np.ndarray)
-                and (np.abs(array).max() >= _EXACT_FLOATS)
+                not isinstance(values, np.ndarray)
+                and self._low <= array.min()
+                and array.max() <= self._high
+                and np.abs(array).max() >= _EXACT_FLOATS
             ):
-                # NumPy made floats of a list that has integers too large for
-                # a float, and rounded them: take the values one by one
-                converted = self._checked_one_by_one(values)
-            elif fits:
-                # in range, so the cast is exact for every integral value
-                converted = array.astype(self.dtype)
-                fits = bool((converted == array).all())
+                try:
+                    converted = self._checked_one_by_one(values)
+                    fits = True
+                except TypeError:
+                    fits = False
+            else:
+                # NaN and infinity fail the comparison, so they are refused as well
+                fits = bool(self._low <= array.min() and array.max() < self._high)
+                if fits:
+                    # in range, so the cast is exact for every integral value
+                    converted = array.astype(self.dtype)
+                    fits = bool((converted == array).all())
         else:
             fits = False
         if not fits:

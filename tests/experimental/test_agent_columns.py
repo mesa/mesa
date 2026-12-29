@@ -770,6 +770,24 @@ def test_integers_out_of_range_are_refused():
     assert table["age"].tolist() == [0, 255]
     assert table["count"].tolist() == [-(2**63), 2**62]
 
+    # large int64/uint64 max values mixed with floats round to self._high in
+    # float64, so check the original Python list elements individually
+    _write(table, "count", [2**63 - 1, 1.0])
+    assert table["count"].tolist() == [2**63 - 1, 1]
+    with pytest.raises(TypeError, match="do not fit the int64 AgentColumn 'count'"):
+        _write(table, "count", [2**63, 1.0])
+
+    class BigCounter(Agent):
+        n = AgentColumn(np.uint64, default=0)
+
+    umodel = Model()
+    u1, u2 = BigCounter(umodel), BigCounter(umodel)
+    utable = umodel.agent_tables[BigCounter]
+    utable.set("n", [2**64 - 1, 1.0], unique_ids=[u1.unique_id, u2.unique_id])
+    assert utable["n"].tolist() == [2**64 - 1, 1]
+    with pytest.raises(TypeError, match="do not fit the uint64 AgentColumn 'n'"):
+        utable.set("n", [2**64, 1.0], unique_ids=[u1.unique_id, u2.unique_id])
+
     with pytest.raises(
         ValueError,
         match="default 300 cannot be stored in an AgentColumn of dtype uint8",
