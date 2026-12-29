@@ -461,16 +461,25 @@ def ComponentsView(
     # State for current tab and layouts
     current_tab_index, set_current_tab_index = solara.use_state(0)
     layouts, set_layouts = solara.use_state({})
+    # Wrappers of the last render. A new wrapper is a new component type, which
+    # remounts the component and loses its state.
+    wrappers = solara.use_ref({})
 
     # Backward's compatibility, page = 0 if not passed.
     for i, comp in enumerate(components):
         if not isinstance(comp, tuple):
             components[i] = (comp, 0)
 
+    # By id, because a callable object may not be hashable
+    wrappers.current = {
+        id(component): wrappers.current.get(id(component)) or _wrap_component(component)
+        for component, _ in components
+    }
+
     # Build pages mapping
     pages = collections.defaultdict(list)
     for component, page_index in components:
-        pages[page_index].append(_wrap_component(component))
+        pages[page_index].append(wrappers.current[id(component)])
 
     # Fill in missing page indices for sequential tab order
     all_indices = sorted(pages.keys())
@@ -664,12 +673,24 @@ def ModelController(
         # Last, because the task that plays the model is restarted by it
         playing.value = False
 
+    def wait_until_drawn():
+        """Wait while another thread draws the page, for example because of a click.
+
+        That thread also draws what changes in the meantime. If the page kept changing,
+        it would never finish, and never get to the next click, such as on Pause.
+        """
+        # Only look at the lock: a thread that can't take it skips its own drawing
+        while render_context is not None and render_context.thread_lock.locked():
+            time.sleep(0.001)
+
     def step():
         try:
             # Pausing and playing again starts this task anew, so a loop that
             # is still inside a step must stop when it gets out
             while running.value and playing.value and play_task.is_current():
                 time.sleep(play_interval.value / 1000)
+                if not use_threads.value:
+                    wait_until_drawn()
                 if not (running.value and playing.value and play_task.is_current()):
                     break
                 do_step()
@@ -697,6 +718,7 @@ def ModelController(
                 while playing.value and running.value:
                     visualization_pause_event.wait()
                     visualization_pause_event.clear()
+                    wait_until_drawn()
                     force_update()
 
             except Exception as e:
