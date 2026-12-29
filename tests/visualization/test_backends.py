@@ -519,6 +519,30 @@ def test_matplotlib_image_markers_draw_alpha(tmp_path):
         assert pixels[y, x, 1] == pytest.approx(green, abs=2)
 
 
+def test_matplotlib_image_markers_skip_positions_that_are_not_finite(tmp_path):
+    """An image marker without a finite position isn't drawn, and doesn't crash."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((3, 1), random=model.random)
+    positions = {}
+    for cell, x in zip(model.grid.all_cells, (0, np.nan, np.inf)):
+        agent = CellAgent(model)
+        agent.cell = cell
+        positions[agent] = x
+
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=str(path), x=positions[agent], y=0)
+    )
+    ax = renderer.render().canvas
+    draw_image = MagicMock()
+    canvas = FigureCanvasAgg(ax.figure)
+    canvas.get_renderer().draw_image = draw_image
+    canvas.draw()
+
+    assert draw_image.call_count == 1
+
+
 def test_matplotlib_image_markers_keep_their_size_in_svg(tmp_path):
     """An image marker fills its cell in vector formats too."""
     path = tmp_path / "marker.png"

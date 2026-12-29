@@ -163,7 +163,8 @@ class _ImageMarkers(Artist):
         gc = renderer.new_gc()
         self._set_gc_clip(gc)
         corners = self.axes.transData.transform(self.positions) - size / 2
-        for x, y in np.rint(corners):
+        # Agg crashes on positions that aren't finite
+        for x, y in np.rint(corners[np.isfinite(corners).all(axis=1)]):
             renderer.draw_image(gc, x, y, pixels)
         gc.restore()
         self.stale = False
