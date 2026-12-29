@@ -1186,6 +1186,15 @@ def test_towards(torus, start, target, distance, expected):
     assert not np.shares_memory(point, target)
 
 
+def test_towards_arrives_despite_rounding():
+    """Ten steps of 0.1 cover a distance of 1 exactly."""
+    space = ContinuousSpace([[0, 1], [0, 1]], random=Model(rng=42).random)
+    point = (0, 0)
+    for _ in range(10):
+        point = space.towards(point, (1, 0), 0.1)
+    assert tuple(point) == (1, 0)
+
+
 @pytest.mark.parametrize("distance", [-1, np.nan])
 def test_towards_invalid_distance(distance):
     """A negative or NaN distance raises, also at the target."""

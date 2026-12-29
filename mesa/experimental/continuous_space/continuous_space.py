@@ -501,7 +501,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         point, target = self._check_point(point), self._check_point(target)
         difference = self._difference(point, target)
         length = math.sqrt(difference @ difference)
-        if length <= distance:
+        # Without isclose, rounding can leave an agent just short of the target
+        if length <= distance or math.isclose(length, distance):
             return target.copy()
         return self._check_point(point + difference * (distance / length))
 
