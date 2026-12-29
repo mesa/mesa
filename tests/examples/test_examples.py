@@ -777,8 +777,8 @@ def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
 
 
 def test_sugarscape_price_is_nan_without_trades():
-    """With trading off there are no prices, so the price is NaN, not -1."""
+    """With trading off there are no prices, so the price and its spread are NaN."""
     model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42, enable_trade=False))
     model.run_for(3)
-    prices = model.datacollector.get_model_vars_dataframe()["Price"]
-    assert prices.isna().all()
+    prices = model.datacollector.get_model_vars_dataframe()[["Price", "Price Spread"]]
+    assert prices.isna().all(axis=None)
