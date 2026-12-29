@@ -188,6 +188,31 @@ def test_reset_with_dynamic_scenario_parameters(scenario_class):
         rc.close()
 
 
+def test_solara_viz_validates_sliders_against_explicit_scenario():
+    """A slider can adjust a parameter that only the scenario for Reset has."""
+
+    class HouseholdScenario(Scenario):
+        households: int = 5
+
+        @property
+        def population(self):
+            return 2 * self.households
+
+    model = solara.reactive(PopulationModel(PopulationScenario(rng=1, population=10)))
+    params = {
+        "scenario": HouseholdScenario(rng=42),
+        "households": Slider("Households", 12, 1, 50),
+    }
+    page = SolaraViz(model, model_params=params)
+    _, rc = solara.render(solara.AppLayout(children=[page]), handle_error=False)
+    try:
+        rc.find(vw.Btn, children=["Reset"]).widget.click()
+        assert model.value.scenario.households == 12
+        assert len(model.value.agents) == 24
+    finally:
+        rc.close()
+
+
 class RandomWalker(mesa.Agent):
     """An agent performing a one-dimensional random walk."""
 
