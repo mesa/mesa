@@ -1635,6 +1635,8 @@ def test_plot_secondary_y_altair(model):
     assert right["encoding"]["y"]["axis"]["orient"] == "right"
     assert left["encoding"]["color"] == right["encoding"]["color"]
     assert spec["resolve"]["scale"]["y"] == "independent"
+    # Zooming would only change the left axis, so it leaves both as they are
+    assert spec["params"][0]["select"]["encodings"] == ["x"]
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
