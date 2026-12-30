@@ -138,7 +138,7 @@ results = mesa.batch_run(
 ### `model.time` is Mesa's own clock
 Since Mesa 3.4, `model.time` is the time of the simulation, and Mesa moves it with each step. A model that already counted its own time in `self.time` now shares that attribute with Mesa. In Mesa 3.4 the time is then counted double, and in Mesa 3.5 steps are skipped: with `self.time += 1` in `step()`, only every second step runs.
 
-Use another name for a time of your own. From Mesa 3.6, setting `model.time` gives a `FutureWarning`, and in Mesa 4.0 it raises an error.
+Use another name for a time of your own. From Mesa 3.5.6, setting `model.time` gives a `FutureWarning`, and in Mesa 4.0 it raises an error.
 
 ```python
 # Old
