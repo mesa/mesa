@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 
 from mesa.agent import Agent
@@ -89,6 +90,20 @@ class _ValueAgent(Agent):
         self.name = name
 
 
+class _PolarsLikeSeries:
+    """The part of a Polars Series that Mesa uses, as Polars isn't a dependency."""
+
+    __arrow_c_stream__ = None
+
+    def __init__(self, values):
+        """Store the values."""
+        self.values = values
+
+    def to_list(self):
+        """Return the values as a list."""
+        return list(self.values)
+
+
 @pytest.mark.parametrize(
     "make_sequence",
     [
@@ -102,6 +117,9 @@ class _ValueAgent(Agent):
         pytest.param(lambda n: pd.Index(range(n)), id="index"),
         pytest.param(lambda n: pd.array(range(n)), id="pandas-array"),
         pytest.param(lambda n: pd.Categorical(range(n)), id="categorical"),
+        pytest.param(lambda n: pa.array(range(n)), id="arrow-array"),
+        pytest.param(lambda n: pa.chunked_array([range(n)]), id="arrow-chunked"),
+        pytest.param(lambda n: _PolarsLikeSeries(range(n)), id="polars"),
     ],
 )
 def test_create_agents_spreads_any_sized_sequence(make_sequence):
@@ -135,6 +153,15 @@ def test_create_agents_rejects_any_wrong_length_sequence(make_sequence):
 
     with pytest.raises(ValueError, match="does not match the number of agents"):
         _ValueAgent.create_agents(model, 4, value=make_sequence(3))
+
+
+def test_create_agents_broadcasts_a_table():
+    """A table isn't one value per agent, also if it has a row for each."""
+    table = pa.table({"a": [1, 2, 3]})
+
+    agents = _ValueAgent.create_agents(Model(rng=42), 3, value=table)
+
+    assert all(agent.value is table for agent in agents)
 
 
 def test_create_agents_spreads_a_string_column():
@@ -272,6 +299,7 @@ def test_agent_from_dataframe():
         pytest.param(pd.Index([1, 2, 3]), id="index"),
         pytest.param(pd.array([1, 2, 3]), id="pandas-array"),
         pytest.param(pd.Categorical([1, 2, 3]), id="categorical"),
+        pytest.param(pa.array([1, 2, 3]), id="arrow-array"),
     ],
 )
 def test_from_dataframe_rejects_sequence_kwargs(sequence):
