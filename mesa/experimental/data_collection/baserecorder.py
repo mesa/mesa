@@ -386,7 +386,7 @@ class BaseRecorder(ABC):
             stop_time: the time the run stopped at
         """
         # imported here, state imports this module through the scenarios store
-        from mesa.experimental.data_collection.state import TableState
+        from mesa.experimental.data_collection.state import TableState  # noqa: PLC0415
 
         if not isinstance(recording.state, TableState):
             return
