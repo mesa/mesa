@@ -12,7 +12,7 @@ R for the number of removed (and immune) or deceased individuals. These are indi
 
 For more information about this model, read the NetLogo's web page: http://ccl.northwestern.edu/netlogo/models/VirusonaNetwork.
 
-The defaults differ from NetLogo: 50 nodes instead of 150, an average degree of 3 instead of 6, and faster spread and recovery, so an outbreak is over in about 50 steps.
+The defaults differ from NetLogo: 50 nodes instead of 150, an average degree of 3 instead of 6, and faster spread and recovery, so an outbreak is over in about 50 steps. As in NetLogo, the run stops when the virus has died out.
 
 
 ## How to Run

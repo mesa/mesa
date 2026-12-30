@@ -111,3 +111,7 @@ class VirusOnNetwork(Model):
         self.agents.shuffle_do("step")
         # collect data
         self.datacollector.collect(self)
+
+        # As in NetLogo, stop when the virus has died out
+        if number_infected(self) == 0:
+            self.stop()
