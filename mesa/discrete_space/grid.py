@@ -342,16 +342,17 @@ class Grid(DiscreteSpace[T]):
         Notes:
             A bounded grid includes its upper edge, like ``ContinuousSpace``: a
             position on it belongs to the last cell. Positions within a billionth
-            of a cell of the edge count as on it, so that rounding in a cell size
-            such as ``1 / 49`` doesn't push the edge out of the grid.
+            of a cell of an edge count as on the next cell, so that rounding in
+            a cell size such as ``1 / 49`` or ``100 / 11`` doesn't push them
+            into the previous cell or out of the grid.
         """
         if isinstance(position, np.ndarray):
             position = position.tolist()
         origin, cell_size = self._mapping
-        # Floor to get cell coordinate; plain floats are several times faster than
-        # numpy for the handful of values involved
+        # Floor with a small tolerance so rounded edges land on the next cell;
+        # plain floats are several times faster than numpy for a handful of values
         coord = [
-            math.floor((p - o) / s)
+            math.floor((p - o) / s + 1e-9)
             for p, o, s in zip(position, origin, cell_size, strict=True)
         ]
 
@@ -533,7 +534,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 n_coord = tuple(nc % d for nc, d in zip(n_coord, self.dimensions))
             if all(0 <= nc < d for nc, d in zip(n_coord, self.dimensions)):
-                cell.connect(self._cells[n_coord])
+                cell._connect_one_way(self._cells[n_coord])
 
     def _connect_single_cell_2d(self, cell: T, offsets: list[tuple[int, int]]) -> None:
         i, j = cell.coordinate
@@ -544,7 +545,7 @@ class Grid(DiscreteSpace[T]):
             if self.torus:
                 ni, nj = ni % height, nj % width
             if 0 <= ni < height and 0 <= nj < width:
-                cell.connect(self._cells[ni, nj])
+                cell._connect_one_way(self._cells[ni, nj])
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore the grid, and what its cells need to know about it."""

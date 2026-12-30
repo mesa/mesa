@@ -23,6 +23,7 @@ See the Visualization Tutorial and example models for more details.
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import contextlib
 import inspect
@@ -47,6 +48,9 @@ from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider
 from mesa.visualization.utils import (
     _MARKER_ZOOM,
+    _PLOT_SIZE_STEP,
+    _ChartFit,
+    _fit_plot_size,
     check_altair_row_limit,
     force_update,
     get_marker_zoom,
@@ -214,7 +218,10 @@ def SolaraViz(
         solara.AppBarTitle(name if name else type(model.value).__name__)
         solara.lab.ThemeToggle()
 
-    with solara.Sidebar(), solara.Column():
+    # Solara renders the sidebar outside this component, so without a key another
+    # SolaraViz that replaces this one would take over the state of its controls
+    controls_key = solara.use_unique_key()
+    with solara.Sidebar(), solara.Column().key(controls_key):
         with solara.Card("Controls"):
             solara.SliderInt(
                 label="Play Interval (ms)",
@@ -281,45 +288,6 @@ def create_space_component(renderer: SpaceRenderer):
         return SpaceRendererComponent(model, renderer)
 
     return SpaceVisualizationComponent
-
-
-# Smallest plot an Altair chart is fitted to, and the change in pixels that makes
-# it worth drawing the chart again.
-_MIN_PLOT_SIZE = 50
-_PLOT_SIZE_STEP = 2
-
-
-@solara.component_vue("chart_fit.vue")
-def _ChartFit(event_measured: Callable[[dict], None]):
-    """Report the size of the card and of the chart in it, as drawn in the browser."""
-
-
-def _fit_plot_size(
-    card: tuple[float, float],
-    chart: tuple[float, float],
-    plot: tuple[int, int],
-    ratio: float | None,
-) -> tuple[int, int]:
-    """Return the plot size that fills a card without scaling the chart.
-
-    The axes and legend take the room between the plot and the chart. The plot
-    gets the rest of the card, as the largest rectangle with the given ratio of
-    width to height, or all of it without a ratio.
-
-    Args:
-        card: Width and height of the card in pixels.
-        chart: Width and height of the chart as drawn, around a plot of size plot.
-        plot: Width and height of the plot as drawn.
-        ratio: Width over height the plot must keep, or None to fill the card.
-
-    Returns:
-        The (width, height) of the plot in pixels.
-    """
-    width = max(card[0] - (chart[0] - plot[0]), _MIN_PLOT_SIZE)
-    height = max(card[1] - (chart[1] - plot[1]), _MIN_PLOT_SIZE)
-    if ratio is not None:
-        width, height = min(width, height * ratio), min(height, width / ratio)
-    return round(width), round(height)
 
 
 @solara.component
@@ -493,16 +461,25 @@ def ComponentsView(
     # State for current tab and layouts
     current_tab_index, set_current_tab_index = solara.use_state(0)
     layouts, set_layouts = solara.use_state({})
+    # Wrappers of the last render. A new wrapper is a new component type, which
+    # remounts the component and loses its state.
+    wrappers = solara.use_ref({})
 
     # Backward's compatibility, page = 0 if not passed.
     for i, comp in enumerate(components):
         if not isinstance(comp, tuple):
             components[i] = (comp, 0)
 
+    # By id, because a callable object may not be hashable
+    wrappers.current = {
+        id(component): wrappers.current.get(id(component)) or _wrap_component(component)
+        for component, _ in components
+    }
+
     # Build pages mapping
     pages = collections.defaultdict(list)
     for component, page_index in components:
-        pages[page_index].append(_wrap_component(component))
+        pages[page_index].append(wrappers.current[id(component)])
 
     # Fill in missing page indices for sequential tab order
     all_indices = sorted(pages.keys())
@@ -674,6 +651,8 @@ def ModelController(
     if model_parameters is None:
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
+    play_interval = solara.use_reactive(play_interval)
+    render_interval = solara.use_reactive(render_interval)
     use_threads = solara.use_reactive(use_threads)
     render_context = reacton.core.get_render_context(required=False)
     visualization_pause_event = solara.use_memo(threading.Event, [])
@@ -708,6 +687,19 @@ def ModelController(
         except Exception as e:
             show_step_error(e)
 
+    async def step_without_threads():
+        # Browsers (Pyodide) have no threads, so give control back between steps
+        try:
+            while running.value and playing.value:
+                await asyncio.sleep(play_interval.value / 1000)
+                if not (running.value and playing.value):
+                    break
+                do_step()
+                if use_threads.value:
+                    force_update()
+        except Exception as e:
+            show_step_error(e)
+
     def visualization_task():
         if use_threads.value:
             try:
@@ -720,14 +712,20 @@ def ModelController(
                 error_message.value = f"error in visualization: {e}"
                 traceback.print_exc()
 
+    # The play loop doesn't stop by itself when the controls are removed
+    solara.use_effect(lambda: lambda: playing.set(False), [])
+
     play_task = solara.lab.use_task(
-        step, dependencies=[playing.value, running.value], prefer_threaded=True
+        step if solara.util.has_threads else step_without_threads,
+        dependencies=[playing.value, running.value],
+        prefer_threaded=True,
     )
 
-    solara.use_thread(
-        visualization_task,
-        dependencies=[playing.value, running.value],
-    )
+    if solara.util.has_threads:  # constant, so the hook order is stable
+        solara.use_thread(  # noqa: RUF100  # noqa: SH102
+            visualization_task,
+            dependencies=[playing.value, running.value],
+        )
 
     @function_logger(__name__)
     def do_step():
@@ -816,15 +814,16 @@ def ModelController(
         """Toggle play/pause."""
         playing.value = not playing.value
 
-    if use_threads.value:
-        solara.Text("Increase play interval to avoid skipping plots")
+    if solara.util.has_threads:
+        if use_threads.value:
+            solara.Text("Increase play interval to avoid skipping plots")
 
-    # Changing this during a play freezes the view or causes a render loop (#4704)
-    solara.Checkbox(
-        label="Use Threads",
-        value=use_threads,
-        disabled=playing.value and running.value,
-    )
+        # Changing this during a play freezes the view or causes a render loop (#4704)
+        solara.Checkbox(
+            label="Use Threads",
+            value=use_threads,
+            disabled=playing.value and running.value,
+        )
 
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
@@ -1117,8 +1116,9 @@ _SLIDER_LABEL_CSS = """
 
 # Space views are drawn as images at their natural size. Scale them down to fit
 # their grid card instead of letting the tab window cut off the bottom.
+# The card has the first class with Vue 3, and the second with Vue 2.
 _GRID_ITEM_IMAGE_CSS = """
-.vgl-item img {
+.vgl-item img, .vue-grid-item img {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;

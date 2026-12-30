@@ -7,6 +7,8 @@ from threading import Lock
 import pytest
 
 from mesa import Agent, Model
+from mesa.discrete_space.cell_agent import FixedAgent
+from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import extract_class
 
@@ -220,6 +222,38 @@ def test_find_combinations_inclusive_tuple_size_bounds(setup_agents):
     )
     assert len(combinations) == 6
     assert all(value == 2 for _, value in combinations)
+
+
+def test_create_fixed_agent_with_cell():
+    """Creating a fixed group assigns its cell cleanly."""
+    model = Model(rng=42)
+    api = MetaAgents(model)
+    member = Agent(model)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+
+    group = api.create("Depot", [member], FixedAgent, meta_attributes={"cell": cell})
+
+    assert group in model.agents
+    assert group.cell is cell
+    assert cell.agents == [group]
+    assert len(api.query_memberships(group)) == 1
+    assert list(api.members_of(group)) == [member]
+    assert list(api.groups_of(member)) == [group]
+
+
+def test_fixed_agent_assign_same_cell_is_noop():
+    """Assigning the same cell to a placed FixedAgent does nothing."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cell = grid[1, 1]
+    agent = FixedAgent(model)
+    agent.cell = cell
+
+    agent.cell = cell
+
+    assert agent.cell is cell
+    assert cell.agents == [agent]
 
 
 def _record_power(self):
