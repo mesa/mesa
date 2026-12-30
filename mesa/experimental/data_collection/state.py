@@ -481,16 +481,10 @@ class TableState(BaseState):
             )
             recorder.record(arrivals, interval=7, start_time=30)
 
-        Also record the rows since the last recording when the run stops::
-
-            class MyModel(Model):
-                def __init__(self):
-                    super().__init__()
-                    self.recorder = Recorder(self)
-                    self.observe("model", ModelSignals.RUN_ENDED, self.record_end)
-
-                def record_end(self, signal):
-                    self.recorder.record_now()
+        The rows added after the last recording time are stored under the time the
+        run stops at, so a run that stops between two recording times keeps the
+        end of its table. That needs no handler of the ``RUN_ENDED`` signal, unlike
+        the value of an agent or model state.
 
     """
 
