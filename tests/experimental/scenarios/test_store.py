@@ -1,7 +1,7 @@
 """Tests for InMemoryStore and the store-side exceptions it raises."""
 
 import numpy as np
-import pandas as pd
+import pyarrow as pa
 import pytest
 
 from mesa.experimental.scenarios import (
@@ -62,17 +62,17 @@ def test_check_same_config_rejects_equal_values_of_another_type(stored, current)
 
 
 def test_store_retrieve_output_returns_copy(populated_store):
-    """Mutating a retrieved dict or DataFrame does not mutate stored output."""
+    """Changing a retrieved dict, or a value in a DataFrame, doesn't change the store."""
     store, scenarios = populated_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
     writer = store.writer()
-    outcome = {"results": pd.DataFrame({"x": [1]})}
+    outcome = {"results": pa.table({"x": [1]})}
     ref = writer.to_reference(run_id, outcome)
     store.mark_succeeded(ref)
 
     output = store.retrieve_output(run_id)
-    output["results"]["x"] = 999
-    output["extra"] = pd.DataFrame({"y": [2]})
+    output["results"].loc[0, "x"] = 999
+    output["extra"] = 2
 
     reloaded = store.retrieve_output(run_id)
     assert list(reloaded.keys()) == ["results"]
