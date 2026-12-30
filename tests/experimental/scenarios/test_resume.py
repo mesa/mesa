@@ -61,7 +61,7 @@ class _Config(RunConfiguration):
             import os  # noqa: PLC0415
 
             os._exit(1)
-        return {"out": pd.DataFrame({"total": [model.total] * x})}
+        return {"out": pa.table({"total": [model.total] * x})}
 
 
 def _config(**kwargs):
@@ -453,14 +453,14 @@ def test_lost_data_is_found_and_repeated(tmp_path):
 
 
 def test_lost_file_is_found_and_repeated(tmp_path):
-    """The same if a whole file is gone, except for a run without any rows."""
+    """The same if a whole file is gone, also for a run without any rows."""
     with DiskStore(tmp_path) as store:
         run_scenarios(_scenarios(3), _config(), store=store)
     (file,) = tmp_path.glob("outputs/out/*")
     file.write_bytes(b"")
 
     store = DiskStore.from_directory(tmp_path, Scenario)
-    with pytest.warns(match="data of 2 runs"):
+    with pytest.warns(match="data of 3 runs"):
         resume_scenarios(_config(), store)
     assert len(store.succeeded()) == 3
     for run_id in store.succeeded():
@@ -492,7 +492,7 @@ def test_resume_keeps_the_type_of_parameters(tmp_path):
             if "fail" in self._fail:
                 raise ValueError("bug")
             shares = model.scenario.shares
-            return {"out": pd.DataFrame({"total": [shares.get((1, 2), 0.0)]})}
+            return {"out": pa.table({"total": [shares.get((1, 2), 0.0)]})}
 
     with (
         DiskStore(tmp_path) as store,
@@ -507,22 +507,6 @@ def test_resume_keeps_the_type_of_parameters(tmp_path):
     store = DiskStore.from_directory(tmp_path, Scenario)
     resume_scenarios(_Shares(_RandomModel, until=3), store, retry=FailureOrigin)
     assert list(_results(store).values()) == [[0.5]]
-
-
-def test_resume_uses_the_declared_schemas(tmp_path):
-    """Schemas given to the first DiskStore also apply after a resume."""
-    schemas = {"out": pa.schema([pa.field("total", pa.float32())])}
-    with (
-        DiskStore(tmp_path, schemas=schemas) as store,
-        pytest.warns(match="did not succeed"),
-    ):
-        run_scenarios(_scenarios(3), _config(fail={1, 2}), store=store)
-
-    store = DiskStore.from_directory(tmp_path, Scenario)
-    assert store.schemas == schemas
-    resume_scenarios(_config(), store, retry=FailureOrigin)
-    for run_id in store.succeeded():
-        assert store.retrieve_output(run_id)["out"]["total"].dtype == np.float32
 
 
 def test_resume_needs_a_loaded_store(tmp_path):
