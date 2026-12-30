@@ -1153,6 +1153,19 @@ def test_stop_between_recording_times(recorder_cls, tmp_path, record_at_stop):
 
 
 @pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_skips_a_disabled_recording(recorder_cls, tmp_path):
+    """A recording that is disabled when the run stops records nothing."""
+
+    model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
+    model.recorder.disable_dataset("events")
+    model.run_until(5)
+
+    datasets = model.recorder.datasets
+    assert datasets["events"].to_pandas().empty
+    assert datasets["state"].to_pandas()["time"].tolist() == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
 def test_stop_with_an_empty_table_records_nothing(recorder_cls, tmp_path):
     """A stop stores no row when the table has none at the stop time."""
 
