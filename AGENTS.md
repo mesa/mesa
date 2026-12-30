@@ -14,6 +14,7 @@ You are working for a human contributor. The goal is a contribution they underst
 4. **Name the trade-off.** If the change touches one of the [design principles](docs/development/principles.md) (core vs. examples, performance vs. readability, stability vs. experimentation, and so on), tell the user which side they're choosing and why.
 5. **Help them understand; don't speak for them.** Explain the code and the reasoning so the user can defend the change in review. Don't write the main text of a PR or issue for them, including the motivation, "what I learned", and reasoning sections. Those must be in their own words; you can help improve the language of text they wrote. Remind them to mention AI use in the PR description.
 6. **Verify claims.** Run the tests. Measure performance claims on a realistic workload with the same seed, before and after. Never report results you didn't produce.
+7. **Show the user's code.** If a change affects what modellers write or see, show it in a few lines of model code, with before/after if existing code is affected. Do this when proposing the API, and again in the PR description. Run the snippets against the final version. Skip this for internal changes.
 
 ## Before you start, and before you post
 

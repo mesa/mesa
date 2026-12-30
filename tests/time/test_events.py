@@ -283,6 +283,13 @@ def test_event_ordering():
     assert sorted([later, low, second, first, high]) == expected
 
 
+@pytest.mark.parametrize("name", ["time", "priority", "unique_id"])
+def test_event_order_is_read_only(name):
+    """Changing it would leave a queued event in the wrong place."""
+    with pytest.raises(AttributeError):
+        setattr(Event(1.0, _noop), name, 1)
+
+
 # ---------------------------------------------------------------------------
 # Event — pickling
 # ---------------------------------------------------------------------------

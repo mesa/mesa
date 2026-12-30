@@ -284,7 +284,7 @@ def energy_level(self):
 
 Use a normal `@property` for anything that is calculated from a value. A `computed_property` keeps its old result when the value or rate changes, until time moves on.
 
-A rate is a number, so it doesn't follow the attributes it was calculated from. Assign it again when they change. For motion under acceleration, see the [tram example](https://mesa.readthedocs.io/latest/examples/experimental/tram_model.html).
+A rate is a number, so it doesn't follow the attributes it was calculated from. Assign it again when they change. For motion under acceleration, see the [tram example](https://github.com/mesa/mesa-examples/tree/main/examples/tram_model).
 
 ```{eval-rst}
 .. automodule:: experimental.continuous_values.continuous_value

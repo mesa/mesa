@@ -31,7 +31,7 @@ from mesa.experimental.data_collection import (
     SQLRecorder,
 )
 from mesa.experimental.data_collection.recorders import _JSONFile
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 from mesa.time import Schedule
 
@@ -547,6 +547,36 @@ def test_file_recorders_write_in_batches(tmp_path, recorder_class):
     assert data.to_pandas()["time"].tolist() == [3.0] * 5
 
 
+@pytest.mark.parametrize(
+    ("recorder_class", "buffer_size", "sizes"),
+    [
+        (JSONRecorder, None, [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]),
+        # Each write is of the whole file, so a larger file is written less often
+        (ParquetRecorder, None, [1000, 2000, 3000, 4000, 5000, 6300, 7900]),
+        (JSONRecorder, 2500, [2500, 5000, 7500]),
+        (ParquetRecorder, 2500, [2500, 5000, 7500]),
+    ],
+)
+def test_file_recorders_buffer_size(tmp_path, recorder_class, buffer_size, sizes):
+    """The rows are written once there are ``buffer_size``, or the recorder decides."""
+    model = MockModel(n=100)
+    recorder = recorder_class(model, output_dir=tmp_path, buffer_size=buffer_size)
+    data = recorder.record(model.states["agent_data"])
+    (path,) = tmp_path.iterdir()
+
+    rows_in_file = [0]
+    for _ in range(80):
+        model.run_for(1)
+        rows = len(_read_file(path))
+        if rows != rows_in_file[-1]:
+            rows_in_file.append(rows)
+
+    assert rows_in_file == [0, *sizes]
+    assert data.to_pandas()["time"].tolist() == [
+        t for t in range(80) for _ in range(100)
+    ]
+
+
 @pytest.mark.parametrize("directory", ["plain", "scenario=baseline", "model_val=1"])
 def test_parquet_recorder_ignores_partition_keys_in_path(tmp_path, directory):
     """Directory names must not add or override columns on read or rewrite."""
@@ -776,6 +806,17 @@ def test_sql_recorder_closes_from_another_thread():
 
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         conn.execute("SELECT 1")
+
+
+def test_sql_recorder_creates_the_folder_of_db_path(tmp_path):
+    """A run can get its own folder, like with the other file recorders."""
+    db_path = tmp_path / "results" / "seed-1" / "run.sqlite"
+    recorder = SQLRecorder(MockModel(n=1), db_path=db_path)
+    data = recorder.record(recorder.model.states["model_data"])
+    recorder.record_now()
+    assert data.to_pandas()["model_val"].tolist() == [0]
+    recorder.close()
+    assert db_path.exists()
 
 
 def test_sql_recorder_rolls_back_failed_first_write(tmp_path, monkeypatch):
@@ -1439,6 +1480,80 @@ def test_record_now_skips_a_disabled_dataset():
     recorder.enable_dataset("agents")
     recorder.record_now("agents")
     assert len(dataset.to_pandas()) == 1
+
+
+def test_read_while_time_changes():
+    """The rows from before the change can be read, also if the recorder hears it last."""
+    model = MockModel(n=5)
+    times = []
+
+    def read(signal):
+        times.append(dataset.to_pandas()["time"].tolist())
+
+    model.observe("time", ObservableSignals.CHANGED, read)
+    dataset = Recorder(model).record(model.states["model_data"])
+    model.run_until(2)
+    assert times == [[0], [0, 1]]
+
+
+def test_sql_query_while_time_changes():
+    """SQLRecorder.query() sees rows from before the change if the recorder hears it last."""
+    model = MockModel(n=5)
+    times = []
+
+    def read(signal):
+        times.append(recorder.query("SELECT time FROM model_data")["time"].tolist())
+
+    model.observe("time", ObservableSignals.CHANGED, read)
+    recorder = SQLRecorder(model, db_path=":memory:")
+    recorder.record(model.states["model_data"])
+    model.run_until(2)
+    assert times == [[0], [0, 1]]
+
+
+def test_record_now_while_time_changes():
+    """The rows from before the change come first, also if the recorder hears it last."""
+    model = MockModel(n=5)
+
+    def record(signal):
+        recorder.record_now()
+
+    model.observe("time", ObservableSignals.CHANGED, record)
+    recorder = Recorder(model)
+    dataset = recorder.record(model.states["model_data"], interval=2)
+    model.run_until(3)
+    assert dataset.to_pandas()["time"].tolist() == [0, 1, 2, 3]
+
+
+def test_record_now_just_before_time_changes():
+    """The rows that the recorder just took are still there after record_now."""
+    model = MockModel(n=5)
+    recorder = Recorder(model)
+    dataset = recorder.record(model.states["model_data"], interval=0.5)
+
+    def record(signal):
+        recorder.record_now()
+
+    # added after the recorder, so the recorder has already taken its rows
+    model.observe("model", ModelSignals.TIME_ADVANCING, record)
+    model.run_until(2)
+    assert dataset.to_pandas()["time"].tolist() == [0, 0.5, 1, 1.5]
+
+
+@pytest.mark.parametrize("kind", RECORDER_KINDS)
+def test_clear_while_time_changes(kind, tmp_path):
+    """The rows from before the change are gone, also if the recorder hears it last."""
+    model = MockModel(n=5)
+
+    def clear(signal):
+        if model.time == 2:
+            recorder.clear()
+
+    model.observe("time", ObservableSignals.CHANGED, clear)
+    recorder = _recorder_for(kind, model, tmp_path)
+    dataset = recorder.record(model.states["model_data"])
+    model.run_until(3)
+    assert dataset.to_pandas()["time"].tolist() == [2]
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)

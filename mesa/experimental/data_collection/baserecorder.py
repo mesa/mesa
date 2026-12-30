@@ -166,6 +166,7 @@ class Dataset:
 
     def to_arrow(self) -> pa.Table:
         """Return the recorded data as an Arrow table, with ``time`` as first column."""
+        self.recorder._store_pending(self.name)
         return self.recorder._read_table(self.name)
 
     def to_pandas(self) -> pd.DataFrame:
@@ -385,6 +386,12 @@ class BaseRecorder(ABC):
         recording.pending.clear()
         recording.pending_from = None
 
+    def _store_pending(self, name: str) -> None:
+        """Store what was taken before time changed, if the recorder wasn't told yet."""
+        recording = self._recordings[name]
+        if recording.pending_from != self.model.time:
+            self._resolve_pending(name, recording)
+
     def _store(
         self, name: str, recording: _Recording, time: float, snapshot: Snapshot
     ) -> None:
@@ -452,6 +459,7 @@ class BaseRecorder(ABC):
                 raise KeyError(f"Dataset '{name}' not found")
 
         for name in names:
+            self._store_pending(name)
             recording = self._recordings[name]
             if recording.enabled:
                 time = self._align_time(recording, self.model.time)

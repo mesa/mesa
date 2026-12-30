@@ -81,9 +81,22 @@ def post_process_lines(ax):
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.9))
 
 
+def post_process_lines_with_grass(ax):
+    """Give the grass its own axis, so it doesn't flatten the wolves and sheep."""
+    grass = next(line for line in ax.lines if line.get_label() == "Grass")
+    grass_ax = ax.twinx()
+    grass_ax.plot(*grass.get_data(), color="tab:green", marker=grass.get_marker())
+    grass_ax.set_ylabel("Grass", color="tab:green")
+    grass.remove()
+    ax.relim()
+    ax.autoscale()
+    ax.set_ylabel("Wolves and sheep")
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncols=2)
+
+
 lineplot_with_grass, _ = make_plot_component(
     {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"},
-    post_process=post_process_lines,
+    post_process=post_process_lines_with_grass,
 )
 lineplot_without_grass, _ = make_plot_component(
     {"Wolves": "tab:orange", "Sheep": "tab:cyan"},
@@ -102,14 +115,22 @@ def lineplot_component(model):
     return plot(model)
 
 
-model = WolfSheep(scenario=WolfSheepScenario(rng=42))
-renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(wolf_sheep_portrayal)
-renderer.render()
-renderer.post_process = post_process_space
+def create_model(**params):
+    return WolfSheep(scenario=WolfSheepScenario(**params))
+
+
+def create_renderer(model):
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        wolf_sheep_portrayal
+    )
+    renderer.render()
+    renderer.post_process = post_process_space
+    return renderer
+
 
 page = SolaraViz(
-    model,
-    renderer,
+    create_model,
+    create_renderer,
     components=[lineplot_component, CommandConsole],
     model_params=model_params,
     name="Wolf Sheep",
