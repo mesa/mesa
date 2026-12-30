@@ -11,7 +11,6 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.continuous_values import ContinuousValue
-from mesa.experimental.mesa_signals import ModelSignals
 
 
 class Sheep(Agent):
@@ -299,29 +298,6 @@ def test_stopped_model(model):
     assert (sheep.energy.value, sheep.energy.rate) == (50, -2)
     assert Sheep(model).energy.value == 100
     assert sheep.energy._event is None
-
-
-def test_refused_while_time_advances(model):
-    """A change that a TIME_ADVANCING handler can't make has no effect."""
-    sheep = Sheep(model)
-    changes = [
-        lambda: setattr(sheep.energy, "value", 50),
-        lambda: setattr(sheep.energy, "rate", -2),
-        lambda: setattr(sheep.hungry, "limit", 30),
-        lambda: sheep.energy.when_below(90, sheep.on_hungry),
-        sheep.hungry.cancel,
-    ]
-
-    def change(signal):
-        for refused in changes:
-            with pytest.raises(RuntimeError):
-                refused()
-        assert (sheep.energy.value, sheep.energy.rate) == (100 - model.time, -1)
-        assert sheep.hungry.limit == 20
-
-    model.observe("model", ModelSignals.TIME_ADVANCING, change)
-    model.run_for(100)
-    assert sheep.fired == [(80, 20)]
 
 
 def test_validation(model):

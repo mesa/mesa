@@ -71,7 +71,7 @@ pd.read_parquet("results/0/wealth.parquet")
 - **Files are written in batches.** The last rows are in the file once the recorder is closed, at the end of a `with` block or with `recorder.close()`. They are also written when you read a dataset and when Python exits.
 - **A closed recorder can't be used anymore.** Read the data before you close it, or read the file or database.
 
-If you run many scenarios with `run_scenarios`, use a `Recorder`. The data of every scenario is then collected for you, and is written to disk if you pass a `DiskStore` as `store`. If you want separate files instead, use the ids of the scenario in the path:
+If you run many scenarios with `run_scenarios`, use a `Recorder`. The data of every scenario is then collected for you, and is written to disk if you pass a `DiskStore` as `store`. The store keeps the types of the recorder, and its `to_pandas` gives the data of all runs in one table. If you want separate files instead, use the ids of the scenario in the path:
 
 ```python
 class MyModel(Model):
@@ -100,13 +100,27 @@ model.states.track_model(
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `RecordingPolicy` decides when a recorder records a state. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several states:
+A `RecordingPolicy` decides when a recorder records a state. It takes the `interval`, `start`, `end` and `count` of a `Schedule`. The recording times are `start + k * interval`. The first is at time 0, unless you give it a `start`. Recording goes on until the run ends, unless you give it an `end` or a `count`. The `count` is the number of recording times and not of rows. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A field that holds a `ContinuousValue` does change between events, so while its rate isn't 0, every recording time gets a row. A policy can't be changed once created, so one policy can be shared by several states:
 
 ```python
 weekly = RecordingPolicy(interval=7)
 recorder.record(economy_state, policy=weekly)
 recorder.record(wealth_state, policy=weekly)
 ```
+
+The interval can also be a function. It is called with the model and the time of a recording, and returns the time until the next one:
+
+```python
+def find_interval(model, time):
+    return 1 if time < 10 else 10
+
+
+recorder.record(wealth_state, interval=find_interval)
+```
+
+**Use the time that the function is given, and not `model.time`.** A recording time often lies between two events, and `model.time` is then still the time of the last event. For a continuous value, use `value_at(time)`. With a function, a recording that is made after the start begins at the time at which it is made, because Mesa doesn't know the earlier times.
+
+**Don't draw from `model.random` in such a function.** Recording would then change the random numbers of the model, and with them its results. If you need random intervals, use a generator of your own, such as `random.Random(1)`.
 
 A `TableState` is for data that the model collects itself, such as trades or deaths. The model can add and remove rows, and a snapshot copies the rows that are in the table at that moment. You always have to say when a table is cleared:
 
@@ -133,14 +147,15 @@ A table with a schedule is cleared just before time moves past a time of the sch
 - If a table is recorded more often than it is cleared, the same rows are recorded again.
 - If it is recorded less often, rows are cleared before they are recorded, so they are lost.
 - If the interval is the same but the start is different, rows are lost as well.
+- If the interval is a function, it has to give the same answer for the same time. The table and the recorder each call it, so with random intervals they get different times.
 
-A schedule starts at time 0, unless you give it a `start`. If you use `start_time` to record from a later time, for example because the model has a warm-up, use the same time as `start` of the schedule:
+A schedule starts at time 0, unless you give it a `start`. A `RecordingPolicy` does the same. If you record from a later time, for example because the model has a warm-up, use the same `start` for both:
 
 ```python
 arrivals = model.states.track_table(
     "arrivals", "nr", clear_schedule=Schedule(interval=7, start=30)
 )
-recorder.record(arrivals, interval=7, start_time=30)
+recorder.record(arrivals, interval=7, start=30)
 ```
 
 This table is recorded and cleared at 30, 37, 44 and so on. Without `start=30` it is cleared at 28, 35 and 42, so the rows from 31 to 35 are gone before the recording at 37. The first recording, at 30, has all rows since the beginning of the run. If you don't want the rows of the warm-up, remove them by hand before you continue:
@@ -217,6 +232,11 @@ recorder.record_now("peaks")
 ```
 
 ```{eval-rst}
+.. automodule:: experimental.scenarios.store
+   :members: Store, InMemoryStore
+```
+
+```{eval-rst}
 .. automodule:: experimental.scenarios.disk_store
    :members:
 ```
@@ -259,7 +279,29 @@ Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hung
 
 Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the whole object, while the old one and its thresholds keep running.
 
-To collect the value or use it in `AgentSet` methods such as `agg`, add a property to the agent:
+To record a value, use the attribute that holds the `ContinuousValue` as the field. The recorder then stores the value at each recording time, also if no event happens at that time:
+
+```python
+energy = model.states.track_agents(model.agents, "energy", "energy")
+recorder.record(energy, interval=0.5)
+```
+
+Don't record `"energy.value"`, or a property that uses it. That is read at the current model time, which is the time of the last event, so it gives an old value for the recording times after that. The same holds for a property that uses `model.time`. If something changes between events, use a `ContinuousValue` for it. Calculate what follows from it afterwards.
+
+For a total, you don't need to do that. A property of the model can return it as a new `ContinuousValue`, so you can use `"total_energy"` as the field:
+
+```python
+@property
+def total_energy(self):
+    energy = [sheep.energy for sheep in self.agents]
+    return ContinuousValue(
+        self, sum(e.value for e in energy), rate=sum(e.rate for e in energy)
+    )
+```
+
+You can only read such a total. Setting its `value` changes nothing, and a threshold on it doesn't follow later changes.
+
+To use the value in `AgentSet` methods such as `agg`, add a property to the agent:
 
 ```python
 @property

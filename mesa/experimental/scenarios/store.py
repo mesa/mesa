@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import astuple, dataclass, fields
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+import numpy as np
 import pandas as pd
+import pyarrow as pa
 
 from mesa.experimental.scenarios.exceptions import (
     ScenarioAbortedException,
@@ -17,6 +20,8 @@ from mesa.experimental.scenarios.exceptions import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from mesa.experimental.scenarios.exceptions import FailureInfo
     from mesa.experimental.scenarios.runner import RunConfiguration
     from mesa.experimental.scenarios.scenario import Scenario
@@ -40,7 +45,7 @@ class RunId:
 
 
 ID_COLUMNS = tuple(field.name for field in fields(RunId))
-"""The columns that identify a run in stored outputs."""
+"""The columns that identify a run in a table with several runs."""
 
 
 @dataclass
@@ -49,7 +54,7 @@ class RunRecord:
 
     scenario: Scenario
     status: Status = Status.PENDING
-    output: dict[str, pd.DataFrame] | None = None
+    output: dict[str, pa.Table] | None = None
     failure: FailureInfo | None = None
 
 
@@ -80,6 +85,112 @@ def check_same_config(stored: dict[str, Any], current: dict[str, Any]) -> None:
         )
 
 
+def combine_runs(
+    name: str,
+    tables: dict[RunId, pa.Table],
+    scenarios: dict[RunId, Scenario],
+    parameters: str | Iterable[str] | None,
+) -> pa.Table:
+    """Put one output of several runs in one table.
+
+    This is ``to_arrow`` of a store, which describes the result.
+
+    Args:
+        name: the name of the output, for the messages.
+        tables: the output of each run that has it.
+        scenarios: the scenario of each of these runs.
+        parameters: which parameters to add, or None for all of them.
+    """
+    if not tables:
+        raise ValueError(f"no run that succeeded has an output {name!r}")
+
+    first_runs: dict[str, dict[pa.DataType, RunId]] = {}
+    for run_id, table in tables.items():
+        for field in table.schema:
+            first_runs.setdefault(field.name, {}).setdefault(field.type, run_id)
+    incomplete = [
+        column
+        for column in first_runs
+        if any(column not in table.schema.names for table in tables.values())
+    ]
+    if incomplete:
+        warnings.warn(
+            f"some runs don't have the column(s) {', '.join(incomplete)} of output "
+            f"{name!r}. These are filled with missing values",
+            UserWarning,
+            stacklevel=3,
+        )
+    try:
+        combined = pa.concat_tables(tables.values(), promote_options="permissive")
+    except pa.ArrowException as e:
+        raise _explain_types(name, first_runs) from e
+
+    values: dict[str, list[Any]] = {}
+    run_parameters = [dict(scenarios[run_id]) for run_id in tables]
+    known = dict.fromkeys(key for run in run_parameters for key in run)
+    if parameters is None:
+        parameters = known
+    elif isinstance(parameters, str):
+        parameters = [parameters]
+    for parameter in parameters:
+        if parameter not in known:
+            raise ValueError(
+                f"the scenarios have no parameter {parameter!r}. Their parameters "
+                f"are {', '.join(known) or 'empty'}"
+            )
+        if parameter in first_runs or parameter in ID_COLUMNS:
+            raise ValueError(
+                f"{parameter!r} is a parameter of the scenarios and also a column of "
+                f"output {name!r}. Use parameters to choose which parameters to add"
+            )
+        values[parameter] = [run.get(parameter) for run in run_parameters]
+
+    # which run each row belongs to
+    rows = np.repeat(np.arange(len(tables)), [t.num_rows for t in tables.values()])
+    columns = {
+        column: pa.array([getattr(run_id, column) for run_id in tables], pa.int64())
+        for column in ID_COLUMNS
+    }
+    for parameter, per_run in values.items():
+        try:
+            columns[parameter] = pa.array(per_run)
+        except (pa.ArrowException, TypeError, ValueError, OverflowError) as e:
+            raise TypeError(
+                f"the values of parameter {parameter!r} don't fit in one column: {e}. "
+                "Use parameters to choose which parameters to add"
+            ) from e
+    return pa.table(
+        {column: array.take(pa.array(rows)) for column, array in columns.items()}
+        | {column: combined[column] for column in first_runs}
+    )
+
+
+def _explain_types(
+    name: str, first_runs: dict[str, dict[pa.DataType, RunId]]
+) -> TypeError:
+    """Return an error that says which column of which runs can't be combined."""
+    solution = (
+        "To get them in one table, give the column a type with the schema of the "
+        "state. retrieve_output still gives the output of each run"
+    )
+    for column, types in first_runs.items():
+        try:
+            pa.unify_schemas(
+                [pa.schema({column: type_}) for type_ in types],
+                promote_options="permissive",
+            )
+        except pa.ArrowException:
+            found = " and ".join(f"{t} in {run_id}" for t, run_id in types.items())
+            return TypeError(
+                f"column {column!r} of output {name!r} has types that don't fit "
+                f"together: {found}. {solution}"
+            )
+    return TypeError(
+        f"output {name!r} has integers that are too large to be stored exactly as "
+        f"decimals, which other runs have in the same column. {solution}"
+    )
+
+
 @runtime_checkable
 class Writer(Protocol):
     """Worker-side handle that produces references.
@@ -88,7 +199,7 @@ class Writer(Protocol):
     This is the ONLY store capability a worker receives.
     """
 
-    def to_reference(self, run_id: RunId, outcome: dict) -> Reference:
+    def to_reference(self, run_id: RunId, outcome: dict[str, pa.Table]) -> Reference:
         """Persist a run's outcome and return a reference to it."""
         ...
 
@@ -102,17 +213,46 @@ class Store(Protocol):
         ...
 
     def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
-        """Resolve a reference back to its outcome.
+        """Return the output of one run, with only the outputs that run made."""
+        ...
 
-        The returned dict's keys are not guaranteed to be exactly the output
-        names this run wrote: an implementation that cannot durably record
-        per-run output membership (e.g., DiskStore, which infers membership
-        from whichever output subdirectories exist anywhere in the store) may
-        return a superset — every output name known to the store, with an
-        empty frame standing in for one this run never wrote to. That empty
-        frame is then indistinguishable from a run that legitimately wrote a
-        valid zero-row batch to that output on purpose. A caller that needs
-        to tell the two apart must not rely on this method alone.
+    def to_arrow(
+        self, name: str, parameters: str | Iterable[str] | None = None
+    ) -> pa.Table:
+        """Return one output of all runs that succeeded, as one Arrow table.
+
+        The table starts with the columns ``scenario_id`` and ``replication_id``,
+        followed by the parameters of the scenario and the columns of the output.
+        The runs are in the order of the scenarios. Runs that didn't succeed are not
+        in it, see ``status``.
+
+        A column can have another type in some of the runs. A column without any
+        value fits every type, and whole numbers and decimals become decimals. A
+        column that some runs don't have is filled with missing values.
+
+        Args:
+            name: the name of the output.
+            parameters: the parameters to add as columns. By default all of them.
+
+        Raises:
+            TypeError: if a column has types that don't fit together, such as text and
+                numbers, or if the values of a parameter don't fit in one column.
+            ValueError: if no run that succeeded has this output, if the scenarios
+                don't have one of the parameters, or if a parameter has the same name
+                as a column of the output.
+
+        Warns:
+            UserWarning: if some runs don't have all columns.
+        """
+        ...
+
+    def to_pandas(
+        self, name: str, parameters: str | Iterable[str] | None = None
+    ) -> pd.DataFrame:
+        """Return one output of all runs that succeeded, as one DataFrame.
+
+        The same as ``to_arrow``, which describes the arguments. Pandas has no
+        missing values for integers, so integers with missing values become decimals.
         """
         ...
 
@@ -224,13 +364,15 @@ class InMemoryReference:
     """In-memory reference for scenario runs."""
 
     run_id: RunId
-    payload: dict[str, pd.DataFrame]
+    payload: dict[str, pa.Table]
 
 
 class InMemoryWriter:
     """Writer for in-memory store."""
 
-    def to_reference(self, run_id: RunId, outcome: dict) -> InMemoryReference:
+    def to_reference(
+        self, run_id: RunId, outcome: dict[str, pa.Table]
+    ) -> InMemoryReference:
         """Persist a run's outcome and return a reference to it."""
         return InMemoryReference(run_id, outcome)
 
@@ -255,12 +397,10 @@ class InMemoryStore:
         return InMemoryWriter()
 
     def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
-        """Retrieve a run's output.
+        """Return the output of one run.
 
-        You can change the returned DataFrames without changing the stored output.
-        They share their data with the store until you do, so this takes no extra
-        memory. With pandas 2, changing single values, for example with ``loc``,
-        does change the stored output. Make a copy first in that case.
+        The DataFrames are made anew on each call, so you can change them without
+        changing the stored output.
         """
         record = self._get_record(run_id)
         if record.status == Status.PENDING:
@@ -271,7 +411,25 @@ class InMemoryStore:
             raise ScenarioAbortedException(run_id, record.failure)
         if record.status != Status.SUCCEEDED:
             raise ScenarioNotReadyException(run_id)
-        return {name: df.copy(deep=False) for name, df in record.output.items()}
+        return {name: table.to_pandas() for name, table in record.output.items()}
+
+    def to_arrow(
+        self, name: str, parameters: str | Iterable[str] | None = None
+    ) -> pa.Table:
+        """Return one output of all runs that succeeded. See ``Store.to_arrow``."""
+        runs = {i: r for i, r in self.succeeded().items() if name in r.output}
+        return combine_runs(
+            name,
+            {run_id: record.output[name] for run_id, record in runs.items()},
+            {run_id: record.scenario for run_id, record in runs.items()},
+            parameters,
+        )
+
+    def to_pandas(
+        self, name: str, parameters: str | Iterable[str] | None = None
+    ) -> pd.DataFrame:
+        """Return one output of all runs that succeeded. See ``Store.to_pandas``."""
+        return self.to_arrow(name, parameters).to_pandas()
 
     def write_scenarios(
         self, scenarios: list[Scenario], config: RunConfiguration

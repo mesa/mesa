@@ -107,6 +107,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         self.cell_klass = self._create_cell_class(cell_klass)
         self.property_layers: dict[str, np.ndarray] = {}
         self._read_only_layers: set[str] = set()
+        self._layer_defaults: dict[str, Any] = {}
 
     @property
     def agents(self) -> AgentSet:
@@ -164,17 +165,22 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         cell1.connect(cell2)
 
     def _check_can_connect(self, cell1: T, cell2: T) -> None:
-        """Raise if a cell is not in this space, or if the cells are the same.
-
-        Connections are stored by coordinate, so a cell of another space would
-        replace the neighbor that has the same coordinate.
-        """
+        """Raise if a cell is not in this space, or if the cells are the same."""
         if cell1 is cell2:
             raise ValueError(f"{cell1} can't be connected to itself.")
-        for cell in (cell1, cell2):
+        self._check_in_space(cell1, cell2)
+
+    def _check_in_space(self, *cells: T) -> None:
+        """Raise if a cell is not in this space.
+
+        Connections are stored by coordinate, so a cell of another space would be
+        taken for the cell of this space that has the same coordinate.
+        """
+        for cell in cells:
             if self._cells.get(cell.coordinate) is not cell:
                 raise ValueError(
-                    f"{cell} is not in this space, so it can't be connected here."
+                    f"{cell} is not in this space, so its connections can't be "
+                    "changed here."
                 )
 
     def remove_connection(self, cell1: T, cell2: T):
@@ -185,10 +191,12 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             built again when it is next used.
 
         Raises:
+            ValueError: If one of the cells is not in this space.
             ConnectionMissingException: If the cells are not connected. Nothing is
                 changed in that case.
 
         """
+        self._check_in_space(cell1, cell2)
         cell1.disconnect(cell2)
 
     @cached_property

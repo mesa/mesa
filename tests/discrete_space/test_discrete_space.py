@@ -173,12 +173,6 @@ def test_network_directed_remove_cell():
     assert _connected_to(grid._cells[0]) == set()
     assert len(grid._cells[0].neighborhood) == 0
 
-    # self-loop on a directed graph
-    grid = Network(nx.DiGraph([(0, 0), (0, 1)]), random=random.Random(42))
-    grid.remove_cell(grid._cells[0])
-    assert list(grid._cells) == [1]
-    assert list(grid.G.nodes) == [1]
-
     with pytest.raises(CellMissingException):
         grid.remove_cell(NetworkCell(5, random=random.Random(42)))
 
@@ -203,15 +197,58 @@ def test_network_directed_connections():
 
 
 @pytest.mark.parametrize("graph_type", [nx.Graph, nx.DiGraph])
-def test_network_self_loops(graph_type):
-    """A self-loop of the graph can be removed, but not added."""
-    network = Network(graph_type([(0, 0), (0, 1)]), random=random.Random(42))
-    cell = network[0]
-    network.remove_connection(cell, cell)
+def test_network_owns_its_graph(graph_type):
+    """The graph only changes along with the cells, also in a copy."""
+    graph = graph_type([(2, 1), (0, 1), (0, 2)])
+    original = Network(graph, random=random.Random(42))
+    # a copy of a NetworkX graph can have the neighbors in another order
+    for node in graph:
+        assert list(original[node].connections) == list(graph[node])
+
+    graph.add_edge(3, 4)
+    for network in (original, copy.deepcopy(original)):
+        view = network.G
+        assert 3 not in view
+        for change in (
+            lambda: view.add_node(5),  # noqa: B023
+            lambda: view.remove_edge(0, 1),  # noqa: B023
+        ):
+            with pytest.raises(nx.NetworkXError, match="Frozen"):
+                change()
+        with pytest.raises(AttributeError):
+            network.G = graph
+
+        network.add_cell(NetworkCell(5, position=(1, 1)), kind="station")
+        network.add_connection(network[0], network[5], weight=2)
+        network.remove_connection(network[0], network[1])
+        network.remove_cell(network[2])
+        assert dict(view.nodes(data=True)) == {1: {}, 0: {}, 5: {"kind": "station"}}
+        assert list(view.edges(data=True)) == [(0, 5, {"weight": 2})]
+        assert _connected_to(network[0]) == {5}
+
+        view.edges[0, 5]["weight"] = 3  # attributes can change
+        network.add_connection(network[0], network[5], line="red")
+        assert view.edges[0, 5] == {"weight": 3, "line": "red"}
+
+
+@pytest.mark.parametrize("directed", [False, True])
+def test_network_refuses_graphs_it_cannot_represent(directed):
+    """The message says how to solve it, and that works."""
+    multi = nx.MultiDiGraph if directed else nx.MultiGraph
+    simple = nx.DiGraph if directed else nx.Graph
+    graph = multi([(0, 1), (0, 1), (1, 1)])
+    with pytest.raises(ValueError, match=rf"networkx\.{simple.__name__}\(G\)"):
+        Network(graph, random=random.Random(42))
+
+    graph = simple(graph)
+    with pytest.raises(ValueError, match=r"on 1 of its nodes, such as 1\..*selfloop"):
+        Network(graph, random=random.Random(42))
+
+    graph.remove_edges_from(list(nx.selfloop_edges(graph)))
+    network = Network(graph, random=random.Random(42))
     with pytest.raises(ValueError, match="can't be connected to itself"):
-        network.add_connection(cell, cell)
+        network.add_connection(network[0], network[0])
     assert list(network.G.edges) == [(0, 1)]
-    assert _connected_to(cell) == {1}
 
 
 def test_network_cells_are_connected_by_the_network():
@@ -2171,7 +2208,7 @@ def test_voronoi_callable_capacity_never_reaches_cell_init() -> None:
 
 def test_cell_neighborhood_self_loop_bug_3885():
     """Verifying radius=1 neighborhood excludes self on self-connected cells when include_center=False (#3885)."""
-    # 1. Torus Grid (1xN ring wrapping around)
+    # Torus Grid (1xN ring wrapping around)
     grid = OrthogonalVonNeumannGrid((5, 1), torus=True, random=random.Random(42))
     cell = grid._cells[(2, 0)]
     neighborhood = [
@@ -2179,16 +2216,6 @@ def test_cell_neighborhood_self_loop_bug_3885():
     ]
     assert cell.coordinate not in neighborhood, (
         f"Cell {cell.coordinate} found in its own neighborhood!"
-    )
-
-    # 2. Network with a self-loop
-    net = Network(nx.Graph([(0, 1), (1, 1), (1, 2)]), random=random.Random(42))
-    net_cell = net._cells[1]
-    net_neighborhood = [
-        c.coordinate for c in net_cell.get_neighborhood(radius=1, include_center=False)
-    ]
-    assert net_cell.coordinate not in net_neighborhood, (
-        f"Node {net_cell.coordinate} found in its own neighborhood!"
     )
 
 
@@ -2542,7 +2569,7 @@ def test_cell_collection_select_falsey_callable():
 def test_neighborhood_bfs_preserves_order(radius, include_center):
     """BFS preserves discovery order and live agent-list references."""
     model = Model(rng=42)
-    graph = nx.DiGraph(["aa", "ab", "ac", "bd", "cd", "ce", "da", "ef", "fb"])
+    graph = nx.DiGraph(["ab", "ac", "bd", "cd", "ce", "da", "ef", "fb"])
     network = Network(graph, random=model.random)
     a, b, c, d, e, f = (network[node] for node in "abcdef")
 

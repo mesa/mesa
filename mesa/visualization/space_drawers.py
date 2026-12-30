@@ -536,6 +536,8 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         y_margin = 0.5 * size
 
         self.hexagons = self._get_hexmesh(size)
+        # The grid doesn't change, so its edges are only computed once
+        self.edges = self._get_unique_edges()
         vertices = np.concatenate(self.hexagons)
         x_min, y_min = vertices.min(axis=0)
         x_max, y_max = vertices.max(axis=0)
@@ -624,8 +626,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
-        edges = self._get_unique_edges()
-        ax.add_collection(LineCollection(list(edges), **line_kwargs))
+        ax.add_collection(LineCollection(list(self.edges), **line_kwargs))
         return ax
 
     def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
@@ -661,9 +662,7 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         chart_props.update(draw_chart_kwargs)
 
         edge_data = []
-        edges = self._get_unique_edges()
-
-        for i, edge_tuple in enumerate(edges):
+        for i, edge_tuple in enumerate(self.edges):
             p1, p2 = edge_tuple
             edge_data.append({"edge_id": i, "point_order": 0, "x": p1[0], "y": p1[1]})
             edge_data.append({"edge_id": i, "point_order": 1, "x": p2[0], "y": p2[1]})
