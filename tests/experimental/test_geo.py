@@ -3,7 +3,9 @@
 import copy
 import pickle
 import random
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 shapely = pytest.importorskip("shapely")
@@ -14,7 +16,7 @@ from shapely import LineString, Point, box  # noqa: E402
 from mesa import Agent, Model  # noqa: E402
 from mesa.exceptions import SpaceException  # noqa: E402
 from mesa.experimental.continuous_space import ContinuousSpace  # noqa: E402
-from mesa.experimental.geo import PolygonSpace  # noqa: E402
+from mesa.experimental.geo import PolygonSpace, Raster  # noqa: E402
 from mesa.experimental.locations import CellLocation, ContinuousLocation  # noqa: E402
 
 RD = "EPSG:28992"
@@ -210,3 +212,100 @@ def test_copy(duplicate):
     other.districts[2].people = 9
     assert not model.districts[2].agents
     assert model.districts[2].people == 3
+
+
+@pytest.fixture
+def dataset(request):
+    """An open rasterio dataset of 3 by 4 with a missing value in the last cell."""
+    dtype = getattr(request, "param", "float32")
+    pytest.importorskip("rasterio")
+    from rasterio.io import MemoryFile  # noqa: PLC0415
+    from rasterio.transform import from_origin  # noqa: PLC0415
+
+    values = np.arange(12, dtype=dtype).reshape(3, 4)
+    values[2, 3] = -9999
+    with MemoryFile() as file:
+        with file.open(
+            driver="GTiff",
+            height=3,
+            width=4,
+            count=1,
+            dtype=dtype,
+            crs=RD,
+            nodata=-9999,
+            transform=from_origin(100, 250, 10, 20),
+        ) as writer:
+            writer.write(values, 1)
+        with file.open() as reader:
+            yield reader
+
+
+def test_raster_matches_rasterio(dataset):
+    """A raster and its grid have the values and positions that rasterio gives."""
+    raster = Raster.from_dataset(dataset, "elevation")
+    rng = np.random.default_rng(0)
+    points = rng.uniform(*raster.bounds.T, (500, 2))
+    expected = np.array([v[0] for v in dataset.sample(points)])
+    expected[expected == -9999] = np.nan
+    np.testing.assert_array_equal(raster.sample("elevation", points), expected)
+
+    grid = raster.to_grid(random=random.Random(1))
+    for point, value in zip(points, expected, strict=True):
+        np.testing.assert_equal(grid.find_nearest_cell(point).elevation, value)
+    for cell in grid:
+        x, y = cell.coordinate
+        np.testing.assert_allclose(cell.position, dataset.xy(2 - y, x))
+    grid[0, 0].elevation = 99
+    assert raster["elevation"][0, 0] != 99  # the grid has its own copy
+
+
+@pytest.mark.parametrize("dataset", ["int16"], indirect=True)
+def test_raster_missing_integers(dataset):
+    """A missing integer needs a value, so that its code isn't used as a real one."""
+    with pytest.raises(ValueError, match="'elevation' has missing values"):
+        Raster.from_dataset(dataset, "elevation")
+    raster = Raster.from_dataset(dataset, "elevation", fill=0)
+    assert raster["elevation"][3, 0] == 0
+    assert raster["elevation"].dtype == np.int16
+
+
+def test_raster_edges(dataset):
+    """The upper edge belongs to the last cell, and other points outside raise."""
+    raster = Raster.from_dataset(dataset, "elevation")
+    assert raster.sample("elevation", (140, 250)) == 3
+    for point in ((99.9, 200), (140.1, 200), (np.nan, 200)):
+        with pytest.raises(ValueError, match="outside the raster"):
+            raster.sample("elevation", point)
+
+
+def test_raster_arguments(dataset):
+    """Wrong names, a contradicting CRS, a flipped file and wrong arrays raise."""
+    with pytest.raises(ValueError, match="2 names for 1 bands"):
+        Raster.from_dataset(dataset, "a", "b")
+    with pytest.raises(ValueError, match="doesn't reproject"):
+        Raster.from_dataset(dataset, "a", crs="EPSG:4326")
+    south_up = SimpleNamespace(a=1, b=0, d=0, e=1)
+    with pytest.raises(ValueError, match="rotated or flipped"):
+        Raster.from_dataset(SimpleNamespace(count=1, crs=None, transform=south_up), "a")
+    with pytest.raises(ValueError, match="same shape"):
+        Raster({"a": np.zeros((2, 2)), "b": np.zeros((3, 2))})
+
+
+def test_raster_grid_follows_point(dataset):
+    """The CRS of rasterio, pyproj and text can be compared with each other."""
+
+    class Drop(Agent):
+        position = ContinuousLocation("area")
+        cell = CellLocation("grid", follows=position)
+
+    raster = Raster.from_dataset(dataset, "elevation")
+    for crs in (RD, gpd.GeoSeries(crs=RD).crs, raster.crs):
+        model = Model(rng=1)
+        model.grid = raster.to_grid(random=model.random)
+        model.area = ContinuousSpace(raster.bounds, crs=crs, random=model.random)
+        drop = Drop(model)
+        drop.position = (125, 240)
+        assert drop.cell.coordinate == (2, 2)
+    model.area = ContinuousSpace(raster.bounds, crs="EPSG:4326", random=model.random)
+    with pytest.raises(ValueError, match="different coordinate"):
+        Drop(model).position = (125, 240)
