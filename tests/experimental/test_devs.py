@@ -111,7 +111,7 @@ def test_devs_simulator():
     # setup with time advanced
     simulator = DEVSimulator()
     model = Model()
-    model.time = 1.0  # Advance time before setup
+    model.run_for(1)  # Advance time before setup
     with pytest.raises(ValueError):
         simulator.setup(model)
 

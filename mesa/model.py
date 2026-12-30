@@ -45,6 +45,22 @@ RNGLike = np.random.Generator | np.random.BitGenerator
 _mesa_logger = create_module_logger()
 
 
+class _ModelTime(Observable):
+    """The time of a model. Only Mesa sets it, so it warns when a model does."""
+
+    def __set__(self, instance: Model, value: float) -> None:
+        """Set the time, and warn that it is Mesa's own clock."""
+        warnings.warn(
+            "Setting model.time is deprecated and will raise an error in Mesa 4.0. "
+            "It is Mesa's own clock, so setting it can skip steps. If your model keeps "
+            "its own time, use another name for it, such as self.hours. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#model-time-can-t-be-set",
+            FutureWarning,
+            stacklevel=2,
+        )
+        super().__set__(instance, value)
+
+
 # TODO: We can add `= Scenario` default type when Python 3.13+ is required
 class Model[A: Agent, S: Scenario](HasObservables):
     """Base class for models in the Mesa ABM library.
@@ -62,6 +78,7 @@ class Model[A: Agent, S: Scenario](HasObservables):
         steps: the number of times `model.step()` has been called.
         time: the current simulation time. Automatically increments by 1.0
               with each step unless controlled by a discrete event simulator.
+              Setting it is deprecated, use another name for a time of your own.
         random: a seeded python.random number generator.
         rng: a seeded numpy.random.Generator
         scenario: the scenario instance containing model parameters
@@ -75,7 +92,7 @@ class Model[A: Agent, S: Scenario](HasObservables):
 
     # fixme how can we declare that "agents" is observable?
     time = (
-        Observable()
+        _ModelTime()
     )  # we can now just subscribe to change events on the observable time
 
     @property
@@ -119,7 +136,7 @@ class Model[A: Agent, S: Scenario](HasObservables):
         super().__init__(*args, **kwargs)
         self.running: bool = True
         self.steps: int = 0
-        self.time: float = 0.0
+        self._set_time(0.0)
         self.agent_id_counter: int = 1
 
         # Track if a simulator is controlling time
@@ -225,13 +242,20 @@ class Model[A: Agent, S: Scenario](HasObservables):
                 break
 
             if event.time <= until:
-                self.time = float(event.time)
+                self._set_time(float(event.time))
                 event.execute()
             else:
                 self._event_list.add_event(event)
                 break
 
-        self.time = float(until)
+        self._set_time(float(until))
+
+    def _set_time(self, time: float) -> None:
+        """Move the clock, without the warning for a model that sets it itself."""
+        if type(self).time is Model.time:
+            Observable.__set__(Model.time, self, time)
+        else:  # a subclass defines its own time
+            self.time = time
 
     def _do_step(self) -> None:
         """Execute one step. Rescheduling is handled by the EventGenerator."""
