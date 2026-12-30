@@ -142,3 +142,10 @@ class WolfSheep(Model):
 
         # Collect data
         self.datacollector.collect(self)
+
+        # As in NetLogo, stop when all animals are dead, or when there are no wolves
+        # left and the sheep have taken over
+        n_wolves = len(self.agents_by_type[Wolf])
+        n_sheep = len(self.agents_by_type[Sheep])
+        if n_wolves == 0 and (n_sheep == 0 or n_sheep > 10_000):
+            self.stop()
