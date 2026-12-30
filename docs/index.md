@@ -1,106 +1,69 @@
 # Mesa: Agent-based modeling in Python
 
-```{image} https://joss.theoj.org/papers/10.21105/joss.07668/status.svg
-:target: https://doi.org/10.21105/joss.07668
-```
+Mesa is an open-source Python library for agent-based modeling (ABM): simulating how the actions and interactions of individual agents, such as people, animals or companies, shape a complex system. Build models from modular core components like spatial grids, agent activation and event scheduling, or your own implementations, visualize them in your browser, and analyze the results with Python's data analysis tools.
 
-```{image} https://github.com/mesa/mesa/workflows/build/badge.svg
-:target: https://github.com/mesa/mesa/actions
-```
+Our goal is to make simulations accessible to everyone, so humanity can more effectively understand and solve complex problems.
 
-```{image} https://codecov.io/gh/mesa/mesa/branch/main/graph/badge.svg
-:target: https://codecov.io/gh/mesa/mesa
-```
+![The Wolf-Sheep model running in the browser, with controls, the meadow and a population plot](images/wolf_sheep.png)
 
-```{image} https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json
-:target: https://github.com/astral-sh/ruff
-```
+## Where to start
 
-```{image} https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white
-:target: https://discord.gg/UUGJvdtEJu
-```
+| You want to | Go to |
+|---|---|
+| Try Mesa without installing it | [Online demo](https://mesa.readthedocs.io/latest/demo/) |
+| Build your first model | [First model tutorial](tutorials/0_first_model) |
+| Learn Mesa step by step | [Getting started](getting_started) |
+| See what Mesa can do | [Overview](overview) |
+| Start from an existing model | [Examples](examples), and more in [mesa-examples](https://github.com/mesa/mesa-examples) |
+| Look up a class or method | [API documentation](apis/api_main) |
+| See what's new in each version | [Releases](https://github.com/mesa/mesa/releases) |
+| Upgrade to a new major version | [Migration guide](migration_guide) |
+| Use GIS data or scale up | [Mesa extensions](mesa_extension) |
+| Ask a question | [GitHub Discussions](https://github.com/mesa/mesa/discussions) or [Discord](https://discord.gg/UUGJvdtEJu) |
+| Report a bug | [Issue tracker](https://github.com/mesa/mesa/issues) |
+| Contribute to Mesa | [Contributing guide](https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md) and [developer guide](development/index) |
 
-[Mesa] is an Apache2 licensed agent-based modeling (or ABM) framework in Python.
+## Installation options
 
-Mesa allows users to quickly create agent-based models using built-in core components (such as spatial grids and agent schedulers) or customized implementations; visualize them using a browser-based interface; and analyze their results using Python's data analysis tools. Mesa's goal is to make simulations accessible to everyone, so humanity can more effectively understand and solve complex problems.
-
-![A screenshot of the Wolf Sheep model in Mesa|100%](images/wolf_sheep.png)
-*A visualisation of the Wolf Sheep model build with Mesa. An online demo is [available here](https://py.cafe/app/EwoutH/mesa-solara-basic-examples).*
-
-## Features
-
-- Built-in core modeling components
-- Flexible agent and model management through AgentSet
-- Browser-based Solara visualization
-- Built-in tools for data collection and analysis
-- Example model library
-
-## Using Mesa
-### Installation Options
-To install our latest stable Mesa 3 release, run:
+Install the latest stable release with the recommended dependencies for visualization and networks:
 
 ```bash
-pip install -U mesa
-```
-Development of Mesa 4 has started. To install our latest Mesa 4 pre-release, use:
-```bash
-pip install -U --pre mesa
-```
-To also install our recommended dependencies:
-```bash
-pip install -U mesa[rec]
+pip install -U "mesa[rec]"
 ```
 
-The `[rec]` option installs additional recommended dependencies needed for visualization, plotting, and network modeling capabilities.
-
-On a Mac, this command might cause an error stating `zsh: no matches found: mesa[rec]`.
-In that case, change the command to `pip install -U "mesa[rec]"`.
-
-If the sidebar or fullscreen mode of a visualization doesn't work in a Jupyter notebook, install the Vue 2 versions of `ipyvue` and `ipyvuetify`: `pip install -U "ipyvue<3" "ipyvuetify<3"`. Solara doesn't fully support their Vue 3 versions yet ([solara#1293](https://github.com/widgetti/solara/pull/1293)).
-
-Furthermore, if you are using `nix`, Mesa comes with a flake with devShells and a runnable app:
+Then open an example model in your browser:
 
 ```bash
-nix run github:project-mesa/mesa # for default Python shell
+solara run mesa.examples.advanced.wolf_sheep.app
 ```
 
-For development shell, clone the repository and run the following command from
-repository root:
+Mesa requires Python 3.12 or newer. To install only the core, use `pip install -U mesa`. You can also add only `[viz]` or only `[network]`.
+
+To try the latest pre-release, use:
 
 ```bash
-nix develop .#uv2nix # pure shell
+pip install -U "mesa[rec]>=4.0.0a0"
 ```
 
-### Resources
+The [stable docs](https://mesa.readthedocs.io/stable/) describe the latest stable release, and the [latest docs](https://mesa.readthedocs.io/latest/) describe the development version.
 
-For help getting started with Mesa, check out these resources:
+To try an unreleased change, install a branch from GitHub:
 
-- [Getting started] - Learn about Mesa's core concepts and components
-- [Migration Guide] - Upgrade to Mesa 3.0
-- [Mesa Examples] - Browse user-contributed models and implementations
-- [Mesa releases] - Check what's new in the latest Mesa version
-- [Mesa Extensions] - Overview of mesa's Extensions
-- [GitHub Discussions] - Ask questions and discuss Mesa
-- [Discord] - Real-time chat with the Mesa community
+```bash
+pip install -U "mesa[rec] @ git+https://github.com/mesa/mesa@main"
+```
 
-### Development and Support
+Replace `mesa/mesa` and `main` to use a fork or another branch.
 
-Mesa is an open source project and welcomes contributions:
+If the sidebar or fullscreen mode of a visualization doesn't work in a Jupyter notebook, update Solara to 1.66.4 or newer: `pip install -U solara`.
 
-- [GitHub Repository] - Access the source code
-- [Issue Tracker] - Report bugs or suggest features
-- [Contributors Guide] - Learn how to contribute
-- [Developer Guide] - How we work: design principles, standards, review and past decisions
-- [GSoC at Mesa — Candidates Guide] - For candidates interested in participating in the Google Summer of Code at Mesa
+## Citing Mesa
 
-### Citing Mesa
+If you use Mesa in your research, please cite our article in the Journal of Open Source Software:
 
-To cite Mesa in your publication, you can refer to our peer-reviewed article in the Journal of Open Source Software (JOSS):
-- ter Hoeven, E., Kwakkel, J., Hess, V., Pike, T., Wang, B., rht, & Kazil, J. (2025). Mesa 3: Agent-based modeling with Python in 2025. Journal of Open Source Software, 10(107), 7668. https://doi.org/10.21105/joss.07668
+> ter Hoeven, E., Kwakkel, J., Hess, V., Pike, T., Wang, B., rht, & Kazil, J. (2025). Mesa 3: Agent-based modeling with Python in 2025. *Journal of Open Source Software*, 10(107), 7668. https://doi.org/10.21105/joss.07668
 
-Our [CITATION.cff](https://github.com/mesa/mesa/blob/main/CITATION.cff) can be used to generate APA, BibTeX and other citation formats.
-
-The original Mesa conference paper from 2015 is [available here](http://conference.scipy.org.s3-website-us-east-1.amazonaws.com/proceedings/scipy2015/jacqueline_kazil.html).
+Our [CITATION.cff](https://github.com/mesa/mesa/blob/main/CITATION.cff) can be used to generate APA, BibTeX and other formats. The original Mesa conference paper from 2015 is [available here](http://conference.scipy.org.s3-website-us-east-1.amazonaws.com/proceedings/scipy2015/jacqueline_kazil.html).
 
 ```{toctree}
 :hidden: true
@@ -120,18 +83,3 @@ Developer guide <development/index>
 - {ref}`genindex`
 - {ref}`modindex`
 - {ref}`search`
-
-[contributors guide]: https://github.com/mesa/mesa/blob/main/CONTRIBUTING.md
-[developer guide]: development/index
-[GSoC at Mesa — Candidates Guide]: GSoC.md
-[github repository]: https://github.com/mesa/mesa/
-[github discussions]: https://github.com/mesa/mesa/discussions
-[Mesa releases]: https://github.com/mesa/mesa/releases
-[issue tracker]: https://github.com/mesa/mesa/issues
-[discord]: https://discord.gg/UUGJvdtEJu
-[mesa]: https://github.com/mesa/mesa/
-[mesa overview]: overview
-[mesa examples]: https://mesa.readthedocs.io/stable/examples.html
-[migration guide]: migration_guide
-[Getting started]: getting_started
-[Mesa Extensions]: mesa_extension.md

@@ -1,6 +1,6 @@
 import solara
 
-from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
+from mesa.examples.advanced.wolf_sheep.agents import Animal, GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheep, WolfSheepScenario
 from mesa.visualization import (
     CommandConsole,
@@ -32,6 +32,13 @@ def wolf_sheep_portrayal(agent):
         else:
             portrayal.update(("color", "tab:brown"))
         portrayal.update(("marker", "s"), ("size", 125), ("zorder", 1))
+
+    if isinstance(agent, Animal):
+        # Draw animals at their exact position in the meadow, not in the middle of
+        # their grid cell. On the plot, cell (0, 0) goes from -0.5 to 0.5.
+        grid = agent.model.grid
+        x, y = (agent.position - grid.origin) / grid.cell_size - 0.5
+        portrayal.update(("x", x), ("y", y))
 
     return portrayal
 
@@ -95,14 +102,22 @@ def lineplot_component(model):
     return plot(model)
 
 
-model = WolfSheep(scenario=WolfSheepScenario(rng=42))
-renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(wolf_sheep_portrayal)
-renderer.render()
-renderer.post_process = post_process_space
+def create_model(**params):
+    return WolfSheep(scenario=WolfSheepScenario(**params))
+
+
+def create_renderer(model):
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        wolf_sheep_portrayal
+    )
+    renderer.render()
+    renderer.post_process = post_process_space
+    return renderer
+
 
 page = SolaraViz(
-    model,
-    renderer,
+    create_model,
+    create_renderer,
     components=[lineplot_component, CommandConsole],
     model_params=model_params,
     name="Wolf Sheep",
