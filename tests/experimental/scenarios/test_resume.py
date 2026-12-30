@@ -325,6 +325,7 @@ def test_resume_with_used_generator(new_store):
     ("config", "match"),
     [
         (_Config(_RandomModel, until=4), "until was 3 and is now 4"),
+        (_Config(_RandomModel, until=3.0), "until was 3 and is now 3.0"),
         (_Config(_DummyModel, until=3), "model_class"),
         (RunConfiguration(_RandomModel, until=3), "class was '_Config'"),
         (_Config(_RandomModel, until=3, model_kwargs={"a": 1}), "model_kwargs"),
@@ -597,3 +598,20 @@ def test_resume_only_checks_scenarios_that_run(tmp_path):
             assert dict(scenario) == {"x": scenario.x} | (
                 {} if finished else {"roads": []}
             )
+
+
+def test_resume_keeps_a_field_without_init(tmp_path):
+    """Its saved value is used, so its factory isn't called again."""
+    values = [5]  # a second call fails, like a file that is gone
+
+    class City(Scenario):
+        x: int = 1
+        size: int = dataclasses.field(default_factory=values.pop, init=False)
+
+    with DiskStore(tmp_path / "store") as store:
+        store.write_scenarios([City(rng=42)], _config())
+    with DiskStore.from_directory(tmp_path / "store", City) as store:
+        resume_scenarios(_config(), store)
+
+        assert len(store.succeeded()) == 1
+        assert [dict(item) for item in store.read_scenarios()] == [{"x": 1, "size": 5}]

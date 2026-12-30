@@ -385,6 +385,8 @@ class Scenario:
         for f in fields:
             if f.name in given:
                 parameters[f.name] = given[f.name]
+            elif f.name in self.__dict__:  # a copy or a loaded scenario has it already
+                parameters[f.name] = self.__dict__[f.name]
             elif f.default is not dataclasses.MISSING:
                 parameters[f.name] = f.default
             elif f.default_factory is not dataclasses.MISSING:
@@ -408,11 +410,12 @@ class Scenario:
         accepted = {f.name for f in fields if f.init} if fields else set(parameters)
         # A scenario that was saved earlier can have a seed, which did nothing
         accepted.discard("seed")
-        scenario = cls(
+        scenario = cls.__new__(cls)
+        # Before __init__, so that it doesn't make new values for those it can't accept
+        scenario.__dict__.update(parameters)
+        scenario.__init__(
             **{k: v for k, v in parameters.items() if k in accepted}, **kwargs
         )
-        for name, value in parameters.items():
-            scenario.__dict__.setdefault(name, value)
         return scenario
 
     def _check_loaded(self):
@@ -709,6 +712,9 @@ class Scenario:
         Returns:
            a list of scenario instances
 
+        Raises:
+            ValueError: if a Series has no name or column names are duplicated.
+
         Notes:
             Each row becomes a scenario whose scenario_id is the row's position,
             counting from 0 in every call. Its replications share that
@@ -723,6 +729,12 @@ class Scenario:
                     "A Series passed to from_dataframe must have a name to use as the parameter name."
                 )
             experiments = experiments.to_frame()
+
+        duplicated = experiments.columns[experiments.columns.duplicated()]
+        if not duplicated.empty:
+            raise ValueError(
+                f"Duplicate column/parameter names: {duplicated.unique().tolist()}"
+            )
 
         scenarios = []
 
@@ -760,6 +772,10 @@ class Scenario:
 
         Returns:
            a list of scenario instances
+
+        Raises:
+            ValueError: if the array shape does not match parameter_names, or
+                parameter_names contains duplicates.
 
         Notes:
             Scenario ids are handed out as in from_dataframe: each row's

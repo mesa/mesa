@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import pathlib
 import sqlite3
@@ -180,6 +181,7 @@ class Recorder(BaseRecorder):
             names = [dataset_name]
 
         for name in names:
+            self._store_pending(name)
             storage = self.storage[name]
             storage.blocks.clear()
             storage.total_rows = 0
@@ -398,6 +400,10 @@ class _DataFile(ABC):
             self._remove_last()
             self.last_time = None
 
+    def choose_buffer_size(self) -> int:
+        """Return after how many rows to write, if the user didn't choose."""
+        return 1000
+
     def write(self) -> None:
         """Write the buffer to the file. If that fails, the buffer stays as it was."""
         if not self.buffer:
@@ -458,6 +464,7 @@ class _FileRecorder(_OutputRecorder):
         model: Model,
         output_dir: str | os.PathLike = ".",
         if_exists: IfExists = "fail",
+        buffer_size: int | None = None,
     ):
         """Initialize the recorder.
 
@@ -467,10 +474,14 @@ class _FileRecorder(_OutputRecorder):
             if_exists: what ``record`` does if there is already a file for the
                 dataset. ``"fail"`` raises a ``ValueError``, ``"replace"`` replaces
                 the file right away.
+            buffer_size: write the rows of a dataset once there are this many. Until
+                then they are only in memory, and lost if Python gets killed. ``None``
+                lets the recorder decide: every 1,000 rows, and less often for a large
+                Parquet file.
         """
         self.output_dir = pathlib.Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.buffer_size = 1000
+        self.buffer_size = buffer_size
         self._files: dict[str, _DataFile] = {}
         super().__init__(model, if_exists)
         # Write what is still buffered when the recorder is collected or Python exits.
@@ -501,7 +512,10 @@ class _FileRecorder(_OutputRecorder):
             file.remove(time)
         if snapshot.num_rows > 0:
             file.add(time, snapshot)
-        if file.buffered_rows >= self.buffer_size:
+        buffer_size = self.buffer_size
+        if buffer_size is None:
+            buffer_size = file.choose_buffer_size()
+        if file.buffered_rows >= buffer_size:
             file.write()
 
     def _read_table(self, name: str) -> pa.Table:
@@ -521,6 +535,7 @@ class _FileRecorder(_OutputRecorder):
         """
         self._check_open()
         for name in self._find_names(dataset_name):
+            self._store_pending(name)
             self._files[name].clear(self._get_schema(name))
 
     def summary(self) -> dict[str, Any]:
@@ -549,6 +564,22 @@ def _write_buffers(files: dict[str, _DataFile]) -> None:
         # The folder may be gone by now, or the file may belong to a newer recorder
         with contextlib.suppress(OSError, RuntimeError):
             file.write()
+
+
+def _to_json(row: dict[str, Any]) -> str:
+    """Write a row as JSON, with infinite floats as "Infinity" and "-Infinity"."""
+    try:
+        return json.dumps(row, allow_nan=False)
+    except ValueError:  # JSON has no infinity
+        return json.dumps(
+            {
+                name: ("Infinity" if value > 0 else "-Infinity")
+                if isinstance(value, float) and math.isinf(value)
+                else value
+                for name, value in row.items()
+            },
+            allow_nan=False,
+        )
 
 
 class _JSONFile(_DataFile):
@@ -583,7 +614,7 @@ class _JSONFile(_DataFile):
         separator = b",\n" if self.written_rows else b"\n"
         parts = []
         for snapshot in snapshots:
-            rows = b",\n".join(json.dumps(row).encode() for row in snapshot.to_pylist())
+            rows = b",\n".join(_to_json(row).encode() for row in snapshot.to_pylist())
             parts.append(separator + rows)
             separator = b",\n"
         start = self._size - len(self._END)
@@ -625,13 +656,13 @@ class _JSONFile(_DataFile):
 
     def read(self, schema: pa.Schema) -> pa.Table:
         rows = json.loads(self.path.read_bytes())
-        return pa.Table.from_arrays(
-            [
-                pa.array([row[field.name] for row in rows], type=field.type)
-                for field in schema
-            ],
-            schema=schema,
-        )
+        columns = []
+        for column in schema:
+            values = [row[column.name] for row in rows]
+            if pa.types.is_floating(column.type):
+                values = [float(v) if isinstance(v, str) else v for v in values]
+            columns.append(pa.array(values, type=column.type))
+        return pa.Table.from_arrays(columns, schema=schema)
 
 
 class JSONRecorder(_FileRecorder):
@@ -639,11 +670,14 @@ class JSONRecorder(_FileRecorder):
 
     A file holds a list of rows, each with its ``time``, such as
     ``{"time": 0.0, "unique_id": 1, "wealth": 5}``. Missing values are ``null``.
+    JSON has no infinity, so infinite floats are the text ``"Infinity"`` and
+    ``"-Infinity"``. ``to_pandas()`` turns them back into floats.
 
     ``pd.read_json(path)`` guesses the types of the columns, so the text ``"01"``
     becomes the number 1, and it can round the last digits of a float. To get the
     values as they were recorded, use ``pd.read_json(path, dtype=False,
-    precise_float=True)``. pandas 2 also needs ``convert_dates=False``.
+    precise_float=True)``. pandas 2 also needs ``convert_dates=False``. With
+    ``dtype=False``, infinite values stay text.
 
     ``record`` creates the file, and raises if there is already one, so give every run
     its own ``output_dir``. Rows are written in batches. After the run, call
@@ -667,6 +701,10 @@ class _ParquetFile(_DataFile):
 
     def _write_empty(self, path: pathlib.Path, schema: pa.Schema) -> None:
         self._write_table(schema.empty_table(), path)
+
+    def choose_buffer_size(self) -> int:
+        # The whole file is written again, so do that less often as it grows
+        return max(super().choose_buffer_size(), self.written_rows // 4)
 
     def _append(self, snapshots: list[Snapshot]) -> None:
         table = _concat_snapshots(snapshots)
@@ -713,10 +751,12 @@ class ParquetRecorder(_FileRecorder):
     """Store collected data in Parquet files, one for every dataset.
 
     ``record`` creates the file, and raises if there is already one, so give every run
-    its own ``output_dir``. Rows are written in batches. After the run, call
-    :meth:`close` or use the recorder in a ``with`` block to have all of them in the
-    file. If something else changes the file, using the dataset raises a
-    ``RuntimeError``.
+    its own ``output_dir``. Rows are written in batches, which get larger with the
+    file: up to a fifth of the rows can still be in memory. Set ``buffer_size`` to
+    write after a fixed number of rows. That makes a long run slower, because the
+    whole file is written each time. After the run, call :meth:`close` or use the
+    recorder in a ``with`` block to have all rows in the file. If something else
+    changes the file, using the dataset raises a ``RuntimeError``.
     """
 
     _file_class = _ParquetFile
@@ -881,6 +921,8 @@ class SQLRecorder(_OutputRecorder):
 
     def query(self, sql: str) -> pd.DataFrame:
         """Execute custom SQL query."""
+        for name in self._recordings:
+            self._store_pending(name)
         return pd.read_sql(sql, self.conn)
 
     def clear(self, dataset_name: str | None = None) -> None:
@@ -890,6 +932,8 @@ class SQLRecorder(_OutputRecorder):
         """
         self._check_open()
         names = self._find_names(dataset_name)
+        for name in names:
+            self._store_pending(name)
         with self.conn:
             self.conn.execute("BEGIN IMMEDIATE")
             for name in names:

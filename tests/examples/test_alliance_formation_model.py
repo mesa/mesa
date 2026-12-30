@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import combinations
+
 import solara
 from solara.widgets import VegaLite
 
@@ -63,13 +65,20 @@ def test_alliance_model_forms_higher_level_alliances():
     assert sum(agent.level == 2 for agent in model.agents) == 1
 
 
-def test_alliance_model_step_forms_disjoint_alliances():
-    """Each agent joins at most one alliance per step in MultiLevelAllianceModel."""
+def test_alliance_model_step_pairs_agents():
+    """Each agent joins at most one alliance, and no two agents left over would gain."""
     model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=0))
     model.run_for(1)
 
     for agent in model.agents:
         assert len(model.meta_agents.groups_of(agent)) <= 1
+
+    unallied = [
+        agent
+        for agent in model.agents
+        if agent.level == 0 and not model.meta_agents.groups_of(agent)
+    ]
+    assert not any(map(model.calculate_shapley_value, combinations(unallied, 2)))
 
 
 def test_alliance_plot_network_wraps_and_renders_edges():
@@ -85,6 +94,9 @@ def test_alliance_plot_network_wraps_and_renders_edges():
         spec = chart.spec
         assert (spec["width"], spec["height"]) == (460, 360)
         assert len(spec["layer"]) == 3
+        # The size of a level doesn't depend on the levels that exist now
+        assert spec["layer"][1]["encoding"]["size"]["field"] == "level"
+        assert spec["layer"][1]["encoding"]["size"]["scale"]["domain"] == [0, 6]
 
         node_rows = next(
             rows for rows in spec["datasets"].values() if rows and "level" in rows[0]
