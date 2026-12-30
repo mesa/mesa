@@ -1134,9 +1134,11 @@ class StoppingModel(Model):
 @pytest.mark.parametrize("record_at_stop", [False, True])
 @pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
 def test_stop_between_recording_times(recorder_cls, tmp_path, record_at_stop):
-    """A stop records nothing between recording times, for any kind of state.
+    """A stop keeps the rows a table got after the last recording time.
 
-    Calling record_now before the stop does, also for every kind of state.
+    The state gets no snapshot between recording times, unless record_now is
+    called before the stop. A table keeps its rows either way, under the time
+    the run stopped at, so the two cases record the same table.
     """
     model = StoppingModel(recorder_cls, tmp_path, stop_at=3.5)
     model.record_at_stop = record_at_stop
@@ -1146,8 +1148,93 @@ def test_stop_between_recording_times(recorder_cls, tmp_path, record_at_stop):
     datasets = model.recorder.datasets
     assert datasets["state"].to_pandas()["time"].tolist() == [0, 1, 2, 3, *last]
     events = datasets["events"].to_pandas()
-    assert events["what"].tolist() == [1, 2, 3, *last]
-    assert events["time"].tolist() == [1, 2, 3, *last]
+    assert events["what"].tolist() == [1, 2, 3, 3.5]
+    assert events["time"].tolist() == [1, 2, 3, 3.5]
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_kept_at_a_stop_without_a_clear_schedule(recorder_cls, tmp_path):
+    """A table that is never cleared keeps the rows it got before a fractional stop."""
+
+    class OpenTableModel(Model):
+        """Add a row each step, and one more when the run stops at 2.25."""
+
+        def __init__(self, output_dir):
+            super().__init__(rng=42)
+            self.events = self.states.track_table(
+                "events", ["what"], clear_schedule=None
+            )
+            kwargs = {
+                JSONRecorder: {"output_dir": output_dir},
+                ParquetRecorder: {"output_dir": output_dir},
+            }.get(recorder_cls, {})
+            self.recorder = recorder_cls(self, **kwargs)
+            self.recorder.record(self.events, interval=1)
+            self.schedule_event(self._stop, at=2.25)
+
+        def step(self):
+            """Add a row for this step."""
+            self.events.add_row({"what": self.time})
+
+        def _stop(self):
+            """Add a row at the stop time and end the run."""
+            self.events.add_row({"what": self.time})
+            self.stop()
+
+    model = OpenTableModel(tmp_path)
+    model.run_until(5)
+
+    df = model.recorder.datasets["events"].to_pandas()
+    # the table is never cleared, so each recording holds every row so far,
+    # and the one at the stop time holds the row that the stop added
+    assert df["time"].tolist() == [1, 2, 2, 2.25, 2.25, 2.25]
+    assert df["what"].tolist() == [1, 1, 2, 1, 2, 2.25]
+
+
+@pytest.mark.parametrize(
+    ("policy", "expected_times", "expected_rows"),
+    [
+        ({"start_time": 5}, [], []),  # the stop is before the first time
+        ({"end_time": 2}, [1, 2], [1, 2]),  # the row at the stop is after end_time
+    ],
+)
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_table_rows_at_a_stop_outside_the_recording_window(
+    recorder_cls, tmp_path, policy, expected_times, expected_rows
+):
+    """A stop before start_time or after end_time records no rows."""
+
+    class WindowModel(Model):
+        """Add a row each step, and one more when the run stops at 3.5."""
+
+        def __init__(self, output_dir):
+            super().__init__(rng=42)
+            self.events = self.states.track_table(
+                "events", ["what"], clear_schedule=Schedule(interval=1)
+            )
+            kwargs = {
+                JSONRecorder: {"output_dir": output_dir},
+                ParquetRecorder: {"output_dir": output_dir},
+            }.get(recorder_cls, {})
+            self.recorder = recorder_cls(self, **kwargs)
+            self.recorder.record(self.events, **policy)
+            self.schedule_event(self._stop, at=3.5)
+
+        def step(self):
+            """Add a row for this step."""
+            self.events.add_row({"what": self.time})
+
+        def _stop(self):
+            """Add a row at the stop time and end the run."""
+            self.events.add_row({"what": self.time})
+            self.stop()
+
+    model = WindowModel(tmp_path)
+    model.run_until(5)
+
+    df = model.recorder.datasets["events"].to_pandas()
+    assert df["time"].tolist() == expected_times
+    assert df["what"].tolist() == expected_rows
 
 
 @pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
