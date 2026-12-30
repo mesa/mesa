@@ -166,7 +166,7 @@ The `time` column holds the time of the recording. If you need the time at which
 
 A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. The other recorders always store the whole run, so they don't have this argument. The number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, let the model record when it sends the `RUN_ENDED` signal. This also works with `run_scenarios`:
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. A table also keeps the rows it got after the last recording time, under the time the run stopped at, so the end of a table is not lost when the run stops between two recording times. To also keep the value of an agent or model state, let the model record when it sends the `RUN_ENDED` signal. This also works with `run_scenarios`:
 
 ```python
 from mesa.experimental.mesa_signals import ModelSignals
