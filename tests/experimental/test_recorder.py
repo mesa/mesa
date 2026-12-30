@@ -101,16 +101,14 @@ def test_record_takes_a_policy_or_its_arguments():
     """The policy of a dataset is a RecordingPolicy or built from its arguments."""
     model = MockModel(n=5)
     recorder = Recorder(model)
-    policy = RecordingPolicy(interval=3, start_time=10)
+    policy = RecordingPolicy(interval=3, start=10)
 
     from_policy = recorder.record(model.states["model_data"], policy=policy)
-    from_arguments = recorder.record(
-        model.states["agent_data"], interval=2, start_time=5
-    )
+    from_arguments = recorder.record(model.states["agent_data"], interval=2, start=5)
     default = recorder.record(model.states["numpy_data"])
 
     assert from_policy.policy is policy
-    assert from_arguments.policy == RecordingPolicy(interval=2, start_time=5)
+    assert from_arguments.policy == RecordingPolicy(interval=2, start=5)
     assert default.policy == RecordingPolicy()
 
 
@@ -148,13 +146,13 @@ def test_record_now_replaces_a_snapshot_at_the_same_time():
     assert dataset.to_pandas()["time"].value_counts().to_dict() == {0: 5, 1: 5, 2: 5}
 
 
-def test_manual_collect_before_start_time_keeps_the_schedule():
-    """collect() before start_time records once and leaves the schedule at start_time."""
+def test_manual_collect_before_start_keeps_the_schedule():
+    """collect() before start records once and leaves the schedule at start."""
     model = Model(rng=3)
     model.value = 4
     model.states.track_model("state", fields=["value"])
     recorder = Recorder(model)
-    recorder.record(model.states["state"], start_time=10, interval=5)
+    recorder.record(model.states["state"], start=10, interval=5)
 
     recorder.record_now()
     model.run_for(12)
@@ -877,7 +875,7 @@ def test_empty_recording_has_the_dataset_columns(tmp_path, recorder_class):
     """Without rows, also from a snapshot without agents, the columns are still there."""
     model = MockModel(n=2)
     recorder = _make_recorder(recorder_class, model, tmp_path)
-    recorder.record(model.states["model_data"], start_time=10)
+    recorder.record(model.states["model_data"], start=10)
     recorder.record(model.states["agent_data"])
     recorder.record(model.states["numpy_data"])
     model.remove_all_agents()
@@ -918,7 +916,7 @@ def test_run_ended_records_nothing_when_user_disables_dataset(tmp_path, recorder
     model = MockModel()
 
     recorder = _make_recorder(recorder_class, model, tmp_path)
-    recorder.record(model.states["model_data"], interval=5, end_time=13)
+    recorder.record(model.states["model_data"], interval=5, end=13)
     recorder.disable_dataset("model_data")
 
     model.run_for(12)
@@ -995,13 +993,13 @@ def test_numpy_agent_dataset_refuses_unsigned_values_beyond_int64():
 @pytest.mark.parametrize("recorder_class", RECORDERS)
 @pytest.mark.parametrize("run_method", ["run_for", "run_until"])
 @pytest.mark.parametrize("stop_time", [2, 10, 12])
-def test_run_ended_respects_start_time(tmp_path, recorder_class, run_method, stop_time):
+def test_run_ended_respects_start(tmp_path, recorder_class, run_method, stop_time):
     """Skip collection before warmup, and add no row when a run ends off schedule."""
     model = Model(rng=3)
     model.value = 4
     model.states.track_model("state", fields=["value"])
     recorder = _make_recorder(recorder_class, model, tmp_path)
-    recorder.record(model.states["state"], start_time=10, interval=5)
+    recorder.record(model.states["state"], start=10, interval=5)
 
     getattr(model, run_method)(stop_time)
     model.stop()
@@ -1020,14 +1018,14 @@ def test_run_ended_respects_start_time(tmp_path, recorder_class, run_method, sto
     ("config", "attach_at", "expected_times"),
     [
         # 0.5 lies between two times, so it holds the state at 0
-        ({"interval": 0.5, "end_time": 0.7}, 0, [0.0, 0.5]),
-        ({"end_time": 3}, 5, []),  # recorder attached after end_time
+        ({"interval": 0.5, "end": 0.7}, 0, [0.0, 0.5]),
+        ({"end": 3}, 5, []),  # recorder attached after end
     ],
 )
-def test_no_snapshot_after_end_time(
+def test_no_snapshot_after_end(
     tmp_path, recorder_class, config, attach_at, expected_times
 ):
-    """Times after end_time are never recorded."""
+    """Times after end are never recorded."""
     model = Model(rng=3)
     model.value = 4
     model.states.track_model("state", fields=["value"])
@@ -2095,7 +2093,7 @@ class ArrivalModel(Model):
 def test_clearing_and_recording_from_the_same_start(recorder_cls, tmp_path):
     """Every row is recorded once, also those from before the start."""
     schedule = Schedule(interval=7, start=30)
-    model = ArrivalModel(recorder_cls, tmp_path, schedule, interval=7, start_time=30)
+    model = ArrivalModel(recorder_cls, tmp_path, schedule, interval=7, start=30)
     model.run_until(45)
     assert model.read_rows() == {
         30: list(range(1, 31)),
@@ -2107,7 +2105,7 @@ def test_clearing_and_recording_from_the_same_start(recorder_cls, tmp_path):
 def test_rows_of_a_warm_up_can_be_removed_by_hand():
     """Clearing between two runs only keeps the rows from there on."""
     schedule = Schedule(interval=7, start=30)
-    model = ArrivalModel(Recorder, None, schedule, interval=7, start_time=30)
+    model = ArrivalModel(Recorder, None, schedule, interval=7, start=30)
     model.run_until(30)
     model.arrivals.clear()
     model.run_until(38)
@@ -2116,9 +2114,7 @@ def test_rows_of_a_warm_up_can_be_removed_by_hand():
 
 def test_clearing_and_recording_from_another_start():
     """With the same interval but another start, rows are cleared too early."""
-    model = ArrivalModel(
-        Recorder, None, Schedule(interval=7), interval=7, start_time=30
-    )
+    model = ArrivalModel(Recorder, None, Schedule(interval=7), interval=7, start=30)
     model.run_until(45)
     assert model.read_rows() == {30: [29, 30], 37: [36, 37], 44: [43, 44]}
 

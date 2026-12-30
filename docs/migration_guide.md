@@ -253,6 +253,17 @@ City(rng=42, persons=20)  # TypeError: City has no parameter 'persons'
 
 - Ref: [PR #5255](https://github.com/mesa/mesa/pull/5255)
 
+### An interval function of a `Schedule` also gets the time
+If the `interval` of a `Schedule` is a function, it is now called with the model and the time, instead of only the model. For a recurring event this is `model.time`. A schedule can also be used to clear a table, and a `RecordingPolicy` takes the same function. The time can then lie between two events, where `model.time` is still the time of the last event.
+
+```python
+# Old
+Schedule(interval=lambda model: max(1.0, 4.0 - model.time * 0.3))
+
+# New
+Schedule(interval=lambda model, time: max(1.0, 4.0 - time * 0.3))
+```
+
 ### `Event`: `time`, `priority` and `unique_id` are read-only
 Changing one of these on a scheduled event left it in the wrong place in the event list, so events could run in the wrong order. It now raises an `AttributeError`. To move an event, cancel it and schedule a new one.
 
@@ -664,11 +675,13 @@ agent_data = recorder.record(
     model.states.track_agents(model.agents, "agent_data", "wealth")
 )
 model_data = recorder.record(
-    model.states.track_model("model_data", "gini"), start_time=4, interval=2
+    model.states.track_model("model_data", "gini"), start=4, interval=2
 )
 ...
 model_data.to_pandas()
 ```
+
+The arguments for when to record are now those of a `Schedule`, so `start_time` is now `start` and `end_time` is now `end`.
 
 `JSONRecorder`, `ParquetRecorder` and `SQLRecorder` now raise if there is already a file or table for a dataset, so you can't lose the data of an earlier run by accident. Use `if_exists="replace"` to replace it, as before.
 
