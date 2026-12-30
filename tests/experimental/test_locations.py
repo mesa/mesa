@@ -2,6 +2,7 @@
 
 import pickle
 import random
+import warnings
 
 import networkx as nx
 import numpy as np
@@ -10,6 +11,7 @@ import pytest
 from mesa import Agent, Model
 from mesa.discrete_space import (
     CellAgent,
+    DiscreteSpace,
     FixedAgent,
     HexGrid,
     Network,
@@ -856,6 +858,36 @@ def test_network_cannot_follow_or_be_followed(model):
         commuter.node = model.roads[0]
     assert commuter.node is None
     assert commuter not in model.roads[0].agents
+
+
+def test_own_space_can_follow_a_point(model):
+    """A space from outside Mesa can follow, unless it wraps where we can't check."""
+
+    class Halves(DiscreteSpace):
+        def __init__(self, random):
+            super().__init__(random=random)
+            for i, x in enumerate((25.0, 75.0)):
+                position = np.array([x, 50.0])
+                self._register_cell(self.cell_klass(i, position=position, random=random))
+
+        def _connect_cells(self):
+            pass
+
+        def find_nearest_cell(self, position):
+            return self[int(position[0] >= 50)]
+
+    model.ground = Halves(model.random)
+    bird = Bird(model)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        bird.position = [60.0, 10.0]
+    assert bird.cell is model.ground[1]
+    bird.cell = model.ground[0]
+    assert bird.position.tolist() == [25.0, 50.0]
+
+    model.ground.torus = True
+    with pytest.raises(ValueError, match="torus Halves"):
+        Bird(model).position = [60.0, 10.0]
 
 
 def test_unsupported_pair_of_spaces_warns_and_still_follows(model):
