@@ -552,6 +552,18 @@ def test_follower_leaves_and_returns(model):
     assert visitor in model.districts[1, 0].agents
 
 
+def test_follower_that_can_leave_needs_overlap(model):
+    """If every agent would be outside, the spaces don't belong together."""
+
+    class Visitor(Agent):
+        position = ContinuousLocation("air")
+        district = CellLocation("districts", follows=position, outside="leave")
+
+    model.districts = OrthogonalMooreGrid((2, 2), origin=(200, 0), random=model.random)
+    with pytest.raises(ValueError, match="don't overlap"):
+        Visitor(model).position = [10.0, 10.0]
+
+
 def test_outside_is_checked():
     """An unknown value raises, and so does leaving without a location to follow."""
     with pytest.raises(ValueError, match="'raise' or 'leave'"):

@@ -196,7 +196,8 @@ def _resolve(agent: Agent, followers, point, pending=()) -> list:
     targets = list(pending)
     for follower in followers:
         if state.get(follower._key) is None:
-            follower._check_alignment(agent)
+            if follower._key not in state:  # else it was checked, but is outside
+                follower._check_alignment(agent)
             _check_unique(
                 agent,
                 follower.name,
@@ -240,10 +241,9 @@ def _commit(agent: Agent, targets) -> None:
     state = agent.__dict__
     for location, cell in targets:
         old = state.get(location._key)
-        if cell is not old:
-            if old is not None:
-                old.remove_agent(agent)
-            state[location._key] = cell
+        if cell is not old and old is not None:
+            old.remove_agent(agent)
+        state[location._key] = cell
 
 
 # The kinds of primary and follower space that are known to line up
@@ -496,12 +496,24 @@ class CellLocation(_Location):
             )
         torus = getattr(space, "torus", False)
         outer_torus = getattr(outer, "torus", False)
-        if not (torus or outer_torus):
+        if not (torus or outer_torus or self.outside == "leave"):
             return
         bounds, outer_bounds = _bounds(space), _bounds(outer)
         if bounds is None or outer_bounds is None:
             return
         axes = list(zip(bounds, outer_bounds, strict=True))
+        if self.outside == "leave" and any(
+            high <= outer_low or low >= outer_high
+            for (low, high), (outer_low, outer_high) in axes
+        ):
+            # Every agent would be outside, without any error
+            raise ValueError(
+                f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
+                f"model.{self.space_name} and model.{primary.space_name} don't "
+                "overlap. Check that their coordinates have the same unit and origin."
+            )
+        if not (torus or outer_torus):
+            return
         # bounds is not None, so space is a grid with a cell size
         tolerance = 1e-9 * min(space._mapping[1])
         where = (
