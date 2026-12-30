@@ -43,6 +43,7 @@ def find_interval(model, time):
         (Schedule(count=3), (1.5, 9), [2]),
         # times are computed from start and rounded
         (Schedule(interval=0.1), (0.30000000000000004, 0.4), [0.3]),
+        (Schedule(interval=0.1, start=0.3), (0.30000000000000004, 0.4), [0.3]),
         # a function
         (Schedule(interval=find_interval), (0, 14), [0, 1, 2, 3, 8, 13]),
         (Schedule(interval=find_interval, start=2), (0, 9), [2, 3, 8]),

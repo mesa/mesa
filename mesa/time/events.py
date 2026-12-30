@@ -370,12 +370,13 @@ class Schedule:
             )
 
 
-def check_start(schedule: Schedule, now: float) -> None:
+def check_start(schedule: Schedule, now: float, tolerance: float = 0) -> None:
     """Raise ValueError if the schedule has a start that lies before ``now``.
 
-    A schedule doesn't know the model, so this is checked when it is used.
+    A schedule doesn't know the model, so this is checked when it is used. A start
+    that is at most ``tolerance`` before ``now`` is accepted.
     """
-    if schedule.start is not None and schedule.start < now:
+    if schedule.start is not None and schedule.start < now - tolerance:
         raise ValueError(
             f"Cannot start a schedule in the past. "
             f"Start time is {schedule.start}, current time is {now}"

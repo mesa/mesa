@@ -61,7 +61,8 @@ def find_first_time(schedule: Schedule, now: float) -> ScheduleTime:
     Raises:
         ValueError: if the schedule has a ``start`` that lies before ``now``.
     """
-    check_start(schedule, now)
+    # Model time can be just past the start through rounding
+    check_start(schedule, now, TIME_TOLERANCE)
     if callable(schedule.interval):
         start = now if schedule.start is None else schedule.start
         return _create_time(schedule, 0, start)
