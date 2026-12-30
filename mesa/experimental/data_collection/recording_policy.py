@@ -67,7 +67,9 @@ class RecordingPolicy:
 
     If the run is stopped between two recording times, nothing is recorded for the
     time of the stop. To keep that state too, call ``record_now()`` on the recorder
-    in a handler of the ``RUN_ENDED`` signal of the model.
+    in a handler of the ``RUN_ENDED`` signal of the model. The rows of a table are
+    the exception: the recorder stores the ones added after the last recording
+    time under the time of the stop, since they are data that would be lost.
 
     Examples:
         Record every time unit, from time 0::
