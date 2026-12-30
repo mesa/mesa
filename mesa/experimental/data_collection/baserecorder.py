@@ -37,7 +37,10 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import pyarrow as pa
 
-from mesa.experimental.data_collection.recording_policy import RecordingPolicy
+from mesa.experimental.data_collection.recording_policy import (
+    TIME_TOLERANCE,
+    RecordingPolicy,
+)
 from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 
@@ -338,22 +341,76 @@ class BaseRecorder(ABC):
             self._resolve_pending(name, recording)
 
     def _on_run_ended(self, signal) -> None:
-        """Record the final state, if the time the run stopped at is a grid time."""
+        """Record the final state, and the table rows that came after it.
+
+        A state gets a snapshot when the time the run stopped at is a grid time.
+        Rows that a table got after the last recorded time are stored as well,
+        under the time the run stopped at, see ``_store_table_rows``.
+        """
         current_time = self.model.time
 
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
-            if not recording.enabled or not self._has_changed(recording):
+            if not recording.enabled:
                 continue
-            for time in recording.policy.find_due_times(
-                recording.last_grid_time,
-                current_time,
-                current_time,
-                include_new_time=True,
-            ):
-                self._store(name, recording, time, recording.state.take_snapshot(time))
-                recording.last_grid_time = time
-                recording.events_run = self.model._events_run
+            if self._has_changed(recording):
+                for time in recording.policy.find_due_times(
+                    recording.last_grid_time,
+                    current_time,
+                    current_time,
+                    include_new_time=True,
+                ):
+                    self._store(
+                        name, recording, time, recording.state.take_snapshot(time)
+                    )
+                    recording.last_grid_time = time
+                    recording.events_run = self.model._events_run
+            self._store_table_rows(name, recording, current_time)
+
+    def _store_table_rows(
+        self, name: str, recording: _Recording, stop_time: float
+    ) -> None:
+        """Store the rows a table got after the last recorded time.
+
+        The rows of a table are the data itself, so the ones added between the
+        last recorded time and the stop are kept, under the time the run stopped
+        at. That holds whatever the interval and ``repeat_unchanged`` say, and
+        not when the stop is before ``start_time`` or after ``end_time``.
+
+        Agent and model states keep their grid times: a snapshot of those at the
+        stop time would be a sample the policy didn't ask for.
+
+        Args:
+            name: the name of the dataset
+            recording: the recording of that dataset
+            stop_time: the time the run stopped at
+        """
+        # imported here, state imports this module through the scenarios store
+        from mesa.experimental.data_collection.state import TableState
+
+        if not isinstance(recording.state, TableState):
+            return
+        policy = recording.policy
+        if policy.interval is None:
+            # the state is only recorded when record_now is called, so the rows
+            # of a stop are left to the caller
+            return
+        # A stop within rounding of a grid time gets that grid time, so a
+        # snapshot taken for the grid time already holds these rows
+        time = policy._align_time(stop_time)
+        if (
+            recording.last_time is not None
+            and abs(time - recording.last_time) <= TIME_TOLERANCE
+        ):
+            return
+        if time < policy.start_time - TIME_TOLERANCE:
+            return
+        if policy.end_time is not None and time > policy.end_time + TIME_TOLERANCE:
+            return
+        snapshot = recording.state.take_snapshot(time)
+        if snapshot.num_rows == 0:
+            return
+        self._store(name, recording, time, snapshot)
 
     def _has_changed(self, recording: _Recording) -> bool:
         """Return whether the state may have changed since the last recording.
