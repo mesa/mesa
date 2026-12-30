@@ -23,6 +23,7 @@ See the Visualization Tutorial and example models for more details.
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import contextlib
 import inspect
@@ -47,6 +48,9 @@ from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.user_param import Slider
 from mesa.visualization.utils import (
     _MARKER_ZOOM,
+    _PLOT_SIZE_STEP,
+    _ChartFit,
+    _fit_plot_size,
     check_altair_row_limit,
     force_update,
     get_marker_zoom,
@@ -79,8 +83,8 @@ def _validate_model_params(model_params: dict) -> None:
 @solara.component
 @function_logger(__name__)
 def SolaraViz(
-    model: Model | solara.Reactive[Model],
-    renderer: SpaceRenderer | None = None,
+    model: Model | solara.Reactive[Model] | Callable[..., Model],
+    renderer: SpaceRenderer | Callable[[Model], SpaceRenderer] | None = None,
     components: list[tuple[reacton.core.Component], int]
     | list[tuple[Callable[[Model], reacton.core.Component], 0]]
     | Literal["default"] = [],  # noqa: B006
@@ -99,10 +103,14 @@ def SolaraViz(
     stepping and parameter adjustments.
 
     Args:
-        model (Model | solara.Reactive[Model]): A Model instance or a reactive Model.
-            This is the main model to be visualized. If a non-reactive model is provided,
-            it will be converted to a reactive model.
-        renderer (SpaceRenderer): A SpaceRenderer instance to render the model's space.
+        model (Model | solara.Reactive[Model] | Callable[..., Model]): A Model instance,
+            a reactive Model, or a callable that creates a Model. A callable is called
+            with the values of ``model_params`` when the page opens and on every Reset,
+            so each browser session has its own model and starts with the values its
+            controls show.
+        renderer (SpaceRenderer | Callable[[Model], SpaceRenderer] | None): A SpaceRenderer
+            instance to render the model's space, or a callable taking the session's model
+            and returning a SpaceRenderer.
         components (list[tuple[solara.component], int] | Literal["default"], optional): List of solara
             (components, page) or functions that return a solara (component, page).
             These components are used to render different parts of the model visualization.
@@ -161,6 +169,18 @@ def SolaraViz(
             f"Did you mean: SolaraViz({model.value.__name__}(), ...) instead of SolaraViz({model.value.__name__}, ...)?"
         )
 
+    if isinstance(renderer, type):
+        raise TypeError(
+            f"SolaraViz requires a SpaceRenderer instance or factory callable, not a class ({renderer.__name__})."
+        )
+
+    # A callable creates each session's model from the control start values
+    create_model = model if callable(model) else None
+    if create_model is not None:
+        model = solara.use_memo(  # noqa: RUF100  # noqa: SH102
+            lambda: create_model(**_start_values(model_params)), dependencies=[]
+        )
+
     # Convert model to reactive
     if not isinstance(model, solara.Reactive):
         model = solara.use_reactive(model)  # noqa: RUF100  # noqa: SH102
@@ -180,7 +200,16 @@ def SolaraViz(
     # Make a copy of the components to avoid modifying the original list
     display_components = list(components)
     # Create space component based on the renderer
+    create_renderer = renderer if callable(renderer) else None
     if renderer is not None:
+        if create_renderer is not None:
+            renderer = solara.use_memo(  # noqa: RUF100  # noqa: SH102
+                lambda: create_renderer(model.value), dependencies=[]
+            )
+        elif isinstance(renderer, SpaceRenderer) and create_model is not None:
+            renderer = solara.use_memo(  # noqa: RUF100  # noqa: SH102
+                lambda: copy_renderer(renderer, model.value), dependencies=[]
+            )
         if isinstance(renderer, SpaceRenderer):
             renderer = solara.use_reactive(renderer)  # noqa: RUF100  # noqa: SH102
         display_components.insert(0, (create_space_component(renderer.value), 0))
@@ -189,7 +218,10 @@ def SolaraViz(
         solara.AppBarTitle(name if name else type(model.value).__name__)
         solara.lab.ThemeToggle()
 
-    with solara.Sidebar(), solara.Column():
+    # Solara renders the sidebar outside this component, so without a key another
+    # SolaraViz that replaces this one would take over the state of its controls
+    controls_key = solara.use_unique_key()
+    with solara.Sidebar(), solara.Column().key(controls_key):
         with solara.Card("Controls"):
             solara.SliderInt(
                 label="Play Interval (ms)",
@@ -208,6 +240,8 @@ def SolaraViz(
             ModelController(
                 model,
                 renderer=renderer,
+                create_model=create_model,
+                create_renderer=create_renderer,
                 model_parameters=reactive_model_parameters,
                 play_interval=reactive_play_interval,
                 render_interval=reactive_render_interval,
@@ -216,7 +250,10 @@ def SolaraViz(
 
         with solara.Card("Model Parameters"):
             ModelCreator(
-                model, model_params, model_parameters=reactive_model_parameters
+                model,
+                model_params,
+                create_model=create_model,
+                model_parameters=reactive_model_parameters,
             )
         with solara.Card("Information"):
             ShowSteps(model.value)
@@ -251,45 +288,6 @@ def create_space_component(renderer: SpaceRenderer):
         return SpaceRendererComponent(model, renderer)
 
     return SpaceVisualizationComponent
-
-
-# Smallest plot an Altair chart is fitted to, and the change in pixels that makes
-# it worth drawing the chart again.
-_MIN_PLOT_SIZE = 50
-_PLOT_SIZE_STEP = 2
-
-
-@solara.component_vue("chart_fit.vue")
-def _ChartFit(event_measured: Callable[[dict], None]):
-    """Report the size of the card and of the chart in it, as drawn in the browser."""
-
-
-def _fit_plot_size(
-    card: tuple[float, float],
-    chart: tuple[float, float],
-    plot: tuple[int, int],
-    ratio: float | None,
-) -> tuple[int, int]:
-    """Return the plot size that fills a card without scaling the chart.
-
-    The axes and legend take the room between the plot and the chart. The plot
-    gets the rest of the card, as the largest rectangle with the given ratio of
-    width to height, or all of it without a ratio.
-
-    Args:
-        card: Width and height of the card in pixels.
-        chart: Width and height of the chart as drawn, around a plot of size plot.
-        plot: Width and height of the plot as drawn.
-        ratio: Width over height the plot must keep, or None to fill the card.
-
-    Returns:
-        The (width, height) of the plot in pixels.
-    """
-    width = max(card[0] - (chart[0] - plot[0]), _MIN_PLOT_SIZE)
-    height = max(card[1] - (chart[1] - plot[1]), _MIN_PLOT_SIZE)
-    if ratio is not None:
-        width, height = min(width, height * ratio), min(height, width / ratio)
-    return round(width), round(height)
 
 
 @solara.component
@@ -463,16 +461,25 @@ def ComponentsView(
     # State for current tab and layouts
     current_tab_index, set_current_tab_index = solara.use_state(0)
     layouts, set_layouts = solara.use_state({})
+    # Wrappers of the last render. A new wrapper is a new component type, which
+    # remounts the component and loses its state.
+    wrappers = solara.use_ref({})
 
     # Backward's compatibility, page = 0 if not passed.
     for i, comp in enumerate(components):
         if not isinstance(comp, tuple):
             components[i] = (comp, 0)
 
+    # By id, because a callable object may not be hashable
+    wrappers.current = {
+        id(component): wrappers.current.get(id(component)) or _wrap_component(component)
+        for component, _ in components
+    }
+
     # Build pages mapping
     pages = collections.defaultdict(list)
     for component, page_index in components:
-        pages[page_index].append(_wrap_component(component))
+        pages[page_index].append(wrappers.current[id(component)])
 
     # Fill in missing page indices for sequential tab order
     all_indices = sorted(pages.keys())
@@ -617,6 +624,8 @@ def ModelController(
     model: solara.Reactive[Model],
     *,
     renderer: solara.Reactive[SpaceRenderer] | None = None,
+    create_model: Callable[..., Model] | None = None,
+    create_renderer: Callable[[Model], SpaceRenderer] | None = None,
     model_parameters: dict | solara.Reactive[dict] = None,
     play_interval: int | solara.Reactive[int] = 100,
     render_interval: int | solara.Reactive[int] = 1,
@@ -627,6 +636,10 @@ def ModelController(
     Args:
         model: Reactive model instance
         renderer: SpaceRenderer instance to render the model's space.
+        create_model: Optional callable that creates the model on Reset using
+            the current parameter values. Defaults to the current model's class.
+        create_renderer: Optional callable taking a Model and returning a new
+            SpaceRenderer on Reset. Defaults to copying the current renderer.
         model_parameters: Reactive parameters for (re-)instantiating a model.
         play_interval: Interval for playing the model steps in milliseconds.
         render_interval: Controls how often the plots are updated during simulation steps.Higher value reduce update frequency.
@@ -638,7 +651,10 @@ def ModelController(
     if model_parameters is None:
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
+    play_interval = solara.use_reactive(play_interval)
+    render_interval = solara.use_reactive(render_interval)
     use_threads = solara.use_reactive(use_threads)
+    render_context = reacton.core.get_render_context(required=False)
     visualization_pause_event = solara.use_memo(threading.Event, [])
     # The Step button and the play loop step the same model from different threads
     step_lock = solara.use_memo(threading.Lock, [])
@@ -671,6 +687,19 @@ def ModelController(
         except Exception as e:
             show_step_error(e)
 
+    async def step_without_threads():
+        # Browsers (Pyodide) have no threads, so give control back between steps
+        try:
+            while running.value and playing.value:
+                await asyncio.sleep(play_interval.value / 1000)
+                if not (running.value and playing.value):
+                    break
+                do_step()
+                if use_threads.value:
+                    force_update()
+        except Exception as e:
+            show_step_error(e)
+
     def visualization_task():
         if use_threads.value:
             try:
@@ -683,14 +712,20 @@ def ModelController(
                 error_message.value = f"error in visualization: {e}"
                 traceback.print_exc()
 
+    # The play loop doesn't stop by itself when the controls are removed
+    solara.use_effect(lambda: lambda: playing.set(False), [])
+
     play_task = solara.lab.use_task(
-        step, dependencies=[playing.value, running.value], prefer_threaded=True
+        step if solara.util.has_threads else step_without_threads,
+        dependencies=[playing.value, running.value],
+        prefer_threaded=True,
     )
 
-    solara.use_thread(
-        visualization_task,
-        dependencies=[playing.value, running.value],
-    )
+    if solara.util.has_threads:  # constant, so the hook order is stable
+        solara.use_thread(  # noqa: RUF100  # noqa: SH102
+            visualization_task,
+            dependencies=[playing.value, running.value],
+        )
 
     @function_logger(__name__)
     def do_step():
@@ -740,13 +775,25 @@ def ModelController(
             f"creating new {type(model.value)} instance with {model_parameters.value}",
         )
         try:
-            kwargs = _build_model_init_kwargs(
-                model.value,
-                model_parameters.value,
-                add_scenario_when_empty=True,
-                require_model_accepts_scenario=True,
+            if create_model is not None:
+                new_model = create_model(**model_parameters.value)
+            else:
+                kwargs = _build_model_init_kwargs(
+                    model.value,
+                    model_parameters.value,
+                    add_scenario_when_empty=True,
+                    require_model_accepts_scenario=True,
+                )
+                new_model = type(model.value)(**kwargs)
+            new_renderer = (
+                (
+                    create_renderer(new_model)
+                    if create_renderer is not None
+                    else copy_renderer(renderer.value, new_model)
+                )
+                if renderer is not None
+                else None
             )
-            new_model = type(model.value)(**kwargs)
         except Exception as e:
             # for example a seed typed as text: keep the page and the current model
             traceback.print_exception(e)
@@ -754,26 +801,29 @@ def ModelController(
             needs_reset.value = True
             return
 
-        model.value = new_model
-        running.value = not new_model.stopped
-        if renderer is not None:
-            renderer.value = copy_renderer(renderer.value, model.value)
-            force_update()
+        # Change both at once, so nothing is drawn with only one of them renewed
+        with render_context or contextlib.nullcontext():
+            model.value = new_model
+            running.value = not new_model.stopped
+            if renderer is not None:
+                renderer.value = new_renderer
+                force_update()
 
     @function_logger(__name__)
     def do_play_pause():
         """Toggle play/pause."""
         playing.value = not playing.value
 
-    if use_threads.value:
-        solara.Text("Increase play interval to avoid skipping plots")
+    if solara.util.has_threads:
+        if use_threads.value:
+            solara.Text("Increase play interval to avoid skipping plots")
 
-    # Changing this during a play freezes the view or causes a render loop (#4704)
-    solara.Checkbox(
-        label="Use Threads",
-        value=use_threads,
-        disabled=playing.value and running.value,
-    )
+        # Changing this during a play freezes the view or causes a render loop (#4704)
+        solara.Checkbox(
+            label="Use Threads",
+            value=use_threads,
+            disabled=playing.value and running.value,
+        )
 
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
@@ -814,6 +864,15 @@ def split_model_params(model_params):
     return model_params_input, model_params_fixed
 
 
+def _start_values(model_params: dict) -> dict[str, Any]:
+    """Return the fixed parameters and the initial values of the controls."""
+    user_adjust_params, fixed_params = split_model_params(model_params)
+    return {
+        **fixed_params,
+        **{k: v.get("value") for k, v in user_adjust_params.items()},
+    }
+
+
 def check_param_is_fixed(param):
     """Check if a parameter is fixed (not user-adjustable).
 
@@ -836,6 +895,7 @@ def ModelCreator(
     model: solara.Reactive[Model],
     user_params: dict,
     *,
+    create_model: Callable[..., Model] | None = None,
     model_parameters: dict | solara.Reactive[dict] = None,
 ):
     """Solara component for creating and managing a model instance with user-defined parameters.
@@ -847,6 +907,7 @@ def ModelCreator(
     Args:
         model: A reactive model instance. This is the main model to be created and managed.
         user_params: Parameters for (re-)instantiating a model. Can include user-adjustable parameters and fixed parameters. Defaults to None.
+        create_model: Optional callable that receives the parameters instead of the model class.
         model_parameters: reactive parameters for reinitializing the model
 
     Returns:
@@ -871,20 +932,17 @@ def ModelCreator(
     model_parameters = solara.use_reactive(model_parameters)
 
     solara.use_effect(
-        lambda: _check_model_params(model.value, user_params),
+        lambda: _check_model_params(
+            create_model if create_model is not None else model.value, user_params
+        ),
         [model.value],
     )
-    user_adjust_params, fixed_params = split_model_params(user_params)
+    user_adjust_params, _ = split_model_params(user_params)
 
     # Use solara.use_effect to run the initialization code only once
     solara.use_effect(
         # set model_parameters to the default values for all parameters
-        lambda: model_parameters.set(
-            {
-                **fixed_params,
-                **{k: v.get("value") for k, v in user_adjust_params.items()},
-            }
-        ),
+        lambda: model_parameters.set(_start_values(user_params)),
         [],
     )
 
@@ -905,7 +963,7 @@ def _check_model_params(model_or_func, model_params):
     Raises:
         ValueError: If a parameter is not valid for the model's initialization function
     """
-    if inspect.isfunction(model_or_func) or inspect.ismethod(model_or_func):
+    if callable(model_or_func):
         init_func = model_or_func
         model = None
     else:

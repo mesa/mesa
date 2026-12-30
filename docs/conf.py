@@ -332,7 +332,7 @@ def setup_examples_pages():
     # create md files for all examples
     # check what examples exist
     examples_folder = osp.abspath(osp.join(HERE, "..", "mesa", "examples"))
-    kinds = ("basic", "advanced", "experimental")
+    kinds = ("basic", "advanced")
     examples = [
         (kind, f.path)
         for kind in kinds

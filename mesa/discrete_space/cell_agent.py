@@ -127,10 +127,10 @@ class FixedCell(HasCell):
 
     @cell.setter
     def cell(self, cell: Cell | None) -> None:
+        if cell is self._mesa_cell:
+            return  # same cell, or still unplaced
         if self._mesa_cell is not None:
             raise ValueError("Cannot move agent in FixedCell")
-        if cell is None:
-            return  # still unplaced, nothing to do
         if self._mesa_locations:
             from mesa.experimental.locations import _check_cell_agent  # noqa: PLC0415
 
