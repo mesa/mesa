@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - "docs/demo/**"
+      - "mesa/examples/**"
       - "mesa/visualization/**"
       - "pyproject.toml"
       - ".github/workflows/demo.yml"

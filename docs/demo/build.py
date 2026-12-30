@@ -70,16 +70,24 @@ def find_packages():
 
 
 def build(output: Path):
-    """Write the demo to a new folder."""
+    """Write the demo to a folder."""
     ignore = shutil.ignore_patterns("*.map")
 
     static = server.solara_static
-    shutil.copytree(static, output / "static", ignore=ignore)
-    shutil.copytree(static.parent / "assets", output / "static/assets", ignore=ignore)
+    shutil.copytree(static, output / "static", ignore=ignore, dirs_exist_ok=True)
+    shutil.copytree(
+        static.parent / "assets",
+        output / "static/assets",
+        ignore=ignore,
+        dirs_exist_ok=True,
+    )
     for name in server.get_nbextension_names():
         source = server.nbextension_root(name)
         shutil.copytree(
-            source, output / "jupyter/nbextensions" / source.name, ignore=ignore
+            source,
+            output / "jupyter/nbextensions" / source.name,
+            ignore=ignore,
+            dirs_exist_ok=True,
         )
 
     from_pyodide, bundled = find_packages()

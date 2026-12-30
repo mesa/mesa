@@ -10,7 +10,7 @@ import mesa
 MODELS = {
     "Wolf-Sheep": (
         "advanced/wolf_sheep",
-        "Wolves eat sheep and sheep eat grass, so their numbers rise and fall in turn. Raise *Wolf Gain From Food Rate* and press **Reset** to see if the sheep survive.",
+        "Wolves eat sheep and sheep eat grass, so their numbers rise and fall in turn. Lower *Wolf Gain From Food Rate* to 10 and press **Reset** to see if the wolves survive.",
     ),
     "Schelling": (
         "basic/schelling",
