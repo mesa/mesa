@@ -359,7 +359,8 @@ page = SolaraViz(
 )
 page
 ```
-Passing functions for the model and renderer gives each browser session its own model and renderer, and starts each session with the values shown by `model_params` (and reuses them on Reset). Passing an already-created `model` and `renderer` instance still works for single-user notebooks.
+
+Passing functions gives every browser session its own model and renderer. The model is created with the values that the controls show, both when the page opens and when you click Reset. You can also pass an existing model and renderer, for example in a notebook that only you use.
 
 This will create an interactive visualization of your model, including:
 
