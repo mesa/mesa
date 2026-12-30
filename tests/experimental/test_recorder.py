@@ -1153,6 +1153,36 @@ def test_stop_between_recording_times(recorder_cls, tmp_path, record_at_stop):
 
 
 @pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_stop_with_an_empty_table_records_nothing(recorder_cls, tmp_path):
+    """A stop stores no row when the table has none at the stop time."""
+
+    class EmptyTableModel(Model):
+        """Clear the table every step and stop at 3.5 without adding a row."""
+
+        def __init__(self, output_dir):
+            super().__init__(rng=42)
+            self.events = self.states.track_table(
+                "events", ["what"], clear_schedule=Schedule(interval=1)
+            )
+            kwargs = {
+                JSONRecorder: {"output_dir": output_dir},
+                ParquetRecorder: {"output_dir": output_dir},
+            }.get(recorder_cls, {})
+            self.recorder = recorder_cls(self, **kwargs)
+            self.recorder.record(self.events)
+            self.schedule_event(self._stop, at=3.5)
+
+        def _stop(self):
+            """End the run with nothing in the table."""
+            self.stop()
+
+    model = EmptyTableModel(tmp_path)
+    model.run_until(5)
+
+    assert model.recorder.datasets["events"].to_pandas().empty
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
 def test_table_rows_kept_at_a_stop_without_a_clear_schedule(recorder_cls, tmp_path):
     """A table that is never cleared keeps the rows it got before a fractional stop."""
 
