@@ -1122,7 +1122,7 @@ def test_grid_cards_scale_images_to_fit():
     css = [
         str(widget.template)
         for widget in rc.find(ipyvue.VueTemplate).widgets
-        if ".vgl-item img" in str(widget.template)
+        if ".vgl-item img, .vue-grid-item img" in str(widget.template)
     ]
     assert len(css) == 1
     assert "max-height: 100%" in css[0]

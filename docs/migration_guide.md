@@ -286,6 +286,20 @@ City(rng=42, persons=20)  # TypeError: City has no parameter 'persons'
 
 - Ref: [PR #5255](https://github.com/mesa/mesa/pull/5255)
 
+### `Event`: `time`, `priority` and `unique_id` are read-only
+Changing one of these on a scheduled event left it in the wrong place in the event list, so events could run in the wrong order. It now raises an `AttributeError`. To move an event, cancel it and schedule a new one.
+
+```python
+# Old
+event.time = 12
+
+# New
+event.cancel()
+event = model.schedule_event(callback, at=12)
+```
+
+- Ref: [Issue #5309](https://github.com/mesa/mesa/issues/5309)
+
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
 Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
 

@@ -1121,8 +1121,9 @@ _SLIDER_LABEL_CSS = """
 
 # Space views are drawn as images at their natural size. Scale them down to fit
 # their grid card instead of letting the tab window cut off the bottom.
+# The card has the first class with Vue 3, and the second with Vue 2.
 _GRID_ITEM_IMAGE_CSS = """
-.vgl-item img {
+.vgl-item img, .vue-grid-item img {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
