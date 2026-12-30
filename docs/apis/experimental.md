@@ -106,7 +106,7 @@ The error message says which column failed, where its type came from, and how to
 
 A `Schedule` decides when a recorder records a state. Without one, the state is recorded every time unit. The recording times are `start + k * interval`. Recording goes on until the run ends, unless you give the schedule an `end` or a `count`. The `count` is the number of recording times and not of rows.
 
-**Without a `start`, recording begins at time 0, so that you also have the initial state.** This differs from a recurring event, which begins one interval after you schedule it. With `interval=5` a state is recorded at 0, 5, 10 and so on. These times don't change if you start recording during a run. If you start at time 7, the first recording is at 10. A `start` that you give can't be in the past.
+**Without a `start`, recording begins at time 0, so that you also have the initial state.** This differs from a recurring event, which begins one interval after you schedule it. With `interval=5` a state is recorded at 0, 5, 10, and so on. These times don't change if you start recording during a run. If you start at time 7, the first recording is at 10. A `start` that you give can't be in the past.
 
 Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A field that holds a `ContinuousValue` does change between events, so while its rate isn't 0, every recording time gets a row.
 
@@ -158,7 +158,7 @@ arrivals = model.states.track_table("arrivals", "nr", clear_schedule=weekly)
 recorder.record(arrivals, schedule=weekly)
 ```
 
-This table is recorded and cleared at 30, 37, 44 and so on. The first recording, at 30, has all rows since the beginning of the run. If those are from a warm-up and you don't want them, remove them by hand before you continue:
+This table is recorded and cleared at 30, 37, 44, and so on. The first recording, at 30, has all rows since the beginning of the run. If those are from a warm-up and you don't want them, remove them by hand before you continue:
 
 ```python
 model.run_until(30)
@@ -170,7 +170,7 @@ Mesa can't check that the schedules are the same, because other combinations can
 
 - If a table is recorded more often than it is cleared, the same rows are recorded again.
 - If it is recorded less often, rows are cleared before they are recorded, so they are lost.
-- If the interval is the same but the start is different, rows are lost as well. If the table above is cleared with `Schedule(interval=7)`, that happens at 28, 35 and 42. The rows from 31 to 35 are then gone before the recording at 37.
+- If the interval is the same but the start is different, rows are lost as well. If the table above is cleared with `Schedule(interval=7)`, that happens at 28, 35, and 42. The rows from 31 to 35 are then gone before the recording at 37.
 - If the interval is a function, it has to give the same answer for the same time. The table and the recorder each call it, so with random intervals they get different times.
 
 You can also clear a table by hand each time you have recorded it, for example in `step`. Then record it by hand as well, with `schedule=None`. With a schedule, the recorder would record the same time again once time moves on, and replace the rows by an empty table:

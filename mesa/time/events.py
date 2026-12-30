@@ -315,7 +315,7 @@ class Event:
 class Schedule:
     """Defines when something should happen repeatedly.
 
-    A schedule can be used for a recurring event, for recording a state and for
+    A schedule can be used for a recurring event, for recording a state, and for
     clearing a table. A schedule can't be changed once created, so it can be used
     more than once.
 
@@ -325,7 +325,7 @@ class Schedule:
       interval from then.
     - Recording a state and clearing a table count from the start of the run. Their
       first time is 0, so that the initial state is recorded too. With
-      ``interval=5`` the times are 0, 5, 10 and so on, also if you start recording
+      ``interval=5`` the times are 0, 5, 10, and so on, also if you start recording
       at time 7. If the interval is a function, Mesa doesn't know the earlier
       times, and the first time is the current time.
 
@@ -340,7 +340,7 @@ class Schedule:
         end: Absolute time to stop (None = no end)
         count: Maximum number of times (None = unlimited). For recording and
             clearing without a ``start``, a fixed interval also counts the times
-            before you started. So ``interval=5, count=3`` always means 0, 5 and 10.
+            before you started. So ``interval=5, count=3`` always means 0, 5, and 10.
     """
 
     interval: float | int | Callable[[Model, float], float | int] = 1.0

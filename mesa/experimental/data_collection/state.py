@@ -497,7 +497,7 @@ class TableState(BaseState):
     times, rows are cleared before they are recorded.
 
     The times of the schedule are found in the same way as those for recording.
-    ``Schedule(interval=7, start=30)`` clears the table at 30, 37, 44 and so on.
+    ``Schedule(interval=7, start=30)`` clears the table at 30, 37, 44, and so on.
     Without a ``start`` the times begin at 0, and not one interval from now as for a
     recurring event. If the interval is a function, it
     is called with the model and the time at which the table is cleared. Use that
