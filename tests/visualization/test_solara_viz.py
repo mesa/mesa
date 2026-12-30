@@ -881,7 +881,7 @@ def test_solara_viz_renders_spawning_agents(backend):
     assert renderer.agent_mesh is None
 
     # Step the model: agent spawns
-    model.step()
+    model.run_for(1)
     assert len(model.agents) == 1
 
     # Re-render in SolaraViz
@@ -938,13 +938,13 @@ def test_solara_viz_population_recovery(backend):
     assert renderer.agent_mesh is not None
 
     # Step 1: population drops to 0
-    model.step()
+    model.run_for(1)
     assert len(model.agents) == 0
     solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
     assert renderer.agent_mesh is None
 
     # Step 2: population recovers
-    model.step()
+    model.run_for(1)
     assert len(model.agents) == 1
     solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
     if backend == "matplotlib":

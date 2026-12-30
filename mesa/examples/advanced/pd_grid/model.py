@@ -75,5 +75,4 @@ class PdGrid(mesa.Model):
 
     def run(self, n):
         """Run the model for n steps."""
-        for _ in range(n):
-            self.step()
+        self.run_for(n)
