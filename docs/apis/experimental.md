@@ -100,7 +100,7 @@ model.states.track_model(
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `RecordingPolicy` decides when a recorder records a state. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several states:
+A `RecordingPolicy` decides when a recorder records a state. It defines fixed recording times, `start_time + k * interval`, up to `end_time`. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A field that holds a `ContinuousValue` does change between events, so while its rate isn't 0, every recording time gets a row. A policy can't be changed once created, so one policy can be shared by several states:
 
 ```python
 weekly = RecordingPolicy(interval=7)
@@ -266,7 +266,7 @@ energy = model.states.track_agents(model.agents, "energy", "energy")
 recorder.record(energy, interval=0.5)
 ```
 
-Don't record a property that returns `self.energy.value`. It is read at the current model time, which is the time of the last event, so it gives an old value for the recording times after that. The same holds for a property that uses `model.time`. If something changes between events, use a `ContinuousValue` for it. With `repeat_unchanged=False`, only the first recording time after an event gets a row, although the value does change after that.
+Don't record `"energy.value"`, or a property that uses it. That is read at the current model time, which is the time of the last event, so it gives an old value for the recording times after that. The same holds for a property that uses `model.time`. If something changes between events, use a `ContinuousValue` for it. Calculate what follows from it afterwards. For the total energy of all agents, for example, record the agents and use `dataset.to_pandas().groupby("time")["energy"].sum()`.
 
 To use the value in `AgentSet` methods such as `agg`, add a property to the agent:
 

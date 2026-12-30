@@ -5,6 +5,7 @@ import math
 
 import pytest
 
+from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection import (
     Recorder,
     RecordingPolicy,
@@ -47,14 +48,14 @@ def test_policy_rejects_invalid_arguments(kwargs):
 
 def test_policy_accepts_an_infinite_end_time():
     """An infinite end_time means recording never stops."""
-    assert RecordingPolicy(end_time=math.inf).find_due_times(None, 0, 2) == [0, 1]
+    assert list(RecordingPolicy(end_time=math.inf).find_due_times(None, 0, 2)) == [0, 1]
 
 
 def test_policy_without_an_interval_has_no_recording_times():
     """With interval=None nothing is due, also not at the end of a run."""
     policy = RecordingPolicy(interval=None)
-    assert policy.find_due_times(None, 0, 100) == []
-    assert policy.find_due_times(None, 100, 100, include_new_time=True) == []
+    assert list(policy.find_due_times(None, 0, 100)) == []
+    assert list(policy.find_due_times(None, 100, 100, include_new_time=True)) == []
 
 
 def test_policy_cannot_be_changed():
@@ -77,29 +78,27 @@ def test_policy_cannot_be_changed():
         # start and end of the grid
         (RecordingPolicy(start_time=4, interval=2), (None, 0, 9), [4, 6, 8]),
         (RecordingPolicy(end_time=2), (None, 0, 9), [0, 1, 2]),
-        # only the first of several grid times
-        (RecordingPolicy(interval=5, repeat_unchanged=False), (None, 7, 23), [10]),
         # grid times are computed from start_time and rounded
         (RecordingPolicy(interval=0.1), (0.2, 0.30000000000000004, 0.4), [0.3]),
     ],
 )
 def test_find_due_times(policy, args, expected):
     """find_due_times gives the grid times passed when time advances."""
-    assert policy.find_due_times(*args) == expected
+    assert list(policy.find_due_times(*args)) == expected
 
 
 def test_find_due_times_including_the_new_time():
     """When a run stops, the stop time itself can be due."""
     policy = RecordingPolicy(interval=2)
-    assert policy.find_due_times(2, 4, 4, include_new_time=True) == [4]
-    assert policy.find_due_times(2, 5, 5, include_new_time=True) == []
-    assert policy.find_due_times(4, 4, 4, include_new_time=True) == []
+    assert list(policy.find_due_times(2, 4, 4, include_new_time=True)) == [4]
+    assert list(policy.find_due_times(2, 5, 5, include_new_time=True)) == []
+    assert list(policy.find_due_times(4, 4, 4, include_new_time=True)) == []
 
 
 def test_grid_times_do_not_drift():
     """Grid times are computed, not added up, so the 1000th one is exact."""
     policy = RecordingPolicy(interval=0.1)
-    times = policy.find_due_times(None, 0, 100.05)
+    times = list(policy.find_due_times(None, 0, 100.05))
     assert len(times) == 1001
     assert times[-1] == 100.0
 
@@ -185,6 +184,28 @@ def test_without_repeats_a_pause_adds_no_row(pauses):
     model.stop()
 
     assert _rows(recorder, field="value") == [(0.0, 0), (1.0, 1), (10.0, 2)]
+
+
+def test_without_repeats_a_continuous_value_is_recorded_while_it_changes():
+    """A ContinuousValue also changes between events, as long as it has a rate."""
+    model = Model()
+    model._default_schedule.pause()  # only the event scheduled here
+    model.charge = ContinuousValue(model, 100, rate=-1)
+
+    def stop_charge():
+        model.charge.rate = 0
+
+    model.schedule_event(stop_charge, at=2.5)
+    state = model.states.track_model("battery", "charge")
+    recorder = Recorder(model)
+    recorder.record(state, repeat_unchanged=False)
+    model.run_until(1.5)  # a pause makes no difference
+    model.run_until(10)
+    model.stop()
+
+    # The event at 2.5 changes the rate, so the last value is recorded at 3
+    expected = [(0.0, 100), (1.0, 99), (2.0, 98), (3.0, 97.5)]
+    assert _rows(recorder, "battery", field="charge") == expected
 
 
 def test_without_repeats_a_change_by_hand_waits_for_an_event():

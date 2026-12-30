@@ -298,7 +298,7 @@ class BaseRecorder(ABC):
         model.time still has its current value and all events at that time have
         run. No event happens before the new time, so the current state is the
         state at every grid time from now up to the new time. A snapshot is
-        taken for each of them (or only the first, see
+        taken for each of them (or only while the state changes, see
         ``RecordingPolicy.repeat_unchanged``).
 
         The snapshots are kept until time has actually changed, see
@@ -323,11 +323,11 @@ class BaseRecorder(ABC):
             recording.last_grid_time_before_pending = recording.last_grid_time
             recording.events_run_before_pending = recording.events_run
 
-            if not self._has_changed(recording):
-                continue
             for time in recording.policy.find_due_times(
                 recording.last_grid_time, current_time, new_time
             ):
+                if not self._has_changed(recording):
+                    break
                 recording.pending.append((time, recording.state.take_snapshot(time)))
                 recording.last_grid_time = time
                 recording.events_run = self.model._events_run
@@ -343,7 +343,7 @@ class BaseRecorder(ABC):
 
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
-            if not recording.enabled or not self._has_changed(recording):
+            if not recording.enabled:
                 continue
             for time in recording.policy.find_due_times(
                 recording.last_grid_time,
@@ -351,6 +351,8 @@ class BaseRecorder(ABC):
                 current_time,
                 include_new_time=True,
             ):
+                if not self._has_changed(recording):
+                    break
                 self._store(name, recording, time, recording.state.take_snapshot(time))
                 recording.last_grid_time = time
                 recording.events_run = self.model._events_run
@@ -359,14 +361,21 @@ class BaseRecorder(ABC):
         """Return whether the state may have changed since the last recording.
 
         Only checked with ``repeat_unchanged=False``, where a recording time is
-        only recorded if an event has run since the previous one. Otherwise the
-        start of a run after a pause would count as a change, and add a row
-        that a run without the pause doesn't have. A change made by hand during
-        a pause is therefore not recorded until an event has run.
+        only recorded if an event has run since the previous one, or if a
+        ContinuousValue in the state has a rate. Otherwise the start of a run
+        after a pause would count as a change, and add a row that a run without
+        the pause doesn't have. A change made by hand during a pause is therefore
+        not recorded until an event has run.
         """
         if recording.policy.repeat_unchanged or recording.events_run is None:
             return True
-        return self.model._events_run != recording.events_run
+        if self.model._events_run != recording.events_run:
+            return True
+        # Only a state with attributes as its fields can hold a ContinuousValue
+        changes_between_events = getattr(
+            recording.state, "_changes_between_events", None
+        )
+        return changes_between_events is not None and changes_between_events()
 
     def _resolve_pending(self, name: str, recording: _Recording) -> None:
         """Keep pending snapshots only if the announced advance took place."""

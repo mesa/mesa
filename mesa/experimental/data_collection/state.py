@@ -370,6 +370,17 @@ class _AttributeState(BaseState):
             self._continuous_fields |= found
         return self._build_snapshot(time, _read_values(columns, found, time))
 
+    def _changes_between_events(self) -> bool:
+        """Return whether a ContinuousValue in the fields has a rate."""
+        if not self._continuous_fields:
+            return False
+        columns = self._collect_columns()
+        return any(
+            isinstance(value, ContinuousValue) and value.rate != 0
+            for name in self._continuous_fields
+            for value in columns[name]
+        )
+
     def close(self):
         """Close the state."""
         super().close()

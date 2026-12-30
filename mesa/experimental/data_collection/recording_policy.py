@@ -19,6 +19,7 @@ recorder, not by the policy.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from mesa.utils import check_time
@@ -63,7 +64,9 @@ class RecordingPolicy:
             recorded if an event has run since the previous recording, so a
             pause between two runs adds no row, and neither does stopping the
             model. A change made by hand while the model is paused is not
-            recorded until an event has run.
+            recorded until an event has run. A field that holds a
+            ``ContinuousValue`` does change between events, so while its rate
+            isn't 0, every grid time is recorded.
 
     If the run is stopped between two recording times, nothing is recorded for the
     time of the stop. To keep that state too, call ``record_now()`` on the recorder
@@ -125,8 +128,8 @@ class RecordingPolicy:
         new_time: float,
         *,
         include_new_time: bool = False,
-    ) -> list[float]:
-        """Return the grid times to record while time moves on to ``new_time``.
+    ) -> Iterator[float]:
+        """Yield the grid times to record while time moves on to ``new_time``.
 
         A grid time is due when it lies from ``current_time`` up to, but not
         including, ``new_time``, comes after ``last_time``, and doesn't lie past
@@ -141,19 +144,18 @@ class RecordingPolicy:
                 used when a run is stopped, where ``current_time`` and
                 ``new_time`` are both the time the run stopped at.
 
-        Returns:
-            The due grid times, in order. With ``repeat_unchanged=False``, at most
-            the first of them. Without an interval, there are none.
+        Yields:
+            The due grid times, in order. Without an interval, there are none.
+            The recorder applies ``repeat_unchanged``.
         """
         if self.interval is None:
-            return []
+            return
         tolerance = TIME_TOLERANCE
 
         index = find_first_index(current_time, self.start_time, self.interval)
         if last_time is not None:
             index = max(index, self._find_index(last_time) + 1)
 
-        due = []
         while True:
             time = self._find_time(index)
             if self.end_time is not None and time > self.end_time + tolerance:
@@ -163,11 +165,8 @@ class RecordingPolicy:
                     break
             elif time >= new_time - tolerance:
                 break
-            due.append(time)
-            if not self.repeat_unchanged:
-                break
+            yield time
             index += 1
-        return due
 
     def _find_time(self, index: int) -> float:
         """Return the grid time with the given index."""
