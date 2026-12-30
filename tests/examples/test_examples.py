@@ -39,8 +39,10 @@ from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
+from mesa.examples.basic.conways_game_of_life.model import GameOfLifeScenario
 from mesa.examples.basic.schelling.agents import SchellingAgent
 from mesa.examples.basic.schelling.model import SchellingScenario
+from mesa.examples.basic.virus_on_network.model import VirusScenario
 
 
 @pytest.mark.parametrize(
@@ -50,9 +52,15 @@ from mesa.examples.basic.schelling.model import SchellingScenario
             "basic.boltzmann_wealth_model",
             lambda: BoltzmannWealth(scenario=BoltzmannScenario(rng=42)),
         ),
-        ("basic.conways_game_of_life", lambda: ConwaysGameOfLife(rng=42)),
+        (
+            "basic.conways_game_of_life",
+            lambda: ConwaysGameOfLife(scenario=GameOfLifeScenario(rng=42)),
+        ),
         ("basic.schelling", lambda: Schelling(scenario=SchellingScenario(rng=42))),
-        ("basic.virus_on_network", lambda: VirusOnNetwork(rng=42)),
+        (
+            "basic.virus_on_network",
+            lambda: VirusOnNetwork(scenario=VirusScenario(rng=42)),
+        ),
         ("basic.boid_flockers", lambda: BoidFlockers(scenario=BoidsScenario(rng=42))),
         (
             "advanced.epstein_civil_violence",
@@ -184,9 +192,10 @@ def test_virus_on_network_reproducibility():
     global_state = random.getstate()
     try:
         random.seed(1)
-        first = VirusOnNetwork(num_nodes=30, avg_node_degree=4, rng=123)
+        scenario = VirusScenario(num_nodes=30, avg_node_degree=4, rng=123)
+        first = VirusOnNetwork(scenario=scenario)
         random.seed(2)
-        second = VirusOnNetwork(num_nodes=30, avg_node_degree=4, rng=123)
+        second = VirusOnNetwork(scenario=scenario)
     finally:
         random.setstate(global_state)
 
@@ -207,9 +216,10 @@ def test_virus_on_network_spreads_from_start_of_tick():
     """
     from mesa.examples.basic.virus_on_network.agents import State  # noqa: PLC0415
 
-    model = VirusOnNetwork(
+    scenario = VirusScenario(
         num_nodes=100, avg_node_degree=4, virus_spread_chance=0.8, rng=1
     )
+    model = VirusOnNetwork(scenario=scenario)
     for _ in range(10):
         infected = {a for a in model.agents if a.state is State.INFECTED}
         susceptible = {a for a in model.agents if a.state is State.SUSCEPTIBLE}
@@ -568,11 +578,8 @@ def test_virus_on_network_expected_degree(mocker, num_nodes, avg_degree):
 
     graph_generator = mocker.spy(nx, "erdos_renyi_graph")
 
-    VirusOnNetwork(
-        num_nodes=num_nodes,
-        avg_node_degree=avg_degree,
-        rng=42,
-    )
+    scenario = VirusScenario(num_nodes=num_nodes, avg_node_degree=avg_degree, rng=42)
+    VirusOnNetwork(scenario=scenario)
 
     probability = graph_generator.call_args.kwargs["p"]
     assert (num_nodes - 1) * probability == pytest.approx(avg_degree)
@@ -580,7 +587,7 @@ def test_virus_on_network_expected_degree(mocker, num_nodes, avg_degree):
 
 def test_virus_on_network_single_node():
     """A single-node network has no possible edges."""
-    model = VirusOnNetwork(num_nodes=1, rng=42)
+    model = VirusOnNetwork(scenario=VirusScenario(num_nodes=1, rng=42))
 
     assert model.grid.G.number_of_nodes() == 1
     assert model.grid.G.number_of_edges() == 0
