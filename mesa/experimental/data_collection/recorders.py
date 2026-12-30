@@ -808,8 +808,7 @@ class SQLRecorder(_OutputRecorder):
         """
         _check_if_exists(if_exists)  # before a database is created
         self.db_path = db_path
-        if str(db_path) not in (":memory:", ""):
-            pathlib.Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         # __del__ can run in any thread that triggers garbage collection
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         # Finalize the connection independently of object-cycle collection;
