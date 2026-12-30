@@ -34,6 +34,7 @@ from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyl
 from mesa.visualization.components.altair_components import PlotAltair
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
 from mesa.visualization.solara_viz import (
+    ComponentsView,
     ModelController,
     ModelCreator,
     Slider,
@@ -836,6 +837,25 @@ def _button(rc, label):
     return rc.find(vw.Btn, children=[label]).widget
 
 
+@pytest.mark.parametrize(
+    ("settings", "expected_time"),
+    [
+        ({}, 1.0),
+        ({"play_interval": 100, "render_interval": 2, "use_threads": False}, 2.0),
+    ],
+)
+def test_model_controller_step_with_plain_playback_settings(settings, expected_time):
+    """Step advances by the default or supplied render interval."""
+    model = solara.reactive(DummyModel())
+    _, rc = solara.render(ModelController(model, **settings), handle_error=False)
+    try:
+        _button(rc, "Step").click()
+        assert model.value.time == expected_time
+        assert not rc.find(vw.Alert).widgets
+    finally:
+        rc.close()
+
+
 def test_model_controller_shows_error_from_step_button():
     """An error after clicking Step is shown, and only Reset goes on from there."""
     model = FailingModel()
@@ -1143,7 +1163,7 @@ def test_grid_cards_scale_images_to_fit():
     css = [
         str(widget.template)
         for widget in rc.find(ipyvue.VueTemplate).widgets
-        if ".vgl-item img" in str(widget.template)
+        if ".vgl-item img, .vue-grid-item img" in str(widget.template)
     ]
     assert len(css) == 1
     assert "max-height: 100%" in css[0]
@@ -1539,6 +1559,47 @@ def test_no_error_when_every_measure_is_collected(model, backend):
     """Nothing fails when the measures all exist."""
     plot_component = PLOT_COMPONENTS[backend]
     plot_component.f(model, ["Wolves", "Sheep"])
+
+
+def _find_chart_fit(rc):
+    """Return the widgets that measure the card of a chart."""
+    widgets = rc.find(ipyvue.VueTemplate).widgets
+    return [widget for widget in widgets if hasattr(widget, "vue_measured")]
+
+
+def test_altair_plot_shrinks_to_fit_its_card(model):
+    """A plot keeps its own size, except where its card has less room."""
+    _, rc = solara.render(PlotAltair(model, ["Wolves", "Sheep"]), handle_error=False)
+    (chart_fit,) = _find_chart_fit(rc)
+
+    def get_size():
+        spec = rc.find(VegaLite).widget.spec
+        return spec["width"], spec["height"]
+
+    assert get_size() == (450, 350)
+    # The axes and the legend take 80 px of the width and 47 px of the height
+    for card, expected in [
+        ((456, 390), (376, 343)),
+        ((733, 390), (450, 343)),
+        ((733, 600), (450, 350)),
+    ]:
+        width, height = get_size()
+        chart_fit.vue_measured({"card": card, "chart": (width + 80, height + 47)})
+        assert get_size() == expected
+
+
+@pytest.mark.parametrize(
+    "post_process",
+    [lambda c: c.properties(width="container"), lambda c: alt.hconcat(c, c)],
+    ids=["container", "hconcat"],
+)
+def test_altair_plot_without_a_size_is_not_fitted(model, post_process):
+    """A chart that sizes itself, or that has several plots, is drawn as it is."""
+    _, rc = solara.render(
+        PlotAltair(model, "Sheep", post_process=post_process), handle_error=False
+    )
+    assert len(rc.find(VegaLite).widgets) == 1
+    assert not _find_chart_fit(rc)
 
 
 def test_plot_component_is_built_from_the_measures():
@@ -2414,3 +2475,48 @@ def test_space_renderer_component_keeps_user_artists():
     assert user_line in renderer.canvas.lines
     # the user's line and one line from post_process, not one per redraw
     assert len(renderer.canvas.lines) == 2
+
+
+def test_components_view_keeps_state_of_plain_function_component(mocker):
+    """Moving a card doesn't reset the state of a component that isn't decorated."""
+    grid = mocker.spy(solara, "GridDraggable")
+    state = {}
+
+    def Component(model):
+        state["value"], state["set_value"] = solara.use_state(0)
+        solara.Text(str(state["value"]))
+
+    _, rc = solara.render(
+        ComponentsView([(Component, 0)], mesa.Model()), handle_error=False
+    )
+    state["set_value"](5)
+
+    layout = grid.call_args.kwargs["grid_layout"]
+    grid.call_args.kwargs["on_grid_layout"]([{**layout[0], "x": 6}])
+
+    assert grid.call_args.kwargs["grid_layout"][0]["x"] == 6
+    assert state["value"] == 5
+    rc.close()
+
+
+def test_components_view_passes_new_model_to_plain_function_component():
+    """A reused wrapper draws the model of the latest render, such as after Reset."""
+    drawn = []
+
+    def Component(model):
+        drawn.append(model)
+        solara.Text("component")
+
+    first, second = mesa.Model(), mesa.Model()
+    current = solara.reactive(first)
+
+    @solara.component
+    def Page():
+        ComponentsView([(Component, 0)], current.value)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    assert drawn[-1] is first
+
+    current.value = second
+    assert drawn[-1] is second
+    rc.close()

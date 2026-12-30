@@ -1,0 +1,40 @@
+name: demo
+
+# Few PRs can break the online demo, so it's only tested weekly and when a PR
+# changes what it depends on most.
+on:
+  pull_request:
+    paths:
+      - "docs/demo/**"
+      - "mesa/examples/**"
+      - "mesa/visualization/**"
+      - "pyproject.toml"
+      - ".github/workflows/demo.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.head_ref || github.run_id }}"
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    # Build the online demo and play its models in a browser. This uses
+    # Pyodide, where threads and sockets don't work.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install uv
+      - run: uv pip install --system .[rec] pytest-playwright
+      - run: playwright install chromium-headless-shell
+      - run: pytest docs/demo

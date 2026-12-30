@@ -1,5 +1,6 @@
 """Altair based solara components for plotting model measures."""
 
+import math
 import warnings
 from collections.abc import Callable
 
@@ -10,6 +11,9 @@ import solara
 from matplotlib import rcParams
 
 from mesa.visualization.utils import (
+    _PLOT_SIZE_STEP,
+    _ChartFit,
+    _fit_plot_size,
     check_altair_row_limit,
     convert_to_vega_color,
     missing_measure_message,
@@ -164,4 +168,31 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         chart = post_process(chart)
 
     check_altair_row_limit(chart)
-    return solara.FigureAltair(chart)
+    return _FittedPlot(chart)
+
+
+@solara.component
+def _FittedPlot(chart: alt.TopLevelMixin):
+    """Draw a plot at its own size, or smaller if its card has less room.
+
+    A Matplotlib plot is an image, which CSS shrinks in the same way. For an Altair
+    plot, that would put the tooltips off their marks.
+    """
+    # The largest plot that fits the card, once the browser has measured it
+    room, set_room = solara.use_state((math.inf, math.inf))
+
+    own_size = getattr(chart, "width", None), getattr(chart, "height", None)
+    if not all(isinstance(side, int | float) for side in own_size):
+        # Several plots next to each other, or a size such as "container"
+        solara.FigureAltair(chart)
+        return
+
+    size = tuple(min(own, left) for own, left in zip(own_size, room))
+
+    def on_measured(sizes):
+        new_room = _fit_plot_size(sizes["card"], sizes["chart"], size, None)
+        if max(abs(a - b) for a, b in zip(new_room, room)) >= _PLOT_SIZE_STEP:
+            set_room(new_room)
+
+    _ChartFit(event_measured=on_measured)
+    solara.FigureAltair(chart.properties(width=size[0], height=size[1]))

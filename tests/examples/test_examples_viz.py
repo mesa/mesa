@@ -22,7 +22,9 @@ from mesa.examples.advanced.wolf_sheep.app import lineplot_component
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
+from mesa.examples.basic.conways_game_of_life.model import GameOfLifeScenario
 from mesa.examples.basic.schelling.model import SchellingScenario
+from mesa.examples.basic.virus_on_network.model import VirusScenario
 from mesa.visualization import Slider, SpaceRenderer
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
@@ -231,7 +233,7 @@ def test_virus_on_network_model(solara_test, page_session: playwright.sync_api.P
     """Test virus on network model behavior and visualization."""
     from mesa.examples.basic.virus_on_network.model import State  # noqa: PLC0415
 
-    model = VirusOnNetwork(rng=42)
+    model = VirusOnNetwork(scenario=VirusScenario(rng=42))
 
     def agent_portrayal(agent):
         node_color_dict = {
@@ -262,7 +264,7 @@ def test_conways_game_of_life_model(
     solara_test, page_session: playwright.sync_api.Page
 ):
     """Test Conway's Game of Life model behavior and visualization."""
-    model = ConwaysGameOfLife(rng=42)
+    model = ConwaysGameOfLife(scenario=GameOfLifeScenario(rng=42))
 
     def agent_portrayal(agent):
         return AgentPortrayalStyle(

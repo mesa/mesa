@@ -543,6 +543,21 @@ def test_matplotlib_image_markers_skip_positions_that_are_not_finite(tmp_path):
     assert draw_image.call_count == 1
 
 
+@pytest.mark.parametrize(("size", "artist_count"), [(0, 0), (0.001, 1)])
+def test_matplotlib_image_marker_visibility(tmp_path, size, artist_count):
+    """Only positive marker sizes create image artists."""
+    path = tmp_path / "marker.png"
+    Image.new("RGBA", (12, 12), "red").save(path)
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    CellAgent(model).cell = model.grid[0, 0]
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(marker=str(path), size=size)
+    )
+
+    assert len(renderer.render().canvas.artists) == artist_count
+
+
 def test_matplotlib_image_markers_keep_their_size_in_svg(tmp_path):
     """An image marker fills its cell in vector formats too."""
     path = tmp_path / "marker.png"
@@ -1927,6 +1942,8 @@ def test_altair_tooltip_names_are_stable_for_post_processing():
         (["a", "b"], "nominal"),
         ([pd.Timestamp("2026-01-01"), pd.Timestamp("2026-01-02")], "temporal"),
         ([None, None], "nominal"),
+        ([5, 2**53], "nominal"),
+        ([5, "unknown"], "nominal"),
     ],
 )
 def test_altair_tooltip_types(values, expected):
@@ -1970,6 +1987,29 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
     assert chart.data["tooltip_Duration"].tolist() == ["5 days"]
     assert chart.data["tooltip_Cell"].tolist() == ["(2, 3)"]
     assert chart.data["tooltip_Age"].tolist() == [4]
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([pd.Timestamp("2026-01-01 09:00"), "never"], ["2026-01-01T09:00:00", "never"]),
+        ([pd.Timestamp("2026-01-01"), 5], ["2026-01-01T00:00:00", 5]),
+        ([np.datetime64("2026-01-01"), "never"], ["2026-01-01T00:00:00", "never"]),
+        ([pd.NaT, "never"], [None, "never"]),
+        (
+            [pd.Timestamp("2026-01-01"), pd.Timestamp("2026-01-02", tz="UTC")],
+            ["2026-01-01T00:00:00", "2026-01-02T00:00:00+00:00"],
+        ),
+    ],
+)
+def test_altair_tooltip_mixed_datetimes(values, expected):
+    """Datetimes that share a column with other values are written as text."""
+    chart = _tooltip_chart([{"last_event": value} for value in values])
+
+    spec = json.loads(chart.to_json())
+    (rows,) = spec["datasets"].values()
+    assert [row["tooltip_last_event"] for row in rows] == expected
+    assert spec["encoding"]["tooltip"][0]["type"] == "nominal"
 
 
 @pytest.mark.parametrize("key", [7, None, (1, 2)])

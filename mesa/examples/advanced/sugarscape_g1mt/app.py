@@ -53,25 +53,30 @@ model_params = {
     "enable_trade": {"type": "Checkbox", "value": True, "label": "Enable Trading"},
 }
 
-model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42))
+
+def create_model(**params):
+    return SugarscapeG1mt(scenario=SugarScapeScenario(**params))
+
 
 # Here, the renderer uses the Altair backend, while the plot components
 # use the Matplotlib backend.
 # Both can be mixed and matched to enhance the visuals of your model.
-renderer = (
-    SpaceRenderer(model, backend="altair")
-    .setup_agents(agent_portrayal)
-    .setup_property_layer(property_layer_portrayal)
-)
-renderer.render()
+def create_renderer(model):
+    renderer = (
+        SpaceRenderer(model, backend="altair")
+        .setup_agents(agent_portrayal)
+        .setup_property_layer(property_layer_portrayal)
+    )
+    renderer.render()
+    renderer.post_process = post_process
+    return renderer
 
-renderer.post_process = post_process
 
 # Note: It is advised to switch the pages after pausing the model
 # on the Solara dashboard.
 page = SolaraViz(
-    model,
-    renderer,
+    create_model,
+    create_renderer,
     components=[
         make_plot_component("Price Spread"),
         make_plot_component("#Traders", page=1),

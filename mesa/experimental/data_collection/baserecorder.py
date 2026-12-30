@@ -38,6 +38,11 @@ import pandas as pd
 import pyarrow as pa
 
 from mesa.experimental.data_collection.recording_policy import RecordingPolicy
+from mesa.experimental.data_collection.schedule_times import (
+    TIME_TOLERANCE,
+    ScheduleTime,
+    find_first_time,
+)
 from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 
@@ -101,15 +106,16 @@ class _Recording:
         state: the state that is recorded.
         policy: when to record the state.
         enabled: whether recording is switched on.
-        last_grid_time: the last grid time of the policy that was recorded.
+        following: the first recording time of the policy that hasn't been
+            handled yet.
         last_time: the time of the last stored snapshot, whether it was
-            recorded on the policy's grid or by ``record_now()``.
+            recorded by the policy or by ``record_now()``.
         pending: snapshots taken when time was announced to advance, as
             ``(time, snapshot)`` pairs, that are stored once time has changed.
         pending_from: the model time at which ``pending`` was taken.
-        last_grid_time_before_pending: ``last_grid_time`` before ``pending``
-            was taken, to go back to if ``pending`` is discarded.
-        events_run: the model's number of events run when the last grid time
+        following_before_pending: ``following`` before ``pending`` was taken, to
+            go back to if ``pending`` is discarded.
+        events_run: the model's number of events run when the last recording time
             was recorded, or None if none was. Used with
             ``RecordingPolicy.repeat_unchanged=False``.
         events_run_before_pending: ``events_run`` before ``pending`` was taken.
@@ -117,12 +123,12 @@ class _Recording:
 
     state: State
     policy: RecordingPolicy
+    following: ScheduleTime
     enabled: bool = True
-    last_grid_time: float | None = None
     last_time: float | None = None
     pending: list[tuple[float, Snapshot]] = field(default_factory=list)
     pending_from: float | None = None
-    last_grid_time_before_pending: float | None = None
+    following_before_pending: ScheduleTime | None = None
     events_run: int | None = None
     events_run_before_pending: int | None = None
 
@@ -160,6 +166,7 @@ class Dataset:
 
     def to_arrow(self) -> pa.Table:
         """Return the recorded data as an Arrow table, with ``time`` as first column."""
+        self.recorder._store_pending(self.name)
         return self.recorder._read_table(self.name)
 
     def to_pandas(self) -> pd.DataFrame:
@@ -273,7 +280,9 @@ class BaseRecorder(ABC):
             name = state.name
         check_dataset_name(name, self._recordings)
         self._initialize_dataset_storage(name, state)
-        self._recordings[name] = _Recording(state, policy)
+        self._recordings[name] = _Recording(
+            state, policy, following=find_first_time(policy, self.model.time)
+        )
         return Dataset(self, name)
 
     def _subscribe_to_model(self) -> None:
@@ -293,11 +302,11 @@ class BaseRecorder(ABC):
         self.model.unobserve("time", ObservableSignals.CHANGED, self._on_time_changed)
 
     def _on_time_advancing(self, signal) -> None:
-        """Take a snapshot for every grid time that time is about to pass.
+        """Take a snapshot for every recording time that time is about to pass.
 
         model.time still has its current value and all events at that time have
         run. No event happens before the new time, so the current state is the
-        state at every grid time from now up to the new time. A snapshot is
+        state at every recording time from now up to the new time. A snapshot is
         taken for each of them (or only while the state changes, see
         ``RecordingPolicy.repeat_unchanged``).
 
@@ -308,28 +317,30 @@ class BaseRecorder(ABC):
         They are also discarded if an error interrupts the run before time
         moves on, and time is later announced again from the same time.
 
-        A field that holds a ContinuousValue is read at the grid time. A property
-        computed from model.time is read at the current time, also for a snapshot
-        under a later grid time.
+        A field that holds a ContinuousValue is read at the recording time. A
+        property computed from model.time is read at the current time, also for a
+        snapshot under a later recording time.
         """
         current_time = self.model.time
         new_time = signal.additional_kwargs["new_time"]
 
         for name, recording in self._recordings.items():
-            if not recording.enabled:
-                continue
             self._resolve_pending(name, recording)
             recording.pending_from = current_time
-            recording.last_grid_time_before_pending = recording.last_grid_time
+            recording.following_before_pending = recording.following
             recording.events_run_before_pending = recording.events_run
 
-            for time in recording.policy.find_due_times(
-                recording.last_grid_time, current_time, new_time
-            ):
+            # Also when nothing is recorded, so that disabling a dataset for a while
+            # doesn't change the later recording times
+            due, recording.following = recording.policy.find_due_times(
+                recording.following, current_time, new_time, self.model
+            )
+            if not recording.enabled:
+                continue
+            for time in due:
                 if not self._has_changed(recording):
                     break
                 recording.pending.append((time, recording.state.take_snapshot(time)))
-                recording.last_grid_time = time
                 recording.events_run = self.model._events_run
 
     def _on_time_changed(self, signal) -> None:
@@ -338,23 +349,18 @@ class BaseRecorder(ABC):
             self._resolve_pending(name, recording)
 
     def _on_run_ended(self, signal) -> None:
-        """Record the final state, if the time the run stopped at is a grid time."""
+        """Record the final state, if the run stopped at a recording time."""
         current_time = self.model.time
 
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
-            if not recording.enabled:
+            if not recording.enabled or not self._has_changed(recording):
                 continue
-            for time in recording.policy.find_due_times(
-                recording.last_grid_time,
-                current_time,
-                current_time,
-                include_new_time=True,
-            ):
-                if not self._has_changed(recording):
-                    break
+            # Earlier times are already handled. The next one isn't looked up, because
+            # the run is over and an interval function may not have an answer for it.
+            if recording.following.is_close_to(current_time):
+                time = recording.following.time
                 self._store(name, recording, time, recording.state.take_snapshot(time))
-                recording.last_grid_time = time
                 recording.events_run = self.model._events_run
 
     def _has_changed(self, recording: _Recording) -> bool:
@@ -382,7 +388,7 @@ class BaseRecorder(ABC):
         if recording.pending_from == self.model.time:
             # The advance didn't take place: the run ended at this time, or
             # an error interrupted it and time is announced again from here.
-            recording.last_grid_time = recording.last_grid_time_before_pending
+            recording.following = recording.following_before_pending
             recording.events_run = recording.events_run_before_pending
         else:
             for time, snapshot in recording.pending:
@@ -466,10 +472,22 @@ class BaseRecorder(ABC):
             self._store_pending(name)
             recording = self._recordings[name]
             if recording.enabled:
-                # a time within rounding of a grid time gets that grid time, so
-                # the two replace each other
-                time = recording.policy._align_time(self.model.time)
+                time = self._align_time(recording, self.model.time)
                 self._store(name, recording, time, recording.state.take_snapshot(time))
+
+    def _align_time(self, recording: _Recording, time: float) -> float:
+        """Return the recording time that is the given time apart from rounding, if any.
+
+        Otherwise ``time`` itself is returned. Used so that a snapshot taken by
+        ``record_now()`` at, say, 0.30000000000000004 has the same time as the
+        recording time 0.3, and replaces it or is replaced by it.
+        """
+        if recording.following.is_close_to(time):
+            return recording.following.time
+        last_time = recording.last_time
+        if last_time is not None and abs(last_time - time) <= TIME_TOLERANCE:
+            return last_time
+        return time
 
     @abstractmethod
     def clear(self, dataset_name: str | None = None) -> None:

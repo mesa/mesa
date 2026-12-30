@@ -39,8 +39,10 @@ from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
+from mesa.examples.basic.conways_game_of_life.model import GameOfLifeScenario
 from mesa.examples.basic.schelling.agents import SchellingAgent
 from mesa.examples.basic.schelling.model import SchellingScenario
+from mesa.examples.basic.virus_on_network.model import VirusScenario
 
 
 @pytest.mark.parametrize(
@@ -50,9 +52,15 @@ from mesa.examples.basic.schelling.model import SchellingScenario
             "basic.boltzmann_wealth_model",
             lambda: BoltzmannWealth(scenario=BoltzmannScenario(rng=42)),
         ),
-        ("basic.conways_game_of_life", lambda: ConwaysGameOfLife(rng=42)),
+        (
+            "basic.conways_game_of_life",
+            lambda: ConwaysGameOfLife(scenario=GameOfLifeScenario(rng=42)),
+        ),
         ("basic.schelling", lambda: Schelling(scenario=SchellingScenario(rng=42))),
-        ("basic.virus_on_network", lambda: VirusOnNetwork(rng=42)),
+        (
+            "basic.virus_on_network",
+            lambda: VirusOnNetwork(scenario=VirusScenario(rng=42)),
+        ),
         ("basic.boid_flockers", lambda: BoidFlockers(scenario=BoidsScenario(rng=42))),
         (
             "advanced.epstein_civil_violence",
@@ -129,7 +137,8 @@ def test_boltzmann_wealth_legend_matches_agent_colors():
     """The Wealth legend reads the values the agents are colored by."""
     from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
 
-    spec = app.renderer.canvas.to_dict()
+    renderer = app.create_renderer(app.create_model())
+    spec = renderer.canvas.to_dict()
     colorbar, agents = spec["layer"][-1]["layer"]
     assert colorbar["encoding"]["fill"]["legend"]["title"] == "Wealth"
     assert colorbar["encoding"]["fill"]["field"] == agents["encoding"]["fill"]["field"]
@@ -183,9 +192,10 @@ def test_virus_on_network_reproducibility():
     global_state = random.getstate()
     try:
         random.seed(1)
-        first = VirusOnNetwork(num_nodes=30, avg_node_degree=4, rng=123)
+        scenario = VirusScenario(num_nodes=30, avg_node_degree=4, rng=123)
+        first = VirusOnNetwork(scenario=scenario)
         random.seed(2)
-        second = VirusOnNetwork(num_nodes=30, avg_node_degree=4, rng=123)
+        second = VirusOnNetwork(scenario=scenario)
     finally:
         random.setstate(global_state)
 
@@ -206,9 +216,10 @@ def test_virus_on_network_spreads_from_start_of_tick():
     """
     from mesa.examples.basic.virus_on_network.agents import State  # noqa: PLC0415
 
-    model = VirusOnNetwork(
+    scenario = VirusScenario(
         num_nodes=100, avg_node_degree=4, virus_spread_chance=0.8, rng=1
     )
+    model = VirusOnNetwork(scenario=scenario)
     for _ in range(10):
         infected = {a for a in model.agents if a.state is State.INFECTED}
         susceptible = {a for a in model.agents if a.state is State.SUSCEPTIBLE}
@@ -346,7 +357,7 @@ def test_sugarscape_g1mt():  # noqa: D103
     assert app.property_layer_portrayal("sugar").vmax == sugar_max
     assert app.property_layer_portrayal("spice").vmax == spice_max
 
-    spec = app.renderer.canvas.to_dict()
+    spec = app.create_renderer(model).canvas.to_dict()
     domains = {
         sub["encoding"]["color"]["title"]: sub["encoding"]["color"]["scale"]["domain"]
         for sub in spec["layer"][0]["layer"]
@@ -567,11 +578,8 @@ def test_virus_on_network_expected_degree(mocker, num_nodes, avg_degree):
 
     graph_generator = mocker.spy(nx, "erdos_renyi_graph")
 
-    VirusOnNetwork(
-        num_nodes=num_nodes,
-        avg_node_degree=avg_degree,
-        rng=42,
-    )
+    scenario = VirusScenario(num_nodes=num_nodes, avg_node_degree=avg_degree, rng=42)
+    VirusOnNetwork(scenario=scenario)
 
     probability = graph_generator.call_args.kwargs["p"]
     assert (num_nodes - 1) * probability == pytest.approx(avg_degree)
@@ -579,7 +587,7 @@ def test_virus_on_network_expected_degree(mocker, num_nodes, avg_degree):
 
 def test_virus_on_network_single_node():
     """A single-node network has no possible edges."""
-    model = VirusOnNetwork(num_nodes=1, rng=42)
+    model = VirusOnNetwork(scenario=VirusScenario(num_nodes=1, rng=42))
 
     assert model.grid.G.number_of_nodes() == 1
     assert model.grid.G.number_of_edges() == 0
@@ -777,42 +785,28 @@ def test_sugarscape_trader_stops_at_grid_boundary():
 
 
 @pytest.mark.parametrize(
-    ("app_module", "model_name"),
+    "app_module",
     [
-        ("mesa.examples.basic.boltzmann_wealth_model.app", "model"),
-        ("mesa.examples.basic.boid_flockers.app", "model"),
-        ("mesa.examples.basic.conways_game_of_life.app", "model1"),
-        ("mesa.examples.basic.schelling.app", "model1"),
-        ("mesa.examples.basic.virus_on_network.app", "model1"),
-        ("mesa.examples.advanced.alliance_formation.app", "model"),
-        ("mesa.examples.advanced.epstein_civil_violence.app", "epstein_model"),
-        ("mesa.examples.advanced.pd_grid.app", "initial_model"),
-        ("mesa.examples.advanced.sugarscape_g1mt.app", "model"),
-        ("mesa.examples.advanced.wolf_sheep.app", "model"),
+        "mesa.examples.basic.boltzmann_wealth_model.app",
+        "mesa.examples.basic.boid_flockers.app",
+        "mesa.examples.basic.conways_game_of_life.app",
+        "mesa.examples.basic.schelling.app",
+        "mesa.examples.basic.virus_on_network.app",
+        "mesa.examples.advanced.alliance_formation.app",
+        "mesa.examples.advanced.epstein_civil_violence.app",
+        "mesa.examples.advanced.pd_grid.app",
+        "mesa.examples.advanced.sugarscape_g1mt.app",
+        "mesa.examples.advanced.wolf_sheep.app",
     ],
 )
-def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
-    """Reset with untouched controls builds the same model the app started with."""
-    from mesa.visualization.solara_viz import (  # noqa: PLC0415
-        _build_model_init_kwargs,
-        split_model_params,
-    )
+def test_app_creates_its_model_from_the_controls(app_module):
+    """An app can create its model and renderer with the values of its controls."""
+    from mesa.visualization.solara_viz import _start_values  # noqa: PLC0415
 
     app = importlib.import_module(app_module)
-    model = getattr(app, model_name)
-    user_params, fixed_params = split_model_params(app.model_params)
-    controls = {**fixed_params, **{k: v.get("value") for k, v in user_params.items()}}
-    reset = type(model)(
-        **_build_model_init_kwargs(
-            model,
-            controls,
-            add_scenario_when_empty=True,
-            require_model_accepts_scenario=True,
-        )
-    )
-
-    assert dict(model.scenario) == dict(reset.scenario)
-    assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy
+    model = app.create_model(**_start_values(app.model_params))
+    if hasattr(app, "create_renderer"):
+        app.create_renderer(model)
 
 
 def test_sugarscape_price_spread():
