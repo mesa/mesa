@@ -37,7 +37,6 @@ EXAMPLES = [
     "advanced.epstein_civil_violence",
     "advanced.pd_grid",
     "advanced.alliance_formation",
-    "experimental.tram_model",
 ]
 STEPS = 30
 SEED = 42

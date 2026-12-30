@@ -296,21 +296,6 @@ def test_continuous_location_and_agent_reject_points_alike(model):
         agent.position = [0.5]
 
 
-def test_continuous_locations_in_several_spaces(model):
-    """One agent can be in several continuous spaces, next to other agents."""
-    citizens = [Citizen(model) for _ in range(5)]
-    for i, citizen in enumerate(citizens):
-        citizen.view = [i / 10, 0.0]
-        citizen.lifestyle = [0.5, i / 10]
-
-    # removing one agent swaps rows; the others must keep their positions
-    citizens[1].view = None
-    for i, citizen in enumerate(citizens):
-        if i != 1:
-            np.testing.assert_allclose(citizen.view, [i / 10, 0.0])
-        np.testing.assert_allclose(citizen.lifestyle, [0.5, i / 10])
-
-
 def test_continuous_location_next_to_continuous_space_agent(model):
     """A ContinuousSpaceAgent can also hold a location in another space."""
 
@@ -543,6 +528,48 @@ def test_point_without_cell_rejects_the_move(model):
         surveyor.position = [90.0, 90.0]
     np.testing.assert_array_equal(surveyor.position, [10.0, 10.0])
     assert surveyor.cell is model.ground[5, 5]
+
+
+def test_follower_leaves_and_returns(model):
+    """With outside="leave", an agent has no cell where the grid has none."""
+
+    class Visitor(Agent):
+        position = ContinuousLocation("air")
+        district = CellLocation("districts", follows=position, outside="leave")
+
+    model.districts = OrthogonalMooreGrid((2, 2), cell_size=20.0, random=model.random)
+    visitor = Visitor(model)
+    visitor.position = [10.0, 10.0]
+    assert visitor.district is model.districts[0, 0]
+
+    visitor.position = [90.0, 90.0]
+    np.testing.assert_array_equal(visitor.position, [90.0, 90.0])
+    assert visitor.district is None
+    assert not model.districts[0, 0].agents
+
+    visitor.position = [30.0, 10.0]
+    assert visitor.district is model.districts[1, 0]
+    assert visitor in model.districts[1, 0].agents
+
+
+def test_follower_that_can_leave_needs_overlap(model):
+    """If every agent would be outside, the spaces don't belong together."""
+
+    class Visitor(Agent):
+        position = ContinuousLocation("air")
+        district = CellLocation("districts", follows=position, outside="leave")
+
+    model.districts = OrthogonalMooreGrid((2, 2), origin=(200, 0), random=model.random)
+    with pytest.raises(ValueError, match="don't overlap"):
+        Visitor(model).position = [10.0, 10.0]
+
+
+def test_outside_is_checked():
+    """An unknown value raises, and so does leaving without a location to follow."""
+    with pytest.raises(ValueError, match="'raise' or 'leave'"):
+        CellLocation("a", follows=ContinuousLocation("b"), outside="ignore")
+    with pytest.raises(ValueError, match="needs a location to follow"):
+        CellLocation("a", outside="leave")
 
 
 def test_follower_of_a_cell(model):

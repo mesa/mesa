@@ -215,7 +215,7 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
 
         for i, cell in self._cells.items():
             for j in neighbors[i]:
-                cell.connect(self._cells[int(j)])
+                cell._connect_one_way(self._cells[int(j)])
 
     def _validate_parameters(self) -> None:
         if self.centroids_coordinates.ndim != 2 or len(self.centroids_coordinates) == 0:
@@ -243,7 +243,7 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
         vertex of either polygon on the bisector.
         """
         extent = float(np.max(self.bounds[:, 1] - self.bounds[:, 0]))
-        tolerance = 1e-9 * max(extent, 1.0)
+        tolerance = 1e-9 * extent
 
         def touches(i: int, j: int) -> bool:
             p, q = self._points[i], self._points[j]
@@ -260,7 +260,6 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
                 if not (touches(i, j) or touches(j, i)):
                     other = self._cells[j]
                     cell.disconnect(other)
-                    other.disconnect(cell)
 
     @staticmethod
     def _compute_polygon_area(polygon: list) -> float:

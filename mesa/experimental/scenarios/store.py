@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import astuple, dataclass, fields
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -55,6 +56,10 @@ class RunRecord:
 def check_same_config(stored: dict[str, Any], current: dict[str, Any]) -> None:
     """Raise if a store with runs of one config is used with another config.
 
+    ``describe()`` returns values that fit in a JSON file, and JSON keeps
+    ``1``, ``1.0`` and ``true`` apart. Nested dicts and lists are compared
+    the same way.
+
     Args:
         stored: ``RunConfiguration.describe()`` of the config of the sweep.
         current: ``RunConfiguration.describe()`` of the config to use now.
@@ -65,7 +70,8 @@ def check_same_config(stored: dict[str, Any], current: dict[str, Any]) -> None:
     differences = [
         f"{name} was {stored.get(name)!r} and is now {current.get(name)!r}"
         for name in {**stored, **current}
-        if stored.get(name) != current.get(name)
+        if json.dumps(stored.get(name), sort_keys=True)
+        != json.dumps(current.get(name), sort_keys=True)
     ]
     if differences:
         raise ValueError(

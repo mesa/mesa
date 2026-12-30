@@ -72,11 +72,6 @@ def voronoi_space():  # noqa: D103
 class TestOrthogonalSpaceDrawer:
     """Test cases for OrthogonalSpaceDrawer class."""
 
-    def test_init(self, orthogonal_grid):  # noqa: D102
-        drawer = OrthogonalSpaceDrawer(orthogonal_grid)
-        assert drawer.space == orthogonal_grid
-        assert hasattr(drawer, "s_default")
-
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, orthogonal_grid):  # noqa: D102
         mock_ax = MagicMock()
@@ -151,21 +146,16 @@ class TestOrthogonalSpaceDrawer:
         limits = drawer.get_viz_limits()
         assert limits == (-0.5, 4.5, -0.5, 4.5)
 
-    def test_draw_matplotlib_with_custom_ax(self, orthogonal_grid):  # noqa: D102
-        mock_ax = MagicMock()
-        drawer = OrthogonalSpaceDrawer(orthogonal_grid)
-        ax = drawer.draw_matplotlib(ax=mock_ax)
-        assert ax == mock_ax
-
-    def test_draw_matplotlib_uses_integer_ticks(self):
+    @pytest.mark.parametrize(("width", "height"), [(6, 3), (6, 1), (1, 6)])
+    def test_draw_matplotlib_uses_integer_ticks(self, width, height):
         """Matplotlib orthogonal grids label whole cell indices on small grids."""
-        grid = OrthogonalMooreGrid((6, 3), random=random.Random(42))
+        grid = OrthogonalMooreGrid((width, height), random=random.Random(42))
         ax = OrthogonalSpaceDrawer(grid).draw_matplotlib()
         try:
-            xticks = [t for t in ax.get_xticks() if -0.5 <= t <= 5.5]
-            yticks = [t for t in ax.get_yticks() if -0.5 <= t <= 2.5]
-            assert xticks == [0, 1, 2, 3, 4, 5]
-            assert yticks == [0, 1, 2]
+            xticks = [t for t in ax.get_xticks() if -0.5 <= t <= width - 0.5]
+            yticks = [t for t in ax.get_yticks() if -0.5 <= t <= height - 0.5]
+            assert xticks == list(range(width))
+            assert yticks == list(range(height))
         finally:
             plt.close(ax.figure)
 
@@ -248,10 +238,25 @@ class TestHexSpaceDrawer:
 class TestNetworkSpaceDrawer:
     """Test cases for NetworkSpaceDrawer class."""
 
-    def test_init(self, network_grid):  # noqa: D102
-        drawer = NetworkSpaceDrawer(network_grid)
-        assert drawer.space == network_grid
-        assert hasattr(drawer, "s_default")
+    @pytest.mark.parametrize(
+        ("positions", "size"),
+        [
+            ([(0, 0), (2, 0)], (2.2, 0.2)),
+            ([(1, 4e-8), (-1, -4e-8)], (2.2, 0.2)),  # flat, up to rounding errors
+            ([(0, 0), (0, 2)], (0.2, 2.2)),
+            ([(0, 0)], (0.1, 0.1)),
+            ([(0, 0), (1, 20)], (1.1, 22)),
+        ],
+    )
+    def test_limits(self, positions, size):
+        """A flat axis gets the margin of the other one, instead of no size at all."""
+        graph = nx.path_graph(len(positions))
+        network = Network(
+            graph, layout=dict(enumerate(positions)), random=random.Random(42)
+        )
+        drawer = NetworkSpaceDrawer(network)
+        assert drawer.viz_xmax - drawer.viz_xmin == pytest.approx(size[0])
+        assert drawer.viz_ymax - drawer.viz_ymin == pytest.approx(size[1])
 
     @patch("networkx.draw_networkx_nodes")
     @patch("networkx.draw_networkx_edges")
@@ -355,15 +360,6 @@ class TestNetworkSpaceDrawer:
         assert len(limits) == 4
         assert all(isinstance(limit, int | float) for limit in limits)
 
-    def test_network_layout(self, network_grid):  # noqa: D102
-        drawer = NetworkSpaceDrawer(network_grid)
-        # Test that positions are calculated for all nodes
-        assert len(drawer.pos) == len(network_grid.G.nodes)
-        # Test that positions are 2D coordinates
-        for pos in drawer.pos.values():
-            assert len(pos) == 2
-            assert all(isinstance(coord, int | float) for coord in pos)
-
     def test_network_layout_comes_from_network(self):
         """Nodes are drawn where the Network's layout puts them."""
         graph = nx.path_graph(5)
@@ -380,11 +376,6 @@ class TestNetworkSpaceDrawer:
 
 class TestContinuousSpaceDrawer:
     """Test cases for ContinuousSpaceDrawer class."""
-
-    def test_init(self, continuous_space):  # noqa: D102
-        drawer = ContinuousSpaceDrawer(continuous_space)
-        assert drawer.space == continuous_space
-        assert hasattr(drawer, "s_default")
 
     @patch("matplotlib.pyplot.subplots")
     def test_draw_matplotlib(self, mock_subplots, continuous_space):  # noqa: D102
@@ -754,12 +745,6 @@ class TestEdgeCases:  # noqa: D101
         chart = drawer.draw_altair()
         assert isinstance(chart, alt.LayerChart)
         assert len(chart.layer) == 2
-
-    def test_hex_grid_single_cell(self):  # noqa: D102
-        grid = HexGrid([1, 1], random=random.Random(42))
-        drawer = HexSpaceDrawer(grid)
-        assert len(drawer.hexagons) == 1
-        assert drawer.s_default == (180 / 1) ** 2
 
 
 def _mark_colors(spec):

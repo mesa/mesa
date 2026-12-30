@@ -26,12 +26,13 @@ class SchellingAgent(CellAgent):
         """Determine if agent is happy and move if necessary."""
         neighbors = list(self.cell.get_neighborhood(radius=self.radius).agents)
 
-        # Count similar neighbors
-        similar_neighbors = len([n for n in neighbors if n.type == self.type])
+        # Count all and similar neighbors
+        self.num_neighbors = len(neighbors)
+        self.num_similar = len([n for n in neighbors if n.type == self.type])
 
         # Calculate the fraction of similar neighbors
-        if (valid_neighbors := len(neighbors)) > 0:
-            similarity_fraction = similar_neighbors / valid_neighbors
+        if self.num_neighbors > 0:
+            similarity_fraction = self.num_similar / self.num_neighbors
         else:
             # If there are no neighbors, the similarity fraction is 0
             similarity_fraction = 0.0

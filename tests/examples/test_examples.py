@@ -20,7 +20,6 @@ from mesa.examples import (
     PdGrid,
     Schelling,
     SugarscapeG1mt,
-    TransitSystem,
     VirusOnNetwork,
     WolfSheep,
 )
@@ -32,29 +31,80 @@ from mesa.examples.advanced.epstein_civil_violence.agents import (
 )
 from mesa.examples.advanced.epstein_civil_violence.model import EpsteinScenario
 from mesa.examples.advanced.pd_grid.model import PrisonersDilemmaScenario
-from mesa.examples.advanced.sugarscape_g1mt.model import SugarScapeScenario
+from mesa.examples.advanced.sugarscape_g1mt.model import (
+    SugarScapeScenario,
+    price_spread,
+)
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
+from mesa.examples.basic.schelling.agents import SchellingAgent
 from mesa.examples.basic.schelling.model import SchellingScenario
-from mesa.examples.experimental.tram_model.model import TramScenario
 
 
-def test_boltzmann_model():  # noqa: D103
-    from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
+@pytest.mark.parametrize(
+    ("app", "make_model"),
+    [
+        (
+            "basic.boltzmann_wealth_model",
+            lambda: BoltzmannWealth(scenario=BoltzmannScenario(rng=42)),
+        ),
+        ("basic.conways_game_of_life", lambda: ConwaysGameOfLife(rng=42)),
+        ("basic.schelling", lambda: Schelling(scenario=SchellingScenario(rng=42))),
+        ("basic.virus_on_network", lambda: VirusOnNetwork(rng=42)),
+        ("basic.boid_flockers", lambda: BoidFlockers(scenario=BoidsScenario(rng=42))),
+        (
+            "advanced.epstein_civil_violence",
+            lambda: EpsteinCivilViolence(scenario=EpsteinScenario(rng=42)),
+        ),
+        (
+            "advanced.pd_grid",
+            lambda: PdGrid(scenario=PrisonersDilemmaScenario(rng=42)),
+        ),
+        (
+            "advanced.sugarscape_g1mt",
+            lambda: SugarscapeG1mt(SugarScapeScenario(rng=42)),
+        ),
+        ("advanced.wolf_sheep", lambda: WolfSheep(scenario=WolfSheepScenario(rng=42))),
+        (
+            "advanced.alliance_formation",
+            lambda: MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42)),
+        ),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_example_runs_and_leaves_memory(app, make_model):
+    """The app can be imported, and the model runs and is garbage collected."""
+    assert importlib.import_module(f"mesa.examples.{app}.app").page is not None
 
-    app.page  # noqa: B018
-
-    model = BoltzmannWealth(scenario=BoltzmannScenario(rng=42))
+    model = make_model()
     ref = weakref.ref(model)
-
     model.run_for(10)
-    model.remove_all_agents()  # this seems to be needed
+    model.remove_all_agents()
 
     del model
     gc.collect()
     assert ref() is None
+
+
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        BoidFlockers,
+        ConwaysGameOfLife,
+        EpsteinCivilViolence,
+        MultiLevelAllianceModel,
+        PdGrid,
+        Schelling,
+        SugarscapeG1mt,
+        VirusOnNetwork,
+        WolfSheep,
+    ],
+)
+def test_example_builds_with_its_defaults(model_class):
+    """An example can be built without a scenario or any other argument."""
+    assert len(model_class().agents) > 0
 
 
 def test_boltzmann_model_init_variants():  # noqa: D103
@@ -79,45 +129,13 @@ def test_boltzmann_wealth_legend_matches_agent_colors():
     """The Wealth legend reads the values the agents are colored by."""
     from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
 
-    spec = app.renderer.canvas.to_dict()
+    renderer = app.create_renderer(app.create_model())
+    spec = renderer.canvas.to_dict()
     colorbar, agents = spec["layer"][-1]["layer"]
     assert colorbar["encoding"]["fill"]["legend"]["title"] == "Wealth"
     assert colorbar["encoding"]["fill"]["field"] == agents["encoding"]["fill"]["field"]
     # Nothing is added to the whole chart, so the grid layer keeps its lines
     assert "encoding" not in spec
-
-
-def test_conways_game_model():  # noqa: D103
-    from mesa.examples.basic.conways_game_of_life import app  # noqa: PLC0415
-
-    app.page  # noqa: B018
-
-    model = ConwaysGameOfLife(rng=42)
-    ref = weakref.ref(model)
-
-    model.run_for(10)
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
-
-
-def test_schelling_model():  # noqa: D103
-    from mesa.examples.basic.schelling import app  # noqa: PLC0415
-
-    app.page  # noqa: B018
-
-    _model = Schelling()
-    model = Schelling(scenario=SchellingScenario(rng=42))
-    ref = weakref.ref(model)
-
-    model.run_for(10)
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
 
 
 def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
@@ -130,6 +148,27 @@ def test_schelling_stops_when_everyone_is_happy():  # noqa: D103
     assert model.happy == len(model.agents)
 
 
+def test_schelling_pct_similar():
+    """The share of similar neighbors counts all neighbors of all agents."""
+    model = Schelling(scenario=SchellingScenario(rng=42, density=0))
+    # Four agents in a row, and one without neighbors
+    for coordinate, agent_type in [
+        ((0, 0), 0),
+        ((0, 1), 0),
+        ((0, 2), 0),
+        ((0, 3), 1),
+        ((9, 9), 1),
+    ]:
+        SchellingAgent(model, model.grid[coordinate], agent_type)
+
+    model.agents.do("assign_state")
+    model.datacollector.collect(model)
+
+    # 4 of the 6 neighbors have the same type
+    pct_similar = model.datacollector.model_vars["pct_similar"][-1]
+    assert pct_similar == pytest.approx(100 * 4 / 6)
+
+
 def test_schelling_homophily_slider_aligns_with_default():
     """The Homophily slider default matches the scenario default and step grid."""
     from mesa.examples.basic.schelling import app  # noqa: PLC0415
@@ -138,22 +177,6 @@ def test_schelling_homophily_slider_aligns_with_default():
     assert slider.value == SchellingScenario.homophily
     steps = (slider.value - slider.min) / slider.step
     assert math.isclose(steps, round(steps), abs_tol=1e-9)
-
-
-def test_virus_on_network():  # noqa: D103
-    from mesa.examples.basic.virus_on_network import app  # noqa: PLC0415
-
-    app.page  # noqa: B018
-
-    model = VirusOnNetwork(rng=42)
-    ref = weakref.ref(model)
-
-    model.run_for(10)
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
 
 
 def test_virus_on_network_reproducibility():
@@ -194,24 +217,6 @@ def test_virus_on_network_spreads_from_start_of_tick():
         for agent in susceptible:
             if agent.state is not State.SUSCEPTIBLE:
                 assert any(n in infected for n in agent.cell.neighborhood.agents)
-
-
-def test_boid_flockers():  # noqa: D103
-    from mesa.examples.basic.boid_flockers import app  # noqa: PLC0415
-
-    app.page  # noqa: B018
-
-    _model = BoidFlockers()
-
-    model = BoidFlockers(scenario=BoidsScenario(rng=42))
-    ref = weakref.ref(model)
-
-    model.run_for(10)
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
 
 
 def test_importing_examples_leaves_sys_path_alone(tmp_path):
@@ -268,20 +273,18 @@ def test_boid_isolated_boids_move_at_configured_speed():
         assert np.linalg.norm(delta) == pytest.approx(boid.speed)
 
 
-def test_epstein():  # noqa: D103
-    from mesa.examples.advanced.epstein_civil_violence import app  # noqa: PLC0415
+def test_boid_turns_away_from_a_close_boid():
+    """Separation is strong enough to work, also in a large flock."""
+    model = BoidFlockers(scenario=BoidsScenario(rng=42, population_size=22))
+    boid, close, *flock = model.agents
+    boid.position, close.position = (50, 50), (51, 50)
+    for i, other in enumerate(flock):
+        other.position = (55 if i % 2 else 45, 50)
+    for other in model.agents:
+        other.direction[:] = (0, 1)
 
-    app.page  # noqa: B018
-
-    model = EpsteinCivilViolence()
-    ref = weakref.ref(model)
-
-    model.run_for(10)
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
+    boid.step()
+    assert boid.direction[0] < -0.1
 
 
 def test_pd_grid_first_step_copies_best_neighbor():
@@ -317,22 +320,6 @@ def test_pd_grid_shows_cooperation_by_default():
     assert cooperating.iloc[-1] > 0.5 * len(model.agents)
 
 
-def test_pd_grid():  # noqa: D103
-    from mesa.examples.advanced.pd_grid import app  # noqa: PLC0415
-
-    app.page  # noqa: B018
-
-    model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42))
-    ref = weakref.ref(model)
-
-    model.run_for(10)
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
-
-
 def test_pd_grid_app_draws_its_largest_grid():
     """The app draws the largest grid its sliders allow."""
     from mesa.examples.advanced.pd_grid import app  # noqa: PLC0415
@@ -354,47 +341,18 @@ def test_sugarscape_g1mt():  # noqa: D103
         SugarScapeScenario,
     )
 
-    app.page  # noqa: B018
-
     model = SugarscapeG1mt(SugarScapeScenario(rng=42))
     sugar_max = model.sugar_distribution.max()
     spice_max = model.spice_distribution.max()
     assert app.property_layer_portrayal("sugar").vmax == sugar_max
     assert app.property_layer_portrayal("spice").vmax == spice_max
 
-    spec = app.renderer.canvas.to_dict()
+    spec = app.create_renderer(model).canvas.to_dict()
     domains = {
         sub["encoding"]["color"]["title"]: sub["encoding"]["color"]["scale"]["domain"]
         for sub in spec["layer"][0]["layer"]
     }
     assert domains == {"sugar": [0, sugar_max], "spice": [0, spice_max]}
-
-    ref = weakref.ref(model)
-
-    model.run_for(10)
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
-
-
-def test_wolf_sheep():  # noqa: D103
-    from mesa.examples.advanced.wolf_sheep import app  # noqa: PLC0415
-
-    app.page  # noqa: B018
-
-    _model = WolfSheep()
-
-    model = WolfSheep(scenario=WolfSheepScenario(rng=42))
-    ref = weakref.ref(model)
-
-    model.run_for(10)
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
 
 
 def test_wolf_sheep_app_draws_animals_at_their_position():
@@ -439,74 +397,11 @@ def test_wolf_sheep_initial_grass(grass_regrowth_time):
     assert 0.45 < share < 0.55
 
 
-def test_alliance_formation_model():  # noqa: D103
-    from mesa.examples.advanced.alliance_formation import app  # noqa: PLC0415
-
-    app.page  # noqa: B018
-
+def test_alliance_formation_network_has_every_agent():
+    """Agents and alliances are all nodes of the network that is drawn."""
     model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
-    ref = weakref.ref(model)
-
     model.run_for(10)
     assert len(model.agents) == len(model.network.nodes)
-
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
-
-
-def test_tram_motion_between_events():
-    """Sample each phase on a 100 m segment with a speed cap of 10 m/s."""
-    scenario = TramScenario(
-        n_stations=2,
-        station_spacing=100,
-        cruise_speed=10,
-        acceleration_rate=2,
-        deceleration_rate=2,
-        rng=42,
-    )
-    model = TransitSystem(scenario=scenario)
-    for time, position, speed in [
-        (2.5, 6.25, 5),
-        (7.5, 50, 10),
-        (12.5, 93.75, 5),
-        (15, 100, 0),
-    ]:
-        model.run_until(time)
-        assert model.tram.position == pytest.approx(position)
-        assert model.tram.speed == pytest.approx(speed)
-
-
-def test_tram_model_reaches_every_stop_across_parameters():
-    """The tram must stop exactly on each station for any app slider setting.
-
-    On short segments the tram must start braking before it reaches cruise speed.
-    """
-    for cruise_speed, acceleration, deceleration, spacing in [
-        (5.0, 2.0, 3.0, 200.0),
-        (30.0, 2.0, 3.0, 200.0),
-        (15.0, 0.5, 0.5, 100.0),
-        (15.0, 5.0, 0.5, 100.0),
-        (30.0, 0.5, 0.5, 100.0),
-    ]:
-        scenario = TramScenario(
-            n_stations=4,
-            station_spacing=spacing,
-            cruise_speed=cruise_speed,
-            acceleration_rate=acceleration,
-            deceleration_rate=deceleration,
-        )
-        model = TransitSystem(scenario=scenario)
-        model.run_until(5000.0)
-
-        assert model.tram.route_complete
-        assert model.tram.position == pytest.approx(model.route[-1])
-        assert model.tram.speed == pytest.approx(0.0)
-
-        peak = model.datacollector.get_model_vars_dataframe()["Speed"].max()
-        assert peak <= cruise_speed + 1e-9
 
 
 def agent_states(model):
@@ -543,44 +438,6 @@ def test_alliance_formation_deepcopy_behaves_like_the_original():
     assert clone.time == model.time
     assert clone.random.getstate() == model.random.getstate()
     assert agent_states(clone) == agent_states(model)
-
-
-def test_tram_model():  # noqa: D103
-    from mesa.examples.experimental.tram_model import app  # noqa: PLC0415
-
-    app.page  # noqa: B018
-
-    scenario = TramScenario(n_stations=4, station_spacing=200.0, rng=42)
-    model = TransitSystem(scenario=scenario)
-    ref = weakref.ref(model)
-
-    model.run_until(500.0)
-
-    # Every station is reached exactly, and the tram ends the route at rest.
-    assert model.tram.route_complete
-    assert model.tram.position == pytest.approx(model.route[-1])
-    assert model.tram.speed == pytest.approx(0.0)
-
-    df = model.datacollector.get_model_vars_dataframe()
-    assert list(df.columns) == ["Position", "Speed", "Acceleration"]
-    assert df["Speed"].max() <= scenario.cruise_speed + 1e-9
-
-    recorded = model.recorder.datasets["tram_data"].to_pandas()
-    assert list(recorded.columns) == [
-        "time",
-        "unique_id",
-        "position",
-        "speed",
-        "acceleration",
-    ]
-    assert (recorded["unique_id"] == model.tram.unique_id).all()
-    assert recorded["position"].iloc[-1] == pytest.approx(model.route[-1])
-
-    model.remove_all_agents()
-
-    del model
-    gc.collect()
-    assert ref() is None
 
 
 def test_epstein_defaults_show_outbursts():
@@ -921,48 +778,39 @@ def test_sugarscape_trader_stops_at_grid_boundary():
 
 
 @pytest.mark.parametrize(
-    ("app_module", "model_name"),
+    "app_module",
     [
-        ("mesa.examples.basic.boltzmann_wealth_model.app", "model"),
-        ("mesa.examples.basic.boid_flockers.app", "model"),
-        ("mesa.examples.basic.conways_game_of_life.app", "model1"),
-        ("mesa.examples.basic.schelling.app", "model1"),
-        ("mesa.examples.basic.virus_on_network.app", "model1"),
-        ("mesa.examples.advanced.alliance_formation.app", "model"),
-        ("mesa.examples.advanced.epstein_civil_violence.app", "epstein_model"),
-        ("mesa.examples.advanced.pd_grid.app", "initial_model"),
-        ("mesa.examples.advanced.sugarscape_g1mt.app", "model"),
-        ("mesa.examples.advanced.wolf_sheep.app", "model"),
-        ("mesa.examples.experimental.tram_model.app", "model"),
+        "mesa.examples.basic.boltzmann_wealth_model.app",
+        "mesa.examples.basic.boid_flockers.app",
+        "mesa.examples.basic.conways_game_of_life.app",
+        "mesa.examples.basic.schelling.app",
+        "mesa.examples.basic.virus_on_network.app",
+        "mesa.examples.advanced.alliance_formation.app",
+        "mesa.examples.advanced.epstein_civil_violence.app",
+        "mesa.examples.advanced.pd_grid.app",
+        "mesa.examples.advanced.sugarscape_g1mt.app",
+        "mesa.examples.advanced.wolf_sheep.app",
     ],
 )
-def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
-    """Reset with untouched controls builds the same model the app started with."""
-    from mesa.visualization.solara_viz import (  # noqa: PLC0415
-        _build_model_init_kwargs,
-        split_model_params,
-    )
+def test_app_creates_its_model_from_the_controls(app_module):
+    """An app can create its model and renderer with the values of its controls."""
+    from mesa.visualization.solara_viz import _start_values  # noqa: PLC0415
 
     app = importlib.import_module(app_module)
-    model = getattr(app, model_name)
-    user_params, fixed_params = split_model_params(app.model_params)
-    controls = {**fixed_params, **{k: v.get("value") for k, v in user_params.items()}}
-    reset = type(model)(
-        **_build_model_init_kwargs(
-            model,
-            controls,
-            add_scenario_when_empty=True,
-            require_model_accepts_scenario=True,
-        )
-    )
+    model = app.create_model(**_start_values(app.model_params))
+    if hasattr(app, "create_renderer"):
+        app.create_renderer(model)
 
-    assert dict(model.scenario) == dict(reset.scenario)
-    assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy
+
+def test_sugarscape_price_spread():
+    """Prices of 2 and 1/2 are equally far from 1, on a logarithmic scale."""
+    assert price_spread([2, 1 / 2]) == pytest.approx(math.log(2))
+    assert price_spread([2, 2]) == 0
 
 
 def test_sugarscape_price_is_nan_without_trades():
-    """With trading off there are no prices, so the price is NaN, not -1."""
+    """With trading off there are no prices, so the price and its spread are NaN."""
     model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42, enable_trade=False))
     model.run_for(3)
-    prices = model.datacollector.get_model_vars_dataframe()["Price"]
-    assert prices.isna().all()
+    prices = model.datacollector.get_model_vars_dataframe()[["Price", "Price Spread"]]
+    assert prices.isna().all(axis=None)

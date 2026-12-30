@@ -17,7 +17,7 @@
 <!-- Describe how the feature was implemented. Include details on the approach taken, important decisions made, and code changes. -->
 
 ### Usage Examples
-<!-- Provide code snippets or examples demonstrating how to use the new feature. Highlight key scenarios where this feature will be beneficial.
+<!-- Show how a modeller would use this, in a few lines of code. If it changes or replaces something, show before and after. Leave this section out if nothing changes for users.
 
 If you're modifying the visualisation, add before/after screenshots. -->
 

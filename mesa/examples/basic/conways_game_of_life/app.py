@@ -52,12 +52,17 @@ model_params = {
     },
 }
 
-# Create initial model instance
-model1 = ConwaysGameOfLife(rng=42)
 
-renderer = SpaceRenderer(model1, backend="matplotlib").setup_agents(agent_portrayal)
-renderer.render()
-renderer.post_process = post_process
+def create_model(**params):
+    return ConwaysGameOfLife(**params)
+
+
+def create_renderer(model):
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(agent_portrayal)
+    renderer.render()
+    renderer.post_process = post_process
+    return renderer
+
 
 # Create the SolaraViz page. This will automatically create a server and display the
 # visualization elements in a web browser.
@@ -65,8 +70,8 @@ renderer.post_process = post_process
 # solara run app.py
 # It will automatically update and display any changes made to this file
 page = SolaraViz(
-    model1,
-    renderer,
+    create_model,
+    create_renderer,
     model_params=model_params,
     name="Game of Life",
 )
