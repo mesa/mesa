@@ -889,20 +889,21 @@ class AltairBackend(AbstractRenderer):
         xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
         values = data.ravel()
 
-        # Repeat the first vertex so each polygon is closed for filling. The cells of a
-        # Voronoi grid can have different numbers of vertices.
-        closed = [[*vertices, vertices[0]] for vertices in polygons]
-        n_points = [len(vertices) for vertices in closed]
-        points = np.concatenate(closed).astype(float)
-        df = pd.DataFrame(
-            {
-                "cell": np.repeat(np.arange(len(closed)), n_points),
-                "order": np.concatenate([np.arange(n) for n in n_points]),
-                "x": points[:, 0],
-                "y": points[:, 1],
-                "value": np.repeat(values.astype(float), n_points),
-            }
-        )
+        rows = []
+        for cell_id, (vertices, value) in enumerate(zip(polygons, values)):
+            # Repeat the first vertex so the polygon is closed for filling.
+            for order, (vertex_x, vertex_y) in enumerate([*vertices, vertices[0]]):
+                rows.append(
+                    {
+                        "cell": cell_id,
+                        "order": order,
+                        "x": float(vertex_x),
+                        "y": float(vertex_y),
+                        "value": float(value),
+                    }
+                )
+
+        df = pd.DataFrame(rows)
 
         return (
             alt.Chart(df)
