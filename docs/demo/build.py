@@ -21,8 +21,11 @@ from solara.server import app, server
 import mesa
 
 HERE = Path(__file__).parent
-# The packages in "pyc" are precompiled, so they load faster than those in "full"
-PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/pyc/"
+# Use the latest stable version of Pyodide. The packages in "pyc" are precompiled,
+# so they load faster than those in "full".
+LATEST = "https://data.jsdelivr.com/v1/packages/npm/pyodide/resolved"
+with urllib.request.urlopen(LATEST) as response:
+    PYODIDE = f"https://cdn.jsdelivr.net/pyodide/v{json.load(response)['version']}/pyc/"
 # Web servers, file watchers and debuggers can't run in a browser, see server.py
 UNAVAILABLE = {
     "debugpy",
