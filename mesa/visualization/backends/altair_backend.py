@@ -1,4 +1,5 @@
 # noqa: D100
+import datetime
 import warnings
 from collections.abc import Callable
 from dataclasses import fields
@@ -404,6 +405,16 @@ class AltairBackend(AbstractRenderer):
             tooltip_fields.add(field)
             values = column_data[key]
             df[field] = values
+            if df[field].dtype == object:
+                # Altair can't write a datetime that is mixed with other values
+                values = [
+                    pd.Timestamp(value).isoformat()
+                    if isinstance(value, datetime.datetime | np.datetime64)
+                    and not pd.isna(value)
+                    else value
+                    for value in values
+                ]
+                df[field] = values
             if any(isinstance(value, str) for value in values):
                 # Mixed numeric and stringified values must stay nominal so Vega
                 # does not coerce large integer strings back to floats.
