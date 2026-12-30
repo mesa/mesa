@@ -206,7 +206,7 @@ class Recorder(BaseRecorder):
             "datasets_detail": {
                 name: {
                     "enabled": self._recordings[name].enabled,
-                    "interval": self._recordings[name].policy.interval,
+                    "schedule": self._recordings[name].schedule,
                     "blocks": len(storage.blocks),
                     "rows": storage.total_rows,
                     "last_recorded": self._recordings[name].last_time,
@@ -550,7 +550,7 @@ class _FileRecorder(_OutputRecorder):
             recording = self._recordings[name]
             summary_data[name] = {
                 "enabled": recording.enabled,
-                "interval": recording.policy.interval,
+                "schedule": recording.schedule,
                 "rows": file.written_rows + file.buffered_rows,
                 "size_mb": os.path.getsize(file.path) / (1024 * 1024),
                 "last_recorded": recording.last_time,
@@ -956,7 +956,7 @@ class SQLRecorder(_OutputRecorder):
             ).fetchone()
             summary_data[name] = {
                 "enabled": recording.enabled,
-                "interval": recording.policy.interval,
+                "schedule": recording.schedule,
                 "rows": rows,
                 "last_recorded": recording.last_time,
             }

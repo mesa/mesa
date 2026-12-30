@@ -492,19 +492,19 @@ class TableState(BaseState):
     yet at the new time.
 
     To record every row once, as for trades or deaths, clear the table at the same
-    times as it is recorded. So use the same interval, and also the same start. If
-    it is recorded more often, rows are recorded again. If it is recorded less
-    often, or at other times, rows are cleared before they are recorded.
+    times as it is recorded. So use the same schedule for both. If it is recorded
+    more often, rows are recorded again. If it is recorded less often, or at other
+    times, rows are cleared before they are recorded.
 
-    The times of the schedule are found in the same way as the recording times of
-    a :class:`RecordingPolicy`. ``Schedule(interval=7, start=30)`` clears the table
-    at 30, 37, 44 and so on. Without a ``start`` the times begin at 0, and not one
-    interval from now as for a recurring event. If the interval is a function, it
+    The times of the schedule are found in the same way as those for recording.
+    ``Schedule(interval=7, start=30)`` clears the table at 30, 37, 44 and so on.
+    Without a ``start`` the times begin at 0, and not one interval from now as for a
+    recurring event. If the interval is a function, it
     is called with the model and the time at which the table is cleared. Use that
     time and not ``model.time``, which can be earlier.
 
     A table that is cleared by hand should be recorded by hand as well, with
-    ``interval=None``. A policy with an interval can record the same time again
+    ``schedule=None``. With a schedule, the recorder can record the same time again
     after the table was cleared, and then replaces the rows by an empty table.
 
     The type of each field is fixed by the schema, or else by the first row in
@@ -528,13 +528,12 @@ class TableState(BaseState):
             )
             recorder.record(deaths)
 
-        Start later, for example after a warm-up. Clearing and recording need the
-        same start::
+        Record every week, from time 30. Use the same schedule for clearing and
+        recording::
 
-            arrivals = model.states.track_table(
-                "arrivals", "nr", clear_schedule=Schedule(interval=7, start=30)
-            )
-            recorder.record(arrivals, interval=7, start=30)
+            weekly = Schedule(interval=7, start=30)
+            arrivals = model.states.track_table("arrivals", "nr", clear_schedule=weekly)
+            recorder.record(arrivals, schedule=weekly)
 
         Also record the rows since the last recording when the run stops::
 
@@ -840,10 +839,10 @@ class StateRegistry:
             raise RuntimeError(f"State '{name}' already registered")
 
     def _register(self, state: State) -> None:
-        self._states[state.name] = state
         if isinstance(state, TableState) and state.clear_schedule is not None:
-            state._start_schedule(self.model)
+            state._start_schedule(self.model)  # raises if its start is in the past
             self._scheduled_tables.append(state)
+        self._states[state.name] = state
 
     def _move_time(self, new_time: float) -> None:
         """Clear the tables whose schedule says so, just before time changes.

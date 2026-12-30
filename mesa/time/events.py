@@ -315,15 +315,32 @@ class Event:
 class Schedule:
     """Defines when something should happen repeatedly.
 
+    A schedule can be used for a recurring event, for recording a state and for
+    clearing a table. A schedule can't be changed once created, so it can be used
+    more than once.
+
+    Without a ``start``, the first time depends on what the schedule is used for:
+
+    - A recurring event counts from when you schedule it. Its first time is one
+      interval from then.
+    - Recording a state and clearing a table count from the start of the run. Their
+      first time is 0, so that the initial state is recorded too. With
+      ``interval=5`` the times are 0, 5, 10 and so on, also if you start recording
+      at time 7. If the interval is a function, Mesa doesn't know the earlier
+      times, and the first time is the current time.
+
     Attributes:
         interval: Time between executions, which must be finite and > 0. This is a
             number, or a callable that is called with the model and the time of an
             execution, and returns the time until the next one. For a recurring
             event that time is ``model.time``. When a schedule is used to record or
             clear data it can be later, so use the time and not ``model.time``.
-        start: Absolute time to begin (None = use current model time + interval)
+        start: Absolute time to begin (None = see above). It can't be in the past
+            when the schedule is used.
         end: Absolute time to stop (None = no end)
-        count: Maximum executions (None = unlimited)
+        count: Maximum number of times (None = unlimited). For recording and
+            clearing without a ``start``, a fixed interval also counts the times
+            before you started. So ``interval=5, count=3`` always means 0, 5 and 10.
     """
 
     interval: float | int | Callable[[Model, float], float | int] = 1.0
@@ -351,6 +368,18 @@ class Schedule:
             raise ValueError(
                 f"Schedule start ({self.start}) cannot be after end ({self.end})"
             )
+
+
+def check_start(schedule: Schedule, now: float) -> None:
+    """Raise ValueError if the schedule has a start that lies before ``now``.
+
+    A schedule doesn't know the model, so this is checked when it is used.
+    """
+    if schedule.start is not None and schedule.start < now:
+        raise ValueError(
+            f"Cannot start a schedule in the past. "
+            f"Start time is {schedule.start}, current time is {now}"
+        )
 
 
 def check_interval(interval: float | int) -> float | int:
@@ -642,11 +671,7 @@ class EventGenerator:
                 f"create a new one with model.schedule_recurring()."
             )
 
-        if self.schedule.start is not None and self.schedule.start < self.model.time:
-            raise ValueError(
-                f"Cannot start recurring schedule in the past. "
-                f"Start time is {self.schedule.start}, current time is {self.model.time}"
-            )
+        check_start(self.schedule, self.model.time)
 
         self.model._check_not_stopped()
         self._state = EventGeneratorState.ACTIVE
