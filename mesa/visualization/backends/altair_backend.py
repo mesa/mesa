@@ -1,4 +1,5 @@
 # noqa: D100
+import datetime
 import warnings
 from collections.abc import Callable
 from dataclasses import fields
@@ -402,10 +403,26 @@ class AltairBackend(AbstractRenderer):
                     f"Tooltip keys must have distinct string labels: {tooltip_title!r}"
                 )
             tooltip_fields.add(field)
-            df[field] = column_data[key]
-            inferred_type = infer_vegalite_type_for_pandas(df[field])
-            if isinstance(inferred_type, tuple):
-                inferred_type = inferred_type[0]
+            values = column_data[key]
+            df[field] = values
+            if df[field].dtype == object:
+                # Altair can't write a datetime that is mixed with other values
+                values = [
+                    pd.Timestamp(value).isoformat()
+                    if isinstance(value, datetime.datetime | np.datetime64)
+                    and not pd.isna(value)
+                    else value
+                    for value in values
+                ]
+                df[field] = values
+            if any(isinstance(value, str) for value in values):
+                # Mixed numeric and stringified values must stay nominal so Vega
+                # does not coerce large integer strings back to floats.
+                inferred_type = "nominal"
+            else:
+                inferred_type = infer_vegalite_type_for_pandas(df[field])
+                if isinstance(inferred_type, tuple):
+                    inferred_type = inferred_type[0]
             # Escape Vega access-path syntax while preserving the original title.
             escaped_field = field.replace("\\", "\\\\")
             for character in ".[]'\"":

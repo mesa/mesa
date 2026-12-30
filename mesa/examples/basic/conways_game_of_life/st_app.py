@@ -4,13 +4,16 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from mesa.examples.basic.conways_game_of_life.model import ConwaysGameOfLife
+from mesa.examples.basic.conways_game_of_life.model import (
+    ConwaysGameOfLife,
+    GameOfLifeScenario,
+)
 
 st.title("Conway's Game of Life")
 num_ticks = st.slider("Select number of Steps", min_value=1, max_value=100, value=50)
 height = st.slider("Select Grid Height", min_value=10, max_value=100, step=10, value=15)
 width = st.slider("Select Grid Width", min_value=10, max_value=100, step=10, value=20)
-model = ConwaysGameOfLife(width=width, height=height)
+model = ConwaysGameOfLife(scenario=GameOfLifeScenario(width=width, height=height))
 
 col1, col2, col3 = st.columns(3)
 status_text = st.empty()

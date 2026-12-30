@@ -47,19 +47,22 @@ model_params = {
 # Create plot for tracking cooperating agents over time
 plot_component = make_plot_component("Cooperating_Agents", backend="altair", grid=True)
 
-# Initialize model
-initial_model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42))
+
+def create_model(**params):
+    return PdGrid(scenario=PrisonersDilemmaScenario(**params))
+
+
 # Create grid and agent visualization component using Altair
-renderer = (
-    SpaceRenderer(initial_model, backend="altair")
-    .setup_agents(pd_agent_portrayal)
-    .render()
-)
+def create_renderer(model):
+    return (
+        SpaceRenderer(model, backend="altair").setup_agents(pd_agent_portrayal).render()
+    )
+
 
 # Create visualization with all components
 page = SolaraViz(
-    model=initial_model,
-    renderer=renderer,
+    model=create_model,
+    renderer=create_renderer,
     components=[plot_component],
     model_params=model_params,
     name="Spatial Prisoner's Dilemma",

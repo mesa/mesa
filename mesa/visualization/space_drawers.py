@@ -888,10 +888,14 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         )
 
         # Parameters for visualization limits
-        self.viz_xmin = xmin - width / 20
-        self.viz_xmax = xmax + width / 20
-        self.viz_ymin = ymin - height / 20
-        self.viz_ymax = ymax + height / 20
+        # An axis that is flat, up to rounding errors, gets the margin of the other one
+        size = max(width, height) or 1
+        x_padding = (width if width > 1e-6 * size else size) / 20
+        y_padding = (height if height > 1e-6 * size else size) / 20
+        self.viz_xmin = xmin - x_padding
+        self.viz_xmax = xmax + x_padding
+        self.viz_ymin = ymin - y_padding
+        self.viz_ymax = ymax + y_padding
 
     def draw_matplotlib(self, ax=None, **draw_space_kwargs):
         """Draw the network using matplotlib.

@@ -102,14 +102,22 @@ def lineplot_component(model):
     return plot(model)
 
 
-model = WolfSheep(scenario=WolfSheepScenario(rng=42))
-renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(wolf_sheep_portrayal)
-renderer.render()
-renderer.post_process = post_process_space
+def create_model(**params):
+    return WolfSheep(scenario=WolfSheepScenario(**params))
+
+
+def create_renderer(model):
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        wolf_sheep_portrayal
+    )
+    renderer.render()
+    renderer.post_process = post_process_space
+    return renderer
+
 
 page = SolaraViz(
-    model,
-    renderer,
+    create_model,
+    create_renderer,
     components=[lineplot_component, CommandConsole],
     model_params=model_params,
     name="Wolf Sheep",

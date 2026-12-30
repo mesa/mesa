@@ -349,6 +349,22 @@ def test_scenario_from_dataframe_named_series():
         assert scenario.density == series.iloc[i]
 
 
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda values, names: Scenario.from_dataframe(
+            pd.DataFrame(values, columns=names)
+        ),
+        Scenario.from_ndarray,
+    ],
+    ids=["from_dataframe", "from_ndarray"],
+)
+def test_scenario_from_duplicate_names(build):
+    """Duplicate parameter names raise instead of silently dropping values."""
+    with pytest.raises(ValueError, match=r"Duplicate .*'density'"):
+        build(np.array([[1, 2]]), ["density", "density"])
+
+
 def test_scenario_from_dataframe_unnamed_series():
     """An unnamed Series raises ValueError."""
     series = pd.Series([0.1, 0.5, 0.9])

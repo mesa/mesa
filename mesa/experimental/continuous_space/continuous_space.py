@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import warnings
 from collections.abc import Iterable
 from itertools import compress
@@ -225,19 +226,24 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self._n_agents -= 1
         self.agent_positions = self._agent_positions[0 : self._n_agents]
 
-    def calculate_difference_vector(self, point: np.ndarray, agents=None) -> np.ndarray:
-        """Calculate the difference vector between the point and all agents.
+    def calculate_difference_vector(
+        self, point: np.ndarray, agents=None, *, points: ArrayLike | None = None
+    ) -> np.ndarray:
+        """Calculate the difference vector from the point to agents or other points.
 
         Args:
             point: the point to calculate the difference vector for
             agents: the agents to calculate the difference vector of point with. By default,
                     all agents are considered.
+            points: one point, or an array with a point per row, to use instead of
+                    agents. The result has the same shape.
 
         Raises:
-            ValueError: If any supplied agent is not in this space.
+            ValueError: If any supplied agent is not in this space, if both agents and
+                points are given, or if the points have the wrong number of coordinates.
 
         Notes:
-            On a torus, the point is wrapped into the space bounds before the
+            On a torus, points are wrapped into the space bounds before the
             difference is taken, so a point outside the bounds is equivalent to
             its wrapped counterpart.
 
@@ -247,25 +253,30 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         if self.torus:
             point = self._wrap_point(point)
 
-        positions = (
-            self.agent_positions
-            if agents is None
-            else self._agent_positions[self._indices(agents)]
-        )
+        if points is not None:
+            if agents is not None:
+                raise ValueError("give either agents or points, not both")
+            positions = np.asarray(points, dtype=float)
+            if positions.size == 0:
+                positions = positions.reshape(0, self.ndims)
+            if positions.shape[-1:] != (self.ndims,):
+                raise ValueError(
+                    f"points must have {self.ndims} coordinates each, "
+                    f"got an array of shape {positions.shape}"
+                )
+            if self.torus:
+                # Like _wrap_point: a point on the upper bound stays there
+                lower, upper = self.dimensions.T
+                inside = ((positions >= lower) & (positions <= upper)).all(
+                    axis=-1, keepdims=True
+                )
+                positions = np.where(inside, positions, self.torus_correct(positions))
+        elif agents is None:
+            positions = self.agent_positions
+        else:
+            positions = self._agent_positions[self._indices(agents)]
 
-        delta = positions - point
-
-        if self.torus:
-            inverse_delta = delta - np.sign(delta) * self.size
-
-            # we need to use the lowest absolute value from delta and inverse delta
-            delta = np.where(
-                np.abs(delta) < np.abs(inverse_delta),
-                delta,
-                inverse_delta,
-            ).astype(float, copy=False)
-
-        return delta
+        return self._difference(point, positions)
 
     def calculate_distances(
         self,
@@ -475,6 +486,70 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         agents = [agents[i] for i in indices]
         return agents, dists[indices]
+
+    def calculate_point_towards(
+        self, point: ArrayLike, target: ArrayLike, distance: float
+    ) -> np.ndarray:
+        """Return the point you reach by going from a point straight to a target.
+
+        It stops at the target, and on a torus it takes the shortest way. It doesn't
+        move anyone, so assign the result::
+
+            self.position = space.calculate_point_towards(self.position, target, 1)
+
+        Args:
+            point: where to start
+            target: where to go
+            distance: how far to go at most
+
+        Raises:
+            ValueError: If distance is negative or NaN, or if a point is not in the
+                space. A torus wraps points instead.
+        """
+        if not distance >= 0:
+            raise ValueError(f"distance must be 0 or more, got {distance}")
+        point, target = self._check_point(point), self._check_point(target)
+        difference = self._difference(point, target)
+        length = math.sqrt(difference @ difference)
+        # Without isclose, rounding can leave an agent just short of the target
+        if length <= distance or math.isclose(length, distance):
+            return target.copy()
+        return self._check_point(point + difference * (distance / length))
+
+    def _difference(self, point: np.ndarray, targets: np.ndarray) -> np.ndarray:
+        """Return the shortest vector from a point to one or more others.
+
+        On a torus, all points have to be inside the bounds.
+        """
+        delta = targets - point
+
+        if self.torus:
+            inverse_delta = delta - np.sign(delta) * self.size
+
+            # we need to use the lowest absolute value from delta and inverse delta
+            delta = np.where(
+                np.abs(delta) < np.abs(inverse_delta),
+                delta,
+                inverse_delta,
+            ).astype(float, copy=False)
+
+        return delta
+
+    def clip(self, point: ArrayLike) -> np.ndarray:
+        """Return the closest point inside the bounds. A torus wraps the point instead.
+
+        It doesn't move anyone, so assign the result::
+
+            self.position = space.clip(self.position + step)
+
+        Raises:
+            ValueError: If the point doesn't have one coordinate per dimension.
+        """
+        point = np.array(point, dtype=float)
+        self._validate_point(point)
+        if self.torus:
+            return self._wrap_point(point)
+        return np.clip(point, *self.dimensions.T)
 
     def in_bounds(self, point: np.ndarray) -> bool:
         """Check if a point, or every point in an array of points, is inside the bounds.

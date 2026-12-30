@@ -90,8 +90,11 @@ docs = [
 ]
 
 [project.urls]
-homepage = "https://github.com/mesa/mesa"
-repository = "https://github.com/mesa/mesa"
+Homepage = "https://github.com/mesa/mesa"
+Documentation = "https://mesa.readthedocs.io"
+Repository = "https://github.com/mesa/mesa"
+Issues = "https://github.com/mesa/mesa/issues"
+Changelog = "https://github.com/mesa/mesa/releases"
 
 [tool.pytest.ini_options]
 # Applied to docstring examples collected via `pytest --doctest-modules`.

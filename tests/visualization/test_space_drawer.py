@@ -238,6 +238,26 @@ class TestHexSpaceDrawer:
 class TestNetworkSpaceDrawer:
     """Test cases for NetworkSpaceDrawer class."""
 
+    @pytest.mark.parametrize(
+        ("positions", "size"),
+        [
+            ([(0, 0), (2, 0)], (2.2, 0.2)),
+            ([(1, 4e-8), (-1, -4e-8)], (2.2, 0.2)),  # flat, up to rounding errors
+            ([(0, 0), (0, 2)], (0.2, 2.2)),
+            ([(0, 0)], (0.1, 0.1)),
+            ([(0, 0), (1, 20)], (1.1, 22)),
+        ],
+    )
+    def test_limits(self, positions, size):
+        """A flat axis gets the margin of the other one, instead of no size at all."""
+        graph = nx.path_graph(len(positions))
+        network = Network(
+            graph, layout=dict(enumerate(positions)), random=random.Random(42)
+        )
+        drawer = NetworkSpaceDrawer(network)
+        assert drawer.viz_xmax - drawer.viz_xmin == pytest.approx(size[0])
+        assert drawer.viz_ymax - drawer.viz_ymin == pytest.approx(size[1])
+
     @patch("networkx.draw_networkx_nodes")
     @patch("networkx.draw_networkx_edges")
     def test_draw_matplotlib(self, mock_edges, mock_nodes, network_grid):  # noqa: D102

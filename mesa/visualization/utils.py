@@ -1,6 +1,7 @@
 """Utils shared by the visualization components."""
 
 import datetime
+from collections.abc import Callable
 from enum import Enum
 
 import numpy as np
@@ -76,6 +77,45 @@ def check_altair_row_limit(chart):
         ) from error
 
 
+# Smallest plot an Altair chart is fitted to, and the change in pixels that makes
+# it worth drawing the chart again.
+_MIN_PLOT_SIZE = 50
+_PLOT_SIZE_STEP = 2
+
+
+@solara.component_vue("chart_fit.vue")
+def _ChartFit(event_measured: Callable[[dict], None]):
+    """Report the size of the card and of the chart in it, as drawn in the browser."""
+
+
+def _fit_plot_size(
+    card: tuple[float, float],
+    chart: tuple[float, float],
+    plot: tuple[int, int],
+    ratio: float | None,
+) -> tuple[int, int]:
+    """Return the plot size that fills a card without scaling the chart.
+
+    The axes and legend take the room between the plot and the chart. The plot
+    gets the rest of the card, as the largest rectangle with the given ratio of
+    width to height, or all of it without a ratio.
+
+    Args:
+        card: Width and height of the card in pixels.
+        chart: Width and height of the chart as drawn, around a plot of size plot.
+        plot: Width and height of the plot as drawn.
+        ratio: Width over height the plot must keep, or None to fill the card.
+
+    Returns:
+        The (width, height) of the plot in pixels.
+    """
+    width = max(card[0] - (chart[0] - plot[0]), _MIN_PLOT_SIZE)
+    height = max(card[1] - (chart[1] - plot[1]), _MIN_PLOT_SIZE)
+    if ratio is not None:
+        width, height = min(width, height * ratio), min(height, width / ratio)
+    return round(width), round(height)
+
+
 def convert_to_vega_color(color, keep_alpha=True):
     """Convert a Matplotlib color, such as "tab:orange" or a tuple, to a hex string.
 
@@ -104,7 +144,8 @@ def convert_to_vega_value(value):
     """Return a value for Altair chart data: the value itself or its text.
 
     The chart is sent to the browser as JSON, so only numbers, strings, booleans,
-    datetimes and None are kept. An Enum member is shown by its name, also for an
+    datetimes and None are kept. Integers outside JavaScript's safe range are
+    shown as text to avoid rounding. An Enum member is shown by its name, also for an
     ``IntEnum`` or ``StrEnum``. Anything else, such as a UUID, a date or a tuple,
     is shown as its text.
 
@@ -117,6 +158,8 @@ def convert_to_vega_value(value):
     if isinstance(value, Enum):
         return value.name
     if isinstance(value, np.timedelta64):
+        return str(value)
+    if isinstance(value, int | np.integer) and abs(int(value)) >= 2**53:
         return str(value)
     if value is None or isinstance(
         value, str | int | float | bool | np.generic | datetime.datetime
