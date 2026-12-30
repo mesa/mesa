@@ -196,6 +196,7 @@ class Grid(DiscreteSpace[T]):
         cell_klass: type[T] = GridCell,
         cell_size: float | Sequence[float] = 1.0,
         origin: Sequence[float] | None = None,
+        crs: Any = None,
     ) -> None:
         """Initialise the grid class.
 
@@ -210,8 +211,11 @@ class Grid(DiscreteSpace[T]):
                 continuous space of 100 by 100.
             origin: the position of the corner of cell (0, 0, ...), by default
                 all zeros
+            crs: the coordinate reference system, see DiscreteSpace
         """
-        super().__init__(capacity=capacity, random=random, cell_klass=cell_klass)
+        super().__init__(
+            capacity=capacity, random=random, cell_klass=cell_klass, crs=crs
+        )
         self.torus = torus
         # A copy, so changing the caller's list later doesn't resize the grid
         self.dimensions = dimensions[:]
@@ -239,8 +243,8 @@ class Grid(DiscreteSpace[T]):
     ) -> Self:
         """Create a grid that covers a continuous space.
 
-        The grid gets its bounds and its torus setting from the space, so the two
-        always line up. You only choose the size of the cells::
+        The grid gets its bounds, torus setting and ``crs`` from the space, so the
+        two always line up. You only choose the size of the cells::
 
             model.air = ContinuousSpace([[-50, 50], [0, 100]], torus=True, random=rng)
             model.ground = OrthogonalMooreGrid.covering(model.air, 2, random=rng)
@@ -268,6 +272,7 @@ class Grid(DiscreteSpace[T]):
             torus=bool(space.torus),
             cell_size=space.size / dimensions,
             origin=space.dimensions[:, 0],
+            crs=space.crs,
             **kwargs,
         )
 
@@ -638,6 +643,7 @@ class HexGrid(Grid[T]):
         capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[T] = GridCell,
+        crs: Any = None,
     ) -> None:
         """Initialize the hex grid.
 
@@ -647,6 +653,7 @@ class HexGrid(Grid[T]):
             capacity: capacity of the grid cell
             random: a random number generator
             cell_klass: the class to use for the cells, GridCell or a subclass of it
+            crs: the coordinate reference system, see DiscreteSpace
         """
         super().__init__(
             dimensions=dimensions,
@@ -654,6 +661,7 @@ class HexGrid(Grid[T]):
             capacity=capacity,
             random=random,
             cell_klass=cell_klass,
+            crs=crs,
         )
         self._init_hex_geometry()
 

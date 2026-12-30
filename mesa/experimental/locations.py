@@ -313,7 +313,7 @@ class CellLocation(_Location):
             Voronoi cells can follow a point, and a grid cell a grid cell no
             larger than itself. A Network can't take part (``TypeError``), other
             pairs warn, and spaces that wrap in different places raise
-            ``ValueError`` on the first move.
+            ``ValueError`` on the first move. So do spaces with a different ``crs``.
         outside: what happens when the followed location moves to a point where
             ``space`` has no cell. ``"raise"`` refuses the move. ``"leave"`` takes
             the agent out of ``space``, so this location is None until the agent
@@ -465,6 +465,13 @@ class CellLocation(_Location):
                 f"{type(agent).__name__}.{self.name} follows {primary.name}, but a "
                 "Network can't follow or be followed: a point is not on a node, and "
                 "a node's position is only where it is drawn."
+            )
+        if None not in (space.crs, outer.crs) and space.crs != outer.crs:
+            raise ValueError(
+                f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
+                f"model.{self.space_name} and model.{primary.space_name} have a "
+                "different coordinate reference system (crs). Reproject the data of "
+                "one of them when you load it."
             )
         if pair not in _SUPPORTED:
             warnings.warn(

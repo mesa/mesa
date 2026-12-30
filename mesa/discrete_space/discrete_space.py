@@ -45,6 +45,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         empties (CellCollection) : collection of all cells that are empty
         property_layers (dict[str, np.ndarray]): the property layers of the discrete space, by name. The value
             of a cell is at ``array[cell.layer_index]``.
+        crs (Any): The coordinate reference system, or None
 
     Notes:
         A `UserWarning` is issued if `random=None`. You can resolve this warning by explicitly
@@ -74,6 +75,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         capacity: int | np.integer | None = None,
         cell_klass: type[T] = Cell,
         random: Random | None = None,
+        crs: Any = None,
     ):
         """Instantiate a DiscreteSpace.
 
@@ -82,6 +84,9 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
                 integer, or None for no limit
             cell_klass: the class for all cells
             random: random number generator
+            crs: the coordinate reference system, or None. Any object that can be
+                compared, such as ``"EPSG:28992"`` or a pyproj CRS. Mesa only checks
+                that spaces that share coordinates have the same one.
 
         Raises:
             TypeError: if capacity is not an integer or None, or if cell_klass is
@@ -105,6 +110,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             )
             random = Random()
         self.random = random
+        self.crs = crs
         self.cell_klass = self._create_cell_class(cell_klass)
         self.property_layers: dict[str, np.ndarray] = {}
         self._read_only_layers: set[str] = set()

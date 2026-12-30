@@ -14,6 +14,7 @@ from mesa.discrete_space import (
     HexGrid,
     Network,
     OrthogonalMooreGrid,
+    VoronoiGrid,
 )
 from mesa.exceptions import CellFullException
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
@@ -562,6 +563,25 @@ def test_follower_that_can_leave_needs_overlap(model):
     model.districts = OrthogonalMooreGrid((2, 2), origin=(200, 0), random=model.random)
     with pytest.raises(ValueError, match="don't overlap"):
         Visitor(model).position = [10.0, 10.0]
+
+
+@pytest.mark.parametrize(
+    ("grid_class", "area"),
+    [
+        (OrthogonalMooreGrid, (10, 10)),
+        (HexGrid, (10, 10)),
+        (VoronoiGrid, [[0, 0], [10, 0], [0, 10]]),
+    ],
+)
+def test_follower_needs_the_same_crs(model, grid_class, area):
+    """Spaces with another crs can't be combined, unless one has none."""
+    model.air.crs = "EPSG:28992"
+    for crs in (None, "EPSG:28992"):
+        model.ground = grid_class(area, crs=crs, random=model.random)
+        Bird(model).position = [5.0, 5.0]
+    model.ground = grid_class(area, crs="EPSG:4326", random=model.random)
+    with pytest.raises(ValueError, match="different coordinate reference system"):
+        Bird(model).position = [5.0, 5.0]
 
 
 def test_outside_is_checked():
