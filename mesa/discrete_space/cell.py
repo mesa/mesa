@@ -162,8 +162,7 @@ class Cell:
 
         """
         self._disconnect_one_way(other)
-        if other is not self:  # the graph of a network can have self-loops
-            other._disconnect_one_way(self)
+        other._disconnect_one_way(self)
 
     def _connect_one_way(self, other: Cell) -> None:
         """Make another cell a neighbor of this one, but not the other way around.
