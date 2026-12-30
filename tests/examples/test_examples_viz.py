@@ -181,7 +181,11 @@ def test_wolf_sheep_model(solara_test, page_session: playwright.sync_api.Page):
                 marker="s",
             )
 
-    measure_config = {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"}
+    measure_config = {
+        "n_wolves": "tab:orange",
+        "n_sheep": "tab:cyan",
+        "n_grass": "tab:green",
+    }
 
     run_model_test(
         model=model,
@@ -217,7 +221,7 @@ def test_boltzmann_wealth_model(solara_test, page_session: playwright.sync_api.P
     def agent_portrayal(agent):
         return AgentPortrayalStyle(color=agent.wealth)
 
-    measure_config = "Gini"
+    measure_config = "gini"
 
     run_model_test(
         model=model,
@@ -244,9 +248,9 @@ def test_virus_on_network_model(solara_test, page_session: playwright.sync_api.P
         return AgentPortrayalStyle(color=node_color_dict[agent.state], size=10)
 
     measure_config = {
-        "Infected": "tab:red",
-        "Susceptible": "tab:green",
-        "Resistant": "tab:gray",
+        "infected": "tab:red",
+        "susceptible": "tab:green",
+        "resistant": "tab:gray",
     }
 
     run_model_test(
@@ -316,7 +320,7 @@ def test_epstein_civil_violence_model(
                 color=COP_COLOR,
             )
 
-    measure_config = {state.name.lower(): agent_colors[state] for state in CitizenState}
+    measure_config = {state.name: agent_colors[state] for state in CitizenState}
 
     run_model_test(
         model=model,
@@ -339,7 +343,7 @@ def test_sugarscape_g1mt_model(solara_test, page_session: playwright.sync_api.Pa
     def agent_portrayal(agent):
         return AgentPortrayalStyle(marker="o", color="red", size=10)
 
-    measure_config = "Price"
+    measure_config = "price"
 
     run_model_test(
         model=model,
@@ -363,7 +367,7 @@ def test_pd_grid_model(solara_test, page_session: playwright.sync_api.Page):
             size=25,
         )
 
-    measure_config = "Cooperating_Agents"
+    measure_config = "cooperating_agents"
 
     run_model_test(
         model=model,
@@ -375,7 +379,7 @@ def test_pd_grid_model(solara_test, page_session: playwright.sync_api.Page):
 
 
 def test_wolf_sheep_app_picks_the_plot_for_its_measures():
-    """The example builds its plot from the measures the model collects."""
+    """The example only plots the grass if the model has it."""
     for grass in (False, True):
         model = WolfSheep(scenario=WolfSheepScenario(grass=grass, rng=42))
         assert lineplot_component.f(model) is not None
