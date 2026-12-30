@@ -1287,6 +1287,34 @@ def test_continuous_value_recorded_at_its_own_time():
     assert df["charge"].tolist() == [100.0, 99.0, 98.0, 97.0]
 
 
+def test_continuous_value_as_field_needs_no_events():
+    """A ContinuousValue used as a field is read at each recording time."""
+    from mesa.experimental.continuous_values import ContinuousValue  # noqa: PLC0415
+
+    model = Model()
+    model._default_schedule.pause()  # only the event scheduled here
+    battery, empty = Agent(model), Agent(model)
+    battery.charge, empty.charge = ContinuousValue(battery, 100, rate=-1), None
+
+    def recharge():
+        battery.charge.rate = 1
+
+    # Within rounding of a recording time, which then lies before the last change
+    model.schedule_event(recharge, at=1 + 5e-10)
+    charge = Recorder(model).record(
+        model.states.track_agents(model.agents, "charge", "charge"), interval=0.5
+    )
+    model.run_until(0.7)  # a pause makes no difference
+    model.run_until(2)
+    model.stop()
+
+    df = charge.to_pandas().set_index(["unique_id", "time"])["charge"]
+    assert df[battery.unique_id].to_dict() == pytest.approx(
+        {0: 100, 0.5: 99.5, 1: 99, 1.5: 99.5, 2: 100}
+    )
+    assert df[empty.unique_id].isna().all()
+
+
 def test_value_that_cannot_be_recorded_raises_at_collection(tmp_path):
     """A value that can't be recorded raises when collected, not when writing."""
     model = Model()

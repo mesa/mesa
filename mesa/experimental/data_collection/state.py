@@ -12,6 +12,7 @@ import pyarrow as pa
 
 from mesa.agent import Agent
 from mesa.agentset import AbstractAgentSet
+from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection.agent_columns import (
     AgentTables,
     _check_rows,
@@ -320,12 +321,65 @@ class BaseState(abc.ABC):
         self._closed = True
 
 
+def _read_values(
+    columns: dict[str, Any], fields: set[str], time: float
+) -> dict[str, Any]:
+    """Return the columns, with each ContinuousValue in the fields read at the time."""
+    return columns | {
+        name: [
+            # A recording time can be just before the model time through rounding
+            value.value_at(max(time, value.model.time))
+            if isinstance(value, ContinuousValue)
+            else value
+            for value in columns[name]
+        ]
+        for name in fields
+    }
+
+
 class _AttributeState(BaseState):
-    """A state that reads its fields as attributes of objects."""
+    """A state that reads its fields as attributes of objects.
+
+    A field that holds a ContinuousValue gives the value it has at the time of the
+    snapshot, which can lie between the current model time and the next event.
+    """
 
     def __init__(self, name, *, fields=None, schema=None):
         super().__init__(name, fields=fields, schema=schema)
         self._collector = operator.attrgetter(*self.columns)
+        self._continuous_fields: set[str] = set()  # those seen with a ContinuousValue
+
+    def take_snapshot(self, time: float) -> Snapshot:
+        """Return a snapshot of the state at the given time."""
+        self._check_closed()
+        columns = self._collect_columns()
+        try:
+            return self._build_snapshot(
+                time, _read_values(columns, self._continuous_fields, time)
+            )
+        except TypeError:
+            # Only look for a ContinuousValue in a field that can't be stored, and
+            # remember the field, so that other fields never need to be checked
+            found = {
+                name
+                for name, values in columns.items()
+                if any(isinstance(value, ContinuousValue) for value in values)
+            }
+            if found <= self._continuous_fields:
+                raise
+            self._continuous_fields |= found
+        return self._build_snapshot(time, _read_values(columns, found, time))
+
+    def _changes_between_events(self) -> bool:
+        """Return whether a ContinuousValue in the fields has a rate."""
+        if not self._continuous_fields:
+            return False
+        columns = self._collect_columns()
+        return any(
+            isinstance(value, ContinuousValue) and value.rate != 0
+            for name in self._continuous_fields
+            for value in columns[name]
+        )
 
     def close(self):
         """Close the state."""

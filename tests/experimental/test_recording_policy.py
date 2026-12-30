@@ -5,6 +5,7 @@ import math
 
 import pytest
 
+from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection import (
     Recorder,
     RecordingPolicy,
@@ -71,8 +72,6 @@ def find_interval(model, time):
         (RecordingPolicy(start=4, end=4), (0, 9), [4]),
         # count includes the times before the recording was made
         (RecordingPolicy(count=3), (1.5, 9), [2]),
-        # only the first of several times
-        (RecordingPolicy(interval=5, repeat_unchanged=False), (7, 23), [10]),
         # times are computed from start and rounded
         (RecordingPolicy(interval=0.1), (0.30000000000000004, 0.4), [0.3]),
         # a function
@@ -88,13 +87,12 @@ def test_find_due_times(policy, times, expected):
 
 
 @pytest.mark.parametrize("interval", [2, lambda model, time: 2])
-@pytest.mark.parametrize("repeat_unchanged", [True, False])
-def test_find_due_times_continues_after_the_last_ones(interval, repeat_unchanged):
+def test_find_due_times_continues_after_the_last_ones(interval):
     """Every time is handled once, and those in the past are skipped."""
-    policy = RecordingPolicy(interval=interval, repeat_unchanged=repeat_unchanged)
+    policy = RecordingPolicy(interval=interval)
     following = find_first_time(policy, 0)
     due, following = policy.find_due_times(following, 0, 5, None)
-    assert due == ([0, 2, 4] if repeat_unchanged else [0])
+    assert due == [0, 2, 4]
     assert following.time == 6
     # the times 6 and 8 are in the past
     due, following = policy.find_due_times(following, 9, 11, None)
@@ -191,6 +189,28 @@ def test_without_repeats_a_pause_adds_no_row(pauses):
     model.stop()
 
     assert _rows(recorder, field="value") == [(0.0, 0), (1.0, 1), (10.0, 2)]
+
+
+def test_without_repeats_a_continuous_value_is_recorded_while_it_changes():
+    """A ContinuousValue also changes between events, as long as it has a rate."""
+    model = Model()
+    model._default_schedule.pause()  # only the event scheduled here
+    model.charge = ContinuousValue(model, 100, rate=-1)
+
+    def stop_charge():
+        model.charge.rate = 0
+
+    model.schedule_event(stop_charge, at=2.5)
+    state = model.states.track_model("battery", "charge")
+    recorder = Recorder(model)
+    recorder.record(state, repeat_unchanged=False)
+    model.run_until(1.5)  # a pause makes no difference
+    model.run_until(10)
+    model.stop()
+
+    # The event at 2.5 changes the rate, so the last value is recorded at 3
+    expected = [(0.0, 100), (1.0, 99), (2.0, 98), (3.0, 97.5)]
+    assert _rows(recorder, "battery", field="charge") == expected
 
 
 def test_without_repeats_a_change_by_hand_waits_for_an_event():

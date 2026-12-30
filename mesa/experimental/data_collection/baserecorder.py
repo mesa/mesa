@@ -307,7 +307,7 @@ class BaseRecorder(ABC):
         model.time still has its current value and all events at that time have
         run. No event happens before the new time, so the current state is the
         state at every recording time from now up to the new time. A snapshot is
-        taken for each of them (or only the first, see
+        taken for each of them (or only while the state changes, see
         ``RecordingPolicy.repeat_unchanged``).
 
         The snapshots are kept until time has actually changed, see
@@ -317,8 +317,9 @@ class BaseRecorder(ABC):
         They are also discarded if an error interrupts the run before time
         moves on, and time is later announced again from the same time.
 
-        A state computed from model.time, such as a ContinuousValue, is read at
-        the current time, also for a snapshot under a later recording time.
+        A field that holds a ContinuousValue is read at the recording time. A
+        property computed from model.time is read at the current time, also for a
+        snapshot under a later recording time.
         """
         current_time = self.model.time
         new_time = signal.additional_kwargs["new_time"]
@@ -334,9 +335,11 @@ class BaseRecorder(ABC):
             due, recording.following = recording.policy.find_due_times(
                 recording.following, current_time, new_time, self.model
             )
-            if not recording.enabled or not self._has_changed(recording):
+            if not recording.enabled:
                 continue
             for time in due:
+                if not self._has_changed(recording):
+                    break
                 recording.pending.append((time, recording.state.take_snapshot(time)))
                 recording.events_run = self.model._events_run
 
@@ -364,14 +367,21 @@ class BaseRecorder(ABC):
         """Return whether the state may have changed since the last recording.
 
         Only checked with ``repeat_unchanged=False``, where a recording time is
-        only recorded if an event has run since the previous one. Otherwise the
-        start of a run after a pause would count as a change, and add a row
-        that a run without the pause doesn't have. A change made by hand during
-        a pause is therefore not recorded until an event has run.
+        only recorded if an event has run since the previous one, or if a
+        ContinuousValue in the state has a rate. Otherwise the start of a run
+        after a pause would count as a change, and add a row that a run without
+        the pause doesn't have. A change made by hand during a pause is therefore
+        not recorded until an event has run.
         """
         if recording.policy.repeat_unchanged or recording.events_run is None:
             return True
-        return self.model._events_run != recording.events_run
+        if self.model._events_run != recording.events_run:
+            return True
+        # Only a state with attributes as its fields can hold a ContinuousValue
+        changes_between_events = getattr(
+            recording.state, "_changes_between_events", None
+        )
+        return changes_between_events is not None and changes_between_events()
 
     def _resolve_pending(self, name: str, recording: _Recording) -> None:
         """Keep pending snapshots only if the announced advance took place."""

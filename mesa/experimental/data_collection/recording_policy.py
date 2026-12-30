@@ -64,7 +64,9 @@ class RecordingPolicy:
             recorded if an event has run since the previous recording, so a
             pause between two runs adds no row, and neither does stopping the
             model. A change made by hand while the model is paused is not
-            recorded until an event has run.
+            recorded until an event has run. A field that holds a
+            ``ContinuousValue`` does change between events, so while its rate
+            isn't 0, every recording time is recorded.
 
     In a function for the interval, use the time that it is given and not
     ``model.time``. A recording time often lies between two events, and
@@ -142,14 +144,12 @@ class RecordingPolicy:
             model: the model, for an interval that is a function.
 
         Returns:
-            The due times in order, and the first recording time after them. With
-            ``repeat_unchanged=False`` there is at most one due time.
+            The due times in order, and the first recording time after them. The
+            recorder applies ``repeat_unchanged``.
         """
         following = skip_times_before(self, following, current_time, model)
         due = []
         while following.is_before(new_time):
             due.append(following.time)
             following = find_next_time(self, following, model)
-            if not self.repeat_unchanged:
-                following = skip_times_before(self, following, new_time, model)
         return due, following

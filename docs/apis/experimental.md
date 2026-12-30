@@ -100,7 +100,7 @@ model.states.track_model(
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `RecordingPolicy` decides when a recorder records a state. It takes the `interval`, `start`, `end` and `count` of a `Schedule`. The recording times are `start + k * interval`. The first is at time 0, unless you give it a `start`. Recording goes on until the run ends, unless you give it an `end` or a `count`. The `count` is the number of recording times and not of rows. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A policy can't be changed once created, so one policy can be shared by several states:
+A `RecordingPolicy` decides when a recorder records a state. It takes the `interval`, `start`, `end` and `count` of a `Schedule`. The recording times are `start + k * interval`. The first is at time 0, unless you give it a `start`. Recording goes on until the run ends, unless you give it an `end` or a `count`. The `count` is the number of recording times and not of rows. Nothing happens between events, so the state of the model at a recording time is the state after the last event at or before it. Where a run pauses, for example between two `run_until` calls, therefore doesn't change what is recorded. When several recording times fall between two events, each of them gets a row by default, which gives evenly spaced data. With `repeat_unchanged=False` only the first of them is recorded, and only if an event has run since the previous recording. A pause between two runs then adds no row, and a change made by hand during a pause is only recorded once an event has run. A field that holds a `ContinuousValue` does change between events, so while its rate isn't 0, every recording time gets a row. A policy can't be changed once created, so one policy can be shared by several states:
 
 ```python
 weekly = RecordingPolicy(interval=7)
@@ -279,7 +279,29 @@ Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hung
 
 Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the whole object, while the old one and its thresholds keep running.
 
-To collect the value or use it in `AgentSet` methods such as `agg`, add a property to the agent:
+To record a value, use the attribute that holds the `ContinuousValue` as the field. The recorder then stores the value at each recording time, also if no event happens at that time:
+
+```python
+energy = model.states.track_agents(model.agents, "energy", "energy")
+recorder.record(energy, interval=0.5)
+```
+
+Don't record `"energy.value"`, or a property that uses it. That is read at the current model time, which is the time of the last event, so it gives an old value for the recording times after that. The same holds for a property that uses `model.time`. If something changes between events, use a `ContinuousValue` for it. Calculate what follows from it afterwards.
+
+For a total, you don't need to do that. A property of the model can return it as a new `ContinuousValue`, so you can use `"total_energy"` as the field:
+
+```python
+@property
+def total_energy(self):
+    energy = [sheep.energy for sheep in self.agents]
+    return ContinuousValue(
+        self, sum(e.value for e in energy), rate=sum(e.rate for e in energy)
+    )
+```
+
+You can only read such a total. Setting its `value` changes nothing, and a threshold on it doesn't follow later changes.
+
+To use the value in `AgentSet` methods such as `agg`, add a property to the agent:
 
 ```python
 @property
