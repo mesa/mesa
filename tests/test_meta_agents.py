@@ -219,8 +219,7 @@ def test_meta_method_passes_a_bound_method_to_property_setter(setup_agents):
 
         @receive.setter
         def receive(self, value):
-            if not callable(value):
-                raise TypeError("receive must be callable")
+            assert callable(value)
             self.handler = value
 
     model, agents = setup_agents

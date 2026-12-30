@@ -200,10 +200,10 @@ def _apply_meta_methods(
     meta_agent: Agent,
     meta_methods: dict[str, Callable] | None,
 ) -> None:
-    """Bind on access unless a setter or a reused ordinary agent needs a binding."""
+    """Bind on access unless a setter or an ordinary agent needs a binding."""
     for name, method in (meta_methods or {}).items():
-        # Until #4525 limits reuse to meta-agents, create() can reuse an
-        # ordinary agent passed to add_member(). Leave its class unchanged.
+        # Group reuse and class lookup can both yield ordinary agents.
+        # Bind directly on the instance to leave the user's class unchanged.
         if (
             isinstance(meta_agent, MetaAgent)
             and isinstance(name, str)
