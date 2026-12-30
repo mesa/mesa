@@ -407,6 +407,16 @@ def test_wolf_sheep_initial_grass(grass_regrowth_time):
     assert 0.45 < share < 0.55
 
 
+def test_wolf_sheep_grass_after_regrowth():
+    """The plot should count the same grown patches as the meadow at each tick."""
+    model = WolfSheep(scenario=WolfSheepScenario(grass_regrowth_time=1, rng=42))
+    grass = model.agents_by_type[GrassPatch]
+    for _ in range(2):
+        model.run_for(1)
+        data = model.datacollector.get_model_vars_dataframe()
+        assert data["Grass"].iloc[-1] == sum(patch.fully_grown for patch in grass)
+
+
 def test_alliance_formation_network_has_every_agent():
     """Agents and alliances are all nodes of the network that is drawn."""
     model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))

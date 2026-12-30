@@ -19,6 +19,7 @@ from mesa.discrete_space import OrthogonalVonNeumannGrid
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.experimental.continuous_space import ContinuousSpace
 from mesa.experimental.scenarios import Scenario
+from mesa.time import Priority
 
 
 class WolfSheepScenario(Scenario):
@@ -140,5 +141,10 @@ class WolfSheep(Model):
         self.agents_by_type[Sheep].shuffle_do("step")
         self.agents_by_type[Wolf].shuffle_do("step")
 
-        # Collect data
-        self.datacollector.collect(self)
+        # Count grass after this tick's regrowth events.
+        self.schedule_event(
+            self.datacollector.collect,
+            after=0,
+            priority=Priority.LOW,
+            function_args=[self],
+        )
