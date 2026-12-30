@@ -70,8 +70,10 @@ class RegionCell(Cell):
 class RegionSpace(DiscreteSpace[RegionCell]):
     """A discrete space whose cells are polygons, such as districts.
 
-    Regions can leave gaps. Neighbors are regions whose outlines meet, also in a
-    single point. A cell's ``position`` is a point that is certain to be inside it.
+    Regions can leave gaps, but can't overlap: an agent is in one region at a time.
+    For data with several levels, such as countries and their provinces, make a space
+    for each level. Neighbors are regions that touch, also in a single point. A
+    cell's ``position`` is a point that is certain to be inside it.
 
     The regions are fixed. If something spreads, such as a flood, let the regions stay
     the same and change a property layer. If the shapes themselves have to change,
@@ -104,8 +106,9 @@ class RegionSpace(DiscreteSpace[RegionCell]):
             cell_klass: the class for the cells, RegionCell or a subclass of it
 
         Raises:
-            ValueError: if there are no geometries, or if one is empty, invalid or
-                not a polygon
+            ValueError: if there are no geometries, if one is empty, invalid or not
+                a polygon, or if two overlap by more than 5% of the smaller one.
+                Real data often has small overlaps along borders.
         """
         super().__init__(
             capacity=capacity, random=random, cell_klass=cell_klass, crs=crs
@@ -191,19 +194,36 @@ class RegionSpace(DiscreteSpace[RegionCell]):
 
     def _connect_cells(self) -> None:
         a, b = self._tree.query(self.geometries, predicate="intersects")
-        a, b = a[a != b], b[a != b]
-        # A region inside another one, away from its border, is not a neighbor
-        outlines = shapely.boundary(self.geometries)
-        meet = shapely.intersects(outlines[a], outlines[b])
+        a, b = a[a < b], b[a < b]
+        self._check_overlap(a, b)
         # Sorted, because the order of neighbors affects seeded runs
-        for i, j in sorted(zip(a[meet].tolist(), b[meet].tolist(), strict=True)):
+        for i, j in sorted(zip(a.tolist(), b.tolist(), strict=True)):
             self._cells[i].connect(self._cells[j])
+            self._cells[j].connect(self._cells[i])
+
+    def _check_overlap(self, a: np.ndarray, b: np.ndarray) -> None:
+        """Raise if regions a[i] and b[i] overlap by more than a sliver."""
+        more = ~shapely.touches(self.geometries[a], self.geometries[b])
+        a, b = a[more], b[more]
+        first, second = self.geometries[a], self.geometries[b]
+        shared = shapely.area(shapely.intersection(first, second))
+        smaller = np.minimum(shapely.area(first), shapely.area(second))
+        overlap = shared > 0.05 * smaller
+        if overlap.any():
+            pairs = sorted(zip(a[overlap].tolist(), b[overlap].tolist(), strict=True))
+            raise ValueError(
+                f"{len(pairs)} pairs of regions overlap, such as rows {pairs[:5]}, but "
+                "an agent can only be in one region of a space. If the data has "
+                "several levels, such as countries and their provinces, make a "
+                "RegionSpace for each level. Otherwise remove duplicate rows, or cut "
+                "the overlap out of one region with shapely.difference."
+            )
 
     def find_nearest_cell(self, position: ArrayLike) -> RegionCell:
         """Return the cell that contains a point.
 
-        A point on a shared border, or in regions that overlap, belongs to the first
-        of them.
+        A point on a shared border, or in a small overlap, belongs to the first of
+        the regions.
 
         Raises:
             ValueError: if the point is in no region

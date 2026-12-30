@@ -91,14 +91,29 @@ def test_random_moves_match_brute_force():
 
 
 def test_region_neighbors():
-    """Outlines that meet make neighbors, a region away from the border doesn't."""
+    """Regions that touch are neighbors, also in one point or with a small overlap."""
     ring = box(0, 0, 10, 10) - box(3, 3, 6, 6)
-    enclave, inside = box(3, 3, 6, 6), box(1, 1, 2, 2)
-    corner = box(10, 10, 20, 20)
-    a, b, c, d = RegionSpace([ring, enclave, inside, corner], random=random.Random(1))
-    assert list(a.neighborhood) == [b, d]
+    regions = [
+        ring,
+        box(3, 3, 6, 6),  # an enclave
+        box(10, 10, 20, 20),  # touches the ring in a corner
+        box(19.9, 10, 30, 20),  # overlaps the one before by 1%
+    ]
+    a, b, c, d = RegionSpace(regions, random=random.Random(1))
+    assert list(a.neighborhood) == [b, c]
     assert list(b.neighborhood) == [a]
-    assert not list(c.neighborhood)
+    assert list(c.neighborhood) == [a, d]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [box(0, 0, 100, 100), box(10, 10, 20, 20), box(30, 0, 50, 50)],
+    ids=["around", "inside", "partly"],
+)
+def test_regions_cannot_overlap(extra):
+    """An agent would only be in the first of the regions, without an error."""
+    with pytest.raises(ValueError, match=r"overlap, such as rows \[\(0, 3\)"):
+        RegionSpace([*POLYGONS, extra], random=random.Random(1))
 
 
 def test_region_layers_and_export():
