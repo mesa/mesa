@@ -47,7 +47,7 @@ from mesa.visualization.solara_viz import (
     copy_renderer,
 )
 from mesa.visualization.space_renderer import SpaceRenderer
-from mesa.visualization.utils import force_update
+from mesa.visualization.utils import force_update, get_plot_data
 
 
 class TestMakeUserInput(unittest.TestCase):  # noqa: D101
@@ -1469,11 +1469,23 @@ def model():
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_missing_measure_raises(model, backend):
-    """An attribute that doesn't exist raises, and the error says what a plot shows."""
+    """An attribute that doesn't exist raises, and the error says what to do."""
     plot_component = PLOT_COMPONENTS[backend]
     with pytest.raises(AttributeError, match="no attribute 'Grass'") as error:
         plot_component.f(model, "Grass")
-    assert "shows attributes of the model" in error.value.__notes__[0]
+    assert "Turn the reporter into a property of the model" in str(error.value)
+
+
+def test_error_inside_a_property_is_kept():
+    """A mistake in a property isn't reported as a missing property."""
+
+    class Broken(mesa.Model):
+        @property
+        def wolves(self):
+            return self.n_wolfs
+
+    with pytest.raises(AttributeError, match=r"no attribute 'n_wolfs'$"):
+        get_plot_data(Broken(), "wolves")
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])

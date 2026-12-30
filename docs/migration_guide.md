@@ -78,6 +78,14 @@ class MyModel(Model):
 make_plot_component("n_wolves")
 ```
 
+A name such as `"Water depth (cm)"` can't be an attribute. Set it as the label of the plot instead:
+
+```python
+make_plot_component(
+    "water_depth", post_process=lambda ax: ax.set_ylabel("Water depth (cm)")
+)
+```
+
 The x-axis is now the time of the model, and was the number of the row in the `DataCollector`. A plot has the state after all events at a time, so also after events that run after `step()`.
 
 A plot starts when the page opens. If the model already ran before that, the plot doesn't show those steps. The attributes have to be numbers, so use `int(...)` for a `bool`.

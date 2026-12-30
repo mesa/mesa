@@ -101,7 +101,7 @@ def test_plot_on_a_closed_page_has_the_whole_run():
     model = _Counter()
     axes = []
     components = [
-        make_plot_component("value"),
+        (lambda model: solara.Text("First page"), 0),
         make_plot_component("value", page=1, post_process=axes.append),
     ]
     _, rc = solara.render(ComponentsView(components, model), handle_error=False)

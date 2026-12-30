@@ -236,9 +236,11 @@ def get_plot_data(model: Model, measure: str | Iterable[str]) -> PlotData:
         try:
             plots[attributes] = PlotData(model, attributes)
         except AttributeError as error:
-            error.add_note(
-                "A plot shows attributes of the model, such as a property. It doesn't "
-                "read the reporters of a DataCollector."
-            )
-            raise
+            if error.name not in attributes:  # it comes from inside a property
+                raise
+            raise AttributeError(
+                f"{error}.\n"
+                "A plot shows attributes of the model, and doesn't read a DataCollector.\n"
+                "Turn the reporter into a property of the model, and use its name here."
+            ) from error
     return plots[attributes]
