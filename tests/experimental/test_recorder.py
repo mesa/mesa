@@ -106,15 +106,18 @@ def test_a_dataset_keeps_its_settings():
         model.states["model_data"], schedule=schedule, repeat_unchanged=False
     )
     default = recorder.record(model.states["numpy_data"])
+    number = recorder.record(model.states["numpy_data"], name="number", schedule=5)
 
     assert (dataset.schedule, dataset.repeat_unchanged) == (schedule, False)
-    assert (default.schedule, default.repeat_unchanged) == (Schedule(interval=1), True)
+    assert default.schedule == Schedule(interval=1, start=0)
+    assert default.repeat_unchanged
+    assert number.schedule == Schedule(interval=5, start=0)
 
 
 @pytest.mark.parametrize(
     ("kwargs", "error", "match"),
     [
-        ({"schedule": 7}, TypeError, "must be a Schedule or None"),
+        ({"schedule": "weekly"}, TypeError, "must be a Schedule, a number, or None"),
         ({"schedule": Schedule(start=1)}, ValueError, "in the past"),
         ({"schedule": None, "repeat_unchanged": False}, ValueError, "needs a schedule"),
     ],
@@ -1405,9 +1408,9 @@ def test_name_of_a_dataset_is_used_once(kind, tmp_path):
     model.run_for(1)
 
     with pytest.raises(ValueError, match="already has a dataset named 'agents'"):
-        recorder.record(state, schedule=Schedule(interval=5))
+        recorder.record(state, schedule=5)
 
-    assert dataset.schedule == Schedule(interval=1)
+    assert dataset.schedule.interval == 1
     assert dataset.to_pandas()["time"].tolist() == [0.0]
 
 

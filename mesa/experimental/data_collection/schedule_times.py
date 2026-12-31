@@ -18,8 +18,9 @@ This module is for internal use.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from numbers import Real
+from typing import TYPE_CHECKING, Any
 
 from mesa.time.events import Schedule, check_interval, check_start
 
@@ -52,21 +53,38 @@ class ScheduleTime:
         return self.time is not None and abs(self.time - time) <= TIME_TOLERANCE
 
 
-def find_first_time(schedule: Schedule, now: float) -> ScheduleTime:
-    """Return the first time of the schedule that doesn't lie before ``now``.
+def convert_to_schedule(value: Any, argument: str) -> Schedule:
+    """Return the value if it is a Schedule, or a Schedule with a number as interval.
 
-    Without a ``start`` the times begin at 0. If the interval is a function, the
-    times that lie before ``now`` are not known, so the times then begin at ``now``.
+    Raises:
+        TypeError: if the value is something else. ``argument`` is its name.
+    """
+    if isinstance(value, Real):
+        return Schedule(interval=value)
+    if not isinstance(value, Schedule):
+        raise TypeError(
+            f"{argument} must be a Schedule, a number, or None, got {value!r}"
+        )
+    return value
+
+
+def start_schedule(schedule: Schedule, now: float) -> tuple[Schedule, ScheduleTime]:
+    """Return the schedule with its start filled in, and its first time.
+
+    Without a ``start`` the schedule starts ``now``. If its ``end`` lies before
+    ``now``, it has no times.
 
     Raises:
         ValueError: if the schedule has a ``start`` that lies before ``now``.
     """
     # Model time can be just past the start through rounding
     check_start(schedule, now, TIME_TOLERANCE)
-    if callable(schedule.interval):
-        start = now if schedule.start is None else schedule.start
-        return _create_time(schedule, 0, start)
-    return _find_fixed_time(schedule, _find_first_index(schedule, now))
+    if schedule.start is None:
+        start = round(now, 12)
+        if schedule.end is not None and schedule.end < start:
+            return schedule, ScheduleTime(0, None)
+        schedule = replace(schedule, start=start)
+    return schedule, _create_time(schedule, 0, schedule.start)
 
 
 def find_next_time(
@@ -136,14 +154,13 @@ def find_due_times(
 
 def _find_first_index(schedule: Schedule, time: float) -> int:
     """Return the index of the first time that doesn't lie before ``time``."""
-    start = 0 if schedule.start is None else schedule.start
-    return max(0, math.ceil((time - TIME_TOLERANCE - start) / schedule.interval))
+    since_start = time - TIME_TOLERANCE - schedule.start
+    return max(0, math.ceil(since_start / schedule.interval))
 
 
 def _find_fixed_time(schedule: Schedule, index: int) -> ScheduleTime:
     """Return the time with the given index, for an interval that is a number."""
-    start = 0 if schedule.start is None else schedule.start
-    return _create_time(schedule, index, start + index * schedule.interval)
+    return _create_time(schedule, index, schedule.start + index * schedule.interval)
 
 
 def _create_time(schedule: Schedule, index: int, time: float) -> ScheduleTime:
