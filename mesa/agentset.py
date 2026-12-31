@@ -96,14 +96,17 @@ def _unpack_arrow_column(value: Any) -> Any:
     """Return a column from an Arrow library, such as Polars, as a list.
 
     Anything else is returned unchanged. That includes tables, which support the
-    same protocol but have ``columns``, and pandas objects, which are handled as
-    sequences.
+    same protocol but have ``columns`` or, like a ``Dataset``, can't be turned into
+    a list, and pandas objects, which are handled as sequences.
     """
     if isinstance(value, (pd.Series, pd.Index)) or hasattr(value, "columns"):
         return value
     if hasattr(value, "__arrow_c_stream__") or hasattr(value, "__arrow_c_array__"):
         # Not through PyArrow, which turns a Polars Series of objects into bytes
-        return value.to_pylist() if hasattr(value, "to_pylist") else value.to_list()
+        if hasattr(value, "to_pylist"):
+            return value.to_pylist()
+        if hasattr(value, "to_list"):
+            return value.to_list()
     return value
 
 

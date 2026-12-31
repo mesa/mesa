@@ -14,7 +14,7 @@ from mesa.agent import Agent
 from mesa.agentset import AgentSet
 from mesa.discrete_space import CellAgent, FixedAgent, OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
-from mesa.experimental.data_collection import AgentColumn
+from mesa.experimental.data_collection import AgentColumn, Dataset
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
 
@@ -155,10 +155,15 @@ def test_create_agents_rejects_any_wrong_length_sequence(make_sequence):
         _ValueAgent.create_agents(model, 4, value=make_sequence(3))
 
 
-def test_create_agents_broadcasts_a_table():
+@pytest.mark.parametrize(
+    "table",
+    [
+        pytest.param(pa.table({"a": [1, 2, 3]}), id="arrow-table"),
+        pytest.param(Dataset(recorder=None, name="history"), id="dataset"),
+    ],
+)
+def test_create_agents_broadcasts_a_table(table):
     """A table isn't one value per agent, also if it has a row for each."""
-    table = pa.table({"a": [1, 2, 3]})
-
     agents = _ValueAgent.create_agents(Model(rng=42), 3, value=table)
 
     assert all(agent.value is table for agent in agents)
