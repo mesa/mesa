@@ -275,7 +275,7 @@ A threshold also fires when the value is already at or past the limit at creatio
 
 Thresholds that are reached together all fire, even if the first callback moves the value back. Put a choice, such as eating a reserve or dying, in one callback.
 
-A callback runs as an event at the current time. If the value changes inside `Model.step`, that is after the whole step. The order of events at the same time isn't fixed.
+A callback runs as an event at the current time. If the value changes inside `Model.step`, that is after the whole step. The event has the default priority, and events with the same time and priority run in the order in which they were scheduled. Changing the value or its rate can schedule the callback again, which moves it behind the others, so don't rely on its place among them.
 
 Change a limit with `sheep.hungry.limit = 30` and stop watching with `sheep.hungry.cancel()`. `sheep.energy.value_at(time)` gives the value at another time, if nothing changes until then.
 
