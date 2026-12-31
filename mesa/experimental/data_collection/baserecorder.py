@@ -159,7 +159,11 @@ class Dataset:
 
     @property
     def state(self) -> State:
-        """The state that is recorded."""
+        """The state that is recorded.
+
+        Raises:
+            RuntimeError: if the model is gone, because nothing else refers to it.
+        """
         return self.recorder._get_state(self.name)
 
     @property

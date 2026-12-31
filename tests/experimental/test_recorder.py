@@ -818,6 +818,8 @@ def test_dataset_outlives_its_model(recorder_class, tmp_path):
     assert empty.to_arrow().column_names == ["time", "model_val"]
     with pytest.raises(RuntimeError, match="no longer exists"):
         recorder.record_now()
+    with pytest.raises(RuntimeError, match="no longer exists"):
+        _ = data.state
 
 
 def test_sql_recorder_closes_from_another_thread():
