@@ -109,8 +109,9 @@ def plot_network(model):
     solara.FigureAltair(chart)
 
 
-# Create initial model instance
-model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
+def create_model(**params):
+    return MultiLevelAllianceModel(scenario=AllianceScenario(**params))
+
 
 # Create the SolaraViz page. This will automatically create a server and display the
 # visualization elements in a web browser.
@@ -118,7 +119,7 @@ model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
 # solara run app.py
 # It will automatically update and display any changes made to this file
 page = SolaraViz(
-    model,
+    create_model,
     components=[plot_network],
     model_params=model_params,
     name="Alliance Formation Model",

@@ -566,7 +566,7 @@ def _run_clock(schedule, times, until):
         (Schedule(interval=1, end=1), [[0], [1], [1.5], [1.5, 2], [1.5, 2, 4.5]]),
         # at 0, 1 and 3
         (
-            Schedule(interval=lambda model: 1 if model.time < 1 else 2),
+            Schedule(interval=lambda model, time: 1 if time < 1 else 2),
             [[0], [1], [1.5], [1.5, 2], [4.5]],
         ),
     ],
@@ -583,7 +583,7 @@ def test_table_is_not_cleared_at_the_end_of_a_run():
     assert _run_clock(Schedule(interval=1), [2.5, 3], until=3.5)[1] == []
 
 
-@pytest.mark.parametrize("interval", [2, lambda model: 2])
+@pytest.mark.parametrize("interval", [2, lambda model, time: 2])
 def test_schedule_of_a_table_that_is_made_later(interval):
     """Times that are already past are skipped."""
     model = Model(rng=1)
@@ -625,12 +625,12 @@ def test_no_table_loses_rows_if_a_clear_interval_raises():
     intervals = [0, 1, 1]
     tables = [
         model.states.track_table(
-            "good", "value", clear_schedule=Schedule(interval=lambda model: 1)
+            "good", "value", clear_schedule=Schedule(interval=lambda model, time: 1)
         ),
         model.states.track_table(
             "bad",
             "value",
-            clear_schedule=Schedule(interval=lambda model: intervals.pop(0)),
+            clear_schedule=Schedule(interval=lambda model, time: intervals.pop(0)),
         ),
     ]
     for table in tables:
@@ -704,25 +704,25 @@ def test_clear_interval_is_not_called_after_the_last_time():
     model = Model(rng=1)
     calls = []
 
-    def find_interval(model):
-        calls.append(model.time)
+    def find_interval(model, time):
+        calls.append(time)
         return 1
 
     model.states.track_table(
         "table", "value", clear_schedule=Schedule(interval=find_interval, count=3)
     )
     model.run_until(10)
-    assert len(calls) == 2
+    assert calls == [0, 1]
 
 
 def test_clear_interval_from_a_function_does_not_drift():
     """Adding 0.1 many times gives the same times as a fixed interval."""
     model = Model(rng=1)
     table = model.states.track_table(
-        "table", "value", clear_schedule=Schedule(interval=lambda model: 0.1)
+        "table", "value", clear_schedule=Schedule(interval=lambda model, time: 0.1)
     )
     model.run_until(100)
-    assert table._next_clear_time == 100
+    assert table._next_clear.time == 100
 
 
 def test_closed_table_is_not_cleared():

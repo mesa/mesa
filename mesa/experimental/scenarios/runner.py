@@ -13,7 +13,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import pandas as pd
+import pyarrow as pa
 
 from mesa.experimental.scenarios.exceptions import (
     FailureInfo,
@@ -24,7 +24,7 @@ from mesa.experimental.scenarios.exceptions import (
     RunStageException,
     TooManyFailuresException,
 )
-from mesa.experimental.scenarios.store import InMemoryStore, RunId
+from mesa.experimental.scenarios.store import ID_COLUMNS, InMemoryStore, RunId
 from mesa.utils import convert_numpy_scalar, normalize_count, resolve_at_most
 
 if TYPE_CHECKING:
@@ -66,7 +66,7 @@ class RunConfiguration:
       ``model_class(*model_args, scenario=scenario, **model_kwargs)``).
     - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute, then stops the model.
       Override for alternative run control
-    - ``extract_output`` — return a dict with outcome names as key and dataframes as values
+    - ``extract_output`` — return a dict with outcome names as keys and Arrow tables as values
 
     The default ``run_model`` stops the model when it reaches ``until``, so
     every run has an explicit end. A model that stops itself earlier keeps the
@@ -157,15 +157,25 @@ class RunConfiguration:
         model.run_until(self.until)
         model.stop()
 
-    def extract_output(self, model: Model) -> dict[str, pd.DataFrame]:
-        """Extract output from model."""
+    def extract_output(self, model: Model) -> dict[str, pa.Table]:
+        """Return the output of a run, as one Arrow table per outcome.
+
+        By default these are the datasets of the recorder of the model. They have the
+        types of the recorder, so the ``schema`` of a state also gives the types
+        here.
+
+        If you override this, use for example ``pa.table({"peak": [12.5]})``, or
+        ``pa.Table.from_pandas(df, preserve_index=False)`` for a DataFrame. Give
+        ``from_pandas`` a schema if the types can differ between runs. The names
+        ``scenario_id`` and ``replication_id`` can't be used for a column.
+        """
         recorder = getattr(model, self.data_recorder_attr_name)
 
         datasets = recorder.datasets
         outcomes = datasets if self.outcomes is None else self.outcomes
-        return {name: datasets[name].to_pandas() for name in outcomes}
+        return {name: datasets[name].to_arrow() for name in outcomes}
 
-    def __call__(self, scenario: Scenario) -> dict[str, pd.DataFrame]:
+    def __call__(self, scenario: Scenario) -> dict[str, pa.Table]:
         """Run the scenario and extract output."""
         try:
             model = self.instantiate_model(scenario)
@@ -181,28 +191,50 @@ class RunConfiguration:
                 RunId(scenario.scenario_id, scenario.replication_id)
             ) from e
 
+        run_id = RunId(scenario.scenario_id, scenario.replication_id)
         try:
             output = self.extract_output(model)
         except Exception as e:
-            raise OutcomeExtractionException(
-                RunId(scenario.scenario_id, scenario.replication_id), self.outcomes
-            ) from e
+            raise OutcomeExtractionException(run_id, self.outcomes) from e
+        try:
+            _check_output(output)
+        except (TypeError, ValueError) as e:
+            names = list(output) if isinstance(output, Mapping) else self.outcomes
+            raise OutcomeExtractionException(run_id, names) from e
 
-        # postcondition: every named output must be describable — a frame with no
-        # columns has nothing to persist. Caught here as EXTRACTING (not later as a
-        # write error) because it is a statement about what extraction produced, not
-        # about writing. A columned zero-row frame is valid and passes.
-        if not isinstance(output, Mapping):
-            raise OutcomeExtractionException(
-                RunId(scenario.scenario_id, scenario.replication_id), self.outcomes
+        # A column of a recorder has one chunk per snapshot, which takes a lot of time
+        # and memory to send to another process. The metadata that pandas adds describes
+        # the DataFrame the table came from, and could differ between runs.
+        return {
+            name: table.combine_chunks().replace_schema_metadata(None)
+            for name, table in output.items()
+        }
+
+
+def _check_output(output: Any) -> None:
+    """Raise if ``extract_output`` returned something that can't be stored."""
+    if not isinstance(output, Mapping):
+        raise TypeError(
+            "extract_output must return a dict of Arrow tables, got "
+            f"{type(output).__name__}"
+        )
+    for name, table in output.items():
+        if not isinstance(table, pa.Table):
+            raise TypeError(
+                f"output {name!r} must be a pyarrow.Table, got {type(table).__name__}. "
+                "Convert a DataFrame with "
+                "pyarrow.Table.from_pandas(df, preserve_index=False)"
             )
-        for name, frame in output.items():
-            if not isinstance(frame, pd.DataFrame) or frame.shape[1] == 0:
-                raise OutcomeExtractionException(
-                    RunId(scenario.scenario_id, scenario.replication_id), [name]
-                )
-
-        return output
+        columns = table.column_names
+        if not columns:
+            raise ValueError(f"output {name!r} has no columns")
+        if len(set(columns)) < len(columns):
+            raise ValueError(f"output {name!r} has columns with the same name")
+        if reserved := [column for column in ID_COLUMNS if column in columns]:
+            raise ValueError(
+                f"output {name!r} has a column {reserved[0]!r}, which a store uses for "
+                "the id of the run. Give the column another name"
+            )
 
 
 def _copy_with_own_rng(scenario: Scenario) -> Scenario:

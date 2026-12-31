@@ -200,15 +200,16 @@ models = [Model(rng=child) for child in rng.spawn(10)]
 - Ref: [PR #4772](https://github.com/mesa/mesa/pull/4772)
 
 ### `model.random` is seeded from 128 bits
-`model.random` used to be seeded from 32 bits of the model's seed, so two different seeds could give the same `model.random` stream, for example 14375 and 53572. It is now seeded from 128 bits. A model that draws from `model.random` gives different results for the same seed than in earlier versions. Draws from `model.rng` don't change.
+In Mesa 3, an integer seed was passed to `model.random` as it is. Now `model.random` is seeded with 128 bits that NumPy derives from the seed. A model that draws from `model.random`, also through a method such as `shuffle_do`, gives different results for the same seed than in Mesa 3. With an integer seed, draws from `model.rng` don't change.
+
+To repeat a run from Mesa 3, also seed `model.random` with the integer you used:
 
 ```python
-# Old
-Model(rng=14375).random.random() == Model(rng=53572).random.random()  # True
-
-# New
-Model(rng=14375).random.random() == Model(rng=53572).random.random()  # False
+super().__init__(rng=42)
+self.random.seed(42)  # the same random numbers as in Mesa 3
 ```
+
+This only works for integers. A NumPy generator or a list raises a `TypeError`.
 
 - Ref: [Issue #4920](https://github.com/mesa/mesa/issues/4920)
 
@@ -251,6 +252,31 @@ City(rng=42, persons=20)  # TypeError: City has no parameter 'persons'
 `__post_init__` is new. It can check the values, but it can't set them, because the scenario is already frozen. Use a `property` for a value that follows from the parameters.
 
 - Ref: [PR #5255](https://github.com/mesa/mesa/pull/5255)
+
+### An interval function of a `Schedule` also gets the time
+If the `interval` of a `Schedule` is a function, it is now called with the model and the time, instead of only the model. For a recurring event this is `model.time`. A schedule can also be used to clear a table, and a `RecordingPolicy` takes the same function. The time can then lie between two events, where `model.time` is still the time of the last event.
+
+```python
+# Old
+Schedule(interval=lambda model: max(1.0, 4.0 - model.time * 0.3))
+
+# New
+Schedule(interval=lambda model, time: max(1.0, 4.0 - time * 0.3))
+```
+
+### `Event`: `time`, `priority` and `unique_id` are read-only
+Changing one of these on a scheduled event left it in the wrong place in the event list, so events could run in the wrong order. It now raises an `AttributeError`. To move an event, cancel it and schedule a new one.
+
+```python
+# Old
+event.time = 12
+
+# New
+event.cancel()
+event = model.schedule_event(callback, at=12)
+```
+
+- Ref: [Issue #5309](https://github.com/mesa/mesa/issues/5309)
 
 ### `EventGenerator`: `stop()` and `start()` removed, `cancel()` added
 Recurring events follow the same lifecycle words as events and actions: `cancel()` ends a generator for good, `pause()` holds it and `resume()` continues it. `stop()` used to look final but could be restarted with `start()`; it is removed. `start()` is private: the model starts every generator it creates in `schedule_recurring()`. A fresh run is a new generator.
@@ -358,6 +384,33 @@ x, y = cell.position  # 5.5, 5.5: the center of the cell
 Grids also take two new arguments, `cell_size` and `origin`, that place them in the same coordinates as other spaces. A 50 by 50 grid with `cell_size=2.0` covers the same area as a `ContinuousSpace` of 100 by 100. The visualization still draws orthogonal grids in cell coordinates, so a portrayal on one of those grids positions agents by `cell.coordinate`, not `cell.position`. To give a grid the bounds and the torus of a `ContinuousSpace`, use `OrthogonalMooreGrid.covering(space, cell_size=2)`.
 
 - Ref: [Discussion #2585](https://github.com/mesa/mesa/discussions/2585)
+
+### A `Network` keeps its own copy of the graph
+`Network` now copies the graph that you pass, and `network.G` is a view that can't be changed. Changing the graph directly used to leave the cells as they were, so the two no longer matched. Use the methods of the network instead, which change both. `add_cell` and `add_connection` also take attributes for the node or the edge. You can still change the attributes of nodes and edges through `network.G`.
+
+```python
+# Old
+network.add_connection(a, b)
+graph.edges["a", "b"]["weight"] = 2
+
+# New
+network.add_connection(a, b, weight=2)
+network.G.edges["a", "b"]["weight"] = 3
+```
+
+Setting an attribute on your own graph after you made the network no longer has an effect on the network, and gives no error. Set it through `network.G`, as in the last line above.
+
+A `Network` can no longer be made from a multigraph or from a graph with self-loops, because a cell has at most one connection to another cell and none to itself. Some graph generators of NetworkX return such a graph. You can solve it before you make the network:
+
+```python
+graph = nx.Graph(graph)  # or nx.DiGraph for a directed graph
+graph.remove_edges_from(list(nx.selfloop_edges(graph)))
+network = Network(graph, random=model.random)
+```
+
+If there are several edges between two nodes, the new graph has a mix of their attributes. If you need one of them, remove the others before you convert the graph.
+
+OSMnx also returns street networks as multigraphs. Use `osmnx.convert.to_digraph(graph)` in place of `nx.DiGraph(graph)`, because it keeps the shortest road between two nodes. Make the network from the converted copy, and keep the original graph for finding routes and for the functions of OSMnx.
 
 ### Connections between cells go both ways
 `cell.connect` and `cell.disconnect` now change both cells. They used to change only the cell they were called on, while `add_connection` and `remove_connection` of a space already changed both. Only a `Network` with a directed graph has connections that go one way.
@@ -622,11 +675,13 @@ agent_data = recorder.record(
     model.states.track_agents(model.agents, "agent_data", "wealth")
 )
 model_data = recorder.record(
-    model.states.track_model("model_data", "gini"), start_time=4, interval=2
+    model.states.track_model("model_data", "gini"), start=4, interval=2
 )
 ...
 model_data.to_pandas()
 ```
+
+The arguments for when to record are now those of a `Schedule`, so `start_time` is now `start` and `end_time` is now `end`.
 
 `JSONRecorder`, `ParquetRecorder` and `SQLRecorder` now raise if there is already a file or table for a dataset, so you can't lose the data of an earlier run by accident. Use `if_exists="replace"` to replace it, as before.
 
@@ -748,6 +803,25 @@ config = RunConfiguration(MyModel, until=100)
 store = run_scenarios(scenarios, config)
 ```
 
+Use `to_pandas` to get an output of all runs in one DataFrame, with the ids and parameters of each run as extra columns. `to_arrow` gives the same as an Arrow table, and `retrieve_output` gives the output of one run.
+
+```python
+df = store.to_pandas("model_data")
+df.groupby("n_agents")["gini"].mean()
+```
+
+The output of a run consists of the datasets of its `Recorder`, which `RunConfiguration` expects as `model.data_recorder`. Every run keeps its own types. In the combined table, whole numbers and decimals become decimals, and a column without any value fits every type. Text and numbers in the same column raise a `TypeError`. To return something else, override `extract_output`. It returns a dict of Arrow tables.
+
+```python
+import pyarrow as pa
+
+
+class PeakConfiguration(RunConfiguration):
+    def extract_output(self, model):
+        infected = model.data_recorder.datasets["model_data"].to_pandas()["infected"]
+        return {"peak": pa.table({"peak": [infected.max()]})}
+```
+
 A run that fails doesn't stop the sweep. You get a warning at the end, and `store.failed()` tells you what went wrong. Use `max_failures` to stop earlier, after a number of failed runs or a fraction of all runs. `run_scenarios` then raises a `TooManyFailuresException` and doesn't return its store. Create the store yourself if you want to keep the results in that case, or when you interrupt a sweep.
 
 ```python
@@ -842,6 +916,15 @@ from mesa.discrete_space import Network
 grid = Network(some_networkx_graph, random=model.random)
 agent.cell = grid[node_id]
 ```
+
+`NetworkGrid` used your own graph, so you could change that graph during a run. `Network` [makes a copy](#a-network-keeps-its-own-copy-of-the-graph), so change the network instead:
+
+| Old | New |
+| --- | --- |
+| `graph.add_node(n)` | `grid.add_cell(NetworkCell(n, position=(x, y)))` |
+| `graph.remove_node(n)` | `grid.remove_cell(grid[n])` |
+| `graph.add_edge(u, v)` | `grid.add_connection(grid[u], grid[v])` |
+| `graph.remove_edge(u, v)` | `grid.remove_connection(grid[u], grid[v])` |
 
 `ContinuousSpace` moved to `mesa.experimental.continuous_space` and is still experimental. Agents subclass `ContinuousSpaceAgent`, get their position when they are created, and move by setting it:
 
@@ -939,6 +1022,21 @@ renderer.setup_structure(grid_color="black", grid_dash=[6, 2], grid_opacity=0.3)
 # New
 renderer.setup_structure(color="black", linestyle="--", alpha=0.3)
 ```
+
+### Nodes and edges of a network use the same arguments in both backends
+`node_kwargs` now takes `color`, `size` and `alpha`, and `edge_kwargs` takes `color`, `linewidth`, `linestyle` and `alpha`, with both the `matplotlib` and the `altair` backend. The names of networkx and Vega still work with their own backend.
+
+They have Matplotlib's meaning, so `size` is an area in points squared, as for agents. With Altair it was in pixels squared, so nodes with a `size` are now drawn about 1.9 times as large. Multiply the `size` by 0.52 to keep them as they were:
+
+```python
+# Old
+renderer.setup_structure(node_kwargs={"size": 100})
+
+# New, with the same size in Altair
+renderer.setup_structure(node_kwargs={"size": 52})
+```
+
+- Ref: [PR #4994](https://github.com/mesa/mesa/pull/4994)
 
 ### `propertylayer` is now `property_layer` in `SpaceRenderer`
 `setup_propertylayer` and `draw_propertylayer` are renamed to `setup_property_layer` and `draw_property_layer`, and the `propertylayer_portrayal` argument of `render` to `property_layer_portrayal`.

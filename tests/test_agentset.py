@@ -588,7 +588,7 @@ def test_agent_removed_during_the_iteration_is_skipped(set_class, call, method):
 
 def test_select_random():
     """It selects a number or a fraction of the agents, each at most once."""
-    _, _, agentset = _make_set(AgentSet, n=20)
+    _model, _, agentset = _make_set(AgentSet, n=20)
     selected = agentset.select_random(5)
     assert isinstance(selected, AgentSet)
     assert len(selected) == 5

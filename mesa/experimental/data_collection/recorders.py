@@ -791,20 +791,24 @@ class SQLRecorder(_OutputRecorder):
     def __init__(
         self,
         model,
-        db_path: str = ":memory:",
+        db_path: str | os.PathLike = ":memory:",
         if_exists: IfExists = "fail",
     ):
         """Initialize the recorder and open the database.
 
         Args:
             model: the model to observe
-            db_path: the path of the database, or ``":memory:"`` for one in memory
+            db_path: the path of the database, or ``":memory:"`` for one in memory.
+                The folder of the path is created if it doesn't exist yet, like
+                the ``output_dir`` of the other recorders, so every run can get
+                its own folder.
             if_exists: what ``record`` does if there is already a table for the
                 dataset. ``"fail"`` raises a ``ValueError``, ``"replace"`` replaces
                 the table right away.
         """
         _check_if_exists(if_exists)  # before a database is created
         self.db_path = db_path
+        pathlib.Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         # __del__ can run in any thread that triggers garbage collection
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         # Finalize the connection independently of object-cycle collection;
@@ -921,6 +925,8 @@ class SQLRecorder(_OutputRecorder):
 
     def query(self, sql: str) -> pd.DataFrame:
         """Execute custom SQL query."""
+        for name in self._recordings:
+            self._store_pending(name)
         return pd.read_sql(sql, self.conn)
 
     def clear(self, dataset_name: str | None = None) -> None:

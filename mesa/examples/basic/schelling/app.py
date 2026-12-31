@@ -63,21 +63,30 @@ model_params = {
     "height": 20,
 }
 
+
 # Note: Models with images as markers are very performance intensive.
-model1 = Schelling(scenario=SchellingScenario(rng=42))
-renderer = SpaceRenderer(model1, backend="matplotlib").setup_agents(agent_portrayal)
-# Here we use renderer.render() to render the agents and grid in one go.
-# This function always renders the grid and then renders the agents or
-# property layers on top of it if specified.
-renderer.render()
+def create_model(**params):
+    return Schelling(scenario=SchellingScenario(**params))
+
+
+def create_renderer(model):
+    # Here we use renderer.render() to render the agents and grid in one go.
+    # This function always renders the grid and then renders the agents or
+    # property layers on top of it if specified.
+    return (
+        SpaceRenderer(model, backend="matplotlib")
+        .setup_agents(agent_portrayal)
+        .render()
+    )
+
 
 SegregationPlot = make_plot_component(
     {"pct_similar": "tab:purple", "pct_happy": "tab:green"}
 )
 
 page = SolaraViz(
-    model1,
-    renderer,
+    create_model,
+    create_renderer,
     components=[SegregationPlot],
     model_params=model_params,
 )

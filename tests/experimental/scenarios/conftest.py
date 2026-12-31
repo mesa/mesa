@@ -2,7 +2,7 @@
 
 from concurrent.futures import ProcessPoolExecutor
 
-import pandas as pd
+import pyarrow as pa
 import pytest
 
 from mesa import Model
@@ -22,11 +22,11 @@ def _reset_scenario_ids():
 
 @pytest.fixture(autouse=True)
 def _reset_disk_writer_registry():
-    """disk_writer's stream registry is a module-level global, not per-store.
+    """disk_writer's file registry is a module-level global, not per-store.
 
     Keyed only by (session, output name) — not store_dir — so it must be
     reset before and after every test, or two tests reusing the same
-    session string (or a DiskStreamWriter left with an open stream) would
+    session string (or a DiskStreamWriter left with an open file) would
     silently leak state into each other. _REGISTRY_PID is reset alongside
     _CURRENT_SESSION for the same reason: leaving a stale value from a prior
     test would make the next test's first _rotate_session call believe the
@@ -34,11 +34,11 @@ def _reset_disk_writer_registry():
     the dicts are already empty either way, but the fixture should actually
     reset everything it documents itself as resetting).
     """
-    disk_writer._evict(list(disk_writer._STREAMS))
+    disk_writer._evict(list(disk_writer._SINKS))
     disk_writer._CURRENT_SESSION = None
     disk_writer._REGISTRY_PID = None
     yield
-    disk_writer._evict(list(disk_writer._STREAMS))
+    disk_writer._evict(list(disk_writer._SINKS))
     disk_writer._CURRENT_SESSION = None
     disk_writer._REGISTRY_PID = None
 
@@ -49,14 +49,14 @@ class _DummyDataset:
     def __init__(self, table):
         self._table = table
 
-    def to_pandas(self):
+    def to_arrow(self):
         return self._table
 
 
 class _DummyRecorder:
     @property
     def datasets(self):
-        return {"results": _DummyDataset(pd.DataFrame({"x": [1]}))}
+        return {"results": _DummyDataset(pa.table({"x": [1]}))}
 
 
 class _DummyModel(Model):
@@ -143,16 +143,15 @@ class _VariableRowsRecorder:
 
     @property
     def datasets(self):
-        table = pd.DataFrame({"value": list(range(self._n_rows))})
+        table = pa.table({"value": list(range(self._n_rows))})
         return {"results": _DummyDataset(table)}
 
 
 class _VariableRowsModel(Model):
     """A model whose 'results' output row count is set by scenario.n_rows.
 
-    n_rows=0 exercises the empty-vs-populated-frame schema corner case that
-    DiskStore's schemas parameter exists to avoid. Module-level so it
-    pickles to process workers.
+    With n_rows=0 the column has no type. Module-level so it pickles to process
+    workers.
     """
 
     def __init__(self, *args, **kwargs):

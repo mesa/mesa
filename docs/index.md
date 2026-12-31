@@ -10,6 +10,7 @@ Our goal is to make simulations accessible to everyone, so humanity can more eff
 
 | You want to | Go to |
 |---|---|
+| Try Mesa without installing it | [Online demo](https://mesa.readthedocs.io/latest/demo/) |
 | Build your first model | [First model tutorial](tutorials/0_first_model) |
 | Learn Mesa step by step | [Getting started](getting_started) |
 | See what Mesa can do | [Overview](overview) |

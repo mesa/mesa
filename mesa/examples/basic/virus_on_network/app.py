@@ -5,6 +5,7 @@ import solara
 from mesa.examples.basic.virus_on_network.model import (
     State,
     VirusOnNetwork,
+    VirusScenario,
     number_infected,
 )
 from mesa.visualization import (
@@ -108,17 +109,26 @@ def post_process_lineplot(chart):
     return chart
 
 
-model1 = VirusOnNetwork(rng=42)
-renderer = (
-    SpaceRenderer(model1, backend="altair")
-    .setup_structure(  # Do this to draw the underlying network and customize it
-        node_kwargs={"color": "black", "filled": False, "strokeWidth": 1, "size": 180},
-        edge_kwargs={"strokeDash": [6, 1]},
-    )
-    .setup_agents(agent_portrayal)
-)
+def create_model(**params):
+    return VirusOnNetwork(scenario=VirusScenario(**params))
 
-renderer.render()
+
+def create_renderer(model):
+    return (
+        SpaceRenderer(model, backend="altair")
+        .setup_structure(  # Do this to draw the underlying network and customize it
+            node_kwargs={
+                "color": "black",
+                "filled": False,
+                "strokeWidth": 1,
+                "size": 93,
+            },
+            edge_kwargs={"strokeDash": [6, 1]},
+        )
+        .setup_agents(agent_portrayal)
+        .render()
+    )
+
 
 # Plot components can also be in altair and support post_process
 StatePlot = make_plot_component(
@@ -128,8 +138,8 @@ StatePlot = make_plot_component(
 )
 
 page = SolaraViz(
-    model1,
-    renderer,
+    create_model,
+    create_renderer,
     components=[
         StatePlot,
         get_resistant_susceptible_ratio,
