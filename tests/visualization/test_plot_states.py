@@ -113,7 +113,7 @@ def test_reporters_still_work_with_a_warning(args, kwargs, page):
     [
         (["population", None], "no state 'population'"),
         (["Old value", "value"], "no state 'Old value'"),
-        (["count", "valeu"], "no field 'valeu', only value, double"),
+        (["count", "missing"], "no field 'missing', only value, double"),
     ],
 )
 def test_plot_names_what_is_missing(args, message):
