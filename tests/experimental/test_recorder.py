@@ -197,6 +197,7 @@ def test_dataset_follows_the_recording(tmp_path, recorder_class):
     assert isinstance(table, pa.Table)
     assert table.to_pydict() == {"time": [0.0, 2.0, 4.0], "value": [1, 1, 1]}
     pd.testing.assert_frame_equal(table.to_pandas(), dataset.to_pandas())
+    assert pa.table(dataset).equals(table)  # reads it as any Arrow library does
 
 
 def test_dataset_keeps_its_recorder():
