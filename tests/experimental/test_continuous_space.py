@@ -88,6 +88,15 @@ def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
         ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
 
 
+def test_continuous_space_infinite_bounds_require_no_torus():
+    """A torus needs finite bounds; infinite bounds stay valid without wrapping (#5064)."""
+    random = Model(rng=42).random
+    with pytest.raises(ValueError, match="finite bounds"):
+        ContinuousSpace([[0, np.inf], [0, 10]], torus=True, random=random)
+
+    ContinuousSpace([[0, np.inf], [0, 10]], torus=False, random=random)
+
+
 @pytest.mark.parametrize(
     "dimensions",
     [

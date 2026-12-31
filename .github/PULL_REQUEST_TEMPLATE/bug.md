@@ -11,7 +11,9 @@
 <!-- Link to the related issue(s) and describe the bug. Include details like the context, what was expected, and what actually happened. -->
 
 ### Implementation
-<!-- Describe the changes made to resolve the issue. Highlight any important parts of the code that were modified. -->
+<!-- Describe the changes made to resolve the issue. Highlight any important parts of the code that were modified.
+
+If users have to change their code, or get different behaviour from the same code, show it in a short before/after snippet. -->
 
 ### Testing
 <!-- Detail the testing performed to verify the fix. Include information on test cases, steps taken, and any relevant results.

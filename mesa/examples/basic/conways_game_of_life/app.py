@@ -1,4 +1,7 @@
-from mesa.examples.basic.conways_game_of_life.model import ConwaysGameOfLife
+from mesa.examples.basic.conways_game_of_life.model import (
+    ConwaysGameOfLife,
+    GameOfLifeScenario,
+)
 from mesa.visualization import (
     SolaraViz,
     SpaceRenderer,
@@ -54,7 +57,7 @@ model_params = {
 
 
 def create_model(**params):
-    return ConwaysGameOfLife(**params)
+    return ConwaysGameOfLife(scenario=GameOfLifeScenario(**params))
 
 
 def create_renderer(model):

@@ -1989,6 +1989,29 @@ def test_altair_tooltip_values_json_cannot_hold_are_shown_as_text():
     assert chart.data["tooltip_Age"].tolist() == [4]
 
 
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([pd.Timestamp("2026-01-01 09:00"), "never"], ["2026-01-01T09:00:00", "never"]),
+        ([pd.Timestamp("2026-01-01"), 5], ["2026-01-01T00:00:00", 5]),
+        ([np.datetime64("2026-01-01"), "never"], ["2026-01-01T00:00:00", "never"]),
+        ([pd.NaT, "never"], [None, "never"]),
+        (
+            [pd.Timestamp("2026-01-01"), pd.Timestamp("2026-01-02", tz="UTC")],
+            ["2026-01-01T00:00:00", "2026-01-02T00:00:00+00:00"],
+        ),
+    ],
+)
+def test_altair_tooltip_mixed_datetimes(values, expected):
+    """Datetimes that share a column with other values are written as text."""
+    chart = _tooltip_chart([{"last_event": value} for value in values])
+
+    spec = json.loads(chart.to_json())
+    (rows,) = spec["datasets"].values()
+    assert [row["tooltip_last_event"] for row in rows] == expected
+    assert spec["encoding"]["tooltip"][0]["type"] == "nominal"
+
+
 @pytest.mark.parametrize("key", [7, None, (1, 2)])
 def test_altair_tooltip_titles_are_strings(key):
     """Non-string dictionary keys become valid tooltip titles."""
