@@ -115,3 +115,57 @@ model3 = Model(rng=second_generator)
 `scenario.spawn_replications(n)` (experimental) does the same for you: create
 a scenario with an integer seed and pass each child from
 `scenario.spawn_replications(n)` to a separate model.
+
+## Comparing scenarios
+
+To see what a change does, run both scenarios with the same seeds, and look at the difference per seed:
+
+```python
+def run(infect, seed):
+    model = Outbreak(infect, rng=seed)
+    model.run_for(60)
+    return model.ill_days
+
+seeds = range(100)
+base = np.array([run(0.10, seed) for seed in seeds])
+policy = np.array([run(0.09, seed) for seed in seeds])
+
+effect = policy - base
+error = 1.96 * effect.std(ddof=1) / len(effect) ** 0.5
+print(f"{effect.mean():.0f} ± {error:.0f}")
+```
+
+The ± is a 95% confidence interval. If it's too wide to say anything, use more seeds. Don't draw conclusions from a single seed: as soon as one scenario draws a random number more or less, everything after that gets different numbers, and the two runs differ by luck as well.
+
+This shows how much the shared seeds help:
+
+```python
+gain = (base.var(ddof=1) + policy.var(ddof=1)) / effect.var(ddof=1)
+```
+
+With a gain of 5, you need about 5 times fewer runs than with unrelated seeds. Around 1, sharing seeds doesn't help. The comparison is still valid, and if your runs are fast, more seeds are the simplest solution.
+
+### Keeping the random numbers the same
+
+If runs are slow, or you want to know which agents a change affects, you can keep the numbers the same for longer. Give every agent the same amount of numbers at the start of each step, also if it won't use them. Here, each agent has four friends:
+
+```python
+class Person(Agent):
+    def step(self):
+        if self.ill:
+            for friend, luck in zip(self.friends, self.luck):
+                # Before: self.random.random() < self.model.infect
+                if not friend.ill and luck < self.model.infect:
+                    friend.ill = True
+
+class Outbreak(Model):
+    def step(self):
+        luck = self.rng.random((len(self.agents), 4)).tolist()
+        for person, numbers in zip(self.agents, luck):
+            person.luck = numbers
+        self.agents.shuffle_do("step")
+```
+
+Draw these from `model.rng`, and use it for nothing else during the run. Methods such as `shuffle_do` and `select_random_cell` use `model.random`, so they don't shift these numbers.
+
+Check the gain again afterwards. It gets smaller as the two scenarios grow apart, and it can disappear when agents are added or removed, because the numbers then go to other agents. Also check that the average of each scenario is still about the same as before. If it isn't, you changed the model, and not only its random numbers.
