@@ -1371,7 +1371,7 @@ def test_portrayal_gets_rows_of_a_snapshot(backend):
     assert rows == [
         {"time": 0, "x": 0, "y": 0, "agent_type": "_Person", "wealth": 0},
         {"time": 0, "x": 0, "y": 1, "agent_type": "_Person", "wealth": 0},
-        {"time": 0, "x": 3, "y": 1, "agent_type": "CellAgent", "wealth": None},
+        {"time": 0, "x": 3, "y": 1, "agent_type": "CellAgent"},
     ]
 
 
@@ -1382,6 +1382,24 @@ def test_missing_attribute_is_explained():
     )
     with pytest.raises(AttributeError, match=r"no 'age', only time, x, y.*\['age'\]"):
         renderer.draw_agents()
+
+
+def test_attribute_that_the_agent_does_not_have_is_an_error():
+    """A name that is wrong gives an error, as with the agent, and None is a value."""
+
+    def portrayal(row):
+        return AgentPortrayalStyle(color="red" if row.partner else "green")
+
+    model = _PeopleModel()
+    renderer = SpaceRenderer(model).setup_agents(portrayal, "partner")
+    with pytest.raises(AttributeError, match="no 'partner'"):
+        _draw_page(renderer, model)
+
+    first, second = model.agents
+    first.partner = None
+    second.partner = first.unique_id
+    model.run_for(1)
+    _draw_page(renderer, model)
 
 
 @pytest.mark.parametrize("name", ["time", "x", "y", "agent_type"])

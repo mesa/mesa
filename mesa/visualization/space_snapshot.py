@@ -64,9 +64,9 @@ class AgentRow(SimpleNamespace):
     def __getattr__(self, name):
         """Explain how to get an attribute that isn't in the snapshot."""
         raise AttributeError(
-            f"The snapshot of the agents has no {name!r}, only {', '.join(vars(self))}. "
-            "Add it to the attributes in setup_agents, for example "
-            f"setup_agents(agent_portrayal, [{name!r}])."
+            f"The snapshot of this agent has no {name!r}, only {', '.join(vars(self))}. "
+            "If the agent has this attribute, add it to the attributes in setup_agents, "
+            f"for example setup_agents(agent_portrayal, [{name!r}])."
         )
 
 
@@ -76,13 +76,14 @@ class DrawnAgents(_AttributeState):
     Args:
         name: the name of the state
         space: the space with the agents
-        attributes: the names of the attributes. An agent without one has None.
+        attributes: the names of the attributes. ``_missing`` has the names of those
+            that an agent doesn't have, because their value is None in the snapshot.
         viz_dims: the two dimensions to draw of a continuous space
     """
 
     def __init__(self, name, space, attributes: list[str], viz_dims=None):
         """Initialize the state."""
-        types = {"x": float, "y": float, "agent_type": str}
+        types = {"x": float, "y": float, "agent_type": str, "_missing": str}
         super().__init__(name, fields=[*types, *attributes], schema=types)
         self.space = space
         self.attributes = attributes
@@ -96,14 +97,16 @@ class DrawnAgents(_AttributeState):
         return super().take_snapshot(time)
 
     def _collect_columns(self):
-        rows = [
-            (
-                *get_agent_position(agent, self.space, self.viz_dims),
-                type(agent).__name__,
-                *(getattr(agent, name, None) for name in self.attributes),
-            )
-            for agent in self.space.agents
-        ]
+        rows = []
+        for agent in self.space.agents:
+            position = get_agent_position(agent, self.space, self.viz_dims)
+            values = [getattr(agent, name, None) for name in self.attributes]
+            missing = [
+                name
+                for name, value in zip(self.attributes, values)
+                if value is None and not hasattr(agent, name)
+            ]
+            rows.append((*position, type(agent).__name__, " ".join(missing), *values))
         if not rows:
             return dict.fromkeys(self.columns, ())
         return dict(zip(self.columns, zip(*rows)))

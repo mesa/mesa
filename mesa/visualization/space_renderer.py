@@ -287,10 +287,11 @@ class SpaceRenderer:
             attributes: The names of the agent attributes that the portrayal uses, such
                 as "wealth" or ["wealth", "happy"]. The portrayal then gets a row of a
                 snapshot instead of the agent, with these attributes, ``x``, ``y``, and
-                the name of its class as ``agent_type``. An attribute that the agent
-                doesn't have is None, and an Enum is stored as its name. `SolaraViz` can
-                then draw the space at the same moment as the plots. Without names, the
-                portrayal gets the agent itself.
+                the name of its class as ``agent_type``. If the portrayal uses an
+                attribute that the agent doesn't have, it gets an error, as with the agent
+                itself. An Enum is stored as its name. `SolaraViz` can then draw the space
+                at the same moment as the plots. Without names, the portrayal gets the
+                agent itself.
             cmap: Colormap for agents whose color is a number, as a name, a list
                 of colors or a Matplotlib Colormap. Defaults to "viridis".
             vmin: The value drawn in the first color of cmap. Defaults to the
@@ -488,7 +489,13 @@ class SpaceRenderer:
             rows = self._create_agents_state().take_snapshot(time)
         else:
             rows = self.snapshot["agents"]
-        return [AgentRow(**row) for row in rows.to_pylist()]
+        agents = []
+        for row in rows.to_pylist():
+            # So the portrayal gets an error, as it does from the agent itself
+            for name in row.pop("_missing").split():
+                del row[name]
+            agents.append(AgentRow(**row))
+        return agents
 
     def draw_property_layer(self):
         """Draw property layers on the space.

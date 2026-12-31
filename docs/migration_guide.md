@@ -128,7 +128,7 @@ renderer = SpaceRenderer(model).setup_agents(agent_portrayal, "fully_grown")
 
 The portrayal then gets a row of the snapshot instead of the agent:
 
-- It has `x`, `y`, the name of the class as `agent_type`, and the attributes that you named. An attribute that the agent doesn't have is `None`.
+- It has `x`, `y`, the name of the class as `agent_type`, and the attributes that you named. If it uses an attribute that the agent doesn't have, it gets an error, as with the agent itself.
 - An attribute has to be a number, a string, a boolean or an `Enum`. An `Enum` is stored as its name, so compare with `State.INFECTED.name`. An `IntEnum` stays a number. For anything else, such as `len(agent.neighbors)`, add a property to the agent.
 - The page draws a time once the model leaves it, just like the plots. So the space doesn't change yet after the first step.
 
