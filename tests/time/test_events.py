@@ -65,6 +65,8 @@ class TestSchedule:
             Schedule(interval=0)
         with pytest.raises(ValueError):
             Schedule(interval=-1)
+        with pytest.raises(TypeError, match="interval must be a number"):
+            Schedule(interval=None)
 
     @pytest.mark.parametrize("interval", [math.inf, math.nan])
     def test_rejects_non_finite_interval(self, interval):

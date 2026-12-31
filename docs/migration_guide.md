@@ -684,7 +684,13 @@ model_data = recorder.record(
 model_data.to_pandas()
 ```
 
-A `Schedule` now says when to record, instead of a `DatasetConfig`. So `start_time` is now `start` and `end_time` is now `end`. If you used an alpha release of Mesa 4 with a `RecordingPolicy`, or with `interval=5` in `record`, also use a `Schedule` instead. Use `schedule=None` instead of `interval=None`.
+A `Schedule` now says when to record, instead of a `DatasetConfig`. So `start_time` is now `start` and `end_time` is now `end`.
+
+If you used an alpha release of Mesa 4, `record` has changed as well:
+
+- Use a `Schedule` instead of a `RecordingPolicy`, and `schedule=5` instead of `interval=5`. Use `schedule=None` instead of `interval=None`. `repeat_unchanged` is now an argument of `record`, and `dataset.policy` is now `dataset.schedule`.
+- Without a `start`, recording and clearing a table now begin at the current time. Before, the times were counted from time 0. This only makes a difference if you start during a run.
+- A `start` in the past now raises a `ValueError`. Before, the earlier times were skipped.
 
 `JSONRecorder`, `ParquetRecorder` and `SQLRecorder` now raise if there is already a file or table for a dataset, so you can't lose the data of an earlier run by accident. Use `if_exists="replace"` to replace it, as before.
 

@@ -8,7 +8,7 @@ from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection import Recorder
 from mesa.experimental.data_collection.schedule_times import (
     find_due_times,
-    find_first_time,
+    start_schedule,
 )
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
@@ -21,7 +21,7 @@ from mesa.time import Schedule
 
 def _find_due_times(schedule, current_time, new_time):
     """Return the due times for a recording that is made at the current time."""
-    following = find_first_time(schedule, current_time)
+    schedule, following = start_schedule(schedule, current_time)
     return find_due_times(schedule, following, current_time, new_time, None)[0]
 
 
@@ -35,20 +35,20 @@ def find_interval(model, time):
     [
         # from the current time up to, not including, the new time
         (Schedule(end=math.inf), (0, 3), [0, 1, 2]),
-        (Schedule(interval=5), (7, 23), [10, 15, 20]),
+        # without a start, the first time is the current time
+        (Schedule(interval=5), (7, 23), [7, 12, 17, 22]),
+        (Schedule(interval=find_interval), (2.5, 9), [2.5, 3.5, 8.5]),
         # start, end and count
         (Schedule(start=4, interval=2), (0, 9), [4, 6, 8]),
         (Schedule(start=4, end=4), (0, 9), [4]),
-        # count includes the times before the recording was made
-        (Schedule(count=3), (1.5, 9), [2]),
+        (Schedule(count=3), (1.5, 9), [1.5, 2.5, 3.5]),
+        (Schedule(end=3), (7, 9), []),
         # times are computed from start and rounded
         (Schedule(interval=0.1), (0.30000000000000004, 0.4), [0.3]),
         (Schedule(interval=0.1, start=0.3), (0.30000000000000004, 0.4), [0.3]),
         # a function
         (Schedule(interval=find_interval), (0, 14), [0, 1, 2, 3, 8, 13]),
         (Schedule(interval=find_interval, start=2), (0, 9), [2, 3, 8]),
-        # with a function, the times begin when the recording is made
-        (Schedule(interval=find_interval), (2.5, 9), [2.5, 3.5, 8.5]),
     ],
 )
 def test_find_due_times(schedule, times, expected):
@@ -59,8 +59,7 @@ def test_find_due_times(schedule, times, expected):
 @pytest.mark.parametrize("interval", [2, lambda model, time: 2])
 def test_find_due_times_continues_after_the_last_ones(interval):
     """Every time is handled once, and those in the past are skipped."""
-    schedule = Schedule(interval=interval)
-    following = find_first_time(schedule, 0)
+    schedule, following = start_schedule(Schedule(interval=interval), 0)
     due, following = find_due_times(schedule, following, 0, 5, None)
     assert due == [0, 2, 4]
     assert following.time == 6

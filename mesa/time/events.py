@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import IntEnum, auto
 from heapq import heapify, heappop, heappush, nsmallest
+from numbers import Real
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
@@ -319,15 +320,11 @@ class Schedule:
     clearing a table. A schedule can't be changed once created, so it can be used
     more than once.
 
-    Without a ``start``, the first time depends on what the schedule is used for:
-
-    - A recurring event counts from when you schedule it. Its first time is one
-      interval from then.
-    - Recording a state and clearing a table count from the start of the run. Their
-      first time is 0, so that the initial state is recorded too. With
-      ``interval=5`` the times are 0, 5, 10, and so on, also if you start recording
-      at time 7. If the interval is a function, Mesa doesn't know the earlier
-      times, and the first time is the current time.
+    Without a ``start``, a schedule counts from the moment you use it. Recording a
+    state and clearing a table begin right away, so that you also have the state at
+    that moment. A recurring event begins one interval later. So if you use
+    ``interval=5`` at time 7, a state is recorded at 7, 12, 17, and so on, and a
+    recurring event runs at 12, 17, 22, and so on.
 
     Attributes:
         interval: Time between executions, which must be finite and > 0. This is a
@@ -338,9 +335,7 @@ class Schedule:
         start: Absolute time to begin (None = see above). It can't be in the past
             when the schedule is used.
         end: Absolute time to stop (None = no end)
-        count: Maximum number of times (None = unlimited). For recording and
-            clearing without a ``start``, a fixed interval also counts the times
-            before you started. So ``interval=5, count=3`` always means 0, 5, and 10.
+        count: Maximum number of times (None = unlimited)
     """
 
     interval: float | int | Callable[[Model, float], float | int] = 1.0
@@ -384,7 +379,12 @@ def check_start(schedule: Schedule, now: float, tolerance: float = 0) -> None:
 
 
 def check_interval(interval: float | int) -> float | int:
-    """Return the interval, or raise ValueError unless it is finite and > 0."""
+    """Return the interval, or raise an error unless it is a finite number > 0."""
+    if not isinstance(interval, Real):
+        raise TypeError(
+            f"Schedule interval must be a number, or a function that returns one, "
+            f"got {interval!r}"
+        )
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError(f"Schedule interval must be finite and > 0, got {interval}")
     return interval
