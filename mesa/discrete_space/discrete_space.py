@@ -153,8 +153,9 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Add a connection between the two cells, in both directions.
 
         Note:
-            This clears the cached neighborhoods of all cells in the space, and each is
-            built again when it is next used.
+            This clears the direct (radius=1) cached neighborhoods of the affected
+            cells and any cached multi-hop (radius > 1) neighborhoods in the space,
+            and each is built again when it is next used.
 
         Raises:
             ValueError: If one of the cells is not in this space, or if they are the
@@ -187,8 +188,9 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Remove the connection between the two cells, in both directions.
 
         Note:
-            This clears the cached neighborhoods of all cells in the space, and each is
-            built again when it is next used.
+            This clears the direct (radius=1) cached neighborhoods of the affected
+            cells and any cached multi-hop (radius > 1) neighborhoods in the space,
+            and each is built again when it is next used.
 
         Raises:
             ValueError: If one of the cells is not in this space.

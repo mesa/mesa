@@ -1826,6 +1826,130 @@ def test_neighborhood_cache_of_cell_that_joins_a_network():
     assert set(cell.get_neighborhood(radius=2)) == {network[0], network[1]}
 
 
+def test_radius1_cache_invalidation_is_local_on_network():
+    """Changing an edge clears radius=1 only on affected cells, not untouched cells."""
+    network = Network(nx.path_graph(5), random=random.Random(42))
+
+    cached_r1 = {i: network[i].neighborhood for i in range(5)}
+    cached_r1_center = {
+        i: network[i].get_neighborhood(radius=1, include_center=True) for i in range(5)
+    }
+
+    assert len(network.cell_klass._cells_with_cache) == 0
+
+    network.remove_connection(network[3], network[4])
+
+    for i in (0, 1, 2):
+        assert network[i].neighborhood is cached_r1[i]
+        assert (
+            network[i].get_neighborhood(radius=1, include_center=True)
+            is cached_r1_center[i]
+        )
+
+    assert network[3].neighborhood is not cached_r1[3]
+    assert network[4].neighborhood is not cached_r1[4]
+    assert set(network[3].neighborhood) == {network[2]}
+    assert set(network[4].neighborhood) == set()
+    assert set(network[3].get_neighborhood(radius=1, include_center=True)) == {
+        network[2],
+        network[3],
+    }
+    assert set(network[4].get_neighborhood(radius=1, include_center=True)) == {
+        network[4]
+    }
+
+    network.add_connection(network[3], network[4])
+    for i in (0, 1, 2):
+        assert network[i].neighborhood is cached_r1[i]
+        assert (
+            network[i].get_neighborhood(radius=1, include_center=True)
+            is cached_r1_center[i]
+        )
+    assert set(network[3].neighborhood) == {network[2], network[4]}
+    assert set(network[4].neighborhood) == {network[3]}
+
+
+def test_radius1_cache_survives_while_radius2_is_invalidated():
+    """A remote edge change invalidates radius>1 caches but preserves radius=1 caches."""
+    network = Network(nx.path_graph(4), random=random.Random(42))
+    r1_zero = network[0].neighborhood
+    r2_zero = network[0].get_neighborhood(radius=2)
+    assert set(r2_zero) == {network[1], network[2]}
+
+    network.add_connection(network[1], network[3])
+
+    assert network[0].neighborhood is r1_zero
+    updated_r2 = network[0].get_neighborhood(radius=2)
+    assert updated_r2 is not r2_zero
+    assert set(updated_r2) == {network[1], network[2], network[3]}
+
+
+def test_radius1_cache_invalidation_on_directed_network():
+    """On a DiGraph, changing a -> b invalidates a's radius=1 and upstream radius>1."""
+    graph = nx.DiGraph([(0, 1), (1, 2), (3, 4)])
+    network = Network(graph, random=random.Random(42))
+
+    r1_0 = network[0].neighborhood
+    r2_0 = network[0].get_neighborhood(radius=2)
+    r1_1 = network[1].neighborhood
+    r1_2 = network[2].neighborhood
+    r1_3 = network[3].neighborhood
+
+    network.add_connection(network[1], network[3])
+
+    assert network[0].neighborhood is r1_0
+    assert network[2].neighborhood is r1_2
+    assert network[3].neighborhood is r1_3
+    assert network[1].neighborhood is not r1_1
+    assert set(network[1].neighborhood) == {network[2], network[3]}
+    assert network[0].get_neighborhood(radius=2) is not r2_0
+    assert set(network[0].get_neighborhood(radius=2)) == {
+        network[1],
+        network[2],
+        network[3],
+    }
+
+
+def test_radius1_cache_invalidation_on_grid_cell():
+    """GridCell invalidates its own radius=1 cache even when _cells_with_cache is empty."""
+    grid = OrthogonalMooreGrid((4, 4), torus=False, random=random.Random(42))
+    c00 = grid[(0, 0)]
+    c01 = grid[(0, 1)]
+    c33 = grid[(3, 3)]
+
+    r1_00 = c00.neighborhood
+    r1_00_center = c00.get_neighborhood(radius=1, include_center=True)
+    r1_33 = c33.neighborhood
+    assert len(grid.cell_klass._cells_with_cache) == 0
+
+    grid.remove_connection(c00, c01)
+
+    assert c00.neighborhood is not r1_00
+    assert c01 not in c00.neighborhood
+    assert c01 not in c00.get_neighborhood(radius=1, include_center=True)
+    assert c00.get_neighborhood(radius=1, include_center=True) is not r1_00_center
+    assert c33.neighborhood is r1_33
+
+
+def test_radius1_cache_invalidation_on_network_remove_and_add_cell():
+    """add_cell and remove_cell keep untouched cells' radius=1 caches intact."""
+    network = Network(nx.path_graph(5), random=random.Random(42))
+    r1_0 = network[0].neighborhood
+    r1_1 = network[1].neighborhood
+    r1_3 = network[3].neighborhood
+
+    new_cell = NetworkCell(5, position=(1.0, 1.0), random=random.Random(42))
+    network.add_cell(new_cell)
+    assert network[0].neighborhood is r1_0
+    assert network[1].neighborhood is r1_1
+
+    network.remove_cell(network[4])
+    assert network[0].neighborhood is r1_0
+    assert network[1].neighborhood is r1_1
+    assert network[3].neighborhood is not r1_3
+    assert set(network[3].neighborhood) == {network[2]}
+
+
 def test_pickling_cell_after_warming_neighborhood_cache():
     """Derived neighborhood caches are not serialized and are rebuilt on use."""
     cell = Cell((1,), random=random.Random(42))
