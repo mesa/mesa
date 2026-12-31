@@ -621,6 +621,27 @@ class DataRegistry:
         return iter(self.datasets.values())
 
 
+class StateRegistry:
+    """The states of a model that a plot can show, as in Mesa 4.0."""
+
+    def __init__(self, model: Model):
+        """Initialize the registry.
+
+        Args:
+            model: the model of which the states are tracked
+        """
+        self._model = model
+
+    def track_model(self, name: str, fields: str | list[str]) -> None:
+        """Track attributes or properties of the model.
+
+        Args:
+            name: name of the state
+            fields: names of the attributes or properties
+        """
+        self._model.data_registry.track_model(self._model, name, fields)
+
+
 if __name__ == "__main__":
     from mesa.examples import BoltzmannWealth
 

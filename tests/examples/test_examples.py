@@ -293,6 +293,7 @@ def test_wolf_sheep_grass_disabled():
     assert "Sheep" in df.columns
 
 
+@pytest.mark.filterwarnings("ignore:The plot of .* reads a DataCollector:FutureWarning")
 @pytest.mark.parametrize("grass", [False, True])
 def test_wolf_sheep_app_plots_with_and_without_grass(grass):
     """The app only plots Grass when the model collects it."""

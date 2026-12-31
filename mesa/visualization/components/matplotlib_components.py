@@ -10,7 +10,7 @@ import solara
 from matplotlib.figure import Figure
 
 from mesa.visualization.mpl_space_drawing import _draw_space
-from mesa.visualization.utils import update_counter
+from mesa.visualization.utils import get_plot_data, update_counter
 
 
 def make_space_matplotlib(*args, **kwargs):  # noqa: D103
@@ -135,6 +135,7 @@ def make_mpl_plot_component(
     page: int = 0,
     save_format="png",
     grid=False,
+    state: str | None = None,
 ):
     """Create a plotting function for a specified measure.
 
@@ -144,6 +145,7 @@ def make_mpl_plot_component(
         page: Page number where the plot should be displayed.
         save_format: save format of figure in solara backend
         grid: Bool to draw grid or not.
+        state: Name of the state to plot, with ``measure`` as its field(s).
 
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
@@ -156,6 +158,7 @@ def make_mpl_plot_component(
             post_process=post_process,
             save_format=save_format,
             grid=grid,
+            state=state,
         )
 
     return (MakePlotMatplotlib, page)
@@ -169,6 +172,7 @@ def PlotMatplotlib(
     post_process: Callable | None = None,
     save_format="png",
     grid=False,
+    state: str | None = None,
 ):
     """Create a Matplotlib-based plot for a measure or measures.
 
@@ -179,6 +183,7 @@ def PlotMatplotlib(
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         save_format: format used for saving the figure.
         grid: Bool to draw grid or not.
+        state: Name of the state to plot, with ``measure`` as its field(s).
 
     Returns:
         solara.FigureMatplotlib: A component for rendering the plot.
@@ -186,7 +191,7 @@ def PlotMatplotlib(
     update_counter.get()
     fig = Figure()
     ax = fig.subplots()
-    df = model.datacollector.get_model_vars_dataframe()
+    df, measure = get_plot_data(model, state, measure)
     if isinstance(measure, str):
         ax.plot(df.loc[:, measure])
         ax.set_ylabel(measure)
@@ -199,7 +204,7 @@ def PlotMatplotlib(
             ax.plot(df.loc[:, m], label=m)
         ax.legend(loc="best")
 
-    ax.set_xlabel("Step")
+    ax.set_xlabel(df.index.name or "Step")
     # Set integer x axis
     ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
     ax.grid(grid)

@@ -6,6 +6,7 @@ Core Objects: Model
 # Postpone annotation evaluation to avoid NameError from forward references (PEP 563). Remove once Python 3.14+ is required.
 from __future__ import annotations
 
+import functools
 import random
 import sys
 import warnings
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from mesa.experimental.data_collection.dataset import DataRegistry
+from mesa.experimental.data_collection.dataset import DataRegistry, StateRegistry
 from mesa.experimental.mesa_signals import (
     HasObservables,
     ModelSignals,
@@ -215,6 +216,15 @@ class Model[A: Agent, S: Scenario](HasObservables):
         )  # an agenset with all agents
 
         self.data_registry = DataRegistry()
+
+    @functools.cached_property
+    def states(self) -> StateRegistry:
+        """The states of the model that a plot can show.
+
+        For example, ``self.states.track_model("population", ["n_wolves", "n_sheep"])``
+        and ``make_plot_component("population")``. This also works in Mesa 4.0.
+        """
+        return StateRegistry(self)
 
     def _wrapped_step(self) -> None:
         """Advance time by one unit, processing any scheduled events."""

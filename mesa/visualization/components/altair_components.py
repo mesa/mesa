@@ -12,7 +12,7 @@ from matplotlib.colors import to_rgb
 import mesa
 from mesa.discrete_space import DiscreteSpace, Grid
 from mesa.space import ContinuousSpace, PropertyLayer, _Grid
-from mesa.visualization.utils import update_counter
+from mesa.visualization.utils import get_plot_data, update_counter
 
 
 def make_space_altair(*args, **kwargs):  # noqa: D103
@@ -513,6 +513,7 @@ def make_altair_plot_component(
     page: int = 0,
     grid=False,
     save_format=None,
+    state: str | None = None,
 ):
     """Create a plotting function for a specified measure.
 
@@ -522,6 +523,7 @@ def make_altair_plot_component(
         page: Page number where the plot should be displayed.
         grid: Bool to draw grid or not.
         save_format: Unused with the Altair backend, it only applies with Matplotlib.
+        state: Name of the state to plot, with ``measure`` as its field(s).
 
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
@@ -535,13 +537,21 @@ def make_altair_plot_component(
         )
 
     def MakePlotAltair(model):
-        return PlotAltair(model, measure, post_process=post_process, grid=grid)
+        return PlotAltair(
+            model, measure, post_process=post_process, grid=grid, state=state
+        )
 
     return (MakePlotAltair, page)
 
 
 @solara.component
-def PlotAltair(model, measure, post_process: Callable | None = None, grid=False):
+def PlotAltair(
+    model,
+    measure,
+    post_process: Callable | None = None,
+    grid=False,
+    state: str | None = None,
+):
     """Create an Altair-based plot for a measure or measures.
 
     Args:
@@ -551,12 +561,14 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         post_process: A user-specified callable for post-processing, called
             with the Altair Chart instance.
         grid: Bool to draw grid or not.
+        state: Name of the state to plot, with ``measure`` as its field(s).
 
     Returns:
         solara.FigureAltair: A component for rendering the plot.
     """
     update_counter.get()
-    df = model.datacollector.get_model_vars_dataframe()
+    df, measure = get_plot_data(model, state, measure)
+    x_title = df.index.name or "Step"
 
     # As in Matplotlib, only a single measure gives the y-axis a title
     y_title = None
@@ -569,7 +581,7 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
         {
-            "Step": np.tile(values.index, len(measures_to_plot)),
+            x_title: np.tile(values.index, len(measures_to_plot)),
             "Measure": np.repeat(measures_to_plot, len(values)),
             "Value": values.to_numpy().ravel(order="F"),
         }
@@ -579,9 +591,11 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         alt.Chart(df_long)
         .mark_line()
         .encode(
-            x=alt.X("Step:Q", axis=alt.Axis(tickMinStep=1, title="Step", grid=grid)),
+            x=alt.X(
+                f"{x_title}:Q", axis=alt.Axis(tickMinStep=1, title=x_title, grid=grid)
+            ),
             y=alt.Y("Value:Q", axis=alt.Axis(title=y_title, grid=grid)),
-            tooltip=["Step", "Measure", "Value"],
+            tooltip=[f"{x_title}:Q", "Measure:N", "Value:Q"],
         )
         .properties(width=450, height=350)
         .interactive()

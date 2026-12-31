@@ -42,6 +42,11 @@ from mesa.visualization.solara_viz import (
 )
 from mesa.visualization.space_renderer import SpaceRenderer
 
+# Some tests still plot the reporters of a DataCollector
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The plot of .* reads a DataCollector:FutureWarning"
+)
+
 
 class TestMakeUserInput(unittest.TestCase):  # noqa: D101
     def test_unsupported_type(self):  # noqa: D102
