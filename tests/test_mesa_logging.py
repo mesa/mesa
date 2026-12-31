@@ -8,23 +8,6 @@ from mesa import Agent, Model, mesa_logging
 from mesa.mesa_logging import method_logger
 
 
-def _reset_logging():
-    mesa_logging._logger = None
-    mesa_logging._rootlogger = None
-    mesa_logger = logging.getLogger(mesa_logging.LOGGER_NAME)
-    mesa_logger.handlers = []
-    mesa_logger.setLevel(logging.DEBUG)
-    mesa_logger.propagate = True
-
-
-@pytest.fixture(autouse=True)
-def reset_logging():
-    """Reset all logging state, which importing an example app also changes."""
-    _reset_logging()
-    yield
-    _reset_logging()
-
-
 def test_get_logger():
     """Test get_logger."""
     mesa_logging._rootlogger = None

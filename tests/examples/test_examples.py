@@ -2,6 +2,7 @@
 import copy
 import gc
 import importlib
+import logging
 import math
 import random
 import subprocess
@@ -807,6 +808,20 @@ def test_app_creates_its_model_from_the_controls(app_module):
     model = app.create_model(**_start_values(app.model_params))
     if hasattr(app, "create_renderer"):
         app.create_renderer(model)
+
+
+def test_caplog_captures_mesa_logs_after_boltzmann_app_import(caplog):
+    """Importing boltzmann_wealth_model.app must not break caplog in later tests (#3935)."""
+    from mesa import mesa_logging  # noqa: PLC0415
+
+    mesa_logger = logging.getLogger(mesa_logging.LOGGER_NAME)
+    assert mesa_logger.propagate is True
+
+    logger = mesa_logging.get_module_logger("test_after_boltzmann_app")
+    with caplog.at_level(logging.INFO, logger=mesa_logging.LOGGER_NAME):
+        logger.info("visible to caplog after boltzmann app import")
+
+    assert "visible to caplog after boltzmann app import" in caplog.text
 
 
 def test_sugarscape_price_spread():
