@@ -1,5 +1,6 @@
 # noqa: D100
 import copy
+import enum
 import gc
 import importlib
 import math
@@ -418,7 +419,7 @@ def test_alliance_formation_network_has_every_agent():
 
 def agent_states(model):
     """Return the position and simple attributes of every agent, to compare two models."""
-    simple = (int, float, str, bool, tuple)
+    simple = (int, float, str, bool, tuple, enum.Enum)
     return sorted(
         (
             type(agent).__name__,
@@ -438,7 +439,7 @@ def agent_states(model):
 
 @each_example
 def test_deepcopy_goes_on_like_the_original(app, make_model):
-    """A copy made between runs goes on exactly like the original, as the docs promise."""
+    """A copy made between runs goes on exactly like the original."""
     model = make_model()
     model.run_for(5)
 
