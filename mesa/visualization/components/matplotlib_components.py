@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
+from mesa.time import Schedule
 from mesa.visualization.utils import get_plot_data, split_measures, update_counter
 
 
@@ -20,6 +21,7 @@ def make_mpl_plot_component(
     save_format="png",
     grid=False,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
 ):
     """Create a plotting function for a state of the model.
 
@@ -33,6 +35,8 @@ def make_mpl_plot_component(
         save_format: save format of figure in solara backend
         grid: Bool to draw grid or not.
         secondary_y: Measure(s) to draw on their own y-axis on the right.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
@@ -47,10 +51,11 @@ def make_mpl_plot_component(
             save_format=save_format,
             grid=grid,
             secondary_y=secondary_y,
+            schedule=schedule,
         )
 
     MakePlotMatplotlib.connect = functools.partial(
-        get_plot_data, state=state, measure=measure
+        get_plot_data, state=state, measure=measure, schedule=schedule
     )
     return (MakePlotMatplotlib, page)
 
@@ -65,6 +70,7 @@ def PlotMatplotlib(
     save_format="png",
     grid=False,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
 ):
     """Create a Matplotlib-based plot for a state of the model.
 
@@ -79,6 +85,8 @@ def PlotMatplotlib(
         save_format: format used for saving the figure.
         grid: Bool to draw grid or not.
         secondary_y: Measure(s) to draw on their own y-axis on the right.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
 
     Returns:
         solara.FigureMatplotlib: A component for rendering the plot.
@@ -86,7 +94,7 @@ def PlotMatplotlib(
     update_counter.get()
     fig = Figure()
     ax = fig.subplots()
-    df, measure = get_plot_data(model, state, measure)
+    df, measure = get_plot_data(model, state, measure, schedule)
     marker = "o" if len(df) == 1 else None
     measures = [measure] if isinstance(measure, str) else list(measure)
     left, right = split_measures(measures, secondary_y)

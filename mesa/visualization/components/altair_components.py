@@ -11,6 +11,7 @@ import pandas as pd
 import solara
 from matplotlib import rcParams
 
+from mesa.time import Schedule
 from mesa.visualization.utils import (
     _PLOT_SIZE_STEP,
     _ChartFit,
@@ -31,6 +32,7 @@ def make_altair_plot_component(
     grid=False,
     save_format=None,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
 ):
     """Create a plotting function for a state of the model.
 
@@ -45,6 +47,8 @@ def make_altair_plot_component(
         grid: Bool to draw grid or not.
         save_format: Unused with the Altair backend, it only applies with Matplotlib.
         secondary_y: Measure(s) to draw on their own y-axis on the right.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
@@ -74,10 +78,11 @@ def make_altair_plot_component(
             post_process=post_process,
             grid=grid,
             secondary_y=secondary_y,
+            schedule=schedule,
         )
 
     MakePlotAltair.connect = functools.partial(
-        get_plot_data, state=state, measure=measure
+        get_plot_data, state=state, measure=measure, schedule=schedule
     )
     return (MakePlotAltair, page)
 
@@ -90,6 +95,7 @@ def PlotAltair(
     post_process: Callable | None = None,
     grid=False,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
 ):
     """Create an Altair-based plot for a state of the model.
 
@@ -104,6 +110,8 @@ def PlotAltair(
         grid: Bool to draw grid or not.
         secondary_y: Measure(s) to draw on their own y-axis on the right. The chart
             then has a layer for each axis.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
 
     Returns:
         solara.FigureAltair: A component for rendering the plot.
@@ -118,7 +126,7 @@ def PlotAltair(
         app, before launching ``SolaraViz``.
     """
     update_counter.get()
-    df, measure = get_plot_data(model, state, measure)
+    df, measure = get_plot_data(model, state, measure, schedule)
 
     # As in Matplotlib, only a single measure gives the y-axis a title
     y_title = None

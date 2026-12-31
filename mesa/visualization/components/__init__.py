@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from mesa.time import Schedule
+
 from .altair_components import make_altair_plot_component
 from .matplotlib_components import make_mpl_plot_component
 from .portrayal_components import AgentPortrayalStyle, PropertyLayerStyle
@@ -23,6 +25,7 @@ def make_plot_component(
     backend: str = "matplotlib",
     page: int = 0,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
     **plot_drawing_kwargs,
 ):
     """Create a plotting function for a state of the model using the specified backend.
@@ -39,6 +42,8 @@ def make_plot_component(
         page: Page number where the plot should be displayed (default 0).
         secondary_y: Measure(s) to draw on their own y-axis on the right, such as
             ``"Grass"`` if there is a lot more grass than there are animals.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
         plot_drawing_kwargs: additional keyword arguments to pass onto the backend specific function for making a plotting component
 
     Returns:
@@ -51,6 +56,7 @@ def make_plot_component(
             post_process,
             page,
             secondary_y=secondary_y,
+            schedule=schedule,
             **plot_drawing_kwargs,
         )
     elif backend == "altair":
@@ -60,6 +66,7 @@ def make_plot_component(
             post_process,
             page,
             secondary_y=secondary_y,
+            schedule=schedule,
             **plot_drawing_kwargs,
         )
     else:

@@ -100,6 +100,14 @@ The first value of a field sets its type. If a value starts at `0` and can be `0
 
 The x-axis is now the time of the model, and was the number of the row in the `DataCollector`. A plot has one point for each time unit, which is added when the model leaves that time. So the values are from after all events at that time, also after events that run after `step()`, and the current time isn't in the plot yet.
 
+To record less often, give the plot a schedule:
+
+```python
+from mesa.time import Schedule
+
+make_plot_component("population", schedule=Schedule(interval=10))
+```
+
 A plot starts when the page opens. If the model already ran before that, the plot doesn't show those steps.
 
 - Ref: [Discussion #4484](https://github.com/mesa/mesa/discussions/4484)

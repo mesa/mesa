@@ -1,14 +1,16 @@
 """tests for matplotlib components."""
 
 import ipyvuetify as vw
+import pytest
 import solara
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 
 from mesa import Model
-from mesa.time import Priority
+from mesa.time import Priority, Schedule
 from mesa.visualization import make_plot_component
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
 from mesa.visualization.solara_viz import ComponentsView
+from mesa.visualization.utils import get_plot_data
 
 
 def test_plot_matplotlib_post_process_can_change_x_axis():
@@ -121,3 +123,36 @@ def test_plot_on_a_closed_page_has_the_whole_run():
         assert _get_line(axes[-1]) == VALUES
     finally:
         rc.close()
+
+
+def test_plot_records_on_its_schedule():
+    """A schedule sets the times of the points, and each schedule has its own rows."""
+    model = _Counter()
+    every = Schedule()
+    fifth = Schedule(interval=5)
+    get_plot_data(model, "count", schedule=every)
+    get_plot_data(model, "count", schedule=fifth)
+    model.run_for(11)
+
+    slow, _ = get_plot_data(model, "count", schedule=fifth)
+    fast, _ = get_plot_data(model, "count", schedule=every)
+    default, _ = get_plot_data(model, "count")
+
+    assert list(slow.index) == [0, 5, 10]
+    assert list(fast.index) == list(range(11))
+    # No schedule means every time unit, and shares the rows of Schedule()
+    assert list(default.index) == list(fast.index)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_make_plot_component_passes_schedule_on(backend):
+    """The page starts recording with the schedule given to the component."""
+    model = _Counter()
+    component, _ = make_plot_component(
+        "count", backend=backend, schedule=Schedule(interval=5)
+    )
+    component.connect(model)
+    model.run_for(11)
+
+    data, _ = get_plot_data(model, "count", schedule=Schedule(interval=5))
+    assert list(data.index) == [0, 5, 10]

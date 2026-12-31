@@ -13,6 +13,7 @@ import solara
 from matplotlib.colors import to_hex
 
 from mesa.experimental.data_collection import ModelState, Recorder
+from mesa.time import Schedule
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -201,18 +202,22 @@ def split_measures(measures, secondary_y) -> tuple[list, list]:
 
 
 def get_plot_data(
-    model: Model, state: str, measure: str | Iterable[str] | None = None
+    model: Model,
+    state: str,
+    measure: str | Iterable[str] | None = None,
+    schedule: Schedule | None = None,
 ) -> tuple[pd.DataFrame, str | Iterable[str]]:
     """Return the recorded history of a state of the model, and what to plot of it.
 
     The first call starts a recorder, which is kept on the model. So the history also has
     the values from while the plot was on a page that wasn't open, and all plots of the
-    same state share it.
+    same state and schedule share it.
 
     Args:
         model: The model to plot.
         state: The name of a state that was made with ``model.states.track_model``.
         measure: The names of one or more fields of the state. Without it, all of them.
+        schedule: When to record the state. Without it, every time unit.
 
     Raises:
         ValueError: If the model doesn't have the state, or the state doesn't have a field.
@@ -236,8 +241,11 @@ def get_plot_data(
             )
 
     plots = vars(model).setdefault("_plot_data", {})
-    if state not in plots:
-        plots[state] = Recorder(model).record(found, name="plot")
+    if schedule is None:
+        schedule = Schedule()
+    key = (state, schedule)
+    if key not in plots:
+        plots[key] = Recorder(model).record(found, name="plot", schedule=schedule)
 
-    history = plots[state].to_pandas().set_index("time")
+    history = plots[key].to_pandas().set_index("time")
     return history[names].astype(float), measure
