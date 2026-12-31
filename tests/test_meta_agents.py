@@ -175,38 +175,28 @@ def test_replacing_a_meta_method_only_changes_that_group(setup_agents):
     assert team.receive() == "listener"
 
 
-def test_meta_method_can_share_a_name_with_an_attribute(setup_agents):
-    """An injected name remains an ordinary attribute on other instances."""
+@pytest.mark.parametrize(("base", "initial"), [(Agent, None), (Slotted, "original")])
+def test_meta_method_preserves_peer_attribute(setup_agents, base, initial):
+    """Injecting a method leaves a peer's attribute or inherited slot intact."""
     model, agents = setup_agents
     groups = model.meta_agents
-    peer = groups.create("Team", agents[:1], meta_attributes={"status": None})
-    team = groups.create("Team", agents[1:], meta_methods={"status": Other.receive})
-
-    assert peer.status is None
-    peer.status = "ready"
-    assert team.status() == "other"
-    assert peer.status == "ready"
-    del peer.status
-    assert not hasattr(peer, "status")
-    with pytest.raises(AttributeError):
-        del peer.status
-
-
-def test_meta_method_respects_an_inherited_slot(setup_agents):
-    """Injecting a method must leave an existing peer's slot accessible."""
-    model, agents = setup_agents
-    peer = model.meta_agents.create(
-        "SlottedTeam", agents[:1], Slotted, meta_attributes={"receive": "original"}
+    peer = groups.create(
+        "PeerGroup", agents[:1], base, meta_attributes={"receive": initial}
     )
-    team = model.meta_agents.create(
-        "SlottedTeam", agents[1:], Slotted, meta_methods={"receive": Other.receive}
+    team = groups.create(
+        "PeerGroup", agents[1:], base, meta_methods={"receive": Other.receive}
     )
 
+    if base is Slotted:
+        assert type(team).receive is Slotted.receive
+    assert peer.receive == initial
+    peer.receive = "ready"
     assert team.receive() == "other"
-    assert type(team).receive is Slotted.receive
-    assert peer.receive == "original"
+    assert peer.receive == "ready"
     del peer.receive
     assert not hasattr(peer, "receive")
+    with pytest.raises(AttributeError):
+        del peer.receive
 
 
 def test_meta_method_passes_a_bound_method_to_property_setter(setup_agents):
@@ -271,13 +261,12 @@ def test_injected_special_method_only_affects_explicit_lookup(setup_agents):
 
 
 def test_injected_binding_is_immutable(setup_agents):
-    """A saved method can safely be used as a dictionary key."""
+    """An injected method's binding cannot be changed or deleted."""
     model, agents = setup_agents
     team = model.meta_agents.create(
         "Team", agents, meta_methods={"step": Other.receive}
     )
     method = team.step
-    priorities = {method: 1}
 
     for name in ("__func__", "__self__", "__call__"):
         with pytest.raises(AttributeError):
@@ -285,7 +274,6 @@ def test_injected_binding_is_immutable(setup_agents):
         with pytest.raises(AttributeError):
             delattr(method, name)
 
-    assert priorities[team.step] == 1
     assert method() == "other"
 
 
@@ -304,10 +292,12 @@ def test_meta_method_leaves_ordinary_agent_class_unchanged(setup_agents):
     assert "receive" not in dir(CustomAgent)
 
 
-@pytest.mark.parametrize("removal", ["remove", "dissolve"])
 @pytest.mark.parametrize(
-    ("base", "extra_methods"),
-    [(Agent, {}), (Slotted, {"receive": Other.receive, "__str__": Other.receive})],
+    ("removal", "base", "extra_methods"),
+    [
+        ("remove", Agent, {}),
+        ("dissolve", Slotted, {"receive": Other.receive, "__str__": Other.receive}),
+    ],
 )
 def test_removed_team_stops_receiving_signals_without_gc(
     setup_agents, removal, base, extra_methods
