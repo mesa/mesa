@@ -383,6 +383,12 @@ class SpaceRenderer:
         )
         arguments = self._map_coordinates(arguments)
 
+        if self.backend == "matplotlib" and self.space_mesh is None:
+            # Show the whole space, or the view would change with the agents
+            xmin, xmax, ymin, ymax = self.space_drawer.get_viz_limits()
+            self.canvas.set_xlim(xmin, xmax)
+            self.canvas.set_ylim(ymin, ymax)
+
         self.agent_mesh = self.backend_renderer.draw_agents(
             arguments, **{**self._get_altair_chart_size(), **self.draw_agent_kwargs}
         )

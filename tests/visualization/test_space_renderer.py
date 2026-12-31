@@ -867,6 +867,19 @@ def test_altair_frame_fits_new_nodes_when_only_agents_are_drawn():
         assert low < 9 < high
 
 
+@pytest.mark.parametrize("grid_class", [OrthogonalMooreGrid, HexGrid])
+def test_matplotlib_view_stays_the_same_when_only_agents_are_drawn(grid_class):
+    """The view shows the whole space, wherever the agents are."""
+    model = _grid_model(grid_class, (10, 10))
+    renderer = SpaceRenderer(model).setup_agents(lambda _: AgentPortrayalStyle())
+
+    for position in ((1, 1), (8, 5)):
+        model.agents[0].cell = model.grid[position]
+        solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+        view = (*renderer.canvas.get_xlim(), *renderer.canvas.get_ylim())
+        assert view == pytest.approx(renderer.space_drawer.get_viz_limits())
+
+
 def test_altair_network_with_agents_has_no_axes():
     """Every layer of a network drawn with agents hides its axes.
 
