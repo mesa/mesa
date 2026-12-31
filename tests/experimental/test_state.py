@@ -535,6 +535,15 @@ def test_table_state_needs_a_choice_about_clearing():
     assert "table" not in model.states
 
 
+def test_table_cannot_be_cleared_from_a_time_in_the_past():
+    """The start is checked when the table is made, and its name is then still free."""
+    model = Model()
+    model.run_until(2)
+    with pytest.raises(ValueError, match="in the past"):
+        model.states.track_table("table", "value", clear_schedule=Schedule(start=1))
+    model.states.track_table("table", "value", clear_schedule=Schedule())
+
+
 def _run_clock(schedule, times, until):
     """Return which rows are in a table at each time at which one is added."""
     model = Model(rng=1)
