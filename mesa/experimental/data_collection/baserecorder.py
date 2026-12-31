@@ -9,14 +9,14 @@ Subclasses must implement:
 
 The base class handles:
     - Observable subscription and signal handling
-    - Recording at the times a RecordingPolicy gives
+    - Recording at the times of a Schedule
     - Enable/disable logic
     - Asking states for snapshots
 
 
 Key Design Principles:
     1. ABC-based design for custom storage backends
-    2. Separation of concerns: RecordingPolicy (when to record), BaseRecorder
+    2. Separation of concerns: Schedule (when to record), BaseRecorder
        (what has been recorded) and CustomRecorder (storage)
     3. Observable-based collection
 
@@ -37,17 +37,26 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import pyarrow as pa
 
-from mesa.experimental.data_collection.recording_policy import RecordingPolicy
+from mesa.experimental.data_collection.schedule_times import (
+    TIME_TOLERANCE,
+    ScheduleTime,
+    check_schedule,
+    find_due_times,
+    start_schedule,
+)
 from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.time.events import Schedule
 
 if TYPE_CHECKING:
     from mesa import Model
 
     from .state import State
 
+_EVERY_TIME_UNIT = Schedule(interval=1)
 
-def _check_dataset_name(name: str, used_names: Iterable[str]) -> None:
+
+def check_dataset_name(name: str, used_names: Iterable[str] = ()) -> None:
     """Raise if a recorder can't use this name for a new dataset.
 
     Depending on the recorder, the name of a dataset is also the name of a file, a
@@ -99,30 +108,31 @@ class _Recording:
 
     Attributes:
         state: the state that is recorded.
-        policy: when to record the state.
+        schedule: when to record the state, or None to only record it by hand.
+        repeat_unchanged: whether to record a time if nothing has changed.
+        following: the first time of the schedule that hasn't been handled yet.
         enabled: whether recording is switched on.
-        last_grid_time: the last grid time of the policy that was recorded.
         last_time: the time of the last stored snapshot, whether it was
-            recorded on the policy's grid or by ``record_now()``.
+            recorded by the schedule or by ``record_now()``.
         pending: snapshots taken when time was announced to advance, as
             ``(time, snapshot)`` pairs, that are stored once time has changed.
         pending_from: the model time at which ``pending`` was taken.
-        last_grid_time_before_pending: ``last_grid_time`` before ``pending``
-            was taken, to go back to if ``pending`` is discarded.
-        events_run: the model's number of events run when the last grid time
-            was recorded, or None if none was. Used with
-            ``RecordingPolicy.repeat_unchanged=False``.
+        following_before_pending: ``following`` before ``pending`` was taken, to
+            go back to if ``pending`` is discarded.
+        events_run: the model's number of events run when the last recording time
+            was recorded, or None if none was. Used with ``repeat_unchanged=False``.
         events_run_before_pending: ``events_run`` before ``pending`` was taken.
     """
 
     state: State
-    policy: RecordingPolicy
+    schedule: Schedule | None
+    repeat_unchanged: bool
+    following: ScheduleTime
     enabled: bool = True
-    last_grid_time: float | None = None
     last_time: float | None = None
     pending: list[tuple[float, Snapshot]] = field(default_factory=list)
     pending_from: float | None = None
-    last_grid_time_before_pending: float | None = None
+    following_before_pending: ScheduleTime | None = None
     events_run: int | None = None
     events_run_before_pending: int | None = None
 
@@ -154,21 +164,38 @@ class Dataset:
         return self.recorder._recordings[self.name].state
 
     @property
-    def policy(self) -> RecordingPolicy:
-        """When the state is recorded."""
-        return self.recorder._recordings[self.name].policy
+    def schedule(self) -> Schedule | None:
+        """When the state is recorded, or None if it is only recorded by hand.
+
+        If you gave no ``start``, the schedule has the time at which you called
+        ``record`` as its start.
+        """
+        return self.recorder._recordings[self.name].schedule
+
+    @property
+    def repeat_unchanged(self) -> bool:
+        """Whether a time is recorded if nothing has changed since the previous one."""
+        return self.recorder._recordings[self.name].repeat_unchanged
 
     def to_arrow(self) -> pa.Table:
         """Return the recorded data as an Arrow table, with ``time`` as first column."""
+        self.recorder._store_pending(self.name)
         return self.recorder._read_table(self.name)
 
     def to_pandas(self) -> pd.DataFrame:
         """Return the recorded data as a DataFrame, with ``time`` as first column."""
         return self.to_arrow().to_pandas()
 
+    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
+        """Let other libraries read the dataset, for example ``pl.DataFrame(dataset)``."""
+        return self.to_arrow().__arrow_c_stream__(requested_schema)
+
     def __repr__(self) -> str:
         """Return string representation."""
-        return f"Dataset({self.name!r}, {self.policy})"
+        return (
+            f"Dataset({self.name!r}, {self.schedule}, "
+            f"repeat_unchanged={self.repeat_unchanged})"
+        )
 
 
 class BaseRecorder(ABC):
@@ -197,8 +224,8 @@ class BaseRecorder(ABC):
         state: State,
         *,
         name: str | None = None,
-        policy: RecordingPolicy | None = None,
-        **kwargs: Any,
+        schedule: Schedule | None = _EVERY_TIME_UNIT,
+        repeat_unchanged: bool = True,
     ) -> Dataset:
         """Record a state from now on, and return the dataset with its history.
 
@@ -212,68 +239,100 @@ class BaseRecorder(ABC):
         same for all of them, so you can switch to another recorder without changing
         names.
 
+        If the run is stopped between two recording times, nothing is recorded for
+        the time of the stop. To keep that state too, call ``record_now()`` in a
+        handler of the ``RUN_ENDED`` signal of the model.
+
         Args:
             state: the state to record
             name: the name of the dataset. Without one, it gets the name of the state.
-            policy: when to record the state. A policy can be shared by several
-                states.
-            **kwargs: the arguments of a :class:`RecordingPolicy`, such as
-                ``interval``, to use instead of ``policy``. Without a policy or
-                arguments, the state is recorded every time unit from time 0.
+            schedule: when to record the state. Without a ``start``, the first time
+                is the current time. The default is every time unit. Use None to only
+                record the state when you call ``record_now()``. If the interval is a
+                function, use the time that it is given and not ``model.time``,
+                because a recording time often lies between two events. It should not
+                draw from ``model.random``, because recording then changes the
+                results of the model.
+            repeat_unchanged: what to do when several recording times fall between
+                two events. The state doesn't change between events, so these times
+                all have the same state. With True (the default) each of them is
+                recorded, which gives a row for every recording time. With False
+                only the first of them is recorded, and a row stands for the state
+                from its time until the time of the next row. A recording time is
+                then only recorded if an event has run since the previous recording,
+                so a pause between two runs adds no row, and neither does stopping
+                the model. A change made by hand while the model is paused is not
+                recorded until an event has run. A field that holds a
+                ``ContinuousValue`` does change between events, so while its rate
+                isn't 0, every recording time is recorded.
 
         Returns:
             the recorded dataset
 
         Raises:
-            TypeError: if both a policy and arguments for one are given,
-                ``policy`` is not a RecordingPolicy, or the name is not a string
-            ValueError: if the state is not one of the states of this model, the
-                name can't be used, this recorder already has a dataset with
-                this name, or there is already a file or table for it, see
+            TypeError: if ``schedule`` is not a Schedule or None, or the name is not
+                a string
+            ValueError: if the schedule starts in the past, ``repeat_unchanged`` is
+                False without a schedule, the state is not one of the states of this
+                model, the name can't be used, this recorder already has a dataset
+                with this name, or there is already a file or table for it, see
                 ``if_exists`` of the recorder
             RuntimeError: if the state or this recorder has been closed
 
         Examples:
             Record a state every 5 time units::
 
-                wealth = recorder.record(wealth_state, interval=5)
+                wealth = recorder.record(wealth_state, schedule=Schedule(interval=5))
                 model.run_for(100)
-                model.stop()  # also records the final state, at time 100
+                model.stop()  # records time 100 too, because it is a multiple of 5
                 wealth.to_pandas()
 
             Record the same state every day and every month::
 
                 daily = recorder.record(wealth_state)
-                monthly = recorder.record(wealth_state, name="monthly", interval=30)
+                monthly = recorder.record(
+                    wealth_state, name="monthly", schedule=Schedule(interval=30)
+                )
 
-            Share one policy::
+            Record every 5 time units, from time 100 up to and including 500::
 
-                weekly = RecordingPolicy(interval=7)
-                recorder.record(economy_state, policy=weekly)
-                recorder.record(wealth_state, policy=weekly)
+                recorder.record(
+                    wealth_state, schedule=Schedule(interval=5, start=100, end=500)
+                )
+
+            Record every time unit until time 10, and every 10 time units after
+            that::
+
+                def find_interval(model, time):
+                    return 1 if time < 10 else 10
+
+                recorder.record(wealth_state, schedule=Schedule(find_interval))
 
             Record a state only when you ask for it::
 
-                peaks = recorder.record(wealth_state, name="peaks", interval=None)
+                peaks = recorder.record(wealth_state, name="peaks", schedule=None)
                 model.run_until(31)
                 recorder.record_now("peaks")
         """
-        if policy is None:
-            policy = RecordingPolicy(**kwargs)
-        elif kwargs:
-            raise TypeError(
-                f"give either a policy or arguments for one, got a policy and "
-                f"{', '.join(kwargs)}"
-            )
-        elif not isinstance(policy, RecordingPolicy):
-            raise TypeError(f"policy must be a RecordingPolicy, got {policy!r}")
+        if schedule is None:
+            if not repeat_unchanged:
+                raise ValueError(
+                    "repeat_unchanged=False needs a schedule. With schedule=None the "
+                    "state is only recorded by record_now(), which always records it"
+                )
+            following = ScheduleTime(0, None)
+        else:
+            check_schedule(schedule, "schedule")
+            schedule, following = start_schedule(schedule, self.model.time)
 
         self._check_state(state)
         if name is None:
             name = state.name
-        _check_dataset_name(name, self._recordings)
+        check_dataset_name(name, self._recordings)
         self._initialize_dataset_storage(name, state)
-        self._recordings[name] = _Recording(state, policy)
+        self._recordings[name] = _Recording(
+            state, schedule, repeat_unchanged, following
+        )
         return Dataset(self, name)
 
     def _subscribe_to_model(self) -> None:
@@ -293,13 +352,13 @@ class BaseRecorder(ABC):
         self.model.unobserve("time", ObservableSignals.CHANGED, self._on_time_changed)
 
     def _on_time_advancing(self, signal) -> None:
-        """Take a snapshot for every grid time that time is about to pass.
+        """Take a snapshot for every recording time that time is about to pass.
 
         model.time still has its current value and all events at that time have
         run. No event happens before the new time, so the current state is the
-        state at every grid time from now up to the new time. A snapshot is
-        taken for each of them (or only the first, see
-        ``RecordingPolicy.repeat_unchanged``).
+        state at every recording time from now up to the new time. A snapshot is
+        taken for each of them (or only while the state changes, see
+        ``repeat_unchanged`` of ``record``).
 
         The snapshots are kept until time has actually changed, see
         ``_on_time_changed``. Another handler of this signal can still stop the
@@ -308,27 +367,36 @@ class BaseRecorder(ABC):
         They are also discarded if an error interrupts the run before time
         moves on, and time is later announced again from the same time.
 
-        A state computed from model.time, such as a ContinuousValue, is read at
-        the current time, also for a snapshot under a later grid time.
+        A field that holds a ContinuousValue is read at the recording time. A
+        property computed from model.time is read at the current time, also for a
+        snapshot under a later recording time.
         """
         current_time = self.model.time
         new_time = signal.additional_kwargs["new_time"]
 
         for name, recording in self._recordings.items():
-            if not recording.enabled:
+            if recording.schedule is None:
                 continue
             self._resolve_pending(name, recording)
             recording.pending_from = current_time
-            recording.last_grid_time_before_pending = recording.last_grid_time
+            recording.following_before_pending = recording.following
             recording.events_run_before_pending = recording.events_run
 
-            if not self._has_changed(recording):
+            # Also when nothing is recorded, so that disabling a dataset for a while
+            # doesn't change the later recording times
+            due, recording.following = find_due_times(
+                recording.schedule,
+                recording.following,
+                current_time,
+                new_time,
+                self.model,
+            )
+            if not recording.enabled:
                 continue
-            for time in recording.policy.find_due_times(
-                recording.last_grid_time, current_time, new_time
-            ):
+            for time in due:
+                if not self._has_changed(recording):
+                    break
                 recording.pending.append((time, recording.state.take_snapshot(time)))
-                recording.last_grid_time = time
                 recording.events_run = self.model._events_run
 
     def _on_time_changed(self, signal) -> None:
@@ -337,48 +405,58 @@ class BaseRecorder(ABC):
             self._resolve_pending(name, recording)
 
     def _on_run_ended(self, signal) -> None:
-        """Record the final state, if the time the run stopped at is a grid time."""
+        """Record the final state, if the run stopped at a recording time."""
         current_time = self.model.time
 
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
             if not recording.enabled or not self._has_changed(recording):
                 continue
-            for time in recording.policy.find_due_times(
-                recording.last_grid_time,
-                current_time,
-                current_time,
-                include_new_time=True,
-            ):
+            # Earlier times are already handled. The next one isn't looked up, because
+            # the run is over and an interval function may not have an answer for it.
+            if recording.following.is_close_to(current_time):
+                time = recording.following.time
                 self._store(name, recording, time, recording.state.take_snapshot(time))
-                recording.last_grid_time = time
                 recording.events_run = self.model._events_run
 
     def _has_changed(self, recording: _Recording) -> bool:
         """Return whether the state may have changed since the last recording.
 
         Only checked with ``repeat_unchanged=False``, where a recording time is
-        only recorded if an event has run since the previous one. Otherwise the
-        start of a run after a pause would count as a change, and add a row
-        that a run without the pause doesn't have. A change made by hand during
-        a pause is therefore not recorded until an event has run.
+        only recorded if an event has run since the previous one, or if a
+        ContinuousValue in the state has a rate. Otherwise the start of a run
+        after a pause would count as a change, and add a row that a run without
+        the pause doesn't have. A change made by hand during a pause is therefore
+        not recorded until an event has run.
         """
-        if recording.policy.repeat_unchanged or recording.events_run is None:
+        if recording.repeat_unchanged or recording.events_run is None:
             return True
-        return self.model._events_run != recording.events_run
+        if self.model._events_run != recording.events_run:
+            return True
+        # Only a state with attributes as its fields can hold a ContinuousValue
+        changes_between_events = getattr(
+            recording.state, "_changes_between_events", None
+        )
+        return changes_between_events is not None and changes_between_events()
 
     def _resolve_pending(self, name: str, recording: _Recording) -> None:
         """Keep pending snapshots only if the announced advance took place."""
         if recording.pending_from == self.model.time:
             # The advance didn't take place: the run ended at this time, or
             # an error interrupted it and time is announced again from here.
-            recording.last_grid_time = recording.last_grid_time_before_pending
+            recording.following = recording.following_before_pending
             recording.events_run = recording.events_run_before_pending
         else:
             for time, snapshot in recording.pending:
                 self._store(name, recording, time, snapshot)
         recording.pending.clear()
         recording.pending_from = None
+
+    def _store_pending(self, name: str) -> None:
+        """Store what was taken before time changed, if the recorder wasn't told yet."""
+        recording = self._recordings[name]
+        if recording.pending_from != self.model.time:
+            self._resolve_pending(name, recording)
 
     def _store(
         self, name: str, recording: _Recording, time: float, snapshot: Snapshot
@@ -413,12 +491,12 @@ class BaseRecorder(ABC):
         """
 
     def record_now(self, names: str | Iterable[str] | None = None) -> None:
-        """Record datasets now, whatever their policy.
+        """Record datasets now, whatever their schedule.
 
         Normally you don't need to call this, because states are recorded at the
-        times their policy gives. A snapshot taken here doesn't change those times.
-        If a policy later records the same time, it replaces this snapshot, and a
-        second ``record_now()`` at the same time also replaces it.
+        times of their schedule. A snapshot taken here doesn't change those times.
+        If the schedule later records the same time, that replaces this snapshot, and
+        a second ``record_now()`` at the same time also replaces it.
 
         Args:
             names: the name of the dataset to record, or several names. Without
@@ -447,12 +525,25 @@ class BaseRecorder(ABC):
                 raise KeyError(f"Dataset '{name}' not found")
 
         for name in names:
+            self._store_pending(name)
             recording = self._recordings[name]
             if recording.enabled:
-                # a time within rounding of a grid time gets that grid time, so
-                # the two replace each other
-                time = recording.policy._align_time(self.model.time)
+                time = self._align_time(recording, self.model.time)
                 self._store(name, recording, time, recording.state.take_snapshot(time))
+
+    def _align_time(self, recording: _Recording, time: float) -> float:
+        """Return the recording time that is the given time apart from rounding, if any.
+
+        Otherwise ``time`` itself is returned. Used so that a snapshot taken by
+        ``record_now()`` at, say, 0.30000000000000004 has the same time as the
+        recording time 0.3, and replaces it or is replaced by it.
+        """
+        if recording.following.is_close_to(time):
+            return recording.following.time
+        last_time = recording.last_time
+        if last_time is not None and abs(last_time - time) <= TIME_TOLERANCE:
+            return last_time
+        return time
 
     @abstractmethod
     def clear(self, dataset_name: str | None = None) -> None:

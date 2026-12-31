@@ -11,7 +11,6 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.continuous_values import ContinuousValue
-from mesa.experimental.mesa_signals import ModelSignals
 
 
 class Sheep(Agent):
@@ -301,29 +300,6 @@ def test_stopped_model(model):
     assert sheep.energy._event is None
 
 
-def test_refused_while_time_advances(model):
-    """A change that a TIME_ADVANCING handler can't make has no effect."""
-    sheep = Sheep(model)
-    changes = [
-        lambda: setattr(sheep.energy, "value", 50),
-        lambda: setattr(sheep.energy, "rate", -2),
-        lambda: setattr(sheep.hungry, "limit", 30),
-        lambda: sheep.energy.when_below(90, sheep.on_hungry),
-        sheep.hungry.cancel,
-    ]
-
-    def change(signal):
-        for refused in changes:
-            with pytest.raises(RuntimeError):
-                refused()
-        assert (sheep.energy.value, sheep.energy.rate) == (100 - model.time, -1)
-        assert sheep.hungry.limit == 20
-
-    model.observe("model", ModelSignals.TIME_ADVANCING, change)
-    model.run_for(100)
-    assert sheep.fired == [(80, 20)]
-
-
 def test_validation(model):
     """A rejected assignment changes nothing."""
     sheep = Sheep(model)
@@ -337,3 +313,11 @@ def test_validation(model):
         sheep.energy.when_below(math.nan, sheep.on_hungry)
     model.run_for(100)
     assert sheep.fired == [(80, 20)]
+
+
+@pytest.mark.parametrize("name", ["when_below", "when_above"])
+def test_temporary_callback(model, name):
+    """A callback that nothing else keeps alive is refused at creation."""
+    energy = ContinuousValue(model, 10)
+    with pytest.raises(ValueError, match="kept alive"):
+        getattr(energy, name)(5, partial(setattr, energy, "rate", 0))

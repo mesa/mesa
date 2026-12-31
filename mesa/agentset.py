@@ -92,6 +92,37 @@ def _resolve_weights(
     return w
 
 
+def _unpack_arrow_column(value: Any) -> Any:
+    """Return a column from an Arrow library, such as Polars, as a list.
+
+    Anything else is returned unchanged. That includes tables, which support the
+    same protocol but have ``columns`` or, like a ``Dataset``, can't be turned into
+    a list, and pandas objects, which are handled as sequences.
+    """
+    if isinstance(value, (pd.Series, pd.Index)) or hasattr(value, "columns"):
+        return value
+    if hasattr(value, "__arrow_c_stream__") or hasattr(value, "__arrow_c_array__"):
+        # Not through PyArrow, which turns a Polars Series of objects into bytes
+        if hasattr(value, "to_pylist"):
+            return value.to_pylist()
+        if hasattr(value, "to_list"):
+            return value.to_list()
+    return value
+
+
+def _is_per_agent_sequence(value: Any) -> bool:
+    """Return whether ``value`` holds one value per agent, rather than one to share.
+
+    See ``_resolve_per_agent_values`` for the reasoning behind the rule.
+    Handle a zero-dimensional array first: it holds one value, but counts as a
+    sequence here.
+    """
+    return isinstance(
+        value,
+        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
+    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet))
+
+
 def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Iterable:
     """Resolve ``value`` into an iterable of ``n`` per-agent values.
 
@@ -100,7 +131,8 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
     ``collections.deque``, ``array.array`` -- as well as ``numpy.ndarray``,
     ``pandas.Series``, ``pandas.Index`` and pandas arrays such as a
     ``Categorical`` or the ``.values`` of a string column, which are sized and
-    ordered but do not register as ``Sequence``.
+    ordered but do not register as ``Sequence``. A column from an Arrow library,
+    such as a Polars Series or a PyArrow array, gives its values as Python objects.
 
     Strings and bytes are sequences, but treating them element-wise is almost
     never what a caller means, so they are broadcast like any other scalar, as
@@ -134,13 +166,11 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
         ValueError: If ``strict`` and ``value`` is a sequence whose length is
             not ``n``.
     """
+    value = _unpack_arrow_column(value)
     if isinstance(value, np.ndarray) and value.ndim == 0:
         # It has no length, so broadcast the NumPy scalar it holds
         return itertools.repeat(value[()], n)
-    if isinstance(
-        value,
-        (Sequence, np.ndarray, pd.Series, pd.Index, pd.api.extensions.ExtensionArray),
-    ) and not isinstance(value, (str, bytes, bytearray, UserString, AbstractSet)):
+    if _is_per_agent_sequence(value):
         if len(value) == n:
             _warn_if_object_shared_between_agents(value)
             return value
@@ -471,7 +501,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
         - A ``collections.abc.Sequence`` (such as a list, tuple or range),
           a NumPy array with a length, a pandas Series, Index or array (such as
-          a ``Categorical``) is treated as one value per agent and is assigned element-wise, in iteration order
+          a ``Categorical``), a Polars Series or a PyArrow array is treated as one value per agent and is assigned element-wise, in iteration order
           (the same order ``get`` uses), so a ``get -> transform -> set``
           round-trip stays consistent. It must have the same length as the
           AgentSet; a length mismatch raises ``ValueError``.
@@ -760,6 +790,8 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     def do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
         """Invoke a method or function on each agent in the AgentSet.
 
+        The agents act one by one, so each agent sees the changes made by the agents before it.
+
         Args:
             method (str, callable): the callable to do on each agent
 
@@ -789,7 +821,8 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     def shuffle_do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
         """Shuffle the agents in the AgentSet and then invoke a method or function on each agent.
 
-        It's a fast, optimized version of calling shuffle() followed by do().
+        It's a fast, optimized version of calling shuffle() followed by do(). As with do(),
+        each agent sees the changes made by the agents before it.
         """
         weakrefs = list(self._agents.keyrefs())
         self.random.shuffle(weakrefs)

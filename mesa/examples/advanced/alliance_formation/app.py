@@ -58,7 +58,6 @@ def plot_network(model):
                     "x": column - (row_length - 1) / 2,
                     "y": y + row,
                     "level": level,
-                    "size": model.network.nodes[agent.unique_id]["size"],
                     "power": round(agent.power, 3),
                     "position": round(agent.position, 3),
                 }
@@ -90,7 +89,12 @@ def plot_network(model):
             y=y,
             # A categorical scheme, so a level keeps its color during the run
             color=alt.Color("level:N", scale=alt.Scale(scheme="set2"), title="Level"),
-            size=alt.Size("size:Q", scale=alt.Scale(range=[250, 600]), legend=None),
+            # A fixed domain, so a level also keeps its size. Levels go up to 6
+            size=alt.Size(
+                "level:Q",
+                scale=alt.Scale(domain=[0, 6], range=[250, 600]),
+                legend=None,
+            ),
             tooltip=["id:N", "level:N", "power:Q", "position:Q"],
         )
     )
@@ -105,8 +109,9 @@ def plot_network(model):
     solara.FigureAltair(chart)
 
 
-# Create initial model instance
-model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
+def create_model(**params):
+    return MultiLevelAllianceModel(scenario=AllianceScenario(**params))
+
 
 # Create the SolaraViz page. This will automatically create a server and display the
 # visualization elements in a web browser.
@@ -114,7 +119,7 @@ model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
 # solara run app.py
 # It will automatically update and display any changes made to this file
 page = SolaraViz(
-    model,
+    create_model,
     components=[plot_network],
     model_params=model_params,
     name="Alliance Formation Model",

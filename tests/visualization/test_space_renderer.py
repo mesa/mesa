@@ -166,7 +166,7 @@ def test_map_coordinates():
         assert mapped["loc"].shape == arr.shape
 
     with patch.object(
-        model, "grid", new=Network(G=MagicMock(), random=random.Random(42))
+        model, "grid", new=Network(nx.path_graph(2), random=random.Random(42))
     ):
         sr = SpaceRenderer(model)
         mapped = sr._map_coordinates(args)
@@ -481,6 +481,78 @@ def test_hexgrid_property_layer_alignment(backend):
         assert cells[max_idx].coordinate == (3, 0)
 
 
+def _draw_heat(space, backend, **structure):
+    """Draw a layer with another value in every cell, and an agent on top of it."""
+    model = mesa.Model(rng=42)
+    model.grid = space
+    space.create_property_layer("heat")
+    space.heat[:] = np.arange(len(space.all_cells))
+    CellAgent(model).cell = next(iter(space))
+    sr = SpaceRenderer(model, backend=backend)
+    sr.setup_structure(**structure).setup_agents(lambda _: AgentPortrayalStyle())
+    sr.setup_property_layer(PropertyLayerStyle(colormap="viridis", alpha=1))
+    return sr.render()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_layer_fills_the_cells_of_a_voronoi_grid(backend):
+    """Each cell gets the color of its own value, below the structure and the agents."""
+    points = [(0, 0), (4, 0), (0, 4), (4, 4), (2, 2)]
+    grid = VoronoiGrid(points, random=random.Random(42))
+    sr = _draw_heat(grid, backend)
+
+    if backend == "matplotlib":
+        layer = min(sr.canvas.collections, key=lambda artist: artist.get_zorder())
+        drawn = [path.vertices[:-1] for path in layer.get_paths()]
+        colors = colormaps["viridis"](grid.heat / 4)
+        np.testing.assert_allclose(layer.get_facecolors(), colors)
+    else:
+        rows = next(iter(sr.canvas.layer[0].to_dict()["datasets"].values()))
+        drawn = [
+            [(row["x"], row["y"]) for row in rows if row["value"] == value][:-1]
+            for value in grid.heat
+        ]
+    for cell, vertices in zip(grid, drawn, strict=True):
+        np.testing.assert_allclose(vertices, cell.polygon)
+
+
+@pytest.mark.parametrize(
+    ("backend", "size"),
+    [("matplotlib", "node_size"), ("matplotlib", "size"), ("altair", "size")],
+)
+def test_layer_colors_the_nodes_of_a_network(backend, size):
+    """Each node gets the color of its own value, below the agents."""
+    graph = nx.Graph([("c", "a"), ("a", 7), (7, ("b", 1))])
+    network = Network(graph, random=random.Random(42))
+    sr = _draw_heat(network, backend, node_kwargs={size: 50})
+    positions = [cell.position for cell in network]
+
+    if backend == "matplotlib":
+        artists = sorted(sr.canvas.collections, key=lambda artist: artist.get_zorder())
+        _edges, nodes, blank, layer, _agents = artists
+        for circles in (nodes, blank, layer):
+            np.testing.assert_allclose(circles.get_offsets(), positions)
+            assert circles.get_sizes().tolist() == [50]
+        colors = colormaps["viridis"](network.heat / 3)
+        np.testing.assert_allclose(layer.get_facecolors(), colors)
+        # so the default color of the nodes doesn't shine through
+        assert blank.get_facecolors().tolist() == [[1, 1, 1, 1]]
+    else:
+        structure, layers, agents = sr.canvas.layer
+        # The size is in points squared, and Altair draws in pixels
+        node_size = 50 * (100 / 72) ** 2
+        assert structure.layer[1].mark.size == pytest.approx(node_size)
+        spec = layers.to_dict()
+        rows = next(iter(spec["datasets"].values()))
+        assert [row["value"] for row in rows] == network.heat.tolist()
+        np.testing.assert_allclose([(row["x"], row["y"]) for row in rows], positions)
+        blank, layer = spec["layer"]
+        assert blank["encoding"]["color"] == {"value": "white"}
+        for circles in (blank, layer):
+            assert circles["mark"]["size"] == pytest.approx(node_size)
+        assert agents.to_dict()["mark"]["type"] == "point"
+
+
 def _grid_model(grid_class, shape):
     model = mesa.Model(rng=42)
     model.grid = grid_class(shape, random=model.random)
@@ -575,6 +647,10 @@ def test_altair_grid_chart_fits_the_default_box():
         ({"chart_width": 600, "chart_height": 300}, (600, 300)),
         ({"chart_width": 600}, (600, 600)),
         ({"chart_height": 300}, (300, 300)),
+        ({"chart_width": None, "chart_height": 300}, (300, 300)),
+        ({"chart_height": None, "chart_width": 600}, (600, 600)),
+        ({"width": None, "chart_height": 300}, (300, 300)),
+        ({"height": None, "chart_width": 600}, (600, 600)),
     ],
 )
 def test_altair_chart_size_given_by_the_user_is_used_for_every_layer(
@@ -629,6 +705,16 @@ def test_altair_missing_chart_side_follows_the_proportions_of_the_space(
     assert sizes == {expected}
 
 
+def test_altair_none_dimensions_use_the_other_layer_size():
+    """Each layer supplies one side of the shared chart."""
+    sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (10, 10)), backend="altair")
+    sr.setup_structure(width=600, chart_height=None)
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), chart_width=None, chart_height=250)
+    sr.render()
+    canvas = sr.canvas.to_dict()
+    assert (canvas["width"], canvas["height"]) == (600, 250)
+
+
 def test_altair_conflicting_structure_widths_raise():
     """Reject conflicting names for the same dimension."""
     sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="altair")
@@ -681,21 +767,39 @@ def test_altair_container_chart_size_via_setup_agents(side):
     assert sizes == {"container"}
 
 
-def test_matplotlib_structure_width_is_unchanged():
-    """Only Altair treats width as a chart dimension."""
+@pytest.mark.parametrize("width", [None, 600])
+@pytest.mark.parametrize("layer", ["structure", "agents"])
+def test_matplotlib_ignores_chart_width(layer, width, recwarn):
+    """Matplotlib warns only when a chart width is specified."""
     sr = SpaceRenderer(_grid_model(OrthogonalMooreGrid, (20, 10)), backend="matplotlib")
-    sr.setup_structure(width=600)
-    assert sr.draw_space_kwargs == {"width": 600}
+    if layer == "structure":
+        sr.setup_structure(width=width)
+        kwargs = sr.draw_space_kwargs
+        sr.draw_structure()
+    else:
+        sr.setup_agents(lambda _: AgentPortrayalStyle(), width=width)
+        kwargs = sr.draw_agent_kwargs
+        sr.draw_agents()
+
+    if width is None:
+        assert kwargs == {}
+    else:
+        assert kwargs == {"chart_width": width}
+        assert "unused with the Matplotlib backend: chart_width" in str(
+            recwarn.pop(UserWarning).message
+        )
+    assert not recwarn
 
 
-def test_altair_different_chart_sizes_for_structure_and_agents_raise():
+@pytest.mark.parametrize("side", ["chart_width", "chart_height"])
+def test_altair_different_chart_sizes_for_structure_and_agents_raise(side):
     """setup_structure and setup_agents must agree on the chart size."""
     model = _grid_model(OrthogonalMooreGrid, (10, 10))
     sr = SpaceRenderer(model, backend="altair")
-    sr.setup_structure(chart_width=300, chart_height=250)
-    sr.setup_agents(lambda _: AgentPortrayalStyle(), chart_width=300, chart_height=200)
+    sr.setup_structure(**{side: 250})
+    sr.setup_agents(lambda _: AgentPortrayalStyle(), **{side: 200})
 
-    with pytest.raises(ValueError, match="chart_height"):
+    with pytest.raises(ValueError, match=side):
         sr.render()
 
 
@@ -986,6 +1090,29 @@ def test_property_layer_colorbar_label(backend, label, expected):
     assert _colorbar_labels(sr) == [expected]
 
 
+def test_uniform_property_layer_colorbar_matches_image():
+    """A uniform layer shows one color and tick until its values diverge."""
+    model = _grid_model(OrthogonalMooreGrid, (5, 5))
+    model.grid.create_property_layer("temperature", default_value=20.0)
+    sr = SpaceRenderer(model, backend="matplotlib")
+    sr.setup_property_layer(
+        lambda _: PropertyLayerStyle(colormap="viridis", colorbar=True)
+    )
+    sr.render()
+
+    (bar,) = sr.backend_renderer._active_colorbars
+    image = sr.backend_renderer.ax.images[0]
+    np.testing.assert_array_equal(bar.mappable.to_rgba(20.0), image.to_rgba(20.0))
+    np.testing.assert_array_equal(bar.get_ticks(), [20.0])
+    assert bar.cmap.N == 1
+
+    model.grid.temperature[0, 0] = 25.0
+    sr.render()
+    (bar,) = sr.backend_renderer._active_colorbars
+    assert (bar.vmin, bar.vmax) == (20.0, 25.0)
+    assert bar.cmap.name == "viridis"
+
+
 def _pixels(sr):
     """Draw a Matplotlib renderer's figure and return its pixels."""
     canvas = FigureCanvasAgg(sr.canvas.figure)
@@ -1059,7 +1186,8 @@ def test_matplotlib_render_again_moves_image_markers(tmp_path):
     model.agents[0].cell = model.grid[3, 2]
     sr.render()
 
-    assert [tuple(image.xy) for image in sr.canvas.artists] == [(3, 2)]
+    (images,) = sr.canvas.artists
+    assert images.positions.tolist() == [[3, 2]]
 
 
 def test_matplotlib_render_again_replaces_colorbars():

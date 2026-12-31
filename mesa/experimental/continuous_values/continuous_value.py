@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from mesa.time import Event
-from mesa.utils import WeakRef, get_owner
+from mesa.utils import WeakRef, create_callable_reference, get_owner
 
 if TYPE_CHECKING:
     from mesa import Agent, Model
@@ -89,6 +89,7 @@ class ContinuousValue:
 
         See Threshold for when the callback runs.
         """
+        callback = create_callable_reference(callback)
         return Threshold(self, limit, callback, rising=False)
 
     def when_above(self, limit: float, callback: Callable[[], None]) -> Threshold:
@@ -96,6 +97,7 @@ class ContinuousValue:
 
         See Threshold for when the callback runs.
         """
+        callback = create_callable_reference(callback)
         return Threshold(self, limit, callback, rising=True)
 
     def _set(self, value: float, rate: float) -> None:
@@ -106,7 +108,6 @@ class ContinuousValue:
 
     def _change(self, value: float, rate: float) -> None:
         """Set both, and schedule one event for the thresholds reached next."""
-        self.model._event_list._check_unlocked()  # before anything has changed
         old = self.value
         now = self.model.time
         if (
@@ -168,22 +169,25 @@ class Threshold:
     Thresholds that are reached together all fire, whatever the first callback does.
 
     As with ``Model.schedule_event``, the callback is held weakly, so it can't be a
-    lambda, and a removed agent's method isn't called.
+    lambda or a temporary partial, and a removed agent's method isn't called.
     """
 
     def __init__(
         self,
         watched: ContinuousValue,
         limit: float,
-        callback: Callable[[], None],
+        callback: Callable[[], Callable[[], None] | None],
         *,
         rising: bool,
     ) -> None:
         """Watch a value; use ``when_below`` or ``when_above`` instead."""
-        watched.model._event_list._check_unlocked()
         self.watched = watched
         self.rising = rising
         self._limit = self._check(limit)
+        # A weak reference, so a callback that nothing else keeps is already gone here
+        callback = callback()
+        if callback is None:
+            raise ValueError("callback must be kept alive, for example as a method")
         # Never queued itself: Event already handles weak callbacks, removed
         # agents and copying.
         self._callback = Event(watched.model.time, callback)
@@ -205,7 +209,6 @@ class Threshold:
         if self not in self.watched._thresholds:
             raise ValueError("Cannot change the limit of a canceled threshold")
         limit = self._check(limit)
-        self.watched.model._event_list._check_unlocked()
         value = self.watched.value
         self._armed |= self._is_short(value)
         self._limit = limit
@@ -215,7 +218,6 @@ class Threshold:
         """Stop watching for good. Return False if already canceled."""
         if self not in self.watched._thresholds:
             return False
-        self.watched.model._event_list._check_unlocked()
         self.watched._thresholds.remove(self)
         self._callback.cancel()
         self.watched._change(self.watched.value, self.watched.rate)

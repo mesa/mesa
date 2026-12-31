@@ -7,7 +7,7 @@ over the per-worker Arrow files.
 Layout::
 
     store_dir/
-    ├── store.json          # format version, sessions, durability, provenance (written once)
+    ├── store.json          # format version, sessions with provenance, durability, config
     ├── scenarios.json      # authoritative, seed-complete (written once)
     ├── status.log          # append-only, root-written, torn-tail-tolerant, session-tagged
     └── outputs/
@@ -23,9 +23,9 @@ Two construction paths:
   ``store.json`` exclusively (failing if the directory already holds one).
 - ``DiskStore.from_directory(store_dir, scenario_class)`` attaches to an
   EXISTING store to read it back: it reads the manifests and the status log
-  into the run set instead of writing anything. Read-only — resuming an
-  incomplete sweep (dispatching only the still-pending runs) is not yet
-  supported.
+  into the run set instead of writing anything. It is read-only, until
+  ``resume_scenarios`` calls ``start_session``, which adds a new session to
+  ``store.json``.
 
 Status lives on the RunRecord in ``self._records`` and is the in-process source
 of truth; ``status.log`` is its durable, replayable shadow. Every ``mark_*``
@@ -49,6 +49,17 @@ the two. The design makes every such outcome safe without any rollback:
   failure): same thing, the leftover rows are never read;
 - a run repeated in a later session: only the later session's rows are read.
 
+A SUCCEEDED line also holds the number of rows the run wrote to each output.
+``start_session`` compares those with the files, so a run whose data was lost is
+found and repeated when the sweep is resumed. ``retrieve_output`` raises for
+such a run.
+
+Reading
+-------
+A worker file holds the streams of many runs after each other (see
+``disk_writer``). The first time a run of a session is read, the store goes through
+the files of that session once and remembers where each run is.
+
 What the status line does not guarantee, unless ``durability="fsync"``, is that
 the data survived a crash of the *node* the worker ran on (see ``DiskStore``).
 """
@@ -59,33 +70,58 @@ import uuid
 import warnings
 import weakref
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pandas as pd
 import pyarrow as pa
-import pyarrow.compute as pc
 import pyarrow.ipc as pa_ipc
 
 from mesa.experimental.scenarios import store_metadata
 from mesa.experimental.scenarios.disk_writer import (
     DiskStreamWriter,
-    _close_session_streams,
+    _close_session_files,
     _validate_durability,
-    _validate_schemas,
 )
 from mesa.experimental.scenarios.exceptions import (
     ScenarioAbortedException,
+    ScenarioDataMissingException,
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
 )
-from mesa.experimental.scenarios.store import ID_COLUMNS, RunId, RunRecord, Status
+from mesa.experimental.scenarios.store import (
+    ID_COLUMNS,
+    RunId,
+    RunRecord,
+    Status,
+    check_same_config,
+    combine_runs,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from mesa.experimental.scenarios.exceptions import FailureInfo
     from mesa.experimental.scenarios.runner import RunConfiguration
     from mesa.experimental.scenarios.scenario import Scenario
     from mesa.experimental.scenarios.store import Reference
+
+
+def _new_session() -> str:
+    """Return a unique token to identify a single session."""
+    return uuid.uuid4().hex[:12]
+
+
+# The bytes that Arrow writes at the end of every stream
+_END_OF_STREAM = b"\xff\xff\xff\xff\0\0\0\0"
+
+
+class _Location(NamedTuple):
+    """Where one output of one run is."""
+
+    path: Path
+    offset: int
+    rows: int
 
 
 class DiskStore:
@@ -101,8 +137,8 @@ class DiskStore:
     Arrow files directly, so ``store_dir`` must be on a filesystem that every
     rank can reach (a shared or parallel filesystem, not node-local scratch).
     Only small key-only references travel back to rank 0. ``mpi4py.futures``
-    workers exit without closing their Arrow files cleanly; that is harmless,
-    because reads tolerate a missing end-of-stream marker.
+    workers exit without closing their Arrow files; that is harmless, because the
+    data of a run is complete once it is written.
 
     Durability applies differently to the two kinds of files. A worker's output
     is flushed, or with ``durability="fsync"`` synced, before the run is
@@ -121,14 +157,27 @@ class DiskStore:
     open files). A closed store can still be read, but not written to. If you
     forget to close, a finalizer closes the status log at garbage collection
     or interpreter exit.
+
+    To continue a sweep that didn't finish, load its store and pass it to
+    ``resume_scenarios``::
+
+        with DiskStore.from_directory("results", MyScenario) as store:
+            resume_scenarios(config, store)
+
+    Only one process at a time may write to a store. Make sure that the first
+    job has ended before you resume its sweep, and never resume the same store
+    from two jobs at the same time. This isn't checked, and it damages the
+    status log.
+
+    Read the results with ``to_pandas``, ``to_arrow`` or ``retrieve_output``. The
+    Arrow files themselves hold a separate stream for each run, so most other
+    programs only see the first run in a file.
     """
 
     def __init__(
         self,
         store_dir: str | Path,
         *,
-        schemas: dict[str, pa.Schema] | None = None,
-        on_schema_conflict: str = "warn",
         durability: str = "flush",
     ):
         """Create a new store rooted at ``store_dir``.
@@ -141,20 +190,6 @@ class DiskStore:
         Args:
             store_dir: root directory of the store. The directory is created if
                        it does not yet exist on disk.
-            schemas: optional per-output Arrow schema, keyed by output name.
-                Passed straight through to every ``DiskStreamWriter`` (see its
-                ``schemas`` parameter). If passed, this will be used instead
-                of inferring it from whichever run happens to write it first on
-                a given worker — needed as soon as a run can return a zero-row
-                frame for that output, since an empty column's inferred type
-                does not reliably match the type inferred from a later non-empty
-                batch of the same output. An output's index is written as
-                columns unless it is an unnamed integer index, so declare its
-                levels in the schema too.
-            on_schema_conflict: how the read path resolves outputs whose schemas
-                differ across workers — ``"warn"`` unifies with null-fill and
-                warns, ``"raise"`` raises. Within-worker deviation is always an
-                error, caught earlier by the writer.
             durability: what a worker guarantees about a run's data before it
                 reports the run as done. ``"flush"`` (default) hands the data
                 to the operating system: it survives the worker or root
@@ -170,26 +205,12 @@ class DiskStore:
                 ``"flush"`` is normally enough.
 
         Raises:
-            ValueError: if ``on_schema_conflict`` or ``durability`` is invalid, or if any
-                schema in ``schemas`` declares a reserved identity column
-                (``scenario_id`` or ``replication_id`` — see
-                ``disk_writer._validate_schemas``).
-
+            ValueError: if ``durability`` is invalid.
         """
-        if on_schema_conflict not in ("warn", "raise"):
-            raise ValueError(
-                f"on_schema_conflict must be 'warn' or 'raise', "
-                f"got {on_schema_conflict!r}"
-            )
         _validate_durability(durability)
         self.store_dir = Path(store_dir)
-        self.on_schema_conflict = on_schema_conflict
         self.durability = durability
-        self.schemas = schemas or {}
-        _validate_schemas(self.schemas)
-        self.session: str | None = uuid.uuid4().hex[
-            :12
-        ]  # unique token to identify a single session
+        self.session: str | None = _new_session()
 
         self.store_dir.mkdir(parents=True, exist_ok=True)
         (self.store_dir / "outputs").mkdir(exist_ok=True)
@@ -202,6 +223,12 @@ class DiskStore:
         # For each SUCCEEDED run, the session whose files hold its data. This
         # is what makes the SUCCEEDED status line the commit point.
         self._commit_session: dict[RunId, str] = {}
+
+        # For each SUCCEEDED run, the number of rows it wrote to each output.
+        self._rows: dict[RunId, dict[str, int]] = {}
+
+        # For each session that was read, where the outputs of its runs are.
+        self._locations: dict[str, dict[tuple[RunId, str], _Location]] = {}
 
         # status.log handle, opened on the first status write and closed by
         # close() or, as a safety net, by the finalizer.
@@ -216,10 +243,8 @@ class DiskStore:
         cls,
         store_dir: str | Path,
         scenario_class: type[Scenario],
-        *,
-        on_schema_conflict: str = "warn",
     ) -> DiskStore:
-        """Attach to an existing store to read it back, without resuming it.
+        """Attach to an existing store, to read it back or to resume its sweep.
 
         Reconstructs the run set from ``scenarios.json`` and ``status.log``
         instead of writing anything: every recorded scenario becomes a
@@ -227,26 +252,19 @@ class DiskStore:
         log never mentions default to PENDING, same as a fresh
         ``write_scenarios`` call).
 
-        This is read-back only: no session is minted, so ``self.session`` is
+        The store is read-only: no session is minted, so ``self.session`` is
         ``None`` rather than reused from the manifest — reusing a prior,
         already-closed session would let ``writer()`` silently mint writes
         under a stale identity instead of failing loudly. ``writer()`` raises
-        if called on a store returned by this method. Resuming an incomplete
-        sweep (minting a new session, reconciling the
-        write-succeeded-but-status-missing gap, and dispatching only the
-        still-pending runs) is a separate, not yet implemented, capability.
+        if called on a store returned by this method. Pass the store to
+        ``resume_scenarios`` to do the runs that are missing, which starts a
+        new session.
 
         Args:
             store_dir: root directory of the store.
             scenario_class: the concrete Scenario subclass to instantiate.
                 JSON cannot carry the class safely, so the caller supplies it.
-            on_schema_conflict: see ``__init__``.
         """
-        if on_schema_conflict not in ("warn", "raise"):
-            raise ValueError(
-                f"on_schema_conflict must be 'warn' or 'raise', "
-                f"got {on_schema_conflict!r}"
-            )
         store_dir = Path(store_dir)
         manifest = store_metadata.read_store_manifest(store_dir)
         if manifest["store_format_version"] != store_metadata.STORE_FORMAT_VERSION:
@@ -259,9 +277,7 @@ class DiskStore:
 
         self = cls.__new__(cls)
         self.store_dir = store_dir
-        self.on_schema_conflict = on_schema_conflict
         self.durability = manifest["durability"]
-        self.schemas = {}
         self.session = None
         self._status_log = None
         self._finalizer = None
@@ -269,6 +285,8 @@ class DiskStore:
 
         self._records = {}
         self._commit_session = {}
+        self._rows = {}
+        self._locations = {}
         for scenario in scenarios:
             run_id = RunId(scenario.scenario_id, scenario.replication_id)
             entry = statuses.get(run_id)
@@ -278,6 +296,7 @@ class DiskStore:
                 status, failure = entry.status, entry.failure
                 if status == Status.SUCCEEDED:
                     self._commit_session[run_id] = entry.session
+                    self._rows[run_id] = entry.rows or {}
             self._records[run_id] = RunRecord(
                 scenario=scenario, status=status, failure=failure
             )
@@ -286,20 +305,10 @@ class DiskStore:
     # -- write side ----------------------------------------------------------
 
     def writer(self) -> DiskStreamWriter:
-        """Return the per-job-pickleable, write-only handle for workers.
-
-        ``schemas`` is passed through already-validated (at ``__init__``);
-        ``DiskStreamWriter`` validates it again itself — redundant on this
-        path, but that class is also constructed directly in isolation by
-        tests, where the same check needs to run without going through a
-        ``DiskStore`` at all.
-        """
+        """Return the per-job-pickleable, write-only handle for workers."""
         self._check_writable()
         return DiskStreamWriter(
-            self.store_dir,
-            self.session,
-            schemas=self.schemas,
-            durability=self.durability,
+            self.store_dir, self.session, durability=self.durability
         )
 
     def write_scenarios(
@@ -328,8 +337,19 @@ class DiskStore:
         will actually execute these scenarios — rather than from a value
         supplied separately at construction time, so recorded provenance can
         never diverge from the config that actually ran.
+
+        Raises:
+            FileExistsError: if the directory holds files of an earlier sweep.
         """
         self._check_writable()
+        if (self.store_dir / store_metadata.STATUS_LOG).exists():
+            # New lines would be added to it, so the old ones would count as well
+            raise FileExistsError(
+                f"{self.store_dir} holds the {store_metadata.STATUS_LOG} of an "
+                "earlier sweep. Load the store with DiskStore.from_directory and use "
+                "resume_scenarios to continue that sweep. To start a new one, use "
+                "another directory or delete this one completely"
+            )
         store_metadata.write_scenarios_manifest(self.store_dir, scenarios)
         store_metadata.write_store_manifest(
             self.store_dir,
@@ -338,6 +358,7 @@ class DiskStore:
             provenance=store_metadata.collect_provenance(
                 model_class=config.model_class
             ),
+            config=config.describe(),
         )
 
         for scenario in scenarios:
@@ -348,6 +369,94 @@ class DiskStore:
         """Return the recorded scenarios."""
         return [r.scenario for r in self._records.values()]
 
+    def start_session(self, config: RunConfiguration) -> None:
+        """Start a new session, to resume the sweep in this store.
+
+        Makes a store that was loaded with ``from_directory`` writable. Workers
+        write to new files in the new session. Runs that succeeded but whose data
+        isn't on disk anymore, which can happen when a node crashes, are marked as
+        pending.
+
+        Raises:
+            RuntimeError: if the store was closed.
+            ValueError: if ``config`` differs from the one the sweep was
+                started with.
+
+        Warns:
+            UserWarning: if the Mesa version or the git commit of the model
+                differs from the previous session, or if data is missing.
+        """
+        if self._closed:
+            raise RuntimeError(
+                "this DiskStore is closed; load it with DiskStore.from_directory "
+                "to resume its sweep"
+            )
+        manifest = store_metadata.read_store_manifest(self.store_dir)
+        check_same_config(manifest["config"], config.describe())
+        provenance = store_metadata.collect_provenance(model_class=config.model_class)
+        self._warn_if_changed(manifest["sessions"][-1]["provenance"], provenance)
+        lost = self._find_lost_runs()
+
+        if self.session is not None:
+            _close_session_files(self.session)
+        session = _new_session()
+        store_metadata.add_session(self.store_dir, session, provenance)
+        self.session = session
+
+        if lost:
+            warnings.warn(
+                f"the data of {len(lost)} runs that had succeeded is missing or "
+                "incomplete, so these runs are repeated",
+                UserWarning,
+                stacklevel=3,
+            )
+        for run_id in lost:
+            self.mark_pending(run_id)
+
+    @staticmethod
+    def _warn_if_changed(previous: dict[str, Any], current: dict[str, Any]) -> None:
+        """Warn if the code differs from that of the previous session.
+
+        Only what is known for both sessions is compared. Whether there were
+        uncommitted changes is not, because the store itself can cause that.
+        """
+        versions = [
+            (name, old, new)
+            for name, old, new in (
+                (
+                    "Mesa version",
+                    previous.get("mesa_version"),
+                    current.get("mesa_version"),
+                ),
+                (
+                    "git commit of the model",
+                    previous.get("git", {}).get("commit"),
+                    current.get("git", {}).get("commit"),
+                ),
+            )
+            if old and new and old != new
+        ]
+        for name, old, new in versions:
+            warnings.warn(
+                f"the {name} was {old} in the previous session and is now {new}, "
+                "so the results in this store come from different code",
+                UserWarning,
+                stacklevel=4,
+            )
+
+    def _find_lost_runs(self) -> list[RunId]:
+        """Return the succeeded runs whose data is missing or incomplete on disk."""
+        self._locations.clear()  # look at the files as they are now, but only once
+        return [
+            run_id
+            for run_id in self._commit_session
+            if self._locate(run_id, look_again=False)[1]
+        ]
+
+    def mark_pending(self, run_id: RunId) -> None:
+        """Record that a run still has to be done, so it can be repeated."""
+        self._record_status(run_id, Status.PENDING, None)
+
     def mark_succeeded(self, ref: Reference) -> None:
         """Record that a run completed. Writes through to log and record.
 
@@ -355,7 +464,7 @@ class DiskStore:
         outcome is already on disk in the worker's Arrow files. Only status is
         recorded here; the output is resolved lazily by ``retrieve_output``.
         """
-        self._record_status(ref.run_id, Status.SUCCEEDED, None)
+        self._record_status(ref.run_id, Status.SUCCEEDED, None, ref.rows)
 
     def mark_failed(self, run_id: RunId, failure: FailureInfo) -> None:
         """Record that a run failed, with diagnostics."""
@@ -366,7 +475,11 @@ class DiskStore:
         self._record_status(run_id, Status.ABORTED, failure)
 
     def _record_status(
-        self, run_id: RunId, status: Status, failure: FailureInfo | None
+        self,
+        run_id: RunId,
+        status: Status,
+        failure: FailureInfo | None,
+        rows: dict[str, int] | None = None,
     ) -> None:
         """Write one status transition through to the log and the record.
 
@@ -377,28 +490,32 @@ class DiskStore:
         if record is None:
             raise ScenarioNotFoundException(run_id)
         self._check_writable()
-        self._get_status_log().append(run_id, status, failure, session=self.session)
+        self._get_status_log().append(
+            run_id, status, failure, session=self.session, rows=rows
+        )
         record.status = status
         record.failure = failure
         if status == Status.SUCCEEDED:
             self._commit_session[run_id] = self.session
+            self._rows[run_id] = rows or {}
         else:
             self._commit_session.pop(run_id, None)
+            self._rows.pop(run_id, None)
 
     def _check_writable(self) -> None:
         """Raise if this store can't be written to.
 
         Raises:
             RuntimeError: if the store was closed, or loaded with
-                ``from_directory``, which is read-only.
+                ``from_directory``, which is read-only until its sweep is resumed.
         """
         if self._closed:
             raise RuntimeError("this DiskStore is closed and can only be read")
         if self.session is None:
             raise RuntimeError(
                 "this DiskStore has no active session (it was loaded via "
-                "from_directory, which is read-only); resuming a sweep is "
-                "not yet supported, so it cannot be written to"
+                "from_directory, which is read-only); use resume_scenarios to "
+                "continue its sweep"
             )
 
     def _get_status_log(self) -> store_metadata.StatusLog:
@@ -424,7 +541,7 @@ class DiskStore:
         self._status_log = None
         self._finalizer = None
         if self.session is not None:
-            _close_session_streams(self.session)
+            _close_session_files(self.session)
         self._closed = True
 
     def __enter__(self) -> DiskStore:
@@ -478,32 +595,20 @@ class DiskStore:
     # -- read side -----------------------------------------------------------
 
     def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
-        """Resolve a run's outcome by reading it back from disk.
+        """Return the output of one run, read from disk.
 
-        Status-gated to match ``InMemoryStore``: a pending run is not ready, a
-        failed or aborted run raises with its diagnostics, and only a succeeded
-        run's outcome is returned. The outcome is assembled by fanning over
-        every output directory's worker files *of the session that committed
-        the run* (the one named on its SUCCEEDED status line), filtering to this
-        ``run_id``. Rows the run left in any other session — from an earlier
-        attempt, or from a write that failed half-way — are never read.
+        A pending run is not ready, a failed or aborted run raises with its
+        diagnostics, and only the output of a run that succeeded is returned. It
+        comes from the session that committed the run (the one named on its
+        SUCCEEDED status line). Data of the run in any other session — from an
+        earlier attempt, or from a write that failed half-way — is never read.
 
-        Every output present in that session appears as a key. A frame may be
-        empty (zero rows): the run wrote a valid zero-row batch, or — in
-        sweeps where not every run produces every output — the run never
-        wrote to that output at all. The two are indistinguishable on read
-        (the reference is key-only; per-run output membership is not
-        recorded). The frame carries the output's *unified* schema (columns
-        as reconciled across workers), which equals the run's original
-        columns in the common stable-schema case.
+        The first call goes through the files of the session to find all its runs.
+        Later calls only read the run itself, so you can go through a sweep that
+        doesn't fit in memory one run at a time.
 
-        Note: this reads *every* worker file of the session on each call — no
-        assembled table is cached — so retrieving N runs individually re-reads
-        the whole session N times. Acceptable while whole-sweep reads dominate
-        and per-run retrieval is occasional.
-
-        fixme: if per-run access becomes common, a future revision may
-          take a ``RunId`` or list of ``RunId`` and/or cache the assembled tables.
+        Raises:
+            ScenarioDataMissingException: if data of the run isn't on disk anymore.
         """
         record = self._records.get(run_id)
         if record is None:
@@ -515,113 +620,122 @@ class DiskStore:
         if record.status != Status.SUCCEEDED:
             raise ScenarioNotReadyException(run_id)
 
-        result: dict[str, pd.DataFrame] = {}
-        session = self._commit_session[run_id]
-        for output_name, table in self._read_all_outputs(session).items():
-            keep = pc.and_(
-                pc.equal(table["scenario_id"], run_id.scenario_id),
-                pc.equal(table["replication_id"], run_id.replication_id),
-            )
-            result[output_name] = table.filter(keep).to_pandas()
-        return result
+        locations, missing = self._locate(run_id)
+        if missing:
+            raise ScenarioDataMissingException(run_id, missing)
+        tables = self._read(
+            {(run_id, name): location for name, location in locations.items()}
+        )
+        return {name: tables[run_id, name].to_pandas() for name in locations}
 
-    @staticmethod
-    def _session_glob(session: str) -> str:
-        """Glob matching the worker files of one session (see ``disk_writer``)."""
-        return f"worker-{session}-*.arrow"
+    def to_arrow(
+        self, name: str, parameters: str | Iterable[str] | None = None
+    ) -> pa.Table:
+        """Return one output of all runs that succeeded. See ``Store.to_arrow``.
 
-    def _output_names(self, session: str) -> list[str]:
-        """Names of outputs with at least one worker file of ``session``."""
-        outputs_dir = self.store_dir / "outputs"
-        if not outputs_dir.exists():
-            return []
-        pattern = self._session_glob(session)
-        return sorted(
-            p.name for p in outputs_dir.iterdir() if p.is_dir() and any(p.glob(pattern))
+        Raises a ``ScenarioDataMissingException`` if data of one of these runs isn't
+        on disk anymore.
+        """
+        wanted = {}
+        for run_id in self.succeeded():
+            if name in self._rows[run_id]:
+                locations, missing = self._locate(run_id)
+                if name in missing:
+                    raise ScenarioDataMissingException(run_id, [name])
+                wanted[run_id, name] = locations[name]
+        tables = self._read(wanted)
+        return combine_runs(
+            name,
+            {run_id: tables[run_id, name] for run_id, _ in wanted},
+            {run_id: self._records[run_id].scenario for run_id, _ in wanted},
+            parameters,
         )
 
-    def _read_all_outputs(self, session: str) -> dict[str, pa.Table]:
-        """Read every output of one session to a single Arrow table per output name.
+    def to_pandas(
+        self, name: str, parameters: str | Iterable[str] | None = None
+    ) -> pd.DataFrame:
+        """Return one output of all runs that succeeded. See ``Store.to_pandas``."""
+        return self.to_arrow(name, parameters).to_pandas()
 
-        Fans over each output directory's worker files of ``session``.
-        Truncation-tolerant: a worker killed mid-batch leaves an unterminated
-        stream, read to its last complete batch. Cross-worker schema deviation
-        is reconciled here per ``on_schema_conflict``.
+    def _locate(
+        self, run_id: RunId, *, look_again: bool = True
+    ) -> tuple[dict[str, _Location], list[str]]:
+        """Return where the outputs of a succeeded run are, and which are missing.
+
+        An output with another number of rows than the run wrote is missing as well.
+        With ``look_again``, the files are gone through again if something is missing,
+        because the run can have been written after the last time.
         """
+        session = self._commit_session[run_id]
+        if session not in self._locations:
+            self._locations[session] = self._find_locations(session)
+            look_again = False
+        found = self._locations[session]
+        locations = {
+            name: found[run_id, name]
+            for name, rows in self._rows[run_id].items()
+            if (run_id, name) in found and found[run_id, name].rows == rows
+        }
+        missing = [name for name in self._rows[run_id] if name not in locations]
+        if missing and look_again:
+            del self._locations[session]
+            return self._locate(run_id)
+        return locations, missing
+
+    def _find_locations(self, session: str) -> dict[tuple[RunId, str], _Location]:
+        """Go through the files of a session to find the outputs of all its runs."""
         return {
-            name: self._read_one_output(name, session)
-            for name in self._output_names(session)
+            (run_id, path.parent.name): location
+            for path in self.store_dir.glob(f"outputs/*/worker-{session}-*.arrow")
+            for run_id, location in self._find_runs(path)
         }
 
-    def _read_one_output(self, output_name: str, session: str) -> pa.Table:
-        """Assemble one output's table across the worker files of ``session``."""
-        output_dir = self.store_dir / "outputs" / output_name
-        tables = []
-        for path in sorted(output_dir.glob(self._session_glob(session))):
-            table = self._read_stream_file(path)
-            if table is not None:
-                tables.append(table)
-        return self._unify(output_name, tables)
-
     @staticmethod
-    def _read_stream_file(path: Path) -> pa.Table | None:
-        """Read one Arrow IPC stream file, tolerating a truncated tail.
+    def _find_runs(path: Path) -> list[tuple[RunId, _Location]]:
+        """Return the runs in a worker file, and where they are.
 
-        Returns the table of all complete batches, or None if the file has no
-        readable batches (empty, or torn before the first batch completed).
-
-        A torn tail (a worker killed mid-write) surfaces as one of two
-        distinct pyarrow exception types, depending on exactly where the
-        truncation lands: ``pa.ArrowInvalid`` when the message itself is
-        corrupted/unparsable, or ``OSError`` when the message's header
-        parsed fine but declared a body length longer than what's actually
-        left in the file (a short read). ``OSError`` is not a broadened
-        catch-all here — pyarrow's ``ArrowIOError`` is a direct alias for the
-        builtin ``OSError``, not a distinct subclass, so this is the exact
-        type pyarrow raises for that second case, confirmed against Arrow's
-        own source.
+        The file is memory-mapped, so the data itself isn't read. A worker or node
+        that crashed can leave a damaged stream at the end of its file. How that
+        shows depends on where it was cut off, so any error means that the last
+        complete stream has been read.
         """
+        runs = []
         try:
-            with pa.OSFile(str(path), "rb") as source:
-                reader = pa_ipc.open_stream(source)
-                batches = []
-                try:
-                    for batch in reader:
-                        batches.append(batch)
-                except (pa.ArrowInvalid, OSError):
-                    # torn tail: everything before it is intact.
-                    pass
-                if not batches:
-                    return None
-                return pa.Table.from_batches(batches)
-        except (pa.ArrowInvalid, OSError):
-            # torn before even the schema/first batch was readable
-            return None
+            with pa.memory_map(str(path)) as source:
+                size = source.size()
+                while (offset := source.tell()) < size:
+                    table = pa_ipc.open_stream(source).read_all()
+                    # A crash can leave zeros at the end of a file. These would be
+                    # read as values, so check that the stream has its end.
+                    source.seek(source.tell() - len(_END_OF_STREAM))
+                    if source.read(len(_END_OF_STREAM)) != _END_OF_STREAM:
+                        break
+                    ids = table.schema.metadata
+                    run_id = RunId(*(int(ids[name.encode()]) for name in ID_COLUMNS))
+                    runs.append((run_id, _Location(path, offset, table.num_rows)))
+        except (pa.ArrowException, OSError, ValueError, KeyError, TypeError):
+            pass
+        return runs
 
-    def _unify(self, output_name: str, tables: list[pa.Table]) -> pa.Table:
-        """Concatenate worker tables, reconciling schema differences.
+    def _read(
+        self, locations: dict[tuple[RunId, str], _Location]
+    ) -> dict[tuple[RunId, str], pa.Table]:
+        """Read outputs of runs, opening each file once."""
+        per_file: dict[Path, list[tuple[RunId, str]]] = {}
+        for key, location in locations.items():
+            per_file.setdefault(location.path, []).append(key)
 
-        Within a worker, schema is stable (enforced at write). Across workers, it
-        can differ (a column present in some runs, absent in others).
-        ``promote_options="permissive"`` unifies by null-filling absent columns.
-        Under ``on_schema_conflict="raise"``, any cross-worker difference is an
-        error instead.
-        """
-        if not tables:
-            return pa.table({c: pa.array([], type=pa.int64()) for c in ID_COLUMNS})
-
-        first = tables[0].schema
-        conflict = any(not t.schema.equals(first) for t in tables[1:])
-        if conflict and self.on_schema_conflict == "raise":
-            raise ValueError(
-                f"cross-worker schema conflict for output {output_name!r} "
-                "and on_schema_conflict='raise'"
-            )
-        if conflict:
-            warnings.warn(
-                f"unifying differing worker schemas for output "
-                f"{output_name!r} (null-filling absent columns)",
-                UserWarning,
-                stacklevel=2,
-            )
-        return pa.concat_tables(tables, promote_options="permissive")
+        tables = {}
+        for path, keys in per_file.items():
+            key = keys[0]
+            try:
+                with pa.OSFile(str(path), "rb") as source:
+                    for key in sorted(keys, key=lambda k: locations[k].offset):
+                        source.seek(locations[key].offset)
+                        table = pa_ipc.open_stream(source).read_all()
+                        tables[key] = table.replace_schema_metadata(None)
+            except (pa.ArrowException, OSError) as e:
+                # The file has changed since it was last gone through
+                run_id, name = key
+                raise ScenarioDataMissingException(run_id, [name]) from e
+        return tables

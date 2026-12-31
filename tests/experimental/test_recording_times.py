@@ -1,0 +1,460 @@
+"""Tests for finding the times of a schedule and recording at them."""
+
+import math
+
+import pytest
+
+from mesa.experimental.continuous_values import ContinuousValue
+from mesa.experimental.data_collection import Recorder
+from mesa.experimental.data_collection.schedule_times import (
+    find_due_times,
+    start_schedule,
+)
+from mesa.experimental.mesa_signals import ModelSignals
+from mesa.model import Model
+from mesa.time import Schedule
+
+# ============================================================
+# Finding the times of a schedule
+# ============================================================
+
+
+def _find_due_times(schedule, current_time, new_time):
+    """Return the due times for a recording that is made at the current time."""
+    schedule, following = start_schedule(schedule, current_time)
+    return find_due_times(schedule, following, current_time, new_time, None)[0]
+
+
+def find_interval(model, time):
+    """Return 1 until time 3, and 5 after that."""
+    return 1 if time < 3 else 5
+
+
+@pytest.mark.parametrize(
+    ("schedule", "times", "expected"),
+    [
+        # from the current time up to, not including, the new time
+        (Schedule(end=math.inf), (0, 3), [0, 1, 2]),
+        # without a start, the first time is the current time
+        (Schedule(interval=5), (7, 23), [7, 12, 17, 22]),
+        (Schedule(interval=find_interval), (2.5, 9), [2.5, 3.5, 8.5]),
+        # start, end and count
+        (Schedule(start=4, interval=2), (0, 9), [4, 6, 8]),
+        (Schedule(start=4, end=4), (0, 9), [4]),
+        (Schedule(count=3), (1.5, 9), [1.5, 2.5, 3.5]),
+        (Schedule(end=3), (7, 9), []),
+        # times are computed from start and rounded
+        (Schedule(interval=0.1), (0.30000000000000004, 0.4), [0.3]),
+        (Schedule(interval=0.1, start=0.3), (0.30000000000000004, 0.4), [0.3]),
+        # a function
+        (Schedule(interval=find_interval), (0, 14), [0, 1, 2, 3, 8, 13]),
+        (Schedule(interval=find_interval, start=2), (0, 9), [2, 3, 8]),
+    ],
+)
+def test_find_due_times(schedule, times, expected):
+    """find_due_times gives the recording times passed when time advances."""
+    assert _find_due_times(schedule, *times) == expected
+
+
+@pytest.mark.parametrize("interval", [2, lambda model, time: 2])
+def test_find_due_times_continues_after_the_last_ones(interval):
+    """Every time is handled once, and those in the past are skipped."""
+    schedule, following = start_schedule(Schedule(interval=interval), 0)
+    due, following = find_due_times(schedule, following, 0, 5, None)
+    assert due == [0, 2, 4]
+    assert following.time == 6
+    # the times 6 and 8 are in the past
+    due, following = find_due_times(schedule, following, 9, 11, None)
+    assert due == [10]
+    assert following.time == 12
+
+
+@pytest.mark.parametrize("interval", [0.1, lambda model, time: 0.1])
+def test_recording_times_do_not_drift(interval):
+    """Rounding errors don't add up, so the 1000th time is exact."""
+    times = _find_due_times(Schedule(interval=interval), 0, 100.05)
+    assert len(times) == 1001
+    assert times[-1] == 100.0
+
+
+# ============================================================
+# Recording at the times of a schedule
+# ============================================================
+
+
+class Stepper(Model):
+    """A model that counts its steps."""
+
+    def __init__(self):
+        """Initialize the model."""
+        super().__init__(rng=1)
+        self.steps = 0
+        self.states.track_model("state", fields=["steps"])
+
+    def step(self):
+        """Count a step."""
+        self.steps += 1
+
+
+def _rows(recorder, name="state", field="steps"):
+    df = recorder.datasets[name].to_pandas()
+    return list(zip(df["time"].tolist(), df[field].tolist()))
+
+
+class Jumper(Model):
+    """A model whose only events are at the given times."""
+
+    def __init__(self, times):
+        """Initialize the model."""
+        super().__init__(rng=1)
+        self._default_schedule.pause()  # only the events scheduled here
+        self.value = 0
+        self.states.track_model("state", fields=["value"])
+        for time in times:
+            self.schedule_event(self.increase, at=time)
+
+    def increase(self):
+        """Increase the value."""
+        self.value += 1
+
+
+@pytest.mark.parametrize(
+    ("repeat_unchanged", "expected"),
+    [
+        (True, [(0.0, 0), (5.0, 0), (10.0, 1), (15.0, 1), (20.0, 1), (25.0, 2)]),
+        (False, [(0.0, 0), (10.0, 1), (25.0, 2)]),
+    ],
+)
+def test_several_recording_times_between_two_events(repeat_unchanged, expected):
+    """Each recording time between two events holds the state since the first event.
+
+    With repeat_unchanged=False only the first of them is recorded.
+    """
+    model = Jumper([7, 23])
+    recorder = Recorder(model)
+    recorder.record(
+        model.states["state"],
+        schedule=Schedule(interval=5),
+        repeat_unchanged=repeat_unchanged,
+    )
+
+    model.run_until(26)
+
+    assert _rows(recorder, field="value") == expected
+
+
+@pytest.mark.parametrize("pauses", [[], [5], [5.5], [2, 5, 8]])
+def test_without_repeats_a_pause_adds_no_row(pauses):
+    """With repeat_unchanged=False, only a recording time after an event is recorded.
+
+    A pause between the events at 1 and 10 adds no row, and neither does stopping
+    the model at 12, since no event ran after 10.
+    """
+    model = Jumper([1, 10])
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], repeat_unchanged=False)
+
+    for time in pauses:
+        model.run_until(time)
+    model.run_until(12)
+    model.stop()
+
+    assert _rows(recorder, field="value") == [(0.0, 0), (1.0, 1), (10.0, 2)]
+
+
+def test_without_repeats_a_continuous_value_is_recorded_while_it_changes():
+    """A ContinuousValue also changes between events, as long as it has a rate."""
+    model = Model()
+    model._default_schedule.pause()  # only the event scheduled here
+    model.charge = ContinuousValue(model, 100, rate=-1)
+
+    def stop_charge():
+        model.charge.rate = 0
+
+    model.schedule_event(stop_charge, at=2.5)
+    state = model.states.track_model("battery", "charge")
+    recorder = Recorder(model)
+    recorder.record(state, repeat_unchanged=False)
+    model.run_until(1.5)  # a pause makes no difference
+    model.run_until(10)
+    model.stop()
+
+    # The event at 2.5 changes the rate, so the last value is recorded at 3
+    expected = [(0.0, 100), (1.0, 99), (2.0, 98), (3.0, 97.5)]
+    assert _rows(recorder, "battery", field="charge") == expected
+
+
+def test_without_repeats_a_change_by_hand_waits_for_an_event():
+    """A change made during a pause is recorded once an event has run."""
+    model = Jumper([1, 10])
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], repeat_unchanged=False)
+
+    model.run_until(5)
+    model.value = 100
+    model.run_until(12)
+
+    assert _rows(recorder, field="value") == [(0.0, 0), (1.0, 1), (10.0, 101)]
+
+
+def test_a_run_interrupted_by_an_error_takes_the_snapshots_again():
+    """An error in a TIME_ADVANCING handler doesn't leave rows from the failed advance.
+
+    The recorder takes the snapshots for 2, 3 and 4 when time is announced
+    from 2 to 5. The next handler then raises, so time doesn't move on. The
+    value is then changed by hand. When the run continues, time is announced
+    again from 2, and the snapshots are taken again, so they hold the value as
+    it is when time actually moves on.
+    """
+
+    class Model2(Jumper):
+        raised = False
+
+        def on_advancing(self, signal):
+            if self.time == 2 and not self.raised:
+                self.raised = True
+                raise ValueError("interrupted")
+
+    model = Model2([2, 5])
+    recorder = Recorder(model)
+    recorder.record(model.states["state"])
+    model.observe("model", ModelSignals.TIME_ADVANCING, model.on_advancing)
+
+    with pytest.raises(ValueError, match="interrupted"):
+        model.run_until(6)
+    assert model.time == 2.0
+    model.value = 10
+    model.run_until(6)
+    model.stop()
+
+    assert _rows(recorder, field="value") == [
+        (0.0, 0),
+        (1.0, 0),
+        (2.0, 10),
+        (3.0, 10),
+        (4.0, 10),
+        (5.0, 11),
+        (6.0, 11),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("clear_schedule", "expected"),
+    [(Schedule(interval=1), [1]), (Schedule(interval=2), [1, 2]), (None, [1, 2, 3, 4])],
+)
+def test_table_over_several_recording_times(clear_schedule, expected):
+    """Without events in between, each snapshot has the rows of its own time.
+
+    All snapshots are taken when time moves from 1 to 5. The rows are only in those
+    for the times before the table is cleared.
+    """
+    model = Model(rng=1)
+    model._default_schedule.pause()
+    table = model.states.track_table("events", "what", clear_schedule=clear_schedule)
+
+    def add():
+        table.add_row({"what": 1})
+
+    model.schedule_event(add, at=1)
+    dataset = Recorder(model).record(table)
+
+    model.run_until(5)
+
+    assert dataset.to_pandas()["time"].tolist() == expected
+
+
+class Drifter(Model):
+    """A model with an event every 0.1, whose times drift by rounding."""
+
+    def __init__(self):
+        """Initialize the model."""
+        super().__init__(rng=1)
+        self._default_schedule.pause()
+        self.value = 0
+        self.states.track_model("state", fields=["value"])
+        self.schedule_event(self.tick, after=0.1)
+
+    def tick(self):
+        """Count and schedule the next tick."""
+        self.value += 1
+        self.schedule_event(self.tick, after=0.1)
+
+
+def test_no_recording_time_is_missed_when_event_times_drift():
+    """Event times added up from 0.1 drift above the recording times.
+
+    Such a time still counts as the recording time it is close to, so none is
+    skipped as being in the past.
+    """
+    model = Drifter()
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], schedule=Schedule(interval=0.1))
+
+    model.run_until(800)
+    model.stop()
+
+    df = recorder.datasets["state"].to_pandas()
+    assert len(df) == 8001
+    # the last tick is due just after 800, so it hasn't run yet
+    assert df["value"].tolist()[:-1] == list(range(8000))
+
+
+@pytest.mark.parametrize("pauses", [[], [0.3], [0.1, 0.2, 0.3]])
+def test_pausing_at_a_drifted_time_does_not_change_the_rows(pauses):
+    """A pause at 0.3, just before the event at 0.30000000000000004, changes nothing.
+
+    The row at 0.3 holds the state after that event, as in a run without pauses.
+    """
+    model = Drifter()
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], schedule=Schedule(interval=0.1))
+
+    for time in pauses:
+        model.run_until(time)
+    model.run_until(0.45)
+
+    df = recorder.datasets["state"].to_pandas()
+    assert df["time"].tolist() == [0.0, 0.1, 0.2, 0.3, 0.4]
+    assert df["value"].tolist() == [0, 1, 2, 3, 4]
+
+
+def test_collect_at_a_drifted_time_replaces_the_recording_time():
+    """collect() at 0.30000000000000004 and the recording time 0.3 share a row."""
+
+    class Collector(Drifter):
+        def tick(self):
+            super().tick()
+            if self.value == 3:
+                self.recorder.record_now()
+
+    model = Collector()
+    model.recorder = Recorder(model)
+    model.recorder.record(model.states["state"], schedule=Schedule(interval=0.1))
+
+    model.run_until(0.45)
+
+    df = model.recorder.datasets["state"].to_pandas()
+    assert df["time"].tolist() == [0.0, 0.1, 0.2, 0.3, 0.4]
+    assert df["value"].tolist() == [0, 1, 2, 3, 4]
+
+
+# ============================================================
+# A function as interval
+# ============================================================
+
+MONTHS = [31, 28, 31, 30, 31]
+
+
+def find_month_length(model, time):
+    """Return the number of days of the month that starts at this time."""
+    starts = [sum(MONTHS[:i]) for i in range(len(MONTHS))]
+    return MONTHS[starts.index(time)]
+
+
+@pytest.mark.parametrize(
+    ("event_times", "pauses"),
+    [([], []), ([31, 59], [31]), ([30.5, 89.5, 91], [12.5, 60])],
+)
+def test_monthly_recording_does_not_depend_on_the_events(event_times, pauses):
+    """The function gets the recording time, also if no event happens then."""
+    model = Jumper(event_times)
+    recorder = Recorder(model)
+    recorder.record(
+        model.states["state"], schedule=Schedule(interval=find_month_length, count=5)
+    )
+
+    for time in pauses:
+        model.run_until(time)
+    model.run_until(130)
+
+    assert _rows(recorder, field="value") == [
+        (start, sum(time <= start for time in event_times))
+        for start in (0, 31, 59, 90, 120)
+    ]
+
+
+def test_table_with_an_interval_function_is_recorded_once():
+    """The same function for clearing and recording gives every row once."""
+    model = Model(rng=1)
+    model._default_schedule.pause()
+    schedule = Schedule(interval=find_interval)
+    table = model.states.track_table("events", "at", clear_schedule=schedule)
+    dataset = Recorder(model).record(table, schedule=schedule)
+
+    def add():
+        table.add_row({"at": model.time})
+
+    event_times = [1, 2.5, 3, 7.5, 8, 9]
+    for time in event_times:
+        model.schedule_event(add, at=time)
+    model.run_until(14)
+
+    assert dataset.to_pandas()["at"].tolist() == event_times
+
+
+def test_disabling_a_dataset_does_not_change_the_later_times():
+    """The times go on while a dataset is disabled, also with a function."""
+    model = Stepper()
+    recorder = Recorder(model)
+    recorder.record(
+        model.states["state"], schedule=Schedule(interval=lambda model, time: 1 + time)
+    )
+
+    model.run_until(2)
+    recorder.disable_dataset("state")
+    model.run_until(5)
+    recorder.enable_dataset("state")
+    model.run_until(20)
+
+    assert _rows(recorder) == [(0.0, 0), (1.0, 1), (7.0, 7), (15.0, 15)]
+
+
+def test_an_interval_function_that_raises_loses_no_row():
+    """The run stops before time moves on, and can continue after the error."""
+    model = Stepper()
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], name="other")
+    intervals = [1, 0, 1, 1, 1]
+    recorder.record(
+        model.states["state"],
+        schedule=Schedule(interval=lambda model, time: intervals.pop(0)),
+    )
+
+    with pytest.raises(ValueError, match="interval must be finite and > 0"):
+        model.run_until(4)
+    assert model.time == 1
+    model.run_until(4)
+
+    expected = [(0.0, 0), (1.0, 1), (2.0, 2), (3.0, 3)]
+    assert _rows(recorder) == _rows(recorder, "other") == expected
+
+
+@pytest.mark.parametrize("stop", [3, 5])
+def test_interval_is_not_asked_for_when_no_time_follows(stop):
+    """A function may only know the intervals until the end or the stop of a run."""
+    model = Stepper()
+    recorder = Recorder(model)
+    intervals = {0: 1, 1: 2}  # there is none for time 3
+    end = 3 if stop > 3 else None
+    recorder.record(
+        model.states["state"],
+        schedule=Schedule(interval=lambda _, t: intervals[t], end=end),
+    )
+    recorder.record(model.states["state"], name="other", schedule=Schedule(interval=1))
+    model.run_until(stop)
+    model.stop()
+
+    assert _rows(recorder) == [(0.0, 0), (1.0, 1), (3.0, 3)]
+    assert _rows(recorder, "other")[-1] == (stop, stop)
+
+
+def test_recording_by_hand_after_the_run_replaces_the_last_row():
+    """The model stopped at 0.30000000000000004, which is the recording time 0.3."""
+    model = Drifter()
+    recorder = Recorder(model)
+    recorder.record(model.states["state"], schedule=Schedule(interval=0.1))
+    model.run_until(0.1 + 0.2)
+    model.stop()
+    recorder.record_now()
+
+    assert [time for time, _ in _rows(recorder, field="value")] == [0.0, 0.1, 0.2, 0.3]

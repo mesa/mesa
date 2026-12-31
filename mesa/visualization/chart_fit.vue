@@ -5,7 +5,8 @@
 <script>
 module.exports = {
   mounted() {
-    this.card = this.$el.closest(".vgl-item");
+    // The class of the card in Vue 3 and in Vue 2
+    this.card = this.$el.closest(".vgl-item, .vue-grid-item");
     if (!this.card) {
       return;
     }

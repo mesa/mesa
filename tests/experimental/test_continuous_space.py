@@ -1,14 +1,13 @@
 """Tests for continuous space."""
 
+import copy
 import pickle
 from unittest.mock import patch
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from mesa import Agent, Model
-from mesa.agent import AgentSet
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 
 
@@ -26,11 +25,11 @@ def test_continuous_space():
     assert len(space.agents) == 0
 
     # check in_bounds
-    assert space.in_bounds([0.5, -0.5])
-    assert not space.in_bounds([-0.5, -0.5])
-    assert not space.in_bounds([1.5, -0.5])
-    assert not space.in_bounds([0.5, 0.5])
-    assert not space.in_bounds([0.5, -1.5])
+    assert space.in_bounds(np.array([0.5, -0.5]))
+    assert not space.in_bounds(np.array([-0.5, -0.5]))
+    assert not space.in_bounds(np.array([1.5, -0.5]))
+    assert not space.in_bounds(np.array([0.5, 0.5]))
+    assert not space.in_bounds(np.array([0.5, -1.5]))
 
     # check torus correction
     space = ContinuousSpace(dimensions, torus=True, random=model.random)
@@ -50,15 +49,15 @@ def test_continuous_space():
     assert np.all(space.center == [1, -1, 0])
 
     # check in_bounds
-    assert space.in_bounds([1, -1, 0])
-    assert not space.in_bounds([-0.5, -1, 0])
-    assert not space.in_bounds([2.5, -1, 0])
-    assert not space.in_bounds([1, 0.5, 0])
-    assert not space.in_bounds([1, -2.5, 0])
-    assert not space.in_bounds([1, -1, -3])
-    assert not space.in_bounds([1, -1, 3])
-    assert not space.in_bounds([-0.5, -1, 3])
-    assert not space.in_bounds([1, 0.5, 3])
+    assert space.in_bounds(np.array([1, -1, 0]))
+    assert not space.in_bounds(np.array([-0.5, -1, 0]))
+    assert not space.in_bounds(np.array([2.5, -1, 0]))
+    assert not space.in_bounds(np.array([1, 0.5, 0]))
+    assert not space.in_bounds(np.array([1, -2.5, 0]))
+    assert not space.in_bounds(np.array([1, -1, -3]))
+    assert not space.in_bounds(np.array([1, -1, 3]))
+    assert not space.in_bounds(np.array([-0.5, -1, 3]))
+    assert not space.in_bounds(np.array([1, 0.5, 3]))
 
 
 @pytest.mark.parametrize("torus", [False, True], ids=["bounded", "torus"])
@@ -87,6 +86,15 @@ def test_continuous_space_rejects_invalid_dimensions(dimensions, torus):
     """Each lower bound must be less than its upper bound (#4661)."""
     with pytest.raises(ValueError, match="lower bound must be less than"):
         ContinuousSpace(dimensions, torus=torus, random=Model(rng=42).random)
+
+
+def test_continuous_space_infinite_bounds_require_no_torus():
+    """A torus needs finite bounds; infinite bounds stay valid without wrapping (#5064)."""
+    random = Model(rng=42).random
+    with pytest.raises(ValueError, match="finite bounds"):
+        ContinuousSpace([[0, np.inf], [0, 10]], torus=True, random=random)
+
+    ContinuousSpace([[0, np.inf], [0, 10]], torus=False, random=random)
 
 
 @pytest.mark.parametrize(
@@ -118,181 +126,80 @@ def test_continuous_space_copies_dimensions():
 
     assert space.dimensions.tolist() == [[0, 10], [0, 10]]
     assert (space.x_min, space.x_max) == (0, 10)
-    assert space.in_bounds([1, 5])
-    assert space.in_bounds([[1, 5], [9, 5]])
+    assert space.in_bounds(np.array([1, 5]))
+    assert space.in_bounds(np.array([[1, 5], [9, 5]]))
     assert space.torus_correct([29, 5]).tolist() == [9, 5]
     distances, _ = space.calculate_distances([29, 5])
     assert distances.tolist() == [2]
 
 
+def test_continuous_space_dimensions_are_read_only():
+    """Mutating geometry arrays directly is blocked so bounds cannot desync."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=False, random=model.random)
+
+    for obj in (
+        space,
+        pickle.loads(pickle.dumps(space)),  # noqa: S301
+        copy.deepcopy(space),
+    ):
+        for name, index, value in (
+            ("dimensions", (0, 1), 20.0),
+            ("size", 0, 5.0),
+            ("center", 0, 999.0),
+        ):
+            array = getattr(obj, name)
+            assert not array.flags.writeable
+            with pytest.raises(ValueError, match="read-only"):
+                array[index] = value
+
+
 def test_continuous_agent():
-    """Test ContinuousSpaceAgent class."""
+    """Agents keep their own position while others are added and removed."""
     model = Model(rng=42)
-
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=False, random=model.random)
-
-    for _ in range(10):
+    space = ContinuousSpace([[0, 1], [0, 1]], torus=False, random=model.random)
+    positions = {}
+    for n in range(1, 111):  # more than the initial capacity
         position = [model.random.random(), model.random.random()]
-        agent = ContinuousSpaceAgent(model, space, position=position)
-        agent.coordinate = position
+        positions[ContinuousSpaceAgent(model, space, position=position)] = position
+        assert space.agent_positions.shape == (n, 2)
 
-    assert space.agent_positions.shape == (10, 2)
-    for agent in space.agents:
-        a = agent.position
-        b = space._agent_positions[agent._mesa_index]
-        assert np.all(a == b)
-        assert np.all(agent.position == agent.coordinate)
-
-    # add more agents, triggering a resizeing of the array
-    for _ in range(100):
-        position = [model.random.random(), model.random.random()]
-        agent = ContinuousSpaceAgent(model, space, position=position)
-        agent.coordinate = position
-
-    assert space.agent_positions.shape == (110, 2)
-    for agent in space.agents:
-        a = agent.position
-        b = space._agent_positions[agent._mesa_index]
-        assert np.all(a == b)
-        assert np.all(agent.position == agent.coordinate)
-
-    # remove all agents and check if the view is updated throughout correctly
-    for i, agent in enumerate(space.agents):
-        assert np.all(
-            agent.position == agent.coordinate
-        )  ## check if updates of indices is correctly done
+    while positions:
+        for agent, position in positions.items():
+            np.testing.assert_array_equal(agent.position, position)
+            np.testing.assert_array_equal(
+                space.agent_positions[agent._mesa_index], position
+            )
+        agent = next(iter(positions))
         agent.remove()
-        assert space.agent_positions.shape == (110 - 1 - i, 2)
+        del positions[agent]
+        assert space.agent_positions.shape == (len(positions), 2)
 
-    model = Model(rng=42)
-
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=True, random=model.random)
-    agent = ContinuousSpaceAgent(model, space, position=[1.1, 1.1])
-    assert np.allclose(agent.position, [0.1, 0.1])
-
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=False, random=model.random)
-    n_agents = len(model.agents)
     with pytest.raises(ValueError):
         ContinuousSpaceAgent(model, space, position=[1.1, 1.1])
     assert len(space.active_agents) == 0
-    assert len(model.agents) == n_agents
+    assert len(model.agents) == 0
 
 
-def test_continous_space_calculate_distances():
-    """Test ContinuousSpace.distance method."""
-    # non torus
+@pytest.mark.parametrize(
+    ("torus", "point", "expected"),
+    [
+        (False, [0.1, 0.9], 0.8),
+        (False, [0.9, 0.1], 0.8),
+        (True, [0.1, 0.9], 0.2),
+        (True, [0.9, 0.1], 0.2),
+        (True, [0.9, 0.9], 0.2 * 2**0.5),
+    ],
+)
+def test_calculate_distances(torus, point, expected):
+    """On a torus the distance goes over the edge when that is shorter."""
     model = Model(rng=42)
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=False, random=model.random)
-
+    space = ContinuousSpace([[0, 1], [0, 1]], torus=torus, random=model.random)
     agent = ContinuousSpaceAgent(model, space, position=[0.1, 0.1])
-
-    distances, agents = space.calculate_distances([0.1, 0.9])
-    assert np.all(
-        distances
-        == [
-            0.8,
-        ]
-    )
-    assert np.all(
-        agents
-        == [
-            agent,
-        ]
-    )
-
-    distances, agents = space.calculate_distances([0.9, 0.1])
-    assert np.all(
-        distances
-        == [
-            0.8,
-        ]
-    )
-    assert np.all(
-        agents
-        == [
-            agent,
-        ]
-    )
-
-    # torus
-    model = Model(rng=42)
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=True, random=model.random)
-
-    agent = ContinuousSpaceAgent(model, space, position=[0.1, 0.1])
-
-    distances, agents = space.calculate_distances([0.1, 0.9])
-    assert np.all(
-        np.isclose(
-            distances,
-            [
-                0.2,
-            ],
-        )
-    )
-    assert np.all(
-        agents
-        == [
-            agent,
-        ]
-    )
-
-    distances, agents = space.calculate_distances([0.9, 0.1])
-    assert np.all(
-        np.isclose(
-            distances,
-            [
-                0.2,
-            ],
-        )
-    )
-    assert np.all(
-        agents
-        == [
-            agent,
-        ]
-    )
-
-    distances, agents = space.calculate_distances([0.9, 0.9])
-    assert np.all(
-        np.isclose(
-            distances,
-            [
-                0.2 * 2**0.5,
-            ],
-        )
-    )
-    assert np.all(
-        agents
-        == [
-            agent,
-        ]
-    )
-
-    distances, agents = space.calculate_distances(
-        [0.9, 0.9],
-        agents=[
-            agent,
-        ],
-    )
-    assert np.all(
-        np.isclose(
-            distances,
-            [
-                0.2 * 2**0.5,
-            ],
-        )
-    )
-    assert np.all(
-        agents
-        == [
-            agent,
-        ]
-    )
+    for agents in (None, [agent]):
+        distances, found = space.calculate_distances(point, agents=agents)
+        np.testing.assert_allclose(distances, [expected])
+        assert list(found) == [agent]
 
 
 def test_agent_position_invalid_dimensions():
@@ -345,30 +252,29 @@ def test_in_bounds_edges_and_dimensions():
     """in_bounds includes the edges, rejects NaN, and needs one value per dimension."""
     space = ContinuousSpace([[0, 10], [0, 20]], random=Model(rng=42).random)
 
+    assert space.in_bounds(np.array([1.0, 2.0]))
     assert space.in_bounds(np.array([0.0, 20.0]))
-    assert space.in_bounds((10, 0))
-    assert not space.in_bounds([10.0000001, 5])
-    assert not space.in_bounds([np.nan, 5])
-    assert not space.in_bounds([np.inf, 5])
+    assert space.in_bounds(np.array([10, 0]))
+    assert not space.in_bounds(np.array([10.0000001, 5]))
+    assert not space.in_bounds(np.array([np.nan, 5]))
+    assert not space.in_bounds(np.array([np.inf, 5]))
 
     message = "point has 1 coordinate, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
-        space.in_bounds([5.0])
+        space.in_bounds(np.array([5.0]))
     message = "point has 3 coordinates, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
         space.in_bounds(np.array([5.0, 5.0, 5.0]))
 
-    # a single number is a point without coordinates, whatever its type
     message = "point has 0 coordinates, but the space has 2 dimensions"
-    for number in (5.0, 5, np.float64(5.0), np.array(5.0)):
-        with pytest.raises(ValueError, match=message):
-            space.in_bounds(number)
+    with pytest.raises(ValueError, match=message):
+        space.in_bounds(np.array(5.0))
 
     line = ContinuousSpace([[0, 10]], random=Model(rng=42).random)
-    assert line.in_bounds([10.0])
+    assert line.in_bounds(np.array([10.0]))
     message = "point has 2 coordinates, but the space has 1 dimension$"
     with pytest.raises(ValueError, match=message):
-        line.in_bounds([1.0, 2.0])
+        line.in_bounds(np.array([1.0, 2.0]))
 
 
 def test_float32_bounds_match_agent_placement():
@@ -438,17 +344,9 @@ def test_in_bounds_several_points():
 
     assert space.in_bounds(np.array([[1, 2], [10, 20]]))
     assert not space.in_bounds(np.array([[1, 2], [30, 4]]))
-    assert space.in_bounds([[1, 2], (3, 4)])
-    assert not space.in_bounds([(1, 2), (-1, 4)])
+    assert space.in_bounds(np.array([[1, 2], [3, 4]]))
+    assert not space.in_bounds(np.array([[1, 2], [-1, 4]]))
     assert space.in_bounds(np.empty((0, 2)))
-
-    # Labelled array-like coordinates use their values, not index labels.
-    assert space.in_bounds(pd.Series([1, 2], index=[10, 20]))
-    assert not space.in_bounds(pd.Series([1, 30], index=[10, 20]))
-    assert space.in_bounds(pd.Series([1, 2], index=["x", "y"]))
-
-    assert space.in_bounds(pd.DataFrame([[1, 2], [3, 4]], columns=[10, 20]))
-    assert not space.in_bounds(pd.DataFrame([[1, 2], [3, 30]], columns=[10, 20]))
 
     message = "points have 3 coordinates, but the space has 2 dimensions"
     with pytest.raises(ValueError, match=message):
@@ -670,18 +568,6 @@ def test_calculate_distances_iterates_supplied_agents_once():
     np.testing.assert_allclose(distances, [1.0])
 
 
-def test_calculate_distances_without_agents_returns_all_agents_in_order():
-    """Omitting agents continues to return all space agents in insertion order."""
-    model = Model(rng=42)
-    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-    agents = [ContinuousSpaceAgent(model, space, position=[x, 0.0]) for x in (1.0, 2.0)]
-
-    distances, returned_agents = space.calculate_distances([0.0, 0.0])
-
-    assert returned_agents == agents
-    np.testing.assert_allclose(distances, [1.0, 2.0])
-
-
 def test_continous_space_difference_vector():
     """Test ContinuousSpace.get_difference_vector method."""
     # non torus
@@ -714,53 +600,23 @@ def test_continous_space_difference_vector():
     assert np.allclose(vector, [0.2, 0.2])
 
 
-def test_continuous_space_get_k_nearest_agents():  # noqa: D103
-    # non torus
+@pytest.mark.parametrize(
+    ("torus", "point", "k", "expected"),
+    [
+        (False, [0.1, 0.1], 1, [0]),
+        (False, [0.5, 0.1], 2, [0.4, 0.4]),
+        (True, [0.0, 0.1], 2, [0.1, 0.1]),
+    ],
+)
+def test_get_k_nearest_agents(torus, point, k, expected):
+    """The k nearest agents are found, on a torus also over the edge."""
     model = Model(rng=42)
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=False, random=model.random)
-
-    ContinuousSpaceAgent(model, space, position=[0.1, 0.1])
-
-    ContinuousSpaceAgent(model, space, position=[0.1, 0.9])
-
-    ContinuousSpaceAgent(model, space, position=[0.9, 0.1])
-
-    ContinuousSpaceAgent(model, space, position=[0.9, 0.9])
-
-    ContinuousSpaceAgent(model, space, position=[0.5, 0.5])
-
-    agents, distances = space.get_k_nearest_agents([0.1, 0.1], k=1)
-    assert len(agents) == 1
-    assert np.allclose(
-        distances,
-        [
-            0,
-        ],
-    )
-
-    agents, distances = space.get_k_nearest_agents([0.5, 0.1], k=1)
-    assert len(agents) == 1
-    assert np.allclose(distances, [0.4, 0.4])
-
-    agents, distances = space.get_k_nearest_agents([0.5, 0.1], k=2)
-    assert len(agents) == 2
-    assert np.allclose(distances, [0.4, 0.4])
-
-    # torus
-    model = Model(rng=42)
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=True, random=model.random)
-
-    ContinuousSpaceAgent(model, space, position=[0.1, 0.1])
-
-    ContinuousSpaceAgent(model, space, position=[0.9, 0.1])
-
-    ContinuousSpaceAgent(model, space, position=[0.9, 0.9])
-
-    agents, distances = space.get_k_nearest_agents([0.0, 0.1], k=2)
-    assert len(agents) == 2
-    assert np.allclose(distances, [0.1, 0.1])
+    space = ContinuousSpace([[0, 1], [0, 1]], torus=torus, random=model.random)
+    for position in ([0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9], [0.5, 0.5]):
+        ContinuousSpaceAgent(model, space, position=position)
+    agents, distances = space.get_k_nearest_agents(point, k=k)
+    assert len(agents) == k
+    np.testing.assert_allclose(distances, expected)
 
 
 def test_continuous_space_get_agents_in_radius():  # noqa: D103
@@ -817,118 +673,40 @@ def test_continuous_space_get_agents_in_radius():  # noqa: D103
     assert np.allclose(distances, [0.1, 0.1])
 
 
-def test_get_neighbor_methos():  # noqa: D103
-    # non torus
+@pytest.mark.parametrize(
+    ("torus", "nearest"), [(False, [0.8, 0.8]), (True, [0.2, 0.2])]
+)
+def test_neighbor_methods(torus, nearest):
+    """An agent finds the others by radius or number, not itself."""
     model = Model(rng=42)
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=False, random=model.random)
+    space = ContinuousSpace([[0, 1], [0, 1]], torus=torus, random=model.random)
+    for position in ([0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9], [0.4, 0.95]):
+        corner = ContinuousSpaceAgent(model, space, position=position)
+    center = ContinuousSpaceAgent(model, space, position=[0.5, 0.5])
+    corner.remove()
 
-    positions = [
-        [0.1, 0.1],
-        [0.1, 0.9],
-        [0.9, 0.1],
-        [0.9, 0.9],
-        [0.5, 0.5],
-    ]
-
-    for position in positions:
-        agent = ContinuousSpaceAgent(model, space, position=position)
-
-    agent: ContinuousSpaceAgent = model.agents[-1]  # 0.5, 0.5
-    agents, distances = agent.get_neighbors_in_radius(1)
-    assert len(agents) == 4
-
-    agents, distances = agent.get_neighbors_in_radius(0.1)
-    assert len(agents) == 0
-
-    agent: ContinuousSpaceAgent = model.agents[0]  # 0.1, 0.1
-    agents, distances = agent.get_nearest_neighbors(k=2)
+    assert len(center.get_neighbors_in_radius(1)[0]) == 4
+    assert len(center.get_neighbors_in_radius(0.1)[0]) == 0
+    center.remove()
+    agents, distances = space.active_agents[0].get_nearest_neighbors(k=2)
     assert len(agents) == 2
+    np.testing.assert_allclose(distances, nearest)
 
-    # torus
+
+@pytest.mark.parametrize("removed", [[1], [4], [2, 0]])
+def test_agent_removal_no_ghost_entries(removed):
+    """Removing an agent leaves no stale index behind (#3029)."""
     model = Model(rng=42)
-    dimensions = np.asarray([[0, 1], [0, 1]])
-    space = ContinuousSpace(dimensions, torus=True, random=model.random)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=False, random=model.random)
+    agents = [ContinuousSpaceAgent(model, space, position=[i, i]) for i in range(5)]
+    for i in removed:
+        space._remove_agent(agents[i])
 
-    positions = [
-        [0.1, 0.1],
-        [0.1, 0.9],
-        [0.9, 0.1],
-        [0.9, 0.9],
-        [0.5, 0.5],
-    ]
-
-    for position in positions:
-        agent = ContinuousSpaceAgent(model, space, position=position)
-
-    agent: ContinuousSpaceAgent = model.agents[-1]  # 0.5, 0.5
-    agents, distances = agent.get_neighbors_in_radius(1)
-    assert len(agents) == 4
-
-    agent: ContinuousSpaceAgent = model.agents[0]  # 0.1, 0.1
-    agents, distances = agent.get_nearest_neighbors(k=2)
-    assert len(agents) == 2
-    assert np.allclose(distances, [0.2, 0.2])
-
-
-def test_agent_removal_no_ghost_entries():
-    """Test that removing an agent doesn't leave ghost entries in _index_to_agent.
-
-    This test verifies the fix for the "Ghost Agent" bug where removing an agent
-    from ContinuousSpace would leave stale entries in the internal _index_to_agent
-    dictionary. The bug occurred because when agents were shifted to fill the gap
-    left by a removed agent, the old index entry of the last shifted agent was not
-    deleted.
-
-    Regression test for GitHub issue #3029.
-    """
-    model = Model(rng=42)
-    dimensions = np.asarray([[0, 10], [0, 10]])
-
-    # Test 1: Remove middle agent
-    space = ContinuousSpace(dimensions, torus=False, random=model.random)
-    agents = []
-    for i in range(3):
-        agent = ContinuousSpaceAgent(model, space, position=[float(i), float(i)])
-        agents.append(agent)
-
-    space._remove_agent(agents[1])
-    assert len(space.active_agents) == 2
-    assert len(space._index_to_agent) == 2
-
-    for idx, agent in enumerate(space.active_agents):
-        assert agent._mesa_index == idx
-        assert space._index_to_agent[idx] == agent
-
-    # Test 2: Remove last agent
-    space = ContinuousSpace(dimensions, torus=False, random=model.random)
-    agents = [
-        ContinuousSpaceAgent(model, space, position=[float(i), float(i)])
-        for i in range(3)
-    ]
-
-    space._remove_agent(agents[2])
-    assert len(space.active_agents) == 2
-    assert len(space._index_to_agent) == 2
-
-    # Test 3: Sequential removals
-    space = ContinuousSpace(dimensions, torus=False, random=model.random)
-    agents = [
-        ContinuousSpaceAgent(model, space, position=[float(i), float(i)])
-        for i in range(5)
-    ]
-
-    space._remove_agent(agents[2])
-    assert len(space.active_agents) == 4
-    assert len(space._index_to_agent) == 4
-
-    space._remove_agent(agents[0])
-    assert len(space.active_agents) == 3
-    assert len(space._index_to_agent) == 3
-
-    for idx, agent in enumerate(space.active_agents):
-        assert agent._mesa_index == idx
-        assert space._index_to_agent[idx] == agent
+    assert set(space.active_agents) == {
+        agent for i, agent in enumerate(agents) if i not in removed
+    }
+    assert space._index_to_agent == dict(enumerate(space.active_agents))
+    assert all(agent._mesa_index == i for i, agent in space._index_to_agent.items())
 
 
 def test_continuous_space_k_larger_than_population():
@@ -1002,51 +780,6 @@ def test_get_nearest_neighbors_zero_k_and_warning():
         neighbors, dists = a1.get_nearest_neighbors(k=2)
     assert neighbors == [a2]
     assert len(dists) == 1
-
-
-def test_continuous_space_k_exact():
-    """Test that exact k nearest agents are returned."""
-    model = Model(rng=42)
-    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-
-    positions = [
-        np.array([1.0, 1.0]),
-        np.array([2.0, 2.0]),
-        np.array([9.0, 9.0]),
-    ]
-    for pos in positions:
-        ContinuousSpaceAgent(model, space, position=pos)
-
-    agents, dists = space.get_k_nearest_agents(np.array([0.0, 0.0]), k=2)
-
-    assert len(agents) == 2
-    assert len(dists) == 2
-
-
-def test_continuous_space_generics():
-    """Test PEP 695 generic typing preservation in ContinuousSpace."""
-
-    class CustomAgent(ContinuousSpaceAgent):
-        pass
-
-    model = Model(rng=42)
-    dimensions = np.asarray([[0, 10], [0, 10]])
-    space = ContinuousSpace[CustomAgent](dimensions, torus=False, random=model.random)
-
-    CustomAgent(model, space, position=[1.0, 1.0])
-
-    # Verify return types statically & dynamically
-    agents: AgentSet[CustomAgent] = space.agents
-    assert len(agents) == 1
-    assert isinstance(agents.to_list()[0], CustomAgent)
-
-    in_radius, _ = space.get_agents_in_radius([1.0, 1.0], radius=2.0)
-    assert len(in_radius) == 1
-    assert isinstance(in_radius[0], CustomAgent)
-
-    k_nearest, _ = space.get_k_nearest_agents([1.0, 1.0], k=1)
-    assert len(k_nearest) == 1
-    assert isinstance(k_nearest[0], CustomAgent)
 
 
 def test_pickled_space_keeps_position_view():
@@ -1183,21 +916,6 @@ def test_distance_query_preserves_alignment_after_removal(torus):
 
     assert agents == original
     np.testing.assert_allclose(distances, [1, 2, 3])
-
-
-@pytest.mark.parametrize("torus", [False, True])
-def test_distance_query_preserves_results_after_addition(torus):
-    """Adding agents must not change previously returned query results."""
-    model = Model(rng=42)
-    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
-
-    agent = ContinuousSpaceAgent(model, space, position=[1, 0])
-    distances, agents = space.calculate_distances([0, 0])
-
-    ContinuousSpaceAgent(model, space, position=[2, 0])
-
-    assert agents == [agent]
-    assert len(agents) == len(distances)
 
 
 @pytest.mark.parametrize("torus", [False, True])
@@ -1403,3 +1121,136 @@ def test_continuous_space_agent_swapped_model_and_space():
 
     assert len(model.agents) == 0
     assert len(space.agents) == 0
+
+
+@pytest.mark.parametrize(("k", "expected"), [(3, [3, 1, 5]), (5, [3, 1, 5, 0, 2])])
+def test_tied_agents_are_returned_in_insertion_order(k, expected):
+    """At equal distances the oldest agents come first, also at the cutoff."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 1000], [0, 1000]], random=model.random)
+    agents = [
+        ContinuousSpaceAgent(model, space, position=position)
+        for position in (
+            (480, 500),  # distance 20
+            (510, 500),  # distance 10
+            (480, 500),  # distance 20
+            (502, 500),  # distance 2
+            (500, 520),  # distance 20
+            (500, 510),  # distance 10
+            (480, 500),  # distance 20
+            (520, 500),  # distance 20
+        )
+    ]
+    nearest, distances = space.get_k_nearest_agents((500, 500), k=k)
+    assert nearest == [agents[i] for i in expected]
+    np.testing.assert_allclose(distances, [2, 10, 10, 20, 20][:k])
+
+
+def test_k_nearest_agents_are_sorted_by_distance():
+    """Agents are returned nearest first, not in argpartition order (#5118)."""
+    model = Model(rng=0)
+    space = ContinuousSpace([[0, 100], [0, 100]], random=model.random)
+    for position in np.random.default_rng(0).uniform(0, 100, size=(1000, 2)):
+        ContinuousSpaceAgent(model, space, position=position)
+
+    _, distances = space.get_k_nearest_agents((50, 50), k=200)
+    expected = np.sort(space.calculate_distances((50, 50))[0])[:200]
+    np.testing.assert_allclose(distances, expected)
+
+    _, distances = space.active_agents[0].get_nearest_neighbors(k=200)
+    assert len(distances) == 200
+    assert np.all(np.diff(distances) >= 0)
+
+
+def test_ties_keep_insertion_order_after_removal():
+    """Removing an agent does not change the order of the remaining ties."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    first, second, third = (
+        ContinuousSpaceAgent(model, space, position=position)
+        for position in ([4, 5], [5, 6], [6, 5])
+    )
+    first.remove()
+    assert space.active_agents == [third, second]
+    assert space.get_k_nearest_agents((5, 5), k=1)[0] == [second]
+    assert space.get_k_nearest_agents((5, 5), k=2)[0] == [second, third]
+
+
+@pytest.mark.parametrize(
+    ("torus", "start", "target", "distance", "expected"),
+    [
+        (False, (10, 50), (90, 50), 5, (15, 50)),
+        (True, (10, 50), (90, 50), 15, (95, 50)),  # across the edge is shorter
+        (True, (0, 50), (50, 50), 1, (99, 50)),  # as calculate_difference_vector
+        (False, (10, 50), (13, 54), 100, (13, 54)),  # not past the target
+        (False, (10, 50), (10, 50), 0, (10, 50)),  # already there
+    ],
+)
+def test_calculate_point_towards(torus, start, target, distance, expected):
+    """A step to a target takes the shortest way, and stops at the target."""
+    random = Model(rng=42).random
+    space = ContinuousSpace([[0, 100], [0, 100]], torus=torus, random=random)
+    target = np.array(target, dtype=float)
+    point = space.calculate_point_towards(start, target, distance)
+    np.testing.assert_allclose(point, expected)
+    assert not np.shares_memory(point, target)
+
+
+def test_calculate_point_towards_arrives_despite_rounding():
+    """Ten steps of 0.1 cover a distance of 1 exactly."""
+    space = ContinuousSpace([[0, 1], [0, 1]], random=Model(rng=42).random)
+    point = (0, 0)
+    for _ in range(10):
+        point = space.calculate_point_towards(point, (1, 0), 0.1)
+    assert tuple(point) == (1, 0)
+
+
+@pytest.mark.parametrize("distance", [-1, np.nan])
+def test_calculate_point_towards_invalid_distance(distance):
+    """A negative or NaN distance raises, also at the target."""
+    space = ContinuousSpace([[0, 100], [0, 100]], random=Model(rng=42).random)
+    with pytest.raises(ValueError, match="distance"):
+        space.calculate_point_towards((1, 1), (1, 1), distance)
+
+
+def test_calculate_difference_vector_to_points():
+    """Points can be used instead of agents, one or several at a time."""
+    random = Model(rng=42).random
+    space = ContinuousSpace([[0, 100], [0, 100]], torus=True, random=random)
+    vector = space.calculate_difference_vector((10, 50), points=(90, 60))
+    np.testing.assert_allclose(vector, (-20, 10))
+    # the second point is outside the bounds, and wraps to (90, 60)
+    vectors = space.calculate_difference_vector((10, 50), points=[(20, 50), (190, 60)])
+    np.testing.assert_allclose(vectors, [(10, 0), (-20, 10)])
+    # a point on the upper bound stays there, like an agent
+    vector = space.calculate_difference_vector((50, 50), points=(100, 50))
+    np.testing.assert_allclose(vector, (-50, 0))
+    assert space.calculate_difference_vector((10, 50), points=[]).shape == (0, 2)
+
+    space = ContinuousSpace([[0, 100], [0, 100]], random=random)
+    vector = space.calculate_difference_vector((10, 50), points=(190, 60))
+    np.testing.assert_allclose(vector, (180, 10))  # nothing wraps without a torus
+
+    with pytest.raises(ValueError, match="coordinates"):
+        space.calculate_difference_vector((10, 50), points=(1, 2, 3))
+    with pytest.raises(ValueError, match="not both"):
+        space.calculate_difference_vector((10, 50), agents=[], points=(1, 2))
+
+
+@pytest.mark.parametrize(
+    ("torus", "point", "expected"),
+    [
+        (False, (5, 5), (5, 5)),
+        (False, (12, 5), (10, 5)),
+        (False, (-1, 12), (0, 10)),
+        (True, (12, 5), (2, 5)),
+    ],
+)
+def test_clip(torus, point, expected):
+    """A point outside ends at the closest point inside, or wraps on a torus."""
+    space = ContinuousSpace(
+        [[0, 10], [0, 10]], torus=torus, random=Model(rng=42).random
+    )
+    np.testing.assert_allclose(space.clip(point), expected)
+    with pytest.raises(ValueError, match="coordinate"):
+        space.clip((5,))

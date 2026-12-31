@@ -15,10 +15,28 @@ from weakref import WeakSet
 
 import numpy as np
 
+from mesa.exceptions import SpaceException
+
 
 def _new_cell(base):
     """Allocate a cell without running its constructor, to restore it."""
     return base.__new__(base)
+
+
+def _check_default_value(name: str, default_value: Any, dtype: np.dtype) -> None:
+    """Raise a ValueError if a layer can't hold its default value.
+
+    NumPy itself turns 2.7 into 2, and nan into some integer, without an error.
+    """
+    message = f"The default value {default_value!r} of '{name}' doesn't fit in {dtype}."
+    try:
+        with np.errstate(invalid="ignore"):
+            stored = np.full((), default_value, dtype=dtype)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError(message) from e
+    # A float is rounded to the precision of the layer, which is fine
+    if dtype.kind in "biuSU" and stored != default_value:
+        raise ValueError(message)
 
 
 def _reduce_cell(cell):
@@ -55,6 +73,8 @@ class PropertyLayersMixin:
     property_layers: dict[str, np.ndarray]
     # Tracked separately, so it survives pickling and deepcopy
     _read_only_layers: set[str]
+    # The value that a new cell gets, for the layers that have one
+    _layer_defaults: dict[str, Any]
 
     @property
     def _layer_shape(self) -> tuple[int, ...]:
@@ -107,7 +127,8 @@ class PropertyLayersMixin:
     ) -> np.ndarray:
         """Create a property layer array and attach it to cells.
 
-        The value of a cell is at ``array[cell.layer_index]``.
+        The value of a cell is at ``array[cell.layer_index]``. A cell that is added
+        to a ``Network`` later gets the default value as well.
 
         Change the values of the array to change those of the cells. Another array
         can't take its place.
@@ -116,6 +137,13 @@ class PropertyLayersMixin:
             space.sugar[:] = new_array  # correct, copies the values
             space.sugar += 1            # correct, changes the array itself
             space.sugar = new_array     # raises an AttributeError
+
+        Note:
+            Adding or removing a cell of a ``Network`` makes a new array for every
+            layer. An array that you kept from before, such as the one this method
+            returns, then no longer belongs to the network. Reading it gives old
+            values, and changing it raises a ``ValueError``. In a network whose cells
+            can change, use ``network.sugar`` each time instead of keeping the array.
 
         Only space and cell-class attributes are checked for collisions; a layer
         with the same name as an attribute stored in a custom cell's
@@ -126,20 +154,29 @@ class PropertyLayersMixin:
         """
         array = np.full(self._layer_shape, default_value, dtype=dtype)
         self._attach_property_layer(name, array, read_only=read_only)
+        if np.ndim(default_value) == 0:  # an array gives each cell its own value
+            self._layer_defaults[name] = default_value
         return array
 
     def add_property_layer(
-        self, name: str, array: np.ndarray, read_only: bool = False
+        self,
+        name: str,
+        array: np.ndarray,
+        read_only: bool = False,
+        default_value: Any = None,
     ) -> None:
-        """Attach an existing array as a property layer.
+        """Add a property layer with the values of an existing array.
+
+        The layer is a copy, so a run never changes the array you pass, and you can
+        use it again for the next run.
 
         The value of a cell is at ``array[cell.layer_index]``. The array must have
         the shape of a layer of this space, which is the dimensions of a grid, or
         the number of cells of any other space. It has to be a NumPy array, because
         others can look up a value by a label instead of its position. For a pandas
-        Series in the order of the cells, use ``series.to_numpy(copy=True)``.
+        Series in the order of the cells, use ``series.to_numpy()``.
 
-        Change the values of the array to change those of the cells. Another array
+        Change the values of the layer to change those of the cells. Another array
         can't take its place.
 
             space.sugar[:] = 0          # correct
@@ -147,14 +184,28 @@ class PropertyLayersMixin:
             space.sugar += 1            # correct, changes the array itself
             space.sugar = new_array     # raises an AttributeError
 
+        Note:
+            Adding or removing a cell of a ``Network`` makes a new array for every
+            layer. An array that you already got from the network no longer belongs to
+            it after that. Reading it gives old values, and changing it raises a
+            ``ValueError``. In a network whose cells can change, use ``network.sugar``
+            each time instead of keeping the array.
+
         Only space and cell-class attributes are checked for collisions; a layer
         with the same name as an attribute stored in a custom cell's
         ``__dict__`` will shadow it until the layer is removed.
 
+        Args:
+            name: the name of the layer
+            array: the values of the cells
+            read_only: whether the cells can only read their value
+            default_value: the value for a cell that is added to a ``Network`` later.
+                Without it, adding a cell raises an error. Other spaces don't use it.
+
         Raises:
             TypeError: If the array isn't a NumPy array.
-            ValueError: If the name is already in use, or if the array has another
-                shape.
+            ValueError: If the name is already in use, if the array has another shape,
+                or if the default value doesn't fit in the array.
         """
         if not isinstance(array, np.ndarray):
             raise TypeError(
@@ -166,7 +217,11 @@ class PropertyLayersMixin:
                 f"Array shape {array.shape} does not match {shape}, the shape of the "
                 f"property layers of this {type(self).__name__}."
             )
-        self._attach_property_layer(name, array, read_only=read_only)
+        if default_value is not None:
+            _check_default_value(name, default_value, array.dtype)
+        self._attach_property_layer(name, array.copy(), read_only=read_only)
+        if default_value is not None:
+            self._layer_defaults[name] = default_value
 
     def remove_property_layer(self, name: str) -> None:
         """Remove a property_layer and its space and cell attributes.
@@ -188,6 +243,7 @@ class PropertyLayersMixin:
         delattr(self.cell_klass, name)
         self.cell_klass.property_layers.discard(name)
         self._read_only_layers.discard(name)
+        self._layer_defaults.pop(name, None)
 
     def get_neighborhood_mask(
         self, coordinate: Any, include_center: bool = True, radius: int = 1
@@ -229,6 +285,34 @@ class PropertyLayersMixin:
         if read_only:
             self._read_only_layers.add(name)
         self._set_layer_accessor(name)
+
+    def _layers_with_new_cell(self) -> dict[str, np.ndarray]:
+        """Return new arrays for all layers, with a default value for one more cell.
+
+        This changes nothing yet, so it can raise before the cell is added.
+        """
+        missing = self.property_layers.keys() - self._layer_defaults.keys()
+        if missing:
+            raise SpaceException(
+                f"The property layers {sorted(missing)} have no default value for the "
+                "new cell. Set one when you make the layer, for example with "
+                "add_property_layer(name, array, default_value=0)."
+            )
+        return {
+            name: np.concatenate(
+                [array, np.full(1, self._layer_defaults[name], dtype=array.dtype)]
+            )
+            for name, array in self.property_layers.items()
+        }
+
+    def _replace_layers(self, layers: dict[str, np.ndarray]) -> None:
+        """Let new arrays take the place of those of the layers, and tell the cells."""
+        for name, array in layers.items():
+            # So that changing an array someone kept raises, instead of doing nothing
+            self.property_layers[name].flags.writeable = False
+            self.property_layers[name] = array
+            self.__dict__[name] = array  # __setattr__ protects it from users
+            self._set_layer_accessor(name)
 
     def _set_layer_accessor(self, name: str) -> None:
         """Let the cells of this space read, and unless read-only write, a layer."""

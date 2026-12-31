@@ -21,14 +21,16 @@ combining agent-based modeling with event scheduling.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import logging
 import math
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import IntEnum, auto
 from heapq import heapify, heappop, heappush, nsmallest
+from numbers import Real
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
@@ -115,6 +117,16 @@ def _warn_callable_collected(name: str, what: str) -> None:
     )
 
 
+def _raise_locked() -> None:
+    """Refuse a change of a locked event list."""
+    raise RuntimeError(
+        "Events can't be added, canceled, popped or cleared while TIME_ADVANCING is "
+        "sent. A handler of TIME_ADVANCING may read and record the state and may stop the "
+        "model. To change the model, schedule an event at another moment. Create a new "
+        "model after this error, because the change that caused it can be half done."
+    )
+
+
 class Priority(IntEnum):
     """Enumeration of priority levels."""
 
@@ -129,11 +141,14 @@ class Event:
     The callable is wrapped using weakref, so there is no need to explicitly cancel event if e.g., an agent
     is removed from the simulation.
 
+    The time, priority and unique_id decide the place of the event in the event list,
+    so they are read-only. To move an event, cancel it and schedule a new one.
+
     Attributes:
-        time (float): The simulation time of the event
+        time (float): The simulation time of the event (read-only)
         fn (Callable): The function to execute for this event
-        priority (Priority): The priority of the event
-        unique_id (int) the unique identifier of the event
+        priority (int): The value of the priority of the event (read-only)
+        unique_id (int) the unique identifier of the event (read-only)
         function_args list[Any]: Argument for the function
         function_kwargs dict[str, Any]: Keyword arguments for the function
 
@@ -162,6 +177,18 @@ class Event:
     def CANCELED(self) -> bool:  # noqa: D102
         return self._canceled
 
+    @property
+    def time(self) -> int | float:  # noqa: D102
+        return self._time
+
+    @property
+    def priority(self) -> int:  # noqa: D102
+        return self._priority
+
+    @property
+    def unique_id(self) -> int:  # noqa: D102
+        return self._unique_id
+
     def __init__(
         self,
         time: int | float,
@@ -181,8 +208,8 @@ class Event:
         """
         super().__init__()
         check_time(time)
-        self.time = time
-        self.priority = priority.value
+        self._time = time
+        self._priority = priority.value
         self._canceled = False
 
         weak_ref_fn = create_callable_reference(function)
@@ -190,7 +217,7 @@ class Event:
         self.fn = weak_ref_fn
         self._agent_owned, self._fn_name, self._agent_ref = _track_owner(function)
 
-        self.unique_id = next(self._ids)
+        self._unique_id = next(self._ids)
         self.function_args = function_args if function_args else []
         self.function_kwargs = function_kwargs if function_kwargs else {}
 
@@ -234,8 +261,8 @@ class Event:
             return
 
         owner = self._owner() if self._owner is not None else None
-        if owner is not None and owner._lock_message is not None:
-            raise RuntimeError(owner._lock_message)
+        if owner is not None and owner._locked:
+            _raise_locked()
 
         self._canceled = True
         self.fn = None
@@ -247,11 +274,11 @@ class Event:
 
     def __lt__(self, other: Event) -> bool:
         """Define a total ordering for events to be used by the heapq."""
-        if self.time != other.time:
-            return self.time < other.time
-        if self.priority != other.priority:
-            return self.priority < other.priority
-        return self.unique_id < other.unique_id
+        if self._time != other._time:
+            return self._time < other._time
+        if self._priority != other._priority:
+            return self._priority < other._priority
+        return self._unique_id < other._unique_id
 
     def __getstate__(self) -> dict[str, Any]:
         """Prepare state for pickling."""
@@ -289,15 +316,29 @@ class Event:
 class Schedule:
     """Defines when something should happen repeatedly.
 
+    A schedule can be used for a recurring event, for recording a state, and for
+    clearing a table. A schedule can't be changed once created, so it can be used
+    more than once.
+
+    Without a ``start``, a schedule counts from the moment you use it. Recording a
+    state and clearing a table begin right away, so that you also have the state at
+    that moment. A recurring event begins one interval later. So if you use
+    ``interval=5`` at time 7, a state is recorded at 7, 12, 17, and so on, and a
+    recurring event runs at 12, 17, 22, and so on.
+
     Attributes:
-        interval: Time between executions (fixed value or callable returning value).
-            Must be finite and > 0.
-        start: Absolute time to begin (None = use current model time + interval)
+        interval: Time between executions, which must be finite and > 0. This is a
+            number, or a callable that is called with the model and the time of an
+            execution, and returns the time until the next one. For a recurring
+            event that time is ``model.time``. When a schedule is used to record or
+            clear data it can be later, so use the time and not ``model.time``.
+        start: Absolute time to begin (None = see above). It can't be in the past
+            when the schedule is used.
         end: Absolute time to stop (None = no end)
-        count: Maximum executions (None = unlimited)
+        count: Maximum number of times (None = unlimited)
     """
 
-    interval: float | int | Callable[[Model], float | int] = 1.0
+    interval: float | int | Callable[[Model, float], float | int] = 1.0
     start: float | None = None
     end: float | None = None
     count: int | None = None
@@ -324,8 +365,26 @@ class Schedule:
             )
 
 
+def check_start(schedule: Schedule, now: float, tolerance: float = 0) -> None:
+    """Raise ValueError if the schedule has a start that lies before ``now``.
+
+    A schedule doesn't know the model, so this is checked when it is used. A start
+    that is at most ``tolerance`` before ``now`` is accepted.
+    """
+    if schedule.start is not None and schedule.start < now - tolerance:
+        raise ValueError(
+            f"Cannot start a schedule in the past. "
+            f"Start time is {schedule.start}, current time is {now}"
+        )
+
+
 def check_interval(interval: float | int) -> float | int:
-    """Return the interval, or raise ValueError unless it is finite and > 0."""
+    """Return the interval, or raise an error unless it is a finite number > 0."""
+    if not isinstance(interval, Real):
+        raise TypeError(
+            f"Schedule interval must be a number, or a function that returns one, "
+            f"got {interval!r}"
+        )
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError(f"Schedule interval must be finite and > 0, got {interval}")
     return interval
@@ -375,7 +434,8 @@ class EventGenerator:
         to the caller. After a callback raises, the generator continues as
         if the callback had returned, and the call counts toward
         ``schedule.count``. If computing the next time raises, the generator
-        becomes FAILED.
+        becomes FAILED unless the interval callable paused, canceled, or
+        rescheduled it.
 
     """
 
@@ -450,7 +510,7 @@ class EventGenerator:
     def _get_interval(self) -> float | int:
         """Get the next interval value."""
         if callable(self.schedule.interval):
-            return check_interval(self.schedule.interval(self.model))
+            return check_interval(self.schedule.interval(self.model, self.model.time))
         return self.schedule.interval
 
     def _count_used_up(self) -> bool:
@@ -544,7 +604,8 @@ class EventGenerator:
 
         Raises:
             Exception: Whatever computing the interval raised; the generator
-                is then FAILED.
+                is then FAILED unless the interval callable paused, canceled,
+                or rescheduled it.
         """
         if self.schedule.end is not None and self.model.time >= self.schedule.end:
             self._end(EventGeneratorState.FINISHED)
@@ -552,7 +613,11 @@ class EventGenerator:
         try:
             next_time = self.model.time + self._get_interval()
         except Exception:
-            self._end(EventGeneratorState.FAILED)
+            if (
+                self._state is EventGeneratorState.ACTIVE
+                and self._current_event is None
+            ):
+                self._end(EventGeneratorState.FAILED)
             raise
         if (
             self._state is not EventGeneratorState.ACTIVE
@@ -607,13 +672,8 @@ class EventGenerator:
                 f"create a new one with model.schedule_recurring()."
             )
 
-        if self.schedule.start is not None and self.schedule.start < self.model.time:
-            raise ValueError(
-                f"Cannot start recurring schedule in the past. "
-                f"Start time is {self.schedule.start}, current time is {self.model.time}"
-            )
+        check_start(self.schedule, self.model.time)
 
-        self.model._event_list._check_unlocked()
         self.model._check_not_stopped()
         self._state = EventGeneratorState.ACTIVE
         self.model._event_generators.add(self)
@@ -636,7 +696,6 @@ class EventGenerator:
         """
         if self._state is not EventGeneratorState.ACTIVE:
             return False
-        self.model._event_list._check_unlocked()
 
         self._state = EventGeneratorState.PAUSED
         if self._current_event is not None:
@@ -661,7 +720,9 @@ class EventGenerator:
                 started by the model.
             RuntimeError: If the model has been stopped.
             Exception: Whatever a callable interval raised, or ValueError if
-                it returned an invalid interval; the generator is then FAILED.
+                it returned an invalid interval; the generator is then FAILED
+                unless the interval callable paused, canceled, or rescheduled
+                it.
         """
         if self._state is EventGeneratorState.ACTIVE:
             return False
@@ -670,7 +731,6 @@ class EventGenerator:
                 f"Cannot resume a generator in {self._state.name} state; only "
                 f"a PAUSED generator can be resumed."
             )
-        self.model._event_list._check_unlocked()
         self.model._check_not_stopped()
         if self._count_used_up():
             self._end(EventGeneratorState.FINISHED)
@@ -691,7 +751,6 @@ class EventGenerator:
             EventGeneratorState.FAILED,
         ):
             return False
-        self.model._event_list._check_unlocked()
         self._end(EventGeneratorState.CANCELED)
         return True
 
@@ -744,9 +803,7 @@ class EventList:
 
     COMPACTION_RATIO: float = 0.25
 
-    # While set, adding, canceling or clearing events raises a RuntimeError with
-    # this message. The model sets it while it sends TIME_ADVANCING.
-    _lock_message: str | None = None
+    _locked: bool = False
 
     def __init__(self):
         """Initialize an event list."""
@@ -761,7 +818,7 @@ class EventList:
         state = self.__dict__.copy()
         state["_self_ref"] = None  # Weak references cannot be pickled
         # A copy made while TIME_ADVANCING is sent is not itself sending it
-        state.pop("_lock_message", None)
+        state.pop("_locked", None)
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -791,10 +848,8 @@ class EventList:
             RuntimeError: If the event list is locked.
 
         """
-        # checked inline rather than with _check_unlocked, since this runs for
-        # every scheduled event
-        if self._lock_message is not None:
-            raise RuntimeError(self._lock_message)
+        if self._locked:
+            _raise_locked()
         if event.CANCELED:
             raise ValueError(
                 "Cannot add a canceled event to an event list. Cancellation is "
@@ -810,10 +865,18 @@ class EventList:
         event._owner = self._self_ref
         heappush(self._events, event)
 
-    def _check_unlocked(self) -> None:
-        """Raise if the event list is locked."""
-        if self._lock_message is not None:
-            raise RuntimeError(self._lock_message)
+    @contextlib.contextmanager
+    def lock(self) -> Iterator[None]:
+        """Refuse to add, cancel, pop or clear events inside the ``with`` block.
+
+        Only the event list checks this. Something that changes its own state before
+        it changes an event, such as an EventGenerator, can be left halfway.
+        """
+        self._locked = True
+        try:
+            yield
+        finally:
+            self._locked = False
 
     def _on_cancellation(self) -> None:
         """Record a canceled event, compacting the heap once they dominate it.
@@ -860,7 +923,13 @@ class EventList:
         return nsmallest(n, (e for e in events if not e.CANCELED))
 
     def pop_event(self) -> Event:
-        """Pop the first element from the event list."""
+        """Pop the first element from the event list.
+
+        Raises:
+            RuntimeError: If the event list is locked.
+        """
+        if self._locked:
+            _raise_locked()
         while self._events:
             event = heappop(self._events)
 
@@ -925,7 +994,8 @@ class EventList:
         Raises:
             RuntimeError: If the event list is locked.
         """
-        self._check_unlocked()
+        if self._locked:
+            _raise_locked()
         # Detach the events, so a later cancel() is not counted against this list.
         for event in self._events:
             event._owner = None

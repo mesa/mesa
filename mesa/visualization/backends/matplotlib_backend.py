@@ -9,6 +9,7 @@ from dataclasses import fields
 
 import numpy as np
 from matplotlib import pyplot as plt
+from matplotlib.artist import Artist
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PolyCollection
 from matplotlib.colors import (
@@ -22,7 +23,6 @@ from matplotlib.colors import (
 )
 from matplotlib.figure import Figure
 from matplotlib.markers import MarkerStyle
-from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from PIL import Image
 
 import mesa
@@ -38,6 +38,8 @@ from mesa.visualization.backends.abstract_renderer import (
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
+Network = mesa.discrete_space.Network
+VoronoiGrid = mesa.discrete_space.VoronoiGrid
 
 
 CORRECTION_FACTOR_MARKER_ZOOM = 0.01
@@ -130,6 +132,44 @@ def _coerce_color_array(value: list) -> np.ndarray:
         return arr
 
 
+class _ImageMarkers(Artist):
+    """An image at many positions, resized once per drawing and not once per agent."""
+
+    def __init__(self, image, zoom, positions):
+        super().__init__()
+        self.image = image
+        self.zoom = zoom
+        self.positions = positions
+
+    def get_size(self):
+        """Return the width and height of one marker in pixels."""
+        # In points, as for the size of regular markers
+        scale = self.zoom * self.get_figure(root=True).dpi / 72
+        return tuple(max(1, round(side * scale)) for side in self.image.size)
+
+    def draw(self, renderer):
+        """Draw the image centered on each position."""
+        if not self.get_visible():
+            return
+        size = np.array(self.get_size())
+        # Vector formats such as SVG draw images at a higher resolution
+        pixel_size = np.rint(size * renderer.get_image_magnification()).astype(int)
+        resized = self.image.resize(pixel_size, Image.Resampling.LANCZOS)
+        pixels = np.array(resized)[::-1]  # renderers start at the bottom row
+        # Agg ignores the alpha of the graphics context for images
+        if self.get_alpha() is not None:
+            pixels[..., 3] = np.rint(pixels[..., 3] * self.get_alpha())
+
+        gc = renderer.new_gc()
+        self._set_gc_clip(gc)
+        corners = self.axes.transData.transform(self.positions) - size / 2
+        # Agg crashes on positions that aren't finite
+        for x, y in np.rint(corners[np.isfinite(corners).all(axis=1)]):
+            renderer.draw_image(gc, x, y, pixels)
+        gc.restore()
+        self.stale = False
+
+
 class MatplotlibBackend(AbstractRenderer):
     """Matplotlib-based renderer for Mesa spaces.
 
@@ -172,6 +212,22 @@ class MatplotlibBackend(AbstractRenderer):
             if artist in self._drawn_artists:
                 artist.remove()
         self._drawn_artists.clear()
+
+    def _draw_colorbar(self, norm, cmap, label, uniform_color):
+        """Draw a colorbar, in a single color if all values are equal."""
+        ticks = None
+        if norm.vmin == norm.vmax:
+            # Colorbar expands equal limits in place, so give it its own norm.
+            ticks = [norm.vmin]
+            norm = Normalize(norm.vmin, norm.vmin)
+            cmap = ListedColormap([uniform_color])
+        mappable = ScalarMappable(norm=norm, cmap=cmap)
+        mappable.set_array([])
+        cbar = self.ax.get_figure().colorbar(
+            mappable, ax=self.ax, label=label, ticks=ticks
+        )
+        self._active_colorbars.append(cbar)
+        return cbar
 
     def _remove_colorbars(self):
         """Remove the colorbars and give the axes their space back."""
@@ -299,7 +355,7 @@ class MatplotlibBackend(AbstractRenderer):
         bbox = ax.get_window_extent().transformed(
             ax.get_figure().dpi_scale_trans.inverted()
         )
-        # In points, because OffsetImage draws a pixel of the image as one point
+        # In points, because _ImageMarkers draws a pixel of the image as one point
         width, height = bbox.width * 72, bbox.height * 72
 
         xr = ax.get_xlim()
@@ -487,24 +543,16 @@ class MatplotlibBackend(AbstractRenderer):
             for key in ("colorizer", "cmap", "norm", "vmin", "vmax"):
                 kwargs.pop(key, None)
             if colorbar:
-                ticks = None
-                if numeric_color_norm.vmin == numeric_color_norm.vmax:
-                    # Colorbar expands equal limits in place. Keep the scatter's
-                    # norm intact and show its mapped color across the whole bar.
-                    value = numeric_color_norm.vmin
-                    color = mapped[np.argmax(np.isfinite(numeric_values))]
-                    mappable = ScalarMappable(
-                        norm=Normalize(value, value), cmap=ListedColormap([color])
-                    )
-                    ticks = [value]
-                else:
-                    mappable = ScalarMappable(
-                        norm=numeric_color_norm, cmap=numeric_color_map
-                    )
-                self._active_colorbars.append(
-                    self.ax.get_figure().colorbar(
-                        mappable, ax=self.ax, label=colorbar_label or "", ticks=ticks
-                    )
+                uniform_color = (
+                    mapped[np.argmax(np.isfinite(numeric_values))]
+                    if numeric_color_norm.vmin == numeric_color_norm.vmax
+                    else None
+                )
+                self._draw_colorbar(
+                    numeric_color_norm,
+                    numeric_color_map,
+                    colorbar_label or "",
+                    uniform_color,
                 )
         elif colorbar:
             warnings.warn(
@@ -519,22 +567,21 @@ class MatplotlibBackend(AbstractRenderer):
             # colorbar has to be there already
             self.ax.get_figure().draw_without_rendering()
 
-        # AnnotationBbox only accepts properties it has a setter for, while
+        # An artist only accepts properties it has a setter for, while
         # arguments such as cmap are meant for scatter
         image_kwargs = {
             key: value
             for key, value in kwargs.items()
-            if callable(getattr(AnnotationBbox, f"set_{key}", None))
+            if callable(getattr(_ImageMarkers, f"set_{key}", None))
         }
 
         for mark in image_markers:
             if mark not in image_cache:
-                image = Image.open(mark)
+                image = Image.open(mark).convert("RGBA")
                 base_zoom = self._get_zoom_factor(self.ax, image)
                 image_cache[mark] = {
                     "image": image,
                     "base_zoom": base_zoom,
-                    "offset_images": {},
                 }
 
             cache_entry = image_cache[mark]
@@ -543,6 +590,9 @@ class MatplotlibBackend(AbstractRenderer):
             unique_sizes = np.unique(msize[mask_marker])
 
             for m_size in unique_sizes:
+                zoom = cache_entry["base_zoom"] * m_size
+                if zoom == 0:
+                    continue
                 size_marker_mask = mask_marker & (msize == m_size)
 
                 unique_zorders = np.unique(zorder[size_marker_mask])
@@ -550,34 +600,20 @@ class MatplotlibBackend(AbstractRenderer):
 
                 for z_order in unique_zorders:
                     for m_alpha in unique_alphas:
-                        cache_key = (m_size, m_alpha)
-
-                        if cache_key not in cache_entry["offset_images"]:
-                            im = OffsetImage(
-                                cache_entry["image"],
-                                zoom=cache_entry["base_zoom"] * m_size,
-                                alpha=m_alpha,
-                            )
-                            im.image.axes = self.ax
-                            cache_entry["offset_images"][cache_key] = im
-
-                        im = cache_entry["offset_images"][cache_key]
-
                         final_mask = (
                             (zorder == z_order) & (malpha == m_alpha) & size_marker_mask
                         )
-                        positions = loc[final_mask]
-
-                        for x, y in positions:
-                            ab = AnnotationBbox(
-                                im,
-                                (x, y),
-                                frameon=False,
-                                pad=0.0,
-                                zorder=z_order,
-                                **image_kwargs,
-                            )
-                            self._drawn_artists.add(self.ax.add_artist(ab))
+                        if not final_mask.any():
+                            continue
+                        markers = _ImageMarkers(
+                            cache_entry["image"],
+                            zoom,
+                            loc[final_mask],
+                        )
+                        markers.set(
+                            **image_kwargs | {"zorder": z_order, "alpha": m_alpha}
+                        )
+                        self._drawn_artists.add(self.ax.add_artist(markers))
 
         # scatter takes a single marker, so agents are drawn together and then each
         # gets the path of its own marker. It colors filled and unfilled markers
@@ -677,24 +713,28 @@ class MatplotlibBackend(AbstractRenderer):
 
         return self.ax
 
-    def draw_property_layer(self, space, property_layers, property_layer_portrayal):
+    def draw_property_layer(
+        self, space, property_layers, property_layer_portrayal, node_size=300
+    ):
         """Draw property layers using matplotlib backend.
 
         Args:
             space: The Mesa space object.
             property_layers (dict): Dictionary of property layers to visualize.
             property_layer_portrayal (Callable): Function that returns PropertyLayerStyle.
+            node_size: The size of the nodes of a network.
 
         Returns:
             tuple: (matplotlib.axes.Axes, colorbar), where colorbar is None if no
             property layer is drawn or no colorbar is created.
         """
-        if not isinstance(space, OrthogonalGrid | HexGrid):
+        if not isinstance(space, OrthogonalGrid | HexGrid | VoronoiGrid | Network):
             raise NotImplementedError(
                 f"Property Layer visualization not implemented for {type(space)}"
             )
 
         cbar = None
+        is_first = True
         # Draw each layer
         for layer_name, layer in property_layers.items():
             if layer_name == "empty":
@@ -708,10 +748,11 @@ class MatplotlibBackend(AbstractRenderer):
             data = layer.astype(float) if layer.dtype == bool else layer
 
             # Check dimensions
-            if (space.width, space.height) != data.shape:
+            shape = self._get_layer_shape(space)
+            if data.shape != shape:
                 warnings.warn(
                     f"Layer {layer_name} dimensions ({data.shape}) "
-                    f"don't match space dimensions ({space.width}, {space.height})",
+                    f"don't match space dimensions {shape}",
                     UserWarning,
                     stacklevel=2,
                 )
@@ -758,9 +799,8 @@ class MatplotlibBackend(AbstractRenderer):
                     )
                 self._drawn_artists.add(image)
             else:
-                hexagons = self.space_drawer.hexagons
                 norm = Normalize(vmin=vmin, vmax=vmax)
-                # hexagons follow space.all_cells, which is x-major like data
+                # one value per cell, in the order of space.all_cells
                 colors = data.ravel()
 
                 if color:
@@ -772,17 +812,38 @@ class MatplotlibBackend(AbstractRenderer):
                     rgba_colors = cmap(norm(np.ma.masked_invalid(colors)))
                     rgba_colors[..., 3] *= alpha
 
-                collection = PolyCollection(hexagons, facecolors=rgba_colors, zorder=-1)
-                self._drawn_artists.add(self.ax.add_collection(collection))
+                if isinstance(space, Network):
+                    positions = list(self.space_drawer.pos.values())
+                    draw_nodes = functools.partial(
+                        self.ax.scatter,
+                        [position[0] for position in positions],
+                        [position[1] for position in positions],
+                        s=node_size,
+                        edgecolors="gray",  # keeps a node with a light color visible
+                        linewidths=1,
+                        zorder=0.75,  # on top of the nodes, and below the agents
+                    )
+                    if is_first:
+                        # so the default color of the nodes doesn't shine through
+                        blank = draw_nodes(facecolors=[self.ax.get_facecolor()])
+                        self._drawn_artists.add(blank)
+                    collection = draw_nodes(facecolors=rgba_colors)
+                else:
+                    collection = self.ax.add_collection(
+                        PolyCollection(
+                            self._get_cell_polygons(), facecolors=rgba_colors, zorder=-1
+                        )
+                    )
+                self._drawn_artists.add(collection)
+            is_first = False
 
             # Add colorbar if requested
             if portrayal.colorbar:
-                norm = Normalize(vmin=vmin, vmax=vmax)
-                sm = ScalarMappable(norm=norm, cmap=cmap)
-                sm.set_array([])
                 label = portrayal.colorbar_label
-                cbar = self.ax.get_figure().colorbar(
-                    sm, ax=self.ax, label=layer_name if label is None else label
+                cbar = self._draw_colorbar(
+                    Normalize(vmin=vmin, vmax=vmax),
+                    cmap,
+                    layer_name if label is None else label,
+                    cmap(0.0),
                 )
-                self._active_colorbars.append(cbar)
         return self.ax, cbar

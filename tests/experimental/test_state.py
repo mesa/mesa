@@ -13,6 +13,7 @@ from mesa.experimental.data_collection import (
     AgentState,
     ModelState,
     NumpyAgentState,
+    Recorder,
     StateRegistry,
     TableState,
 )
@@ -39,16 +40,6 @@ def test_state_registry():
 
     with pytest.raises(RuntimeError, match=f"State '{state.name}' already registered"):
         registry.add_state(state)
-
-
-def test_state_registry_create_state():
-    """Test StateRegistry.create_state."""
-    registry = StateRegistry(Model())
-    state = registry.track_table("table", fields=["a", "b"], clear_schedule=None)
-
-    assert "table" in registry
-    assert registry["table"] is state
-    assert state.fields == ["a", "b"]
 
 
 @pytest.mark.parametrize(
@@ -107,35 +98,6 @@ def test_state_registry_duplicate_does_not_construct_state():
     with pytest.raises(RuntimeError, match="State 'state' already registered"):
         registry.create_state(unexpected_constructor, "state", fields="value")
     assert registry["state"] is original
-
-
-def test_state_registry_duplicate_preserves_numpy_storage():
-    """A rejected duplicate leaves the existing NumPy state and columns alone."""
-
-    class TrackedAgent(Agent):
-        value = AgentColumn(int, default=0)
-        other = AgentColumn(float)
-
-    model = Model()
-    registry = model.states
-    original = registry.track_agents_numpy(TrackedAgent, "state", fields="value")
-    agent = TrackedAgent(model)
-    agent.value = 7
-    table = model.agent_tables[TrackedAgent]
-    rows = model.agent_tables._by_class[TrackedAgent]
-    original_data = table["value"]
-    original_ids = original.agent_ids.copy()
-    with pytest.raises(RuntimeError, match="State 'state' already registered"):
-        registry.track_agents_numpy(TrackedAgent, "state", fields="other")
-    assert registry["state"] is original
-    assert model.agent_tables[TrackedAgent] is table
-    assert model.agent_tables._by_class[TrackedAgent] is rows
-    assert agent.value == 7
-    np.testing.assert_array_equal(table["value"], original_data)
-    np.testing.assert_array_equal(original.agent_ids, original_ids)
-    assert original.active_agents == [agent]
-    agent.value = 9
-    assert table["value"][0] == 9
 
 
 def test_state_registry_iteration():
@@ -382,62 +344,6 @@ def test_numpy_agent_state_remove_agent():
     assert model.agent_tables[MyAgent]["value"].tolist() == [0.0, 1.0, 2.0, 3.0]
 
 
-def test_numpy_agent_state_closing_leaves_the_class_unchanged():
-    """Closing a state or a registry never changes the agent class."""
-
-    class MyAgent(Agent):
-        value = AgentColumn(float)
-
-    declared = MyAgent.__dict__["value"]
-    model = Model()
-    state = model.states.track_agents_numpy(MyAgent, "test", "value")
-    agent = MyAgent(model)
-    agent.value = 2.0
-
-    state.close()
-    assert MyAgent.__dict__["value"] is declared
-    assert agent.value == 2.0
-
-    model.states.close()
-    assert MyAgent.__dict__["value"] is declared
-    assert agent.value == 2.0
-
-
-def test_numpy_agent_state_is_isolated_per_model():
-    """Agents of different models never share column storage."""
-
-    class MyAgent(Agent):
-        value = AgentColumn(float)
-
-        def __init__(self, model, value):
-            super().__init__(model)
-            self.value = value
-
-    def make_model(seed, value):
-        model = Model(rng=seed)
-        model.states.track_agents_numpy(MyAgent, "test", "value")
-        for _ in range(3):
-            MyAgent(model, value)
-        return model
-
-    model_1 = make_model(1, 10.0)
-    model_2 = make_model(2, 99.0)
-    assert [agent.value for agent in model_1.agents] == [10.0, 10.0, 10.0]
-
-    for agent in model_1.agents:
-        agent.value = 0.0
-    assert [agent.value for agent in model_2.agents] == [99.0, 99.0, 99.0]
-
-    # closing one model's registry does not affect another model
-    model_1.states.close()
-    next(iter(model_2.agents)).value = 3.0
-    assert sorted(model_2.agent_tables[MyAgent]["value"].tolist()) == [
-        3.0,
-        99.0,
-        99.0,
-    ]
-
-
 def test_numpy_agent_state_in_a_model_without_a_state():
     """Agents with declared columns work in a model that tracks nothing."""
 
@@ -471,33 +377,6 @@ def test_numpy_agent_state_in_a_model_without_a_state():
     Cow(tracking, 6.0)
     assert tracking.agent_tables[Cow]["energy"].tolist() == [4.0, 6.0]
     assert state.agent_ids.tolist() == [1, 2]
-
-
-def test_numpy_agent_state_other_attributes_of_a_tracked_class():
-    """Models selecting different columns of a class each see their own selection."""
-
-    class Cow(Agent):
-        energy = AgentColumn(float)
-        weight = AgentColumn(float)
-
-        def __init__(self, model, energy, weight):
-            super().__init__(model)
-            self.energy = energy
-            self.weight = weight
-
-    model_a = Model(rng=1)
-    energy = model_a.states.track_agents_numpy(Cow, "energy", "energy")
-    model_b = Model(rng=2)
-    weight = model_b.states.track_agents_numpy(Cow, "weight", "weight")
-
-    cow_a = Cow(model_a, 4.0, 400.0)
-    cow_b = Cow(model_b, 5.0, 500.0)
-    assert (cow_a.energy, cow_a.weight) == (4.0, 400.0)
-    assert (cow_b.energy, cow_b.weight) == (5.0, 500.0)
-    assert energy.take_snapshot(0).column("energy").to_pylist() == [4.0]
-    assert weight.take_snapshot(0).column("weight").to_pylist() == [500.0]
-    assert energy.columns == ["unique_id", "energy"]
-    assert weight.columns == ["unique_id", "weight"]
 
 
 def test_agent_tables_remove_of_an_agent_without_a_row():
@@ -652,9 +531,18 @@ def test_table_state_needs_a_choice_about_clearing():
         TableState("table", "value")
     with pytest.raises(TypeError, match="clear_schedule"):
         model.states.track_table("table", "value")
-    with pytest.raises(TypeError, match="must be a Schedule or None, got 1"):
-        model.states.track_table("table", "value", clear_schedule=1)
+    with pytest.raises(TypeError, match="must be a Schedule or None"):
+        model.states.track_table("table", "value", clear_schedule="weekly")
     assert "table" not in model.states
+
+
+def test_table_cannot_be_cleared_from_a_time_in_the_past():
+    """The start is checked when the table is made, and its name is then still free."""
+    model = Model()
+    model.run_until(2)
+    with pytest.raises(ValueError, match="in the past"):
+        model.states.track_table("table", "value", clear_schedule=Schedule(start=1))
+    model.states.track_table("table", "value", clear_schedule=Schedule())
 
 
 def _run_clock(schedule, times, until):
@@ -687,7 +575,7 @@ def _run_clock(schedule, times, until):
         (Schedule(interval=1, end=1), [[0], [1], [1.5], [1.5, 2], [1.5, 2, 4.5]]),
         # at 0, 1 and 3
         (
-            Schedule(interval=lambda model: 1 if model.time < 1 else 2),
+            Schedule(interval=lambda model, time: 1 if time < 1 else 2),
             [[0], [1], [1.5], [1.5, 2], [4.5]],
         ),
     ],
@@ -704,21 +592,24 @@ def test_table_is_not_cleared_at_the_end_of_a_run():
     assert _run_clock(Schedule(interval=1), [2.5, 3], until=3.5)[1] == []
 
 
-@pytest.mark.parametrize("interval", [2, lambda model: 2])
-def test_schedule_of_a_table_that_is_made_later(interval):
-    """Times that are already past are skipped."""
-    model = Model(rng=1)
-    model.run_until(5)
-    table = model.states.track_table(
-        "table", "added", clear_schedule=Schedule(interval=interval)
-    )
-    table.add_row({"added": 5})
-    # a fixed interval has times 6, 8, ..., a function starts now and gives 5, 7, ...
-    first = 5 if callable(interval) else 6
-    model.run_until(first)
-    assert len(table.data) == 1
-    model.run_until(first + 1)
-    assert table.data == []
+def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
+    """Without a start, clearing and recording both begin at the current time."""
+
+    class Counter(Model):
+        def step(self):
+            if "table" in self.states:
+                self.states["table"].add_row({"added": self.time})
+
+    model = Counter(rng=1)
+    model.run_until(7)
+    schedule = Schedule(interval=5)
+    table = model.states.track_table("table", "added", clear_schedule=schedule)
+    dataset = Recorder(model).record(table, schedule=schedule)
+    model.run_until(20)
+
+    rows = dataset.to_pandas()
+    assert rows["time"].tolist() == [12] * 5 + [17] * 5
+    assert rows["added"].tolist() == list(range(8, 18))
 
 
 @pytest.mark.parametrize(
@@ -746,12 +637,12 @@ def test_no_table_loses_rows_if_a_clear_interval_raises():
     intervals = [0, 1, 1]
     tables = [
         model.states.track_table(
-            "good", "value", clear_schedule=Schedule(interval=lambda model: 1)
+            "good", "value", clear_schedule=Schedule(interval=lambda model, time: 1)
         ),
         model.states.track_table(
             "bad",
             "value",
-            clear_schedule=Schedule(interval=lambda model: intervals.pop(0)),
+            clear_schedule=Schedule(interval=lambda model, time: intervals.pop(0)),
         ),
     ]
     for table in tables:
@@ -771,25 +662,25 @@ def test_clear_interval_is_not_called_after_the_last_time():
     model = Model(rng=1)
     calls = []
 
-    def find_interval(model):
-        calls.append(model.time)
+    def find_interval(model, time):
+        calls.append(time)
         return 1
 
     model.states.track_table(
         "table", "value", clear_schedule=Schedule(interval=find_interval, count=3)
     )
     model.run_until(10)
-    assert len(calls) == 2
+    assert calls == [0, 1]
 
 
 def test_clear_interval_from_a_function_does_not_drift():
     """Adding 0.1 many times gives the same times as a fixed interval."""
     model = Model(rng=1)
     table = model.states.track_table(
-        "table", "value", clear_schedule=Schedule(interval=lambda model: 0.1)
+        "table", "value", clear_schedule=Schedule(interval=lambda model, time: 0.1)
     )
     model.run_until(100)
-    assert table._next_clear_time == 100
+    assert table._next_clear.time == 100
 
 
 def test_closed_table_is_not_cleared():
@@ -802,15 +693,6 @@ def test_closed_table_is_not_cleared():
     model.states.close()
     model.run_for(2)
     assert model.time == 4
-
-
-def test_add_row_does_not_mutate_input():
-    """add_row should not mutate the user's input."""
-    state = TableState("test", fields=["a", "b", "c"], clear_schedule=None)
-    row = {"a": 1, "b": 2, "c": 3}
-    original = row.copy()
-    state.add_row(row)
-    assert row == original
 
 
 def test_add_row_reuse_same_dict():

@@ -28,10 +28,10 @@ model_params = {
     },
     "n": {
         "type": "SliderInt",
-        "value": 50,
+        "value": 100,
         "label": "Number of agents:",
         "min": 10,
-        "max": 100,
+        "max": 200,
         "step": 1,
     },
     "width": 10,
@@ -39,35 +39,31 @@ model_params = {
 }
 
 
-model = BoltzmannWealth(
-    scenario=BoltzmannScenario(
-        rng=42,
-        n=50,
-        width=10,
-        height=10,
-    )
-)
+def create_model(**params):
+    return BoltzmannWealth(scenario=BoltzmannScenario(**params))
+
 
 # The SpaceRenderer is responsible for drawing the model's space and agents.
 # It builds the visualization in layers, first drawing the grid structure,
 # and then drawing the agents on top. It uses a specified backend
 # (like "altair" or "matplotlib") for creating the plots.
+def create_renderer(model):
+    return (
+        SpaceRenderer(model, backend="altair")
+        .setup_structure(  # To customize the grid appearance.
+            color="black", linestyle="--", alpha=0.3
+        )
+        .setup_agents(  # Color by wealth, with a colorbar to read it from.
+            agent_portrayal,
+            cmap="viridis",
+            vmin=0,
+            vmax=10,
+            colorbar=True,
+            colorbar_label="Wealth",
+        )
+        .render()
+    )
 
-renderer = (
-    SpaceRenderer(model, backend="altair")
-    .setup_structure(  # To customize the grid appearance.
-        color="black", linestyle="--", alpha=0.3
-    )
-    .setup_agents(  # Color by wealth, with a colorbar to read it from.
-        agent_portrayal,
-        cmap="viridis",
-        vmin=0,
-        vmax=10,
-        colorbar=True,
-        colorbar_label="Wealth",
-    )
-)
-renderer.render()
 
 # Creates a line plot component from the model's "Gini" datacollector.
 GiniPlot = make_plot_component("Gini")
@@ -75,8 +71,8 @@ GiniPlot = make_plot_component("Gini")
 # The SolaraViz page combines the model, renderer, and components into a web interface.
 # To run the visualization, save this code as app.py and run `solara run app.py`
 page = SolaraViz(
-    model,
-    renderer,
+    create_model,
+    create_renderer,
     components=[GiniPlot],
     model_params=model_params,
     name="Boltzmann Wealth Model",
