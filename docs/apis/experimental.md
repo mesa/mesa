@@ -320,6 +320,46 @@ A rate is a number, so it doesn't follow the attributes it was calculated from. 
    :members:
 ```
 
+## Resources
+
+A `Resource` is something with a limited number of places, such as a room with beds or a charging station. Agents request a place, and wait in its queue when it's full.
+
+```python
+from mesa import Agent, Model
+from mesa.experimental.resources import Resource
+
+
+class Car(Agent):
+    def __init__(self, model):
+        super().__init__(model)
+        self.claim = model.chargers.request(self, self.charge)
+        self.giving_up = model.schedule_event(self.remove, after=20)
+
+    def charge(self):
+        self.giving_up.cancel()
+        self.model.schedule_event(self.remove, after=30)
+
+
+model = Model()
+model.chargers = Resource(model, capacity=2)
+Car.create_agents(model, 5)
+model.run_for(100)
+model.chargers.waits  # [(0.0, True), (0.0, True), (20.0, False), ...]
+```
+
+`request` returns a claim. `claim.release()` gives up the place, or leaves the queue if the agent is still waiting. Removing an agent releases its claims, so here a car that leaves makes room for the next one.
+
+The callback runs as an event at the time the agent gets its place, so it can use `self.claim`. Claims with a higher `priority` go first, but don't take a place that's already in use.
+
+An agent that needs places in several resources can request the next one in the callback of the first. Let all agents request them in the same order, or they can end up waiting for each other forever.
+
+If the places are people who make their own choices, such as doctors who take breaks, make them agents instead.
+
+```{eval-rst}
+.. automodule:: experimental.resources
+   :members:
+```
+
 ## Signals
 
 Signals let objects react to changes in other objects. Declare an `Observable` as a class attribute of a `HasEmitters` subclass; assigning a new value to it emits a signal to every subscribed handler. `ObservableList` does the same for a list and also signals changes made in place, and `computed_property` derives a cached value from observables.
