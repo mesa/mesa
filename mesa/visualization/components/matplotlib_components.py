@@ -37,6 +37,8 @@ def make_mpl_plot_component(
         secondary_y: Measure(s) to draw on their own y-axis on the right.
         schedule: When the plot records the state, such as ``Schedule(interval=10)``.
             Without it, every time unit.
+            If the run stops between two of these times, the plot doesn't have its
+            final state.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
@@ -87,6 +89,8 @@ def PlotMatplotlib(
         secondary_y: Measure(s) to draw on their own y-axis on the right.
         schedule: When the plot records the state, such as ``Schedule(interval=10)``.
             Without it, every time unit.
+            If the run stops between two of these times, the plot doesn't have its
+            final state.
 
     Returns:
         solara.FigureMatplotlib: A component for rendering the plot.

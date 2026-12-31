@@ -145,14 +145,24 @@ def test_plot_records_on_its_schedule():
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_make_plot_component_passes_schedule_on(backend):
-    """The page starts recording with the schedule given to the component."""
+def test_plot_draws_the_times_of_its_schedule(backend):
+    """The page records and draws the state at the times of the schedule."""
     model = _Counter()
+    drawn = []
+
+    def keep(plot):
+        drawn.append(plot)
+        return plot
+
     component, _ = make_plot_component(
-        "count", backend=backend, schedule=Schedule(interval=5)
+        "count", backend=backend, post_process=keep, schedule=Schedule(interval=5)
     )
     component.connect(model)
     model.run_for(11)
+    solara.render(component(model), handle_error=False)[1].close()
 
-    data, _ = get_plot_data(model, "count", schedule=Schedule(interval=5))
-    assert list(data.index) == [0, 5, 10]
+    if backend == "matplotlib":
+        times = drawn[0].lines[0].get_xdata()
+    else:
+        times = drawn[0].data["Time"]
+    assert list(times) == [0, 5, 10]

@@ -44,6 +44,8 @@ def make_plot_component(
             ``"Grass"`` if there is a lot more grass than there are animals.
         schedule: When the plot records the state, such as ``Schedule(interval=10)``.
             Without it, every time unit.
+            If the run stops between two of these times, the plot doesn't have its
+            final state.
         plot_drawing_kwargs: additional keyword arguments to pass onto the backend specific function for making a plotting component
 
     Returns:
