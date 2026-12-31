@@ -16,11 +16,12 @@ from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection.agent_columns import (
     AgentTables,
     _check_rows,
+    _read_columns,
     declared_columns,
 )
 from mesa.experimental.data_collection.schedule_times import (
     ScheduleTime,
-    convert_to_schedule,
+    check_schedule,
     skip_times_before,
     start_schedule,
 )
@@ -424,10 +425,12 @@ class AgentState[A: Agent](_AttributeState):
         return [dict(zip(columns, self._collector(agent))) for agent in self.agents]
 
     def _collect_columns(self) -> dict[str, Any]:
-        rows = [self._collector(agent) for agent in self.agents]
-        if not rows:
-            return dict.fromkeys(self.columns, ())
-        return dict(zip(self.columns, zip(*rows)))
+        agents = list(self.agents)
+        columns = _read_columns(agents, self._attributes)
+        for name in self.columns:
+            if name not in columns:
+                columns[name] = list(map(operator.attrgetter(name), agents))
+        return columns
 
     def close(self):
         """Close the state."""
@@ -517,15 +520,15 @@ class TableState(BaseState):
         clear_schedule: the :class:`~mesa.time.Schedule` for clearing the table, or
             None to keep the rows until the model removes them. With None, every
             recording holds the whole table again, so use a schedule for events such
-            as trades or deaths. If you only need an interval, give the number. It
-            has no default, because either choice gives wrong data for some tables.
+            as trades or deaths. It has no default, because either choice gives
+            wrong data for some tables.
         schema: the types of the fields, see :class:`BaseState`
 
     Examples:
         Record every death once::
 
             deaths = model.states.track_table(
-                "deaths", ["agent_id", "cause"], clear_schedule=1
+                "deaths", ["agent_id", "cause"], clear_schedule=Schedule(interval=1)
             )
             recorder.record(deaths)
 
@@ -554,12 +557,12 @@ class TableState(BaseState):
         name,
         fields: str | list[str] | None = None,
         *,
-        clear_schedule: Schedule | float | None,
+        clear_schedule: Schedule | None,
         schema: SchemaLike | None = None,
     ):
         """Init."""
         if clear_schedule is not None:
-            clear_schedule = convert_to_schedule(clear_schedule, "clear_schedule")
+            check_schedule(clear_schedule, "clear_schedule")
         super().__init__(name, fields=fields, schema=schema)
         self.fields = self._attributes
         self.rows = []
@@ -904,7 +907,7 @@ class StateRegistry:
         name: str,
         fields: str | list[str] | None = None,
         *,
-        clear_schedule: Schedule | float | None,
+        clear_schedule: Schedule | None,
         schema: SchemaLike | None = None,
     ) -> TableState:
         """Create a table to which the model adds rows itself.

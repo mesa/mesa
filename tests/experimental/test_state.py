@@ -233,6 +233,47 @@ def test_agent_state():
     assert state.agents is None
 
 
+@pytest.mark.parametrize("case", ["one class", "subclass", "no columns", "other dtype"])
+def test_agent_state_with_agent_columns(case):
+    """Fields in an AgentColumn are recorded with the values of the agents."""
+
+    class Animal(Agent):
+        energy = AgentColumn(float)
+        age = AgentColumn(int, default=0)
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.energy = self.random.choice([1.5, 2.5, np.nan])
+            self.age = self.random.randrange(9)
+            self.name = f"animal {self.unique_id}"
+
+    class Wolf(Animal):
+        pack = AgentColumn(int, default=1)
+
+    class Tree(Agent):
+        energy, age, name = 0.5, 3, "tree"
+
+    class Robot(Agent):
+        energy = AgentColumn(np.float32, default=0.1)
+        age = AgentColumn(np.int8, default=1)
+        name = "robot"
+
+    model = Model(rng=42)
+    Animal.create_agents(model, 10)
+    second = {"subclass": Wolf, "no columns": Tree, "other dtype": Robot}
+    second.get(case, Animal).create_agents(model, 10)
+    agents = model.agents.shuffle().select(lambda agent: agent.unique_id % 3)
+    state = AgentState("agents", agents, fields=["energy", "name", "age"])
+
+    removed = agents.to_list()[0]  # it stays in the set, without a row
+    for _ in range(2):
+        snapshot = state.take_snapshot(model.time).to_pydict()
+        for field in state.columns:
+            values = [getattr(agent, field) for agent in agents]
+            assert snapshot[field] == [None if v != v else v for v in values]
+        removed.remove()
+
+
 def test_numpy_agent_state():
     """Test NumpyAgentState over declared columns."""
 
@@ -531,7 +572,7 @@ def test_table_state_needs_a_choice_about_clearing():
         TableState("table", "value")
     with pytest.raises(TypeError, match="clear_schedule"):
         model.states.track_table("table", "value")
-    with pytest.raises(TypeError, match="must be a Schedule, a number, or None"):
+    with pytest.raises(TypeError, match="must be a Schedule or None"):
         model.states.track_table("table", "value", clear_schedule="weekly")
     assert "table" not in model.states
 
@@ -602,8 +643,9 @@ def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
 
     model = Counter(rng=1)
     model.run_until(7)
-    table = model.states.track_table("table", "added", clear_schedule=5)
-    dataset = Recorder(model).record(table, schedule=5)
+    schedule = Schedule(interval=5)
+    table = model.states.track_table("table", "added", clear_schedule=schedule)
+    dataset = Recorder(model).record(table, schedule=schedule)
     model.run_until(20)
 
     rows = dataset.to_pandas()

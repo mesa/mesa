@@ -23,7 +23,6 @@ from mesa.experimental.mesa_signals import (
     HasEmitters,
     ModelSignals,
     Observable,
-    emit,
 )
 from mesa.experimental.scenarios import Scenario
 from mesa.mesa_logging import create_module_logger, method_logger
@@ -127,12 +126,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     """
 
-    # Signals the model sends with notify() rather than through @emit
     emitted_signals: ClassVar[dict[str, set[ModelSignals]]] = {
-        "model": {ModelSignals.TIME_ADVANCING, ModelSignals.RUN_ENDED}
+        "agents": {ModelSignals.AGENT_ADDED, ModelSignals.AGENT_REMOVED},
+        "model": {ModelSignals.TIME_ADVANCING, ModelSignals.RUN_ENDED},
     }
 
-    # fixme how can we declare that "agents" is observable?
     time = _ModelTime(fallback_value=0.0)
 
     def __init_subclass__(cls, **kwargs):
@@ -499,7 +497,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if callback not in self._agent_removal_callbacks:
             self._agent_removal_callbacks.append(callback)
 
-    @emit("agents", ModelSignals.AGENT_ADDED)
     def register_agent(self, agent: A):
         """Register the agent with the model.
 
@@ -535,7 +532,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 extra={"model_time": self.time},
             )
 
-    @emit("agents", ModelSignals.AGENT_REMOVED)
+        self.notify("agents", ModelSignals.AGENT_ADDED, args=(agent,))
+
     def deregister_agent(self, agent: A):
         """Deregister the agent with the model.
 
@@ -562,6 +560,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         if self._agent_removal_callbacks:
             for callback in tuple(self._agent_removal_callbacks):
                 callback(agent)
+
+        self.notify("agents", ModelSignals.AGENT_REMOVED, args=(agent,))
 
     def step(self) -> None:
         """A single step. Fill in here."""

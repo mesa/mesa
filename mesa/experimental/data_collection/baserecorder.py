@@ -40,7 +40,7 @@ import pyarrow as pa
 from mesa.experimental.data_collection.schedule_times import (
     TIME_TOLERANCE,
     ScheduleTime,
-    convert_to_schedule,
+    check_schedule,
     find_due_times,
     start_schedule,
 )
@@ -52,6 +52,8 @@ if TYPE_CHECKING:
     from mesa import Model
 
     from .state import State
+
+_EVERY_TIME_UNIT = Schedule(interval=1)
 
 
 def check_dataset_name(name: str, used_names: Iterable[str] = ()) -> None:
@@ -222,7 +224,7 @@ class BaseRecorder(ABC):
         state: State,
         *,
         name: str | None = None,
-        schedule: Schedule | float | None = 1,
+        schedule: Schedule | None = _EVERY_TIME_UNIT,
         repeat_unchanged: bool = True,
     ) -> Dataset:
         """Record a state from now on, and return the dataset with its history.
@@ -244,14 +246,13 @@ class BaseRecorder(ABC):
         Args:
             state: the state to record
             name: the name of the dataset. Without one, it gets the name of the state.
-            schedule: when to record the state. If you only need an interval, give
-                the number, so ``5`` is the same as ``Schedule(interval=5)``. Without
-                a ``start``, the first time is the current time. The default is every
-                time unit. Use None to only record the state when you call
-                ``record_now()``. If the interval is a function, use the time that it
-                is given and not ``model.time``, because a recording time often lies
-                between two events. It should not draw from ``model.random``, because
-                recording then changes the results of the model.
+            schedule: when to record the state. Without a ``start``, the first time
+                is the current time. The default is every time unit. Use None to only
+                record the state when you call ``record_now()``. If the interval is a
+                function, use the time that it is given and not ``model.time``,
+                because a recording time often lies between two events. It should not
+                draw from ``model.random``, because recording then changes the
+                results of the model.
             repeat_unchanged: what to do when several recording times fall between
                 two events. The state doesn't change between events, so these times
                 all have the same state. With True (the default) each of them is
@@ -269,8 +270,8 @@ class BaseRecorder(ABC):
             the recorded dataset
 
         Raises:
-            TypeError: if ``schedule`` is not a Schedule, a number, or None, or the
-                name is not a string
+            TypeError: if ``schedule`` is not a Schedule or None, or the name is not
+                a string
             ValueError: if the schedule starts in the past, ``repeat_unchanged`` is
                 False without a schedule, the state is not one of the states of this
                 model, the name can't be used, this recorder already has a dataset
@@ -281,7 +282,7 @@ class BaseRecorder(ABC):
         Examples:
             Record a state every 5 time units::
 
-                wealth = recorder.record(wealth_state, schedule=5)
+                wealth = recorder.record(wealth_state, schedule=Schedule(interval=5))
                 model.run_for(100)
                 model.stop()  # records time 100 too, because it is a multiple of 5
                 wealth.to_pandas()
@@ -289,7 +290,9 @@ class BaseRecorder(ABC):
             Record the same state every day and every month::
 
                 daily = recorder.record(wealth_state)
-                monthly = recorder.record(wealth_state, name="monthly", schedule=30)
+                monthly = recorder.record(
+                    wealth_state, name="monthly", schedule=Schedule(interval=30)
+                )
 
             Record every 5 time units, from time 100 up to and including 500::
 
@@ -319,7 +322,7 @@ class BaseRecorder(ABC):
                 )
             following = ScheduleTime(0, None)
         else:
-            schedule = convert_to_schedule(schedule, "schedule")
+            check_schedule(schedule, "schedule")
             schedule, following = start_schedule(schedule, self.model.time)
 
         self._check_state(state)
