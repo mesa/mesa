@@ -318,7 +318,8 @@ class Schedule:
 
     A schedule can be used for a recurring event, for recording a state, and for
     clearing a table. A schedule can't be changed once created, so it can be used
-    more than once.
+    more than once. If you only need an interval, you can give the number instead, so
+    ``schedule=5`` is the same as ``schedule=Schedule(interval=5)``.
 
     Without a ``start``, a schedule counts from the moment you use it. Recording a
     state and clearing a table begin right away, so that you also have the state at
@@ -363,6 +364,19 @@ class Schedule:
             raise ValueError(
                 f"Schedule start ({self.start}) cannot be after end ({self.end})"
             )
+
+
+def convert_to_schedule(value: Any, argument: str = "schedule") -> Schedule:
+    """Return a Schedule as it is, and a number as a Schedule with that interval.
+
+    Raises:
+        TypeError: if the value is something else. ``argument`` is its name.
+    """
+    if isinstance(value, Schedule):
+        return value
+    if isinstance(value, Real):
+        return Schedule(interval=value)
+    raise TypeError(f"{argument} must be a Schedule or a number, got {value!r}")
 
 
 def check_start(schedule: Schedule, now: float, tolerance: float = 0) -> None:
@@ -443,7 +457,7 @@ class EventGenerator:
         self,
         model: Model,
         function: Callable[..., None],
-        schedule: Schedule,
+        schedule: Schedule | float,
         priority: Priority = Priority.DEFAULT,
         function_args: list[Any] | None = None,
         function_kwargs: dict[str, Any] | None = None,
@@ -453,7 +467,7 @@ class EventGenerator:
         Args:
             model: The model this generator belongs to
             function: The callable to execute for each generated event
-            schedule: The Schedule defining timing
+            schedule: The Schedule defining timing, or a number for its interval
             priority: Priority level for generated events
             function_args: Positional arguments passed to every call
             function_kwargs: Keyword arguments passed to every call
@@ -461,7 +475,7 @@ class EventGenerator:
         self.model = model
         self.function = create_callable_reference(function)
         self._agent_owned, self._fn_name, self._agent_ref = _track_owner(function)
-        self.schedule = schedule
+        self.schedule = convert_to_schedule(schedule)
         self.priority = priority
         self.function_args = function_args if function_args else []
         self.function_kwargs = function_kwargs if function_kwargs else {}

@@ -25,12 +25,10 @@ This namespace contains experimental features. These are under development, and 
 A state, such as a `ModelState` or `AgentState`, describes what can be observed, and `take_snapshot` captures it at one moment as an Arrow record batch. A recorder stores these snapshots over time. Its `record` method returns a `Dataset`, which holds the recorded history of one state:
 
 ```python
-from mesa.time import Schedule
-
 wealth_state = model.states.track_agents(model.agents, "wealth", "wealth")
 
 recorder = Recorder(model)
-wealth = recorder.record(wealth_state, schedule=Schedule(interval=5))
+wealth = recorder.record(wealth_state, schedule=5)
 
 model.run_for(100)
 model.stop()
@@ -47,9 +45,7 @@ A state can be recorded more than once. Each recording gives its own dataset. A 
 
 ```python
 daily = recorder.record(wealth_state)
-monthly = recorder.record(
-    wealth_state, name="monthly_wealth", schedule=Schedule(interval=30)
-)
+monthly = recorder.record(wealth_state, name="monthly_wealth", schedule=30)
 ```
 
 The name of a dataset is also the name of its file or table, in a recorder that writes to files or a database. So `record` raises an error for a name that doesn't follow these rules:
@@ -106,9 +102,11 @@ model.states.track_model(
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `Schedule` decides when a recorder records a state. Without one, the state is recorded every time unit. This records it every 5 time units, from time 100 up to and including 500:
+A schedule decides when a recorder records a state. Without one, the state is recorded every time unit. If you only need another interval, give the number, such as `schedule=5`. For anything else, use a `Schedule`. This records a state every 5 time units, from time 100 up to and including 500:
 
 ```python
+from mesa.time import Schedule
+
 recorder.record(wealth_state, schedule=Schedule(interval=5, start=100, end=500))
 ```
 
@@ -145,7 +143,7 @@ A `TableState` is for data that the model collects itself, such as trades or dea
 ```python
 # Every death is recorded once, because the table is cleared after each recording
 deaths = model.states.track_table(
-    "deaths", ["agent_id", "cause"], clear_schedule=Schedule(interval=1)
+    "deaths", ["agent_id", "cause"], clear_schedule=1
 )
 deaths.add_row({"agent_id": agent.unique_id, "cause": "hunger"})
 recorder.record(deaths)
@@ -178,7 +176,7 @@ Mesa can't check that the schedules are the same, because other combinations can
 
 - If a table is recorded more often than it is cleared, the same rows are recorded again.
 - If it is recorded less often, rows are cleared before they are recorded, so they are lost.
-- If the interval is the same but the start is different, rows are lost as well. If the table above is made at time 0 with `clear_schedule=Schedule(interval=7)`, it is cleared at 28, 35, and 42. The rows from 31 to 35 are then gone before the recording at 37.
+- If the interval is the same but the start is different, rows are lost as well. If the table above is made at time 0 with `clear_schedule=7`, it is cleared at 28, 35, and 42. The rows from 31 to 35 are then gone before the recording at 37.
 - If the interval is a function, it has to give the same answer for the same time. The table and the recorder each call it, so with random intervals they get different times.
 
 You can also clear a table by hand each time you have recorded it, for example in `step`. Then record it by hand as well, with `schedule=None`. With a schedule, the recorder would record the same time again once time moves on, and replace the rows by an empty table:
@@ -220,7 +218,7 @@ The first row, at time 0, is written when time first advances, not when the reco
 To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them. Use `schedule=None` for a dataset that should only be recorded in this way:
 
 ```python
-recorder.record(wealth_state, schedule=Schedule(interval=7))
+recorder.record(wealth_state, schedule=7)
 recorder.record(wealth_state, name="peaks", schedule=None)
 
 model.run_until(31)
@@ -298,7 +296,7 @@ To record a value, use the attribute that holds the `ContinuousValue` as the fie
 
 ```python
 energy = model.states.track_agents(model.agents, "energy", "energy")
-recorder.record(energy, schedule=Schedule(interval=0.5))
+recorder.record(energy, schedule=0.5)
 ```
 
 Don't record `"energy.value"`, or a property that uses it. That is read at the current model time, which is the time of the last event, so it gives an old value for the recording times after that. The same holds for a property that uses `model.time`. If something changes between events, use a `ContinuousValue` for it. Calculate what follows from it afterwards.

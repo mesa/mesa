@@ -725,9 +725,9 @@ class TestEventGeneratorStart:
         fn.assert_called_once()
 
     def test_start_without_schedule_start(self, setup):
-        """Test start defaults to now + interval when schedule.start is None."""
+        """Without a start, or with a number, the first event is one interval from now."""
         model, fn = setup
-        model.schedule_recurring(fn, Schedule(interval=2.0))
+        model.schedule_recurring(fn, schedule=2.0)
 
         model.run_for(1.9)
         fn.assert_not_called()
@@ -743,6 +743,12 @@ class TestEventGeneratorStart:
         with pytest.raises(ValueError, match="in the past"):
             model.schedule_recurring(fn, Schedule(interval=1.0, start=1.0))
         assert model._event_generators == generators
+
+    def test_schedule_of_another_type_raises(self, setup):
+        """The error comes at once, and not when the first event is due."""
+        model, fn = setup
+        with pytest.raises(TypeError, match="must be a Schedule or a number"):
+            model.schedule_recurring(fn, schedule="weekly")
 
     def test_starts_once(self, setup):
         """A generator runs one schedule; a fresh run is a new generator."""

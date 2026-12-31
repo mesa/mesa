@@ -706,7 +706,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     def schedule_recurring(
         self,
         function: Callable,
-        schedule: Schedule,
+        schedule: Schedule | float,
         priority: Priority = Priority.DEFAULT,
         *,
         function_args: list[Any] | None = None,
@@ -716,7 +716,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Args:
             function: The callable to execute repeatedly
-            schedule: The Schedule defining when events occur
+            schedule: The Schedule defining when events occur. If you only need an
+                interval, give the number, so ``5`` is the same as
+                ``Schedule(interval=5)``.
             priority: Priority level for generated events
             function_args: Positional arguments passed to every call
             function_kwargs: Keyword arguments passed to every call
@@ -725,6 +727,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             The EventGenerator, which can be paused, resumed or canceled.
 
         Raises:
+            TypeError: If the schedule is not a Schedule or a number.
             ValueError: If the schedule start time is in the past, or if nothing
                 else keeps the function alive (e.g., an inline functools.partial).
             RuntimeError: If the model has been stopped.

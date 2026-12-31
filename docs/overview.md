@@ -200,7 +200,7 @@ event.cancel()
 # Schedule recurring events
 from mesa.time import Schedule
 
-model.schedule_recurring(func, Schedule(interval=10))            # Every 10 time units
+model.schedule_recurring(func, schedule=10)                      # Every 10 time units
 model.schedule_recurring(func, Schedule(interval=10, start=0))   # Starting immediately
 model.schedule_recurring(func, Schedule(interval=1.0, count=10)) # Limited to 10 executions
 
