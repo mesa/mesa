@@ -16,6 +16,7 @@ from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection.agent_columns import (
     AgentTables,
     _check_rows,
+    _read_columns,
     declared_columns,
 )
 from mesa.experimental.data_collection.schedule_times import (
@@ -424,10 +425,12 @@ class AgentState[A: Agent](_AttributeState):
         return [dict(zip(columns, self._collector(agent))) for agent in self.agents]
 
     def _collect_columns(self) -> dict[str, Any]:
-        rows = [self._collector(agent) for agent in self.agents]
-        if not rows:
-            return dict.fromkeys(self.columns, ())
-        return dict(zip(self.columns, zip(*rows)))
+        agents = list(self.agents)
+        columns = _read_columns(agents, self._attributes)
+        for name in self.columns:
+            if name not in columns:
+                columns[name] = list(map(operator.attrgetter(name), agents))
+        return columns
 
     def close(self):
         """Close the state."""
