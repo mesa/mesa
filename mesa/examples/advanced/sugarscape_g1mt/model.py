@@ -67,6 +67,7 @@ class SugarscapeG1mt(mesa.Model):
         self.grid = OrthogonalVonNeumannGrid(
             (self.width, self.height), torus=False, random=self.random
         )
+        self.states.track_model("market", ["price", "price_spread", "n_traders"])
         # initiate datacollector
         self.datacollector = mesa.DataCollector(
             model_reporters={

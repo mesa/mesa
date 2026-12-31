@@ -303,6 +303,7 @@ class MyModel(mesa.Model):
     def __init__(self, n_agents):
         super().__init__()
         # ... (model initialization code)
+        self.states.track_model("age", "mean_age")
         self.datacollector = mesa.DataCollector(
             model_reporters={"mean_age": "mean_age"},
             agent_reporters={"age": "age"}
@@ -379,7 +380,7 @@ def create_renderer(model):
 page = SolaraViz(
     create_model,
     create_renderer,
-    components=[make_plot_component("mean_age")],
+    components=[make_plot_component("age")],
     model_params=model_params,
 )
 page

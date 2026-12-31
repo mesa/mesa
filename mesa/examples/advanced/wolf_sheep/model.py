@@ -92,6 +92,7 @@ class WolfSheep(Model):
         if self.grass:
             model_reporters["Grass"] = "n_grass"
 
+        self.states.track_model("population", list(model_reporters.values()))
         self.datacollector = DataCollector(model_reporters)
 
         # Create sheep:

@@ -12,8 +12,7 @@ import pandas as pd
 import solara
 from matplotlib.colors import to_hex
 
-from mesa.experimental.data_collection import ModelState
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.experimental.data_collection import ModelState, Recorder
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -201,69 +200,44 @@ def split_measures(measures, secondary_y) -> tuple[list, list]:
     return left, [m for m in measures if m in chosen]
 
 
-class PlotData:
-    """The values of model attributes over time, for a plot.
+def get_plot_data(
+    model: Model, state: str, measure: str | Iterable[str] | None = None
+) -> tuple[pd.DataFrame, str | Iterable[str]]:
+    """Return the recorded history of a state of the model, and what to plot of it.
 
-    It takes a snapshot each time before the model's time moves on.
-    """
-
-    def __init__(self, model: Model, attributes: tuple[str, ...]):
-        """Take the first snapshot, and one for every later time.
-
-        Args:
-            model: The model to plot.
-            attributes: The names of the model attributes, which are numbers.
-        """
-        self._model = model
-        # Without a type, an attribute that is 0 first could not be 0.5 later
-        schema = dict.fromkeys(attributes, float)
-        self._state = ModelState("plot", model, list(attributes), schema=schema)
-        self._rows = {}
-        self._take()
-        model.observe("model", ModelSignals.TIME_ADVANCING, self._take)
-
-    def _take(self, signal=None):
-        self._rows[self._model.time] = self._read()
-
-    def _read(self) -> dict[str, float]:
-        # As numbers, because a copy of the model also copies them
-        return self._state.take_snapshot(self._model.time).to_pylist()[0]
-
-    def to_pandas(self) -> pd.DataFrame:
-        """Return a row for every time until now, with ``time`` as the first column."""
-        rows = self._rows.copy()
-        # Another thread can be in the middle of a step, so its state isn't shown yet
-        if not self._model._run_active:
-            rows[self._model.time] = self._read()
-        return pd.DataFrame(list(rows.values()), dtype=float)
-
-
-def get_plot_data(model: Model, measure: str | Iterable[str]) -> PlotData:
-    """Return the data of a plot, which is made the first time that you ask for it.
-
-    It is kept on the model. So it also has the values from while the plot was on a page
-    that wasn't open, and all plots of the same attributes share it.
+    The first call starts a recorder, which is kept on the model. So the history also has
+    the values from while the plot was on a page that wasn't open, and all plots of the
+    same state share it.
 
     Args:
         model: The model to plot.
-        measure: The names of one or more attributes of the model.
+        state: The name of a state that was made with ``model.states.track_model``.
+        measure: The names of one or more fields of the state. Without it, all of them.
 
     Raises:
-        AttributeError: If the model doesn't have one of the attributes.
+        ValueError: If the model doesn't have the state, or the state doesn't have a field.
     """
-    attributes = (
-        (measure,) if isinstance(measure, str) else tuple(dict.fromkeys(measure))
-    )
+    found = model.states.get(state) if isinstance(state, str) else None
+    if not isinstance(found, ModelState):
+        raise ValueError(
+            f"The model has no state {state!r} to plot.\n"
+            "A plot shows a state of the model, and doesn't read a DataCollector.\n"
+            "Add one to the model, with the names of its attributes or properties:\n"
+            'self.states.track_model("population", ["n_wolves", "n_sheep"])'
+        )
+    if measure is None:
+        measure = found.columns if len(found.columns) > 1 else found.columns[0]
+    names = [measure] if isinstance(measure, str) else list(dict.fromkeys(measure))
+    for name in names:
+        if name not in found.columns:
+            raise ValueError(
+                f"The state {state!r} has no field {name!r}, only "
+                f"{', '.join(found.columns)}."
+            )
+
     plots = vars(model).setdefault("_plot_data", {})
-    if attributes not in plots:
-        try:
-            plots[attributes] = PlotData(model, attributes)
-        except AttributeError as error:
-            if error.name not in attributes:  # it comes from inside a property
-                raise
-            raise AttributeError(
-                f"{error}.\n"
-                "A plot shows attributes of the model, and doesn't read a DataCollector.\n"
-                "Turn the reporter into a property of the model, and use its name here."
-            ) from error
-    return plots[attributes]
+    if state not in plots:
+        plots[state] = Recorder(model).record(found, name="plot")
+
+    history = plots[state].to_pandas().set_index("time")
+    return history[names].astype(float), measure

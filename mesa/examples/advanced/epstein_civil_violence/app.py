@@ -75,7 +75,7 @@ model_params = {
 
 
 chart_component = make_plot_component(
-    {state.name: agent_colors[state] for state in CitizenState}
+    "citizens", {state.name: agent_colors[state] for state in CitizenState}
 )
 
 

@@ -82,10 +82,12 @@ def post_process_lines(ax):
 
 
 lineplot_with_grass, _ = make_plot_component(
+    "population",
     {"n_wolves": "tab:orange", "n_sheep": "tab:cyan", "n_grass": "tab:green"},
     secondary_y="n_grass",
 )
 lineplot_without_grass, _ = make_plot_component(
+    "population",
     {"n_wolves": "tab:orange", "n_sheep": "tab:cyan"},
     post_process=post_process_lines,
 )

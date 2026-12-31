@@ -132,6 +132,7 @@ def create_renderer(model):
 
 # Plot components can also be in altair and support post_process
 StatePlot = make_plot_component(
+    "infection",
     {"infected": "red", "susceptible": "blue", "resistant": "gray"},
     backend="altair",
     post_process=post_process_lineplot,

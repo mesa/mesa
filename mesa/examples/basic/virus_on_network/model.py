@@ -69,6 +69,7 @@ class VirusOnNetwork(Model):
 
         self.initial_outbreak_size = min(scenario.initial_outbreak_size, num_nodes)
 
+        self.states.track_model("infection", ["infected", "susceptible", "resistant"])
         self.datacollector = mesa.DataCollector(
             {
                 "Infected": number_infected,

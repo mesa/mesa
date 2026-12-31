@@ -9,13 +9,13 @@ from mesa.time import Priority
 from mesa.visualization import make_plot_component
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
 from mesa.visualization.solara_viz import ComponentsView
-from mesa.visualization.utils import get_plot_data
 
 
 def test_plot_matplotlib_post_process_can_change_x_axis():
     """post_process runs after the default x label and ticks, so it can change them."""
     model = Model(rng=42)
     model.value = 1
+    model.states.track_model("count", "value")
 
     axes = []
     every_five_steps = MultipleLocator(5)
@@ -30,7 +30,7 @@ def test_plot_matplotlib_post_process_can_change_x_axis():
 
     for post_process in (keep_x_axis, change_x_axis):
         solara.render(
-            PlotMatplotlib(model, "value", post_process=post_process),
+            PlotMatplotlib(model, "count", post_process=post_process),
             handle_error=False,
         )
 
@@ -48,10 +48,11 @@ def test_plot_matplotlib_uses_integer_ticks_before_the_first_step():
     """At the start of a run, time 0 is the only label on the x axis."""
     model = Model(rng=42)
     model.value = 1
+    model.states.track_model("count", "value")
 
     axes = []
     solara.render(
-        PlotMatplotlib(model, "value", post_process=axes.append),
+        PlotMatplotlib(model, "count", post_process=axes.append),
         handle_error=False,
     )
 
@@ -64,7 +65,8 @@ class _Counter(Model):
 
     def __init__(self, rng=None):
         super().__init__(rng=rng)
-        self.value = 0
+        self.value = 0.0
+        self.states.track_model("count", "value")
         self.schedule_event(self.add_half, at=1.5)
         self.schedule_event(self.add_half, at=2, priority=Priority.LOW)
 
@@ -75,7 +77,7 @@ class _Counter(Model):
         self.value += 1
 
 
-VALUES = {0: 0, 1: 1, 1.5: 1.5, 2: 3, 3: 4}
+VALUES = {0: 0, 1: 1, 2: 3, 3: 4}
 
 
 def _get_line(ax):
@@ -83,17 +85,23 @@ def _get_line(ax):
     return dict(zip(line.get_xdata(), line.get_ydata()))
 
 
-def test_plot_has_the_value_at_every_time():
-    """A plot has the state after all events at a time, also between the steps."""
+def test_plot_has_the_value_at_every_time_unit():
+    """A plot has the state after all events at each time that the model has left."""
     model = _Counter()
     axes = []
-    plot, _ = make_plot_component("value", post_process=axes.append)
+    plot, _ = make_plot_component("count", post_process=axes.append)
 
-    for time in range(4):
+    for time in (0, 1, 1.5, 2, 2.5, 3):
+        model.run_until(time)
         _, rc = solara.render(plot(model), handle_error=False)
         rc.close()
-        assert _get_line(axes[-1]) == {t: v for t, v in VALUES.items() if t <= time}
-        model.run_for(1)
+        expected = {t: v for t, v in VALUES.items() if t < time}
+        assert _get_line(axes[-1]) == expected
+
+    # The recorder also stores the time at which a run ends
+    model.stop()
+    solara.render(plot(model), handle_error=False)[1].close()
+    assert _get_line(axes[-1]) == VALUES
 
 
 def test_plot_on_a_closed_page_has_the_whole_run():
@@ -102,29 +110,14 @@ def test_plot_on_a_closed_page_has_the_whole_run():
     axes = []
     components = [
         (lambda model: solara.Text("First page"), 0),
-        make_plot_component("value", page=1, post_process=axes.append),
+        make_plot_component("count", page=1, post_process=axes.append),
     ]
     _, rc = solara.render(ComponentsView(components, model), handle_error=False)
     try:
         model.run_for(3)
+        model.stop()
         assert not axes
         rc.find(vw.Tabs).widget.v_model = 1
         assert _get_line(axes[-1]) == VALUES
     finally:
         rc.close()
-
-
-def test_plot_waits_for_the_end_of_a_run():
-    """While the model runs, a plot only has the times that are complete."""
-    model = _Counter()
-    data = get_plot_data(model, "value")
-    seen = []
-
-    def look():
-        seen.append(data.to_pandas()["value"].to_list())
-
-    model.schedule_event(look, at=1, priority=Priority.LOW)
-    model.run_for(1)
-
-    assert seen == [[0]]
-    assert data.to_pandas()["value"].to_list() == [0, 1]

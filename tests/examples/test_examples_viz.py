@@ -59,7 +59,7 @@ def run_model_test(
     agent_portrayal,
     solara_test,
     page_session: playwright.sync_api.Page,
-    measure_config=None,
+    state=None,
     steps=5,
 ):
     """Generic test for agent-based models to verify visual changes after steps.
@@ -72,14 +72,14 @@ def run_model_test(
         space_viz = space_component(model, agent_portrayal)
         initial_graph = None
 
-        if measure_config:
-            graph_viz = PlotMatplotlib(model=model, measure=measure_config)
+        if state:
+            graph_viz = PlotMatplotlib(model=model, state=state)
 
         # Display and capture the initial visualizations
         display(space_viz)
         initial_space = screenshot_newest_image(page_session)
 
-        if measure_config:
+        if state:
             display(graph_viz)
             initial_graph = screenshot_newest_image(page_session)
 
@@ -90,14 +90,14 @@ def run_model_test(
         space_viz = space_component(model, agent_portrayal)
         changed_graph = None
 
-        if measure_config:
-            graph_viz = PlotMatplotlib(model=model, measure=measure_config)
+        if state:
+            graph_viz = PlotMatplotlib(model=model, state=state)
 
         # Display and capture the updated visualizations
         display(space_viz)
         changed_space = screenshot_newest_image(page_session)
 
-        if measure_config:
+        if state:
             display(graph_viz)
             changed_graph = screenshot_newest_image(page_session)
 
@@ -105,7 +105,7 @@ def run_model_test(
         initial_space_encoding = base64.b64encode(initial_space).decode()
         changed_space_encoding = base64.b64encode(changed_space).decode()
 
-        if measure_config and initial_graph is not None and changed_graph is not None:
+        if state and initial_graph is not None and changed_graph is not None:
             initial_graph_encoding = base64.b64encode(initial_graph).decode()
             changed_graph_encoding = base64.b64encode(changed_graph).decode()
 
@@ -114,7 +114,7 @@ def run_model_test(
             "The space visualization did not change after steps."
         )
 
-        if measure_config and initial_graph is not None and changed_graph is not None:
+        if state and initial_graph is not None and changed_graph is not None:
             assert initial_graph_encoding != changed_graph_encoding, (
                 "The graph visualization did not change after steps."
             )
@@ -134,12 +134,10 @@ def test_schelling_model(solara_test, page_session: playwright.sync_api.Page):
             color="tab:orange" if agent.type == 0 else "tab:blue"
         )
 
-    measure_config = {"happy": "tab:green"}
-
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=measure_config,
+        state="segregation",
         solara_test=solara_test,
         page_session=page_session,
     )
@@ -181,16 +179,10 @@ def test_wolf_sheep_model(solara_test, page_session: playwright.sync_api.Page):
                 marker="s",
             )
 
-    measure_config = {
-        "n_wolves": "tab:orange",
-        "n_sheep": "tab:cyan",
-        "n_grass": "tab:green",
-    }
-
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=measure_config,
+        state="population",
         solara_test=solara_test,
         page_session=page_session,
     )
@@ -207,7 +199,6 @@ def test_boid_flockers_model(solara_test, page_session: playwright.sync_api.Page
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=None,
         solara_test=solara_test,
         page_session=page_session,
     )
@@ -221,12 +212,10 @@ def test_boltzmann_wealth_model(solara_test, page_session: playwright.sync_api.P
     def agent_portrayal(agent):
         return AgentPortrayalStyle(color=agent.wealth)
 
-    measure_config = "gini"
-
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=measure_config,
+        state="inequality",
         solara_test=solara_test,
         page_session=page_session,
     )
@@ -247,16 +236,10 @@ def test_virus_on_network_model(solara_test, page_session: playwright.sync_api.P
         }
         return AgentPortrayalStyle(color=node_color_dict[agent.state], size=10)
 
-    measure_config = {
-        "infected": "tab:red",
-        "susceptible": "tab:green",
-        "resistant": "tab:gray",
-    }
-
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=measure_config,
+        state="infection",
         solara_test=solara_test,
         page_session=page_session,
     )
@@ -277,12 +260,9 @@ def test_conways_game_of_life_model(
             size=25,
         )
 
-    measure_config = None
-
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=measure_config,
         solara_test=solara_test,
         page_session=page_session,
     )
@@ -295,7 +275,6 @@ def test_epstein_civil_violence_model(
     """Test Epstein civil violence model behavior and visualization."""
     from mesa.examples.advanced.epstein_civil_violence.agents import (  # noqa: PLC0415
         Citizen,
-        CitizenState,
         Cop,
     )
     from mesa.examples.advanced.epstein_civil_violence.app import (  # noqa: PLC0415
@@ -320,12 +299,10 @@ def test_epstein_civil_violence_model(
                 color=COP_COLOR,
             )
 
-    measure_config = {state.name: agent_colors[state] for state in CitizenState}
-
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=measure_config,
+        state="citizens",
         solara_test=solara_test,
         page_session=page_session,
     )
@@ -343,12 +320,10 @@ def test_sugarscape_g1mt_model(solara_test, page_session: playwright.sync_api.Pa
     def agent_portrayal(agent):
         return AgentPortrayalStyle(marker="o", color="red", size=10)
 
-    measure_config = "price"
-
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=measure_config,
+        state="market",
         solara_test=solara_test,
         page_session=page_session,
         steps=50,
@@ -367,12 +342,10 @@ def test_pd_grid_model(solara_test, page_session: playwright.sync_api.Page):
             size=25,
         )
 
-    measure_config = "cooperating_agents"
-
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        measure_config=measure_config,
+        state="cooperation",
         solara_test=solara_test,
         page_session=page_session,
     )

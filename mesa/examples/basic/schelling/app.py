@@ -81,7 +81,7 @@ def create_renderer(model):
 
 
 SegregationPlot = make_plot_component(
-    {"pct_similar": "tab:purple", "pct_happy": "tab:green"}
+    "segregation", {"pct_similar": "tab:purple", "pct_happy": "tab:green"}
 )
 
 page = SolaraViz(
