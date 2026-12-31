@@ -494,6 +494,7 @@ class _FileRecorder(_OutputRecorder):
 
     def __setstate__(self, state) -> None:
         """Restore the recorder and arrange for its new buffers to be written at exit."""
+        # Pickle stores a recorder subclass's slots separately from its instance dict.
         instance_state, slots = state if isinstance(state, tuple) else (state, {})
         self.__dict__.update(instance_state)
         for name, value in slots.items():

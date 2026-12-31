@@ -744,6 +744,22 @@ def test_file_recorder_continues_after_pickle(
     assert df["boarded"].tolist() == [3, 3, 7, 7, 7]
 
 
+class RouteRecorder(JSONRecorder):
+    """A custom recorder that identifies the route it observes."""
+
+    __slots__ = ("route_id",)
+
+
+def test_file_recorder_restores_subclass_slots(tmp_path):
+    """A subclass keeps its slotted attributes across a checkpoint."""
+    recorder = RouteRecorder(Model(rng=42), output_dir=tmp_path)
+    recorder.route_id = 7
+
+    restored = pickle.loads(pickle.dumps(recorder))  # noqa: S301
+
+    assert restored.route_id == 7
+
+
 def test_sql_recorder_field_name_with_double_quote():
     """A field name containing a double quote is escaped in SQL identifiers."""
     model = Model()
