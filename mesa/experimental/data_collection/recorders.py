@@ -355,6 +355,11 @@ class _DataFile(ABC):
         self.recorder_id = recorder_id
         self._reset()
 
+    def __getstate__(self):
+        """Write pending rows so the checkpoint describes the file left on disk."""
+        self.write()
+        return super().__getstate__()
+
     def _reset(self) -> None:
         self.buffer: list[tuple[float, Snapshot]] = []
         self.buffered_rows = 0
@@ -485,6 +490,14 @@ class _FileRecorder(_OutputRecorder):
         self._files: dict[str, _DataFile] = {}
         super().__init__(model, if_exists)
         # Write what is still buffered when the recorder is collected or Python exits.
+        weakref.finalize(self, _write_buffers, self._files)
+
+    def __setstate__(self, state) -> None:
+        """Restore the recorder and arrange for its new buffers to be written at exit."""
+        instance_state, slots = state if isinstance(state, tuple) else (state, {})
+        self.__dict__.update(instance_state)
+        for name, value in slots.items():
+            setattr(self, name, value)
         weakref.finalize(self, _write_buffers, self._files)
 
     def _close_output(self) -> None:

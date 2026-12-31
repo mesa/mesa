@@ -5,6 +5,7 @@ import gc
 import json
 import math
 import os
+import pickle
 import sqlite3
 import subprocess
 import sys
@@ -708,6 +709,39 @@ def test_file_recorders_write_buffers_at_exit(tmp_path, recorder):
     (path,) = tmp_path.iterdir()
     df = _read_file(path)
     assert df["time"].tolist() == [t for t in range(11) for _ in range(3)]
+
+
+@pytest.mark.parametrize("recorder_cls", [JSONRecorder, ParquetRecorder])
+@pytest.mark.parametrize("flush_before_pickle", [False, True])
+def test_file_recorder_continues_after_pickle(
+    tmp_path, recorder_cls, flush_before_pickle
+):
+    """Closing the original and exiting the restored process saves each row once."""
+    model = Model(rng=42)
+    model.boarded = 3
+    model.recorder = recorder_cls(model, output_dir=tmp_path)
+    data = model.recorder.record(model.states.track_model("service", "boarded"))
+    model.run_until(2)
+    if flush_before_pickle:
+        data.to_arrow()
+    checkpoint = pickle.dumps(model)
+    model.recorder.close()
+
+    resume = textwrap.dedent("""
+        import pickle
+        import sys
+
+        model = pickle.load(sys.stdin.buffer)
+        model.boarded = 7
+        model.run_until(4)
+        model.stop()
+    """)
+    subprocess.run([sys.executable, "-c", resume], input=checkpoint, check=True)
+
+    (path,) = tmp_path.iterdir()
+    df = _read_file(path)
+    assert df["time"].tolist() == [0, 1, 2, 3, 4]
+    assert df["boarded"].tolist() == [3, 3, 7, 7, 7]
 
 
 def test_sql_recorder_field_name_with_double_quote():
