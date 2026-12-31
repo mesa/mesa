@@ -270,6 +270,24 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         super().__setstate__(state)
         self._restored = True
 
+    def reseed(self, rng: RNGLike | SeedLike) -> None:
+        """Go on with new random numbers, for example in a copy of the model.
+
+        Agents, cells and agent sets share the generators of the model, so this
+        reseeds ``model.random`` and ``model.rng`` in place instead of replacing them.
+        They then give the same numbers as in a new model with this ``rng``. The
+        scenario keeps the seed that the model started with. Generators made with
+        ``model.rng.spawn()`` are not reseeded, also not if you make them afterwards.
+
+        Args:
+            rng: Seed for the new random numbers, as in ``Model(rng=...)``
+        """
+        # The id is given, so this doesn't use up one of the automatic ids
+        new = Scenario(rng=rng, scenario_id=0)
+        bit_generator = self.rng.bit_generator
+        bit_generator.state = type(bit_generator)(new.seed_sequence).state
+        self.random.seed(new._stdlib_seed)
+
     def _called_step(self) -> None:
         """Run the model's own step, or raise if it's called to advance the model.
 

@@ -363,6 +363,35 @@ def test_reusing_a_generator_or_scenario_gives_the_same_draws():
     assert generator.random() == np.random.default_rng(42).random()
 
 
+def test_reseed_changes_the_numbers_of_everything_in_a_copy():
+    """Everything that shares the generators gets new numbers, and only in the copy."""
+
+    class Gambler(Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.own_rng = model.rng
+
+    def draws(model):
+        gambler = next(iter(model.agents))
+        return model.agents.random.random(), gambler.own_rng.random()
+
+    model = Model(rng=1)
+    Gambler(model)
+    clones = [copy.deepcopy(model) for _ in range(2)]
+    for clone, seed in zip(clones, (5, 6)):
+        clone.reseed(seed)
+
+    fresh = Model(rng=5)
+    expected = fresh.random.random(), fresh.rng.random()
+    first, second = map(draws, clones)
+    assert first == expected
+    assert first[0] != second[0]
+    assert first[1] != second[1]
+
+    untouched = Model(rng=1)
+    assert draws(model) == (untouched.random.random(), untouched.rng.random())
+
+
 def test_agents_by_type():
     """A type stays listed, with an empty set, after its last agent is removed."""
 
