@@ -252,6 +252,59 @@ def _drop_matplotlib_only_kwargs(kwargs: dict, artist_cls: type | None = None) -
         )
 
 
+_VEGA_MARK_NAMES = frozenset(alt.MarkDef.resolve_references()["properties"])
+
+# Shared names for the nodes and edges of a network, and the names networkx uses
+_NETWORKX_NODE_NAMES = {"color": "node_color", "size": "node_size"}
+_NETWORKX_EDGE_NAMES = {
+    "color": "edge_color",
+    "linewidth": "width",
+    "linestyle": "style",
+}
+# networkx uses some of Vega's names too
+_ALTAIR_ONLY_NETWORK_NAMES = _ALTAIR_ONLY_NAMES - {"size", "width", "style"}
+
+
+def _to_networkx_kwargs(kwargs: dict, names: dict[str, str]) -> dict:
+    """Rename the shared names among node or edge options to those of networkx.
+
+    If both names for a property are given, the one of networkx is used.
+    """
+    kwargs = dict(kwargs)
+    _drop_altair_only_kwargs(kwargs, altair_only=_ALTAIR_ONLY_NETWORK_NAMES)
+    renamed = {names[key]: kwargs.pop(key) for key in names if key in kwargs}
+    return renamed | kwargs
+
+
+def _to_vega_kwargs(kwargs: dict) -> dict:
+    """Convert the shared names among node or edge options to Altair mark options.
+
+    If both names for a property are given, the one of Vega is used.
+    """
+    kwargs = dict(kwargs)
+    marks = {}
+    if "size" in kwargs:  # an area
+        marks["size"] = kwargs.pop("size") * _POINTS_TO_PIXELS**2
+    if "alpha" in kwargs:
+        marks["opacity"] = kwargs.pop("alpha")
+    linewidth = kwargs.pop("linewidth", None)
+    if linewidth is not None:
+        marks["strokeWidth"] = linewidth * _POINTS_TO_PIXELS
+    if "linestyle" in kwargs:
+        marks["strokeDash"] = _to_stroke_dash(kwargs.pop("linestyle"), linewidth or 1)
+
+    unused = sorted(kwargs.keys() - _VEGA_MARK_NAMES)
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Altair backend: "
+            f"{', '.join(unused)}. They only apply with the Matplotlib backend.",
+            UserWarning,
+            stacklevel=3,
+        )
+    marks |= {key: kwargs[key] for key in kwargs if key in _VEGA_MARK_NAMES}
+    return _with_vega_colors(marks)
+
+
 class BaseSpaceDrawer:
     """Base class for all space drawers.
 
@@ -747,7 +800,14 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
                 Can also handle zorder for both nodes and edges if passed.
                     * ``figsize`` and ``dpi`` size the figure when ``ax`` is None.
                     * ``node_kwargs``: A dict passed to nx.draw_networkx_nodes.
+                      ``color``, ``size`` and ``alpha`` work in both backends.
                     * ``edge_kwargs``: A dict passed to nx.draw_networkx_edges.
+                      ``color``, ``linewidth``, ``linestyle`` and ``alpha`` work
+                      in both backends.
+                    * Names only Altair understands, such as ``opacity`` or
+                      ``strokeDash``, are ignored with a warning. If a shared
+                      name and the networkx name for the same property are both
+                      given, the networkx name is used.
 
         Returns:
             The modified axes object.
@@ -771,8 +831,12 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_kwargs = {"alpha": 0.5}
         edge_kwargs = {"alpha": 0.5, "style": "--"}
 
-        node_kwargs.update(draw_space_kwargs.get("node_kwargs", {}))
-        edge_kwargs.update(draw_space_kwargs.get("edge_kwargs", {}))
+        node_kwargs |= _to_networkx_kwargs(
+            draw_space_kwargs.get("node_kwargs", {}), _NETWORKX_NODE_NAMES
+        )
+        edge_kwargs |= _to_networkx_kwargs(
+            draw_space_kwargs.get("edge_kwargs", {}), _NETWORKX_EDGE_NAMES
+        )
 
         # Below the agents, with room for a property layer in between
         node_zorder = node_kwargs.pop("zorder", 0.5)
@@ -800,7 +864,15 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart
             **draw_chart_kwargs: Dictionaries for styling the chart.
                 * ``node_kwargs``: A dict of properties for the node's mark_point.
+                  ``color``, ``size`` (an area in points squared, as in
+                  Matplotlib) and ``alpha`` work in both backends.
                 * ``edge_kwargs``: A dict of properties for the edge's mark_rule.
+                  ``color``, ``linewidth`` (in points), ``linestyle`` and
+                  ``alpha`` work in both backends.
+                * Names only networkx understands, such as ``node_color`` or
+                  ``edge_color``, are ignored with a warning. If a shared name and
+                  the Vega name for the same property are both given, the Vega
+                  name is used.
                 * Other kwargs (e.g., title, width) are passed to chart.properties().
                   Matplotlib-only names such as ``figsize`` and ``dpi`` are
                   ignored with a warning.
@@ -834,10 +906,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
 
-        node_mark_kwargs.update(draw_chart_kwargs.pop("node_kwargs", {}))
-        edge_mark_kwargs.update(draw_chart_kwargs.pop("edge_kwargs", {}))
-        node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
-        edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
+        node_mark_kwargs |= _to_vega_kwargs(draw_chart_kwargs.pop("node_kwargs", {}))
+        edge_mark_kwargs |= _to_vega_kwargs(draw_chart_kwargs.pop("edge_kwargs", {}))
 
         self._pop_altair_labels(draw_chart_kwargs)
         _drop_matplotlib_only_kwargs(draw_chart_kwargs)

@@ -121,7 +121,7 @@ def create_renderer(model):
                 "color": "black",
                 "filled": False,
                 "strokeWidth": 1,
-                "size": 180,
+                "size": 93,
             },
             edge_kwargs={"strokeDash": [6, 1]},
         )

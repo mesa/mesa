@@ -1023,6 +1023,21 @@ renderer.setup_structure(grid_color="black", grid_dash=[6, 2], grid_opacity=0.3)
 renderer.setup_structure(color="black", linestyle="--", alpha=0.3)
 ```
 
+### Nodes and edges of a network use the same arguments in both backends
+`node_kwargs` now takes `color`, `size` and `alpha`, and `edge_kwargs` takes `color`, `linewidth`, `linestyle` and `alpha`, with both the `matplotlib` and the `altair` backend. The names of networkx and Vega still work with their own backend.
+
+They have Matplotlib's meaning, so `size` is an area in points squared, as for agents. With Altair it was in pixels squared, so nodes with a `size` are now drawn about 1.9 times as large. Multiply the `size` by 0.52 to keep them as they were:
+
+```python
+# Old
+renderer.setup_structure(node_kwargs={"size": 100})
+
+# New, with the same size in Altair
+renderer.setup_structure(node_kwargs={"size": 52})
+```
+
+- Ref: [PR #4994](https://github.com/mesa/mesa/pull/4994)
+
 ### `propertylayer` is now `property_layer` in `SpaceRenderer`
 `setup_propertylayer` and `draw_propertylayer` are renamed to `setup_property_layer` and `draw_property_layer`, and the `propertylayer_portrayal` argument of `render` to `property_layer_portrayal`.
 
