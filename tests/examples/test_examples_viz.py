@@ -26,6 +26,11 @@ from mesa.visualization.components.matplotlib_components import (
     SpaceMatplotlib,
 )
 
+# Some tests still plot the reporters of a DataCollector
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The plot of .* reads a DataCollector:FutureWarning"
+)
+
 
 def screenshot_newest_image(page: playwright.sync_api.Page, attempts: int = 3) -> bytes:
     """Take a screenshot of the newest image on the page.

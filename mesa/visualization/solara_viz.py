@@ -401,6 +401,9 @@ def ComponentsView(
     pages = collections.defaultdict(list)
     for component, page_index in components:
         pages[page_index].append(_wrap_component(component))
+        # A plot on a page that isn't open also needs its data from the start of the run
+        if start_recording := getattr(component, "start_recording", None):
+            start_recording(model)
 
     # Fill in missing page indices for sequential tab order
     all_indices = sorted(pages.keys())

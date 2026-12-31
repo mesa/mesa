@@ -38,6 +38,11 @@ from mesa.visualization.mpl_space_drawing import (
     draw_voronoi_grid,
 )
 
+# Some tests still plot the reporters of a DataCollector
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The plot of .* reads a DataCollector:FutureWarning"
+)
+
 
 def agent_portrayal(agent):
     """Simple portrayal of an agent.

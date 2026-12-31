@@ -3,6 +3,43 @@ This guide contains breaking changes between major Mesa versions and how to reso
 
 Non-breaking changes aren't included, for those see our [Release history](https://github.com/mesa/mesa/releases).
 
+## Mesa 3.6.0
+### Plots show a state of the model
+In Mesa 4.0, `make_plot_component` no longer reads the `DataCollector`. Add what you want to plot to `model.states`, and use the name of that state for the plot. This works in both 3.6 and 4.0. If a reporter is a function, make it a property of the model:
+
+```python
+# Old
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.datacollector = DataCollector(
+            {"Wolves": lambda m: len(m.agents_by_type[Wolf])}
+        )
+
+
+make_plot_component({"Wolves": "tab:orange"})
+
+
+# New
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.states.track_model("population", ["n_wolves", "n_sheep"])
+
+    @property
+    def n_wolves(self):
+        return len(self.agents_by_type[Wolf])
+
+
+make_plot_component("population", {"n_wolves": "tab:orange"})
+```
+
+Without a second argument, the plot shows all fields of the state. The x-axis is the time of the model. A time is added to the plot when the model leaves it, so the plot is empty until the first step.
+
+You can keep the `DataCollector` for your own analysis. Plotting it still works in 3.6, with a `FutureWarning`.
+
+- Ref: [Discussion #4484](https://github.com/mesa/mesa/discussions/4484)
+
 ## Mesa 3.5.0
 ### Event scheduling and time advancement
 Mesa 3.5 introduces public methods for event scheduling and time advancement directly on `Model`, replacing the need for `Simulator` classes.
