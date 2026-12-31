@@ -406,6 +406,33 @@ def test_default_value_fits_in_the_layer(dtype, fits, too_much):
         network.remove_property_layer("sugar")
 
 
+@pytest.mark.parametrize(
+    ("dtype", "fits", "too_much"),
+    [
+        (int, [8, 2.0, True], ["much", 2.7, np.nan, np.inf, 2**70]),
+        (np.uint8, [255], [256, -1]),
+        (bool, [True, 0], [2]),
+        ("U2", ["ab"], ["abc"]),
+        (np.float32, [0.1, 3, np.nan, np.inf], ["much"]),
+        (object, [None, "abc", np.nan], []),
+    ],
+)
+def test_create_property_layer_default_value_fits(dtype, fits, too_much):
+    """create_property_layer rejects default values that don't fit in dtype."""
+    network = SPACES["network"]()
+    for value in too_much:
+        with pytest.raises(ValueError, match="'sugar' doesn't fit in"):
+            network.create_property_layer("sugar", default_value=value, dtype=dtype)
+        assert not network.property_layers
+    for value in fits:
+        network.create_property_layer("sugar", default_value=value, dtype=dtype)
+        network.remove_property_layer("sugar")
+
+    inferred = network.create_property_layer("sugar", default_value=2, dtype=None)
+    assert inferred.dtype == np.dtype(int)
+    assert inferred[0] == 2
+
+
 @pytest.mark.parametrize("kind", NETWORKS)
 def test_added_cell_belongs_to_the_network(kind):
     """It gets the class, the capacity and the random generator of the network."""
