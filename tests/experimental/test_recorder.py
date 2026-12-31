@@ -805,21 +805,43 @@ def test_dataset_outlives_its_model(recorder_class, tmp_path):
     recorder = _make_recorder(recorder_class, model, tmp_path)
     data = recorder.record(model.states["model_data"])
     empty = recorder.record(model.states["model_data"], schedule=None, name="empty")
-    model.run_for(3)
-    expected = data.to_arrow()
+    model.run_for(1)
+    model.model_val = 7
+    model.run_for(2)
 
+    # The data isn't read before the model is gone, because reading can store rows
     model_ref = weakref.ref(model)
     del model
     gc.collect()
     assert model_ref() is None
 
-    assert expected.num_rows == 3
+    expected = pa.table({"time": [0.0, 1.0, 2.0], "model_val": [0, 7, 7]})
     assert data.to_arrow().equals(expected)
     assert empty.to_arrow().column_names == ["time", "model_val"]
     with pytest.raises(RuntimeError, match="no longer exists"):
         recorder.record_now()
     with pytest.raises(RuntimeError, match="no longer exists"):
         _ = data.state
+
+
+@pytest.mark.parametrize("recorder_class", RECORDERS)
+def test_no_row_is_lost_if_another_handler_raises(recorder_class, tmp_path):
+    """Time has changed, but the error comes before the recorder is told."""
+    model = MockModel(n=1)
+
+    def fail(signal):
+        if signal.additional_kwargs["new"] == 2:
+            raise ValueError("interrupted")
+
+    model.observe("time", ObservableSignals.CHANGED, fail)
+    recorder = _make_recorder(recorder_class, model, tmp_path)
+    data = recorder.record(model.states["model_data"])
+    with pytest.raises(ValueError, match="interrupted"):
+        model.run_for(3)
+
+    del model
+    gc.collect()
+    assert data.to_pandas()["time"].tolist() == [0, 1]
 
 
 def test_sql_recorder_closes_from_another_thread():
