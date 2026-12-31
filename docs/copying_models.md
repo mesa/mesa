@@ -38,12 +38,10 @@ That is still one run, so repeat it with other seeds before you draw conclusions
 To see how much is still open, give every copy new random numbers:
 
 ```{code-cell} ipython3
-import numpy as np
-
 def reseed(model, seed):
-    new = np.random.default_rng(seed)
-    model.random.seed(int(new.integers(2**63)))
-    model.rng.bit_generator.state = new.bit_generator.state
+    model.random.seed(seed)
+    bits = model.rng.bit_generator
+    bits.state = type(bits)(seed).state
 
 futures = []
 for seed in range(5):
@@ -62,7 +60,7 @@ Don't replace the generators, as in `future.random = random.Random(seed)`. Cells
 - **Use methods, not lambdas or local functions that use the model.** Those still refer to the original model, so in a copy they change the original. A method, such as in `model.schedule_event(model.start_policy, at=50)`, works on the copy.
 - **Use `mesa.utils.WeakRef` instead of `weakref.ref`.** A `weakref.ref` to an agent still points to the agent in the original model.
 - **Keep agents in the model, not in a global variable.** A global list isn't copied, so the copy uses the agents of the original.
-- **New random numbers don't change what was already drawn.** An event that is already scheduled happens at the same time in every copy. An agent or space with its own generator also needs new numbers.
+- **New random numbers don't change what was already drawn.** An event that is already scheduled happens at the same time in every copy. An agent or space with its own generator also needs new numbers, and so do generators made with `model.rng.spawn()`, even if you make them after reseeding.
 - **Don't copy halfway through a step.** The agents that haven't acted yet skip that step in the copy.
 - **Keep a `Recorder` as an attribute of the model.** Otherwise the data of the copy isn't recorded. Don't copy a model that records to a file or database: both would write to the same file, and a `SQLRecorder` can't be copied.
 - **A `RecursionError`** can occur if many agents refer to each other. Raise the limit with `sys.setrecursionlimit` before you copy.
