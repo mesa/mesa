@@ -950,12 +950,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         chart = edge_plot + node_plot
 
         if self.graph.is_directed():
-            chart += self._altair_arrowheads(
-                edge_positions,
-                chart_width,
-                chart_height,
-                node_mark_kwargs["size"],
-                edge_mark_kwargs,
+            chart += self._draw_altair_arrowheads(
+                edge_positions, node_mark_kwargs["size"], edge_mark_kwargs
             )
 
         if chart_props:
@@ -963,36 +959,30 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         return chart
 
-    def _altair_arrowheads(
-        self, edge_positions, chart_width, chart_height, node_size, edge_mark_kwargs
-    ):
+    def _draw_altair_arrowheads(self, edge_positions, node_size, edge_mark_kwargs):
         """Draw a triangle where each edge of a directed graph reaches its target."""
         arrow_size = 80
-        # A size such as "container" is only known in the browser, so assume the default
-        if not isinstance(chart_width, int | float):
-            chart_width = 450
-        if not isinstance(chart_height, int | float):
-            chart_height = 350
-        # Pixels per data unit, needed to turn a direction into an angle on screen
-        x_scale = chart_width / (self.viz_xmax - self.viz_xmin)
-        y_scale = chart_height / (self.viz_ymax - self.viz_ymin)
-        dx = (edge_positions["x_target"] - edge_positions["x_source"]) * x_scale
-        dy = (edge_positions["y_target"] - edge_positions["y_source"]) * y_scale
-        length = np.hypot(dx, dy)
-        # Stop at the rim of the target node, or halfway along a very short edge
+        # From the center of the target node to the center of the arrowhead
         gap = (np.sqrt(node_size) + np.sqrt(arrow_size)) / 2
-        back = np.minimum(gap / length.where(length > 0, 1), 0.5)
-        arrows = pd.DataFrame(
-            {
-                "x": edge_positions["x_target"] - back * dx / x_scale,
-                "y": edge_positions["y_target"] - back * dy / y_scale,
-                # Clockwise from pointing up, as Vega-Lite measures it
-                "angle": np.degrees(np.arctan2(dx, dy)) % 360,
-            }
-        )
+        # The browser calculates the angles, because only it knows the size of the chart
+        dx, dy = "datum.x_target - datum.x_source", "datum.y_target - datum.y_source"
         color = edge_mark_kwargs.get("color", edge_mark_kwargs.get("stroke", "black"))
         return (
-            alt.Chart(arrows)
+            alt.Chart(edge_positions)
+            .transform_calculate(
+                x_pixels=f"({dx}) * width / {self.viz_xmax - self.viz_xmin}",
+                y_pixels=f"({dy}) * height / {self.viz_ymax - self.viz_ymin}",
+            )
+            .transform_calculate(
+                # At most halfway, for very short edges
+                back=f"min(0.5, {gap} / max(1, hypot(datum.x_pixels, datum.y_pixels)))",
+                # Clockwise from pointing up
+                angle="atan2(datum.x_pixels, datum.y_pixels) * 180 / PI",
+            )
+            .transform_calculate(
+                x=f"datum.x_target - datum.back * ({dx})",
+                y=f"datum.y_target - datum.back * ({dy})",
+            )
             .mark_point(
                 shape="triangle",
                 filled=True,
@@ -1001,8 +991,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
                 opacity=edge_mark_kwargs["opacity"],
             )
             .encode(
-                x=alt.X("x", axis=None),
-                y=alt.Y("y", axis=None),
+                x=alt.X("x:Q", axis=None),
+                y=alt.Y("y:Q", axis=None),
                 angle=alt.Angle("angle:Q", scale=None),
             )
         )
