@@ -357,18 +357,17 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                     if self._stop_requested:
                         break
 
+                # Recorders have copied the state by now. If a clear_schedule raises,
+                # neither the time nor the event list has changed yet
+                if self._states._scheduled_tables:
+                    with event_list.lock():
+                        self._states._move_time(target)
+
                 if not due:
                     break
 
                 event_list.pop_event()
-                try:
-                    self._set_time(event.time)
-                except BaseException:
-                    # If a clear_schedule raised, time hasn't moved and the event is
-                    # still due. Without it, a recurring event would never run again.
-                    if self._time != event.time and not event.CANCELED:
-                        event_list.add_event(event)
-                    raise
+                self._set_time(event.time)
                 if self._stop_requested:
                     break
                 self._events_run += 1
@@ -399,10 +398,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
     def _set_time(self, time: float) -> None:
         """Move the clock to the given time and signal the change."""
-        # Recorders have copied the state at the current time by now, and nothing has
-        # happened yet at the new time
-        if self._states._scheduled_tables:
-            self._states._move_time(time)
         # Model.time refuses assignment, so set it the way Observable does
         Observable.__set__(Model.time, self, float(time))
 
