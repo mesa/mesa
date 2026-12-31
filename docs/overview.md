@@ -355,21 +355,34 @@ model_params = {
         value=50,
         min=1,
         max=100,
-        step=1
+        step=1,
     )
 }
 
-model = MyModel(n_agents=42)
-renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(agent_portrayal).render()
+
+def create_model(**params):
+    return MyModel(**params)
+
+
+def create_renderer(model):
+    return (
+        SpaceRenderer(model, backend="matplotlib")
+        .setup_agents(agent_portrayal)
+        .render()
+    )
+
 
 page = SolaraViz(
-    model,
-    renderer,
+    create_model,
+    create_renderer,
     components=[make_plot_component("mean_age")],
-    model_params=model_params
+    model_params=model_params,
 )
 page
 ```
+
+Passing functions gives every browser session its own model and renderer. The model is created with the values that the controls show, both when the page opens and when you click Reset. You can also pass an existing model and renderer, for example in a notebook that only you use.
+
 This will create an interactive visualization of your model, including:
 
 - A grid visualization of agents

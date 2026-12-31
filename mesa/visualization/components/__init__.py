@@ -21,6 +21,7 @@ def make_plot_component(
     post_process: Callable | None = None,
     backend: str = "matplotlib",
     page: int = 0,
+    secondary_y: str | list[str] | tuple[str] = (),
     **plot_drawing_kwargs,
 ):
     """Create a plotting function for a specified measure using the specified backend.
@@ -32,6 +33,8 @@ def make_plot_component(
             it receives an Altair Chart and must return the resulting chart.
         backend: the backend to use {"matplotlib", "altair"}
         page: Page number where the plot should be displayed (default 0).
+        secondary_y: Measure(s) to draw on their own y-axis on the right, such as
+            ``"Grass"`` if there is a lot more grass than there are animals.
         plot_drawing_kwargs: additional keyword arguments to pass onto the backend specific function for making a plotting component
 
     Returns:
@@ -39,11 +42,11 @@ def make_plot_component(
     """
     if backend == "matplotlib":
         return make_mpl_plot_component(
-            measure, post_process, page, **plot_drawing_kwargs
+            measure, post_process, page, secondary_y=secondary_y, **plot_drawing_kwargs
         )
     elif backend == "altair":
         return make_altair_plot_component(
-            measure, post_process, page, **plot_drawing_kwargs
+            measure, post_process, page, secondary_y=secondary_y, **plot_drawing_kwargs
         )
     else:
         raise ValueError(

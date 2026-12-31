@@ -173,6 +173,10 @@ class Dataset:
         """Return the recorded data as a DataFrame, with ``time`` as first column."""
         return self.to_arrow().to_pandas()
 
+    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
+        """Let other libraries read the dataset, for example ``pl.DataFrame(dataset)``."""
+        return self.to_arrow().__arrow_c_stream__(requested_schema)
+
     def __repr__(self) -> str:
         """Return string representation."""
         return f"Dataset({self.name!r}, {self.policy})"

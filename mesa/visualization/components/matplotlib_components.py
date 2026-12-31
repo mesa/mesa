@@ -8,7 +8,11 @@ import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
-from mesa.visualization.utils import missing_measure_message, update_counter
+from mesa.visualization.utils import (
+    missing_measure_message,
+    split_measures,
+    update_counter,
+)
 
 
 def make_mpl_plot_component(
@@ -17,6 +21,7 @@ def make_mpl_plot_component(
     page: int = 0,
     save_format="png",
     grid=False,
+    secondary_y: str | list[str] | tuple[str] = (),
 ):
     """Create a plotting function for a specified measure.
 
@@ -26,6 +31,7 @@ def make_mpl_plot_component(
         page: Page number where the plot should be displayed.
         save_format: save format of figure in solara backend
         grid: Bool to draw grid or not.
+        secondary_y: Measure(s) to draw on their own y-axis on the right.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
@@ -38,6 +44,7 @@ def make_mpl_plot_component(
             post_process=post_process,
             save_format=save_format,
             grid=grid,
+            secondary_y=secondary_y,
         )
 
     return (MakePlotMatplotlib, page)
@@ -51,6 +58,7 @@ def PlotMatplotlib(
     post_process: Callable | None = None,
     save_format="png",
     grid=False,
+    secondary_y: str | list[str] | tuple[str] = (),
 ):
     """Create a Matplotlib-based plot for a measure or measures.
 
@@ -61,6 +69,7 @@ def PlotMatplotlib(
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         save_format: format used for saving the figure.
         grid: Bool to draw grid or not.
+        secondary_y: Measure(s) to draw on their own y-axis on the right.
 
     Returns:
         solara.FigureMatplotlib: A component for rendering the plot.
@@ -82,6 +91,8 @@ def PlotMatplotlib(
             raise KeyError(missing_measure_message(m, df.columns))
 
     marker = "o" if len(df) == 1 else None
+    left, right = split_measures(measures, secondary_y)
+    axes = dict.fromkeys(left, ax) | dict.fromkeys(right, ax.twinx() if right else ax)
 
     if isinstance(measure, str):
         ax.plot(df.loc[:, measure], marker=marker)
@@ -93,11 +104,24 @@ def PlotMatplotlib(
                     f"Color for measure '{m}' cannot be None; "
                     "provide a color or use a list of measures instead."
                 )
-            ax.plot(df.loc[:, m], label=m, color=color, marker=marker)
-        ax.legend(loc="best")
+            axes[m].plot(df.loc[:, m], label=m, color=color, marker=marker)
     elif isinstance(measure, list | tuple):
-        for m in measure:
-            ax.plot(df.loc[:, m], label=m, marker=marker)
+        for i, m in enumerate(measure):
+            # Each axis has its own color cycle, so say which color is next
+            axes[m].plot(df.loc[:, m], label=m, color=f"C{i}", marker=marker)
+
+    if right:
+        right_ax = axes[right[0]]
+        ax.set_ylabel(", ".join(left))
+        right_ax.set_ylabel(", ".join(right))
+        # Above the plot, because the lines on the right would cover it
+        ax.legend(
+            handles=[*ax.lines, *right_ax.lines],
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1),
+            ncols=len(measures),
+        )
+    elif isinstance(measure, dict | list | tuple):
         ax.legend(loc="best")
 
     ax.set_xlabel("Step")
