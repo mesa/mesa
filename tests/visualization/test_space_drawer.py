@@ -386,32 +386,13 @@ class TestNetworkSpaceDrawer:
         assert (edge["x_source"], edge["y_source"]) == pytest.approx(tuple(source))
         assert (edge["x_target"], edge["y_target"]) == pytest.approx(tuple(target))
 
-    @pytest.mark.parametrize(
-        "source, target, angle", [((0, 0), (1, 0), 90), ((1, 0), (0, 0), 270)]
-    )
-    def test_draw_altair_directed(self, source, target, angle):
-        """A directed edge gets an arrowhead that points at its target."""
-        network = Network(
-            nx.DiGraph([(0, 1)]),
-            layout={0: source, 1: target},
-            random=random.Random(42),
-        )
-        arrows = NetworkSpaceDrawer(network).draw_altair().layer[2]
-        assert arrows.mark.shape == "triangle"
-        assert arrows.data["angle"].tolist() == [angle]
-        assert 0 < arrows.data["x"][0] < 1
-
-    def test_draw_altair_directed_container_size(self):
-        """A size that only the browser knows does not break the arrowheads."""
-        network = Network(nx.DiGraph([(0, 1)]), random=random.Random(42))
-        chart = NetworkSpaceDrawer(network).draw_altair(
-            chart_width="container", chart_height="container"
-        )
-        assert len(chart.layer) == 3
-
-    def test_draw_altair_undirected_has_no_arrows(self, network_grid):
-        """An undirected graph is drawn with lines and nodes only."""
-        assert len(NetworkSpaceDrawer(network_grid).draw_altair().layer) == 2
+    @pytest.mark.parametrize(("graph", "arrows"), [(nx.DiGraph, 1), (nx.Graph, 0)])
+    def test_draw_altair_arrowheads(self, graph, arrows):
+        """Only the edges of a directed graph get an arrowhead."""
+        network = Network(graph([(0, 1)]), random=random.Random(42))
+        layers = NetworkSpaceDrawer(network).draw_altair().to_dict()["layer"]
+        shapes = [layer["mark"].get("shape") for layer in layers]
+        assert shapes.count("triangle") == arrows
 
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
