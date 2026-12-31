@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import weakref
 from contextlib import closing
 from pathlib import Path
 
@@ -797,9 +798,32 @@ def test_sql_recorder_cleanup_on_delete():
         conn.execute("SELECT 1")
 
 
+@pytest.mark.parametrize("recorder_class", RECORDERS)
+def test_dataset_outlives_its_model(recorder_class, tmp_path):
+    """A dataset doesn't keep its model alive, and can be read without it."""
+    model = MockModel(n=5)
+    recorder = _make_recorder(recorder_class, model, tmp_path)
+    data = recorder.record(model.states["model_data"])
+    empty = recorder.record(model.states["model_data"], schedule=None, name="empty")
+    model.run_for(3)
+    expected = data.to_arrow()
+
+    model_ref = weakref.ref(model)
+    del model
+    gc.collect()
+    assert model_ref() is None
+
+    assert expected.num_rows == 3
+    assert data.to_arrow().equals(expected)
+    assert empty.to_arrow().column_names == ["time", "model_val"]
+    with pytest.raises(RuntimeError, match="no longer exists"):
+        recorder.record_now()
+
+
 def test_sql_recorder_closes_from_another_thread():
     """__del__ closes the connection even when gc runs it in another thread."""
-    recorder = SQLRecorder(MockModel(n=5))
+    model = MockModel(n=5)
+    recorder = SQLRecorder(model)
     conn = recorder.conn
 
     thread = threading.Thread(target=recorder.__del__)
@@ -813,8 +837,9 @@ def test_sql_recorder_closes_from_another_thread():
 def test_sql_recorder_creates_the_folder_of_db_path(tmp_path):
     """A run can get its own folder, like with the other file recorders."""
     db_path = tmp_path / "results" / "seed-1" / "run.sqlite"
-    recorder = SQLRecorder(MockModel(n=1), db_path=db_path)
-    data = recorder.record(recorder.model.states["model_data"])
+    model = MockModel(n=1)
+    recorder = SQLRecorder(model, db_path=db_path)
+    data = recorder.record(model.states["model_data"])
     recorder.record_now()
     assert data.to_pandas()["model_val"].tolist() == [0]
     recorder.close()
@@ -823,8 +848,9 @@ def test_sql_recorder_creates_the_folder_of_db_path(tmp_path):
 
 def test_sql_recorder_rolls_back_failed_first_write(tmp_path, monkeypatch):
     """After a failed first write, the table is empty and can still be written to."""
-    recorder = SQLRecorder(MockModel(n=1), db_path=str(tmp_path / "runs.sqlite"))
-    data = recorder.record(recorder.model.states["model_data"])
+    model = MockModel(n=1)
+    recorder = SQLRecorder(model, db_path=str(tmp_path / "runs.sqlite"))
+    data = recorder.record(model.states["model_data"])
 
     def fail_insert(*args, **kwargs):
         raise RuntimeError("simulated write failure")

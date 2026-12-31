@@ -281,10 +281,6 @@ class _OutputRecorder(BaseRecorder):
             raise KeyError(f"Dataset '{name}' not found")
         return [name]
 
-    def _get_schema(self, name: str) -> pa.Schema:
-        """Return the schema of the rows of a dataset, as far as it is known."""
-        return self._recordings[name].state.schema.insert(0, TIME_FIELD)
-
 
 def _raise_exists(name: str, output: Any) -> NoReturn:
     """Raise because there is already output for a dataset."""

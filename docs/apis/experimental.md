@@ -39,7 +39,7 @@ Libraries that support Arrow can read a dataset directly, such as Polars with `p
 
 A dataset can be read at any time, also during a run. `recorder.datasets` gives all datasets of a recorder by name.
 
-A dataset keeps its recorder in memory, and with it the model and all its agents. If you do many runs and only need the data, keep the result of `to_pandas()` or `to_arrow()` instead of the dataset.
+A dataset doesn't keep the model in memory. You can do many runs, keep their datasets, and still read them after the models are gone.
 
 A state can be recorded more than once. Each recording gives its own dataset. A dataset gets the name of its state, so the second one needs a name of its own:
 

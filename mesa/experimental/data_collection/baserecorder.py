@@ -46,6 +46,7 @@ from mesa.experimental.data_collection.schedule_times import (
 from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.time.events import Schedule, convert_to_schedule
+from mesa.utils import WeakRef
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -104,7 +105,8 @@ class _Recording:
     """What a recorder keeps for one recorded dataset.
 
     Attributes:
-        state: the state that is recorded.
+        state_name: the name in ``model.states`` of the state that is recorded.
+        schema: the schema of the last snapshot, to read the data without the model.
         schedule: when to record the state, or None to only record it by hand.
         repeat_unchanged: whether to record a time if nothing has changed.
         following: the first time of the schedule that hasn't been handled yet.
@@ -121,7 +123,8 @@ class _Recording:
         events_run_before_pending: ``events_run`` before ``pending`` was taken.
     """
 
-    state: State
+    state_name: str
+    schema: pa.Schema
     schedule: Schedule | None
     repeat_unchanged: bool
     following: ScheduleTime
@@ -142,9 +145,8 @@ class Dataset:
     always holds what has been recorded so far. It is empty until time first
     advances.
 
-    A dataset keeps its recorder in memory, and with it the model and all its
-    agents. If you do many runs and only need the data, keep the result of
-    ``to_pandas()`` or ``to_arrow()`` instead of the dataset.
+    A dataset doesn't keep the model in memory. You can still read it after the model
+    is gone.
 
     Attributes:
         recorder: the recorder that stores the data.
@@ -158,7 +160,7 @@ class Dataset:
     @property
     def state(self) -> State:
         """The state that is recorded."""
-        return self.recorder._recordings[self.name].state
+        return self.recorder._get_state(self.name)
 
     @property
     def schedule(self) -> Schedule | None:
@@ -204,10 +206,29 @@ class BaseRecorder(ABC):
         Args:
             model: The model to observe.
         """
-        self.model = model
+        self._model = WeakRef(model)
         self._recordings: dict[str, _Recording] = {}
 
         self._subscribe_to_model()
+
+    @property
+    def model(self) -> Model:
+        """The model that is recorded.
+
+        Raises:
+            RuntimeError: if the model is gone, because nothing else refers to it.
+        """
+        model = self._model()
+        if model is None:
+            raise RuntimeError(
+                "The model of this recorder no longer exists. Keep a reference to the "
+                "model for as long as you want to run or record it."
+            )
+        return model
+
+    def _get_state(self, name: str) -> State:
+        """Return the state of a dataset."""
+        return self.model.states[self._recordings[name].state_name]
 
     @property
     def datasets(self) -> MappingProxyType[str, Dataset]:
@@ -327,7 +348,11 @@ class BaseRecorder(ABC):
         check_dataset_name(name, self._recordings)
         self._initialize_dataset_storage(name, state)
         self._recordings[name] = _Recording(
-            state, schedule, repeat_unchanged, following
+            state.name,
+            state.schema.insert(0, TIME_FIELD),
+            schedule,
+            repeat_unchanged,
+            following,
         )
         return Dataset(self, name)
 
@@ -341,11 +366,12 @@ class BaseRecorder(ABC):
 
     def _unsubscribe_from_model(self) -> None:
         """Stop collecting automatically."""
-        self.model.unobserve(
-            "model", ModelSignals.TIME_ADVANCING, self._on_time_advancing
-        )
-        self.model.unobserve("model", ModelSignals.RUN_ENDED, self._on_run_ended)
-        self.model.unobserve("time", ObservableSignals.CHANGED, self._on_time_changed)
+        model = self._model()
+        if model is None:
+            return
+        model.unobserve("model", ModelSignals.TIME_ADVANCING, self._on_time_advancing)
+        model.unobserve("model", ModelSignals.RUN_ENDED, self._on_run_ended)
+        model.unobserve("time", ObservableSignals.CHANGED, self._on_time_changed)
 
     def _on_time_advancing(self, signal) -> None:
         """Take a snapshot for every recording time that time is about to pass.
@@ -390,9 +416,11 @@ class BaseRecorder(ABC):
             if not recording.enabled:
                 continue
             for time in due:
-                if not self._has_changed(recording):
+                if not self._has_changed(name, recording):
                     break
-                recording.pending.append((time, recording.state.take_snapshot(time)))
+                recording.pending.append(
+                    (time, self._get_state(name).take_snapshot(time))
+                )
                 recording.events_run = self.model._events_run
 
     def _on_time_changed(self, signal) -> None:
@@ -406,16 +434,18 @@ class BaseRecorder(ABC):
 
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
-            if not recording.enabled or not self._has_changed(recording):
+            if not recording.enabled or not self._has_changed(name, recording):
                 continue
             # Earlier times are already handled. The next one isn't looked up, because
             # the run is over and an interval function may not have an answer for it.
             if recording.following.is_close_to(current_time):
                 time = recording.following.time
-                self._store(name, recording, time, recording.state.take_snapshot(time))
+                self._store(
+                    name, recording, time, self._get_state(name).take_snapshot(time)
+                )
                 recording.events_run = self.model._events_run
 
-    def _has_changed(self, recording: _Recording) -> bool:
+    def _has_changed(self, name: str, recording: _Recording) -> bool:
         """Return whether the state may have changed since the last recording.
 
         Only checked with ``repeat_unchanged=False``, where a recording time is
@@ -431,7 +461,7 @@ class BaseRecorder(ABC):
             return True
         # Only a state with attributes as its fields can hold a ContinuousValue
         changes_between_events = getattr(
-            recording.state, "_changes_between_events", None
+            self._get_state(name), "_changes_between_events", None
         )
         return changes_between_events is not None and changes_between_events()
 
@@ -451,7 +481,9 @@ class BaseRecorder(ABC):
     def _store_pending(self, name: str) -> None:
         """Store what was taken before time changed, if the recorder wasn't told yet."""
         recording = self._recordings[name]
-        if recording.pending_from != self.model.time:
+        # Without a model, time can't have changed since the last signal
+        model = self._model()
+        if model is not None and recording.pending_from != model.time:
             self._resolve_pending(name, recording)
 
     def _store(
@@ -460,6 +492,7 @@ class BaseRecorder(ABC):
         """Store a snapshot, replacing the last one if it has the same time."""
         self._store_dataset_snapshot(name, time, snapshot, recording.last_time == time)
         recording.last_time = time
+        recording.schema = snapshot.schema
 
     @abstractmethod
     def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
@@ -525,7 +558,9 @@ class BaseRecorder(ABC):
             recording = self._recordings[name]
             if recording.enabled:
                 time = self._align_time(recording, self.model.time)
-                self._store(name, recording, time, recording.state.take_snapshot(time))
+                self._store(
+                    name, recording, time, self._get_state(name).take_snapshot(time)
+                )
 
     def _align_time(self, recording: _Recording, time: float) -> float:
         """Return the recording time that is the given time apart from rounding, if any.
@@ -573,6 +608,13 @@ class BaseRecorder(ABC):
         if check_closed is not None:
             check_closed()
 
+    def _get_schema(self, name: str) -> pa.Schema:
+        """Return the schema of a dataset, with ``time`` as first column."""
+        # Without the model, a type that only another recording has seen isn't known
+        if self._model() is None:
+            return self._recordings[name].schema
+        return self._get_state(name).schema.insert(0, TIME_FIELD)
+
     @abstractmethod
     def _read_table(self, name: str) -> pa.Table:
         """Return what is stored for a dataset."""
@@ -585,8 +627,7 @@ class BaseRecorder(ABC):
         still has the columns of the state.
         """
         if not snapshots:
-            schema = self._recordings[name].state.schema.insert(0, TIME_FIELD)
-            return pa.Table.from_batches([], schema=schema)
+            return pa.Table.from_batches([], schema=self._get_schema(name))
         return _concat_snapshots(snapshots)
 
     @abstractmethod
