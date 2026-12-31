@@ -51,7 +51,7 @@ from mesa.visualization.utils import (
     _PLOT_SIZE_STEP,
     _ChartFit,
     _fit_plot_size,
-    check_altair_row_limit,
+    draw_altair_chart,
     force_update,
     get_marker_zoom,
     update_counter,
@@ -303,8 +303,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
     if not isinstance(chart, alt.Chart | alt.LayerChart):
         # A chart from post_process that is placed side by side or stacked
         # (hconcat, vconcat) has no single plot to size, so draw it as it is.
-        check_altair_row_limit(chart)
-        solara.FigureAltair(chart, on_click=None, on_hover=None)
+        draw_altair_chart(chart)
         return
 
     ratio = None
@@ -330,12 +329,7 @@ def _FittedAltairChart(chart: alt.TopLevelMixin, drawer: BaseSpaceDrawer):
             zoom if getattr(param, "name", None) == _MARKER_ZOOM else param
             for param in chart.params
         ]
-    check_altair_row_limit(chart)
-    solara.FigureAltair(
-        chart,
-        on_click=None,
-        on_hover=None,
-    )
+    draw_altair_chart(chart)
 
 
 @solara.component
