@@ -879,10 +879,63 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         chart = edge_plot + node_plot
 
+        if self.graph.is_directed():
+            chart += self._altair_arrowheads(
+                edge_positions,
+                chart_width,
+                chart_height,
+                node_mark_kwargs["size"],
+                edge_mark_kwargs,
+            )
+
         if chart_props:
             chart = chart.properties(**chart_props)
 
         return chart
+
+    def _altair_arrowheads(
+        self, edge_positions, chart_width, chart_height, node_size, edge_mark_kwargs
+    ):
+        """Draw a triangle where each edge of a directed graph reaches its target."""
+        arrow_size = 80
+        # A size such as "container" is only known in the browser, so assume the default
+        if not isinstance(chart_width, int | float):
+            chart_width = 450
+        if not isinstance(chart_height, int | float):
+            chart_height = 350
+        # Pixels per data unit, needed to turn a direction into an angle on screen
+        x_scale = chart_width / (self.viz_xmax - self.viz_xmin)
+        y_scale = chart_height / (self.viz_ymax - self.viz_ymin)
+        dx = (edge_positions["x_target"] - edge_positions["x_source"]) * x_scale
+        dy = (edge_positions["y_target"] - edge_positions["y_source"]) * y_scale
+        length = np.hypot(dx, dy)
+        # Stop at the rim of the target node, or halfway along a very short edge
+        gap = (np.sqrt(node_size) + np.sqrt(arrow_size)) / 2
+        back = np.minimum(gap / length.where(length > 0, 1), 0.5)
+        arrows = pd.DataFrame(
+            {
+                "x": edge_positions["x_target"] - back * dx / x_scale,
+                "y": edge_positions["y_target"] - back * dy / y_scale,
+                # Clockwise from pointing up, as Vega-Lite measures it
+                "angle": np.degrees(np.arctan2(dx, dy)) % 360,
+            }
+        )
+        color = edge_mark_kwargs.get("color", edge_mark_kwargs.get("stroke", "black"))
+        return (
+            alt.Chart(arrows)
+            .mark_point(
+                shape="triangle",
+                filled=True,
+                size=arrow_size,
+                color=color,
+                opacity=edge_mark_kwargs["opacity"],
+            )
+            .encode(
+                x=alt.X("x", axis=None),
+                y=alt.Y("y", axis=None),
+                angle=alt.Angle("angle:Q", scale=None),
+            )
+        )
 
 
 class ContinuousSpaceDrawer(BaseSpaceDrawer):
