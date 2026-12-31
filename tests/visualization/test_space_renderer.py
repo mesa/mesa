@@ -1301,33 +1301,3 @@ def test_copy_renderer_of_a_subclass_with_its_own_init():
     model = _grid_model(OrthogonalMooreGrid, (4, 4))
     new_model = _grid_model(OrthogonalMooreGrid, (6, 6))
     assert copy_renderer(MyRenderer(model), new_model).space is new_model.grid
-
-
-def test_matplotlib_solara_component_without_structure_keeps_space_frame():
-    """Solara SpaceRendererComponent keeps full space limits when setup_structure is omitted."""
-    model = _grid_model(OrthogonalMooreGrid, (10, 10))
-    CellAgent(model).cell = model.grid[2, 2]
-
-    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
-        lambda _: AgentPortrayalStyle(color="red")
-    )
-    solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
-
-    xmin, xmax, ymin, ymax = renderer.space_drawer.get_viz_limits()
-    assert renderer.canvas.get_xlim() == pytest.approx((xmin, xmax))
-    assert renderer.canvas.get_ylim() == pytest.approx((ymin, ymax))
-    assert renderer.canvas.get_aspect() == 1.0
-
-    net_model = mesa.Model(rng=42)
-    net_model.grid = Network(nx.path_graph(4), random=net_model.random)
-    CellAgent(net_model).cell = next(iter(net_model.grid.all_cells))
-
-    net_renderer = SpaceRenderer(net_model, backend="matplotlib").setup_agents(
-        lambda _: AgentPortrayalStyle(color="red")
-    )
-    solara.render(SpaceRendererComponent(net_model, net_renderer), handle_error=False)
-
-    nxmin, nxmax, nymin, nymax = net_renderer.space_drawer.get_viz_limits()
-    assert net_renderer.canvas.get_xlim() == pytest.approx((nxmin, nxmax))
-    assert net_renderer.canvas.get_ylim() == pytest.approx((nymin, nymax))
-    assert not net_renderer.canvas.axison

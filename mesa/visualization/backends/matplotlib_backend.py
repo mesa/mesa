@@ -209,7 +209,6 @@ class MatplotlibBackend(AbstractRenderer):
     def _ensure_axes_configured(self):
         if not self._axes_configured:
             self.space_drawer.configure_matplotlib_axes(self.ax)
-            self._axes_configured = True
 
     def clear(self):
         """Remove what this backend drew, keeping artists added by the user."""

@@ -25,7 +25,7 @@ from matplotlib.markers import MarkerStyle
 from PIL import Image
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, HexGrid, Network
+from mesa.discrete_space import CellAgent, HexGrid, Network, NetworkCell
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.visualization import SpaceRenderer
@@ -3325,3 +3325,19 @@ def test_matplotlib_network_without_structure_hides_axes():
         assert not ax_layer.axison
     finally:
         plt.close(ax_layer.figure)
+
+
+def test_matplotlib_view_follows_a_space_that_grows():
+    """Without a drawn structure, the view still shows the whole space after a change."""
+    model = Model(rng=42)
+    model.grid = Network(nx.path_graph(4), random=model.random)
+    CellAgent(model).cell = next(iter(model.grid.all_cells))
+    renderer = SpaceRenderer(model).setup_agents(lambda _: AgentPortrayalStyle())
+    renderer.draw_agents()
+
+    model.grid.add_cell(NetworkCell(9, position=(9.0, 9.0), random=model.random))
+    ax = renderer.draw_agents()
+    xmin, xmax, ymin, ymax = renderer.space_drawer.get_viz_limits()
+    assert xmax > 9
+    assert (*ax.get_xlim(), *ax.get_ylim()) == pytest.approx((xmin, xmax, ymin, ymax))
+    plt.close(ax.figure)
