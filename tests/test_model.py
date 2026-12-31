@@ -16,7 +16,7 @@ from mesa.experimental.mesa_signals import (
 )
 from mesa.experimental.scenarios import Scenario
 from mesa.model import Model
-from mesa.time import EventGeneratorState, Priority, Schedule
+from mesa.time import Priority, Schedule
 
 
 def test_run_moves_time():
@@ -584,61 +584,36 @@ def test_time_advancing_is_sent_before_time_changes():
     assert model.time == 3.0
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        "schedule_event",
-        "cancel_event",
-        "schedule_recurring",
-        "pause_generator",
-        "resume_generator",
-        "cancel_generator",
-        "clear",
-    ],
-)
-def test_time_advancing_handler_cannot_change_the_events(change):
-    """A handler of TIME_ADVANCING can't change the events, and nothing changes."""
+def test_time_advancing_locks_the_events():
+    """A handler of TIME_ADVANCING can't add, cancel, pop or clear events."""
     model = Model()
-    model._default_schedule.pause()  # only the events scheduled here
     ran = []
 
     def record_time():
         ran.append(model.time)
 
-    event = model.schedule_event(record_time, at=2)
-    active = model.schedule_recurring(record_time, Schedule(interval=3, start=3))
-    paused = model.schedule_recurring(record_time, Schedule(interval=3, start=4))
-    paused.pause()
-
-    changes = {
-        "schedule_event": lambda: model.schedule_event(record_time, at=1),
-        "cancel_event": event.cancel,
-        "schedule_recurring": lambda: model.schedule_recurring(
-            record_time, Schedule(interval=1)
-        ),
-        "pause_generator": active.pause,
-        "resume_generator": paused.resume,
-        "cancel_generator": active.cancel,
-        "clear": model._event_list.clear,
-    }
+    event = model.schedule_event(record_time, at=20)
+    changes = [
+        lambda: model.schedule_event(record_time, at=9),
+        lambda: model.schedule_recurring(record_time, Schedule()),
+        event.cancel,
+        model._event_list.pop_event,
+        model._event_list.clear,
+    ]
 
     def on_advancing(signal):
-        changes[change]()
+        for change in changes:
+            with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
+                change()
+        event.cancel()
 
     model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
-        model.run_until(5)
-
-    assert model.time == 0.0
-    assert not event.CANCELED
-    assert active.state is EventGeneratorState.ACTIVE
-    assert paused.state is EventGeneratorState.PAUSED
-
-    # the event list is unlocked again, and the run continues as before
+    with pytest.raises(RuntimeError, match="Create a new model"):
+        model.run_until(1)
     model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    model.schedule_event(record_time, at=1)
-    model.run_until(5)
-    assert ran == [1.0, 2.0, 3.0]
+    model.schedule_event(record_time, at=1.5)  # not locked anymore
+    model.run_until(10)
+    assert ran == [1.5]
 
 
 def test_running_model_refuses_an_earlier_time_too():

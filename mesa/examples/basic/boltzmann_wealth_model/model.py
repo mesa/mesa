@@ -55,7 +55,7 @@ class BoltzmannWealth(Model):
         )
         self.recorder.record(
             self.states.track_model("model_data", "gini"),
-            start_time=4,
+            start=4,
             interval=2,
         )
 

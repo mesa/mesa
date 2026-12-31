@@ -28,7 +28,7 @@ If you want to learn how to build agent-based models step by step using Mesa, fo
 - [Agent Actions](tutorials/13_agent_actions): Learn how to give agents timed, interruptible actions with the experimental actions API, and how an agent decides what to do next.
 
 ## Examples
-Mesa ships with a collection of example models. These are classic ABMs, so if you are familiar with ABMs and want to get a quick sense of how MESA works, these examples are great place to start. You can find them [here](examples).
+Mesa ships with a collection of example models. These are classic ABMs, so if you are familiar with ABMs and want to get a quick sense of how MESA works, these examples are great place to start. You can find them [here](examples), or try five of them in the [online demo](https://mesa.readthedocs.io/latest/demo/).
 
 ## Further resources
 To further explore Mesa and its features, we have the following resources available:

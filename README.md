@@ -6,11 +6,13 @@ Mesa is an open-source Python library for agent-based modeling (ABM): simulating
 
 If you know NetLogo, Repast or MASON: Mesa is for the same kind of models, written in Python.
 
-[Getting started](https://mesa.readthedocs.io/stable/getting_started.html) · [Examples](https://mesa.readthedocs.io/stable/examples.html) · [Documentation](https://mesa.readthedocs.io/stable/) · [Discussions](https://github.com/mesa/mesa/discussions) · [Discord](https://discord.gg/UUGJvdtEJu)
+[Online demo](https://mesa.readthedocs.io/latest/demo/) · [Getting started](https://mesa.readthedocs.io/stable/getting_started.html) · [Examples](https://mesa.readthedocs.io/stable/examples.html) · [Documentation](https://mesa.readthedocs.io/stable/) · [Discussions](https://github.com/mesa/mesa/discussions) · [Discord](https://discord.gg/UUGJvdtEJu)
 
 ![The Wolf-Sheep model running in the browser, with controls, the meadow and a population plot](https://raw.githubusercontent.com/mesa/mesa/main/docs/images/wolf_sheep.png)
 
 ## Try it
+
+Play with five example models in the [online demo](https://mesa.readthedocs.io/latest/demo/), without installing anything. Or run one yourself:
 
 ```bash
 pip install -U "mesa[rec]"

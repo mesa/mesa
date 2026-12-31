@@ -5,6 +5,7 @@ import solara
 from mesa.examples.basic.virus_on_network.model import (
     State,
     VirusOnNetwork,
+    VirusScenario,
     number_infected,
 )
 from mesa.visualization import (
@@ -109,7 +110,7 @@ def post_process_lineplot(chart):
 
 
 def create_model(**params):
-    return VirusOnNetwork(**params)
+    return VirusOnNetwork(scenario=VirusScenario(**params))
 
 
 def create_renderer(model):
