@@ -22,6 +22,7 @@ from mesa.agentset import (
     AgentSet,
     _is_per_agent_sequence,
     _resolve_per_agent_values,
+    _unpack_arrow_column,
 )
 
 
@@ -174,7 +175,7 @@ class Agent[M: Model]:
         Warning:
             A ``collections.abc.Sequence`` (such as a list, tuple or range),
             a NumPy array with a length, a pandas Series, Index or array (such as
-            the ``.values`` of a string column) is treated as one value per agent and must have length n; a length
+            the ``.values`` of a string column), a Polars Series or a PyArrow array is treated as one value per agent and must have length n; a length
             mismatch raises ValueError. Strings, bytes, bytearrays,
             ``collections.UserString``, dictionaries and sets (including
             AgentSet) are broadcast instead.
@@ -250,7 +251,7 @@ class Agent[M: Model]:
             if isinstance(value, np.ndarray) and value.ndim == 0:
                 # It has no length, so share the NumPy scalar it holds
                 kwargs[key] = value[()]
-            elif _is_per_agent_sequence(value):
+            elif _is_per_agent_sequence(_unpack_arrow_column(value)):
                 raise TypeError(
                     f"from_dataframe does not support sequence data in kwargs ('{key}'). "
                     "Please add this data to the DataFrame before calling from_dataframe."
