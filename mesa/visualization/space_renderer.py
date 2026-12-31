@@ -308,7 +308,8 @@ class SpaceRenderer:
 
         Raises:
             ValueError: If both vmin and vmax are given and vmin is greater than vmax,
-                or if colorbar_label is given without colorbar.
+                if colorbar_label is given without colorbar, or if attributes has a
+                name that every row already has.
         """
         if vmin is not None and vmax is not None and vmin > vmax:
             raise ValueError(
@@ -316,6 +317,16 @@ class SpaceRenderer:
             )
         if colorbar_label is not None and not colorbar:
             raise ValueError("colorbar_label needs colorbar=True")
+        if attributes is not None:
+            attributes = [attributes] if isinstance(attributes, str) else [*attributes]
+            for name in ("time", "x", "y", "agent_type"):
+                if name in attributes:
+                    raise ValueError(
+                        f"The attributes can't include {name!r}, because every row of "
+                        "the snapshot already has a time, x, y and agent_type. If your "
+                        f"agent has another {name!r}, add a property with a different "
+                        "name to it."
+                    )
 
         color_scale = {"cmap": cmap, "vmin": vmin, "vmax": vmax}
         kwargs.update({k: v for k, v in color_scale.items() if v is not None})
@@ -323,10 +334,10 @@ class SpaceRenderer:
             kwargs.update(colorbar=True, colorbar_label=colorbar_label)
 
         self.agent_portrayal = agent_portrayal
-        if attributes is not None:
-            attributes = [attributes] if isinstance(attributes, str) else [*attributes]
         self.agent_attributes = attributes
-        self._recorder = None  # it records these attributes, so it has to start again
+        # A new recorder has to record these attributes. The old one stops by itself,
+        # because the model only has a weak reference to it.
+        self._recorder = None
         self.draw_agent_kwargs = self._resolve_chart_size(kwargs)
         self.agent_mesh = None
 

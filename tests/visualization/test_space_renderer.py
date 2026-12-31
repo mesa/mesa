@@ -4,7 +4,7 @@ import contextlib
 import copy
 import pickle
 import random
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import altair as alt
 import networkx as nx
@@ -1384,6 +1384,17 @@ def test_missing_attribute_is_explained():
         renderer.draw_agents()
 
 
+@pytest.mark.parametrize("name", ["time", "x", "y", "agent_type"])
+def test_attribute_that_every_row_has_is_explained(name):
+    """The error names the attribute, and the renderer stays as it was."""
+    renderer = SpaceRenderer(_PeopleModel()).setup_agents(
+        lambda _: AgentPortrayalStyle(), "wealth"
+    )
+    with pytest.raises(ValueError, match=f"can't include '{name}'"):
+        renderer.setup_agents(lambda _: AgentPortrayalStyle(), ["wealth", name])
+    assert renderer.agent_attributes == ["wealth"]
+
+
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])
 def test_page_draws_the_last_recorded_time(backend):
     """The page draws the agents and layers of the time that the model left last."""
@@ -1473,6 +1484,25 @@ def test_page_starts_again_with_other_attributes():
             renderer = copy_renderer(renderer, new_model)
         _draw_page(renderer, new_model)
         assert rows == [("_Person", 2)]
+
+
+def test_only_the_last_portrayal_is_recorded():
+    """If the agents or layers are set up again, their old recorder is gone."""
+    model = _PeopleModel()
+    renderer = SpaceRenderer(model)
+    for _ in range(2):
+        renderer.setup_agents(lambda _: AgentPortrayalStyle(), "wealth")
+        _draw_page(renderer, model)
+        renderer.setup_property_layer(PropertyLayerStyle(color="red", vmin=0, vmax=5))
+        _draw_page(renderer, model)
+
+    taken = []
+    for state in model.states:
+        state.take_snapshot = Mock(wraps=state.take_snapshot)
+        taken.append(state.take_snapshot)
+    model.run_for(1)
+    assert [snapshot.call_count for snapshot in taken[-2:]] == [1, 1]
+    assert sum(snapshot.call_count for snapshot in taken) == 2
 
 
 def test_space_on_a_closed_page_is_recorded():
