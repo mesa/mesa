@@ -417,6 +417,32 @@ def test_wolf_sheep_grass_after_regrowth():
         assert data["Grass"].iloc[-1] == sum(patch.fully_grown for patch in grass)
 
 
+def test_wolf_sheep_stop_in_step():
+    """Stopping inside a step should still record its final state."""
+
+    class StoppingWolfSheep(WolfSheep):
+        def step(self):
+            super().step()
+            if self.time == 10:
+                self.stop()
+
+    model = StoppingWolfSheep(scenario=WolfSheepScenario(grass_regrowth_time=1, rng=42))
+    model.run_for(15)
+    data = model.datacollector.get_model_vars_dataframe()
+    assert len(data) == 11
+    assert data["Grass"].iloc[-1] == sum(
+        patch.fully_grown for patch in model.agents_by_type[GrassPatch]
+    )
+
+
+def test_wolf_sheep_stop_after_step():
+    """Stopping after a completed step should not record it twice."""
+    model = WolfSheep(scenario=WolfSheepScenario(rng=42))
+    model.run_for(1)
+    model.stop()
+    assert len(model.datacollector.get_model_vars_dataframe()) == 2
+
+
 def test_alliance_formation_network_has_every_agent():
     """Agents and alliances are all nodes of the network that is drawn."""
     model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))

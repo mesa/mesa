@@ -18,6 +18,7 @@ from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalVonNeumannGrid
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.experimental.mesa_signals import ModelSignals
 from mesa.experimental.scenarios import Scenario
 from mesa.time import Priority
 
@@ -134,6 +135,8 @@ class WolfSheep(Model):
 
         # Collect initial data
         self.datacollector.collect(self)
+        self._collection_pending = False
+        self.observe("model", ModelSignals.RUN_ENDED, self._collect_if_pending)
 
     def step(self):
         """Execute one step of the model."""
@@ -141,10 +144,12 @@ class WolfSheep(Model):
         self.agents_by_type[Sheep].shuffle_do("step")
         self.agents_by_type[Wolf].shuffle_do("step")
 
-        # Count grass after this tick's regrowth events.
-        self.schedule_event(
-            self.datacollector.collect,
-            after=0,
-            priority=Priority.LOW,
-            function_args=[self],
-        )
+        # Count grass after regrowth, or at the end of the run if stop() skips the event.
+        self._collection_pending = True
+        self.schedule_event(self._collect_if_pending, after=0, priority=Priority.LOW)
+
+    def _collect_if_pending(self, signal=None):
+        if not self._collection_pending:
+            return
+        self._collection_pending = False
+        self.datacollector.collect(self)
