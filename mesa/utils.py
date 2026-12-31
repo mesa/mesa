@@ -25,7 +25,7 @@ from copy import deepcopy
 from functools import partial
 from types import MethodType
 from typing import Any
-from weakref import ReferenceType, WeakMethod, ref
+from weakref import ReferenceType, ref
 
 import numpy as np
 
@@ -230,10 +230,33 @@ class _SerializableMethod:
         return memo[id(self)]
 
 
+class _MethodRef:
+    """A weak reference to the object of a method, which makes the method again.
+
+    ``weakref.WeakMethod`` also holds the function weakly, and marks itself as dead once
+    the object or the function is gone. That takes seven objects per reference
+    instead of two, which costs a lot of time when many events are scheduled.
+    """
+
+    __slots__ = ("_function", "_method_type", "_owner")
+
+    def __init__(self, method: MethodType | _SerializableMethod) -> None:
+        """Take the method apart into its function and its object."""
+        self._function = method.__func__
+        self._method_type = type(method)
+        self._owner = ref(method.__self__)
+
+    def __call__(self) -> MethodType | _SerializableMethod | None:
+        """Return the method, or None if its object is gone."""
+        if (owner := self._owner()) is None:
+            return None
+        return self._method_type(self._function, owner)
+
+
 def create_callable_reference(
     function: Callable[..., None],
     error_message: str = "function must be alive at Event creation.",
-) -> ReferenceType[Any] | WeakMethod:
+) -> ReferenceType[Any] | _MethodRef:
     """Validate and create a weak-reference wrapper for a callback.
 
     Args:
@@ -241,7 +264,7 @@ def create_callable_reference(
         error_message: the message of the ValueError raised for a lambda
 
     Returns:
-        A WeakMethod for a native bound method or _SerializableMethod binding,
+        A _MethodRef for a native bound method or _SerializableMethod binding,
         otherwise a weak reference.
 
     Raises:
@@ -255,7 +278,7 @@ def create_callable_reference(
         raise ValueError(error_message)
 
     if isinstance(function, (MethodType, _SerializableMethod)):
-        function_ref = WeakMethod(function)
+        function_ref = _MethodRef(function)
     else:
         try:
             function_ref = ref(function)
