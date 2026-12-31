@@ -211,9 +211,7 @@ class TestScheduleRecurring:
         def noop():
             pass
 
-        with pytest.raises(
-            ValueError, match="Cannot start recurring schedule in the past"
-        ):
+        with pytest.raises(ValueError, match="Cannot start a schedule in the past"):
             model.schedule_recurring(noop, Schedule(interval=1.0, start=3.0))
 
 
