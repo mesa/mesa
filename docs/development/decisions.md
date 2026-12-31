@@ -48,6 +48,7 @@ These come up regularly. If you want to propose one again, start from the linked
 - **Making cells agents** to get per-cell activation. Use `FixedAgent` ([#2562](https://github.com/mesa/mesa/issues/2562)).
 - **Looking up agents by `unique_id` as the default way to find them.** IDs are internal; keep references to agents instead ([#3865](https://github.com/mesa/mesa/issues/3865)).
 - **Coupling visualization to model data**, such as automatically using a cell's `color` attribute. Keep the model independent of how it's drawn ([#2558](https://github.com/mesa/mesa/issues/2558)).
+- **Repairing a model after an error in the user's own code**, such as putting back an event, undoing a registration, or finishing the removal of an agent. The error can leave the model halfway through a change, and Mesa can't undo that. Create a new model instead ([#4556](https://github.com/mesa/mesa/pull/4556), [#4989](https://github.com/mesa/mesa/pull/4989), [#5090](https://github.com/mesa/mesa/pull/5090)).
 
 ## Open questions
 
