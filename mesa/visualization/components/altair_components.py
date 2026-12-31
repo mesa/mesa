@@ -18,6 +18,7 @@ from mesa.visualization.utils import (
     check_altair_row_limit,
     convert_to_vega_color,
     get_plot_data,
+    split_measures,
     update_counter,
 )
 
@@ -28,6 +29,7 @@ def make_altair_plot_component(
     page: int = 0,
     grid=False,
     save_format=None,
+    secondary_y: str | list[str] | tuple[str] = (),
 ):
     """Create a plotting function for a specified measure.
 
@@ -39,6 +41,7 @@ def make_altair_plot_component(
         page: Page number where the plot should be displayed.
         grid: Bool to draw grid or not.
         save_format: Unused with the Altair backend, it only applies with Matplotlib.
+        secondary_y: Measure(s) to draw on their own y-axis on the right.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
@@ -61,14 +64,26 @@ def make_altair_plot_component(
         )
 
     def MakePlotAltair(model):
-        return PlotAltair(model, measure, post_process=post_process, grid=grid)
+        return PlotAltair(
+            model,
+            measure,
+            post_process=post_process,
+            grid=grid,
+            secondary_y=secondary_y,
+        )
 
     MakePlotAltair.connect = functools.partial(get_plot_data, measure=measure)
     return (MakePlotAltair, page)
 
 
 @solara.component
-def PlotAltair(model, measure, post_process: Callable | None = None, grid=False):
+def PlotAltair(
+    model,
+    measure,
+    post_process: Callable | None = None,
+    grid=False,
+    secondary_y: str | list[str] | tuple[str] = (),
+):
     """Create an Altair-based plot for a measure or measures.
 
     Args:
@@ -79,6 +94,8 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
         post_process: Optional callable that receives an Altair chart.
             The callable must return the resulting chart.
         grid: Bool to draw grid or not.
+        secondary_y: Measure(s) to draw on their own y-axis on the right. The chart
+            then has a layer for each axis.
 
     Returns:
         solara.FigureAltair: A component for rendering the plot.
@@ -130,8 +147,6 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
             y=alt.Y("Value:Q", axis=alt.Axis(title=y_title, grid=grid)),
             tooltip=["Time", "Measure", "Value"],
         )
-        .properties(width=450, height=350)
-        .interactive()
     )
 
     if len(measures_to_plot) > 0:
@@ -161,6 +176,22 @@ def PlotAltair(model, measure, post_process: Callable | None = None, grid=False)
             # As in Matplotlib, a single measure gets no legend
             color_args["legend"] = None
         chart = chart.encode(color=alt.Color("Measure:N", **color_args))
+
+    left, right = split_measures(measures_to_plot, secondary_y)
+    if right:
+
+        def lines(measures, **axis):
+            axis = alt.Axis(title=", ".join(measures), **axis)
+            return chart.encode(y=alt.Y("Value:Q", axis=axis)).transform_filter(
+                alt.FieldOneOfPredicate("Measure", measures)
+            )
+
+        chart = alt.layer(
+            lines(left, grid=grid), lines(right, orient="right", grid=False)
+        )
+        chart = chart.resolve_scale(y="independent")
+    # Zooming would only change the left axis, which moves its lines past the others
+    chart = chart.properties(width=450, height=350).interactive(bind_y=not right)
 
     if post_process is not None:
         chart = post_process(chart)

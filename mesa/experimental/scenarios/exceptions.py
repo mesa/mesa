@@ -263,7 +263,10 @@ class ScenarioDataMissingException(MesaException):
         """
         super().__init__(
             f"Run {run_id} succeeded, but its data for {', '.join(outputs)} is "
-            "missing or incomplete. Use resume_scenarios to repeat the run"
+            "missing or incomplete. On a network disk, the data another machine wrote "
+            "can take a while to show up, so try again first. A store with "
+            "durability='fsync' prevents this. Otherwise, use resume_scenarios to "
+            "repeat the run."
         )
         self.run_id = run_id
         self.outputs = outputs

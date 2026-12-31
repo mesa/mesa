@@ -178,6 +178,29 @@ def convert_to_vega_value(value):
     return str(value)
 
 
+def split_measures(measures, secondary_y) -> tuple[list, list]:
+    """Split the measures of a plot between the left and the right y-axis.
+
+    Args:
+        measures: All measures of the plot.
+        secondary_y: The measure(s) that go on the right axis.
+
+    Returns:
+        tuple[list, list]: The measures on the left and those on the right axis.
+    """
+    chosen = [secondary_y] if isinstance(secondary_y, str) else list(secondary_y)
+    for m in chosen:
+        if m not in measures:
+            raise ValueError(
+                f"secondary_y has {m!r}, which isn't one of the measures of the plot: "
+                f"{', '.join(map(str, measures))}."
+            )
+    left = [m for m in measures if m not in chosen]
+    if chosen and not left:
+        raise ValueError("secondary_y can't have all measures of the plot.")
+    return left, [m for m in measures if m in chosen]
+
+
 class PlotData:
     """The values of model attributes over time, for a plot.
 

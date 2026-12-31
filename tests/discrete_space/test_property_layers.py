@@ -278,8 +278,9 @@ def test_cells_of_two_spaces_cannot_be_connected(space):
     neighbor = next(iter(cell.connections.values()))
     foreign = other[neighbor.coordinate]
     for pair in ((cell, foreign), (foreign, cell)):
-        with pytest.raises(ValueError, match="is not in this space"):
-            space.add_connection(*pair)
+        for change in (space.add_connection, space.remove_connection):
+            with pytest.raises(ValueError, match="is not in this space"):
+                change(*pair)
     assert cell.connections[neighbor.coordinate] is neighbor
     assert cell not in foreign.connections.values()
 
@@ -327,45 +328,82 @@ def _new_cell(node="new", **kwargs):
 
 
 @pytest.mark.parametrize("kind", NETWORKS)
-def test_no_changes_while_there_are_layers(kind):
-    """Adding or removing a cell raises, and changes nothing."""
-    network = SPACES[kind]()
-    network.create_property_layer("sugar")
-    cells = list(network)
-    edges = list(network.G.edges)
-    new = _new_cell()
+def test_layers_follow_the_cells(kind):
+    """The values stay in the order of the cells, without gaps."""
+    original = SPACES[kind]()
+    original.create_property_layer("sugar", default_value=2, dtype=int)
+    original.add_property_layer(
+        "name", np.array(["p", "q", "r", "s"], dtype=object), True, default_value="?"
+    )
+    original.sugar[:] = [1, 7, 3, 9]
 
-    with pytest.raises(SpaceException, match="4319"):
-        network.add_cell(new)
-    with pytest.raises(SpaceException, match="4319"):
-        network.remove_cell(cells[1])
-    assert type(new) is NetworkCell
-    assert list(network) == cells
-    assert list(network.G) == NODES
-    assert list(network.G.edges) == edges
+    for network in (original, *_copies(original)):
+        kept, removed = network.sugar, network[7]
+        network.remove_cell(removed)
+        network.add_cell(_new_cell())
+        network["new"].sugar += 3
+        network.remove_cell(network["a"])
+        network.add_cell(removed)
 
-    network.remove_property_layer("sugar")
-    network.add_cell(new)
-    assert list(network) == [*cells, new]
+        assert [cell.coordinate for cell in network] == [("b", 1), 9, "new", 7]
+        assert [cell.layer_index for cell in network] == [0, 1, 2, 3]
+        assert list(network.sugar) == [cell.sugar for cell in network] == [3, 9, 5, 2]
+        assert [cell.name for cell in network] == ["r", "s", "?", "?"]
+        assert network.property_layers["sugar"] is network.sugar
+        assert network.sugar.dtype == int
+        with pytest.raises(AttributeError):
+            network["new"].name = "t"
+        # an array from before the change no longer belongs to the network
+        with pytest.raises(ValueError, match="read-only"):
+            kept[:] = 0
+        network.sugar[:] = 0
+        assert [cell.sugar for cell in network] == [0, 0, 0, 0]
 
 
 @pytest.mark.parametrize("kind", NETWORKS)
-def test_layers_after_adding_and_removing_cells(kind):
-    """The values stay in the order of the cells, without gaps."""
+def test_new_cell_needs_a_default_value(kind):
+    """Without one, adding a cell raises, and changes nothing."""
     network = SPACES[kind]()
-    network.remove_cell(network[7])
-    network.add_cell(_new_cell())
-    network.remove_cell(network["a"])
-    network.add_cell(_new_cell("a"))
+    network.create_property_layer("sugar")
+    network.remove_property_layer("sugar")  # also forgets its default value
+    network.add_property_layer("sugar", np.arange(4))
+    network.create_property_layer("spice", default_value=np.arange(4))
+    cells, new = list(network), _new_cell()
+    with pytest.raises(SpaceException, match=r"\['spice', 'sugar'\] have no default"):
+        network.add_cell(new)
+    assert type(new) is NetworkCell
+    assert list(network) == cells
+    assert list(network.G) == NODES
 
-    nodes = [("b", 1), 9, "new", "a"]
-    layer = network.create_property_layer("sugar", default_value=1.0)
-    layer[:] = [3, 5, 9, 7]
-    for other in (network, *_copies(network)):
-        assert [cell.coordinate for cell in other] == nodes == list(other.G)
-        assert [cell.layer_index for cell in other] == [0, 1, 2, 3]
-        assert [cell.sugar for cell in other] == [3, 5, 9, 7]
-        assert other.all_cells.cells[np.argmax(other.sugar)] is other["new"]
+    network.remove_property_layer("spice")
+    network.remove_property_layer("sugar")
+    network.add_property_layer("sugar", np.arange(4), default_value=8)
+    network.add_cell(new)
+    assert new.sugar == 8
+
+
+@pytest.mark.parametrize(
+    ("dtype", "fits", "too_much"),
+    [
+        (int, [8, 2.0, True], ["much", 2.7, np.nan, np.inf, 2**70, [1, 2]]),
+        (np.uint8, [255], [256, -1]),
+        (bool, [True, 0], [2]),
+        ("U2", ["ab"], ["abc"]),
+        (np.float32, [0.1, 3, np.nan, np.inf], ["much"]),
+        (object, [None, "abc", np.nan], []),
+    ],
+)
+def test_default_value_fits_in_the_layer(dtype, fits, too_much):
+    """A default value that would change in the array raises."""
+    network = SPACES["network"]()
+    array = np.zeros(4, dtype=dtype)
+    for value in too_much:
+        with pytest.raises(ValueError, match="'sugar' doesn't fit in"):
+            network.add_property_layer("sugar", array, default_value=value)
+        assert not network.property_layers
+    for value in fits:
+        network.add_property_layer("sugar", array, default_value=value)
+        network.remove_property_layer("sugar")
 
 
 @pytest.mark.parametrize("kind", NETWORKS)

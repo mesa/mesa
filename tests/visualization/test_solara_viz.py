@@ -1554,6 +1554,60 @@ def test_altair_plot_without_a_size_is_not_fitted(model, post_process):
     assert not _find_chart_fit(rc)
 
 
+@pytest.mark.parametrize("secondary_y", ["Sheep", ["Sheep"]])
+def test_plot_secondary_y_matplotlib(model, secondary_y):
+    """The sheep get the right axis, and no two lines share a color."""
+    axes = []
+    plot, _ = make_plot_component(
+        ["Sheep", "Wolves"], post_process=axes.append, secondary_y=secondary_y
+    )
+    solara.render(plot(model), handle_error=False)
+
+    left, right = axes[-1].figure.axes
+    (wolves,), (sheep,) = left.lines, right.lines
+    assert set(wolves.get_ydata()) == {10}
+    assert set(sheep.get_ydata()) == {100}
+    assert (sheep.get_color(), wolves.get_color()) == ("C0", "C1")
+    assert (left.get_ylabel(), right.get_ylabel()) == ("Wolves", "Sheep")
+    legend = [text.get_text() for text in left.get_legend().get_texts()]
+    assert legend == ["Wolves", "Sheep"]
+
+
+def test_plot_secondary_y_altair(model):
+    """Each axis is a layer with its own scale, and they share the colors."""
+    plot, _ = make_plot_component(
+        ["Sheep", "Wolves"], backend="altair", secondary_y="Sheep"
+    )
+    _, rc = solara.render(plot(model), handle_error=False)
+
+    spec = rc.find(VegaLite).widget.spec
+    left, right = spec["layer"]
+    assert left["transform"][0]["filter"]["oneOf"] == ["Wolves"]
+    assert right["transform"][0]["filter"]["oneOf"] == ["Sheep"]
+    assert right["encoding"]["y"]["axis"]["orient"] == "right"
+    assert left["encoding"]["color"] == right["encoding"]["color"]
+    assert spec["resolve"]["scale"]["y"] == "independent"
+    # Zooming would only change the left axis, so it leaves both as they are
+    assert spec["params"][0]["select"]["encodings"] == ["x"]
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+@pytest.mark.parametrize(
+    ("secondary_y", "message"),
+    [
+        ("Shep", "'Shep', which isn't one of the measures"),
+        (["Wolves", "Sheep"], "can't have all measures"),
+    ],
+)
+def test_plot_secondary_y_wrong_measures(model, backend, secondary_y, message):
+    """A typo in a name raises, and so does a plot with nothing on the left."""
+    plot, _ = make_plot_component(
+        ["Wolves", "Sheep"], backend=backend, secondary_y=secondary_y
+    )
+    with pytest.raises(ValueError, match=message):
+        solara.render(plot(model), handle_error=False)
+
+
 def test_plot_component_is_built_from_the_measures():
     """make_plot_component hands the measures to the plot component."""
     plot, _ = make_plot_component(["Wolves", "Sheep"], backend="matplotlib")

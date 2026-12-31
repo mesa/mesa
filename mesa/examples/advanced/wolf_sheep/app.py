@@ -81,22 +81,9 @@ def post_process_lines(ax):
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.9))
 
 
-def post_process_lines_with_grass(ax):
-    """Give the grass its own axis, so it doesn't flatten the wolves and sheep."""
-    grass = next(line for line in ax.lines if line.get_label() == "n_grass")
-    grass_ax = ax.twinx()
-    grass_ax.plot(*grass.get_data(), color="tab:green", marker=grass.get_marker())
-    grass_ax.set_ylabel("Grass", color="tab:green")
-    grass.remove()
-    ax.relim()
-    ax.autoscale()
-    ax.set_ylabel("Wolves and sheep")
-    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncols=2)
-
-
 lineplot_with_grass, _ = make_plot_component(
     {"n_wolves": "tab:orange", "n_sheep": "tab:cyan", "n_grass": "tab:green"},
-    post_process=post_process_lines_with_grass,
+    secondary_y="n_grass",
 )
 lineplot_without_grass, _ = make_plot_component(
     {"n_wolves": "tab:orange", "n_sheep": "tab:cyan"},

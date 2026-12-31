@@ -166,7 +166,7 @@ def test_map_coordinates():
         assert mapped["loc"].shape == arr.shape
 
     with patch.object(
-        model, "grid", new=Network(G=MagicMock(), random=random.Random(42))
+        model, "grid", new=Network(nx.path_graph(2), random=random.Random(42))
     ):
         sr = SpaceRenderer(model)
         mapped = sr._map_coordinates(args)
@@ -516,12 +516,14 @@ def test_layer_fills_the_cells_of_a_voronoi_grid(backend):
         np.testing.assert_allclose(vertices, cell.polygon)
 
 
-@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
-def test_layer_colors_the_nodes_of_a_network(backend):
+@pytest.mark.parametrize(
+    ("backend", "size"),
+    [("matplotlib", "node_size"), ("matplotlib", "size"), ("altair", "size")],
+)
+def test_layer_colors_the_nodes_of_a_network(backend, size):
     """Each node gets the color of its own value, below the agents."""
     graph = nx.Graph([("c", "a"), ("a", 7), (7, ("b", 1))])
     network = Network(graph, random=random.Random(42))
-    size = "node_size" if backend == "matplotlib" else "size"
     sr = _draw_heat(network, backend, node_kwargs={size: 50})
     positions = [cell.position for cell in network]
 
@@ -537,14 +539,17 @@ def test_layer_colors_the_nodes_of_a_network(backend):
         assert blank.get_facecolors().tolist() == [[1, 1, 1, 1]]
     else:
         structure, layers, agents = sr.canvas.layer
-        assert structure.layer[1].mark.size == 50
+        # The size is in points squared, and Altair draws in pixels
+        node_size = 50 * (100 / 72) ** 2
+        assert structure.layer[1].mark.size == pytest.approx(node_size)
         spec = layers.to_dict()
         rows = next(iter(spec["datasets"].values()))
         assert [row["value"] for row in rows] == network.heat.tolist()
         np.testing.assert_allclose([(row["x"], row["y"]) for row in rows], positions)
         blank, layer = spec["layer"]
         assert blank["encoding"]["color"] == {"value": "white"}
-        assert blank["mark"]["size"] == layer["mark"]["size"] == 50
+        for circles in (blank, layer):
+            assert circles["mark"]["size"] == pytest.approx(node_size)
         assert agents.to_dict()["mark"]["type"] == "point"
 
 
