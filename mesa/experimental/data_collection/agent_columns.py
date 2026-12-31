@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import contextlib
 import math
+import operator
 from collections.abc import Callable, Iterable, Mapping
+from itertools import repeat
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -429,6 +431,37 @@ def _check_rows(agent_class: type, declared: dict[str, AgentColumn]) -> None:
             "Agent.__init_subclass__ did not run for it; a base class that "
             "defines __init_subclass__ has to call super().__init_subclass__()"
         )
+
+
+def _read_columns(agents: list[Agent], fields: Iterable[str]) -> dict[str, np.ndarray]:
+    """Return the values of the agents for each field that is in a column.
+
+    They come straight from the arrays, which is much faster than asking the
+    agents one by one. A field is left out if an agent has no column for it, or
+    if the classes of the agents have it in columns of different dtypes.
+    """
+    try:
+        tables, rows = zip(*map(operator.attrgetter(_ROW), agents))
+    except (AttributeError, ValueError):  # an agent without columns, or no agents
+        return {}
+    rows = np.fromiter(rows, np.intp, len(rows))
+    parts = [(tables[0], slice(None), rows)]
+    if not all(map(operator.is_, tables, repeat(tables[0]))):
+        # Each class has its own arrays
+        table_ids = np.fromiter(map(id, tables), np.int64, len(tables))
+        parts = []
+        for table in {id(table): table for table in tables}.values():
+            mine = np.flatnonzero(table_ids == id(table))
+            parts.append((table, mine, rows[mine]))
+    columns = {}
+    for name in fields:
+        dtypes = {t[name].dtype if name in t else None for t, _, _ in parts}
+        if len(dtypes) > 1 or None in dtypes:
+            continue
+        columns[name] = np.empty(len(agents), dtypes.pop())
+        for table, mine, mine_rows in parts:
+            columns[name][mine] = table[name][mine_rows]
+    return columns
 
 
 class _ClassTable:
