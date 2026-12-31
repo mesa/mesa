@@ -55,7 +55,9 @@ def create_model(**params):
 # Create grid and agent visualization component using Altair
 def create_renderer(model):
     return (
-        SpaceRenderer(model, backend="altair").setup_agents(pd_agent_portrayal).render()
+        SpaceRenderer(model, backend="altair")
+        .setup_agents(pd_agent_portrayal, "move")
+        .render()
     )
 
 

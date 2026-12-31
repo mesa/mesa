@@ -61,7 +61,9 @@ def create_model(**params):
 
 
 def create_renderer(model):
-    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(agent_portrayal)
+    renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        agent_portrayal, "state"
+    )
     renderer.render()
     renderer.post_process = post_process
     return renderer

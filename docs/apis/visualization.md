@@ -140,6 +140,15 @@ For detailed tutorials, please refer to:
 ```
 
 
+## Space Snapshots
+
+```{eval-rst}
+.. automodule:: mesa.visualization.space_snapshot
+   :members:
+   :show-inheritance:
+```
+
+
 ## Space Drawers
 
 ```{eval-rst}

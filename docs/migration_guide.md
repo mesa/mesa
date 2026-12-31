@@ -104,6 +104,36 @@ A plot starts when the page opens. If the model already ran before that, the plo
 
 - Ref: [Discussion #4484](https://github.com/mesa/mesa/discussions/4484)
 
+### `SolaraViz` can draw the space from snapshots
+
+`SolaraViz` can also draw the space from the last snapshot of a `Recorder`, so that it shows the same moment as the plots. Give `setup_agents` the names of the attributes that your portrayal uses:
+
+```python
+# Old
+def agent_portrayal(agent):
+    if isinstance(agent, Wolf):
+        return AgentPortrayalStyle(color="red")
+    return AgentPortrayalStyle(color="green" if agent.fully_grown else "brown")
+
+renderer = SpaceRenderer(model).setup_agents(agent_portrayal)
+
+# New
+def agent_portrayal(agent):
+    if agent.agent_type == "Wolf":
+        return AgentPortrayalStyle(color="red")
+    return AgentPortrayalStyle(color="green" if agent.fully_grown else "brown")
+
+renderer = SpaceRenderer(model).setup_agents(agent_portrayal, "fully_grown")
+```
+
+The portrayal then gets a row of the snapshot instead of the agent:
+
+- It has `x`, `y`, the name of the class as `agent_type`, and the attributes that you named. An attribute that the agent doesn't have is `None`.
+- An attribute has to be a number, a string, a boolean or an `Enum`. An `Enum` is stored as its name, so compare with `State.INFECTED.name`. An `IntEnum` stays a number. For anything else, such as `len(agent.neighbors)`, add a property to the agent.
+- The page draws a time once the model leaves it, just like the plots. So the space doesn't change yet after the first step.
+
+If you don't give names, your portrayal still gets the agent, and the page draws the space as it is now. Property layers follow the agents. If you only draw layers, the page always uses snapshots.
+
 ### Grid movement directions follow the physical x/y axes
 
 `Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree

@@ -1,6 +1,8 @@
 """Test cases for the SpaceRenderer class in Mesa."""
 
 import contextlib
+import copy
+import pickle
 import random
 from unittest.mock import MagicMock, patch
 
@@ -29,7 +31,12 @@ from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceA
 from mesa.experimental.locations import CellLocation, ContinuousLocation
 from mesa.visualization.backends import altair_backend, matplotlib_backend
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
-from mesa.visualization.solara_viz import SpaceRendererComponent, copy_renderer
+from mesa.visualization.solara_viz import (
+    ComponentsView,
+    SpaceRendererComponent,
+    copy_renderer,
+    create_space_component,
+)
 from mesa.visualization.space_drawers import (
     NetworkSpaceDrawer,
     OrthogonalSpaceDrawer,
@@ -1306,3 +1313,272 @@ def test_copy_renderer_of_a_subclass_with_its_own_init():
     model = _grid_model(OrthogonalMooreGrid, (4, 4))
     new_model = _grid_model(OrthogonalMooreGrid, (6, 6))
     assert copy_renderer(MyRenderer(model), new_model).space is new_model.grid
+
+
+class _Person(CellAgent):
+    def __init__(self, model, cell, wealth=0):
+        super().__init__(model)
+        self.cell = cell
+        self.wealth = wealth
+
+
+class _PeopleModel(mesa.Model):
+    def __init__(self, space=None):
+        super().__init__(rng=42)
+        self.grid = space or OrthogonalMooreGrid((4, 4), random=self.random)
+        self.grid.create_property_layer("heat", default_value=0.0)
+        for cell in list(self.grid.all_cells)[:2]:
+            _Person(self, cell)
+
+    def step(self):
+        for agent in list(self.agents):
+            agent.wealth += 0.5
+            self.halfway()
+        self.grid.heat[...] = self.time
+
+    def halfway(self):
+        pass
+
+
+def _draw_page(renderer, model):
+    """Draw the space as a page does."""
+    _, rc = solara.render(SpaceRendererComponent(model, renderer), handle_error=False)
+    rc.close()
+
+
+def _drawn_heat(renderer, model):
+    """Return the drawn value of each cell."""
+    renderer.use_last_snapshot(model)
+    with patch.object(renderer.backend_renderer, "draw_property_layer") as draw:
+        renderer.draw_property_layer()
+    _, layers, _ = draw.call_args.args
+    return layers["heat"]
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_portrayal_gets_rows_of_a_snapshot(backend):
+    """With attributes, the portrayal gets rows with the place, class and attributes."""
+    model = _PeopleModel()
+    CellAgent(model).cell = model.grid[(3, 1)]  # has no wealth
+    rows = []
+
+    def portrayal(row):
+        rows.append(vars(row))
+        return AgentPortrayalStyle()
+
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(portrayal, "wealth")
+    renderer.draw_agents()
+    assert rows == [
+        {"time": 0, "x": 0, "y": 0, "agent_type": "_Person", "wealth": 0},
+        {"time": 0, "x": 0, "y": 1, "agent_type": "_Person", "wealth": 0},
+        {"time": 0, "x": 3, "y": 1, "agent_type": "CellAgent", "wealth": None},
+    ]
+
+
+def test_missing_attribute_is_explained():
+    """The error says which name to add, and that the row isn't the agent."""
+    renderer = SpaceRenderer(_PeopleModel()).setup_agents(
+        lambda row: AgentPortrayalStyle(size=row.age), "wealth"
+    )
+    with pytest.raises(AttributeError, match=r"no 'age', only time, x, y.*\['age'\]"):
+        renderer.draw_agents()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_page_draws_the_last_recorded_time(backend):
+    """The page draws the agents and layers of the time that the model left last."""
+    wealths = []
+
+    def portrayal(row):
+        wealths.append(row.wealth)
+        return AgentPortrayalStyle()
+
+    model = _PeopleModel()
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(portrayal, "wealth")
+    renderer.setup_property_layer(PropertyLayerStyle(color="red", vmin=0, vmax=5))
+
+    def drawn():
+        wealths.clear()
+        _draw_page(renderer, model)
+        (heat,) = np.unique(_drawn_heat(renderer, model))
+        return wealths.copy(), heat
+
+    halfway = []
+    model.halfway = lambda: halfway.append(drawn())
+
+    assert drawn() == ([0, 0], 0)  # nothing is recorded yet, so this is the model now
+    model.run_for(1)
+    assert drawn() == ([0, 0], 0)
+    model.run_for(1)
+    assert drawn() == ([0.5, 0.5], 1)
+    assert halfway[2:] == [([0.5, 0.5], 1)] * 2  # during the step at time 2
+
+    # Outside the page, a drawing still shows the model as it is now
+    wealths.clear()
+    if backend == "matplotlib":
+        renderer.backend_renderer.clear()
+    _draw_page(renderer, model)
+    wealths.clear()
+    renderer.draw_agents()
+    assert wealths == [1, 1]
+
+    model.remove_all_agents()
+    model.run_for(1)
+    assert drawn()[0] == []
+    model.stop()
+    assert drawn() == ([], 3)  # the final state
+
+
+def test_time_that_is_recorded_during_a_drawing():
+    """If a thread runs the model, the agents of a newer time are drawn too."""
+    model = _PeopleModel()
+    renderer = SpaceRenderer(model).setup_agents(lambda _: AgentPortrayalStyle(), [])
+    _draw_page(renderer, model)
+    model.run_for(1)
+    summary = renderer._recorder.summary()
+    model.run_for(1)
+    with patch.object(renderer._recorder, "summary", return_value=summary):
+        renderer.use_last_snapshot(model)
+    assert renderer.snapshot["agents"]["time"].to_pylist() == [1, 1]
+
+
+def test_page_starts_again_with_other_attributes():
+    """Another portrayal, and the new model of a Reset, get their own snapshots."""
+    model = _PeopleModel()
+    renderer = SpaceRenderer(model).setup_agents(lambda _: AgentPortrayalStyle(), [])
+    _draw_page(renderer, model)
+    model.run_for(2)
+
+    rows = []
+
+    def portrayal(row):
+        rows.append((row.agent_type, row.unique_id))
+        return AgentPortrayalStyle()
+
+    renderer.setup_agents(portrayal, "unique_id")
+    _draw_page(renderer, model)
+    assert rows == [("_Person", 1), ("_Person", 2)]
+
+    renderer.setup_property_layer(PropertyLayerStyle(color="red", vmin=0, vmax=5))
+    _draw_page(renderer, model)
+    model.run_for(1)
+    assert (_drawn_heat(renderer, model) == 2).all()
+
+    # A component keeps its renderer after a Reset, and the main renderer is copied
+    for copied in (False, True):
+        new_model = _PeopleModel()
+        new_model.agents[0].remove()
+        rows.clear()
+        if copied:
+            renderer = copy_renderer(renderer, new_model)
+        _draw_page(renderer, new_model)
+        assert rows == [("_Person", 2)]
+
+
+def test_space_on_a_closed_page_is_recorded():
+    """A space that is opened later shows the same moment as the rest of the page."""
+    model = _PeopleModel()
+    wealths = []
+
+    def portrayal(row):
+        wealths.append(row.wealth)
+        return AgentPortrayalStyle()
+
+    renderer = SpaceRenderer(model).setup_agents(portrayal, "wealth")
+    space = create_space_component(renderer)
+    _, rc = solara.render(
+        ComponentsView([(lambda _: solara.Text("first"), 0), (space, 1)], model),
+        handle_error=False,
+    )
+    rc.close()
+    assert wealths == []
+    model.run_for(3)
+    _draw_page(renderer, model)
+    assert wealths == [1, 1]
+
+
+def test_portrayal_without_attributes_gets_the_agents():
+    """Then the page draws the model as it is now, also its layers."""
+    model = _PeopleModel()
+    agents = []
+
+    def portrayal(agent):
+        agents.append(agent)
+        return AgentPortrayalStyle()
+
+    renderer = SpaceRenderer(model).setup_agents(portrayal)
+    renderer.setup_property_layer(PropertyLayerStyle(color="red"))
+    model.run_for(3)
+    _draw_page(renderer, model)
+    assert agents == list(model.agents)
+    assert (_drawn_heat(renderer, model) == 3).all()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_page_draws_the_recorded_nodes_of_a_layer(backend):
+    """A layer has the nodes of its own time, also if one of them is gone now."""
+    model = _PeopleModel(Network(nx.path_graph(4), random=random.Random(42)))
+    renderer = SpaceRenderer(model, backend=backend)
+    renderer.setup_property_layer(PropertyLayerStyle(color="red", vmin=0, vmax=5))
+    _draw_page(renderer, model)
+    positions = [cell.position for cell in model.grid.all_cells]
+    model.run_for(1)
+    model.grid.remove_cell(model.grid[3])
+
+    assert len(_drawn_heat(renderer, model)) == 4
+    np.testing.assert_allclose([*renderer.space_drawer.pos.values()], positions)
+    _draw_page(renderer, model)
+    model.run_for(1)
+    assert len(_drawn_heat(renderer, model)) == 3
+    assert len(renderer.space_drawer.pos) == 3
+
+
+def test_page_draws_layers_that_are_added_and_removed():
+    """The layers can change during a run."""
+    model = _PeopleModel()
+    renderer = SpaceRenderer(model).setup_property_layer(
+        lambda _: PropertyLayerStyle(color="red", vmin=0, vmax=5, colorbar=False)
+    )
+    _draw_page(renderer, model)
+    model.run_for(1)
+    model.grid.create_property_layer("rain", default_value=2)
+    # This can't be drawn or recorded, but it doesn't stop the model
+    model.grid.create_property_layer("notes", default_value=None, dtype=object)
+    _draw_page(renderer, model)
+    model.run_for(1)
+    renderer.use_last_snapshot(model)
+    layers = renderer._recorder.datasets["layers"].state
+    assert set(layers.read(renderer.snapshot["layers"])) == {"empty", "heat", "rain"}
+    model.grid.remove_property_layer("rain")
+    _draw_page(renderer, model)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_model_on_a_page_can_be_copied(backend):
+    """The states of the space don't hold on to the drawing."""
+    model = _PeopleModel()
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda _: AgentPortrayalStyle(), "wealth"
+    )
+    renderer.setup_property_layer(PropertyLayerStyle(color="red", vmin=0, vmax=5))
+    _draw_page(renderer, model)
+    model.run_for(1)
+    for copied in (copy.deepcopy(model), pickle.loads(pickle.dumps(model))):  # noqa: S301
+        copied.run_for(1)
+        assert [agent.wealth for agent in copied.agents] == [1, 1]
+
+
+def test_rows_have_the_dimensions_that_are_drawn():
+    """In a space with three dimensions, x and y are the two that are drawn."""
+    model = _continuous_model((10, 10, 10))
+    (agent,) = model.agents
+    agent.position = [1, 2, 3]
+    rows = []
+
+    def portrayal(row):
+        rows.append((row.x, row.y))
+        return AgentPortrayalStyle()
+
+    renderer = SpaceRenderer(model).setup_structure(viz_dims=(2, 0))
+    renderer.setup_agents(portrayal, []).draw_agents()
+    assert rows == [(3, 1)]

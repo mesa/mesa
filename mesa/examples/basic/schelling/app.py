@@ -14,8 +14,6 @@ path = os.path.dirname(os.path.abspath(__file__))
 
 def agent_portrayal(agent):
     style = AgentPortrayalStyle(
-        x=agent.cell.coordinate[0],
-        y=agent.cell.coordinate[1],
         marker=os.path.join(path, "resources", "orange_happy.png"),
         size=75,
     )
@@ -75,7 +73,7 @@ def create_renderer(model):
     # property layers on top of it if specified.
     return (
         SpaceRenderer(model, backend="matplotlib")
-        .setup_agents(agent_portrayal)
+        .setup_agents(agent_portrayal, ["type", "happy"])
         .render()
     )
 

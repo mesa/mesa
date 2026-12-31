@@ -8,8 +8,6 @@ from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyl
 
 def agent_portrayal(agent):
     return AgentPortrayalStyle(
-        x=agent.cell.coordinate[0],
-        y=agent.cell.coordinate[1],
         color="black",
         marker="o",
         size=10,
@@ -64,7 +62,7 @@ def create_model(**params):
 def create_renderer(model):
     renderer = (
         SpaceRenderer(model, backend="altair")
-        .setup_agents(agent_portrayal)
+        .setup_agents(agent_portrayal, [])
         .setup_property_layer(property_layer_portrayal)
     )
     renderer.render()

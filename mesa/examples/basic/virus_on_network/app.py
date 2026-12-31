@@ -23,7 +23,7 @@ def agent_portrayal(agent):
         State.SUSCEPTIBLE: "blue",
         State.RESISTANT: "gray",
     }
-    return AgentPortrayalStyle(color=node_color_dict[agent.state], size=60)
+    return AgentPortrayalStyle(color=node_color_dict[State[agent.state]], size=60)
 
 
 def get_resistant_susceptible_ratio(model):
@@ -125,7 +125,7 @@ def create_renderer(model):
             },
             edge_kwargs={"strokeDash": [6, 1]},
         )
-        .setup_agents(agent_portrayal)
+        .setup_agents(agent_portrayal, "state")
         .render()
     )
 

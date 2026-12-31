@@ -13,11 +13,11 @@ from matplotlib.colors import Colormap, LinearSegmentedColormap
 
 import mesa
 from mesa.discrete_space import (
-    DiscreteSpace,
     OrthogonalMooreGrid,
     OrthogonalVonNeumannGrid,
 )
 from mesa.utils import NUMPY_NUMBER_TYPES, convert_numpy_scalar
+from mesa.visualization.space_snapshot import AgentRow, get_agent_position
 
 if TYPE_CHECKING:
     from mesa.visualization.components import PropertyLayerStyle
@@ -137,11 +137,12 @@ class AbstractRenderer(ABC):
             return vmin, (vmin + 1 if upper <= vmin else upper)
         return vmin, vmax
 
-    @staticmethod
-    def _get_layer_shape(space) -> tuple[int, ...]:
+    def _get_layer_shape(self, space) -> tuple[int, ...]:
         """Return the shape of the property layers that can be drawn for this space."""
         if isinstance(space, OrthogonalGrid | HexGrid):
             return (space.width, space.height)
+        if isinstance(space, Network):
+            return (len(self.space_drawer.pos),)  # these can be from a snapshot
         return (len(space.all_cells),)
 
     def _get_cell_polygons(self) -> list:
@@ -152,39 +153,11 @@ class AbstractRenderer(ABC):
 
     def _get_agent_pos(self, agent, space):
         """Get agent position based on space type."""
-        if isinstance(space, DiscreteSpace):
-            cell = space._cell_of(agent)
-            # Orthogonal grids are drawn in cell coordinates
-            if isinstance(space, OrthogonalGrid):
-                return cell.coordinate
-            return cell.position
-
-        position_of = getattr(space, "_position_of", None)
-        pos = None if position_of is None else position_of(agent)
-        if pos is None:
-            pos = agent.position
-        if len(pos) < 2:
-            raise ValueError(
-                "Continuous space visualization requires at least 2 dimensions"
-            )
-
-        viz_dims = getattr(self.space_drawer, "viz_dims", None)
-        if (
-            isinstance(viz_dims, tuple)
-            and len(viz_dims) == 2
-            and all(isinstance(dim, int) for dim in viz_dims)
-        ):
-            i, j = viz_dims
-        else:
-            i, j = (0, 1)
-
-        try:
-            return pos[i], pos[j]
-        except IndexError as err:
-            raise ValueError(
-                "Agent position does not have enough dimensions for the selected "
-                "visualization projection"
-            ) from err
+        if isinstance(agent, AgentRow):
+            return agent.x, agent.y
+        return get_agent_position(
+            agent, space, getattr(self.space_drawer, "viz_dims", None)
+        )
 
     @abstractmethod
     def initialize_canvas(self):

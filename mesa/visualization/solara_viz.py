@@ -287,6 +287,7 @@ def create_space_component(renderer: SpaceRenderer):
         """Component that renders the model's space using the provided renderer."""
         return SpaceRendererComponent(model, renderer)
 
+    SpaceVisualizationComponent.connect = renderer.start_recording
     return SpaceVisualizationComponent
 
 
@@ -354,8 +355,7 @@ def SpaceRendererComponent(
     """
     update_counter.get()
 
-    # update renderer's space according to the model's space/grid
-    renderer.space = renderer._find_space(model)
+    renderer.use_last_snapshot(model)
 
     viz_dependencies = [update_counter.value]
     if dependencies:
@@ -372,6 +372,7 @@ def SpaceRendererComponent(
             renderer.draw_property_layer()
         if renderer.agent_portrayal is not None:
             renderer.draw_agents()
+        renderer.snapshot = None  # so that render() draws the model as it is now
 
         if renderer.post_process:
             before = set(renderer.canvas.get_children())
@@ -399,6 +400,7 @@ def SpaceRendererComponent(
             agents = renderer.draw_agents()
         if renderer.property_layer_portrayal is not None:
             props = renderer.draw_property_layer()
+        renderer.snapshot = None
 
         spatial_charts_list = renderer._stack_charts(structure, props, agents)
 
@@ -481,7 +483,8 @@ def ComponentsView(
     for component, page_index in components:
         pages[page_index].append(wrappers.current[id(component)])
 
-    # A plot on a page that isn't open also needs its data from the start of the run
+    # On a page that isn't open, a plot also needs its data from the start of the run,
+    # and a space needs its last snapshot
     for component, _ in components:
         if connect := getattr(component, "connect", None):
             connect(model)
@@ -1161,6 +1164,7 @@ def copy_renderer(renderer: SpaceRenderer, model: Model):
 
     attributes_to_copy = [
         "agent_portrayal",
+        "agent_attributes",
         "property_layer_portrayal",
         "draw_space_kwargs",
         "draw_agent_kwargs",

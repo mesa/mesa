@@ -55,6 +55,7 @@ def create_renderer(model):
         )
         .setup_agents(  # Color by wealth, with a colorbar to read it from.
             agent_portrayal,
+            ["unique_id", "wealth"],
             cmap="viridis",
             vmin=0,
             vmax=10,
