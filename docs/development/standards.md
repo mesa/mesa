@@ -96,6 +96,7 @@ Migration guide entries go at the top (newest first), with a clear heading, what
 
 In a major release, we can keep a feature that we would otherwise remove, only to make upgrading easier. Such a transitional feature:
 
+- is no longer part of Mesa's public API from that release on, like `mesa.experimental`, so removing it in a minor release fits semantic versioning;
 - has a stable replacement in that same release;
 - gives a `FutureWarning` from that release on, which names the first minor release in which it can be removed;
 - isn't maintained: we don't have to fix its bugs, or support it in new features.
