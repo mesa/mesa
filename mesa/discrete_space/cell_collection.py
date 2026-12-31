@@ -70,11 +70,6 @@ class CellCollection[T: Cell]:
         else:
             self._cells = {cell: cell._agents for cell in cells}
 
-        # Get capacity from first cell if collection is not empty
-        self._capacity: int | None = (
-            next(iter(self._cells.keys())).capacity if self._cells else None
-        )
-
         if random is None:
             warnings.warn(
                 "Random number generator not specified, this can make models non-reproducible. Please pass a random number generator explicitly",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -11,12 +11,6 @@ from mesa.experimental.continuous_space import ContinuousSpace
 
 if TYPE_CHECKING:
     from mesa.model import Model
-
-
-class HasPositionProtocol(Protocol):
-    """Protocol for continuous space position holders."""
-
-    position: np.ndarray
 
 
 class ContinuousSpaceAgent(Agent):
@@ -72,7 +66,8 @@ class ContinuousSpaceAgent(Agent):
         try:
             super().remove()
         finally:
-            if self._removed:
+            # No space anymore if a handler of the removal removed the agent too
+            if self._removed and self.space is not None:
                 self.space._remove_agent(self)
                 self._mesa_index = None
                 self.space = None
@@ -84,6 +79,10 @@ class ContinuousSpaceAgent(Agent):
 
         Args:
             radius: radius within which to look for neighbors
+
+        Notes:
+            The agent itself is excluded, and neighbors are not guaranteed
+            to be sorted by distance (see ``ContinuousSpace.get_agents_in_radius``).
 
         """
         # the position setter keeps the position inside the space, and the
@@ -102,6 +101,11 @@ class ContinuousSpaceAgent(Agent):
 
         Args:
             k: the number of nearest neighbors to return
+
+        Notes:
+            The agent itself is excluded. Neighbors are returned nearest
+            first, with ties broken by creation order (see
+            ``ContinuousSpace.get_k_nearest_agents``).
 
         """
         return self.space.get_k_nearest_agents(

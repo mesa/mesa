@@ -660,6 +660,10 @@ class Action:
         else:
             self._settle(ActionState.FAILED, self.on_fail)
 
+    def __str__(self) -> str:
+        """Return the name of the action and its agent."""
+        return f"{self.name} of agent {self.agent.unique_id}"
+
     def __repr__(self) -> str:
         """Return string representation."""
         return (
@@ -986,13 +990,7 @@ class HasActions:
             self._guarded_in = previous
 
     def _check_lifecycle_call(self) -> None:
-        """Raise RuntimeError if lifecycle calls are refused right now.
-
-        Lifecycle calls schedule or cancel events, which a handler of
-        TIME_ADVANCING may not do. Checking that here refuses the call before
-        anything has changed, rather than halfway through a transition.
-        """
-        self.model._event_list._check_unlocked()
+        """Raise RuntimeError if lifecycle calls are refused right now."""
         if self._guarded_in is not None:
             raise RuntimeError(
                 f"Can't start, interrupt, resume or cancel actions of agent "

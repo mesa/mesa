@@ -1,6 +1,7 @@
 """Utils shared by the visualization components."""
 
 import datetime
+from collections.abc import Callable
 from enum import Enum
 
 import numpy as np
@@ -44,6 +45,77 @@ def force_update():  # noqa: D103
     update_counter.value += 1
 
 
+def check_altair_row_limit(chart):
+    """Raise a readable error if a chart has more rows than Altair allows.
+
+    Solara renders a chart through Altair's ``_repr_mimebundle_``, which catches
+    every exception and returns an empty bundle, so a chart over the row limit
+    only fails with ``KeyError: 0``. This converts the chart first, so that
+    Altair's ``MaxRowsError`` reaches the user. Call it before each
+    ``solara.FigureAltair``.
+
+    Args:
+        chart: The Altair chart that is about to be drawn.
+
+    Raises:
+        altair.MaxRowsError: If a dataset of the chart is over the row limit.
+    """
+    import altair as alt  # noqa: PLC0415
+
+    # Converting takes time on every update, so skip it when the limit is lifted
+    if alt.data_transformers.options.get("max_rows", 5000) is None:
+        return
+
+    try:
+        # The same conversion that Altair does when Solara renders the chart
+        chart.to_dict(context={"pre_transform": False})
+    except alt.MaxRowsError as error:
+        raise alt.MaxRowsError(
+            "The chart has more rows than Altair allows (5000 by default). "
+            "To lift the limit, call alt.data_transformers.disable_max_rows() "
+            "once before starting SolaraViz."
+        ) from error
+
+
+# Smallest plot an Altair chart is fitted to, and the change in pixels that makes
+# it worth drawing the chart again.
+_MIN_PLOT_SIZE = 50
+_PLOT_SIZE_STEP = 2
+
+
+@solara.component_vue("chart_fit.vue")
+def _ChartFit(event_measured: Callable[[dict], None]):
+    """Report the size of the card and of the chart in it, as drawn in the browser."""
+
+
+def _fit_plot_size(
+    card: tuple[float, float],
+    chart: tuple[float, float],
+    plot: tuple[int, int],
+    ratio: float | None,
+) -> tuple[int, int]:
+    """Return the plot size that fills a card without scaling the chart.
+
+    The axes and legend take the room between the plot and the chart. The plot
+    gets the rest of the card, as the largest rectangle with the given ratio of
+    width to height, or all of it without a ratio.
+
+    Args:
+        card: Width and height of the card in pixels.
+        chart: Width and height of the chart as drawn, around a plot of size plot.
+        plot: Width and height of the plot as drawn.
+        ratio: Width over height the plot must keep, or None to fill the card.
+
+    Returns:
+        The (width, height) of the plot in pixels.
+    """
+    width = max(card[0] - (chart[0] - plot[0]), _MIN_PLOT_SIZE)
+    height = max(card[1] - (chart[1] - plot[1]), _MIN_PLOT_SIZE)
+    if ratio is not None:
+        width, height = min(width, height * ratio), min(height, width / ratio)
+    return round(width), round(height)
+
+
 def convert_to_vega_color(color, keep_alpha=True):
     """Convert a Matplotlib color, such as "tab:orange" or a tuple, to a hex string.
 
@@ -72,7 +144,8 @@ def convert_to_vega_value(value):
     """Return a value for Altair chart data: the value itself or its text.
 
     The chart is sent to the browser as JSON, so only numbers, strings, booleans,
-    datetimes and None are kept. An Enum member is shown by its name, also for an
+    datetimes and None are kept. Integers outside JavaScript's safe range are
+    shown as text to avoid rounding. An Enum member is shown by its name, also for an
     ``IntEnum`` or ``StrEnum``. Anything else, such as a UUID, a date or a tuple,
     is shown as its text.
 
@@ -85,6 +158,8 @@ def convert_to_vega_value(value):
     if isinstance(value, Enum):
         return value.name
     if isinstance(value, np.timedelta64):
+        return str(value)
+    if isinstance(value, int | np.integer) and abs(int(value)) >= 2**53:
         return str(value)
     if value is None or isinstance(
         value, str | int | float | bool | np.generic | datetime.datetime

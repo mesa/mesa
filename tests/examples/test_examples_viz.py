@@ -3,6 +3,7 @@ import base64
 
 import playwright.sync_api
 import pytest
+import solara
 from IPython.display import display
 
 from mesa.examples import (
@@ -21,11 +22,13 @@ from mesa.examples.advanced.wolf_sheep.app import lineplot_component
 from mesa.examples.advanced.wolf_sheep.model import WolfSheepScenario
 from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
+from mesa.examples.basic.conways_game_of_life.model import GameOfLifeScenario
 from mesa.examples.basic.schelling.model import SchellingScenario
-from mesa.visualization import SpaceRenderer
+from mesa.examples.basic.virus_on_network.model import VirusScenario
+from mesa.visualization import Slider, SpaceRenderer
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
-from mesa.visualization.solara_viz import SpaceRendererComponent
+from mesa.visualization.solara_viz import SpaceRendererComponent, UserInputs
 
 
 def space_component(model, agent_portrayal):
@@ -230,7 +233,7 @@ def test_virus_on_network_model(solara_test, page_session: playwright.sync_api.P
     """Test virus on network model behavior and visualization."""
     from mesa.examples.basic.virus_on_network.model import State  # noqa: PLC0415
 
-    model = VirusOnNetwork(rng=42)
+    model = VirusOnNetwork(scenario=VirusScenario(rng=42))
 
     def agent_portrayal(agent):
         node_color_dict = {
@@ -261,7 +264,7 @@ def test_conways_game_of_life_model(
     solara_test, page_session: playwright.sync_api.Page
 ):
     """Test Conway's Game of Life model behavior and visualization."""
-    model = ConwaysGameOfLife(rng=42)
+    model = ConwaysGameOfLife(scenario=GameOfLifeScenario(rng=42))
 
     def agent_portrayal(agent):
         return AgentPortrayalStyle(
@@ -394,3 +397,37 @@ def test_wolf_sheep_app_picks_the_plot_for_its_measures():
 #         solara_test=solara_test,
 #         page_session=page_session,
 #     )
+
+
+@pytest.mark.parametrize("value", [5, 5.0], ids=["int", "float"])
+def test_long_slider_label_leaves_room_for_the_slider(
+    solara_test, page_session: playwright.sync_api.Page, value
+):
+    """A long label wraps, instead of pushing the slider out of the sidebar."""
+    short, long = "Short label", "Mean time between an agent's arrivals, in days"
+    no_spaces = "probability_of_infection_per_contact"
+    params = {
+        "short": Slider(short, value, 0, 10),
+        "long": Slider(long, value, 0, 10),
+        "no_spaces": Slider(no_spaces, value, 0, 10),
+    }
+
+    # about the width of the Model Parameters card
+    inputs = UserInputs(params, on_change=lambda name, value: None)
+    display(solara.Column(children=[inputs], style={"width": "300px"}))
+
+    def width(label):
+        slider = page_session.locator(".v-input.v-slider", has_text=label)
+        return slider.locator(".v-slider-track__background").bounding_box()["width"]
+
+    # The style can reach the page after the sliders, so wait for it to take effect
+    page_session.wait_for_function(
+        """() => {
+            const tracks = [...document.querySelectorAll(".v-slider-track__background")];
+            return tracks.length === 3
+                && tracks.every((track) => track.getBoundingClientRect().width > 50);
+        }""",
+        timeout=10_000,
+    )
+    assert width(short) > width(long)
+    assert width(short) > width(no_spaces)

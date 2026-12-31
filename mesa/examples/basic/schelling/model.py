@@ -56,6 +56,12 @@ class Schelling(Model):
                 "pct_happy": lambda m: (
                     (m.happy / len(m.agents)) * 100 if len(m.agents) > 0 else 0
                 ),
+                # Share of all neighbors that are similar, a measure of segregation
+                "pct_similar": lambda m: (
+                    100
+                    * m.agents.agg("num_similar", sum)
+                    / max(m.agents.agg("num_neighbors", sum), 1)
+                ),
                 "population": lambda m: len(m.agents),
                 "minority_pct": lambda m: (
                     sum(1 for agent in m.agents if agent.type == 1)

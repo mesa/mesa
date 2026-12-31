@@ -23,7 +23,8 @@ let one follow the other::
 
 The bird then has a single location: writing ``position`` updates ``cell``, and
 writing ``cell`` moves ``position`` to the center of that cell. A move is atomic:
-if a cell is full or a point has no cell, it raises, and nothing has moved.
+if a cell is full or a point has no cell, it raises, and nothing has moved. With
+``outside="leave"``, a point without a cell takes the bird out of ``ground``.
 
 Locations find a named space, such as ``model.air``, by looking up that model
 attribute when they need it. Don't replace a space while agents are in it: agents
@@ -34,7 +35,7 @@ from __future__ import annotations
 
 import warnings
 from operator import attrgetter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
@@ -190,12 +191,13 @@ def _declarations(cls: type) -> tuple[dict, dict, dict]:
 # moving followers
 # ----------------------------------------------------------------------
 def _resolve(agent: Agent, followers, point, pending=()) -> list:
-    """Find each follower's cell for a point. Raises if one has none."""
+    """Find each follower's cell for a point, or None if it leaves its space."""
     state = agent.__dict__
     targets = list(pending)
     for follower in followers:
         if state.get(follower._key) is None:
-            follower._check_alignment(agent)
+            if follower._key not in state:  # else it was checked, but is outside
+                follower._check_alignment(agent)
             _check_unique(
                 agent,
                 follower.name,
@@ -206,6 +208,9 @@ def _resolve(agent: Agent, followers, point, pending=()) -> list:
         try:
             cell = follower._resolve(agent, point)
         except ValueError as e:
+            if follower.outside == "leave":
+                targets.append((follower, None))
+                continue
             raise ValueError(
                 f"{type(agent).__name__}.{follower.name} follows "
                 f"{follower._primary(agent).name}, but model.{follower.space_name} has no "
@@ -222,7 +227,7 @@ def _enter(agent: Agent, targets) -> None:
     try:
         for location, cell in targets:
             old = state.get(location._key)
-            if cell is not old:
+            if cell is not None and cell is not old:
                 cell.add_agent(agent)
                 entered.append(cell)
     except Exception:
@@ -236,10 +241,9 @@ def _commit(agent: Agent, targets) -> None:
     state = agent.__dict__
     for location, cell in targets:
         old = state.get(location._key)
-        if cell is not old:
-            if old is not None:
-                old.remove_agent(agent)
-            state[location._key] = cell
+        if cell is not old and old is not None:
+            old.remove_agent(agent)
+        state[location._key] = cell
 
 
 # The kinds of primary and follower space that are known to line up
@@ -310,6 +314,10 @@ class CellLocation(_Location):
             larger than itself. A Network can't take part (``TypeError``), other
             pairs warn, and spaces that wrap in different places raise
             ``ValueError`` on the first move.
+        outside: what happens when the followed location moves to a point where
+            ``space`` has no cell. ``"raise"`` refuses the move. ``"leave"`` takes
+            the agent out of ``space``, so this location is None until the agent
+            moves to a point with a cell again.
 
     Notes:
         Without ``follows``, this is what ``CellAgent.cell`` does, under a name of
@@ -320,6 +328,21 @@ class CellLocation(_Location):
         without placing the agent in it, such as a home it returns to, store the
         cell in a plain attribute.
     """
+
+    def __init__(
+        self,
+        space: str,
+        *,
+        follows: _Location | property | None = None,
+        outside: Literal["raise", "leave"] = "raise",
+    ):
+        """Create a cell location."""
+        super().__init__(space, follows=follows)
+        if outside not in ("raise", "leave"):
+            raise ValueError(f"outside must be 'raise' or 'leave', got {outside!r}.")
+        if outside == "leave" and follows is None:
+            raise ValueError("outside='leave' needs a location to follow.")
+        self.outside = outside
 
     def _property(self) -> property:
         key = self._key
@@ -473,12 +496,24 @@ class CellLocation(_Location):
             )
         torus = getattr(space, "torus", False)
         outer_torus = getattr(outer, "torus", False)
-        if not (torus or outer_torus):
+        if not (torus or outer_torus or self.outside == "leave"):
             return
         bounds, outer_bounds = _bounds(space), _bounds(outer)
         if bounds is None or outer_bounds is None:
             return
         axes = list(zip(bounds, outer_bounds, strict=True))
+        if self.outside == "leave" and any(
+            high <= outer_low or low >= outer_high
+            for (low, high), (outer_low, outer_high) in axes
+        ):
+            # Every agent would be outside, without any error
+            raise ValueError(
+                f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
+                f"model.{self.space_name} and model.{primary.space_name} don't "
+                "overlap. Check that their coordinates have the same unit and origin."
+            )
+        if not (torus or outer_torus):
+            return
         # bounds is not None, so space is a grid with a cell size
         tolerance = 1e-9 * min(space._mapping[1])
         where = (

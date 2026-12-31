@@ -1,11 +1,15 @@
 """Tests for the visualization utils."""
 
 import datetime
+from unittest.mock import Mock
 
+import altair as alt
 import numpy as np
+import pandas as pd
 import pytest
 
 from mesa.visualization.utils import (
+    check_altair_row_limit,
     convert_to_vega_color,
     convert_to_vega_value,
     get_marker_zoom,
@@ -32,6 +36,24 @@ from mesa.visualization.utils import (
 def test_convert_to_vega_color(color, keep_alpha, expected):
     """Matplotlib colors become hex, "none" without alpha and unknown colors stay."""
     assert convert_to_vega_color(color, keep_alpha=keep_alpha) == expected
+
+
+@pytest.mark.parametrize(
+    ("kind", "sign"),
+    [(int, 1), (int, -1), (np.int64, 1), (np.int64, -1), (np.uint64, 1)],
+)
+def test_convert_to_vega_value_integer_limits(kind, sign):
+    """Only integers outside JavaScript's safe range become text."""
+    safe = kind(sign * (2**53 - 1))
+    unsafe = kind(sign * 2**53)
+    assert convert_to_vega_value(safe) is safe
+    assert convert_to_vega_value(unsafe) == str(unsafe)
+
+
+@pytest.mark.parametrize("value", [True, False, float(2**53)])
+def test_convert_to_vega_value_booleans_and_floats(value):
+    """Booleans and floats pass through unchanged."""
+    assert convert_to_vega_value(value) is value
 
 
 def test_convert_to_vega_value_timedelta64_becomes_text():
@@ -66,3 +88,74 @@ def test_convert_to_vega_value_timedelta64_becomes_text():
 def test_get_marker_zoom(size, keeps_aspect, zoom):
     """The zoom compares a plot with the size Matplotlib draws the space at."""
     assert get_marker_zoom(*size, keeps_aspect) == pytest.approx(zoom)
+
+
+def _chart(rows):
+    """A point chart with the given number of rows."""
+    return alt.Chart(pd.DataFrame({"x": range(rows)})).mark_point().encode(x="x:Q")
+
+
+def test_check_altair_row_limit_accepts_chart_at_limit():
+    """5000 rows is still allowed."""
+    with alt.data_transformers.enable("default"):
+        check_altair_row_limit(_chart(5000))
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda chart: chart,
+        lambda chart: alt.layer(_chart(1), chart),
+        lambda chart: alt.hconcat(_chart(1), chart),
+        lambda chart: alt.vconcat(_chart(1), chart),
+    ],
+    ids=["single", "layer", "hconcat", "vconcat"],
+)
+def test_check_altair_row_limit_rejects_chart_over_limit(build):
+    """Every kind of chart reports the limit and keeps Altair's own error."""
+    with (
+        alt.data_transformers.enable("default"),
+        pytest.raises(alt.MaxRowsError, match="disable_max_rows") as error,
+    ):
+        check_altair_row_limit(build(_chart(5001)))
+
+    assert isinstance(error.value.__cause__, alt.MaxRowsError)
+    assert "5001" in str(error.value.__cause__)
+
+
+def test_check_altair_row_limit_respects_a_raised_limit():
+    """A user's own limit is the one that is checked."""
+    with alt.data_transformers.enable("default", max_rows=6000):
+        check_altair_row_limit(_chart(6000))
+        with pytest.raises(alt.MaxRowsError):
+            check_altair_row_limit(_chart(6001))
+
+
+def test_check_altair_row_limit_skips_conversion_when_limit_lifted():
+    """With the limit lifted, the chart is not converted a second time."""
+    chart = Mock()
+    with alt.data_transformers.enable("default"):
+        alt.data_transformers.disable_max_rows()
+        check_altair_row_limit(chart)
+
+    chart.to_dict.assert_not_called()
+
+
+def test_check_altair_row_limit_accepts_transformer_without_limit(
+    tmp_path, monkeypatch
+):
+    """The json transformer stores data in files and has no row limit."""
+    monkeypatch.chdir(tmp_path)
+    with alt.data_transformers.enable("json"):
+        check_altair_row_limit(_chart(5001))
+
+
+def test_check_altair_row_limit_passes_other_errors_through():
+    """A chart that fails for another reason reports that reason."""
+    chart = Mock()
+    chart.to_dict.side_effect = ValueError("bad encoding")
+    with (
+        alt.data_transformers.enable("default"),
+        pytest.raises(ValueError, match="bad encoding"),
+    ):
+        check_altair_row_limit(chart)

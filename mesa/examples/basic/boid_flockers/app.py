@@ -67,21 +67,26 @@ model_params = {
     ),
 }
 
-model = BoidFlockers(scenario=BoidsScenario(rng=42, speed=5))
+
+def create_model(**params):
+    return BoidFlockers(scenario=BoidsScenario(**params))
+
 
 # Quickest way to visualize grid along with agents or property layers.
-renderer = (
-    SpaceRenderer(
-        model,
-        backend="matplotlib",
+def create_renderer(model):
+    return (
+        SpaceRenderer(
+            model,
+            backend="matplotlib",
+        )
+        .setup_agents(boid_draw)
+        .render()
     )
-    .setup_agents(boid_draw)
-    .render()
-)
+
 
 page = SolaraViz(
-    model,
-    renderer,
+    create_model,
+    create_renderer,
     model_params=model_params,
     name="Boid Flocking Model",
 )

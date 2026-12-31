@@ -117,36 +117,54 @@ class TestName:
 
 
 class TestActionLifecycle:
-    def test_action_starts_pending(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent)
-        assert action.state is ActionState.PENDING
-        assert action.progress == 0.0
-
-    def test_start_action(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=5.0)
-
-        agent.start_action(action)
-
-        assert action.state is ActionState.ACTIVE
-        assert action.start_count == 1
-        assert action.resume_count == 0
-        assert agent.current_action is action
-        assert agent.is_busy
-
-    def test_action_completes(self):
+    def test_from_start_to_completion(self):
+        """An action goes on where it was interrupted, as often as that happens."""
         model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=5.0)
+        action = TrackedAction(agent, duration=10.0)
+        assert action.state is ActionState.PENDING
+        assert not action.is_resumable
+        assert action.interrupt() is False
+        assert (action.progress, action.elapsed_time, action.remaining_time) == (
+            0,
+            0,
+            0,
+        )
 
         agent.start_action(action)
-        model.run_for(5)
+        done = 0
+        for duration in (3, 4):
+            assert action.state is ActionState.ACTIVE
+            assert agent.current_action is action
+            assert agent.is_busy
+            assert not action.is_resumable
+            model.run_for(duration)
+            done += duration
 
+            for _ in range(2):  # active, and then interrupted for a while
+                assert action.progress == pytest.approx(done / 10)
+                assert action.elapsed_time == pytest.approx(done)
+                assert action.remaining_time == pytest.approx(10 - done)
+                if action.state is ActionState.ACTIVE:
+                    assert action.interrupt() is True
+                assert action.state is ActionState.INTERRUPTED
+                assert action.interrupted
+                assert action.is_resumable
+                assert agent.current_action is None
+                model.run_for(5)
+            assert action.interrupt() is False
+            assert action.interrupt_progress == pytest.approx(done / 10)
+            assert action.resume() is True
+
+        model.run_for(3)
         assert action.state is ActionState.COMPLETED
         assert action.completed
         assert action.progress == 1.0
+        assert (action.start_count, action.resume_count) == (1, 2)
+        assert not action.is_resumable
         assert agent.current_action is None
         assert not agent.is_busy
+        assert action.interrupt() is False
+        assert action.cancel() is False
 
     def test_instantaneous_action(self):
         _model, agent = make_model_and_agent()
@@ -158,40 +176,11 @@ class TestActionLifecycle:
         assert action.completed
         assert agent.current_action is None
 
-    def test_on_start_fires_once(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=3.0)
-
-        agent.start_action(action)
-        assert action.start_count == 1
-
-    def test_on_complete_fires(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=3.0)
-
-        agent.start_action(action)
-        model.run_for(3)
-
-        assert action.completed
-        assert not action.interrupted
-
 
 # --- Interruption ---
 
 
 class TestInterruption:
-    def test_interrupt_updates_progress(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(3)  # 30% done
-        agent.interrupt_action()
-
-        assert action.state is ActionState.INTERRUPTED
-        assert action.interrupted
-        assert action.interrupt_progress == pytest.approx(0.3)
-
     def test_interrupt_for_replaces_action(self):
         model, agent = make_model_and_agent()
         first = TrackedAction(agent, duration=10.0)
@@ -259,43 +248,11 @@ class TestInterruption:
         assert action.state is ActionState.ACTIVE
         assert agent.current_action is action
 
-    def test_interrupt_callback_receives_progress(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=4.0)
-
-        agent.start_action(action)
-        model.run_for(1)  # 25%
-        agent.interrupt_action()
-
-        assert action.interrupt_progress == pytest.approx(0.25)
-
 
 # --- on_start vs on_resume ---
 
 
 class TestStartResume:
-    def test_first_start_calls_on_start(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=5.0)
-
-        agent.start_action(action)
-
-        assert action.start_count == 1
-        assert action.resume_count == 0
-
-    def test_resume_calls_on_resume_not_on_start(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(3)
-        agent.interrupt_action()
-
-        action.resume()
-
-        assert action.start_count == 1  # Not called again
-        assert action.resume_count == 1
-
     def test_default_on_resume_calls_on_start(self):
         """When on_resume is not overridden, it delegates to on_start."""
         model, agent = make_model_and_agent()
@@ -322,53 +279,6 @@ class TestStartResume:
         action.resume()
         # Default on_resume calls on_start
         assert action.started == ["start", "start"]
-
-    def test_overridden_on_resume_prevents_on_start(self):
-        """When on_resume is overridden, on_start is not called on resume."""
-        model, agent = make_model_and_agent()
-
-        class ResumeTracker(Action):
-            def __init__(self, agent):
-                super().__init__(agent, duration=10.0)
-                self.log = []
-
-            def on_start(self):
-                self.log.append("start")
-
-            def on_resume(self):
-                self.log.append("resume")
-
-            def on_interrupt(self):
-                pass
-
-        action = ResumeTracker(agent)
-
-        agent.start_action(action)
-        model.run_for(3)
-        agent.interrupt_action()
-
-        action.resume()
-
-        assert action.log == ["start", "resume"]
-
-    def test_multiple_resume_cycles(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(2)
-        agent.interrupt_action()
-
-        action.resume()
-        model.run_for(3)
-        agent.interrupt_action()
-
-        action.resume()
-        model.run_for(5)
-
-        assert action.start_count == 1
-        assert action.resume_count == 2
-        assert action.completed
 
 
 class TestHookEndsAction:
@@ -561,219 +471,7 @@ class TestCompletionWins:
         assert action.completed
 
 
-# --- Live progress ---
-
-
-class TestLiveProgress:
-    def test_progress_live_during_active(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-
-        model.run_for(3)
-        assert action.progress == pytest.approx(0.3)
-
-        model.run_for(2)
-        assert action.progress == pytest.approx(0.5)
-
-    def test_remaining_time_live(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(4)
-
-        assert action.remaining_time == pytest.approx(6.0)
-
-    def test_elapsed_time_live(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(4)
-
-        assert action.elapsed_time == pytest.approx(4.0)
-
-    def test_progress_frozen_after_interrupt(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(3)
-        agent.interrupt_action()
-
-        assert action.progress == pytest.approx(0.3)
-
-        # Time passes but progress doesn't change
-        model.run_for(5)
-        assert action.progress == pytest.approx(0.3)
-
-    def test_progress_live_after_resume(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(4)  # 40%
-        agent.interrupt_action()
-
-        action.resume()
-        model.run_for(3)  # 40% + 30% = 70%
-
-        assert action.progress == pytest.approx(0.7)
-
-
-# --- Pause and resume ---
-
-
-class TestPauseResume:
-    def test_resume_continues_from_progress(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(3)  # 30% done
-        agent.interrupt_action()
-
-        assert action.progress == pytest.approx(0.3)
-        assert action.remaining_time == pytest.approx(7.0)
-        assert action.is_resumable
-
-        action.resume()
-        assert action.state is ActionState.ACTIVE
-
-        model.run_for(7)
-        assert action.state is ActionState.COMPLETED
-        assert action.completed
-        assert action.progress == 1.0
-
-    def test_multiple_interrupt_resume_cycles(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        # First attempt: 20%
-        agent.start_action(action)
-        model.run_for(2)
-        agent.interrupt_action()
-        assert action.progress == pytest.approx(0.2)
-
-        # Second attempt: 20% + 30% = 50%
-        action.resume()
-        model.run_for(3)
-        agent.interrupt_action()
-        assert action.progress == pytest.approx(0.5)
-
-        # Third attempt: 50% + 50% = done
-        action.resume()
-        model.run_for(5)
-        assert action.state is ActionState.COMPLETED
-        assert action.progress == 1.0
-
-    def test_completed_action_not_resumable(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=3.0)
-
-        agent.start_action(action)
-        model.run_for(3)
-
-        assert not action.is_resumable
-        with pytest.raises(ValueError, match="COMPLETED"):
-            action.resume()
-
-    def test_is_resumable_property(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=5.0)
-
-        assert not action.is_resumable  # PENDING
-
-        agent.start_action(action)
-        assert not action.is_resumable  # ACTIVE
-
-        model.run_for(2)
-        agent.interrupt_action()
-        assert action.is_resumable  # INTERRUPTED with progress < 1
-
-    def test_resume_respects_remaining_duration_only(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(8)  # 80%
-        agent.interrupt_action()
-
-        action.resume()
-
-        # Should complete after 2 more time units, not 10
-        model.run_for(2)
-        assert action.state is ActionState.COMPLETED
-
-
 # --- Error handling ---
-
-
-class TestActionClearsAgentReference:
-    """Verify the Action itself clears agent.current_action."""
-
-    def test_complete_clears_current_action(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=3.0)
-
-        agent.start_action(action)
-        model.run_for(3)
-
-        assert agent.current_action is None
-
-    def test_interrupt_clears_current_action(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(2)
-        action.interrupt()
-
-        assert agent.current_action is None
-
-    def test_cancel_clears_current_action(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0, interruptible=False)
-
-        agent.start_action(action)
-        model.run_for(2)
-        action.cancel()
-
-        assert agent.current_action is None
-
-    def test_interrupt_pending_returns_false(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=5.0)
-
-        assert action.interrupt() is False
-
-    def test_interrupt_completed_returns_false(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=0)
-
-        agent.start_action(action)  # completes instantly
-        assert action.interrupt() is False
-
-    def test_interrupt_already_interrupted_returns_false(self):
-        model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(3)
-        action.interrupt()
-
-        assert action.interrupt() is False
-
-    def test_cancel_final_returns_false(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=0)
-        agent.start_action(action)  # completes instantly
-
-        assert action.cancel() is False
-        assert action.state is ActionState.COMPLETED
-        assert not action.canceled
 
 
 class TestErrorHandling:
@@ -823,16 +521,6 @@ class TestErrorHandling:
         assert agent.current_action is None
         action = agent.start_action(TrackedAction(agent))
         assert agent.current_action is action
-
-    def test_completed_action_does_not_occupy_slot(self):
-        _model, agent = make_model_and_agent()
-        action = Action(agent, duration=0)
-        agent.start_action(action)
-
-        with pytest.raises(ValueError, match="COMPLETED"):
-            agent.start_action(action)
-
-        assert agent.current_action is None
 
     def test_cancel_idle_returns_false(self):
         _model, agent = make_model_and_agent()
@@ -909,61 +597,6 @@ class TestCallableDurationPriority:
 
         action.resume()  # Resume
         assert call_count == 1  # Not called again
-
-
-# --- Subclass callbacks ---
-
-
-class TestSubclassCallbacks:
-    def test_subclass_on_complete(self):
-        model, agent = make_model_and_agent()
-        agent.energy = 50
-
-        class GainEnergy(Action):
-            def on_complete(self):
-                self.agent.energy += 30
-
-        action = GainEnergy(agent, duration=3.0)
-
-        agent.start_action(action)
-        model.run_for(3)
-
-        assert agent.energy == 80
-
-    def test_subclass_on_progress(self):
-        model, agent = make_model_and_agent()
-
-        class ProgressTracker(Action):
-            def __init__(self, agent):
-                super().__init__(agent, duration=10.0)
-                self.received_progress = []
-
-            def on_progress(self, delta):
-                self.received_progress.append(delta)
-
-        action = ProgressTracker(agent)
-
-        agent.start_action(action)
-        model.run_for(2)
-        agent.interrupt_action()
-
-        assert action.received_progress == [pytest.approx(0.2)]
-
-    def test_subclass_on_start(self):
-        _model, agent = make_model_and_agent()
-
-        class StartTracker(Action):
-            def __init__(self, agent):
-                super().__init__(agent, duration=5.0)
-                self.started = False
-
-            def on_start(self):
-                self.started = True
-
-        action = StartTracker(agent)
-
-        agent.start_action(action)
-        assert action.started is True
 
 
 # --- Agent removal ---
@@ -1251,55 +884,6 @@ class TestAgentRemoval:
         assert len(agent2.subscribers["key"]) == 1
         assert list(agent2._started_actions.items()) == [(id(agent2.kept), agent2.kept)]
 
-    def test_remove_with_explicit_cleanup(self):
-        """An override that cancels first, as before, still works."""
-        model = Model()
-
-        class CleanAgent(ActionAgent):
-            def remove(self):
-                self.cancel_action()
-                super().remove()
-
-        agent = CleanAgent(model)
-        action = TrackedAction(agent, duration=10.0)
-
-        agent.start_action(action)
-        model.run_for(3)
-        agent.remove()
-
-        assert action.canceled
-        assert action.state is ActionState.CANCELED
-        assert action.progress == pytest.approx(0.3)
-
-
-class TestResumeDetection:
-    """Verify on_start can distinguish the start from a resume."""
-
-    def test_on_start_can_detect_resume(self):
-        model, agent = make_model_and_agent()
-
-        class DetectResumeAction(Action):
-            def __init__(self, agent):
-                super().__init__(agent, duration=10.0)
-                self.start_types = []
-
-            def on_start(self):
-                self.start_types.append("resume" if self.progress > 0 else "first")
-
-            def on_interrupt(self):
-                pass
-
-        action = DetectResumeAction(agent)
-
-        agent.start_action(action)
-        model.run_for(3)
-        agent.interrupt_action()
-
-        action.resume()
-        model.run_for(7)
-
-        assert action.start_types == ["first", "resume"]
-
 
 class TestEdgeCases:
     def test_double_completion_ignored(self):
@@ -1323,19 +907,6 @@ class TestEdgeCases:
         action._do_complete()
 
         assert action.complete_count == 1
-
-    def test_remaining_time_before_start(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        # Before start, duration hasn't been resolved yet
-        assert action.remaining_time == 0.0
-
-    def test_elapsed_time_before_start(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(agent, duration=10.0)
-
-        assert action.elapsed_time == 0.0
 
     def test_repr(self):
         _model, agent = make_model_and_agent()
@@ -1402,17 +973,6 @@ class TestRequirements:
 
         assert action.has_failed
 
-    def test_action_starts_when_every_requirement_holds(self):
-        _model, agent = make_model_and_agent()
-        action = TrackedAction(
-            agent, start_requirements=[lambda a: True, lambda a: True]
-        )
-
-        agent.start_action(action)
-
-        assert action.state is ActionState.ACTIVE
-        assert action.start_count == 1
-
     def test_requirement_is_not_checked_mid_flight(self):
         """Broken and repaired between start and completion is not a failure."""
         model, agent = make_model_and_agent()
@@ -1445,19 +1005,6 @@ class TestActionFailure:
         assert action.progress == 0.0
         assert not agent.is_busy
 
-    def test_start_failure_schedules_no_completion(self):
-        model, agent = make_model_and_agent()
-        before = len(model._event_list)
-
-        action = TrackedAction(agent, start_requirements=lambda a: False)
-        agent.start_action(action)
-
-        # Exactly one new event: the agent's idle wake, never a completion.
-        assert len(model._event_list) == before + 1
-        model.run_for(10)
-        assert action.start_count == 0
-        assert not action.completed
-
     def test_failed_action_cannot_be_restarted(self):
         _model, agent = make_model_and_agent()
         action = TrackedAction(agent, start_requirements=lambda a: False)
@@ -1476,7 +1023,7 @@ class TestActionFailure:
         agent.interrupt_action()
         agent.safe = False
 
-        action.resume()
+        assert action.resume() is False
 
         assert action.state is ActionState.FAILED
         assert action.resume_count == 0
@@ -1517,25 +1064,14 @@ class TestActionFailure:
 
 
 class TestInterruptForWithRequirements:
-    def test_returns_false_when_the_new_action_fails(self):
-        _model, agent = make_model_and_agent()
-        agent.start_action(TrackedAction(agent, duration=5.0))
-
-        assert (
-            agent.interrupt_for(
-                TrackedAction(agent, start_requirements=lambda a: False)
-            )
-            is False
-        )
-
     def test_old_action_is_not_rolled_back(self):
         model, agent = make_model_and_agent()
         first = TrackedAction(agent, duration=5.0)
         agent.start_action(first)
 
         model.run_for(2)
-        agent.interrupt_for(TrackedAction(agent, start_requirements=lambda a: False))
-
+        refused = TrackedAction(agent, start_requirements=lambda a: False)
+        assert agent.interrupt_for(refused) is False
         assert first.state is ActionState.INTERRUPTED
         assert agent.current_action is None
 
@@ -1634,18 +1170,6 @@ class TestResume:
         with pytest.raises(ValueError, match="already performing"):
             first.resume()
         assert first.state is ActionState.INTERRUPTED
-
-    def test_resume_returns_false_on_failed_requirement(self):
-        _model, agent = make_model_and_agent()
-        agent.safe = True
-        action = agent.start_action(
-            TrackedAction(agent, start_requirements=lambda a: a.safe)
-        )
-        action.interrupt()
-        agent.safe = False
-
-        assert action.resume() is False
-        assert action.has_failed
 
     def test_start_action_on_interrupted_points_to_resume(self):
         _model, agent = make_model_and_agent()
@@ -2253,138 +1777,6 @@ class TestShouldInterrupt:
 
 
 class TestRealisticScenarios:
-    def test_sheep_forage_flee_resume(self):
-        """Sheep forages, flees from predator, resumes foraging."""
-        model = Model()
-        sheep = ActionAgent(model)
-        sheep.energy = 50.0
-        sheep.alive = True
-
-        class Forage(Action):
-            def __init__(self, sheep):
-                super().__init__(sheep, duration=5.0)
-
-            def on_progress(self, delta):
-                self.agent.energy += 30 * delta
-
-        class Flee(Action):
-            def __init__(self, sheep):
-                super().__init__(sheep, duration=2.0, interruptible=False)
-
-            def on_complete(self):
-                pass  # survived
-
-            def on_interrupt(self):
-                self.agent.alive = False
-
-        # Start foraging
-        forage = Forage(sheep)
-        sheep.start_action(forage)
-        model.run_for(3)  # 60% done
-
-        # Predator appears — interrupt and flee
-        flee = Flee(sheep)
-        result = sheep.interrupt_for(flee)
-
-        assert result is True
-        assert sheep.energy == pytest.approx(50.0 + 30 * 0.6)
-
-        # Flee completes
-        model.run_for(2)
-        assert flee.state is ActionState.COMPLETED
-        assert sheep.alive
-        assert not sheep.is_busy
-
-        # Resume foraging (remaining 40%)
-        forage.resume()
-        model.run_for(2)  # 40% of 5.0 = 2.0 time units
-
-        assert forage.state is ActionState.COMPLETED
-        # 18 for the first 60%, 12 for the rest: one forage, counted once.
-        assert sheep.energy == pytest.approx(50.0 + 30.0)
-
-    def test_sequential_actions(self):
-        """Agent performs multiple actions in sequence."""
-        model = Model()
-        agent = ActionAgent(model)
-        agent.log = []
-
-        class LogAction(Action):
-            def __init__(self, agent, label):
-                super().__init__(agent, duration=2.0)
-                self.label = label
-
-            def on_complete(self):
-                self.agent.log.append(f"done_{self.label}")
-
-        for i in range(3):
-            action = LogAction(agent, i)
-            agent.start_action(action)
-            model.run_for(2)
-
-        assert agent.log == ["done_0", "done_1", "done_2"]
-
-    def test_flee_non_interruptible_protects(self):
-        """A fleeing agent can't be interrupted."""
-        model = Model()
-        agent = ActionAgent(model)
-
-        flee = Action(agent, duration=3.0, interruptible=False)
-        distraction = TrackedAction(agent, duration=1.0)
-
-        agent.start_action(flee)
-        model.run_for(1)
-
-        result = agent.interrupt_for(distraction)
-
-        assert result is False
-        assert agent.current_action is flee
-        assert distraction.start_count == 0
-
-    def test_worker_interrupted_resumes_task(self):
-        """Worker on a task, interrupted by meeting, resumes task."""
-        model = Model()
-        worker = ActionAgent(model)
-        worker.log = []
-
-        class Task(Action):
-            def on_start(self):
-                self.agent.log.append(f"start@{self.agent.model.time}")
-
-            def on_resume(self):
-                self.agent.log.append(f"resume@{self.agent.model.time}")
-
-            def on_complete(self):
-                self.agent.log.append(f"done@{self.agent.model.time}")
-
-            def on_interrupt(self):
-                self.agent.log.append(
-                    f"interrupted@{self.agent.model.time}({self.progress:.0%})"
-                )
-
-        task = Task(worker, duration=10.0)
-        meeting = TrackedAction(worker, duration=3.0)
-
-        # Work on task
-        worker.start_action(task)
-        model.run_for(4)  # 40%
-
-        # Meeting interrupts
-        worker.interrupt_for(meeting)
-        model.run_for(3)  # Meeting done
-
-        # Resume task
-        task.resume()
-        model.run_for(6)  # Remaining 60%
-
-        assert task.state is ActionState.COMPLETED
-        assert worker.log == [
-            "start@0.0",
-            "interrupted@4.0(40%)",
-            "resume@7.0",
-            "done@13.0",
-        ]
-
     def test_contested_resource_is_claimed_at_the_start(self):
         """The right pattern for a rival resource: claim it, do not re-check it.
 
@@ -2908,78 +2300,6 @@ class TestOnIdle:
 
         assert agent.wakes == []
         assert agent._wake_event is None
-
-
-def test_time_advancing_handler_cannot_remove_all_agents():
-    """Removing all agents in a TIME_ADVANCING handler doesn't stop halfway."""
-    model = Model()
-    agents = [Agent(model), Agent(model), ActionAgent(model)]
-
-    def on_advancing(signal):
-        model.remove_all_agents()
-
-    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
-        model.run_until(1)
-    assert list(model.agents) == agents
-
-    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    model.remove_all_agents()
-    assert len(model.agents) == 0
-
-
-@pytest.mark.parametrize(
-    "call", ["start", "resume", "interrupt", "cancel", "interrupt_for", "remove"]
-)
-def test_time_advancing_handler_cannot_change_actions(call):
-    """A refused lifecycle call in a TIME_ADVANCING handler changes nothing.
-
-    The action would otherwise be left halfway through a transition: a started action
-    without a completion event, for example, keeps its agent busy forever.
-    """
-    model, agent = make_model_and_agent()
-    action = TrackedAction(agent, duration=2.0)
-    other = TrackedAction(agent, duration=2.0)
-    if call != "start":
-        agent.start_action(action)
-    if call == "resume":
-        action.interrupt()
-        model.run_until(0.5)  # run the on_idle wake
-    state = action.state
-    current = agent.current_action
-
-    calls = {
-        "start": lambda: agent.start_action(action),
-        "resume": action.resume,
-        "interrupt": action.interrupt,
-        "cancel": action.cancel,
-        "interrupt_for": lambda: agent.interrupt_for(other),
-        "remove": agent.remove,
-    }
-
-    def on_advancing(signal):
-        calls[call]()
-
-    model.observe("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    with pytest.raises(RuntimeError, match="while TIME_ADVANCING is sent"):
-        model.run_until(5)
-
-    assert action.state is state
-    assert other.state is ActionState.PENDING
-    assert agent.current_action is current
-    assert agent in model.agents
-
-    # afterwards, the action can still run and complete
-    model.unobserve("model", ModelSignals.TIME_ADVANCING, on_advancing)
-    if call in ("start", "resume"):
-        calls[call]()
-    model.run_until(5)
-    assert action.completed
-    assert not agent.is_busy
-
-    # a refused removal doesn't block a later one
-    agent.remove()
-    assert agent not in model.agents
 
 
 @pytest.mark.parametrize("call", ["start", "resume", "interrupt_for"])

@@ -74,6 +74,8 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    ```python
    # Create a network-based space
    network = mesa.discrete_space.Network(graph, random=model.random)
+
+   cell = network["a"]  # the cell of a node in the graph
    ```
 
 3. **Voronoi Space:**
@@ -82,14 +84,52 @@ Mesa implements discrete spaces through the `mesa.discrete_space` module, using 
    mesh = mesa.discrete_space.VoronoiGrid(points, random=model.random)
    ```
 
+#### Changing connections
+The connections between cells can change while a model runs, in every discrete space. For example, you can put a wall between two neighboring cells of a grid and take it away later:
+
+```python
+grid.remove_connection(grid[3, 4], grid[3, 5])  # agents can't cross here anymore
+grid.add_connection(grid[3, 4], grid[3, 5])  # and now they can again
+```
+
+A connection goes both ways, so both cells are changed. The exception is a `Network` with a directed graph, where a connection only goes from the first cell to the second. A cell can't be connected to itself.
+
+A `Network` can also add and remove cells while the model runs:
+
+```python
+network.add_cell(NetworkCell("new", position=(0.5, 1.0)))
+network.add_connection(network["a"], network["new"], weight=2)
+network.remove_cell(network["b"])  # an empty cell
+```
+
+The network keeps its own copy of the graph, which changes along with the cells and their connections. `network.G` gives you that graph to read or to use with NetworkX, for example `nx.shortest_path(network.G, "a", "new")`. Changing it directly raises an error, except for the attributes of nodes and edges.
+
+> **Note:** A network can change, but it isn't made for changing all the time. Every change to a cell or a connection clears the neighborhoods of all cells, because it can change which cells are within reach of each other. Looking them up again is usually the largest cost, and it grows with the size of the network. Adding or removing a cell also copies every property layer. If cells come and go in every step, consider keeping them in the network and marking the ones that take part with a property layer.
+
 #### Property Layers
-Discrete spaces support PropertyLayers - efficient numpy-based arrays for storing cell-level property_layers:
+All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.layer_index]`, and the cell has it as an attribute:
 
 ```python
 # Create and use a property layer
 grid.create_property_layer("elevation", default_value=10)
 high_ground = grid.property_layers["elevation"] > 50
+cell = grid[3, 4]
+cell.elevation = 60  # the same as grid.elevation[cell.layer_index] = 60
+grid.elevation[:] = 0  # gives every cell a new value
 ```
+
+In a grid and a `VoronoiGrid`, the layer index is the same as the coordinate of the cell. In a `Network`, the coordinate is the node, and the values of a layer are in the order of `network.all_cells`.
+
+When you add a cell to a `Network`, it gets the default value of each property layer. When you remove one, the cells after it move up, so the `layer_index` of a cell can change. In both cases, the network makes new arrays for its layers. An array that you kept from before then no longer belongs to the network, so use `network.elevation` each time instead of storing it:
+
+```python
+elevation = network.elevation
+network.remove_cell(network["b"])
+elevation[:] = 0  # raises a ValueError, because this is the old array
+network.elevation[:] = 0  # this changes the cells
+```
+
+`SpaceRenderer` can draw the layers of every discrete space. A layer fills the cells of a grid or a `VoronoiGrid`, and colors the nodes of a `Network`.
 
 #### Continuous Space
 For models requiring continuous movement:
@@ -122,6 +162,8 @@ model.run_for(10)     # Run for 10 time units
 model.run_until(15)  # Run until absolute time 15
 ```
 By default, the model's `step()` method is scheduled to run every 1.0 time units, so `model.run_for(10)` executes 10 steps.
+
+If your code raises an error during a run, create a new model instead of continuing with this one. The error can leave the model halfway through a change, and Mesa can't undo that. An event that was about to run can also be lost. If that was the next `step()`, time moves on but your agents don't.
 
 #### Agent Activation Patterns
 Mesa provides flexible agent activation through the AgentSet API:
@@ -313,26 +355,62 @@ model_params = {
         value=50,
         min=1,
         max=100,
-        step=1
+        step=1,
     )
 }
 
-model = MyModel(n_agents=42)
-renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(agent_portrayal).render()
+
+def create_model(**params):
+    return MyModel(**params)
+
+
+def create_renderer(model):
+    return (
+        SpaceRenderer(model, backend="matplotlib")
+        .setup_agents(agent_portrayal)
+        .render()
+    )
+
 
 page = SolaraViz(
-    model,
-    renderer,
+    create_model,
+    create_renderer,
     components=[make_plot_component("mean_age")],
-    model_params=model_params
+    model_params=model_params,
 )
 page
 ```
+
+Passing functions gives every browser session its own model and renderer. The model is created with the values that the controls show, both when the page opens and when you click Reset. You can also pass an existing model and renderer, for example in a notebook that only you use.
+
 This will create an interactive visualization of your model, including:
 
 - A grid visualization of agents
 - A plot of a model metric over time
 - A slider to adjust the number of agents
+
+If your model has more than one space, give each space its own attribute name and tell `SpaceRenderer` which one to draw with the `space` argument:
+
+```python
+from mesa.visualization.solara_viz import create_space_component
+
+# model.city is a grid and model.park is a continuous space
+city_renderer = SpaceRenderer(
+    model, backend="matplotlib", space="city"
+).setup_agents(agent_portrayal)
+park_renderer = SpaceRenderer(
+    model, backend="matplotlib", space="park"
+).setup_agents(agent_portrayal)
+
+page = SolaraViz(
+    model, city_renderer, components=[create_space_component(park_renderer)]
+)
+page
+```
+
+The first renderer is passed to `SolaraViz` as usual; each additional space goes into `components` with `create_space_component`, so both maps appear on the page.
+
+Without `space`, the renderer draws `model.grid`, or `model.space` if the model has no grid. The name must match an attribute of the model; an unknown name raises an `AttributeError`.
 
 ```{toctree}
 :hidden: true
@@ -342,6 +420,7 @@ Creating Your First Model <tutorials/0_first_model>
 AgentSet <tutorials/1_agentset>
 Agent Activation <tutorials/2_agent_activation>
 Event Scheduling <tutorials/3_event_scheduling>
+Time Step and Update Order <time_and_order>
 Adding Space <tutorials/4_adding_space>
 Collecting Data <tutorials/5_collecting_data>
 Basic Visualization <tutorials/6_visualization_basic>
