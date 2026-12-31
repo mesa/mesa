@@ -53,19 +53,14 @@ class ScheduleTime:
         return self.time is not None and abs(self.time - time) <= TIME_TOLERANCE
 
 
-def convert_to_schedule(value: Any, argument: str) -> Schedule:
-    """Return the value if it is a Schedule, or a Schedule with a number as interval.
-
-    Raises:
-        TypeError: if the value is something else. ``argument`` is its name.
-    """
+def check_schedule(value: Any, argument: str) -> None:
+    """Raise TypeError unless the value is a Schedule. ``argument`` is its name."""
+    if isinstance(value, Schedule):
+        return
+    message = f"{argument} must be a Schedule or None, got {value!r}"
     if isinstance(value, Real):
-        return Schedule(interval=value)
-    if not isinstance(value, Schedule):
-        raise TypeError(
-            f"{argument} must be a Schedule, a number, or None, got {value!r}"
-        )
-    return value
+        message += f". Use {argument}=Schedule(interval={value!r})"
+    raise TypeError(message)
 
 
 def start_schedule(schedule: Schedule, now: float) -> tuple[Schedule, ScheduleTime]:
