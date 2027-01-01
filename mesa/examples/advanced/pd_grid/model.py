@@ -39,8 +39,7 @@ class PdGrid(mesa.Model):
 
     def __init__(
         self,
-        scenario: PrisonersDilemmaScenario
-        | type[PrisonersDilemmaScenario] = PrisonersDilemmaScenario,
+        scenario: PrisonersDilemmaScenario = PrisonersDilemmaScenario,
     ):
         """
         Create a new Spatial Prisoners' Dilemma Model.

@@ -22,10 +22,7 @@ class GameOfLifeScenario(Scenario):
 class ConwaysGameOfLife(Model):
     """Represents the 2-dimensional array of cells in Conway's Game of Life."""
 
-    def __init__(
-        self,
-        scenario: GameOfLifeScenario | type[GameOfLifeScenario] = GameOfLifeScenario,
-    ):
+    def __init__(self, scenario: GameOfLifeScenario = GameOfLifeScenario):
         """Create a new playing area.
 
         Args:

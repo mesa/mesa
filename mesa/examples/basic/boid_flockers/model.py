@@ -43,7 +43,7 @@ class BoidsScenario(Scenario):
 class BoidFlockers(Model):
     """Flocker model class. Handles agent creation, placement and scheduling."""
 
-    def __init__(self, scenario: BoidsScenario | type[BoidsScenario] = BoidsScenario):
+    def __init__(self, scenario: BoidsScenario = BoidsScenario):
         """Create a new Boids Flocking model.
 
         Args:

@@ -20,9 +20,7 @@ class MultiLevelAllianceModel(mesa.Model):
     Model for simulating multi-level alliances among agents.
     """
 
-    def __init__(
-        self, scenario: AllianceScenario | type[AllianceScenario] = AllianceScenario
-    ):
+    def __init__(self, scenario: AllianceScenario = AllianceScenario):
         """
         Initialize the model.
 

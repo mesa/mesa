@@ -51,7 +51,7 @@ class VirusScenario(Scenario):
 class VirusOnNetwork(Model):
     """A virus model with some number of agents."""
 
-    def __init__(self, scenario: VirusScenario | type[VirusScenario] = VirusScenario):
+    def __init__(self, scenario: VirusScenario = VirusScenario):
         """Create a new Virus on a Network model.
 
         Args:

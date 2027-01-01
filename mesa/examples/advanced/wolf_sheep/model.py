@@ -61,9 +61,7 @@ class WolfSheep(Model):
         "A model for simulating wolf and sheep (predator-prey) ecosystem modelling."
     )
 
-    def __init__(
-        self, scenario: WolfSheepScenario | type[WolfSheepScenario] = WolfSheepScenario
-    ):
+    def __init__(self, scenario: WolfSheepScenario = WolfSheepScenario):
         """Create a new Wolf-Sheep model with the given parameters.
 
         Args:

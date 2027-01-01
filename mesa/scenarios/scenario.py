@@ -122,7 +122,7 @@ class Scenario:
     class, and ``Model`` makes a scenario of it::
 
         class MyModel(Model):
-            def __init__(self, scenario: MyScenario | type[MyScenario] = MyScenario):
+            def __init__(self, scenario: MyScenario = MyScenario):
                 super().__init__(scenario=scenario)
                 self.vision = self.scenario.cop_vision
 

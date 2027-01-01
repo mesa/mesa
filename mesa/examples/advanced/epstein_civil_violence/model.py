@@ -45,7 +45,7 @@ class EpsteinCivilViolence(mesa.Model):
         self,
         width=40,
         height=40,
-        scenario: EpsteinScenario | type[EpsteinScenario] = EpsteinScenario,
+        scenario: EpsteinScenario = EpsteinScenario,
     ):
         super().__init__(scenario=scenario)
 
