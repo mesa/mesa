@@ -185,6 +185,8 @@ differences = space.calculate_difference_vector(point)
 distances = np.abs(differences).sum(axis=1)  # also works on a torus
 ```
 
+Code that still uses the old order usually gives a `TypeError`, but comparing with `==` or `!=` doesn't: `distances == 0` is then always `False`, without an error. So check every call.
+
 - Ref: [Discussion #5402](https://github.com/mesa/mesa/discussions/5402)
 
 ### `ContinuousSpace.agent_positions` is read-only
