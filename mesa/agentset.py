@@ -642,7 +642,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        ascending: bool = True,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
         """Sort the agents in the AbstractAgentSet based on a specified attribute or custom function."""
@@ -755,14 +755,14 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        ascending: bool = True,
         inplace: bool = False,
     ) -> AgentSet[A]:
         """Sort the agents in the AgentSet based on a specified attribute or custom function.
 
         Args:
             key (Callable[[Agent], Any] | str): A function or attribute name based on which the agents are sorted.
-            ascending (bool, optional): If True, the agents are sorted in ascending order. Defaults to False.
+            ascending (bool, optional): If True, the agents are sorted from low to high, otherwise from high to low. Defaults to True.
             inplace (bool, optional): If True, sorts the agents in the current AgentSet; otherwise, returns a new sorted AgentSet. Defaults to False.
 
         Returns:
@@ -1116,7 +1116,7 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        ascending: bool = True,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
         """Sort agents. Returns a standard AgentSet (Weak) if inplace=False."""
