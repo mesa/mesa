@@ -211,6 +211,12 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
     def __iter__(self):  # noqa
         return iter(self._cells.values())
 
+    def __contains__(self, item: T | tuple[int, ...]) -> bool:
+        """Check if a cell, or a cell with this coordinate, is in the space."""
+        if isinstance(item, Cell):
+            return self._cells.get(item.coordinate) is item
+        return item in self._cells
+
     def __getitem__(self, key: tuple[int, ...]) -> T:  # noqa: D105
         try:
             return self._cells[key]

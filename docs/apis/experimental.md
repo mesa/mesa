@@ -25,7 +25,7 @@ This namespace contains experimental features. These are under development, and 
 A state, such as a `ModelState` or `AgentState`, describes what can be observed, and `take_snapshot` captures it at one moment as an Arrow record batch. A recorder stores these snapshots over time. Its `record` method returns a `Dataset`, which holds the recorded history of one state:
 
 ```python
-wealth_state = model.states.track_agents(model.agents, "wealth", "wealth")
+wealth_state = model.states.track_agents(model.agents, "wealth", fields="wealth")
 
 recorder = Recorder(model)
 wealth = recorder.record(wealth_state, schedule=5)
@@ -87,7 +87,7 @@ class MyModel(Model):
 Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
 
 ```python
-model.states.track_model("economy", "mean_wealth")
+model.states.track_model("economy", fields="mean_wealth")
 # mean_wealth starts at 0, so its column becomes an int column,
 # and recording 0.5 later raises a TypeError
 ```
@@ -96,7 +96,7 @@ Give such a field a type in the schema, or start it with a value of the right ty
 
 ```python
 model.states.track_model(
-    "economy", "mean_wealth", schema={"mean_wealth": float}
+    "economy", fields="mean_wealth", schema={"mean_wealth": float}
 )
 ```
 
@@ -143,13 +143,13 @@ A `TableState` is for data that the model collects itself, such as trades or dea
 ```python
 # Every death is recorded once, because the table is cleared after each recording
 deaths = model.states.track_table(
-    "deaths", ["agent_id", "cause"], clear_schedule=1
+    "deaths", fields=["agent_id", "cause"], clear_schedule=1
 )
 deaths.add_row({"agent_id": agent.unique_id, "cause": "hunger"})
 recorder.record(deaths)
 
 # The model decides which rows are in the table, and every recording holds all of them
-regions = model.states.track_table("regions", ["region", "sales"], clear_schedule=None)
+regions = model.states.track_table("regions", fields=["region", "sales"], clear_schedule=None)
 regions.remove_rows(lambda row: row["sales"] == 0)
 regions.clear()
 ```
@@ -160,7 +160,7 @@ A table with a schedule is cleared just before time moves past a time of the sch
 
 ```python
 weekly = Schedule(interval=7, start=30)
-arrivals = model.states.track_table("arrivals", "nr", clear_schedule=weekly)
+arrivals = model.states.track_table("arrivals", fields="nr", clear_schedule=weekly)
 recorder.record(arrivals, schedule=weekly)
 ```
 
@@ -182,7 +182,7 @@ Mesa can't check that the schedules are the same, because other combinations can
 You can also clear a table by hand each time you have recorded it, for example in `step`. Then record it by hand as well, with `schedule=None`. With a schedule, the recorder would record the same time again once time moves on, and replace the rows by an empty table:
 
 ```python
-trades = model.states.track_table("trades", ["buyer", "price"], clear_schedule=None)
+trades = model.states.track_table("trades", fields=["buyer", "price"], clear_schedule=None)
 recorder.record(trades, schedule=None)
 
 # in the step method of the model
@@ -295,7 +295,7 @@ Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the w
 To record a value, use the attribute that holds the `ContinuousValue` as the field. The recorder then stores the value at each recording time, also if no event happens at that time:
 
 ```python
-energy = model.states.track_agents(model.agents, "energy", "energy")
+energy = model.states.track_agents(model.agents, "energy", fields="energy")
 recorder.record(energy, schedule=0.5)
 ```
 

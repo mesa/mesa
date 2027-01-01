@@ -412,6 +412,8 @@ def test_agentset_groupby(by, result_type):
         True: agents[1::2],
     }
     assert list(groups.get_group(True)) == agents[1::2]
+    assert True in groups
+    assert "missing" not in groups
     assert groups.count() == groups.map(len) == {True: 5, False: 5}
     assert groups.agg("unique_id", sum) == {True: 30, False: 25}
 

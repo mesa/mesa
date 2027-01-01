@@ -158,7 +158,7 @@ class _Epidemic(Model):
         self.end_time = scenario.end
         self.data_recorder = Recorder(self)
         for name, schema in (("typed", {"end_time": int}), ("untyped", None)):
-            state = self.states.track_model(name, "end_time", schema=schema)
+            state = self.states.track_model(name, fields="end_time", schema=schema)
             self.data_recorder.record(state)
 
 

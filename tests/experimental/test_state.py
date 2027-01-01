@@ -57,7 +57,7 @@ def test_state_registry_rejects_duplicate_names(method):
     model = Model()
     model.value = 3
     registry = model.states
-    original = registry.track_table("state", "value", clear_schedule=None)
+    original = registry.track_table("state", fields="value", clear_schedule=None)
     original.add_row({"value": 7})
 
     class TrackedAgent(Agent):
@@ -69,7 +69,7 @@ def test_state_registry_rejects_duplicate_names(method):
             TableState, "state", fields="value", clear_schedule=None
         ),
         "track_table": lambda: registry.track_table(
-            "state", "value", clear_schedule=None
+            "state", fields="value", clear_schedule=None
         ),
         "track_agents": lambda: registry.track_agents(
             model.agents, "state", fields="value"
@@ -90,7 +90,7 @@ def test_state_registry_rejects_duplicate_names(method):
 def test_state_registry_duplicate_does_not_construct_state():
     """Reject a duplicate before its constructor can have any side effects."""
     registry = StateRegistry(Model())
-    original = registry.track_table("state", "value", clear_schedule=None)
+    original = registry.track_table("state", fields="value", clear_schedule=None)
 
     def unexpected_constructor(*args, **kwargs):
         pytest.fail("a duplicate state must not be constructed")
@@ -151,7 +151,7 @@ def test_state_registry_track():
 
 
 def test_state_registry_track_empty_fields():
-    """An empty fields list is rejected at registration, like fields=None."""
+    """An empty fields list is rejected at registration."""
     model = Model(rng=42)
     Agent(model)
     registry = StateRegistry(model)
@@ -163,6 +163,23 @@ def test_state_registry_track_empty_fields():
 
     assert "agent_data" not in registry
     assert "model_data" not in registry
+
+
+def test_state_registry_fields_is_keyword_only():
+    """Fields needs a keyword, and only track_agents_numpy can do without it."""
+    model = Model(rng=42)
+    calls = [
+        (model.states.track_agents, (model.agents, "state"), {}),
+        (model.states.track_model, ("state",), {}),
+        (model.states.track_table, ("state",), {"clear_schedule": None}),
+    ]
+    for track, args, kwargs in calls:
+        with pytest.raises(TypeError, match="positional argument"):
+            track(*args, "value", **kwargs)
+        with pytest.raises(TypeError, match="'fields'"):
+            track(*args, **kwargs)
+    with pytest.raises(TypeError, match="positional argument"):
+        model.states.track_agents_numpy(Agent, "state", "value")
 
 
 def test_state_registry_close_all():
@@ -357,7 +374,7 @@ def test_numpy_agent_state_remove_agent():
 
     def make_model():
         model = Model()
-        model.states.track_agents_numpy(MyAgent, "test", "value")
+        model.states.track_agents_numpy(MyAgent, "test", fields="value")
         MyAgent.create_agents(model, 5, [0.0, 1.0, 2.0, 3.0, 4.0])
         return model, model.states["test"], model.agents.to_list()
 
@@ -396,7 +413,7 @@ def test_numpy_agent_state_in_a_model_without_a_state():
             self.energy = energy
 
     tracking = Model(rng=1)
-    state = tracking.states.track_agents_numpy(Cow, "cows", "energy")
+    state = tracking.states.track_agents_numpy(Cow, "cows", fields="energy")
     Cow(tracking, 4.0)
 
     other = Model(rng=2)
@@ -409,7 +426,7 @@ def test_numpy_agent_state_in_a_model_without_a_state():
 
     # a model tracking the class under another name has its own state
     renamed = Model(rng=3)
-    herd = renamed.states.track_agents_numpy(Cow, "herd", "energy")
+    herd = renamed.states.track_agents_numpy(Cow, "herd", fields="energy")
     Cow(renamed, 5.0)
     assert renamed.agent_tables[Cow]["energy"].tolist() == [5.0]
     assert herd.take_snapshot(0).column("energy").to_pylist() == [5.0]
@@ -438,7 +455,7 @@ def test_agent_tables_remove_of_an_agent_without_a_row():
 def test_state_registry_keeps_its_model_after_copying():
     """A copied or unpickled registry refers to the copied model."""
     model = Model(rng=42)
-    model.states.track_agents_numpy(_RestoredAgent, "test", "value")
+    model.states.track_agents_numpy(_RestoredAgent, "test", fields="value")
     _RestoredAgent(model, 4.0)
     assert model.states.model is model
 
@@ -548,7 +565,7 @@ def test_table_state():
 
 def test_table_state_remove_and_clear():
     """Rows can be removed one kind at a time, or all at once."""
-    table = TableState("stock", ["item", "amount"], clear_schedule=None)
+    table = TableState("stock", fields=["item", "amount"], clear_schedule=None)
     for item, amount in [("apple", 3), ("pear", 0), ("plum", 5)]:
         table.add_row({"item": item, "amount": amount})
     rows = table.data
@@ -569,11 +586,11 @@ def test_table_state_needs_a_choice_about_clearing():
     """A user always has to say when a table is cleared."""
     model = Model(rng=1)
     with pytest.raises(TypeError, match="clear_schedule"):
-        TableState("table", "value")
+        TableState("table", fields="value")
     with pytest.raises(TypeError, match="clear_schedule"):
-        model.states.track_table("table", "value")
+        model.states.track_table("table", fields="value")
     with pytest.raises(TypeError, match="clear_schedule must be a Schedule"):
-        model.states.track_table("table", "value", clear_schedule="weekly")
+        model.states.track_table("table", fields="value", clear_schedule="weekly")
     assert "table" not in model.states
 
 
@@ -582,8 +599,10 @@ def test_table_cannot_be_cleared_from_a_time_in_the_past():
     model = Model()
     model.run_until(2)
     with pytest.raises(ValueError, match="in the past"):
-        model.states.track_table("table", "value", clear_schedule=Schedule(start=1))
-    model.states.track_table("table", "value", clear_schedule=Schedule())
+        model.states.track_table(
+            "table", fields="value", clear_schedule=Schedule(start=1)
+        )
+    model.states.track_table("table", fields="value", clear_schedule=Schedule())
 
 
 def _run_clock(schedule, times, until):
@@ -591,7 +610,7 @@ def _run_clock(schedule, times, until):
     model = Model(rng=1)
     model._default_schedule.pause()
     seen = []
-    table = model.states.track_table("table", "added", clear_schedule=schedule)
+    table = model.states.track_table("table", fields="added", clear_schedule=schedule)
 
     def add():
         table.add_row({"added": model.time})
@@ -643,7 +662,7 @@ def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
 
     model = Counter(rng=1)
     model.run_until(7)
-    table = model.states.track_table("table", "added", clear_schedule=5)
+    table = model.states.track_table("table", fields="added", clear_schedule=5)
     dataset = Recorder(model).record(table, schedule=5)
     model.run_until(20)
 
@@ -659,7 +678,9 @@ def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
 def test_schedule_of_a_table_continues_in_a_copy(copier):
     """A copied model clears its own table, at the same times."""
     model = Model(rng=1)
-    model.states.track_table("table", "added", clear_schedule=Schedule(interval=3))
+    model.states.track_table(
+        "table", fields="added", clear_schedule=Schedule(interval=3)
+    )
     model.run_until(4)
     model.states["table"].add_row({"added": 4})
     clone = copier(model)
@@ -677,11 +698,13 @@ def test_no_table_loses_rows_if_a_clear_interval_raises():
     intervals = [0, 1, 1]
     tables = [
         model.states.track_table(
-            "good", "value", clear_schedule=Schedule(interval=lambda model, time: 1)
+            "good",
+            fields="value",
+            clear_schedule=Schedule(interval=lambda model, time: 1),
         ),
         model.states.track_table(
             "bad",
-            "value",
+            fields="value",
             clear_schedule=Schedule(interval=lambda model, time: intervals.pop(0)),
         ),
     ]
@@ -707,7 +730,9 @@ def test_clear_interval_is_not_called_after_the_last_time():
         return 1
 
     model.states.track_table(
-        "table", "value", clear_schedule=Schedule(interval=find_interval, count=3)
+        "table",
+        fields="value",
+        clear_schedule=Schedule(interval=find_interval, count=3),
     )
     model.run_until(10)
     assert calls == [0, 1]
@@ -717,7 +742,9 @@ def test_clear_interval_from_a_function_does_not_drift():
     """Adding 0.1 many times gives the same times as a fixed interval."""
     model = Model(rng=1)
     table = model.states.track_table(
-        "table", "value", clear_schedule=Schedule(interval=lambda model, time: 0.1)
+        "table",
+        fields="value",
+        clear_schedule=Schedule(interval=lambda model, time: 0.1),
     )
     model.run_until(100)
     assert table._next_clear.time == 100
@@ -727,7 +754,7 @@ def test_closed_table_is_not_cleared():
     """A run can go on after its table, or all states, have been closed."""
     model = Model(rng=1)
     for name in ("first", "second"):
-        model.states.track_table(name, "value", clear_schedule=Schedule())
+        model.states.track_table(name, fields="value", clear_schedule=Schedule())
     model.states["first"].close()
     model.run_for(2)
     model.states.close()
