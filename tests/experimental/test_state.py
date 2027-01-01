@@ -603,7 +603,7 @@ def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
     model = Counter(rng=1)
     model.run_until(7)
     table = model.states.track_table("table", "added", clear_schedule=5)
-    dataset = Recorder(model).record(table, schedule=5)
+    dataset = Recorder(model).record(table, 5)
     model.run_until(20)
 
     rows = dataset.to_pandas()
