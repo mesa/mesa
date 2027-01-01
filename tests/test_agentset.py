@@ -103,6 +103,27 @@ def test_agentset_pickle():
     assert restored_set.get("unique_id") == agentset.get("unique_id")
 
 
+def test_agentset_copy():
+    """A copy holds the same agents, and changing it leaves the original alone."""
+    model, agents, agentset = _make_set(AgentSet)
+    copied = agentset.copy()
+    assert type(copied) is AgentSet
+    assert list(copied) == agents
+    assert copied.random is model.random
+
+    copied.remove(agents[0])
+    extra = AgentTest(model)
+    copied.add(extra)
+    assert list(agentset) == agents
+    assert extra not in agentset
+
+    # The result of select() is a plain AgentSet, so it can be copied too.
+    selected = agentset.select(lambda a: a.unique_id > 5)
+    assert list(selected.copy()) == agents[5:]
+
+    assert list(AgentSet([], random=model.random).copy()) == []
+
+
 def test_agentset_select():
     """Agents are selected by a function, their type and a number or fraction."""
     model, agents, agentset = _make_set(AgentSet)

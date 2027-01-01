@@ -728,6 +728,10 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         """Check if an agent is in the AgentSet. Can be used like `agent in agentset`."""
         return agent in self._agents
 
+    def copy(self) -> AgentSet[A]:
+        """Return a new AgentSet with the same agents."""
+        return AgentSet(self, self.random)
+
     def shuffle(self, inplace: bool = False) -> AgentSet[A]:
         """Randomly shuffle the order of agents in the AgentSet.
 
