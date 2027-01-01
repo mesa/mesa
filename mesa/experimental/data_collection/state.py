@@ -16,12 +16,13 @@ from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.data_collection.agent_columns import (
     AgentTables,
     _check_rows,
+    _read_columns,
     declared_columns,
 )
 from mesa.experimental.data_collection.schedule_times import (
     ScheduleTime,
-    find_first_time,
     skip_times_before,
+    start_schedule,
 )
 from mesa.experimental.data_collection.snapshot import (
     TIME_FIELD,
@@ -33,7 +34,7 @@ from mesa.experimental.data_collection.snapshot import (
     to_arrow_type,
 )
 from mesa.experimental.scenarios.store import ID_COLUMNS
-from mesa.time.events import Schedule
+from mesa.time.events import Schedule, convert_to_schedule
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -423,10 +424,12 @@ class AgentState[A: Agent](_AttributeState):
         return [dict(zip(columns, self._collector(agent))) for agent in self.agents]
 
     def _collect_columns(self) -> dict[str, Any]:
-        rows = [self._collector(agent) for agent in self.agents]
-        if not rows:
-            return dict.fromkeys(self.columns, ())
-        return dict(zip(self.columns, zip(*rows)))
+        agents = list(self.agents)
+        columns = _read_columns(agents, self._attributes)
+        for name in self.columns:
+            if name not in columns:
+                columns[name] = list(map(operator.attrgetter(name), agents))
+        return columns
 
     def close(self):
         """Close the state."""
@@ -492,19 +495,19 @@ class TableState(BaseState):
     yet at the new time.
 
     To record every row once, as for trades or deaths, clear the table at the same
-    times as it is recorded. So use the same interval, and also the same start. If
-    it is recorded more often, rows are recorded again. If it is recorded less
-    often, or at other times, rows are cleared before they are recorded.
+    times as it is recorded. So use the same schedule for both. If it is recorded
+    more often, rows are recorded again. If it is recorded less often, or at other
+    times, rows are cleared before they are recorded.
 
-    The times of the schedule are found in the same way as the recording times of
-    a :class:`RecordingPolicy`. ``Schedule(interval=7, start=30)`` clears the table
-    at 30, 37, 44 and so on. Without a ``start`` the times begin at 0, and not one
-    interval from now as for a recurring event. If the interval is a function, it
-    is called with the model and the time at which the table is cleared. Use that
-    time and not ``model.time``, which can be earlier.
+    Without a ``start``, a schedule starts when you use it. So if you make the table
+    in ``__init__`` and only start recording it later, give the schedule a ``start``.
+    Otherwise the two have different times.
+
+    If the interval is a function, it is called with the model and the time at which
+    the table is cleared. Use that time and not ``model.time``, which can be earlier.
 
     A table that is cleared by hand should be recorded by hand as well, with
-    ``interval=None``. A policy with an interval can record the same time again
+    ``schedule=None``. With a schedule, the recorder can record the same time again
     after the table was cleared, and then replaces the rows by an empty table.
 
     The type of each field is fixed by the schema, or else by the first row in
@@ -515,26 +518,25 @@ class TableState(BaseState):
         fields: string or list of strings specifying the columns
         clear_schedule: the :class:`~mesa.time.Schedule` for clearing the table, or
             None to keep the rows until the model removes them. With None, every
-            recording holds the whole table again, so use a Schedule for events such
-            as trades or deaths. It has no default, because either choice gives
-            wrong data for some tables.
+            recording holds the whole table again, so use a schedule for events such
+            as trades or deaths. If you only need an interval, give the number. It
+            has no default, because either choice gives wrong data for some tables.
         schema: the types of the fields, see :class:`BaseState`
 
     Examples:
         Record every death once::
 
             deaths = model.states.track_table(
-                "deaths", ["agent_id", "cause"], clear_schedule=Schedule(interval=1)
+                "deaths", ["agent_id", "cause"], clear_schedule=1
             )
             recorder.record(deaths)
 
-        Start later, for example after a warm-up. Clearing and recording need the
-        same start::
+        Record every week, from time 30. Use the same schedule for clearing and
+        recording::
 
-            arrivals = model.states.track_table(
-                "arrivals", "nr", clear_schedule=Schedule(interval=7, start=30)
-            )
-            recorder.record(arrivals, interval=7, start=30)
+            weekly = Schedule(interval=7, start=30)
+            arrivals = model.states.track_table("arrivals", "nr", clear_schedule=weekly)
+            recorder.record(arrivals, schedule=weekly)
 
         Also record the rows since the last recording when the run stops::
 
@@ -554,14 +556,12 @@ class TableState(BaseState):
         name,
         fields: str | list[str] | None = None,
         *,
-        clear_schedule: Schedule | None,
+        clear_schedule: Schedule | float | None,
         schema: SchemaLike | None = None,
     ):
         """Init."""
-        if clear_schedule is not None and not isinstance(clear_schedule, Schedule):
-            raise TypeError(
-                f"clear_schedule must be a Schedule or None, got {clear_schedule!r}"
-            )
+        if clear_schedule is not None:
+            clear_schedule = convert_to_schedule(clear_schedule, "clear_schedule")
         super().__init__(name, fields=fields, schema=schema)
         self.fields = self._attributes
         self.rows = []
@@ -669,8 +669,10 @@ class TableState(BaseState):
         return self._next_clear.is_before(time)
 
     def _start_schedule(self, model: Model) -> None:
-        """Find the first time to clear the table, from the current time on."""
-        self._next_clear = find_first_time(self.clear_schedule, model.time)
+        """Start the schedule, from the current time on."""
+        self.clear_schedule, self._next_clear = start_schedule(
+            self.clear_schedule, model.time
+        )
 
     def _find_next_clear(self, model: Model, time: float) -> ScheduleTime:
         """Return the first clearing time from ``time`` on.
@@ -840,10 +842,10 @@ class StateRegistry:
             raise RuntimeError(f"State '{name}' already registered")
 
     def _register(self, state: State) -> None:
-        self._states[state.name] = state
         if isinstance(state, TableState) and state.clear_schedule is not None:
-            state._start_schedule(self.model)
+            state._start_schedule(self.model)  # raises if its start is in the past
             self._scheduled_tables.append(state)
+        self._states[state.name] = state
 
     def _move_time(self, new_time: float) -> None:
         """Clear the tables whose schedule says so, just before time changes.
@@ -904,7 +906,7 @@ class StateRegistry:
         name: str,
         fields: str | list[str] | None = None,
         *,
-        clear_schedule: Schedule | None,
+        clear_schedule: Schedule | float | None,
         schema: SchemaLike | None = None,
     ) -> TableState:
         """Create a table to which the model adds rows itself.
@@ -914,7 +916,7 @@ class StateRegistry:
             fields: the names of the columns
             clear_schedule: when to clear the table, or None to keep its rows until
                 the model removes them. With None, every recording holds the whole
-                table again. Use a Schedule for events, see :class:`TableState`.
+                table again. Use a schedule for events, see :class:`TableState`.
             schema: the types of the fields, see :class:`BaseState`
         """
         return self.create_state(

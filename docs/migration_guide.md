@@ -8,6 +8,39 @@ Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-clas
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
+### `schedule_recurring` requires `schedule` as a keyword
+You now always give the schedule and the priority of a recurring event by name, just like `at` and `after` in `schedule_event`. If you only need an interval, you can give a number. In Mesa 3.5, you can already use the keywords, but not the number.
+
+```python
+# Old
+model.schedule_recurring(func, Schedule(interval=5), Priority.LOW)
+
+# New
+model.schedule_recurring(func, schedule=5, priority=Priority.LOW)
+```
+
+- Ref: [PR #5446](https://github.com/mesa/mesa/pull/5446)
+
+### `model.agents` can't be changed directly
+
+Adding or removing agents in `model.agents` or `model.agents_by_type` directly now raises a `TypeError`. Before, only that one set changed, so the two could hold different agents. This includes `add`, `discard`, `remove`, `clear`, and `select(..., inplace=True)`:
+
+```python
+# Old
+model.agents.add(agent)
+model.agents.remove(agent)
+rich = model.agents.select(lambda a: a.wealth > 2, inplace=True)
+
+# New
+# not needed: creating an agent already adds it
+agent.remove()
+rich = model.agents.select(lambda a: a.wealth > 2)
+```
+
+You can still sort or shuffle `model.agents` in place, and change an `AgentSet` of your own.
+
+- Ref: [PR #5458](https://github.com/mesa/mesa/pull/5458)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
@@ -134,6 +167,18 @@ The portrayal then gets a row of the snapshot instead of the agent:
 
 If you don't give names, your portrayal still gets the agent, and the page draws the space as it is now. Property layers follow the agents. If you only draw layers, the page always uses snapshots.
 
+### `JupyterViz` alias removed
+
+`JupyterViz` was renamed to `SolaraViz` in Mesa 3.0. The old name has now been removed.
+
+```python
+# Old
+from mesa.visualization import JupyterViz
+
+# New
+from mesa.visualization import SolaraViz
+```
+
 ### Grid movement directions follow the physical x/y axes
 
 `Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree
@@ -228,6 +273,38 @@ agent.position += (1, 0)
 A position that you saved also doesn't follow the agent anymore. Read `agent.position` again when you need it.
 
 - Ref: [PR #4258](https://github.com/mesa/mesa/pull/4258)
+
+### `ContinuousSpace.calculate_distances` returns the agents first
+It now returns `agents, distances`, like `get_agents_in_radius` and `get_k_nearest_agents`. It also no longer passes extra arguments, such as `metric`, to SciPy. A torus ignored those without an error.
+
+```python
+# Old
+distances, agents = space.calculate_distances(point)
+distances, agents = space.calculate_distances(point, metric="cityblock")
+
+# New
+agents, distances = space.calculate_distances(point)
+differences = space.calculate_difference_vector(point)
+distances = np.abs(differences).sum(axis=1)  # also works on a torus
+```
+
+Code that still uses the old order usually gives a `TypeError`, but comparing with `==` or `!=` doesn't: `distances == 0` is then always `False`, without an error. So check every call.
+
+- Ref: [Discussion #5402](https://github.com/mesa/mesa/discussions/5402)
+
+### `ContinuousSpace.agent_positions` is read-only
+Writing to this array moved agents without a check on the bounds. Now it raises a `ValueError`. Assign to `agent.position` instead.
+
+```python
+# Old
+space.agent_positions += steps
+
+# New
+for agent, step in zip(space.active_agents, steps):
+    agent.position += step
+```
+
+- Ref: [Discussion #5402](https://github.com/mesa/mesa/discussions/5402)
 
 ### Agent tooltip columns and post-processing
 
@@ -337,7 +414,7 @@ City(rng=42, persons=20)  # TypeError: City has no parameter 'persons'
 - Ref: [PR #5255](https://github.com/mesa/mesa/pull/5255)
 
 ### An interval function of a `Schedule` also gets the time
-If the `interval` of a `Schedule` is a function, it is now called with the model and the time, instead of only the model. For a recurring event this is `model.time`. A schedule can also be used to clear a table, and a `RecordingPolicy` takes the same function. The time can then lie between two events, where `model.time` is still the time of the last event.
+If the `interval` of a `Schedule` is a function, it is now called with the model and the time, instead of only the model. For a recurring event this is `model.time`. A schedule can also be used to record a state or clear a table. The time can then lie between two events, where `model.time` is still the time of the last event.
 
 ```python
 # Old
@@ -377,7 +454,7 @@ gen.stop(); gen.start()  # restart
 gen = EventGenerator(model, func, Schedule(interval=5.0)).start()
 
 # New
-gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen = model.schedule_recurring(func, schedule=5.0)
 gen.pause()
 gen.resume()  # continue later, at now + interval
 gen.cancel()  # final
@@ -647,7 +724,7 @@ model.schedule_event(model.on_event, at=10.5)
 model.run_for(50)
 ```
 
-`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
+`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule=...)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
 
 - Ref: Deprecated in [PR #3277](https://github.com/mesa/mesa/pull/3277), removed in [PR #3530](https://github.com/mesa/mesa/pull/3530), tracked in [Issue #3132](https://github.com/mesa/mesa/issues/3132)
 
@@ -753,18 +830,27 @@ model.data_registry.track_model(model, "model_data", "gini").record(
 recorder.get_table_dataframe("model_data")
 
 # New
+from mesa.time import Schedule
+
 recorder = Recorder(model)
 agent_data = recorder.record(
     model.states.track_agents(model.agents, "agent_data", "wealth")
 )
 model_data = recorder.record(
-    model.states.track_model("model_data", "gini"), start=4, interval=2
+    model.states.track_model("model_data", "gini"),
+    schedule=Schedule(interval=2, start=4),
 )
 ...
 model_data.to_pandas()
 ```
 
-The arguments for when to record are now those of a `Schedule`, so `start_time` is now `start` and `end_time` is now `end`.
+A `Schedule` now says when to record, instead of a `DatasetConfig`. So `start_time` is now `start` and `end_time` is now `end`.
+
+If you used an alpha release of Mesa 4, `record` has changed as well:
+
+- Use a `Schedule` instead of a `RecordingPolicy`, and `schedule=5` instead of `interval=5`. Use `schedule=None` instead of `interval=None`. `repeat_unchanged` is now an argument of `record`, and `dataset.policy` is now `dataset.schedule`.
+- Without a `start`, recording and clearing a table now begin at the current time. Before, the times were counted from time 0. This only makes a difference if you start during a run.
+- A `start` in the past now raises a `ValueError`. Before, the earlier times were skipped.
 
 `JSONRecorder`, `ParquetRecorder` and `SQLRecorder` now raise if there is already a file or table for a dataset, so you can't lose the data of an earlier run by accident. Use `if_exists="replace"` to replace it, as before.
 
@@ -821,7 +907,7 @@ model.stop()
 
 Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()` and `run_until()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
 
-Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under the recording policy.
+Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under its schedule.
 
 - Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
 
@@ -1042,7 +1128,7 @@ bird = Bird(space=space, model=model, position=(10, 20))
 | --- | --- |
 | `ContinuousSpace(x_max, y_max, torus, x_min, y_min)` | `ContinuousSpace([[x_min, x_max], [y_min, y_max]], torus=torus, random=model.random)` |
 | `space.get_neighbors(pos, radius)` | `space.get_agents_in_radius(pos, radius)`, which returns the agents and their distances |
-| `space.get_distance(a.pos, b.pos)` | `space.calculate_distances(a.position, [b])`, which returns the distances and the agents |
+| `space.get_distance(a.pos, b.pos)` | `space.calculate_distances(a.position, [b])`, which returns the agents and their distances |
 | `space.get_heading(a.pos, b.pos)` | `space.calculate_difference_vector(a.position, [b])`, with one row per agent |
 | `space.remove_agent(agent)` | `agent.remove()`, which also removes the agent from the model |
 | `space.torus_adj(pos)` | `space.torus_correct(pos)` |
@@ -1202,15 +1288,15 @@ event.cancel()
 from mesa.time import Schedule
 
 # Schedule an event every 10 time units
-model.schedule_recurring(func, Schedule(interval=10))  # By default, starting after 1 interval (t=10 in this case)
-model.schedule_recurring(func, Schedule(interval=10, start=0))  # Start immediately or at any other time
+model.schedule_recurring(func, schedule=10)  # By default, starting after 1 interval (t=10 in this case)
+model.schedule_recurring(func, schedule=Schedule(interval=10, start=0))  # Start immediately or at any other time
 
 # Save the generator and cancel it when needed
-gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen = model.schedule_recurring(func, schedule=5.0)
 gen.cancel()
 
 # Limit executions
-model.schedule_recurring(func, Schedule(interval=1.0, count=10))
+model.schedule_recurring(func, schedule=Schedule(interval=1.0, count=10))
 ```
 
 #### Replacing Simulator classes

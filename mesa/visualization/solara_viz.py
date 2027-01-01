@@ -558,9 +558,6 @@ def ComponentsView(
                         )
 
 
-JupyterViz = SolaraViz
-
-
 def _get_scenario_parameters(scenario: Scenario) -> dict[str, Any]:
     """Return the parameters of a scenario instance, validating scenario type.
 

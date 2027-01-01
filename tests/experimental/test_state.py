@@ -13,6 +13,7 @@ from mesa.experimental.data_collection import (
     AgentState,
     ModelState,
     NumpyAgentState,
+    Recorder,
     StateRegistry,
     TableState,
 )
@@ -230,6 +231,47 @@ def test_agent_state():
     with pytest.raises(RuntimeError):
         _ = state.data
     assert state.agents is None
+
+
+@pytest.mark.parametrize("case", ["one class", "subclass", "no columns", "other dtype"])
+def test_agent_state_with_agent_columns(case):
+    """Fields in an AgentColumn are recorded with the values of the agents."""
+
+    class Animal(Agent):
+        energy = AgentColumn(float)
+        age = AgentColumn(int, default=0)
+
+        def __init__(self, model):
+            super().__init__(model)
+            self.energy = self.random.choice([1.5, 2.5, np.nan])
+            self.age = self.random.randrange(9)
+            self.name = f"animal {self.unique_id}"
+
+    class Wolf(Animal):
+        pack = AgentColumn(int, default=1)
+
+    class Tree(Agent):
+        energy, age, name = 0.5, 3, "tree"
+
+    class Robot(Agent):
+        energy = AgentColumn(np.float32, default=0.1)
+        age = AgentColumn(np.int8, default=1)
+        name = "robot"
+
+    model = Model(rng=42)
+    Animal.create_agents(model, 10)
+    second = {"subclass": Wolf, "no columns": Tree, "other dtype": Robot}
+    second.get(case, Animal).create_agents(model, 10)
+    agents = model.agents.shuffle().select(lambda agent: agent.unique_id % 3)
+    state = AgentState("agents", agents, fields=["energy", "name", "age"])
+
+    removed = agents.to_list()[0]  # it stays in the set, without a row
+    for _ in range(2):
+        snapshot = state.take_snapshot(model.time).to_pydict()
+        for field in state.columns:
+            values = [getattr(agent, field) for agent in agents]
+            assert snapshot[field] == [None if v != v else v for v in values]
+        removed.remove()
 
 
 def test_numpy_agent_state():
@@ -530,9 +572,18 @@ def test_table_state_needs_a_choice_about_clearing():
         TableState("table", "value")
     with pytest.raises(TypeError, match="clear_schedule"):
         model.states.track_table("table", "value")
-    with pytest.raises(TypeError, match="must be a Schedule or None, got 1"):
-        model.states.track_table("table", "value", clear_schedule=1)
+    with pytest.raises(TypeError, match="clear_schedule must be a Schedule"):
+        model.states.track_table("table", "value", clear_schedule="weekly")
     assert "table" not in model.states
+
+
+def test_table_cannot_be_cleared_from_a_time_in_the_past():
+    """The start is checked when the table is made, and its name is then still free."""
+    model = Model()
+    model.run_until(2)
+    with pytest.raises(ValueError, match="in the past"):
+        model.states.track_table("table", "value", clear_schedule=Schedule(start=1))
+    model.states.track_table("table", "value", clear_schedule=Schedule())
 
 
 def _run_clock(schedule, times, until):
@@ -582,21 +633,23 @@ def test_table_is_not_cleared_at_the_end_of_a_run():
     assert _run_clock(Schedule(interval=1), [2.5, 3], until=3.5)[1] == []
 
 
-@pytest.mark.parametrize("interval", [2, lambda model, time: 2])
-def test_schedule_of_a_table_that_is_made_later(interval):
-    """Times that are already past are skipped."""
-    model = Model(rng=1)
-    model.run_until(5)
-    table = model.states.track_table(
-        "table", "added", clear_schedule=Schedule(interval=interval)
-    )
-    table.add_row({"added": 5})
-    # a fixed interval has times 6, 8, ..., a function starts now and gives 5, 7, ...
-    first = 5 if callable(interval) else 6
-    model.run_until(first)
-    assert len(table.data) == 1
-    model.run_until(first + 1)
-    assert table.data == []
+def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
+    """Without a start, clearing and recording both begin at the current time."""
+
+    class Counter(Model):
+        def step(self):
+            if "table" in self.states:
+                self.states["table"].add_row({"added": self.time})
+
+    model = Counter(rng=1)
+    model.run_until(7)
+    table = model.states.track_table("table", "added", clear_schedule=5)
+    dataset = Recorder(model).record(table, schedule=5)
+    model.run_until(20)
+
+    rows = dataset.to_pandas()
+    assert rows["time"].tolist() == [12] * 5 + [17] * 5
+    assert rows["added"].tolist() == list(range(8, 18))
 
 
 @pytest.mark.parametrize(

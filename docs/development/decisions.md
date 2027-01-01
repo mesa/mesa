@@ -28,6 +28,7 @@ Decisions that aren't obvious from the code or the other pages, and why we made 
 | 2026-02 | No deprecation warnings on the Mesa 4.0 development branch. Settle the scope of 4.0 first, then add warnings on the 3.x branch. | [#3330](https://github.com/mesa/mesa/issues/3330) | current |
 | 2026-02 | Rewrite the migration guide and tutorials together for the Mesa 4 beta, once the accumulated changes are clear. | [#3337](https://github.com/mesa/mesa/issues/3337) | current |
 | 2026-10 | Patch releases are tagged from `main` while it has no breaking or major changes since the last release, and from the maintenance branch after that. From a maintenance branch, patch releases backport bug fixes, performance improvements, documentation fixes, and small additive enhancements from `main` to the stable series; nothing breaking and nothing that depends on next-major work. A fix that changes results is backported if the old behaviour was wrong or unintended, and skipped if it was a deliberate choice or unclear. Backport PRs are fast-forwarded into the maintenance branch, not squash-merged. See [Patch releases](maintainers.md#patch-releases). | [#4016](https://github.com/mesa/mesa/pull/4016), [#1963](https://github.com/mesa/mesa/discussions/1963) | current |
+| 2026-12 | A major release can keep an old feature as a [transitional feature](standards.md#transitional-features): it makes upgrading easier, but isn't maintained and can be removed in a minor release. Otherwise we'd have to remove it right away, or maintain it for the whole major version. | [#5402](https://github.com/mesa/mesa/discussions/5402) | current |
 | 2022-06 | Tutorials are Jupyter notebooks rendered into the docs, not maintained as a separate copy. | [#1363](https://github.com/mesa/mesa/issues/1363) | current |
 | 2024-09 | Notebook execution errors fail the Read the Docs build, so broken tutorials don't go unnoticed. | [#2276](https://github.com/mesa/mesa/issues/2276) | current |
 
@@ -48,6 +49,7 @@ These come up regularly. If you want to propose one again, start from the linked
 - **Making cells agents** to get per-cell activation. Use `FixedAgent` ([#2562](https://github.com/mesa/mesa/issues/2562)).
 - **Looking up agents by `unique_id` as the default way to find them.** IDs are internal; keep references to agents instead ([#3865](https://github.com/mesa/mesa/issues/3865)).
 - **Coupling visualization to model data**, such as automatically using a cell's `color` attribute. Keep the model independent of how it's drawn ([#2558](https://github.com/mesa/mesa/issues/2558)).
+- **Repairing a model after an error in the user's own code**, such as putting back an event, undoing a registration, or finishing the removal of an agent. The error can leave the model halfway through a change, and Mesa can't undo that. Create a new model instead ([#4556](https://github.com/mesa/mesa/pull/4556), [#4989](https://github.com/mesa/mesa/pull/4989), [#5090](https://github.com/mesa/mesa/pull/5090)).
 
 ## Open questions
 

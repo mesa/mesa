@@ -1,11 +1,10 @@
 """Finding the times of a schedule, for recording states and clearing tables.
 
-A :class:`~mesa.time.Schedule` and a :class:`RecordingPolicy` have the same
-``interval``, ``start``, ``end`` and ``count``. The functions here find their times
-in the same way, so a table that is cleared with the same arguments as it is
-recorded with, is cleared at the same times. If the interval is a function, it has
-to give the same answer for the same time, because a table doesn't know when it is
-recorded and each of them calls the function itself.
+The times for recording and for clearing are found in the same way, so a table that
+is cleared with the same :class:`~mesa.time.Schedule` as it is recorded with, is
+cleared at the same times. If the interval is a function, it has to give the same
+answer for the same time, because a table doesn't know when it is recorded and each
+of them calls the function itself.
 
 With a fixed interval the times are ``start + k * interval`` for k = 0, 1, 2, ...
 Each time is computed from ``start``, so rounding errors don't build up over a long
@@ -19,13 +18,12 @@ This module is for internal use.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from mesa.time.events import Schedule, check_interval
+from mesa.time.events import Schedule, check_interval, check_start
 
 if TYPE_CHECKING:
-    from mesa.experimental.data_collection.recording_policy import RecordingPolicy
     from mesa.model import Model
 
 # Tolerance for comparing times. To be replaced by the shared handling of floating
@@ -54,22 +52,27 @@ class ScheduleTime:
         return self.time is not None and abs(self.time - time) <= TIME_TOLERANCE
 
 
-def find_first_time(schedule: Schedule | RecordingPolicy, now: float) -> ScheduleTime:
-    """Return the first time of the schedule that doesn't lie before ``now``.
+def start_schedule(schedule: Schedule, now: float) -> tuple[Schedule, ScheduleTime]:
+    """Return the schedule with its start filled in, and its first time.
 
-    Without a ``start`` the times begin at 0. If the interval is a function, the
-    times that lie before ``now`` are not known, so the times then begin at ``now``.
+    Without a ``start`` the schedule starts ``now``. If its ``end`` lies before
+    ``now``, it has no times.
+
+    Raises:
+        ValueError: if the schedule has a ``start`` that lies before ``now``.
     """
-    if schedule.interval is None:
-        return ScheduleTime(0, None)
-    start = 0 if schedule.start is None else schedule.start
-    if callable(schedule.interval):
-        return _create_time(schedule, 0, max(start, now))
-    return _find_fixed_time(schedule, _find_first_index(schedule, now))
+    # Model time can be just past the start through rounding
+    check_start(schedule, now, TIME_TOLERANCE)
+    if schedule.start is None:
+        start = round(now, 12)
+        if schedule.end is not None and schedule.end < start:
+            return schedule, ScheduleTime(0, None)
+        schedule = replace(schedule, start=start)
+    return schedule, _create_time(schedule, 0, schedule.start)
 
 
 def find_next_time(
-    schedule: Schedule | RecordingPolicy, previous: ScheduleTime, model: Model
+    schedule: Schedule, previous: ScheduleTime, model: Model
 ) -> ScheduleTime:
     """Return the time of the schedule that follows ``previous``."""
     if previous.time is None:
@@ -87,7 +90,7 @@ def find_next_time(
 
 
 def skip_times_before(
-    schedule: Schedule | RecordingPolicy,
+    schedule: Schedule,
     following: ScheduleTime,
     time: float,
     model: Model,
@@ -102,21 +105,49 @@ def skip_times_before(
     return following
 
 
-def _find_first_index(schedule: Schedule | RecordingPolicy, time: float) -> int:
+def find_due_times(
+    schedule: Schedule,
+    following: ScheduleTime,
+    current_time: float,
+    new_time: float,
+    model: Model,
+) -> tuple[list[float], ScheduleTime]:
+    """Find the times that are due while model time moves on to ``new_time``.
+
+    A time is due when it lies from ``current_time`` up to, but not including,
+    ``new_time``. Times before ``current_time`` are in the past. The state they had
+    is no longer available, so they are skipped.
+
+    Args:
+        schedule: the schedule to find the times of.
+        following: the first time of the schedule that hasn't been handled yet.
+        current_time: the current model time.
+        new_time: the time the model is about to advance to.
+        model: the model, for an interval that is a function.
+
+    Returns:
+        The due times in order, and the first time of the schedule after them.
+    """
+    following = skip_times_before(schedule, following, current_time, model)
+    due = []
+    while following.is_before(new_time):
+        due.append(following.time)
+        following = find_next_time(schedule, following, model)
+    return due, following
+
+
+def _find_first_index(schedule: Schedule, time: float) -> int:
     """Return the index of the first time that doesn't lie before ``time``."""
-    start = 0 if schedule.start is None else schedule.start
-    return max(0, math.ceil((time - TIME_TOLERANCE - start) / schedule.interval))
+    since_start = time - TIME_TOLERANCE - schedule.start
+    return max(0, math.ceil(since_start / schedule.interval))
 
 
-def _find_fixed_time(schedule: Schedule | RecordingPolicy, index: int) -> ScheduleTime:
+def _find_fixed_time(schedule: Schedule, index: int) -> ScheduleTime:
     """Return the time with the given index, for an interval that is a number."""
-    start = 0 if schedule.start is None else schedule.start
-    return _create_time(schedule, index, start + index * schedule.interval)
+    return _create_time(schedule, index, schedule.start + index * schedule.interval)
 
 
-def _create_time(
-    schedule: Schedule | RecordingPolicy, index: int, time: float
-) -> ScheduleTime:
+def _create_time(schedule: Schedule, index: int, time: float) -> ScheduleTime:
     """Return the ScheduleTime, without a time if the schedule has ended by then.
 
     The time is rounded to 12 decimals, so that, for example, the time with index 3

@@ -389,6 +389,15 @@ class BaseSpaceDrawer:
             draw_chart_kwargs.pop("ylabel", ""),
         )
 
+    def configure_matplotlib_axes(self, ax) -> None:
+        """Apply limits, aspect ratio, and axis visibility for this space."""
+        ax.set_xlim(self.viz_xmin, self.viz_xmax)
+        ax.set_ylim(self.viz_ymin, self.viz_ymax)
+        if self.keeps_aspect:
+            ax.set_aspect("equal", adjustable="box")
+        if not self.has_axes:
+            ax.set_axis_off()
+
 
 class OrthogonalSpaceDrawer(BaseSpaceDrawer):
     """Drawer for orthogonal grid spaces (OrthogonalMooreGrid, OrthogonalVonNeumannGrid)."""
@@ -449,12 +458,7 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         }
         line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
-        ax.set_aspect("equal", adjustable="box")
-        # Only one whole number fits next to a single row or column
-        ax.xaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
-        ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
+        self.configure_matplotlib_axes(ax)
 
         # Draw the grid lines along the cell edges, one collection per direction
         ax.vlines(
@@ -471,6 +475,13 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         )
 
         return ax
+
+    def configure_matplotlib_axes(self, ax) -> None:
+        """Apply limits, aspect ratio, and integer tick locators."""
+        super().configure_matplotlib_axes(ax)
+        # Only one whole number fits next to a single row or column
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
 
     def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the orthogonal grid using Altair.
@@ -673,14 +684,16 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         }
         line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
-        ax.set_aspect("equal", adjustable="box")
-        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        self.configure_matplotlib_axes(ax)
 
         ax.add_collection(LineCollection(list(self.edges), **line_kwargs))
         return ax
+
+    def configure_matplotlib_axes(self, ax) -> None:
+        """Apply limits, aspect ratio, and integer tick locators."""
+        super().configure_matplotlib_axes(ax)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
     def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the hexagonal grid using Altair.
@@ -824,9 +837,7 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         self._apply_matplotlib_labels(ax, draw_space_kwargs)
         _drop_altair_only_kwargs(draw_space_kwargs)
-        ax.set_axis_off()
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
+        self.configure_matplotlib_axes(ax)
 
         node_kwargs = {"alpha": 0.5}
         edge_kwargs = {"alpha": 0.5, "style": "--"}
@@ -949,10 +960,53 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         chart = edge_plot + node_plot
 
+        if self.graph.is_directed():
+            chart += self._draw_altair_arrowheads(
+                edge_positions, node_mark_kwargs["size"], edge_mark_kwargs
+            )
+
         if chart_props:
             chart = chart.properties(**chart_props)
 
         return chart
+
+    def _draw_altair_arrowheads(self, edge_positions, node_size, edge_mark_kwargs):
+        """Draw a triangle where each edge of a directed graph reaches its target."""
+        arrow_size = 80
+        # From the center of the target node to the center of the arrowhead
+        gap = (np.sqrt(node_size) + np.sqrt(arrow_size)) / 2
+        # The browser calculates the angles, because only it knows the size of the chart
+        dx, dy = "datum.x_target - datum.x_source", "datum.y_target - datum.y_source"
+        color = edge_mark_kwargs.get("color", edge_mark_kwargs.get("stroke", "black"))
+        return (
+            alt.Chart(edge_positions)
+            .transform_calculate(
+                x_pixels=f"({dx}) * width / {self.viz_xmax - self.viz_xmin}",
+                y_pixels=f"({dy}) * height / {self.viz_ymax - self.viz_ymin}",
+            )
+            .transform_calculate(
+                # At most halfway, for very short edges
+                back=f"min(0.5, {gap} / max(1, hypot(datum.x_pixels, datum.y_pixels)))",
+                # Clockwise from pointing up
+                angle="atan2(datum.x_pixels, datum.y_pixels) * 180 / PI",
+            )
+            .transform_calculate(
+                x=f"datum.x_target - datum.back * ({dx})",
+                y=f"datum.y_target - datum.back * ({dy})",
+            )
+            .mark_point(
+                shape="triangle",
+                filled=True,
+                size=arrow_size,
+                color=color,
+                opacity=edge_mark_kwargs["opacity"],
+            )
+            .encode(
+                x=alt.X("x:Q", axis=None),
+                y=alt.Y("y:Q", axis=None),
+                angle=alt.Angle("angle:Q", scale=None),
+            )
+        )
 
 
 class ContinuousSpaceDrawer(BaseSpaceDrawer):
@@ -1083,9 +1137,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         for spine in ax.spines.values():
             spine.set(**spine_kwargs)
 
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
-        ax.set_aspect("equal", adjustable="box")
+        self.configure_matplotlib_axes(ax)
 
         return ax
 
@@ -1221,9 +1273,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         final_segments = self._get_unique_segments()
 
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
-        ax.set_aspect("equal", adjustable="box")
+        self.configure_matplotlib_axes(ax)
 
         if final_segments:
             # Define default styles for the plot

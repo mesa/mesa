@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import IntEnum, auto
 from heapq import heapify, heappop, heappush, nsmallest
+from numbers import Real
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
@@ -315,15 +316,27 @@ class Event:
 class Schedule:
     """Defines when something should happen repeatedly.
 
+    A schedule can be used for a recurring event, for recording a state, and for
+    clearing a table. A schedule can't be changed once created, so it can be used
+    more than once. If you only need an interval, you can give the number instead, so
+    ``schedule=5`` is the same as ``schedule=Schedule(interval=5)``.
+
+    Without a ``start``, a schedule counts from the moment you use it. Recording a
+    state and clearing a table begin right away, so that you also have the state at
+    that moment. A recurring event begins one interval later. So if you use
+    ``interval=5`` at time 7, a state is recorded at 7, 12, 17, and so on, and a
+    recurring event runs at 12, 17, 22, and so on.
+
     Attributes:
         interval: Time between executions, which must be finite and > 0. This is a
             number, or a callable that is called with the model and the time of an
             execution, and returns the time until the next one. For a recurring
             event that time is ``model.time``. When a schedule is used to record or
             clear data it can be later, so use the time and not ``model.time``.
-        start: Absolute time to begin (None = use current model time + interval)
+        start: Absolute time to begin (None = see above). It can't be in the past
+            when the schedule is used.
         end: Absolute time to stop (None = no end)
-        count: Maximum executions (None = unlimited)
+        count: Maximum number of times (None = unlimited)
     """
 
     interval: float | int | Callable[[Model, float], float | int] = 1.0
@@ -353,8 +366,39 @@ class Schedule:
             )
 
 
+def convert_to_schedule(value: Any, argument: str = "schedule") -> Schedule:
+    """Return a Schedule as it is, and a number as a Schedule with that interval.
+
+    Raises:
+        TypeError: if the value is something else. ``argument`` is its name.
+    """
+    if isinstance(value, Schedule):
+        return value
+    if isinstance(value, Real):
+        return Schedule(interval=value)
+    raise TypeError(f"{argument} must be a Schedule or a number, got {value!r}")
+
+
+def check_start(schedule: Schedule, now: float, tolerance: float = 0) -> None:
+    """Raise ValueError if the schedule has a start that lies before ``now``.
+
+    A schedule doesn't know the model, so this is checked when it is used. A start
+    that is at most ``tolerance`` before ``now`` is accepted.
+    """
+    if schedule.start is not None and schedule.start < now - tolerance:
+        raise ValueError(
+            f"Cannot start a schedule in the past. "
+            f"Start time is {schedule.start}, current time is {now}"
+        )
+
+
 def check_interval(interval: float | int) -> float | int:
-    """Return the interval, or raise ValueError unless it is finite and > 0."""
+    """Return the interval, or raise an error unless it is a finite number > 0."""
+    if isinstance(interval, bool) or not isinstance(interval, Real):
+        raise TypeError(
+            f"Schedule interval must be a number, or a function that returns one, "
+            f"got {interval!r}"
+        )
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError(f"Schedule interval must be finite and > 0, got {interval}")
     return interval
@@ -413,7 +457,7 @@ class EventGenerator:
         self,
         model: Model,
         function: Callable[..., None],
-        schedule: Schedule,
+        schedule: Schedule | float,
         priority: Priority = Priority.DEFAULT,
         function_args: list[Any] | None = None,
         function_kwargs: dict[str, Any] | None = None,
@@ -423,7 +467,7 @@ class EventGenerator:
         Args:
             model: The model this generator belongs to
             function: The callable to execute for each generated event
-            schedule: The Schedule defining timing
+            schedule: The Schedule defining timing, or a number for its interval
             priority: Priority level for generated events
             function_args: Positional arguments passed to every call
             function_kwargs: Keyword arguments passed to every call
@@ -431,7 +475,7 @@ class EventGenerator:
         self.model = model
         self.function = create_callable_reference(function)
         self._agent_owned, self._fn_name, self._agent_ref = _track_owner(function)
-        self.schedule = schedule
+        self.schedule = convert_to_schedule(schedule)
         self.priority = priority
         self.function_args = function_args if function_args else []
         self.function_kwargs = function_kwargs if function_kwargs else {}
@@ -642,11 +686,7 @@ class EventGenerator:
                 f"create a new one with model.schedule_recurring()."
             )
 
-        if self.schedule.start is not None and self.schedule.start < self.model.time:
-            raise ValueError(
-                f"Cannot start recurring schedule in the past. "
-                f"Start time is {self.schedule.start}, current time is {self.model.time}"
-            )
+        check_start(self.schedule, self.model.time)
 
         self.model._check_not_stopped()
         self._state = EventGeneratorState.ACTIVE

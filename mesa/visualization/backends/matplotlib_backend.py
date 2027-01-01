@@ -187,6 +187,7 @@ class MatplotlibBackend(AbstractRenderer):
         super().__init__(space_drawer)
 
         self._active_colorbars = []
+        self._axes_configured = False
         # What the draw methods added to the axes. Weak, so that artists removed
         # from the axes elsewhere can be freed.
         self._drawn_artists = weakref.WeakSet()
@@ -203,6 +204,11 @@ class MatplotlibBackend(AbstractRenderer):
             ax = fig.add_subplot()
             self.fig = fig
         self.ax = ax
+        self._axes_configured = False
+
+    def _ensure_axes_configured(self):
+        if not self._axes_configured:
+            self.space_drawer.configure_matplotlib_axes(self.ax)
 
     def clear(self):
         """Remove what this backend drew, keeping artists added by the user."""
@@ -251,6 +257,7 @@ class MatplotlibBackend(AbstractRenderer):
         """
         before = set(self.ax.get_children())
         ax = self.space_drawer.draw_matplotlib(self.ax, **kwargs)
+        self._axes_configured = True
         self._drawn_artists.update(set(self.ax.get_children()) - before)
         return ax
 
@@ -406,6 +413,8 @@ class MatplotlibBackend(AbstractRenderer):
             self.ax.set_xlabel(xlabel)
         if ylabel is not None:
             self.ax.set_ylabel(ylabel)
+
+        self._ensure_axes_configured()
 
         if arguments["loc"].size == 0:
             return None
@@ -732,6 +741,8 @@ class MatplotlibBackend(AbstractRenderer):
             raise NotImplementedError(
                 f"Property Layer visualization not implemented for {type(space)}"
             )
+
+        self._ensure_axes_configured()
 
         cbar = None
         is_first = True
