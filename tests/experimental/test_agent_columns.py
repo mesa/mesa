@@ -116,7 +116,7 @@ def test_subclass_agents_are_included():
 
     # each exact class has its own rows in the model
     assert set(model.agent_tables._by_class) == {Cow, Calf, Bull}
-    assert sorted(_rows(model, Bull).columns) == ["energy", "strength"]
+    assert list(_rows(model, Bull).columns) == ["energy", "strength", "unique_id"]
 
     assert cows._attributes == ["energy"]
     assert cows.active_agents == [cow, calf, bull]
@@ -1536,13 +1536,15 @@ def test_read_columns_uses_the_arrays():
     fields = ["energy", "wealth", "arrows", "unique_id"]
 
     columns = _read_columns([hunters[1], foragers[2], hunters[0]], fields)
-    assert list(columns) == ["energy", "wealth"]
+    assert list(columns) == ["energy", "wealth", "unique_id"]
     assert columns["energy"].dtype == np.float64
     assert columns["energy"].tolist() == [8.0, 2.0, 7.0]
+    assert columns["unique_id"].tolist() == [5, 3, 4]
 
-    assert list(_read_columns(hunters, fields)) == ["energy", "wealth", "arrows"]
+    assert list(_read_columns(hunters, fields)) == fields
     # Robot has another dtype for energy
-    assert list(_read_columns([*foragers, Robot(model)], fields)) == ["wealth"]
+    robot = Robot(model)
+    assert list(_read_columns([*foragers, robot], fields)) == ["wealth", "unique_id"]
     assert _read_columns([*foragers, Agent(model)], fields) == {}
     assert _read_columns([], fields) == {}
     foragers[0].remove()  # it no longer has a row

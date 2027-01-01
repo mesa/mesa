@@ -425,7 +425,7 @@ class AgentState[A: Agent](_AttributeState):
 
     def _collect_columns(self) -> dict[str, Any]:
         agents = list(self.agents)
-        columns = _read_columns(agents, self._attributes)
+        columns = _read_columns(agents, self.columns)
         for name in self.columns:
             if name not in columns:
                 columns[name] = list(map(operator.attrgetter(name), agents))

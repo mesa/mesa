@@ -487,7 +487,7 @@ class _ClassTable:
             name: np.empty(capacity, dtype=column.dtype)
             for name, column in self.declarations.items()
         }
-        self.unique_ids = np.zeros(capacity, dtype=np.int64)
+        self.columns["unique_id"] = np.empty(capacity, dtype=np.int64)
         self.agents: list[Agent] = []
         # goes up whenever an agent gets or loses a row, so AgentTable.update
         # can tell that the rows are still the ones it read
@@ -507,7 +507,7 @@ class _ClassTable:
     @property
     def capacity(self) -> int:
         """Number of rows allocated."""
-        return len(self.unique_ids)
+        return len(self.columns["unique_id"])
 
     def _grow(self) -> None:
         old = self.capacity
@@ -516,9 +516,6 @@ class _ClassTable:
             grown = np.empty(new, dtype=array.dtype)
             grown[:old] = array
             self.columns[name] = grown
-        ids = np.zeros(new, dtype=np.int64)
-        ids[:old] = self.unique_ids
-        self.unique_ids = ids
 
     def add(self, agent: Agent) -> None:
         """Give the agent a row and move its column values into it.
@@ -554,7 +551,7 @@ class _ClassTable:
                 raise self.declarations[name]._cannot_store(value) from e
         for name in values:
             state.pop(name, None)
-        self.unique_ids[index] = agent.unique_id
+        self.columns["unique_id"][index] = agent.unique_id
         self.agents.append(agent)
         state[_ROW] = (self.columns, index)
         self.version += 1
@@ -582,7 +579,6 @@ class _ClassTable:
             moved = self.agents[last]
             for array in self.columns.values():
                 array[index] = array[last]
-            self.unique_ids[index] = self.unique_ids[last]
             self.agents[index] = moved
             moved.__dict__[_ROW] = (self.columns, index)
         self.agents.pop()
@@ -698,10 +694,10 @@ class AgentTable[A: Agent]:
     def _ids(parts: list[_ClassTable]) -> np.ndarray:
         """Return the unique ids; the live array if there is one class."""
         if len(parts) == 1:
-            return parts[0].unique_ids[: len(parts[0])]
+            return parts[0].view("unique_id")
         if not parts:
             return np.empty(0, dtype=np.int64)
-        return np.concatenate([part.unique_ids[: len(part)] for part in parts])
+        return np.concatenate([part.view("unique_id") for part in parts])
 
     def _snapshot_columns(self, fields: Iterable[str]) -> dict[str, np.ndarray]:
         """Return the ids and columns for a state, without copying if possible."""
