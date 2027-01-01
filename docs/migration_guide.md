@@ -613,6 +613,23 @@ model.meta_agents.add_member("Team", carol)
 model.meta_agents.members_of("Team")
 ```
 
+If your groups are agents with a class of their own, you don't need `MetaAgents`. The group can keep its members in [`Members`](apis/groups):
+
+```python
+from mesa.experimental.groups import Members, groups_of
+
+
+class Team(Agent):
+    def __init__(self, model):
+        super().__init__(model)
+        self.people = Members(self)
+
+
+team = Team(model)
+team.people.add(alice)
+groups_of(alice)
+```
+
 `find_combinations` and `evaluate_combination` remain as discovery helpers but are now staticmethods on `MetaAgents`; the module-level imports are gone. Call them through the membership manager.
 
 ```python

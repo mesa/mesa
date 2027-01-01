@@ -27,6 +27,9 @@ includes features for intuitive use, management, and exploration:
          deactivate / dissolve
 ```
 
+If your groups are agents with a class of their own, [`Members`](groups) is a simpler
+option.
+
 Install the membership manager on the model, then create groups and change
 memberships only through `model.meta_agents`.
 
