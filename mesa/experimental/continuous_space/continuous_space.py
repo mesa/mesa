@@ -279,7 +279,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 )
                 positions = np.where(inside, positions, self.torus_correct(positions))
         elif agents is None:
-            positions = self.agent_positions
+            positions = self._agent_positions[: self._n_agents]
         else:
             positions = self._agent_positions[self._indices(agents)]
 
@@ -321,7 +321,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             self._validate_point(point)
 
         if agents is None:
-            positions = self.agent_positions
+            positions = self._agent_positions[: self._n_agents]
             agents = (
                 self.active_agents.copy() if _snapshot_agents else self.active_agents
             )
