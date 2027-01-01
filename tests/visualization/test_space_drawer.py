@@ -315,6 +315,38 @@ class TestNetworkSpaceDrawer:
         assert isinstance(chart, alt.LayerChart)
         chart.to_dict()
 
+    def test_shared_names_in_matplotlib(self, network_grid):
+        """Shared names set the same properties as the networkx names."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        ax = drawer.draw_matplotlib(
+            Figure().add_subplot(),
+            node_kwargs={"color": "red", "size": 30, "alpha": 0.3},
+            edge_kwargs={"color": "blue", "linewidth": 2, "alpha": 0.4},
+        )
+        nodes = next(c for c in ax.collections if not isinstance(c, LineCollection))
+        edges = next(c for c in ax.collections if isinstance(c, LineCollection))
+        assert to_hex(nodes.get_facecolor()[0]) == "#ff0000"
+        assert nodes.get_sizes()[0] == 30
+        assert nodes.get_alpha() == 0.3
+        assert to_hex(edges.get_color()[0]) == "#0000ff"
+        assert edges.get_linewidth()[0] == 2
+        assert edges.get_alpha() == 0.4
+
+    def test_shared_names_in_altair(self, network_grid):
+        """Shared names are converted to Vega marks in Matplotlib's units."""
+        drawer = NetworkSpaceDrawer(network_grid)
+        spec = drawer.draw_altair(
+            node_kwargs={"color": "red", "size": 30, "alpha": 0.3},
+            edge_kwargs={"color": "blue", "linewidth": 2, "linestyle": "-"},
+        ).to_dict()
+        edge_mark, node_mark = spec["layer"][0]["mark"], spec["layer"][1]["mark"]
+        assert node_mark["color"] == "#ff0000ff"
+        assert node_mark["size"] == pytest.approx(30 * (100 / 72) ** 2)
+        assert node_mark["opacity"] == 0.3
+        assert edge_mark["color"] == "#0000ffff"
+        assert edge_mark["strokeWidth"] == pytest.approx(2 * 100 / 72)
+        assert edge_mark["strokeDash"] == []
+
     def test_altair_node_labels(self):
         """Altair serializes UUID and tuple labels while preserving primitive labels."""
         model = Model(rng=42)
@@ -353,6 +385,14 @@ class TestNetworkSpaceDrawer:
         source, target = drawer.pos.values()
         assert (edge["x_source"], edge["y_source"]) == pytest.approx(tuple(source))
         assert (edge["x_target"], edge["y_target"]) == pytest.approx(tuple(target))
+
+    @pytest.mark.parametrize(("graph", "arrows"), [(nx.DiGraph, 1), (nx.Graph, 0)])
+    def test_draw_altair_arrowheads(self, graph, arrows):
+        """Only the edges of a directed graph get an arrowhead."""
+        network = Network(graph([(0, 1)]), random=random.Random(42))
+        layers = NetworkSpaceDrawer(network).draw_altair().to_dict()["layer"]
+        shapes = [layer["mark"].get("shape") for layer in layers]
+        assert shapes.count("triangle") == arrows
 
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)

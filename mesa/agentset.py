@@ -92,6 +92,24 @@ def _resolve_weights(
     return w
 
 
+def _unpack_arrow_column(value: Any) -> Any:
+    """Return a column from an Arrow library, such as Polars, as a list.
+
+    Anything else is returned unchanged. That includes tables, which support the
+    same protocol but have ``columns`` or, like a ``Dataset``, can't be turned into
+    a list, and pandas objects, which are handled as sequences.
+    """
+    if isinstance(value, (pd.Series, pd.Index)) or hasattr(value, "columns"):
+        return value
+    if hasattr(value, "__arrow_c_stream__") or hasattr(value, "__arrow_c_array__"):
+        # Not through PyArrow, which turns a Polars Series of objects into bytes
+        if hasattr(value, "to_pylist"):
+            return value.to_pylist()
+        if hasattr(value, "to_list"):
+            return value.to_list()
+    return value
+
+
 def _is_per_agent_sequence(value: Any) -> bool:
     """Return whether ``value`` holds one value per agent, rather than one to share.
 
@@ -113,7 +131,8 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
     ``collections.deque``, ``array.array`` -- as well as ``numpy.ndarray``,
     ``pandas.Series``, ``pandas.Index`` and pandas arrays such as a
     ``Categorical`` or the ``.values`` of a string column, which are sized and
-    ordered but do not register as ``Sequence``.
+    ordered but do not register as ``Sequence``. A column from an Arrow library,
+    such as a Polars Series or a PyArrow array, gives its values as Python objects.
 
     Strings and bytes are sequences, but treating them element-wise is almost
     never what a caller means, so they are broadcast like any other scalar, as
@@ -147,6 +166,7 @@ def _resolve_per_agent_values(value: Any, n: int, *, strict: bool = True) -> Ite
         ValueError: If ``strict`` and ``value`` is a sequence whose length is
             not ``n``.
     """
+    value = _unpack_arrow_column(value)
     if isinstance(value, np.ndarray) and value.ndim == 0:
         # It has no length, so broadcast the NumPy scalar it holds
         return itertools.repeat(value[()], n)
@@ -481,7 +501,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
         - A ``collections.abc.Sequence`` (such as a list, tuple or range),
           a NumPy array with a length, a pandas Series, Index or array (such as
-          a ``Categorical``) is treated as one value per agent and is assigned element-wise, in iteration order
+          a ``Categorical``), a Polars Series or a PyArrow array is treated as one value per agent and is assigned element-wise, in iteration order
           (the same order ``get`` uses), so a ``get -> transform -> set``
           round-trip stays consistent. It must have the same length as the
           AgentSet; a length mismatch raises ``ValueError``.
@@ -945,6 +965,9 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
         subset, view, or copy of this set (like select, shuffle(inplace=False),
         or groupby) will automatically 'downgrade' the result to a standard
         AgentSet (weak references).
+
+    Only the model adds and removes agents, with ``_add`` and ``_remove``, so that
+    its sets always hold the same agents.
     """
 
     def __init__(
@@ -991,26 +1014,28 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
         """Check if an agent is in the _HardKeyAgentSet. Can be used like `agent in agentset`."""
         return agent in self._agents
 
-    def _update(self, agents: Iterable[A]):
-        """Update the internal strong dictionary."""
-        self._agents = dict.fromkeys(agents)
-        return self
+    def _add(self, agent: A) -> None:
+        """Add an agent. Only for the model."""
+        self._agents[agent] = None
+
+    def _remove(self, agent: A) -> None:
+        """Remove an agent, or raise a KeyError if it's not there. Only for the model."""
+        del self._agents[agent]
+
+    def _refuse_change(self, *args) -> None:
+        """Raise, because the other sets of the model would still have the old agents."""
+        raise TypeError(
+            "You can't add or remove agents in model.agents or model.agents_by_type "
+            "directly. Creating an agent adds it, and agent.remove() removes it. To "
+            "make a selection, use select() without inplace, or change a copy, such "
+            "as model.agents.copy()."
+        )
+
+    # Every other method that changes which agents are in the set uses one of these
+    add = discard = remove = _update = _refuse_change
 
     def __getitem__(self, item):
         return self.to_list()[item]
-
-    def add(self, agent: A):
-        """Add an agent to the _HardKeyAgentSet."""
-        self._agents[agent] = None
-
-    def discard(self, agent: A):
-        """Remove an agent from the _HardKeyAgentSet if it exists."""
-        with contextlib.suppress(KeyError):
-            del self._agents[agent]
-
-    def remove(self, agent: A):
-        """Remove an agent from the _HardKeyAgentSet. Raises KeyError if not present."""
-        del self._agents[agent]
 
     # These methods ensure that views returned to the user do not hold strong refs.
 
@@ -1101,7 +1126,8 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
         sorted_agents = sorted(self._agents.keys(), key=key, reverse=not ascending)
 
         if inplace:
-            return self._update(sorted_agents)
+            self._agents = dict.fromkeys(sorted_agents)
+            return self
         else:
             # Downgrade to standard AgentSet
             return AgentSet(sorted_agents, self.random)

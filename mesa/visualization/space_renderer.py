@@ -33,6 +33,7 @@ from mesa.visualization.space_drawers import (
     OrthogonalSpaceDrawer,
     VoronoiSpaceDrawer,
 )
+from mesa.visualization.utils import _POINTS_TO_PIXELS
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -417,10 +418,15 @@ class SpaceRenderer:
         kwargs = self._get_altair_chart_size()
         if isinstance(self.space, Network):
             # A layer colors the nodes, so it has the size of the nodes
-            size = "size" if self.backend == "altair" else "node_size"
+            # Use the size the nodes are drawn with, so the layer covers them
             node_kwargs = self.draw_space_kwargs.get("node_kwargs", {})
-            if size in node_kwargs:
-                kwargs["node_size"] = node_kwargs[size]
+            size = node_kwargs.get("size")
+            if self.backend == "matplotlib":
+                size = node_kwargs.get("node_size", size)
+            elif size is not None:
+                size *= _POINTS_TO_PIXELS**2
+            if size is not None:
+                kwargs["node_size"] = size
         self.property_layer_mesh = self.backend_renderer.draw_property_layer(
             self.space, property_layers, self.property_layer_portrayal, **kwargs
         )

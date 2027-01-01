@@ -19,7 +19,10 @@ from mesa.experimental.data_collection import (
     AgentTable,
     Recorder,
 )
-from mesa.experimental.data_collection.agent_columns import declared_columns
+from mesa.experimental.data_collection.agent_columns import (
+    _read_columns,
+    declared_columns,
+)
 
 
 class _Forager(Agent):
@@ -113,7 +116,7 @@ def test_subclass_agents_are_included():
 
     # each exact class has its own rows in the model
     assert set(model.agent_tables._by_class) == {Cow, Calf, Bull}
-    assert sorted(_rows(model, Bull).columns) == ["energy", "strength"]
+    assert list(_rows(model, Bull).columns) == ["energy", "strength", "unique_id"]
 
     assert cows._attributes == ["energy"]
     assert cows.active_agents == [cow, calf, bull]
@@ -1511,3 +1514,38 @@ def test_integers_in_a_list_are_stored_exactly():
         TypeError, match="cannot be stored in the float64 AgentColumn 'score'"
     ):
         table.update(lambda t: {"score": 10**400})
+
+
+def test_read_columns_uses_the_arrays():
+    """A field is read from the arrays if all agents have the same column for it.
+
+    AgentState asks the agents for the other fields. That gives the same values, only
+    slower, so its snapshots don't show whether the arrays were used.
+    """
+
+    class Hunter(_Forager):
+        arrows = AgentColumn(int, default=5)
+
+    class Robot(Agent):
+        energy = AgentColumn(np.float32, default=0.5)
+        wealth = AgentColumn(float, default=2.0)
+
+    model = Model(rng=42)
+    foragers = [_Forager(model, energy=i) for i in range(3)]
+    hunters = [Hunter(model, energy=i) for i in (7, 8)]
+    fields = ["energy", "wealth", "arrows", "unique_id"]
+
+    columns = _read_columns([hunters[1], foragers[2], hunters[0]], fields)
+    assert list(columns) == ["energy", "wealth", "unique_id"]
+    assert columns["energy"].dtype == np.float64
+    assert columns["energy"].tolist() == [8.0, 2.0, 7.0]
+    assert columns["unique_id"].tolist() == [5, 3, 4]
+
+    assert list(_read_columns(hunters, fields)) == fields
+    # Robot has another dtype for energy
+    robot = Robot(model)
+    assert list(_read_columns([*foragers, robot], fields)) == ["wealth", "unique_id"]
+    assert _read_columns([*foragers, Agent(model)], fields) == {}
+    assert _read_columns([], fields) == {}
+    foragers[0].remove()  # it no longer has a row
+    assert _read_columns(foragers, fields) == {}

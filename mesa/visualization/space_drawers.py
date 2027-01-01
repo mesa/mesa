@@ -252,6 +252,59 @@ def _drop_matplotlib_only_kwargs(kwargs: dict, artist_cls: type | None = None) -
         )
 
 
+_VEGA_MARK_NAMES = frozenset(alt.MarkDef.resolve_references()["properties"])
+
+# Shared names for the nodes and edges of a network, and the names networkx uses
+_NETWORKX_NODE_NAMES = {"color": "node_color", "size": "node_size"}
+_NETWORKX_EDGE_NAMES = {
+    "color": "edge_color",
+    "linewidth": "width",
+    "linestyle": "style",
+}
+# networkx uses some of Vega's names too
+_ALTAIR_ONLY_NETWORK_NAMES = _ALTAIR_ONLY_NAMES - {"size", "width", "style"}
+
+
+def _to_networkx_kwargs(kwargs: dict, names: dict[str, str]) -> dict:
+    """Rename the shared names among node or edge options to those of networkx.
+
+    If both names for a property are given, the one of networkx is used.
+    """
+    kwargs = dict(kwargs)
+    _drop_altair_only_kwargs(kwargs, altair_only=_ALTAIR_ONLY_NETWORK_NAMES)
+    renamed = {names[key]: kwargs.pop(key) for key in names if key in kwargs}
+    return renamed | kwargs
+
+
+def _to_vega_kwargs(kwargs: dict) -> dict:
+    """Convert the shared names among node or edge options to Altair mark options.
+
+    If both names for a property are given, the one of Vega is used.
+    """
+    kwargs = dict(kwargs)
+    marks = {}
+    if "size" in kwargs:  # an area
+        marks["size"] = kwargs.pop("size") * _POINTS_TO_PIXELS**2
+    if "alpha" in kwargs:
+        marks["opacity"] = kwargs.pop("alpha")
+    linewidth = kwargs.pop("linewidth", None)
+    if linewidth is not None:
+        marks["strokeWidth"] = linewidth * _POINTS_TO_PIXELS
+    if "linestyle" in kwargs:
+        marks["strokeDash"] = _to_stroke_dash(kwargs.pop("linestyle"), linewidth or 1)
+
+    unused = sorted(kwargs.keys() - _VEGA_MARK_NAMES)
+    if unused:
+        warnings.warn(
+            f"The following arguments are unused with the Altair backend: "
+            f"{', '.join(unused)}. They only apply with the Matplotlib backend.",
+            UserWarning,
+            stacklevel=3,
+        )
+    marks |= {key: kwargs[key] for key in kwargs if key in _VEGA_MARK_NAMES}
+    return _with_vega_colors(marks)
+
+
 class BaseSpaceDrawer:
     """Base class for all space drawers.
 
@@ -336,6 +389,15 @@ class BaseSpaceDrawer:
             draw_chart_kwargs.pop("ylabel", ""),
         )
 
+    def configure_matplotlib_axes(self, ax) -> None:
+        """Apply limits, aspect ratio, and axis visibility for this space."""
+        ax.set_xlim(self.viz_xmin, self.viz_xmax)
+        ax.set_ylim(self.viz_ymin, self.viz_ymax)
+        if self.keeps_aspect:
+            ax.set_aspect("equal", adjustable="box")
+        if not self.has_axes:
+            ax.set_axis_off()
+
 
 class OrthogonalSpaceDrawer(BaseSpaceDrawer):
     """Drawer for orthogonal grid spaces (OrthogonalMooreGrid, OrthogonalVonNeumannGrid)."""
@@ -396,12 +458,7 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         }
         line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
-        ax.set_aspect("equal", adjustable="box")
-        # Only one whole number fits next to a single row or column
-        ax.xaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
-        ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
+        self.configure_matplotlib_axes(ax)
 
         # Draw the grid lines along the cell edges, one collection per direction
         ax.vlines(
@@ -418,6 +475,13 @@ class OrthogonalSpaceDrawer(BaseSpaceDrawer):
         )
 
         return ax
+
+    def configure_matplotlib_axes(self, ax) -> None:
+        """Apply limits, aspect ratio, and integer tick locators."""
+        super().configure_matplotlib_axes(ax)
+        # Only one whole number fits next to a single row or column
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
 
     def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the orthogonal grid using Altair.
@@ -620,14 +684,16 @@ class HexSpaceDrawer(BaseSpaceDrawer):
         }
         line_kwargs.update(normalize_kwargs(draw_space_kwargs, LineCollection))
 
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
-        ax.set_aspect("equal", adjustable="box")
-        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        self.configure_matplotlib_axes(ax)
 
         ax.add_collection(LineCollection(list(self.edges), **line_kwargs))
         return ax
+
+    def configure_matplotlib_axes(self, ax) -> None:
+        """Apply limits, aspect ratio, and integer tick locators."""
+        super().configure_matplotlib_axes(ax)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
     def draw_altair(self, chart_width=None, chart_height=None, **draw_chart_kwargs):
         """Draw the hexagonal grid using Altair.
@@ -747,7 +813,14 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
                 Can also handle zorder for both nodes and edges if passed.
                     * ``figsize`` and ``dpi`` size the figure when ``ax`` is None.
                     * ``node_kwargs``: A dict passed to nx.draw_networkx_nodes.
+                      ``color``, ``size`` and ``alpha`` work in both backends.
                     * ``edge_kwargs``: A dict passed to nx.draw_networkx_edges.
+                      ``color``, ``linewidth``, ``linestyle`` and ``alpha`` work
+                      in both backends.
+                    * Names only Altair understands, such as ``opacity`` or
+                      ``strokeDash``, are ignored with a warning. If a shared
+                      name and the networkx name for the same property are both
+                      given, the networkx name is used.
 
         Returns:
             The modified axes object.
@@ -764,15 +837,17 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         self._apply_matplotlib_labels(ax, draw_space_kwargs)
         _drop_altair_only_kwargs(draw_space_kwargs)
-        ax.set_axis_off()
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
+        self.configure_matplotlib_axes(ax)
 
         node_kwargs = {"alpha": 0.5}
         edge_kwargs = {"alpha": 0.5, "style": "--"}
 
-        node_kwargs.update(draw_space_kwargs.get("node_kwargs", {}))
-        edge_kwargs.update(draw_space_kwargs.get("edge_kwargs", {}))
+        node_kwargs |= _to_networkx_kwargs(
+            draw_space_kwargs.get("node_kwargs", {}), _NETWORKX_NODE_NAMES
+        )
+        edge_kwargs |= _to_networkx_kwargs(
+            draw_space_kwargs.get("edge_kwargs", {}), _NETWORKX_EDGE_NAMES
+        )
 
         # Below the agents, with room for a property layer in between
         node_zorder = node_kwargs.pop("zorder", 0.5)
@@ -800,7 +875,15 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
             chart_height: Height for the shown chart
             **draw_chart_kwargs: Dictionaries for styling the chart.
                 * ``node_kwargs``: A dict of properties for the node's mark_point.
+                  ``color``, ``size`` (an area in points squared, as in
+                  Matplotlib) and ``alpha`` work in both backends.
                 * ``edge_kwargs``: A dict of properties for the edge's mark_rule.
+                  ``color``, ``linewidth`` (in points), ``linestyle`` and
+                  ``alpha`` work in both backends.
+                * Names only networkx understands, such as ``node_color`` or
+                  ``edge_color``, are ignored with a warning. If a shared name and
+                  the Vega name for the same property are both given, the Vega
+                  name is used.
                 * Other kwargs (e.g., title, width) are passed to chart.properties().
                   Matplotlib-only names such as ``figsize`` and ``dpi`` are
                   ignored with a warning.
@@ -834,10 +917,8 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
         node_mark_kwargs = {"filled": True, "opacity": 0.5, "size": 500}
         edge_mark_kwargs = {"opacity": 0.5, "strokeDash": [5, 3]}
 
-        node_mark_kwargs.update(draw_chart_kwargs.pop("node_kwargs", {}))
-        edge_mark_kwargs.update(draw_chart_kwargs.pop("edge_kwargs", {}))
-        node_mark_kwargs = _with_vega_colors(node_mark_kwargs)
-        edge_mark_kwargs = _with_vega_colors(edge_mark_kwargs)
+        node_mark_kwargs |= _to_vega_kwargs(draw_chart_kwargs.pop("node_kwargs", {}))
+        edge_mark_kwargs |= _to_vega_kwargs(draw_chart_kwargs.pop("edge_kwargs", {}))
 
         self._pop_altair_labels(draw_chart_kwargs)
         _drop_matplotlib_only_kwargs(draw_chart_kwargs)
@@ -879,10 +960,53 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         chart = edge_plot + node_plot
 
+        if self.graph.is_directed():
+            chart += self._draw_altair_arrowheads(
+                edge_positions, node_mark_kwargs["size"], edge_mark_kwargs
+            )
+
         if chart_props:
             chart = chart.properties(**chart_props)
 
         return chart
+
+    def _draw_altair_arrowheads(self, edge_positions, node_size, edge_mark_kwargs):
+        """Draw a triangle where each edge of a directed graph reaches its target."""
+        arrow_size = 80
+        # From the center of the target node to the center of the arrowhead
+        gap = (np.sqrt(node_size) + np.sqrt(arrow_size)) / 2
+        # The browser calculates the angles, because only it knows the size of the chart
+        dx, dy = "datum.x_target - datum.x_source", "datum.y_target - datum.y_source"
+        color = edge_mark_kwargs.get("color", edge_mark_kwargs.get("stroke", "black"))
+        return (
+            alt.Chart(edge_positions)
+            .transform_calculate(
+                x_pixels=f"({dx}) * width / {self.viz_xmax - self.viz_xmin}",
+                y_pixels=f"({dy}) * height / {self.viz_ymax - self.viz_ymin}",
+            )
+            .transform_calculate(
+                # At most halfway, for very short edges
+                back=f"min(0.5, {gap} / max(1, hypot(datum.x_pixels, datum.y_pixels)))",
+                # Clockwise from pointing up
+                angle="atan2(datum.x_pixels, datum.y_pixels) * 180 / PI",
+            )
+            .transform_calculate(
+                x=f"datum.x_target - datum.back * ({dx})",
+                y=f"datum.y_target - datum.back * ({dy})",
+            )
+            .mark_point(
+                shape="triangle",
+                filled=True,
+                size=arrow_size,
+                color=color,
+                opacity=edge_mark_kwargs["opacity"],
+            )
+            .encode(
+                x=alt.X("x:Q", axis=None),
+                y=alt.Y("y:Q", axis=None),
+                angle=alt.Angle("angle:Q", scale=None),
+            )
+        )
 
 
 class ContinuousSpaceDrawer(BaseSpaceDrawer):
@@ -1013,9 +1137,7 @@ class ContinuousSpaceDrawer(BaseSpaceDrawer):
         for spine in ax.spines.values():
             spine.set(**spine_kwargs)
 
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
-        ax.set_aspect("equal", adjustable="box")
+        self.configure_matplotlib_axes(ax)
 
         return ax
 
@@ -1151,9 +1273,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
 
         final_segments = self._get_unique_segments()
 
-        ax.set_xlim(self.viz_xmin, self.viz_xmax)
-        ax.set_ylim(self.viz_ymin, self.viz_ymax)
-        ax.set_aspect("equal", adjustable="box")
+        self.configure_matplotlib_axes(ax)
 
         if final_segments:
             # Define default styles for the plot

@@ -261,7 +261,9 @@ def test_stopped_model_stays_readable():
 def test_scheduling_on_a_stopped_model_raises():
     """Nothing can be scheduled on a stopped model, because it would never run."""
     model = Model()
-    generator = model.schedule_recurring(model.remove_all_agents, Schedule(interval=5))
+    generator = model.schedule_recurring(
+        model.remove_all_agents, schedule=Schedule(interval=5)
+    )
     generator.pause()
     model.stop()
     n_events = len(model._event_list)
@@ -269,7 +271,7 @@ def test_scheduling_on_a_stopped_model_raises():
     with pytest.raises(RuntimeError, match="stopped model"):
         model.schedule_event(model.remove_all_agents, after=1)
     with pytest.raises(RuntimeError, match="stopped model"):
-        model.schedule_recurring(model.remove_all_agents, Schedule())
+        model.schedule_recurring(model.remove_all_agents, schedule=Schedule())
     with pytest.raises(RuntimeError, match="stopped model"):
         generator.resume()
 
@@ -595,7 +597,7 @@ def test_time_advancing_locks_the_events():
     event = model.schedule_event(record_time, at=20)
     changes = [
         lambda: model.schedule_event(record_time, at=9),
-        lambda: model.schedule_recurring(record_time, Schedule()),
+        lambda: model.schedule_recurring(record_time, schedule=Schedule()),
         event.cancel,
         model._event_list.pop_event,
         model._event_list.clear,
