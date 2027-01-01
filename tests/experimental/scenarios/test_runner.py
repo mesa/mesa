@@ -33,6 +33,7 @@ from mesa.experimental.scenarios import (
     InMemoryStore,
     RunConfiguration,
     TooManyFailuresException,
+    resume_scenarios,
     run_scenarios,
 )
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
@@ -915,3 +916,45 @@ def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
     output = reloaded.retrieve_output(RunId(0, -1))
     for name in names:
         assert len(output[name]) == 3
+
+
+def test_run_scenarios_without_until_fails_before_the_first_run():
+    """A missing until gives one error, and nothing is written to the store."""
+    store = InMemoryStore()
+    config = RunConfiguration(Model)
+
+    with pytest.raises(ValueError, match="until is needed"):
+        run_scenarios([Scenario(rng=1)], config, store=store)
+    assert store.read_scenarios() == []
+
+
+def test_resume_scenarios_without_until_raises():
+    """resume_scenarios checks until as well."""
+    store = InMemoryStore()
+    store.write_scenarios([Scenario(rng=1)], RunConfiguration(Model))
+
+    with pytest.raises(ValueError, match="until is needed"):
+        resume_scenarios(RunConfiguration(Model), store)
+
+
+def test_default_run_model_without_until_raises():
+    """Calling run_model directly gives the same message."""
+    with pytest.raises(ValueError, match="until is needed"):
+        RunConfiguration(Model).run_model(Model())
+
+
+def test_own_run_model_does_not_need_until():
+    """A configuration with its own run_model runs without until."""
+
+    class OwnRun(RunConfiguration):
+        def run_model(self, model):
+            model.run_until(3)
+
+        def extract_output(self, model):
+            return {"end": pa.table({"final_time": [model.time]})}
+
+    store = run_scenarios(
+        [Scenario(rng=1)], OwnRun(Model), store=InMemoryStore(), progress=False
+    )
+    assert not store.failed()
+    assert len(store.succeeded()) == 1

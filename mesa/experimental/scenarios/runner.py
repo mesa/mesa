@@ -78,7 +78,7 @@ class RunConfiguration:
         self,
         model_class: type[Model],
         *,
-        until: float | int | np.integer | np.floating,
+        until: float | int | np.integer | np.floating | None = None,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
         outcomes: str | list[str] | None = None,
@@ -91,7 +91,9 @@ class RunConfiguration:
             until: until which time to run the model, a positive and finite
                 number (Python or NumPy), later than the time at which the model
                 starts. For models with endogenous stopping conditions, use something like
-                sys.maxsize or a very large float.
+                sys.maxsize or a very large float. The default ``run_model`` needs
+                it, so ``run_scenarios`` raises without it. It can be left out by a
+                subclass with its own ``run_model``.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
             outcomes: the outcomes to extract. If None, extract all outcomes.
@@ -102,9 +104,10 @@ class RunConfiguration:
 
         if not (isinstance(model_class, type) and issubclass(model_class, Model)):
             raise TypeError("model_class must be a subclass of Model")
-        until = normalize_count(until, "until")
-        if not 0 < until < math.inf:  # also rejects NaN
-            raise ValueError(f"until must be positive and finite, got {until}")
+        if until is not None:
+            until = normalize_count(until, "until")
+            if not 0 < until < math.inf:  # also rejects NaN
+                raise ValueError(f"until must be positive and finite, got {until}")
 
         self.model_class = model_class
         self.model_args = [] if model_args is None else model_args
@@ -147,9 +150,10 @@ class RunConfiguration:
         """Run the model and stop it, so the run has an explicit end.
 
         Raises:
-            ValueError: If the model already starts at ``until`` or later, for
-                example after a warm-up in its ``__init__``.
+            ValueError: If ``until`` is None, or if the model already starts at
+                ``until`` or later, for example after a warm-up in its ``__init__``.
         """
+        self._check_until()
         if model.time >= self.until:
             raise ValueError(
                 f"until must be later than the time at which the model starts, "
@@ -157,6 +161,14 @@ class RunConfiguration:
             )
         model.run_until(self.until)
         model.stop()
+
+    def _check_until(self) -> None:
+        """Raise if the default ``run_model`` has no time to run until."""
+        if self.until is None:
+            raise ValueError(
+                "until is needed to run an experiment. Pass it to RunConfiguration, "
+                "or override run_model."
+            )
 
     def extract_output(self, model: Model) -> dict[str, pa.Table]:
         """Return the output of a run, as one Arrow table per outcome.
@@ -383,7 +395,8 @@ def run_scenarios(
             Pass your own store to keep what was recorded until then.
         TypeError: if max_failures is not an integer or float, or is a boolean.
         ValueError: if max_failures is a negative integer, or a float not in the
-            range (0.0, 1.0].
+            range (0.0, 1.0], or if config has no ``until`` and uses the default
+            ``run_model``.
 
     Warns:
         UserWarning: if any run failed or was aborted. The other runs are kept.
@@ -398,6 +411,7 @@ def run_scenarios(
                 print(store.failed())
 
     """
+    _check_can_run(config)
     is_own_store = store is None
     if is_own_store:
         store = InMemoryStore()
@@ -464,8 +478,9 @@ def resume_scenarios(
             new in its class. An error from its ``__post_init__`` is raised as well.
         ValueError: if the store holds no scenarios, if config differs from the
             one the sweep was started with (see ``RunConfiguration.describe``), if
-            retry holds anything but ``FailureOrigin`` members, or if max_failures
-            is out of range.
+            retry holds anything but ``FailureOrigin`` members, if max_failures
+            is out of range, or if config has no ``until`` and uses the default
+            ``run_model``.
 
     Warns:
         UserWarning: if any run failed or was aborted, or if runs that failed
@@ -504,6 +519,7 @@ def resume_scenarios(
             "the store holds no scenarios to resume; load an existing store on "
             "disk with DiskStore.from_directory"
         )
+    _check_can_run(config)
     _resolve_max_failures(max_failures, scenarios)  # fail before changing the store
     _warn_if_mpi_without_disk(executor, store)
 
@@ -536,6 +552,12 @@ def resume_scenarios(
             stacklevel=2,
         )
     return store
+
+
+def _check_can_run(config: RunConfiguration) -> None:
+    """Raise before the first run if every run would fail for lack of ``until``."""
+    if type(config).run_model is RunConfiguration.run_model:
+        config._check_until()
 
 
 def _warn_if_mpi_without_disk(executor: Executor | None, store: Store) -> None:
