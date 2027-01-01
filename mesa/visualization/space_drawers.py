@@ -960,10 +960,53 @@ class NetworkSpaceDrawer(BaseSpaceDrawer):
 
         chart = edge_plot + node_plot
 
+        if self.graph.is_directed():
+            chart += self._draw_altair_arrowheads(
+                edge_positions, node_mark_kwargs["size"], edge_mark_kwargs
+            )
+
         if chart_props:
             chart = chart.properties(**chart_props)
 
         return chart
+
+    def _draw_altair_arrowheads(self, edge_positions, node_size, edge_mark_kwargs):
+        """Draw a triangle where each edge of a directed graph reaches its target."""
+        arrow_size = 80
+        # From the center of the target node to the center of the arrowhead
+        gap = (np.sqrt(node_size) + np.sqrt(arrow_size)) / 2
+        # The browser calculates the angles, because only it knows the size of the chart
+        dx, dy = "datum.x_target - datum.x_source", "datum.y_target - datum.y_source"
+        color = edge_mark_kwargs.get("color", edge_mark_kwargs.get("stroke", "black"))
+        return (
+            alt.Chart(edge_positions)
+            .transform_calculate(
+                x_pixels=f"({dx}) * width / {self.viz_xmax - self.viz_xmin}",
+                y_pixels=f"({dy}) * height / {self.viz_ymax - self.viz_ymin}",
+            )
+            .transform_calculate(
+                # At most halfway, for very short edges
+                back=f"min(0.5, {gap} / max(1, hypot(datum.x_pixels, datum.y_pixels)))",
+                # Clockwise from pointing up
+                angle="atan2(datum.x_pixels, datum.y_pixels) * 180 / PI",
+            )
+            .transform_calculate(
+                x=f"datum.x_target - datum.back * ({dx})",
+                y=f"datum.y_target - datum.back * ({dy})",
+            )
+            .mark_point(
+                shape="triangle",
+                filled=True,
+                size=arrow_size,
+                color=color,
+                opacity=edge_mark_kwargs["opacity"],
+            )
+            .encode(
+                x=alt.X("x:Q", axis=None),
+                y=alt.Y("y:Q", axis=None),
+                angle=alt.Angle("angle:Q", scale=None),
+            )
+        )
 
 
 class ContinuousSpaceDrawer(BaseSpaceDrawer):
