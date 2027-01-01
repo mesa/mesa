@@ -16,9 +16,17 @@ Notes:
 from mesa.experimental import (
     actions,
     continuous_space,
+    groups,
     locations,
     mesa_signals,
     meta_agents,
 )
 
-__all__ = ["actions", "continuous_space", "locations", "mesa_signals", "meta_agents"]
+__all__ = [
+    "actions",
+    "continuous_space",
+    "groups",
+    "locations",
+    "mesa_signals",
+    "meta_agents",
+]
