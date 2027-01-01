@@ -19,7 +19,7 @@ richest_first = model.agents.sort("wealth")
 richest_first = model.agents.sort("wealth", ascending=False)
 ```
 
-Calls that already pass `ascending` don't change.
+This also changes who acts first in `agents.sort(...).do("step")`. Calls that already pass `ascending` don't change.
 
 - Ref: [PR #5465](https://github.com/mesa/mesa/pull/5465)
 
