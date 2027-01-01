@@ -102,6 +102,8 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
         its neighbors are the cells whose regions share an edge with it inside the bounds,
         and the capacity by the polygon area. Regions that only touch at a point, such as
         diagonal cells of a regular lattice, are not neighbors.
+        If the centroids are slightly off the lattice, such as measured coordinates, some
+        diagonal cells share a very short edge, and are neighbors.
 
         Args:
             centroids_coordinates: the (x, y) centroids of the cells, as a list of
