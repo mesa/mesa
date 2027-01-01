@@ -12,7 +12,7 @@ from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.basic.boltzmann_wealth_model.agents import MoneyAgent
 from mesa.experimental.data_collection import Recorder
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 from mesa.time import Schedule
 
 

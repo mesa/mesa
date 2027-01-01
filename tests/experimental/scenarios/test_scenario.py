@@ -3,6 +3,7 @@
 import copy
 import dataclasses
 import functools
+import importlib
 import inspect
 import itertools
 import json
@@ -16,8 +17,9 @@ import pytest
 import scipy.stats.qmc as qmc
 
 from mesa import Agent, Model
-from mesa.experimental.scenarios import Scenario, rescale_samples
-from mesa.experimental.scenarios.scenario import PARENT_REPLICATION_ID
+from mesa.experimental.scenarios import rescale_samples
+from mesa.scenarios import Scenario
+from mesa.scenarios.scenario import PARENT_REPLICATION_ID
 
 
 def test_scenario():
@@ -1067,3 +1069,15 @@ def test_scenario_repr():
         repr(City(rng=42, scenario_id=3))
         == "City(scenario_id=3, replication_id=-1, people=10)"
     )
+
+
+def test_old_import_warns(tmp_path, monkeypatch):
+    """The old import still works, and the warning is about the file of the user."""
+    (tmp_path / "old_scenario_model.py").write_text(
+        "from mesa.experimental.scenarios import Scenario, run_scenarios\n"
+    )
+    monkeypatch.syspath_prepend(tmp_path)
+    with pytest.warns(FutureWarning, match=r"from mesa\.scenarios instead") as record:
+        old_model = importlib.import_module("old_scenario_model")
+    assert old_model.Scenario is Scenario
+    assert {w.filename for w in record} == {str(tmp_path / "old_scenario_model.py")}

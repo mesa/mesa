@@ -7,6 +7,7 @@ import datetime
 
 import mesa.discrete_space as discrete_space
 import mesa.experimental as experimental
+import mesa.scenarios as scenarios
 import mesa.signals as signals
 import mesa.time as time
 from mesa.agent import Agent
@@ -19,6 +20,7 @@ __all__ = [
     "Model",
     "discrete_space",
     "experimental",
+    "scenarios",
     "signals",
     "time",
 ]

@@ -6,7 +6,6 @@ import pytest
 
 from mesa.experimental.scenarios import (
     RunConfiguration,
-    Scenario,
     ScenarioAbortedException,
     ScenarioFailedException,
     ScenarioNotFoundException,
@@ -19,6 +18,7 @@ from mesa.experimental.scenarios.store import (
     Status,
     check_same_config,
 )
+from mesa.scenarios import Scenario
 
 
 def test_store_accepts_new_scenarios_with_the_same_config(

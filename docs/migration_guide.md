@@ -135,6 +135,19 @@ from mesa.signals import Observable
 
 - Ref: [PR #5480](https://github.com/mesa/mesa/pull/5480)
 
+### `Scenario` moved to `mesa.scenarios`
+`Scenario` is now stable. The old import still works, with a `FutureWarning`. The rest of `mesa.experimental.scenarios` is still experimental, and stays there.
+
+```python
+# Old
+from mesa.experimental.scenarios import Scenario
+
+# New
+from mesa.scenarios import Scenario
+```
+
+- Ref: [PR #5481](https://github.com/mesa/mesa/pull/5481)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
@@ -962,7 +975,7 @@ Strings, bytes, `collections.UserString`, `dict` and every `collections.abc.Set`
 - Ref: [PR #3956](https://github.com/mesa/mesa/pull/3956)
 
 ### `batch_run` removed
-`mesa.batch_run` no longer exists. Parameter sweeps go through `Scenario` + `RunConfiguration` + `run_scenarios()` in `mesa.experimental.scenarios`. This isn't a drop-in replacement — it separates *what varies between runs* (`Scenario`) from *how a single run is executed and what's extracted* (`RunConfiguration`), and returns a queryable `Store` rather than a single DataFrame.
+`mesa.batch_run` no longer exists. Parameter sweeps go through `Scenario` + `RunConfiguration` + `run_scenarios()` in `mesa.scenarios` and `mesa.experimental.scenarios`. This isn't a drop-in replacement — it separates *what varies between runs* (`Scenario`) from *how a single run is executed and what's extracted* (`RunConfiguration`), and returns a queryable `Store` rather than a single DataFrame.
 
 ```python
 # Old
@@ -976,7 +989,8 @@ results = pd.DataFrame(batch_run(
 ))
 
 # New
-from mesa.experimental.scenarios import RunConfiguration, Scenario, run_scenarios
+from mesa.experimental.scenarios import RunConfiguration, run_scenarios
+from mesa.scenarios import Scenario
 
 scenarios = Scenario.from_dataframe(param_df, replications=5)  # one row per n_agents value
 config = RunConfiguration(MyModel, until=100)
@@ -1018,6 +1032,7 @@ Use `resume_scenarios` to continue a sweep that stopped early. It does the runs 
 
 ```python
 from mesa.experimental.scenarios import DiskStore, FailureOrigin, resume_scenarios
+from mesa.scenarios import Scenario
 
 with DiskStore.from_directory("results", Scenario) as store:
     resume_scenarios(config, store)

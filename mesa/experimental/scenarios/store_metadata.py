@@ -41,7 +41,7 @@ from mesa.utils import convert_numpy_scalar
 
 if TYPE_CHECKING:
     from mesa import Model
-    from mesa.experimental.scenarios.scenario import Scenario
+    from mesa.scenarios import Scenario
 
 #: Bump on any change to file layout, filename conventions, or the schema of
 #: the files below. ``DiskStore.from_directory`` refuses other versions.
