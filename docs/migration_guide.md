@@ -486,6 +486,8 @@ cell.temperature = 20
 ### `VoronoiGrid` uses scipy and clips cells to bounds
 `VoronoiGrid` now builds its triangulation with `scipy.spatial.Delaunay` instead of a vendored implementation. Neighbours along the hull that used to be missed are now connected, and the order of `cell.connections` changes, so seeded runs give different results. Cells on the hull used to reach far past the centroids, with areas in the millions. Their polygons are now clipped to the new `bounds` argument, which defaults to the bounding box of the centroids. The `Delaunay` class and the `triangulation`, `voronoi_coordinates` and `regions` attributes are removed; use `cell.polygon` instead.
 
+Cells are neighbours only if their regions share an edge inside the bounds. Regions that touch at a single point are no longer connected, so on a square lattice every interior cell has 4 neighbours, where some used to have 8.
+
 ```python
 # Old
 grid = VoronoiGrid(centroids, capacity_function=round_float)  # huge capacity on the hull

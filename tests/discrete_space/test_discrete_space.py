@@ -361,10 +361,10 @@ def test_voronoigrid():
 @pytest.mark.parametrize(
     ("points", "edges"),
     [
-        # [3, 8], [4, 6], [6, 7] and [4, 9] share a circle, raised StopIteration
-        ([[4, 6], [6, 8], [6, 7], [3, 8], [4, 9]], 7),
-        # [4, 8], [4, 7], [3, 9] and [2, 6] share a circle, raised KeyError
-        ([[4, 8], [1, 7], [4, 7], [3, 9], [2, 6], [9, 3]], 10),
+        # all five share a circle, raised StopIteration
+        ([[4, 6], [6, 8], [6, 7], [3, 8], [4, 9]], 5),
+        # all but [9, 3] share a circle, raised KeyError
+        ([[4, 8], [1, 7], [4, 7], [3, 9], [2, 6], [9, 3]], 8),
         # nearly on one line, the long edge along the hull was missing
         ([[95.9, 98.5], [7.0, 98.9], [62.7, 98.6]], 3),
     ],
@@ -378,8 +378,8 @@ def test_voronoigrid_full_triangulation(points, edges):
     )
 
     # A full triangulation of n points, h of them on the hull, has 3n - 3 - h
-    # edges. Which diagonal joins points on one circle can vary, so only the
-    # count is checked.
+    # edges. The regions of k points on one circle meet in a single point, so the
+    # k - 3 diagonals between them don't count.
     found = {
         frozenset((cell.coordinate, other.coordinate))
         for cell in grid.all_cells.cells
@@ -402,6 +402,26 @@ def test_voronoigrid_regions_apart_are_not_connected():
     grid = VoronoiGrid(points, random=random.Random(42), bounds=[[0, 10], [-30, 5]])
     assert grid._cells[1] in grid._cells[0].neighborhood
     assert grid._cells[0] in grid._cells[1].neighborhood
+
+
+@pytest.mark.parametrize("angle", [0, 30])
+@pytest.mark.parametrize(
+    ("step", "offset"),
+    [((1, 1), (0, 0)), ((0.1, 0.7), (0, 0)), ((1.1, 1.1), (500_000, 4_100_000))],
+)
+def test_voronoigrid_lattice_diagonals_are_not_connected(step, offset, angle):
+    """On a lattice, each cell is connected to the cells it shares an edge with."""
+    lattice = np.array([[x, y] for x in range(5) for y in range(5)])
+    c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+    points = (lattice * step) @ [[c, s], [-s, c]] + offset
+    # Wide enough that the borders between cells at the edge of the lattice fit
+    bounds = np.column_stack((points.min(axis=0) - 5, points.max(axis=0) + 5))
+
+    grid = VoronoiGrid(points, random=random.Random(42), bounds=bounds)
+
+    for i, cell in grid._cells.items():
+        distance = np.abs(lattice - lattice[i]).sum(axis=1)
+        assert sorted(cell.connections) == np.flatnonzero(distance == 1).tolist()
 
 
 @pytest.mark.parametrize("scale", [1.0, 1e-9])
@@ -485,6 +505,8 @@ def test_voronoigrid_cells_tile_bounds():
         ([[0.5, 0.5]], [[]]),
         ([[0, 0], [1, 1]], [[1], [0]]),
         ([[0, 0], [2, 2], [1, 1], [3, 3]], [[2], [2, 3], [0, 1], [1]]),
+        # the default bounds of a horizontal line have no height
+        ([[0, 0], [2, 0], [1, 0]], [[2], [2], [0, 1]]),
     ],
 )
 def test_voronoigrid_centroids_on_one_line(points, connections):
