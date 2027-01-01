@@ -871,7 +871,7 @@ def test_own_space_can_follow_a_point(model):
                 self._register_cell(self.cell_klass(i, position=position, random=random))
 
         def _connect_cells(self):
-            pass
+            """These cells have no neighbors."""
 
         def find_nearest_cell(self, position):
             return self[int(position[0] >= 50)]

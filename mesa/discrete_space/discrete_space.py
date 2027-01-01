@@ -86,7 +86,8 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             random: random number generator
             crs: the coordinate reference system, or None. Any object that can be
                 compared, such as ``"EPSG:28992"`` or a pyproj CRS. Mesa only checks
-                that spaces that share coordinates have the same one.
+                that a location and the one it follows have the same one, if both
+                spaces have one. So set it on the followed space too.
 
         Raises:
             TypeError: if capacity is not an integer or None, or if cell_klass is

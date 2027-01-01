@@ -71,7 +71,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             n_agents: the expected number of agents in the space
             crs: the coordinate reference system, or None. Any object that can be
                 compared, such as ``"EPSG:28992"`` or a pyproj CRS. Mesa only checks
-                that spaces that share coordinates have the same one.
+                that a location and the one it follows have the same one, if both
+                spaces have one. So set it on the followed space too.
 
         Internally, a numpy array is used to store the positions of all agents. This is resized if needed,
         but you can control the initial size explicitly by passing n_agents.
