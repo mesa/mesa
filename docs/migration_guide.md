@@ -605,7 +605,7 @@ from mesa.experimental.memberships import Memberships
 
 model.memberships = Memberships(model)
 team = Team(model)  # your own Agent subclass
-model.memberships.add_member(team, alice)
+model.memberships.add_member(group=team, member=alice)
 model.memberships.members_of(team)
 ```
 

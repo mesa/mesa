@@ -13,7 +13,7 @@ only keeps track of who is in it::
             super().__init__()
             self.memberships = Memberships(self)
             firm = Firm(self)
-            self.memberships.add_member(firm, Agent(self))
+            self.memberships.add_member(group=firm, member=Agent(self))
 
 An agent can be in several groups, and a group can be a member of another group. An
 agent or group that is removed from the model also loses its memberships.
@@ -63,9 +63,12 @@ class Memberships:
         model._register_agent_removal_callback(self._remove_agent)
 
     def add_member(
-        self, group: Agent, member: Agent, relation: Hashable = "member"
+        self, *, group: Agent, member: Agent, relation: Hashable = "member"
     ) -> None:
         """Add a member to a group. Does nothing if it already has this relation.
+
+        The arguments are keyword-only: both are agents, so Mesa can't tell when they
+        are swapped.
 
         Raises:
             TypeError: If ``group`` or ``member`` is not an agent.
@@ -82,7 +85,7 @@ class Memberships:
         self._members.setdefault(group, {})[member] = relations
 
     def remove_member(
-        self, group: Agent, member: Agent, relation: Hashable | None = None
+        self, *, group: Agent, member: Agent, relation: Hashable | None = None
     ) -> None:
         """Remove a member from a group, or only one of its relations with the group.
 

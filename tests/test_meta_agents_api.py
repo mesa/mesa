@@ -52,7 +52,7 @@ def test_meta_agents_on_existing_memberships():
     model = Model()
     memberships = Memberships(model)
     firm, alice = Agent(model), Agent(model)
-    memberships.add_member(firm, alice)
+    memberships.add_member(group=firm, member=alice)
 
     meta_agents = MetaAgents(model, memberships)
     team = meta_agents.create("Team", [alice])

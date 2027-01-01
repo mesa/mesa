@@ -29,15 +29,15 @@ model.memberships = Memberships(model)
 firm, union, holding = Firm(model, capital=10), Agent(model), Agent(model)
 alice, bob = Worker(model), Worker(model)
 
-model.memberships.add_member(firm, alice)
-model.memberships.add_member(firm, bob)
-model.memberships.add_member(union, alice)  # an agent can be in several groups
-model.memberships.add_member(holding, firm)  # and a group can be in a group
+model.memberships.add_member(group=firm, member=alice)
+model.memberships.add_member(group=firm, member=bob)
+model.memberships.add_member(group=union, member=alice)  # an agent can be in several groups
+model.memberships.add_member(group=holding, member=firm)  # and a group can be in a group
 
 model.memberships.members_of(firm)  # an AgentSet with Alice and Bob
 model.memberships.groups_of(alice)  # an AgentSet with the firm and the union
 
-model.memberships.remove_member(union, alice)
+model.memberships.remove_member(group=union, member=alice)
 firm.remove()  # Alice and Bob stay, without a firm
 ```
 
@@ -48,12 +48,12 @@ An agent or group that you remove from the model also loses its memberships.
 A relation tells what an agent is in a group. The default is `"member"`. An agent can have several relations with the same group, and you can ask for one of them:
 
 ```python
-memberships.add_member(team, alice)
-memberships.add_member(team, alice, "leader")
+memberships.add_member(group=team, member=alice)
+memberships.add_member(group=team, member=alice, relation="leader")
 memberships.members_of(team, "leader")
 
-memberships.remove_member(team, alice, "leader")  # Alice is still a member
-memberships.remove_member(team, alice)  # Alice leaves the team
+memberships.remove_member(group=team, member=alice, relation="leader")  # Alice is still a member
+memberships.remove_member(group=team, member=alice)  # Alice leaves the team
 ```
 
 A relation can be any hashable object, so it can also hold data that belongs to the membership itself. `query_memberships` gives each membership of an agent or group, with its relation:
@@ -64,7 +64,7 @@ class Job:
         self.hours = hours
 
 
-memberships.add_member(team, bob, Job(hours=8))
+memberships.add_member(group=team, member=bob, relation=Job(hours=8))
 sum(edge.relation.hours for edge in memberships.query_memberships(team))
 ```
 

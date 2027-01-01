@@ -26,10 +26,10 @@ def add_agents(memberships, n):
 def test_groups_overlap_and_nest(memberships):
     """An agent can be in several groups, and a group can be in a group."""
     firm, union, holding, alice, bob = add_agents(memberships, 5)
-    memberships.add_member(firm, bob)
-    memberships.add_member(firm, alice)
-    memberships.add_member(union, alice)
-    memberships.add_member(holding, firm)
+    memberships.add_member(group=firm, member=bob)
+    memberships.add_member(group=firm, member=alice)
+    memberships.add_member(group=union, member=alice)
+    memberships.add_member(group=holding, member=firm)
 
     # In the order of their unique_id, not of joining
     assert list(memberships.members_of(firm)) == [alice, bob]
@@ -41,7 +41,7 @@ def test_groups_overlap_and_nest(memberships):
         MembershipEdge(bob, firm, "member"),
     ]
 
-    memberships.remove_member(firm, alice)
+    memberships.remove_member(group=firm, member=alice)
     assert list(memberships.members_of(firm)) == [bob]
     assert list(memberships.groups_of(alice)) == [union]
 
@@ -57,8 +57,8 @@ def test_relations(memberships):
     team, alice, bob = add_agents(memberships, 3)
     jobs = [Job(), Job()]
     for relation in ("member", "leader", *jobs, "member"):
-        memberships.add_member(team, alice, relation)
-    memberships.add_member(team, bob)
+        memberships.add_member(group=team, member=alice, relation=relation)
+    memberships.add_member(group=team, member=bob)
 
     assert list(memberships.members_of(team, "leader")) == [alice]
     assert list(memberships.groups_of(bob, "leader")) == []
@@ -67,36 +67,48 @@ def test_relations(memberships):
     (edge,) = memberships.query_memberships(team, jobs[0])
     assert edge.relation is jobs[0]
 
-    memberships.remove_member(team, alice, "leader")
-    memberships.remove_member(team, alice, "unknown")
+    memberships.remove_member(group=team, member=alice, relation="leader")
+    memberships.remove_member(group=team, member=alice, relation="unknown")
     assert len(memberships.query_memberships(alice)) == 3
-    memberships.remove_member(team, alice)
+    memberships.remove_member(group=team, member=alice)
     assert list(memberships.members_of(team)) == [bob]
 
 
 def test_agent_in_itself_is_one_membership(memberships):
     """An agent that is its own member has one membership, not two."""
     (agent,) = add_agents(memberships, 1)
-    memberships.add_member(agent, agent)
+    memberships.add_member(group=agent, member=agent)
     assert len(memberships.query_memberships(agent)) == 1
     agent.remove()
     assert memberships.query_memberships(agent) == []
 
 
-@pytest.mark.parametrize(
-    "method", ["add_member", "remove_member", "members_of", "groups_of"]
-)
-def test_rejects_what_is_not_in_the_model(memberships, method):
+@pytest.mark.parametrize("name", ["members_of", "groups_of", "query_memberships"])
+def test_queries_reject_what_is_not_in_the_model(memberships, name):
     """Names, ids and agents of another model, such as a copy, raise an error."""
-    team, alice = add_agents(memberships, 2)
-    memberships.add_member(team, alice)
-    others = (alice,) if method.endswith("member") else ()
-    call = getattr(memberships, method)
+    (team,) = add_agents(memberships, 1)
+    query = getattr(memberships, name)
 
     with pytest.raises(TypeError, match="must be an Agent, got str"):
-        call("Team", *others)
+        query("Team")
     with pytest.raises(ValueError, match="in another one"):
-        call(copy.deepcopy(team), *others)
+        query(copy.deepcopy(team))
+
+
+@pytest.mark.parametrize("name", ["add_member", "remove_member"])
+@pytest.mark.parametrize("role", ["group", "member"])
+def test_changes_reject_what_is_not_in_the_model(memberships, name, role):
+    """Both arguments are checked, and have to be given by name."""
+    team, alice = add_agents(memberships, 2)
+    change = getattr(memberships, name)
+    agents = {"group": team, "member": alice}
+
+    with pytest.raises(TypeError, match=f"{role} must be an Agent, got str"):
+        change(**agents | {role: "Team"})
+    with pytest.raises(ValueError, match=f"{role} .* in another one"):
+        change(**agents | {role: copy.deepcopy(team)})
+    with pytest.raises(TypeError, match="positional"):
+        change(team, alice)
 
 
 def test_failed_add_changes_nothing(memberships):
@@ -105,11 +117,11 @@ def test_failed_add_changes_nothing(memberships):
     bob.remove()
 
     with pytest.raises(ValueError, match=r"member .* is not registered"):
-        memberships.add_member(team, bob)
+        memberships.add_member(group=team, member=bob)
     with pytest.raises(ValueError, match=r"group .* is not registered"):
-        memberships.add_member(bob, team)
+        memberships.add_member(group=bob, member=team)
     with pytest.raises(TypeError, match="unhashable"):
-        memberships.add_member(team, alice, ["leader"])
+        memberships.add_member(group=team, member=alice, relation=["leader"])
 
     assert len(memberships.members_of(team)) == 0
     assert len(memberships.groups_of(alice)) == 0
@@ -121,8 +133,8 @@ def test_removal_does_not_wait_for_signals(memberships, context):
     model = memberships.model
     team, club, alice, bob = add_agents(memberships, 4)
     for group in (team, club):
-        memberships.add_member(group, alice)
-        memberships.add_member(group, bob)
+        memberships.add_member(group=group, member=alice)
+        memberships.add_member(group=group, member=bob)
 
     with getattr(model, context)():
         alice.remove()
@@ -169,13 +181,13 @@ def test_random_changes(memberships, seed):
         ids = (member.unique_id, group.unique_id)
         action = rand.random()
         if action < 0.6:
-            memberships.add_member(group, member, relation)
+            memberships.add_member(group=group, member=member, relation=relation)
             expected.add((*ids, relation))
         elif action < 0.8:
-            memberships.remove_member(group, member, relation)
+            memberships.remove_member(group=group, member=member, relation=relation)
             expected.discard((*ids, relation))
         elif action < 0.95:
-            memberships.remove_member(group, member)
+            memberships.remove_member(group=group, member=member)
             expected = {e for e in expected if e[:2] != ids}
         else:
             agents.remove(group)

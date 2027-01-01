@@ -111,7 +111,9 @@ class MetaAgents:
         """Remove all incident memberships for one entity."""
         snapshot = self.query_memberships(entity)
         for edge in snapshot:
-            self.backend.remove_member(edge.group, edge.agent, edge.relation)
+            self.backend.remove_member(
+                group=edge.group, member=edge.agent, relation=edge.relation
+            )
         return snapshot
 
     def create(
@@ -244,7 +246,7 @@ class MetaAgents:
             member_relations = [(agent, relation) for agent in agents]
 
         for member, rel in member_relations:
-            self.backend.add_member(meta_agent, member, rel)
+            self.backend.add_member(group=meta_agent, member=member, relation=rel)
 
         return meta_agent
 
@@ -265,7 +267,9 @@ class MetaAgents:
             ValueError: If ``group`` or ``member`` is not registered in the
                 model, or the group name is missing or ambiguous.
         """
-        self.backend.add_member(self._resolve_group(group), member, relation)
+        self.backend.add_member(
+            group=self._resolve_group(group), member=member, relation=relation
+        )
         return self.query_memberships(member)
 
     def remove_member(
@@ -286,7 +290,9 @@ class MetaAgents:
                 ``member`` is not an ``Agent``.
             ValueError: If a group name is missing or ambiguous.
         """
-        self.backend.remove_member(self._resolve_group(group), member, relation)
+        self.backend.remove_member(
+            group=self._resolve_group(group), member=member, relation=relation
+        )
         return self.query_memberships(member)
 
     def members_of(
