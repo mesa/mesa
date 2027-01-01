@@ -51,6 +51,18 @@ from mesa.visualization import make_plot_component
 
 - Ref: [PR #2446](https://github.com/mesa/mesa/pull/2446) (deprecation)
 
+### `JupyterViz` alias removed
+
+`JupyterViz` was renamed to `SolaraViz` in Mesa 3.0. The old name has now been removed.
+
+```python
+# Old
+from mesa.visualization import JupyterViz
+
+# New
+from mesa.visualization import SolaraViz
+```
+
 ### Grid movement directions follow the physical x/y axes
 
 `Grid2DMovingAgent` and `HexGridMovingAgent` now use direction names that agree
