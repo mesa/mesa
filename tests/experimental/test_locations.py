@@ -972,6 +972,24 @@ def test_cell_follows_the_position_of_a_continuous_space_agent():
     assert model.air.active_agents == []
 
 
+def test_full_cell_leaves_no_continuous_space_agent_behind():
+    """If a follower refuses the position, the new agent isn't added to the model."""
+
+    class Bird(ContinuousSpaceAgent):
+        cell = CellLocation("ground", follows=ContinuousSpaceAgent.position)
+
+    model = Model(rng=42)
+    model.air = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    model.ground = OrthogonalMooreGrid((10, 10), capacity=1, random=model.random)
+    bird = Bird(model, model.air, position=(1, 1))
+
+    with pytest.raises(CellFullException):
+        Bird(model, model.air, position=(1.2, 1.2))
+    assert list(model.agents) == [bird]
+    assert model.air.active_agents == [bird]
+    assert bird.cell.agents == [bird]
+
+
 def test_continuous_space_agent_position_cannot_be_none():
     """None doesn't take a ContinuousSpaceAgent out of its space."""
     model = Model(rng=42)
