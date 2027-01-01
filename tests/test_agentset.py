@@ -60,7 +60,7 @@ class OtherAgentType(Agent):
 def _make_set(set_class, n=10):
     model = Model(rng=42)
     agents = [AgentTest(model) for _ in range(n)]
-    return model, agents, set_class(agents, model.random)
+    return model, agents, set_class(agents, random=model.random)
 
 
 both_sets = pytest.mark.parametrize("set_class", [AgentSet, _HardKeyAgentSet])
@@ -92,9 +92,9 @@ def test_agentset_add_and_remove():
 def test_random_generator_is_optional(set_class):
     """Without one, a set uses that of its agents. An empty set warns."""
     with pytest.warns(UserWarning):
-        set_class([], None)
+        set_class([], random=None)
     model, agents, _ = _make_set(set_class)
-    assert set_class(agents, None).random is model.random
+    assert set_class(agents, random=None).random is model.random
 
 
 def test_agentset_pickle():
@@ -637,7 +637,7 @@ def test_agent_removed_during_the_iteration_is_skipped(own_set, call, method):
 
     model = Model(rng=42)
     agents = [Rival(model) for _ in range(5)]
-    agentset = AgentSet(agents, model.random) if own_set else model.agents
+    agentset = AgentSet(agents, random=model.random) if own_set else model.agents
     getattr(agentset, call)(method)
     assert acted == list(agentset)
     assert len(acted) == 1

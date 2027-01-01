@@ -56,6 +56,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def __init__(
         self,
         dimensions: ArrayLike,
+        *,
         torus: bool = False,
         random: Random | None = None,
         n_agents: int = 100,
@@ -385,8 +386,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self,
         point: ArrayLike,
         radius: float | int = 1,
-        exclude: Agent | None = None,
         *,
+        exclude: Agent | None = None,
         _in_bounds: bool = False,
     ) -> tuple[list, np.ndarray]:
         """Return the agents and their distances within a radius for the point.
@@ -463,8 +464,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self,
         point: ArrayLike,
         k: int = 1,
-        exclude: Agent | None = None,
         *,
+        exclude: Agent | None = None,
         _in_bounds: bool = False,
     ) -> tuple[list, np.ndarray]:
         """Return the k nearest agents and their distances to the point.
