@@ -493,7 +493,7 @@ def test_hardkeyagentset_views_are_weak(make_view):
 def test_hardkeyagentset_order_can_change_in_place():
     """Sorting and shuffling in place keep the set itself and its agents."""
     _, agents, hard_set = _make_set(_HardKeyAgentSet)
-    assert hard_set.sort("unique_id", inplace=True) is hard_set
+    assert hard_set.sort("unique_id", ascending=False, inplace=True) is hard_set
     assert list(hard_set) == agents[::-1]
     assert hard_set.shuffle(inplace=True) is hard_set
     assert set(hard_set) == set(agents)
