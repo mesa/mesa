@@ -96,6 +96,7 @@ class Cell:
     def __init__(
         self,
         coordinate: Coordinate,
+        *,
         position: np.ndarray | None = None,
         capacity: int | None = None,
         random: Random | None = None,
@@ -254,7 +255,7 @@ class Cell:
         )
 
     def get_neighborhood(
-        self, radius: int = 1, include_center: bool = False
+        self, radius: int = 1, *, include_center: bool = False
     ) -> CellCollection[Cell]:
         """Returns a CellCollection of all neighboring cells for the given radius.
 

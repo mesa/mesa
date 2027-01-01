@@ -77,6 +77,7 @@ class RunConfiguration:
     def __init__(
         self,
         model_class: type[Model],
+        *,
         until: float | int | np.integer | np.floating,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
