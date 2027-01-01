@@ -121,7 +121,7 @@ def run(seed, look):
     """Run a model for 10 time units and return everything that happened in it."""
     model = Country(seed)
     if look == "recorder":
-        citizens = model.states.track_agents(model.agents, "citizens", VALUES)
+        citizens = model.states.track_agents(model.agents, "citizens", fields=VALUES)
         model.recorder = Recorder(model)
         model.recorder.record(citizens)
     for time in range(1, 11):

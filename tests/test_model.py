@@ -546,7 +546,7 @@ def test_model_cannot_have_states_of_its_own():
 
     model = Model(rng=1)
     model.value = 3
-    assert model.states.track_model("own", "value").data == {"value": 3}
+    assert model.states.track_model("own", fields="value").data == {"value": 3}
 
 
 def test_computed_property_follows_model_time():

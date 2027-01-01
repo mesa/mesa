@@ -895,7 +895,7 @@ def test_batch_flush_handler_runs_model_without_missing_recorder_times():
         def __init__(self):
             super().__init__()
             self.recorder = Recorder(self)
-            self.recorder.record(self.states.track_model("model_data", "x"))
+            self.recorder.record(self.states.track_model("model_data", fields="x"))
 
     model = TrackedModel()
 

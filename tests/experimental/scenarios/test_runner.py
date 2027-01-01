@@ -895,7 +895,7 @@ def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
             self.wealth = 10.0
             self.data_recorder = Recorder(self)
             for name in names:
-                state = self.states.track_model(name, "wealth")
+                state = self.states.track_model(name, fields="wealth")
                 self.data_recorder.record(state)
 
     store_dir = tmp_path / "store"
