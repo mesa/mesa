@@ -454,6 +454,13 @@ class BaseRecorder(ABC):
         if recording.pending_from != self.model.time:
             self._resolve_pending(name, recording)
 
+    def _reset_recording(self, name: str) -> None:
+        """Forget previous recording state after a dataset's data is cleared."""
+        recording = self._recordings[name]
+        recording.last_time = None
+        recording.events_run = None
+        recording.events_run_before_pending = None
+
     def _store(
         self, name: str, recording: _Recording, time: float, snapshot: Snapshot
     ) -> None:
