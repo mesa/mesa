@@ -1020,15 +1020,16 @@ def test_get_neighbors_in_radius_excludes_self():
 
 @pytest.mark.parametrize("torus", [False, True])
 @pytest.mark.parametrize("ndims", [1, 2, 3])
-@pytest.mark.parametrize("radius", [0, 1, 100])
-def test_get_pairs_in_radius(torus, ndims, radius):
+@pytest.mark.parametrize("parts, radius", [(1, 0), (1, 1), (1, 100), (10, 0.5)])
+def test_get_pairs_in_radius(torus, ndims, parts, radius):
     """Each pair is returned once, and matches a query for every agent."""
     model = Model(rng=42)
     space = ContinuousSpace([[-1, 2]] * ndims, torus=torus, random=model.random)
     # Whole numbers, so some agents share a place, are on an edge, or are exactly
-    # the radius apart
-    for position in model.rng.integers(-1, 2, size=(40, ndims), endpoint=True):
-        ContinuousSpaceAgent(model, space, position=position)
+    # the radius apart. Tenths aren't exact, so those also test the rounding.
+    size = (40, ndims)
+    for position in model.rng.integers(-parts, 2 * parts, size, endpoint=True):
+        ContinuousSpaceAgent(model, space, position=position / parts)
     space.active_agents[3].remove()
 
     expected = {

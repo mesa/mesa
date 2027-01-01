@@ -439,14 +439,19 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             Their order is the same for the same seed, but not random. Shuffle them if
             it matters which pair comes first, like for collisions.
         """
-        points, box = self.agent_positions, None
+        positions = points = self.agent_positions
+        box = None
         if self.torus:
             # KDTree needs points from 0 up to, but not including, the size
-            points, box = (points - self.dimensions[:, 0]) % self.size, self.size
-        pairs = KDTree(points, boxsize=box).query_pairs(radius, output_type="ndarray")
+            points, box = (positions - self.dimensions[:, 0]) % self.size, self.size
+        # KDTree compares squares, so rounding can miss pairs exactly the radius apart.
+        # Search slightly further, and filter on the distance below.
+        pairs = KDTree(points, boxsize=box).query_pairs(
+            radius * (1 + 1e-9), output_type="ndarray"
+        )
         # The order that KDTree returns is not documented, so sort the pairs
         first, second = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))].T
-        difference = self._difference(points[first], points[second])
+        difference = self._difference(positions[first], positions[second])
         distances = np.sqrt((difference**2).sum(axis=1))
         # KDTree squares the radius, so it also finds pairs for a negative one
         close = distances <= radius
