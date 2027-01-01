@@ -54,6 +54,7 @@ from mesa.visualization.utils import (
     check_altair_row_limit,
     force_update,
     get_marker_zoom,
+    record_model_states,
     update_counter,
 )
 
@@ -485,6 +486,7 @@ def ComponentsView(
 
     # On a page that isn't open, a plot also needs its data from the start of the run,
     # and a space needs its last snapshot
+    record_model_states(model)
     for component, _ in components:
         if connect := getattr(component, "connect", None):
             connect(model)

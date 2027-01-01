@@ -1,6 +1,7 @@
 """tests for matplotlib components."""
 
 import ipyvuetify as vw
+import pytest
 import solara
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 
@@ -104,13 +105,21 @@ def test_plot_has_the_value_at_every_time_unit():
     assert _get_line(axes[-1]) == VALUES
 
 
-def test_plot_on_a_closed_page_has_the_whole_run():
+@pytest.mark.parametrize("own_component", [False, True])
+def test_plot_on_a_closed_page_has_the_whole_run(own_component):
     """Opening another page later shows what happened before."""
     model = _Counter()
     axes = []
+    plot, page = make_plot_component("count", page=1, post_process=axes.append)
+
+    @solara.component
+    def PlotWithTitle(model):
+        solara.Text("Count")
+        plot(model)
+
     components = [
         (lambda model: solara.Text("First page"), 0),
-        make_plot_component("count", page=1, post_process=axes.append),
+        (PlotWithTitle if own_component else plot, page),
     ]
     _, rc = solara.render(ComponentsView(components, model), handle_error=False)
     try:
