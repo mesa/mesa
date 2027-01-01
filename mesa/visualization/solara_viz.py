@@ -551,6 +551,12 @@ def ComponentsView(
 JupyterViz = SolaraViz
 
 
+def _scenario_for_reset(model: Model, model_params: dict[str, Any]) -> Scenario:
+    """Use the supplied scenario for validation and Reset, defaulting to the model's."""
+    scenario = model_params.get("scenario")
+    return scenario if isinstance(scenario, Scenario) else model.scenario
+
+
 def _get_scenario_parameters(scenario: Scenario) -> dict[str, Any]:
     """Return the parameters of a scenario instance, validating scenario type.
 
@@ -581,9 +587,7 @@ def _build_model_init_kwargs(
     scenario_kwargs: dict[str, Any] = {}
 
     if getattr(model, "scenario", None) is not None:
-        scenario = model_parameters.get("scenario", model.scenario)
-        if not isinstance(scenario, Scenario):
-            scenario = model.scenario
+        scenario = _scenario_for_reset(model, model_parameters)
         scenario_class = type(scenario)
         scenario_parameters = _get_scenario_parameters(scenario)
         model_init_params = inspect.signature(type(model).__init__).parameters
@@ -988,7 +992,8 @@ def _check_model_params(model_or_func, model_params):
 
     scenario_parameters = {}
     if model is not None and getattr(model, "scenario", None) is not None:
-        scenario_parameters = _get_scenario_parameters(model.scenario)
+        scenario = _scenario_for_reset(model, model_params)
+        scenario_parameters = _get_scenario_parameters(scenario)
 
     for name in model_parameters:
         if (
