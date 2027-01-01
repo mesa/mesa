@@ -67,6 +67,8 @@ class TestSchedule:
             Schedule(interval=-1)
         with pytest.raises(TypeError, match="interval must be a number"):
             Schedule(interval=None)
+        with pytest.raises(TypeError, match="interval must be a number"):
+            Schedule(interval=True)
 
     @pytest.mark.parametrize("interval", [math.inf, math.nan])
     def test_rejects_non_finite_interval(self, interval):
@@ -714,7 +716,7 @@ class TestEventGeneratorStart:
     def test_start_with_schedule_start(self, setup):
         """Test start uses schedule.start time."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0, start=5.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0, start=5.0))
 
         assert gen.state is EventGeneratorState.ACTIVE
         assert gen.is_active
@@ -725,9 +727,9 @@ class TestEventGeneratorStart:
         fn.assert_called_once()
 
     def test_start_without_schedule_start(self, setup):
-        """Test start defaults to now + interval when schedule.start is None."""
+        """Without a start, or with a number, the first event is one interval from now."""
         model, fn = setup
-        model.schedule_recurring(fn, Schedule(interval=2.0))
+        model.schedule_recurring(fn, schedule=2.0)
 
         model.run_for(1.9)
         fn.assert_not_called()
@@ -741,13 +743,19 @@ class TestEventGeneratorStart:
         generators = set(model._event_generators)
 
         with pytest.raises(ValueError, match="in the past"):
-            model.schedule_recurring(fn, Schedule(interval=1.0, start=1.0))
+            model.schedule_recurring(fn, schedule=Schedule(interval=1.0, start=1.0))
         assert model._event_generators == generators
+
+    def test_schedule_of_another_type_raises(self, setup):
+        """The error comes at once, and not when the first event is due."""
+        model, fn = setup
+        with pytest.raises(TypeError, match="must be a Schedule or a number"):
+            model.schedule_recurring(fn, schedule="weekly")
 
     def test_starts_once(self, setup):
         """A generator runs one schedule; a fresh run is a new generator."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
 
         with pytest.raises(ValueError, match="schedule_recurring"):
             gen._start()
@@ -766,7 +774,7 @@ class TestEventGeneratorStart:
 class TestEventGeneratorCancel:
     def test_cancel(self, setup):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
 
         assert gen.cancel() is True
         assert gen.state is EventGeneratorState.CANCELED
@@ -778,7 +786,7 @@ class TestEventGeneratorCancel:
 
     def test_cancel_is_final(self, setup):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
         gen.cancel()
 
         assert gen.cancel() is False
@@ -790,7 +798,7 @@ class TestEventGeneratorCancel:
 
     def test_cancel_while_paused(self, setup):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
         gen.pause()
 
         assert gen.cancel() is True
@@ -808,7 +816,7 @@ class TestEventGeneratorCancel:
             calls.append(model.time)
             gen.cancel()
 
-        gen = model.schedule_recurring(cb, Schedule(interval=1.0, start=1.0))
+        gen = model.schedule_recurring(cb, schedule=Schedule(interval=1.0, start=1.0))
         model.run_for(5.0)
 
         assert calls == [1.0]
@@ -817,7 +825,7 @@ class TestEventGeneratorCancel:
 
     def test_finished_is_final(self, setup):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0, count=2))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0, count=2))
         model.run_for(5.0)
 
         assert gen.state is EventGeneratorState.FINISHED
@@ -832,7 +840,9 @@ class TestEventGeneratorExecution:
     def test_schedule_end(self, setup):
         """Test schedule.end stops execution."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0, start=0.0, end=2.5))
+        gen = model.schedule_recurring(
+            fn, schedule=Schedule(interval=1.0, start=0.0, end=2.5)
+        )
 
         model.run_for(5.0)
         assert fn.call_count == 3  # t=0, 1, 2
@@ -845,7 +855,7 @@ class TestEventGeneratorExecution:
         fn.side_effect = lambda: visits.append(model.time)
         gaps = iter([2, 3])
         schedule = Schedule(start=0, end=5, interval=lambda m, t: next(gaps))
-        gen = model.schedule_recurring(fn, schedule)
+        gen = model.schedule_recurring(fn, schedule=schedule)
 
         model.run_for(6)
 
@@ -859,7 +869,7 @@ class TestEventGeneratorExecution:
         schedule = Schedule(
             start=5, end=5, interval=lambda m, t: m.random.randint(1, 5)
         )
-        model.schedule_recurring(fn, schedule)
+        model.schedule_recurring(fn, schedule=schedule)
         state = model.random.getstate()
 
         model.run_for(6)
@@ -871,7 +881,7 @@ class TestEventGeneratorExecution:
         """A generator whose first event would fall after schedule.end never fires."""
         model, fn = setup
         model.run_for(10.0)
-        gen = model.schedule_recurring(fn, Schedule(interval=5.0, end=12.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=5.0, end=12.0))
 
         assert gen.state is EventGeneratorState.FINISHED
         assert gen not in model._event_generators
@@ -882,7 +892,9 @@ class TestEventGeneratorExecution:
     def test_schedule_count(self, setup):
         """Test schedule.count limits executions."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0, start=0.0, count=3))
+        gen = model.schedule_recurring(
+            fn, schedule=Schedule(interval=1.0, start=0.0, count=3)
+        )
 
         model.run_for(10.0)
         assert fn.call_count == 3
@@ -893,7 +905,7 @@ class TestEventGeneratorExecution:
         """Test count reached before end."""
         model, fn = setup
         model.schedule_recurring(
-            fn, Schedule(interval=1.0, start=0.0, end=100, count=2)
+            fn, schedule=Schedule(interval=1.0, start=0.0, end=100, count=2)
         )
         model.run_for(10.0)
         assert fn.call_count == 2
@@ -907,7 +919,9 @@ class TestEventGeneratorExecution:
             asked.append((m, t))
             return 1.0
 
-        gen = model.schedule_recurring(fn, Schedule(interval=interval, count=2))
+        gen = model.schedule_recurring(
+            fn, schedule=Schedule(interval=interval, count=2)
+        )
         model.run_for(5.0)
 
         assert asked == [(model, 0.0), (model, 1.0)]
@@ -918,7 +932,7 @@ class TestEventGeneratorExecution:
         model, fn = setup
         intervals = iter([1.0, 2.0, 1.0, 1.0])
         schedule = Schedule(interval=lambda m, t: next(intervals), start=0.0)
-        model.schedule_recurring(fn, schedule)
+        model.schedule_recurring(fn, schedule=schedule)
 
         model.run_for(4.5)
         assert fn.call_count == 4  # t=0, 1, 3, 4
@@ -927,7 +941,9 @@ class TestEventGeneratorExecution:
         """Test using functools.partial for arguments."""
         model, fn = setup
         partial_func = partial(fn, "a", k="v")
-        model.schedule_recurring(partial_func, Schedule(interval=1.0, start=0.0))
+        model.schedule_recurring(
+            partial_func, schedule=Schedule(interval=1.0, start=0.0)
+        )
 
         model.run_for(0.5)
         fn.assert_called_once_with("a", k="v")
@@ -944,10 +960,10 @@ class TestEventGeneratorExecution:
             order.append("H")
 
         model.schedule_recurring(
-            func_a, Schedule(interval=1.0, start=1.0), Priority.LOW
+            func_a, schedule=Schedule(interval=1.0, start=1.0), priority=Priority.LOW
         )
         model.schedule_recurring(
-            func_b, Schedule(interval=1.0, start=1.0), Priority.HIGH
+            func_b, schedule=Schedule(interval=1.0, start=1.0), priority=Priority.HIGH
         )
 
         model.run_for(1.5)
@@ -973,7 +989,7 @@ class TestEventGeneratorIntrospection:
     def test_is_paused_through_lifecycle(self, setup):
         """is_paused tells a paused generator apart from a running or ended one."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
         assert (gen.is_active, gen.is_paused) == (True, False)
 
         gen.pause()
@@ -1000,7 +1016,7 @@ class TestEventGeneratorIntrospection:
             gen.pause()
             seen.append((gen.is_paused, gen.next_scheduled_time))
 
-        gen = model.schedule_recurring(cb, Schedule(interval=1.0))
+        gen = model.schedule_recurring(cb, schedule=Schedule(interval=1.0))
         model.run_for(3.0)
 
         assert seen == [(False, None), (True, None)]  # fired once, then paused
@@ -1015,7 +1031,9 @@ class TestEventGeneratorExceptions:
         """A call that raised still counts, so count stays an upper bound on calls."""
         model, fn = setup
         fn.side_effect = [RuntimeError("boom"), None, None]
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0, start=1.0, count=2))
+        gen = model.schedule_recurring(
+            fn, schedule=Schedule(interval=1.0, start=1.0, count=2)
+        )
 
         with pytest.raises(RuntimeError):
             model.run_until(1)
@@ -1034,7 +1052,7 @@ class TestEventGeneratorExceptions:
             raise RuntimeError("boom")
 
         fn.side_effect = cancel_and_raise
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0, start=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0, start=1.0))
 
         with pytest.raises(RuntimeError):
             model.run_for(5)
@@ -1066,7 +1084,9 @@ class TestEventGeneratorExceptions:
                 raise RuntimeError("boom")
             return 1.0
 
-        gen = model.schedule_recurring(fn, Schedule(start=1, interval=interval))
+        gen = model.schedule_recurring(
+            fn, schedule=Schedule(start=1, interval=interval)
+        )
         with pytest.raises(RuntimeError, match="boom"):
             model.run_until(1)
 
@@ -1080,7 +1100,7 @@ class TestEventGeneratorExceptions:
         def interval(m, t):
             return next(intervals)  # StopIteration on the second call
 
-        gen = model.schedule_recurring(fn, Schedule(interval=interval))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=interval))
 
         with pytest.raises(StopIteration):
             model.run_for(5)
@@ -1095,7 +1115,9 @@ class TestEventGeneratorExceptions:
     @pytest.mark.parametrize("bad", [-0.5, 0, math.inf, math.nan])
     def test_invalid_callable_interval_fails_the_generator(self, setup, bad):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(start=1, interval=lambda m, t: bad))
+        gen = model.schedule_recurring(
+            fn, schedule=Schedule(start=1, interval=lambda m, t: bad)
+        )
 
         with pytest.raises(ValueError, match="finite and > 0"):
             model.run_for(3)
@@ -1108,7 +1130,7 @@ class TestEventGeneratorExceptions:
             raise KeyError("no interval")
 
         with pytest.raises(KeyError):
-            model.schedule_recurring(fn, Schedule(interval=interval))
+            model.schedule_recurring(fn, schedule=Schedule(interval=interval))
         assert not any(g.function() is fn for g in model._event_generators)
 
     def test_both_raise(self, setup):
@@ -1122,7 +1144,7 @@ class TestEventGeneratorExceptions:
                 raise KeyError("interval")
             return 1.0
 
-        gen = model.schedule_recurring(fn, Schedule(interval=interval))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=interval))
         with pytest.raises(KeyError) as excinfo:
             model.run_for(5)
 
@@ -1133,7 +1155,7 @@ class TestEventGeneratorExceptions:
 class TestEventGeneratorPauseResume:
     def test_full_lifecycle(self, setup):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
 
         model.run_for(1.0)
         assert fn.call_count == 1
@@ -1157,7 +1179,7 @@ class TestEventGeneratorPauseResume:
     def test_pause_idempotent(self, setup):
         """Calling pause multiple times should be safe."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
         assert gen.pause() is True
         assert gen.pause() is False
         assert gen.pause() is False
@@ -1167,7 +1189,7 @@ class TestEventGeneratorPauseResume:
     def test_resume_idempotent(self, setup):
         """Calling resume while running should do nothing."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
         assert gen.resume() is False
         assert gen.resume() is False
         model.run_for(1.0)
@@ -1183,7 +1205,7 @@ class TestEventGeneratorPauseResume:
             if call_count["n"] == 1:
                 gen.pause()
 
-        gen = model.schedule_recurring(fn, Schedule(interval=1.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=1.0))
         model.run_for(5.0)
         assert call_count["n"] == 1
 
@@ -1198,7 +1220,7 @@ class TestEventGeneratorPauseResume:
             if len(calls) == 1:
                 gen.pause()
 
-        gen = model.schedule_recurring(cb, Schedule(interval=1.0, start=1.0))
+        gen = model.schedule_recurring(cb, schedule=Schedule(interval=1.0, start=1.0))
         model.run_for(5.0)
         assert calls == [1.0]
         assert gen.next_scheduled_time is None
@@ -1219,7 +1241,7 @@ class TestEventGeneratorPauseResume:
                 gen.pause()
                 gen.resume()
 
-        gen = model.schedule_recurring(cb, Schedule(interval=1.0))
+        gen = model.schedule_recurring(cb, schedule=Schedule(interval=1.0))
         model.run_for(4.0)
 
         # resume() schedules a new event too, so this must not double up either.
@@ -1238,7 +1260,9 @@ class TestEventGeneratorPauseResume:
                 gen.pause()
             return 5
 
-        gen = model.schedule_recurring(dispatch, Schedule(start=1, interval=delay))
+        gen = model.schedule_recurring(
+            dispatch, schedule=Schedule(start=1, interval=delay)
+        )
         model.run_until(2)
         assert gen.state is EventGeneratorState.PAUSED
         assert gen.next_scheduled_time is None
@@ -1255,7 +1279,7 @@ class TestEventGeneratorPauseResume:
             gen.cancel()
             return 5
 
-        gen = model.schedule_recurring(fn, Schedule(start=1, interval=delay))
+        gen = model.schedule_recurring(fn, schedule=Schedule(start=1, interval=delay))
         model.run_until(2)
         assert gen.state is EventGeneratorState.CANCELED
         assert gen.next_scheduled_time is None
@@ -1275,7 +1299,7 @@ class TestEventGeneratorPauseResume:
             gen.pause()
             resumed.append(gen.resume())
 
-        gen = model.schedule_recurring(cb, Schedule(interval=1.0, count=1))
+        gen = model.schedule_recurring(cb, schedule=Schedule(interval=1.0, count=1))
         model.run_for(5.0)
 
         assert calls == [1.0]
@@ -1294,7 +1318,7 @@ class TestEventGeneratorPauseResume:
             gen.resume()
             raise RuntimeError("after resume")
 
-        gen = model.schedule_recurring(cb, Schedule(interval=1.0, count=1))
+        gen = model.schedule_recurring(cb, schedule=Schedule(interval=1.0, count=1))
         with pytest.raises(RuntimeError):
             model.run_for(5.0)
         model.run_for(5.0)
@@ -1310,7 +1334,7 @@ class TestEventGeneratorPauseResume:
         def cb():
             gen.pause()
 
-        gen = model.schedule_recurring(cb, Schedule(interval=1.0, count=1))
+        gen = model.schedule_recurring(cb, schedule=Schedule(interval=1.0, count=1))
         model.run_for(5.0)
 
         assert gen.state is EventGeneratorState.FINISHED
@@ -1318,7 +1342,7 @@ class TestEventGeneratorPauseResume:
 
     def test_resume_passing_end_finishes(self, setup):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=2.0, end=3.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=2.0, end=3.0))
         gen.pause()
         model.run_for(2.0)
 
@@ -1328,7 +1352,7 @@ class TestEventGeneratorPauseResume:
     def test_next_scheduled_time_updates(self, setup):
         """next_scheduled_time should reflect pause/resume state."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=2.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=2.0))
         assert gen.next_scheduled_time is not None
 
         gen.pause()
@@ -1340,7 +1364,7 @@ class TestEventGeneratorPauseResume:
     def test_resume_schedules_from_current_time(self, setup):
         """Resume should schedule next execution relative to current time."""
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=2.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=2.0))
 
         model.run_for(1.0)
         gen.pause()
@@ -1354,7 +1378,7 @@ class TestEventGeneratorPauseResume:
 
     def test_resume_before_the_first_execution_waits_for_start(self, setup):
         model, fn = setup
-        gen = model.schedule_recurring(fn, Schedule(interval=5.0, start=10.0))
+        gen = model.schedule_recurring(fn, schedule=Schedule(interval=5.0, start=10.0))
         model.run_until(2.0)
         gen.pause()
         model.run_until(4.0)
@@ -1403,7 +1427,7 @@ class TestEventGeneratorPickle:
         """Unpickling a generator keeps the link to the partial's agent."""
         model = Model()
         callback = partial(Agent(model).remove)
-        model.schedule_recurring(callback, Schedule(interval=1.0))
+        model.schedule_recurring(callback, schedule=Schedule(interval=1.0))
         del callback
         gc.collect()
 
@@ -1421,7 +1445,7 @@ class TestEventGeneratorWeakref:
         def temp_func():
             call_count[0] += 1
 
-        gen = model.schedule_recurring(temp_func, Schedule(interval=1.0))
+        gen = model.schedule_recurring(temp_func, schedule=Schedule(interval=1.0))
 
         model.run_for(1.0)
         assert call_count[0] == 1
@@ -1441,7 +1465,7 @@ class TestEventGeneratorWeakref:
         def temp_func():
             pass
 
-        gen = model.schedule_recurring(temp_func, Schedule(interval=1.0))
+        gen = model.schedule_recurring(temp_func, schedule=Schedule(interval=1.0))
         model.run_for(1.0)
         del temp_func
         gc.collect()
@@ -1463,7 +1487,7 @@ class TestEventGeneratorWeakref:
                 self.eaten = 0
                 self._graze = partial(self.eat, 1)
                 self.generator = model.schedule_recurring(
-                    self._graze, Schedule(interval=1.0)
+                    self._graze, schedule=Schedule(interval=1.0)
                 )
 
             def eat(self, amount):
@@ -1483,7 +1507,7 @@ class TestEventGeneratorWeakref:
     def test_stops_silently_when_removed_agent_is_collected(self):
         model = Model()
         agent = Agent(model)
-        gen = model.schedule_recurring(agent.remove, Schedule(interval=1.0))
+        gen = model.schedule_recurring(agent.remove, schedule=Schedule(interval=1.0))
         agent.remove()
         del agent
         gc.collect()
@@ -1499,7 +1523,7 @@ class TestEventGeneratorWeakref:
         model = Model()
         agent = Agent(model)
         callback = partial(agent.remove)
-        gen = model.schedule_recurring(callback, Schedule(interval=1.0))
+        gen = model.schedule_recurring(callback, schedule=Schedule(interval=1.0))
         del callback
         gc.collect()
 
@@ -1525,7 +1549,7 @@ class TestEventGeneratorWeakref:
                 super().__init__(rng=1)
                 logger = Logger()
                 self.gen = self.schedule_recurring(
-                    logger.record, Schedule(interval=1.0)
+                    logger.record, schedule=Schedule(interval=1.0)
                 )
                 self.schedule_event(logger.record, at=0.5)
 
@@ -1549,7 +1573,7 @@ class TestEventGeneratorWeakref:
         model = Model(rng=42)
         agent = EphemeralAgent(model)
         gen = model.schedule_recurring(
-            agent.act, Schedule(interval=agent.next_interval)
+            agent.act, schedule=Schedule(interval=agent.next_interval)
         )
         model.run_for(1.0)
 
@@ -1573,7 +1597,9 @@ class TestEventGeneratorWeakref:
 
         model = Model(rng=42)
         agent = EphemeralAgent(model)
-        agent.gen = model.schedule_recurring(agent._act, Schedule(interval=1.0))
+        agent.gen = model.schedule_recurring(
+            agent._act, schedule=Schedule(interval=1.0)
+        )
         model.run_for(1.0)
 
         assert calls == ["tick"]
@@ -1588,7 +1614,9 @@ class TestEventGeneratorWeakref:
 
         model = Model(rng=42)
         agent = EphemeralAgent(model)
-        gen = model.schedule_recurring(agent.act, Schedule(interval=1.0, count=1))
+        gen = model.schedule_recurring(
+            agent.act, schedule=Schedule(interval=1.0, count=1)
+        )
         model.run_for(1.0)
 
         assert gen.state is EventGeneratorState.FINISHED
@@ -1610,7 +1638,7 @@ class TestEventGeneratorWeakref:
         model = Model(rng=42)
         victim = Agent(model)
         remover = RemoverAgent(model, victim)
-        gen = model.schedule_recurring(remover.act, Schedule(interval=1.0))
+        gen = model.schedule_recurring(remover.act, schedule=Schedule(interval=1.0))
         model.run_for(3.0)
 
         assert remover.ticks == 3
@@ -1634,7 +1662,7 @@ class LooksAhead(Model):
         self.ahead = None
         self.ran = []
         self.visits = self.schedule_recurring(
-            self.visit, Schedule(interval=1.5, start=1.5, count=count)
+            self.visit, schedule=Schedule(interval=1.5, start=1.5, count=count)
         )
 
     def step(self):
@@ -1681,7 +1709,7 @@ class Visitor(Agent):
         super().__init__(model)
         self.how = how
         self.leaves = leaves
-        model.schedule_recurring(self.visit, Schedule(interval=_draw_interval))
+        model.schedule_recurring(self.visit, schedule=Schedule(interval=_draw_interval))
 
     def visit(self):
         self.model.visits.append(self.model.time)
@@ -1751,7 +1779,7 @@ def test_partials_still_run_in_a_copy_of_the_model(by_helper, how, recurring):
     for agent in Caller.create_agents(model, 3):
         callback = agent.helper.callback if by_helper else agent.callback
         if recurring:
-            model.schedule_recurring(callback, Schedule(interval=2, start=1))
+            model.schedule_recurring(callback, schedule=Schedule(interval=2, start=1))
         else:
             model.schedule_event(callback, at=1)
 
@@ -1775,7 +1803,7 @@ def test_paused_generator_is_garbage_collected_after_agent_removal():
     model = Model()
     worker = Worker(model)
     worker.step()
-    gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
+    gen = model.schedule_recurring(worker.step, schedule=Schedule(interval=1.0))
     gen.pause()
 
     gen_ref = weakref.ref(gen)
@@ -1796,7 +1824,7 @@ def test_retained_paused_generator_can_be_resumed():
     def callback():
         calls.append(model.time)
 
-    gen = model.schedule_recurring(callback, Schedule(interval=1.0))
+    gen = model.schedule_recurring(callback, schedule=Schedule(interval=1.0))
 
     assert gen.pause()
     assert gen not in model._event_generators
@@ -1823,7 +1851,7 @@ def test_paused_generator_can_be_resumed_in_a_copied_model():
     model = Model()
     worker = Worker(model)
     model.worker = worker
-    model.gen = model.schedule_recurring(worker.step, Schedule(interval=1.0))
+    model.gen = model.schedule_recurring(worker.step, schedule=Schedule(interval=1.0))
 
     assert model.gen.pause()
 

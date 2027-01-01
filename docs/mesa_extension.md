@@ -61,23 +61,13 @@ For more Detail, Visit the [Mesa Examples Repository](https://github.com/mesa/me
 ## **Mesa-Frames** 🚀
 
 **Description:**
-Mesa-Frames is an extension of the Mesa framework designed to handle complex simulations with thousands of agents. By utilizing DataFrames (pandas or Polars), it enhances scalability and performance while maintaining a syntax similar to Mesa.
+Mesa-Frames is a library for agent-based models with many simple agents. It has the same ideas as Mesa, such as a model, sets of agents, and a grid, but it stores each type of agent as one [Polars](https://docs.pola.rs/) DataFrame with a row per agent. It's a separate library: Mesa models, spaces, and visualizations don't work with it, so you rewrite a model to use it.
 
 ---
 
 **Key Features:**
-- **Enhanced Performance:** Uses DataFrames for SIMD processing and vectorized functions to speed up simulations.
-- **Backend Support:** Supports `pandas` (ease of use) and `Polars` (performance innovations with Rust-based backend).
-- **Seamless Integration:** Maintains a similar API and capabilities as the base Mesa framework for easier adoption.
-- **In-Place Operations:** Functional programming and fast memory-efficient copy methods.
-- **Future Plans:** GPU support, automatic model vectorization, and backend-independent AgentSet class.
-
----
-
-**Usage:**
-- Define agents using `AgentSetPandas` or `AgentSetPolars`.
-- Implement models by subclassing `ModelDF`.
-- Perform vectorized operations to enhance simulation performance.
+- **Vectorized Behavior:** You write behavior as operations on whole columns, instead of a `step()` for each agent.
+- **Enhanced Performance:** Made for models with tens of thousands of agents or more, where most agents do the same thing at the same time. For a few thousand agents, Mesa is easier to write and often just as fast.
 
 ---
 
@@ -86,12 +76,7 @@ Developed and maintained by the Mesa development community.
 
 ---
 
-**License:**
-Distributed under the MIT License.
-
----
-
 **More Information:**
-Visit the [GitHub Repository](https://github.com/mesa/mesa-frames).
+For installation and an example model, visit the [Mesa-Frames repository](https://github.com/mesa/mesa-frames).
 
 ---

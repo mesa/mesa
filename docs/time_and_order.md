@@ -39,7 +39,6 @@ This model has an illness that spreads between friends. Both the order and the t
 import numpy as np
 
 from mesa import Agent, Model
-from mesa.time import Schedule
 
 
 class Person(Agent):
@@ -73,7 +72,7 @@ class Outbreak(Model):
         for person in people[:5]:
             person.state = "ill"
         self.most_ill, self.peak_day = 0, 0
-        self.schedule_recurring(self.advance, Schedule(interval=tick))
+        self.schedule_recurring(self.advance, schedule=tick)
 
     def advance(self):
         if self.order == "in turn":

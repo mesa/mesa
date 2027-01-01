@@ -120,9 +120,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         a ``RuntimeError``.
 
     Notes:
-        Model.agents returns the AgentSet containing all agents registered with the model. Changing
-        the content of the AgentSet directly can result in strange behavior. If you want change the
-        composition of this AgentSet, ensure you operate on a copy.
+        Model.agents returns the AgentSet containing all agents registered with the model. You can't
+        add or remove agents in it directly. To do that, create an agent, call ``agent.remove()``, or
+        use a copy.
 
     """
 
@@ -418,13 +418,13 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             and tracking. It uses strong references to prevent premature garbage collection and reduce performance overhead
             caused by weak reference management.
 
-            **Do not modify this AgentSet directly** (e.g., by adding or removing agents manually).
-            Direct modifications can break the model's agent tracking system and cause unexpected
-            behavior. Instead:
+            Adding or removing agents in this AgentSet directly raises a ``TypeError``. Instead:
 
             - Use ``Agent()`` to create new agents (automatically registers them)
             - Use ``agent.remove()`` to remove agents (automatically deregisters them)
-            - For read-only operations or transformations, work on a copy: ``model.agents.copy()``
+            - For a set of your own, use ``select()`` or a copy: ``model.agents.copy()``
+
+            Sorting or shuffling it in place is possible, and changes the order for the whole model.
 
         Notes:
             This is Mesa's core agent registration system. All agents created via ``Agent.__init__``
@@ -474,12 +474,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             Each AgentSet in this dictionary is a _HardKeyAgentSet with strong references,
             forming part of Mesa's core agent registration system.
 
-            **Do not modify these AgentSets directly**. Direct modifications can break agent
-            tracking and cause unexpected behavior. Instead:
+            Adding or removing agents in these AgentSets directly raises a ``TypeError``. Instead:
 
             - Use ``Agent()`` to create new agents (automatically registers them)
             - Use ``agent.remove()`` to remove agents (automatically deregisters them)
-            - For read-only operations, work on copies: ``model.agents_by_type[AgentType].copy()``
+            - For a set of your own, use ``select()`` or a copy: ``model.agents_by_type[AgentType].copy()``
 
         Notes:
             This is part of Mesa's core agent registration system. All agents are automatically
@@ -511,12 +510,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         # Set the id before storing the agent: an agent may hash by unique_id
         agent.unique_id = self.agent_id_counter
         self.agent_id_counter += 1
-        self._all_agents.add(agent)
+        self._all_agents._add(agent)
 
         # because AgentSet requires model, we cannot use defaultdict
         # tricks with a function won't work because model then cannot be pickled
         try:
-            self._agents_by_type[type(agent)].add(agent)
+            self._agents_by_type[type(agent)]._add(agent)
         except KeyError:
             self._agents_by_type[type(agent)] = _HardKeyAgentSet(
                 [agent],
@@ -544,8 +543,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             This method is called automatically by ``Agent.remove``
 
         """
-        self._agents_by_type[type(agent)].remove(agent)
-        self._all_agents.remove(agent)
+        self._agents_by_type[type(agent)]._remove(agent)
+        self._all_agents._remove(agent)
 
         if _mesa_logger.isEnabledFor(logging.DEBUG):
             _mesa_logger.debug(
@@ -706,9 +705,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     def schedule_recurring(
         self,
         function: Callable,
-        schedule: Schedule,
-        priority: Priority = Priority.DEFAULT,
         *,
+        schedule: Schedule | float,
+        priority: Priority = Priority.DEFAULT,
         function_args: list[Any] | None = None,
         function_kwargs: dict[str, Any] | None = None,
     ) -> EventGenerator:
@@ -716,7 +715,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         Args:
             function: The callable to execute repeatedly
-            schedule: The Schedule defining when events occur
+            schedule: The Schedule defining when events occur. If you only need an
+                interval, give the number, so ``5`` is the same as
+                ``Schedule(interval=5)``.
             priority: Priority level for generated events
             function_args: Positional arguments passed to every call
             function_kwargs: Keyword arguments passed to every call
@@ -725,6 +726,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             The EventGenerator, which can be paused, resumed or canceled.
 
         Raises:
+            TypeError: If the schedule is not a Schedule or a number.
             ValueError: If the schedule start time is in the past, or if nothing
                 else keeps the function alive (e.g., an inline functools.partial).
             RuntimeError: If the model has been stopped.

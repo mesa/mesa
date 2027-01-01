@@ -96,7 +96,7 @@ class Country(Model):
         for event in (self.change_tax, self.change_mood, self.lose_one, self.gain_one):
             if choose.random() < 0.8:
                 interval = choose.choice([0.5, 0.7, 1.0])
-                self.schedule_recurring(event, Schedule(interval=interval))
+                self.schedule_recurring(event, schedule=Schedule(interval=interval))
 
     def change_tax(self):
         """Change a value that all agents depend on."""

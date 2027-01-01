@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import contextlib
 import math
+import operator
 from collections.abc import Callable, Iterable, Mapping
+from itertools import repeat
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -431,6 +433,37 @@ def _check_rows(agent_class: type, declared: dict[str, AgentColumn]) -> None:
         )
 
 
+def _read_columns(agents: list[Agent], fields: Iterable[str]) -> dict[str, np.ndarray]:
+    """Return the values of the agents for each field that is in a column.
+
+    They come straight from the arrays, which is much faster than asking the
+    agents one by one. A field is left out if an agent has no column for it, or
+    if the classes of the agents have it in columns of different dtypes.
+    """
+    try:
+        tables, rows = zip(*map(operator.attrgetter(_ROW), agents))
+    except (AttributeError, ValueError):  # an agent without columns, or no agents
+        return {}
+    rows = np.fromiter(rows, np.intp, len(rows))
+    parts = [(tables[0], slice(None), rows)]
+    if not all(map(operator.is_, tables, repeat(tables[0]))):
+        # Each class has its own arrays
+        table_ids = np.fromiter(map(id, tables), np.int64, len(tables))
+        parts = []
+        for table in {id(table): table for table in tables}.values():
+            mine = np.flatnonzero(table_ids == id(table))
+            parts.append((table, mine, rows[mine]))
+    columns = {}
+    for name in fields:
+        dtypes = {t[name].dtype if name in t else None for t, _, _ in parts}
+        if len(dtypes) > 1 or None in dtypes:
+            continue
+        columns[name] = np.empty(len(agents), dtypes.pop())
+        for table, mine, mine_rows in parts:
+            columns[name][mine] = table[name][mine_rows]
+    return columns
+
+
 class _ClassTable:
     """The rows of the agents of one exact class in one model.
 
@@ -454,7 +487,7 @@ class _ClassTable:
             name: np.empty(capacity, dtype=column.dtype)
             for name, column in self.declarations.items()
         }
-        self.unique_ids = np.zeros(capacity, dtype=np.int64)
+        self.columns["unique_id"] = np.empty(capacity, dtype=np.int64)
         self.agents: list[Agent] = []
         # goes up whenever an agent gets or loses a row, so AgentTable.update
         # can tell that the rows are still the ones it read
@@ -474,7 +507,7 @@ class _ClassTable:
     @property
     def capacity(self) -> int:
         """Number of rows allocated."""
-        return len(self.unique_ids)
+        return len(self.columns["unique_id"])
 
     def _grow(self) -> None:
         old = self.capacity
@@ -483,9 +516,6 @@ class _ClassTable:
             grown = np.empty(new, dtype=array.dtype)
             grown[:old] = array
             self.columns[name] = grown
-        ids = np.zeros(new, dtype=np.int64)
-        ids[:old] = self.unique_ids
-        self.unique_ids = ids
 
     def add(self, agent: Agent) -> None:
         """Give the agent a row and move its column values into it.
@@ -521,7 +551,7 @@ class _ClassTable:
                 raise self.declarations[name]._cannot_store(value) from e
         for name in values:
             state.pop(name, None)
-        self.unique_ids[index] = agent.unique_id
+        self.columns["unique_id"][index] = agent.unique_id
         self.agents.append(agent)
         state[_ROW] = (self.columns, index)
         self.version += 1
@@ -549,7 +579,6 @@ class _ClassTable:
             moved = self.agents[last]
             for array in self.columns.values():
                 array[index] = array[last]
-            self.unique_ids[index] = self.unique_ids[last]
             self.agents[index] = moved
             moved.__dict__[_ROW] = (self.columns, index)
         self.agents.pop()
@@ -665,10 +694,10 @@ class AgentTable[A: Agent]:
     def _ids(parts: list[_ClassTable]) -> np.ndarray:
         """Return the unique ids; the live array if there is one class."""
         if len(parts) == 1:
-            return parts[0].unique_ids[: len(parts[0])]
+            return parts[0].view("unique_id")
         if not parts:
             return np.empty(0, dtype=np.int64)
-        return np.concatenate([part.unique_ids[: len(part)] for part in parts])
+        return np.concatenate([part.view("unique_id") for part in parts])
 
     def _snapshot_columns(self, fields: Iterable[str]) -> dict[str, np.ndarray]:
         """Return the ids and columns for a state, without copying if possible."""

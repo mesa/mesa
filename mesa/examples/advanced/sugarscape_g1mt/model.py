@@ -126,6 +126,9 @@ class SugarscapeG1mt(mesa.Model):
             ),
         )
 
+        # Collect initial data
+        self.datacollector.collect(self)
+
     def step(self):
         """
         Unique step function that does staged activation of sugar and spice

@@ -311,7 +311,7 @@ def test_continuous_location_next_to_continuous_space_agent(model):
 
     np.testing.assert_array_equal(boid.position, [50.0, 50.0])
     np.testing.assert_array_equal(boid.view, [0.1, 0.1])
-    distances, _ = model.opinion.calculate_distances(
+    _, distances = model.opinion.calculate_distances(
         np.array([0.0, 0.0]), agents=[boid]
     )
     np.testing.assert_allclose(distances, [np.sqrt(0.02)])
