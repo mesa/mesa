@@ -71,10 +71,10 @@ class HasCell:
                 )
 
                 _check_cell_agent(self, cell)
-            cell.add_agent(self)
+            cell._add_agent(self)
 
         if old_cell is not None:
-            old_cell.remove_agent(self)
+            old_cell._remove_agent(self)
 
         self._mesa_cell = cell
 
@@ -116,7 +116,7 @@ class FixedCell(HasCell):
     The cell can be assigned once, after the agent is created. Until then the
     agent is unplaced and its cell is None; assigning None while unplaced does
     nothing. Once assigned to a cell, the agent cannot be moved to a different
-    cell. The assignment is atomic: if cell.add_agent() raises (e.g. capacity
+    cell. The assignment is atomic: if the cell refuses the agent (e.g. capacity
     reached), the agent's _mesa_cell reference is left unchanged.
     """
 
@@ -135,7 +135,7 @@ class FixedCell(HasCell):
             from mesa.experimental.locations import _check_cell_agent  # noqa: PLC0415
 
             _check_cell_agent(self, cell)
-        cell.add_agent(self)
+        cell._add_agent(self)
         self._mesa_cell = cell
 
 
@@ -174,7 +174,7 @@ class FixedAgent(Agent, FixedCell):
         finally:
             # No cell anymore if it's a location, or if a handler removed the agent too
             if self._removed and self.cell is not None:
-                cell.remove_agent(self)
+                cell._remove_agent(self)
                 self._mesa_cell = None
 
 

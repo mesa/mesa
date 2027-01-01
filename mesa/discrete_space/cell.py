@@ -53,7 +53,6 @@ class Cell:
     __slots__ = [
         "__weakref__",
         "_agents",
-        "_empty",
         "_neighborhood_cache",
         "_neighborhood_radius1",
         "_position",  # physical position
@@ -74,13 +73,21 @@ class Cell:
     # the cells or their model alive.
     _cells_with_cache: ClassVar[WeakSet[Cell]] = WeakSet()
 
-    @property
-    def empty(self) -> bool:  # noqa: D102
-        return self._empty
+    def __init_subclass__(cls, **kwargs):
+        """Refuse a cell class with an add_agent or remove_agent of its own."""
+        super().__init_subclass__(**kwargs)
+        for name in ("add_agent", "remove_agent"):
+            if getattr(cls, name) is not getattr(Cell, name):
+                raise TypeError(
+                    f"{cls.__name__} can't define {name}, because Mesa doesn't call it "
+                    "when an agent moves. To check or do something on every move, "
+                    "override the cell property of the agent."
+                )
 
-    @empty.setter
-    def empty(self, value: bool) -> None:
-        self._empty = value
+    @property
+    def empty(self) -> bool:
+        """Whether the cell has no agents, the same as ``is_empty``."""
+        return not self._agents
 
     @property
     def position(self) -> np.ndarray:
@@ -121,7 +128,6 @@ class Cell:
         self._agents: list[
             CellAgent
         ] = []  # TODO:: change to AgentSet or weakrefs? (neither is very performant, )
-        self._empty: bool = True  # a freshly created cell holds no agents
         self.capacity: int | None = capacity
         self.random = random
         self._neighborhood_cache: dict[tuple[int, bool], CellCollection[Cell]] = {}
@@ -183,6 +189,18 @@ class Cell:
         self._clear_cache()
 
     def add_agent(self, agent: CellAgent) -> None:
+        """Raise, because the agent would not know that it is in this cell."""
+        raise TypeError(
+            "You can't add or remove an agent through its cell. Use agent.cell = cell "
+            "to place or move a CellAgent, and agent.cell = None to take it out."
+        )
+
+    remove_agent = add_agent
+
+    def _set_empty(self, value: bool) -> None:
+        """Update the layer of empty cells, which only a grid has."""
+
+    def _add_agent(self, agent: CellAgent) -> None:
         """Adds an agent to the cell.
 
         Args:
@@ -195,9 +213,9 @@ class Cell:
         self._agents.append(agent)
         # Only a change between empty and occupied updates the empty layer
         if len(self._agents) == 1:
-            self.empty = False
+            self._set_empty(False)
 
-    def remove_agent(self, agent: CellAgent) -> None:
+    def _remove_agent(self, agent: CellAgent) -> None:
         """Removes an agent from the cell.
 
         Args:
@@ -210,7 +228,7 @@ class Cell:
             raise AgentMissingException(agent, self.coordinate) from e
 
         if not self._agents:
-            self.empty = True
+            self._set_empty(True)
 
     @property
     def is_empty(self) -> bool:

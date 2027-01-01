@@ -21,6 +21,7 @@ Decisions that aren't obvious from the code or the other pages, and why we made 
 | 2026-11 | An agent's `on_idle` wake runs at most once per agent per model time, so a chain of instant actions can't loop forever. If the guard leaves an agent idle, it warns. Allowing several wakes per time would be a different scheduling policy, and needs its own proposal. | [#3833](https://github.com/mesa/mesa/pull/3833), [#4120](https://github.com/mesa/mesa/discussions/4120) | current |
 | 2027-01 | An `AgentSet` can be indexed like any Python sequence, and has no `to_list()`, because `list(agents)` does the same. We deprecated indexing in Mesa 3.5 because it was slow, which it no longer is. | [#3185](https://github.com/mesa/mesa/issues/3185), [#5461](https://github.com/mesa/mesa/pull/5461) | current |
 | 2027-01 | Options are keyword-only, except the one obvious option of a function. Allowing positional use later is easy, but requiring keywords later is a breaking change. `Event` and `EventGenerator` are exceptions, because users create them through the model, and so is `DataCollector`, because we plan to deprecate it. | [#5460](https://github.com/mesa/mesa/discussions/5460) | current |
+| 2027-01 | An agent is in at most one cell of a discrete space, and only enters or leaves it through the agent, such as with `agent.cell = cell`. A cell can't add or remove agents itself, because the agent and the cell could then disagree. | [#5469](https://github.com/mesa/mesa/pull/5469) | current |
 
 ## Releases and documentation
 

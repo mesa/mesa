@@ -178,6 +178,54 @@ Also remove any call to `super().advance()` in a direct subclass of `Agent`.
 
 - Ref: [PR #5468](https://github.com/mesa/mesa/pull/5468)
 
+### Agents only enter a cell through `agent.cell`
+
+`cell.add_agent` and `cell.remove_agent` now raise a `TypeError`. They only changed the cell, so the agent didn't know where it was and could end up in two cells. Assign `agent.cell` instead, which changes both. The agent has to be a `CellAgent`:
+
+```python
+# Old
+cell.add_agent(agent)
+cell.remove_agent(agent)
+
+# New
+agent.cell = cell
+agent.cell = None
+```
+
+`cell.empty` and `grid.empty` are now read-only, because they follow from the agents. To block a cell, place a `FixedAgent` in it and give the grid a capacity of 1.
+
+**A cell class can't have its own `add_agent` or `remove_agent` anymore.** To check something on every move, override the `cell` property of the agent. If the check raises an error, the agent stays where it was:
+
+```python
+# Old
+class Pavement(GridCell):
+    def add_agent(self, agent):
+        if len(self.agents) >= 3:
+            raise ValueError("The pavement is full.")
+        super().add_agent(agent)
+
+# New
+class Pavement(GridCell):
+    def check_entry(self, agent):  # your own method
+        if len(self.agents) >= 3:
+            raise ValueError("The pavement is full.")
+
+class Pedestrian(CellAgent):
+    @property
+    def cell(self):
+        return super().cell
+
+    @cell.setter
+    def cell(self, cell):
+        if cell is not None and cell is not self.cell:
+            cell.check_entry(self)
+        CellAgent.cell.fset(self, cell)
+```
+
+**An agent can't be in several cells at once.** For something that covers more cells, such as a building, create a `CellAgent` for each cell and give it a reference to the building.
+
+- Ref: [PR #5469](https://github.com/mesa/mesa/pull/5469)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
