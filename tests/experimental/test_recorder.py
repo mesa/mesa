@@ -822,6 +822,8 @@ def test_dataset_outlives_its_model(recorder_class, tmp_path):
         recorder.record_now()
     with pytest.raises(RuntimeError, match="no longer exists"):
         _ = data.state
+    if hasattr(recorder, "close"):
+        recorder.close()
 
 
 @pytest.mark.parametrize("recorder_class", RECORDERS)
