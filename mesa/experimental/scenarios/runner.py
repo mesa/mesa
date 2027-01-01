@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 import random
 import traceback
@@ -10,7 +11,7 @@ import warnings
 from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import pyarrow as pa
@@ -25,6 +26,7 @@ from mesa.experimental.scenarios.exceptions import (
     TooManyFailuresException,
 )
 from mesa.experimental.scenarios.store import ID_COLUMNS, InMemoryStore, RunId
+from mesa.time.events import Schedule, convert_to_schedule
 from mesa.utils import convert_numpy_scalar, normalize_count, resolve_at_most
 
 if TYPE_CHECKING:
@@ -50,14 +52,44 @@ def _describe_value(value: Any) -> Any:
         return repr(value)  # NaN isn't equal to itself
     if value is None or type(value) in (bool, int, float, str):
         return value
+    if isinstance(value, Schedule):
+        return {
+            field.name: _describe_value(getattr(value, field.name))
+            for field in dataclasses.fields(value)
+        }
     if isinstance(value, Enum):
         return f"{type(value).__qualname__}.{value.name}"
     # Without the module, because that is __main__ in the script that is run
     return {"object": getattr(value, "__qualname__", type(value).__qualname__)}
 
 
+def _check_record(record: Any) -> dict[str, Schedule | Literal["end", "all"]]:
+    """Return ``record`` with a Schedule for each interval, or raise a TypeError."""
+    if not isinstance(record, Mapping):
+        raise TypeError(
+            "record must be a dict that says when to record each state, such as "
+            f"{{'economy': 5}} or {{'economy': 'end'}}, got {record!r}"
+        )
+    checked = {}
+    for name, when in record.items():
+        if isinstance(when, str) and when in ("end", "all"):
+            checked[name] = when
+            continue
+        try:
+            checked[name] = convert_to_schedule(when)
+        except TypeError:
+            raise TypeError(
+                f"record[{name!r}] must be a number, a Schedule, 'end' or 'all', "
+                f"got {when!r}"
+            ) from None
+    return checked
+
+
 class RunConfiguration:
-    """Defines how a single Scenario is executed and what is extracted from it.
+    """Defines how a single Scenario is executed and what is recorded of it.
+
+    The model defines its states in ``model.states``, and the configuration decides
+    which of them to record, and when. The model doesn't need a recorder.
 
     Can be used as is for simple use cases or subclassed by overriding one or more of the following
     methods
@@ -67,10 +99,27 @@ class RunConfiguration:
     - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute, then stops the model.
       Override for alternative run control
     - ``extract_output`` — return a dict with outcome names as keys and Arrow tables as values
+      (default: the recorded states)
 
     The default ``run_model`` stops the model when it reaches ``until``, so
     every run has an explicit end. A model that stops itself earlier keeps the
     time it stopped at, and the stop after it does nothing.
+
+    Examples:
+        Record the economy every 5 time units, and the agents only at the end::
+
+            class WealthModel(Model):
+                def __init__(self, scenario):
+                    super().__init__(scenario=scenario)
+                    ...
+                    self.states.track_model("economy", fields=["gini", "total_wealth"])
+                    self.states.track_agents(self.agents, "agents", fields=["wealth"])
+
+            config = RunConfiguration(
+                WealthModel, until=100, record={"economy": 5, "agents": "end"}
+            )
+            store = run_scenarios(scenarios, config)
+            store.to_pandas("economy")
 
     """
 
@@ -79,10 +128,9 @@ class RunConfiguration:
         model_class: type[Model],
         *,
         until: float | int | np.integer | np.floating,
+        record: Mapping[str, Schedule | float | Literal["end", "all"]] | None = None,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
-        outcomes: str | list[str] | None = None,
-        data_recorder_attr_name="data_recorder",
     ):
         """Initialize a RunConfiguration object.
 
@@ -92,10 +140,17 @@ class RunConfiguration:
                 number (Python or NumPy), later than the time at which the model
                 starts. For models with endogenous stopping conditions, use something like
                 sys.maxsize or a very large float.
+            record: when to record each state, by the name it has in
+                ``model.states``. Give an interval such as ``5``, a ``Schedule``, or
+                ``"end"`` for only the final state, whenever the run ends. Use
+                ``"all"`` for a table of events, such as trades: it is recorded each
+                time before it is cleared and at the end, so you get every row once.
+                States that you leave out aren't recorded. Without ``record``, you
+                get ``"all"`` for tables with a ``clear_schedule``, and ``"end"`` for
+                the other states that the model has after its ``__init__``.
+                Recording starts then, so a warm-up in ``__init__`` isn't recorded.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
-            outcomes: the outcomes to extract. If None, extract all outcomes.
-            data_recorder_attr_name : the name of the data recorder attribute to use on the model
         """
         # we need to avoid circular imports
         from mesa.model import Model  # noqa: PLC0415
@@ -110,14 +165,7 @@ class RunConfiguration:
         self.model_args = [] if model_args is None else model_args
         self.model_kwargs = {} if model_kwargs is None else model_kwargs
         self.until = until
-
-        # fixme:: this code leaves it to the user to set the attribute to which the recorder is assigned
-        #   this is probably a a convention that needs to be pinned down explicitly on the model class
-        self.data_recorder_attr_name = data_recorder_attr_name
-
-        if isinstance(outcomes, str):
-            outcomes = [outcomes]
-        self.outcomes = outcomes
+        self.record = None if record is None else _check_record(record)
 
     def describe(self) -> dict[str, Any]:
         """Describe this configuration with plain values that fit in a JSON file.
@@ -126,9 +174,9 @@ class RunConfiguration:
         differs from that of the configuration you resume with. It holds the name
         of this class and all attributes, including those a subclass adds, except
         for attributes that start with an underscore. Numbers, strings, booleans,
-        lists, dicts and enum members are kept. Of anything else only the name is
-        kept, or for an instance the name of its class, so changes inside such an
-        object aren't noticed. Changes in the code aren't noticed either.
+        lists, dicts, enum members and schedules are kept. Of anything else only the
+        name is kept, or for an instance the name of its class, so changes inside such
+        an object aren't noticed. Changes in the code aren't noticed either.
         """
         attributes = {
             name: _describe_value(value)
@@ -161,25 +209,52 @@ class RunConfiguration:
     def extract_output(self, model: Model) -> dict[str, pa.Table]:
         """Return the output of a run, as one Arrow table per outcome.
 
-        By default these are the datasets of the recorder of the model. They have the
-        types of the recorder, so the ``schema`` of a state also gives the types
-        here.
+        By default these are the states in ``record``, by name. The ``schema`` of a
+        state also gives the types here.
 
-        If you override this, use for example ``pa.table({"peak": [12.5]})``, or
+        If you override this, ``super().extract_output(model)`` gives the recorded
+        tables. Return for example ``pa.table({"peak": [12.5]})``, or
         ``pa.Table.from_pandas(df, preserve_index=False)`` for a DataFrame. Give
         ``from_pandas`` a schema if the types can differ between runs. The names
         ``scenario_id`` and ``replication_id`` can't be used for a column.
         """
-        recorder = getattr(model, self.data_recorder_attr_name)
+        datasets = model._run_recorder.datasets
+        return {name: dataset.to_arrow() for name, dataset in datasets.items()}
 
-        datasets = recorder.datasets
-        outcomes = datasets if self.outcomes is None else self.outcomes
-        return {name: datasets[name].to_arrow() for name in outcomes}
+    def _start_recording(self, model: Model) -> None:
+        """Give the model a recorder for this run."""
+        # Recorders import the model, and the model imports the scenarios
+        from mesa.experimental.data_collection import Recorder  # noqa: PLC0415
+
+        own_output = type(self).extract_output is not RunConfiguration.extract_output
+        states = {state.name: state for state in model.states}
+        if self.record is None and not states and not own_output:
+            raise ValueError(
+                f"{type(model).__name__} has no states to record, so its runs would "
+                "give no output. Add a state in its __init__, for example with "
+                "self.states.track_model, or override extract_output"
+            )
+
+        model._run_recorder = recorder = Recorder(model)
+        record = self.record
+        if record is None:
+            record = {
+                name: "all" if getattr(state, "clear_schedule", None) else "end"
+                for name, state in states.items()
+            }
+        for name, when in record.items():
+            if name not in states:
+                raise ValueError(
+                    f"{type(model).__name__} has no state {name!r} to record. "
+                    f"Its states are: {', '.join(map(repr, states)) or 'none'}"
+                )
+            recorder.record(states[name], schedule=when)
 
     def __call__(self, scenario: Scenario) -> dict[str, pa.Table]:
         """Run the scenario and extract output."""
         try:
             model = self.instantiate_model(scenario)
+            self._start_recording(model)
         except Exception as e:
             raise ModelInstantiationException(
                 self.model_class, self.model_args, self.model_kwargs, scenario
@@ -187,6 +262,7 @@ class RunConfiguration:
 
         try:
             self.run_model(model)
+            model.stop()  # an overridden run_model may not do this
         except Exception as e:
             raise ModelRunException(
                 RunId(scenario.scenario_id, scenario.replication_id)
@@ -196,11 +272,11 @@ class RunConfiguration:
         try:
             output = self.extract_output(model)
         except Exception as e:
-            raise OutcomeExtractionException(run_id, self.outcomes) from e
+            raise OutcomeExtractionException(run_id, None) from e
         try:
             _check_output(output)
         except (TypeError, ValueError) as e:
-            names = list(output) if isinstance(output, Mapping) else self.outcomes
+            names = list(output) if isinstance(output, Mapping) else None
             raise OutcomeExtractionException(run_id, names) from e
 
         # A column of a recorder has one chunk per snapshot, which takes a lot of time

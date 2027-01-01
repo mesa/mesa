@@ -415,7 +415,7 @@ STORE_LAYOUT = {
     },
     "results": {
         "metadata": {b"scenario_id", b"replication_id"},
-        "columns": {"x"},
+        "columns": {"time", "x"},
     },
 }
 

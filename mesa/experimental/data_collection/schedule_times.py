@@ -1,11 +1,5 @@
 """Finding the times of a schedule, for recording states and clearing tables.
 
-The times for recording and for clearing are found in the same way, so a table that
-is cleared with the same :class:`~mesa.time.Schedule` as it is recorded with, is
-cleared at the same times. If the interval is a function, it has to give the same
-answer for the same time, because a table doesn't know when it is recorded and each
-of them calls the function itself.
-
 With a fixed interval the times are ``start + k * interval`` for k = 0, 1, 2, ...
 Each time is computed from ``start``, so rounding errors don't build up over a long
 run. If the interval is a function, each time is found from the previous one. The

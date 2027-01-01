@@ -19,7 +19,7 @@ from conftest import (
     _ConditionalConfig,
     _ConditionalKillModel,
     _DummyModel,
-    _ExtractionFailModel,
+    _ExtractionFailConfig,
     _FailingWriter,
     _InstantiationFailModel,
     _RunFailModel,
@@ -27,7 +27,6 @@ from conftest import (
 )
 
 from mesa import Model
-from mesa.experimental.data_collection import Dataset, Recorder
 from mesa.experimental.scenarios import (
     DiskStore,
     InMemoryStore,
@@ -39,58 +38,34 @@ from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
 from mesa.experimental.scenarios.store import InMemoryWriter, RunId
 from mesa.scenarios import Scenario
+from mesa.time import Schedule
 
 # Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
 # passes that warning on
 pytestmark = pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
 
 
-def test_run_configuration(mocker):
+def test_run_configuration():
     """Tests for RunConfiguration."""
-    dummy_recorder = mocker.Mock(spec=Recorder)
-
-    class DummyModel(Model):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            self.data_recorder = dummy_recorder()
-
-            # setting up the mock
-            dataset = mocker.Mock(spec=Dataset)
-            dataset.to_arrow.return_value = pa.table({"a": [], "b": []})
-            self.data_recorder.datasets = {"a": dataset, "b": dataset}
-
-    until = 10
-    configuration = RunConfiguration(DummyModel, until=until)
-    assert configuration.model_class is DummyModel
-
     with pytest.raises(TypeError):
-        RunConfiguration(DummyModel(), until=until)
+        RunConfiguration(_DummyModel(), until=10)
     with pytest.raises(TypeError):
-        RunConfiguration(object, until=until)
+        RunConfiguration(object, until=10)
     with pytest.raises(TypeError):
-        RunConfiguration(DummyModel, until="some string")
+        RunConfiguration(_DummyModel, until="some string")
     with pytest.raises(ValueError):
-        RunConfiguration(DummyModel, until=-until)
+        RunConfiguration(_DummyModel, until=-10)
 
-    configuration = RunConfiguration(DummyModel, until=until, outcomes="a")
-    assert configuration.outcomes == ["a"]
+    configuration = RunConfiguration(_DummyModel, until=10)
+    assert configuration.model_class is _DummyModel
 
-    configuration = RunConfiguration(DummyModel, until=until)
     scenario = Scenario()
     model = configuration.instantiate_model(scenario)
     assert model.scenario == scenario
 
     configuration.run_model(model)
-    assert model.time == until
-
-    output = configuration.extract_output(model)
-    assert "a" in output
-    assert "b" in output
-
-    configuration = RunConfiguration(DummyModel, until=until, outcomes="a")
-    output = configuration(scenario)
-    assert "a" in output
-    assert "b" not in output
+    assert model.time == 10
+    assert model.stopped
 
 
 @pytest.mark.parametrize(
@@ -154,11 +129,10 @@ def test_safe_call_run_failure():
 def test_safe_call_until_before_the_model_starts(until):
     """A run fails if the model starts at until or later, as nothing would run."""
 
-    class WarmUpModel(Model):
+    class WarmUpModel(_DummyModel):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self.run_for(100)
-            self.data_recorder = Recorder(self)
 
     config = RunConfiguration(WarmUpModel, until=until)
     ref, failure = _safe_call(config, Scenario(), InMemoryWriter())
@@ -170,7 +144,7 @@ def test_safe_call_until_before_the_model_starts(until):
 
 def test_safe_call_extraction_failure():
     """Test the extraction failure branch of safe call."""
-    config = RunConfiguration(_ExtractionFailModel, until=5)
+    config = _ExtractionFailConfig(_DummyModel, until=5)
     ref, failure = _safe_call(config, Scenario(), InMemoryWriter())
 
     assert ref is None
@@ -738,13 +712,13 @@ def test_run_scenarios_handles_result_transport_error():
 def test_run_configuration_is_picklable():
     """RunConfiguration round-trips through pickle (sent to workers)."""
     config = RunConfiguration(
-        _DummyModel, until=5, model_kwargs={"w": 3}, outcomes=["a"]
+        _DummyModel, until=5, record={"results": 5}, model_kwargs={"w": 3}
     )
     restored = pickle.loads(pickle.dumps(config))  # noqa: S301
     assert restored.model_class is _DummyModel
     assert restored.until == 5
     assert restored.model_kwargs == {"w": 3}
-    assert restored.outcomes == ["a"]
+    assert restored.record == {"results": Schedule(interval=5)}
 
 
 def test_failure_info_is_picklable():
@@ -881,8 +855,8 @@ def test_mpi_executor_with_disk_store_does_not_warn(
         )
 
 
-def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
-    """Recorder dataset names with spaces or Unicode letters work with DiskStore.
+def test_run_scenarios_disk_store_accepts_dataset_names(tmp_path):
+    """Dataset names with spaces or Unicode letters work with DiskStore.
 
     The recorder name rules allow these names, so switching the store to
     DiskStore should not fail every run at the writing stage.
@@ -893,16 +867,14 @@ def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
         def __init__(self, scenario=None):
             super().__init__(scenario=scenario)
             self.wealth = 10.0
-            self.data_recorder = Recorder(self)
             for name in names:
-                state = self.states.track_model(name, fields="wealth")
-                self.data_recorder.record(state)
+                self.states.track_model(name, fields="wealth")
 
     store_dir = tmp_path / "store"
     with DiskStore(store_dir) as store:
         run_scenarios(
             [Scenario(rng=1, scenario_id=0)],
-            RunConfiguration(WealthModel, until=2),
+            RunConfiguration(WealthModel, until=2, record=dict.fromkeys(names, 1)),
             store=store,
             progress=False,
         )

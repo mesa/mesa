@@ -329,7 +329,7 @@ def test_resume_with_used_generator(new_store):
         (_Config(_DummyModel, until=3), "model_class"),
         (RunConfiguration(_RandomModel, until=3), "class was '_Config'"),
         (_Config(_RandomModel, until=3, model_kwargs={"a": 1}), "model_kwargs"),
-        (_Config(_RandomModel, until=3, outcomes="out"), "outcomes"),
+        (_Config(_RandomModel, until=3, record={"out": 5}), "record"),
     ],
 )
 def test_other_config_raises(new_store, config, match):
@@ -356,6 +356,7 @@ def test_describe_survives_json():
         _DummyModel,
         until=np.int64(5),
         model_args=[(1, 2), np.float64(0.5), math.nan, _DummyModel, object()],
+        record={"daily": np.int64(1), "final": "end"},
         model_kwargs={"n": np.int32(3), "flags": {1: True}, "array": np.zeros(2)},
     )
     config.extra = FailureOrigin.RUNNING
@@ -380,8 +381,10 @@ def test_describe_survives_json():
             "array": {"object": "ndarray"},
         },
         "until": 5,
-        "data_recorder_attr_name": "data_recorder",
-        "outcomes": None,
+        "record": {
+            "daily": {"interval": 1, "start": None, "end": None, "count": None},
+            "final": "end",
+        },
         "extra": "FailureOrigin.RUNNING",
     }
 

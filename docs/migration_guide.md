@@ -975,7 +975,7 @@ Strings, bytes, `collections.UserString`, `dict` and every `collections.abc.Set`
 - Ref: [PR #3956](https://github.com/mesa/mesa/pull/3956)
 
 ### `batch_run` removed
-`mesa.batch_run` no longer exists. Parameter sweeps go through `Scenario` + `RunConfiguration` + `run_scenarios()` in `mesa.scenarios` and `mesa.experimental.scenarios`. This isn't a drop-in replacement — it separates *what varies between runs* (`Scenario`) from *how a single run is executed and what's extracted* (`RunConfiguration`), and returns a queryable `Store` rather than a single DataFrame.
+`mesa.batch_run` no longer exists. Parameter sweeps go through `Scenario` + `RunConfiguration` + `run_scenarios()` in `mesa.scenarios` and `mesa.experimental.scenarios`. This isn't a drop-in replacement — it separates *what varies between runs* (`Scenario`) from *how a single run is executed and what is recorded* (`RunConfiguration`), and returns a queryable `Store` rather than a single DataFrame.
 
 ```python
 # Old
@@ -986,16 +986,35 @@ results = pd.DataFrame(batch_run(
     parameters={"n_agents": [10, 20, 30]},
     iterations=5,
     max_steps=100,
+    data_collection_period=10,
 ))
 
 # New
 from mesa.experimental.scenarios import RunConfiguration, run_scenarios
 from mesa.scenarios import Scenario
 
-scenarios = Scenario.from_dataframe(param_df, replications=5)  # one row per n_agents value
-config = RunConfiguration(MyModel, until=100)
+param_df = pd.DataFrame({"n_agents": [10, 20, 30]})
+scenarios = Scenario.from_dataframe(param_df, replications=5)
+config = RunConfiguration(MyModel, until=100, record={"model_data": 10})
 store = run_scenarios(scenarios, config)
 ```
+
+The model doesn't need a `DataCollector` for this. It defines what can be recorded, and `record` says when:
+
+```python
+class MyModel(Model):
+    def __init__(self, scenario):
+        super().__init__(scenario=scenario)
+        ...
+        self.states.track_model("model_data", fields=["gini", "infected"])
+        self.states.track_agents(self.agents, "agent_data", fields=["wealth"])
+```
+
+| `data_collection_period` | `record` |
+|---|---|
+| `-1` (the default), only the end | `{"model_data": "end"}`, or leave out `record` to get the end of all states |
+| `1`, every step | `{"model_data": 1}` |
+| `10`, every 10 steps | `{"model_data": 10}` |
 
 Use `to_pandas` to get an output of all runs in one DataFrame, with the ids and parameters of each run as extra columns. `to_arrow` gives the same as an Arrow table, and `retrieve_output` gives the output of one run.
 
@@ -1004,16 +1023,17 @@ df = store.to_pandas("model_data")
 df.groupby("n_agents")["gini"].mean()
 ```
 
-The output of a run consists of the datasets of its `Recorder`, which `RunConfiguration` expects as `model.data_recorder`. Every run keeps its own types. In the combined table, whole numbers and decimals become decimals, and a column without any value fits every type. Text and numbers in the same column raise a `TypeError`. To return something else, override `extract_output`. It returns a dict of Arrow tables.
+Every run keeps its own types. In the combined table, whole numbers and decimals become decimals, and a column without any value fits every type. Text and numbers in the same column raise a `TypeError`. To return something else, override `extract_output`. It returns a dict of Arrow tables, and `super()` gives the recorded ones.
 
 ```python
 import pyarrow as pa
+import pyarrow.compute as pc
 
 
 class PeakConfiguration(RunConfiguration):
     def extract_output(self, model):
-        infected = model.data_recorder.datasets["model_data"].to_pandas()["infected"]
-        return {"peak": pa.table({"peak": [infected.max()]})}
+        infected = super().extract_output(model)["model_data"]["infected"]
+        return {"peak": pa.table({"peak": [pc.max(infected)]})}
 ```
 
 A run that fails doesn't stop the sweep. You get a warning at the end, and `store.failed()` tells you what went wrong. Use `max_failures` to stop earlier, after a number of failed runs or a fraction of all runs. `run_scenarios` then raises a `TooManyFailuresException` and doesn't return its store. Create the store yourself if you want to keep the results in that case, or when you interrupt a sweep.
@@ -1042,7 +1062,7 @@ with DiskStore.from_directory("results", Scenario) as store:
 
 See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porting a large sweep — `Store` supports distributed execution and partial-failure handling that `batch_run` didn't have. When persisting to disk with `DiskStore`, use a `ProcessPoolExecutor` or run sequentially: thread-backed executors (`ThreadPoolExecutor`) can silently corrupt the output. On a cluster, pass an `mpi4py.futures.MPIPoolExecutor` (launched e.g. with `mpiexec -n 8 python -m mpi4py.futures script.py`) together with a `DiskStore` whose directory is on a filesystem that every rank can reach; workers write their own output and only small references travel back to rank 0. Pairing an MPI executor with the default in-memory store works but warns, because every outcome is then pickled through MPI to rank 0. Pass `durability="fsync"` to `DiskStore` if node crashes are a concern or the filesystem is NFS-style. Use the store as a context manager (`with DiskStore("results") as store:`), or call `store.close()`, so its files are closed when the sweep is done.
 
-- Ref: [PR #3325](https://github.com/mesa/mesa/pull/3325), background in [Issue #3134](https://github.com/mesa/mesa/issues/3134)
+- Ref: [PR #3325](https://github.com/mesa/mesa/pull/3325), background in [Issue #3134](https://github.com/mesa/mesa/issues/3134) and [Issue #5140](https://github.com/mesa/mesa/issues/5140)
 
 ### `mesa.space` removed
 The legacy `mesa.space` module and `agent.pos` are gone. Use `mesa.discrete_space` for grid and network models.

@@ -37,6 +37,7 @@ from mesa.experimental.scenarios.store import ID_COLUMNS
 from mesa.time.events import Schedule, convert_to_schedule
 
 if TYPE_CHECKING:
+    from mesa.experimental.data_collection.baserecorder import BaseRecorder
     from mesa.model import Model
 
 __all__ = [
@@ -494,21 +495,14 @@ class TableState(BaseState):
     schedule. Recorders have copied the table by then, and nothing has happened
     yet at the new time.
 
-    To record every row once, as for trades or deaths, clear the table at the same
-    times as it is recorded. So use the same schedule for both. If it is recorded
-    more often, rows are recorded again. If it is recorded less often, or at other
-    times, rows are cleared before they are recorded.
-
-    Without a ``start``, a schedule starts when you use it. So if you make the table
-    in ``__init__`` and only start recording it later, give the schedule a ``start``.
-    Otherwise the two have different times.
+    To record every row once, as for trades or deaths, record the table with
+    ``schedule="all"``. It is then recorded each time before it is cleared, by hand or
+    by the schedule, and when the run is stopped. With an interval or a ``Schedule``, a
+    recording holds the rows that are in the table at that time. Use that for a table
+    with a current situation, such as the open orders.
 
     If the interval is a function, it is called with the model and the time at which
     the table is cleared. Use that time and not ``model.time``, which can be earlier.
-
-    A table that is cleared by hand should be recorded by hand as well, with
-    ``schedule=None``. With a schedule, the recorder can record the same time again
-    after the table was cleared, and then replaces the rows by an empty table.
 
     The type of each field is fixed by the schema, or else by the first row in
     which the field has a value. A row that doesn't fit raises when it is added.
@@ -517,10 +511,9 @@ class TableState(BaseState):
         name: the name of the state
         fields: string or list of strings specifying the columns
         clear_schedule: the :class:`~mesa.time.Schedule` for clearing the table, or
-            None to keep the rows until the model removes them. With None, every
-            recording holds the whole table again, so use a schedule for events such
-            as trades or deaths. If you only need an interval, give the number. It
-            has no default, because either choice gives wrong data for some tables.
+            None to keep the rows until the model removes them. Use a schedule for
+            events such as trades or deaths, so the table doesn't keep growing. If you
+            only need an interval, give the number.
         schema: the types of the fields, see :class:`BaseState`
 
     Examples:
@@ -529,27 +522,14 @@ class TableState(BaseState):
             deaths = model.states.track_table(
                 "deaths", fields=["agent_id", "cause"], clear_schedule=1
             )
-            recorder.record(deaths)
+            recorder.record(deaths, schedule="all")
 
-        Record every week, from time 30. Use the same schedule for clearing and
-        recording::
+        Record the open orders every 5 time units::
 
-            weekly = Schedule(interval=7, start=30)
-            arrivals = model.states.track_table(
-                "arrivals", fields="nr", clear_schedule=weekly
+            orders = model.states.track_table(
+                "orders", fields=["buyer", "price"], clear_schedule=None
             )
-            recorder.record(arrivals, schedule=weekly)
-
-        Also record the rows since the last recording when the run stops::
-
-            class MyModel(Model):
-                def __init__(self):
-                    super().__init__()
-                    self.recorder = Recorder(self)
-                    self.observe("model", ModelSignals.RUN_ENDED, self.record_end)
-
-                def record_end(self, signal):
-                    self.recorder.record_now()
+            recorder.record(orders, schedule=5)
 
     """
 
@@ -570,6 +550,8 @@ class TableState(BaseState):
         self.clear_schedule = clear_schedule
         # The first time of the schedule that model time has not moved past
         self._next_clear = ScheduleTime(0, None)
+        # The recorders, with the name of the dataset, that record every row
+        self._recorded_by: list[tuple[BaseRecorder, str]] = []
 
     def add_row(self, row: dict[str, Any]):
         """Add a row to the table.
@@ -644,24 +626,14 @@ class TableState(BaseState):
 
         """
         self._check_closed()
+        self._clear()
+
+    def _clear(self, time: float | None = None) -> None:
+        """Remove all rows, at the given time of the schedule or else now."""
+        if self.rows:
+            for recorder, name in self._recorded_by:
+                recorder._record_before_clear(name, time)
         self.rows.clear()
-
-    def take_snapshot(self, time: float) -> Snapshot:
-        """Return a snapshot of the rows in the table at the given time.
-
-        Args:
-            time: the time of the snapshot. If the table will be cleared before
-                this time, the snapshot is empty. A recorder uses this when several
-                recording times come before the next event.
-
-        Raises:
-            RuntimeError: if the state has been closed
-
-        """
-        if self._is_cleared_before(time):
-            self._check_closed()
-            return self._build_snapshot(time, dict.fromkeys(self.fields, ()))
-        return super().take_snapshot(time)
 
     def _collect_columns(self) -> dict[str, Any]:
         return {field: [row[field] for row in self.rows] for field in self.fields}
@@ -862,7 +834,7 @@ class StateRegistry:
         # If an interval is a function that raises, no table has lost its rows yet
         next_clears = [table._find_next_clear(self.model, new_time) for table in due]
         for table, next_clear in zip(due, next_clears, strict=True):
-            table.clear()
+            table._clear(table._next_clear.time)
             table._next_clear = next_clear
 
     def track_agents(

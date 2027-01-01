@@ -653,7 +653,7 @@ def test_table_is_not_cleared_at_the_end_of_a_run():
 
 
 def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
-    """Without a start, clearing and recording both begin at the current time."""
+    """Without a start, clearing begins at the current time."""
 
     class Counter(Model):
         def step(self):
@@ -663,7 +663,7 @@ def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
     model = Counter(rng=1)
     model.run_until(7)
     table = model.states.track_table("table", fields="added", clear_schedule=5)
-    dataset = Recorder(model).record(table, schedule=5)
+    dataset = Recorder(model).record(table, schedule="all")
     model.run_until(20)
 
     rows = dataset.to_pandas()
