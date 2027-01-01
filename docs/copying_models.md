@@ -10,7 +10,7 @@ Sometimes you want to go on from the same moment in different ways, for example 
 
 Mesa's own components support `copy.deepcopy` between runs, so after `run_for` or `run_until` has returned, unless their documentation says otherwise. For experimental features we try, but it can break. `pickle` is not covered.
 
-Whether your whole model copies correctly also depends on your own code, and mistakes often give no error. So check it once: run only the copy, and see that the original hasn't changed. Then run the original equally far, and see that both are the same.
+Whether your whole model copies correctly also depends on your own code, and mistakes often give no error. So check it once: run only the copy, and see that the original hasn't changed. Then run the original equally far, and see that both are the same. Run both to the end, or at least past the last event that you planned, because a mistake in a policy at time 50 doesn't show at time 25.
 
 ## What does a change do?
 
@@ -60,7 +60,7 @@ Don't replace the generators, as in `future.random = random.Random(seed)`. Cells
 - **Use methods, not lambdas or local functions that use the model.** Those still refer to the original model, so in a copy they change the original. A method, such as in `model.schedule_event(model.start_policy, at=50)`, works on the copy.
 - **Use `mesa.utils.WeakRef` instead of `weakref.ref`.** A `weakref.ref` to an agent still points to the agent in the original model.
 - **Keep agents in the model, not in a global variable.** A global list isn't copied, so the copy uses the agents of the original.
-- **New random numbers don't change what was already drawn.** An event that is already scheduled happens at the same time in every copy. An agent or space with its own generator also needs new numbers, and so do generators made with `model.rng.spawn()`, even if you make them after reseeding.
+- **New random numbers don't change what was already drawn.** An event that is already scheduled happens at the same time in every copy. An agent or space with its own generator also needs new numbers, and so do generators made with `model.rng.spawn()`, even if you make them after reseeding. If all copies end the same, your model may have drawn everything at the start. Then draw the values that are still unknown again in each copy.
 - **Don't copy halfway through a step.** The agents that haven't acted yet skip that step in the copy.
 - **Keep a `Recorder` as an attribute of the model.** Otherwise the data of the copy isn't recorded. Don't copy a model that records to a file or database: both would write to the same file, and a `SQLRecorder` can't be copied.
 - **A `RecursionError`** can occur if many agents refer to each other. Raise the limit with `sys.setrecursionlimit` before you copy.

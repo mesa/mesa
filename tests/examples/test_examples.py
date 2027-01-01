@@ -425,6 +425,7 @@ def agent_states(model):
             type(agent).__name__,
             agent.unique_id,
             str(getattr(agent, "position", None)),
+            getattr(getattr(agent, "cell", None), "coordinate", None),
             tuple(
                 sorted(
                     (name, value)
