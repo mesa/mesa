@@ -44,6 +44,9 @@ class CellCollection[T: Cell](Sequence[T]):
         random (Random) : The random number generator
 
     Notes:
+        ``in`` looks for a cell, not a coordinate. To check whether a coordinate is
+        nearby, use ``grid[2, 2] in cell.neighborhood``.
+
         A `UserWarning` is issued if `random=None`. You can resolve this warning by explicitly
         passing a random number generator. In most cases, this will be the seeded random number
         generator in the model. So, you would do `random=self.random` in a `Model` or `Agent` instance.
