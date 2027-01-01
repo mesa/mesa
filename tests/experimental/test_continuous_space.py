@@ -874,6 +874,29 @@ def test_agent_repr_leaves_out_the_space():
     assert repr(agent) == "<ContinuousSpaceAgent id=1>"
 
 
+def test_creating_an_agent_skips_an_overridden_position_setter():
+    """A subclass can override the setter, and use the old position in it."""
+
+    class Walker(ContinuousSpaceAgent):
+        travelled = 0
+
+        @property
+        def position(self):
+            return ContinuousSpaceAgent.position.fget(self)
+
+        @position.setter
+        def position(self, value):
+            self.travelled += np.linalg.norm(value - self.position)
+            ContinuousSpaceAgent.position.fset(self, value)
+
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    walker = Walker(model, space, position=[1, 1])
+    walker.position = [4, 5]
+
+    assert walker.travelled == 5
+
+
 def test_torus_position_is_wrapped_when_the_agent_is_created():
     """On a torus a position outside the bounds wraps, as the setter does."""
     model = Model(rng=42)

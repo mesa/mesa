@@ -67,7 +67,8 @@ class ContinuousSpaceAgent(Agent):
         position = space._check_point(position)
         super().__init__(model)
         self.space: ContinuousSpace = space
-        self.position = position
+        # Not self.position: a subclass may override the setter
+        ContinuousSpaceAgent.position.fset(self, position)
 
     def remove(self) -> None:
         """Remove and delete the agent from the model and continuous space."""
