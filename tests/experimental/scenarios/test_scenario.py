@@ -26,6 +26,8 @@ def test_scenario():
     assert scenario.scenario_id == 0
     assert scenario.a == 1
     assert len(scenario) == 3
+    assert "a" in scenario
+    assert "rng" not in scenario
     assert isinstance(scenario.rng, np.random.Generator)
 
     d = scenario.to_dict()

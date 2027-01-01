@@ -177,6 +177,22 @@ def test_network_directed_remove_cell():
         grid.remove_cell(NetworkCell(5, random=random.Random(42)))
 
 
+@pytest.mark.parametrize(
+    ("make_space", "coordinate", "missing"),
+    [
+        (lambda: OrthogonalMooreGrid((3, 3), random=random.Random(42)), (2, 2), (3, 3)),
+        (lambda: Network(nx.path_graph(3), random=random.Random(42)), 2, 3),
+    ],
+)
+def test_space_contains(make_space, coordinate, missing):
+    """A space contains its own cells and their coordinates."""
+    space = make_space()
+    assert coordinate in space
+    assert space[coordinate] in space
+    assert missing not in space
+    assert make_space()[coordinate] not in space  # the same place in another space
+
+
 def test_network_directed_connections():
     """add_connection and remove_connection on a directed Network are one-way."""
     grid = Network(nx.DiGraph([(0, 1)]), random=random.Random(42))
