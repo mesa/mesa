@@ -145,6 +145,7 @@ def test_continuous_space_dimensions_are_read_only():
     ):
         for name, index, value in (
             ("dimensions", (0, 1), 20.0),
+            ("bounds", (0, 1), 20.0),
             ("size", 0, 5.0),
             ("center", 0, 999.0),
         ):

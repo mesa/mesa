@@ -314,6 +314,35 @@ def test_hex_grid_finds_cell_at_points_inside_edge_cells(dimensions):
             assert grid.find_nearest_cell(point) is cell
 
 
+@pytest.mark.parametrize(
+    "grid",
+    [
+        OrthogonalMooreGrid(
+            (6, 4), cell_size=(0.5, 4), origin=(-10, 7), random=random.Random(42)
+        ),
+        HexGrid((5, 4), random=random.Random(42)),
+        HexGrid((5, 1), random=random.Random(42)),
+    ],
+)
+def test_grid_bounds_are_where_lookups_stop(grid):
+    """There is a cell at every corner of the bounds, and none just outside."""
+    lower, upper = grid.bounds.T
+    for corner in (lower, upper):
+        grid.find_nearest_cell(corner)
+    for axis in np.eye(2) * 0.01:
+        for point in (lower - axis, upper + axis):
+            with pytest.raises(ValueError, match="outside grid bounds"):
+                grid.find_nearest_cell(point)
+
+
+def test_torus_hex_grid_wraps_at_its_bounds():
+    """Moving by the size of the bounds leads back to the same cell."""
+    grid = HexGrid((6, 4), torus=True, random=random.Random(42))
+    lower, upper = grid.bounds.T
+    for cell in grid.all_cells:
+        assert grid.find_nearest_cell(cell.position + upper - lower) is cell
+
+
 @pytest.mark.parametrize("torus", [False, True])
 def test_hex_grid_positions_match_connections(torus):
     """Hexagons that touch (centres sqrt(3) apart) must be connected cells."""

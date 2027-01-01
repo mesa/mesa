@@ -254,21 +254,12 @@ def _is_grid(space) -> bool:
 def _bounds(space) -> list[tuple[float, float]] | None:
     """Return the lower and upper bound of a space along each axis, if it has them.
 
-    A space that isn't a grid has them if its ``dimensions`` is an array with a
-    lower and upper bound per axis, as in ContinuousSpace. Plain floats, since this
-    runs whenever an agent first joins and numpy is many times slower for a handful
-    of values.
+    Not for a HexGrid, because its hexagons always stick out of a space that starts
+    at zero. Plain floats, since this runs whenever an agent first joins and numpy is
+    many times slower for a handful of values.
     """
-    if _is_grid(space):
-        origin, cell_size = space._mapping
-        return [
-            (o, o + n * s)
-            for o, s, n in zip(origin, cell_size, space.dimensions, strict=True)
-        ]
-    dimensions = getattr(space, "dimensions", None)
-    if isinstance(dimensions, np.ndarray) and dimensions.ndim == 2:
-        return [(low, high) for low, high in dimensions.tolist()]
-    return None
+    bounds = None if isinstance(space, HexGrid) else getattr(space, "bounds", None)
+    return None if bounds is None else np.asarray(bounds).tolist()
 
 
 def _leave(agent: Agent, followers) -> None:

@@ -319,6 +319,8 @@ class Grid(DiscreteSpace[T]):
         self._mapping = (origins, sizes)
         self._cell_size = np.array(sizes)
         self._origin = np.array(origins)
+        upper = self._origin + self._cell_size * self.dimensions
+        self._bounds = np.column_stack((self._origin, upper))
         self._freeze_mapping()
 
     def _freeze_mapping(self) -> None:
@@ -326,6 +328,7 @@ class Grid(DiscreteSpace[T]):
         # away from the cells that find_nearest_cell returns
         self._cell_size.flags.writeable = False
         self._origin.flags.writeable = False
+        self._bounds.flags.writeable = False
 
     @property
     def cell_size(self) -> np.ndarray:
@@ -336,6 +339,14 @@ class Grid(DiscreteSpace[T]):
     def origin(self) -> np.ndarray:
         """The position of the corner of cell (0, 0, ...) (read-only)."""
         return self._origin
+
+    @property
+    def bounds(self) -> np.ndarray:
+        """The lower and upper bound of the grid along each axis (read-only).
+
+        For two dimensions, this is ``[[x_min, x_max], [y_min, y_max]]``.
+        """
+        return self._bounds
 
     def find_nearest_cell(self, position: np.ndarray) -> T:
         """Find the cell containing the given position.
@@ -687,6 +698,16 @@ class HexGrid(Grid[T]):
         boxsize = (self.dimensions[0] * math.sqrt(3), self.dimensions[1] * 1.5)
         self._kdtree = KDTree(positions, boxsize=boxsize if self.torus else None)
 
+        if self.torus:
+            self._bounds = np.array([[0.0, boxsize[0]], [0.0, boxsize[1]]])
+        else:
+            # Cell centers start at y = 0 and, on odd rows, x = 0, so the
+            # hexagons reach half a cell width left (only if there is an odd
+            # row) and one radius below and above the layout.
+            left = 0.0 if self.dimensions[1] == 1 else -math.sqrt(3) / 2
+            self._bounds = np.array([[left, boxsize[0]], [-1.0, boxsize[1] - 0.5]])
+        self._freeze_mapping()
+
     def find_nearest_cell(self, position: np.ndarray) -> T:
         """Find the hex cell at the given position.
 
@@ -695,28 +716,15 @@ class HexGrid(Grid[T]):
         """
         position = np.asarray(position)
 
-        # Physical extents of the hex layout: cell centers are spaced
-        # sqrt(3) apart horizontally and 1.5 apart vertically (see
-        # _init_hex_geometry), matching the torus wrapping below.
-        cell_sizes = (math.sqrt(3), 1.5)
-        extents = (
-            self.dimensions[0] * cell_sizes[0],
-            self.dimensions[1] * cell_sizes[1],
-        )
-
+        bounds = self._bounds.tolist()
         if self.torus:
-            position = np.array([position[0] % extents[0], position[1] % extents[1]])
+            (_, width), (_, height) = bounds
+            position = np.array([position[0] % width, position[1] % height])
         else:
-            # Cell centers start at y = 0 and, on odd rows, x = 0, so the
-            # hexagons reach half a cell width left (only if there is an odd
-            # row) and one radius below and above the layout.
-            lower = (
-                0.0 if self.dimensions[1] == 1 else -cell_sizes[0] / 2,
-                -1.0,
-            )
-            upper = (extents[0], extents[1] - cell_sizes[1] + 1.0)
-            for value, low, high, size in zip(
-                position, lower, upper, cell_sizes, strict=True
+            # Cell centers are this far apart, see _init_hex_geometry
+            cell_sizes = (math.sqrt(3), 1.5)
+            for value, (low, high), size in zip(
+                position, bounds, cell_sizes, strict=True
             ):
                 # Like Grid.find_nearest_cell, a position within a
                 # billionth of a cell past an edge counts as on it.

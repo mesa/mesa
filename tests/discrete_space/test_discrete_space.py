@@ -2180,11 +2180,18 @@ def test_grid_dimensions_are_read_only(method) -> None:
 
 
 @pytest.mark.parametrize("method", ["deepcopy", "pickle"])
-def test_voronoi_bounds_remain_read_only(method) -> None:
+@pytest.mark.parametrize(
+    "grid",
+    [
+        VoronoiGrid(
+            _VORONOI_CENTROIDS, random=random.Random(42), bounds=[[0, 2], [0, 2]]
+        ),
+        OrthogonalMooreGrid((2, 2), random=random.Random(42)),
+        HexGrid((2, 2), random=random.Random(42)),
+    ],
+)
+def test_bounds_remain_read_only(grid, method) -> None:
     """Copying or pickling a grid preserves its read-only bounds."""
-    grid = VoronoiGrid(
-        _VORONOI_CENTROIDS, random=random.Random(42), bounds=[[0, 2], [0, 2]]
-    )
     assert not grid.bounds.flags.writeable
     if method == "deepcopy":
         restored = copy.deepcopy(grid)

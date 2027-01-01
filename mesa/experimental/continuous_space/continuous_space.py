@@ -24,6 +24,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     """Continuous space where each agent can have an arbitrary position."""
 
     @property
+    def bounds(self) -> np.ndarray:
+        """The lower and upper bound along each axis, the same as ``dimensions``."""
+        return self.dimensions
+
+    @property
     def x_min(self):  # noqa: D102
         # compatibility with solara_viz
         return self.dimensions[0, 0]
