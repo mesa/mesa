@@ -56,7 +56,6 @@ Don't replace the generators, as in `future.random = random.Random(seed)`. Cells
 
 ## What to watch out for
 
-- **Don't pick the best copy afterwards.** If you try three policies on copies and keep the best one for each run, you use knowledge of the future that nobody has when they decide. Choose with a rule that only uses what is known at that moment, and test it with other seeds.
 - **Use methods, not lambdas or local functions that use the model.** Those still refer to the original model, so in a copy they change the original. A method, such as in `model.schedule_event(model.start_policy, at=50)`, works on the copy.
 - **Use `mesa.utils.WeakRef` instead of `weakref.ref`.** A `weakref.ref` to an agent still points to the agent in the original model.
 - **Keep agents in the model, not in a global variable.** A global list isn't copied, so the copy uses the agents of the original.
