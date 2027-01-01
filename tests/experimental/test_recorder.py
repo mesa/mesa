@@ -66,6 +66,9 @@ class MockModel(Model):
 
         self.states.track_agents(agents, "agent_data", fields=["value"])
 
+    def step(self):
+        """Do nothing, so time moves by one time unit at a time."""
+
 
 RECORDERS = [Recorder, JSONRecorder, ParquetRecorder, SQLRecorder]
 
@@ -1277,10 +1280,11 @@ def test_continuous_value_recorded_at_its_own_time():
         def charge(self):
             return self.energy.value
 
-    model = Model()
+    model = MockModel()
     Battery(model)
     recorder = Recorder(model)
-    recorder.record(model.states.track_agents(model.agents, "charge", "charge"))
+    batteries = model.agents_by_type[Battery]
+    recorder.record(model.states.track_agents(batteries, "charge", "charge"))
     model.run_for(3)
     model.stop()
 
@@ -1294,7 +1298,6 @@ def test_continuous_value_as_field_needs_no_events():
     from mesa.experimental.continuous_values import ContinuousValue  # noqa: PLC0415
 
     model = Model()
-    model._default_schedule.pause()  # only the event scheduled here
     battery, empty = Agent(model), Agent(model)
     battery.charge, empty.charge = ContinuousValue(battery, 100, rate=-1), None
 
@@ -1722,7 +1725,7 @@ def test_events_at_any_time_are_recorded_once(interval):
 @pytest.mark.parametrize("handler_first", [False, True])
 def test_row_added_when_time_changes_is_kept(handler_first):
     """The table is cleared before any handler of the time change is called."""
-    model = Model(rng=1)
+    model = MockModel()
 
     class Handler:
         def on_time(self, signal):

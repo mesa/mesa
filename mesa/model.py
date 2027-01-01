@@ -223,15 +223,16 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.rng: np.random.Generator = copy.deepcopy(scenario.rng)
         self.random = random.Random(scenario._stdlib_seed)
 
-        # Store user's step method and create the default step schedule.
-        # Uses EventGenerator to schedule _do_step every 1.0 time units.
+        # Only run a step every time unit if the model defines one. Comparing the
+        # functions also finds a step assigned before super().__init__().
         self._user_step = self.step
-        self._default_schedule: EventGenerator = EventGenerator(
-            self,
-            self._user_step,
-            Schedule(interval=1.0, start=1.0),
-            priority=Priority.HIGH,
-        )._start()
+        if getattr(self._user_step, "__func__", None) is not Model.step:
+            EventGenerator(
+                self,
+                self._user_step,
+                Schedule(interval=1.0, start=1.0),
+                priority=Priority.HIGH,
+            )._start()
         # Without this, `for _ in range(100): model.step()` would run without an error,
         # but time wouldn't move and no other events would run
         self.step = self._called_step
@@ -564,7 +565,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.notify("agents", ModelSignals.AGENT_REMOVED, args=(agent,))
 
     def step(self) -> None:
-        """A single step. Fill in here."""
+        """A single step, which runs every time unit if your model defines it."""
 
     def stop(self) -> None:
         """End the run for good and leave the model readable.

@@ -182,7 +182,7 @@ def test_subscribers_can_not_be_set(subscribers):
         model.subscribers = subscribers
 
     model.run_for(2)
-    assert handler.call_count == 2
+    handler.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -201,7 +201,7 @@ def test_model_with_an_observable_called_subscribers(kind, value):
     model.subscribers = value
     model.run_for(2)
 
-    assert handler.call_count == 2
+    handler.assert_called_once()
     assert model.subscribers == value
 
 

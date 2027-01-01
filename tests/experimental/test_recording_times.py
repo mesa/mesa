@@ -107,7 +107,6 @@ class Jumper(Model):
     def __init__(self, times):
         """Initialize the model."""
         super().__init__(rng=1)
-        self._default_schedule.pause()  # only the events scheduled here
         self.value = 0
         self.states.track_model("state", fields=["value"])
         for time in times:
@@ -165,7 +164,6 @@ def test_without_repeats_a_pause_adds_no_row(pauses):
 def test_without_repeats_a_continuous_value_is_recorded_while_it_changes():
     """A ContinuousValue also changes between events, as long as it has a rate."""
     model = Model()
-    model._default_schedule.pause()  # only the event scheduled here
     model.charge = ContinuousValue(model, 100, rate=-1)
 
     def stop_charge():
@@ -249,7 +247,6 @@ def test_table_over_several_recording_times(clear_schedule, expected):
     for the times before the table is cleared.
     """
     model = Model(rng=1)
-    model._default_schedule.pause()
     table = model.states.track_table("events", "what", clear_schedule=clear_schedule)
 
     def add():
@@ -269,7 +266,6 @@ class Drifter(Model):
     def __init__(self):
         """Initialize the model."""
         super().__init__(rng=1)
-        self._default_schedule.pause()
         self.value = 0
         self.states.track_model("state", fields=["value"])
         self.schedule_event(self.tick, after=0.1)
@@ -376,7 +372,6 @@ def test_monthly_recording_does_not_depend_on_the_events(event_times, pauses):
 def test_table_with_an_interval_function_is_recorded_once():
     """The same function for clearing and recording gives every row once."""
     model = Model(rng=1)
-    model._default_schedule.pause()
     schedule = Schedule(interval=find_interval)
     table = model.states.track_table("events", "at", clear_schedule=schedule)
     dataset = Recorder(model).record(table, schedule=schedule)

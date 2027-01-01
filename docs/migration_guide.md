@@ -656,6 +656,22 @@ While the model runs, `step()` is now an ordinary method. An event can call it, 
 
 - Ref: [Discussion #4977](https://github.com/mesa/mesa/discussions/4977)
 
+### A model without `step()` has no default step
+Mesa now only runs a step every time unit if your model has a `step()` method. Before, a model without one ran an empty step. If your model only uses events, time now moves directly from one event to the next, which can be much faster.
+
+Models that define or inherit a `step()` don't change. In a model without one, check two things:
+
+- **Handlers of `TIME_ADVANCING` and the time change** are now only called when time moves to the next event or the end of the run, and not every time unit. A handler that stops the model at time 10 can therefore be too late. Use an event for that, such as `self.schedule_event(self.stop, at=10)`.
+- **A recorded property that depends on the time**, such as one that uses `model.time` or the `value` of a `ContinuousValue`, can give an old value. The recorder reads it after the last event, and not at the recording time. Record the `ContinuousValue` itself instead.
+
+If something has to happen every time unit, define `step()` or schedule it:
+
+```python
+self.schedule_recurring(self.update, Schedule(interval=1))
+```
+
+- Ref: [Discussion #4977](https://github.com/mesa/mesa/discussions/4977)
+
 ### `model.data_registry` is now `model.states`
 The experimental data collection has new names. `model.data_registry` is now `model.states`, and `track_model` no longer takes the model. `DataRecorder` is now `Recorder`, `JSONDataRecorder` is `JSONRecorder`, and so on. You now start a recording with `recorder.record`. It returns a dataset, and that is where you get the data from.
 
