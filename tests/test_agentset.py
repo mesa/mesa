@@ -137,7 +137,7 @@ def test_agentset_sort(set_class, key):
     """Agents are sorted by an attribute or a function."""
     _, agents, agentset = _make_set(set_class)
     assert list(agentset.sort(key, ascending=False)) == agents[::-1]
-    assert list(agentset.shuffle().sort(key, ascending=True)) == agents
+    assert list(agentset.shuffle().sort(key)) == agents
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,21 @@ Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-clas
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
+### `AgentSet.sort` sorts from low to high by default
+`sort` now has `ascending=True` as its default, like `sorted` in Python and `sort_values` in pandas. It used to sort from high to low. **Code that doesn't pass `ascending` gets the opposite order, without an error.** Add `ascending=False` to keep the old order:
+
+```python
+# Old
+richest_first = model.agents.sort("wealth")
+
+# New
+richest_first = model.agents.sort("wealth", ascending=False)
+```
+
+This also changes who acts first in `agents.sort(...).do("step")`. Calls that already pass `ascending` don't change.
+
+- Ref: [PR #5465](https://github.com/mesa/mesa/pull/5465)
+
 ### `schedule_recurring` requires `schedule` as a keyword
 You now always give the schedule and the priority of a recurring event by name, just like `at` and `after` in `schedule_event`. If you only need an interval, you can give a number. In Mesa 3.5, you can already use the keywords, but not the number.
 
