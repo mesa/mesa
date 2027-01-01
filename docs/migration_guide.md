@@ -36,6 +36,28 @@ model.schedule_recurring(func, schedule=5, priority=Priority.LOW)
 
 - Ref: [PR #5446](https://github.com/mesa/mesa/pull/5446)
 
+### `AgentSet.to_list()` removed, and indexing stays
+
+In Mesa 3.5 we said that indexing an `AgentSet` would be removed in 4.0, and that you should use `to_list()`. We changed our minds: indexing stays, and it's now fast. `to_list()` is removed instead, because `list(agents)` does the same:
+
+```python
+# Old
+first_agent = model.agents.to_list()[0]
+other = self.random.choice(model.agents.to_list())
+agent_list = model.agents.to_list()
+
+# New
+first_agent = model.agents[0]
+other = self.random.choice(model.agents)
+agent_list = list(model.agents)
+```
+
+An index is a position and not the `unique_id` of an agent. After agents are removed or reordered, another agent can have that position, so keep a reference to an agent that you need again later.
+
+If you add or remove agents in the same loop, make a list first, with `list(model.agents)`. Otherwise, the first index after each change is slow.
+
+- Ref: [PR #5461](https://github.com/mesa/mesa/pull/5461)
+
 ### `model.agents` can't be changed directly
 
 Adding or removing agents in `model.agents` or `model.agents_by_type` directly now raises a `TypeError`. Before, only that one set changed, so the two could hold different agents. This includes `add`, `discard`, `remove`, `clear`, and `select(..., inplace=True)`:
@@ -1262,28 +1284,7 @@ Mesa 3.5 doesn't introduce any breaking changes. Mesa 4 will clean up many depre
 * Ref: [Discussion #2921](https://github.com/mesa/mesa/discussions/2921), [PR #3266](https://github.com/projectmesa/mesa/pull/3266)
 
 ### AgentSet sequence behavior
-The Sequence behavior (indexing and slicing) on `AgentSet` is deprecated and will be removed in Mesa 4.0. Use the new `to_list()` method instead.
-
-```python
-# Old (deprecated)
-first_agent = model.agents[0]
-some_agents = model.agents[1:5]
-last_agent = model.agents[-1]
-
-# New
-first_agent = model.agents.to_list()[0]
-some_agents = model.agents.to_list()[1:5]
-last_agent = model.agents.to_list()[-1]
-```
-
-For multiple list operations, convert once and reuse:
-
-```python
-agent_list = model.agents.to_list()
-first = agent_list[0]
-last = agent_list[-1]
-subset = agent_list[2:8]
-```
+Mesa 3.5 deprecated indexing and slicing an `AgentSet`, and added `to_list()` to use instead. Mesa 4.0 [reverses this](#agentset-to-list-removed-and-indexing-stays), so you don't need to change code that uses an index.
 
 - Ref: [PR #3208](https://github.com/mesa/mesa/pull/3208)
 
