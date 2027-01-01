@@ -589,7 +589,6 @@ def test_table_cannot_be_cleared_from_a_time_in_the_past():
 def _run_clock(schedule, times, until):
     """Return which rows are in a table at each time at which one is added."""
     model = Model(rng=1)
-    model._default_schedule.pause()
     seen = []
     table = model.states.track_table("table", "added", clear_schedule=schedule)
 

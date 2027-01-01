@@ -578,8 +578,7 @@ def test_time_advancing_is_sent_before_time_changes():
         model.schedule_event(record_time, at=t)
     model.run_until(3.0)
 
-    # the default step adds events at 1, 2 and 3
-    assert seen == [(0.0, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 3.0)]
+    assert seen == [(0.0, 0.5), (0.5, 2.0), (2.0, 3.0)]
     assert ran == [0.5, 0.5, 2.0]
     assert model.time == 3.0
 
@@ -668,6 +667,22 @@ def test_step_can_be_scheduled():
     assert model.stepped_at == [1, 1.5, 2, 3]
 
 
+def test_step_assigned_before_init_runs():
+    """A step that is assigned instead of defined also runs every time unit."""
+    stepped_at = []
+
+    class AssignedStep(Model):
+        def __init__(self):
+            self.step = self.act
+            super().__init__()
+
+        def act(self):
+            stepped_at.append(self.time)
+
+    AssignedStep().run_for(2)
+    assert stepped_at == [1, 2]
+
+
 @pytest.mark.parametrize("call", ["run_for", "run_until"])
 @pytest.mark.parametrize(
     "caller", ["event", "time advancing", "time changed", "end of run"]
@@ -679,7 +694,6 @@ def test_running_model_cannot_be_run_again(caller, call):
     events could run late, twice or not at all, and time could go backwards.
     """
     model = Model()
-    model._default_schedule.pause()  # only the events scheduled here
     ran = []
     refused_at = []
 
@@ -750,7 +764,6 @@ def test_stop_at_the_end_of_a_run_waits_for_the_other_handlers():
     model.observe("time", ObservableSignals.CHANGED, stop)
     model.observe("time", ObservableSignals.CHANGED, on_time)
     model.observe("model", ModelSignals.RUN_ENDED, on_end)
-    model._default_schedule.pause()
     model.run_until(2)
 
     assert calls == [("time", 2.0), ("ended", 2.0)]
@@ -814,7 +827,6 @@ def test_copy_made_while_time_advancing_is_not_locked(method):
 def test_time_advancing_to_end_of_run():
     """Moving to the end of a run is announced."""
     model = Model()
-    model._default_schedule.pause()
     seen = []
 
     def on_advancing(signal):
@@ -850,7 +862,6 @@ def test_agent_removal_callbacks_dedupe():
 def test_stop_from_time_observer_skips_due_event():
     """Calling model.stop() in a time observer prevents the due event from running."""
     model = Model()
-    model._default_schedule.pause()
     ran = []
 
     def on_time_changed(signal):
