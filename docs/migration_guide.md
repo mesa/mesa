@@ -751,10 +751,10 @@ from mesa.time import Schedule
 
 recorder = Recorder(model)
 agent_data = recorder.record(
-    model.states.track_agents(model.agents, "agent_data", "wealth")
+    model.states.track_agents(model.agents, "agent_data", fields="wealth")
 )
 model_data = recorder.record(
-    model.states.track_model("model_data", "gini"),
+    model.states.track_model("model_data", fields="gini"),
     schedule=Schedule(interval=2, start=4),
 )
 ...

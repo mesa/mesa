@@ -15,7 +15,7 @@ closing the registry of states leaves them as they are.
 ``agent.wealth`` reads and writes the agent's cell in that array.
 ``model.agent_tables[MoneyAgent]`` is the table of the class and its
 subclasses, to read and write a column for all agents at once, and
-``model.states.track_agents_numpy(MoneyAgent, "wealth", "wealth")`` gives a state
+``model.states.track_agents_numpy(MoneyAgent, "wealth", fields="wealth")`` gives a state
 with the columns, which a recorder can record.
 
 Nothing is installed on or removed from the agent class at run time: the class

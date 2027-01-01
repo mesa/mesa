@@ -52,10 +52,10 @@ class BoltzmannWealth(Model):
 
         self.recorder = Recorder(self)
         self.recorder.record(
-            self.states.track_agents(self.agents, "agent_data", "wealth")
+            self.states.track_agents(self.agents, "agent_data", fields="wealth")
         )
         self.recorder.record(
-            self.states.track_model("model_data", "gini"),
+            self.states.track_model("model_data", fields="gini"),
             schedule=Schedule(interval=2, start=4),
         )
 
