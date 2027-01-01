@@ -19,7 +19,7 @@ from solara.widgets import VegaLite
 
 import mesa
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 from mesa.visualization import command_console, make_plot_component
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend

@@ -112,7 +112,7 @@ model2 = Model(rng=first_generator)
 model3 = Model(rng=second_generator)
 ```
 
-`scenario.spawn_replications(n)` (experimental) does the same for you: create
+`scenario.spawn_replications(n)` does the same for you: create
 a scenario with an integer seed and pass each child from
 `scenario.spawn_replications(n)` to a separate model.
 

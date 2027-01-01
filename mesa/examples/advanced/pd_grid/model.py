@@ -4,7 +4,7 @@ from typing import Literal
 import mesa
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.advanced.pd_grid.agents import PDAgent
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 class PrisonersDilemmaScenario(Scenario):

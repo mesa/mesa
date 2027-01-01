@@ -19,8 +19,8 @@ from mesa.agent import Agent
 from mesa.agentset import _HardKeyAgentSet
 from mesa.experimental.data_collection.agent_columns import AgentTables
 from mesa.experimental.data_collection.state import StateRegistry
-from mesa.experimental.scenarios import Scenario
 from mesa.mesa_logging import create_module_logger, method_logger
+from mesa.scenarios import Scenario
 from mesa.signals import (
     HasEmitters,
     ModelSignals,

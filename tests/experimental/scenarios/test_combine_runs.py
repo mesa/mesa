@@ -11,11 +11,11 @@ from mesa.experimental.scenarios import (
     DiskStore,
     InMemoryStore,
     RunConfiguration,
-    Scenario,
     run_scenarios,
 )
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.store import RunId
+from mesa.scenarios import Scenario
 
 
 @pytest.fixture(params=["memory", "disk"])

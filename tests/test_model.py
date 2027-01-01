@@ -9,9 +9,9 @@ import pytest
 
 from mesa.agent import Agent, AgentSet
 from mesa.experimental.data_collection import AgentColumn
-from mesa.experimental.scenarios import Scenario
 from mesa.experimental.signals import computed_property
 from mesa.model import Model
+from mesa.scenarios import Scenario
 from mesa.signals import ModelSignals, ObservableSignals
 from mesa.time import Priority, Schedule
 

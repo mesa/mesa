@@ -5,7 +5,7 @@ import numpy as np
 import mesa
 from mesa.discrete_space import OrthogonalVonNeumannGrid
 from mesa.examples.advanced.sugarscape_g1mt.agents import Trader
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 # Helper Functions
