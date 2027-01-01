@@ -68,9 +68,10 @@ class Cell:
     # space makes for its cells, see DiscreteSpace.__setstate__.
     _restored_cells: ClassVar[dict[Any, Cell] | None] = None
 
-    # The cells with cached neighborhoods. Each space has its own set, on the class
-    # it makes for its cells, so models in different threads don't share one. The
-    # references are weak, so the set doesn't keep the cells or their model alive.
+    # The cells with cached multi-hop (radius > 1) neighborhoods. Each space has
+    # its own set, on the class it makes for its cells, so models in different
+    # threads don't share one. The references are weak, so the set doesn't keep
+    # the cells or their model alive.
     _cells_with_cache: ClassVar[WeakSet[Cell]] = WeakSet()
 
     @property
@@ -240,7 +241,6 @@ class Cell:
         if neighborhood is None:
             neighborhood = self._create_neighborhood(1, False)
             self._neighborhood_radius1 = neighborhood
-            self._cells_with_cache.add(self)
 
         return neighborhood
 
@@ -277,7 +277,8 @@ class Cell:
         except KeyError:
             neighborhood = self._create_neighborhood(radius, include_center)
             self._neighborhood_cache[cache_key] = neighborhood
-            self._cells_with_cache.add(self)
+            if radius > 1:
+                self._cells_with_cache.add(self)
             return neighborhood
 
     def _neighborhood(
@@ -373,16 +374,21 @@ class Cell:
         }
 
     def _clear_cache(self) -> None:
-        """Clear all cached neighborhoods of the space after a topology change.
+        """Clear this cell's radius-1 cache and any cached multi-hop neighborhoods.
 
-        A neighborhood with a larger radius can change by a connection between two
-        other cells, so it isn't enough to clear those of this cell.
+        A cell's direct (radius=1) neighborhood depends only on its own
+        connections, so untouched cells keep theirs. A neighborhood with
+        radius > 1 can change by a connection between two other cells, so all
+        cached multi-hop neighborhoods in the space are cleared.
         """
+        self._neighborhood_radius1 = None
+        if self._neighborhood_cache:
+            self._neighborhood_cache.pop((1, True), None)
+
         cells = self._cells_with_cache
         if not cells:
             return
 
         for cell in cells:
             cell._neighborhood_cache.clear()
-            cell._neighborhood_radius1 = None
         cells.clear()
