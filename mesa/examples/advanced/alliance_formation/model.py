@@ -35,7 +35,6 @@ class MultiLevelAllianceModel(mesa.Model):
         self.network = nx.Graph()  # Initialize the network
         self.datacollector = mesa.DataCollector(model_reporters={"Network": "network"})
         self.meta_agents = MetaAgents(self)
-        self.membership_backend = self.meta_agents.backend
 
         # Create Agents
         power = self.rng.normal(scenario.mean, scenario.std_dev, scenario.n)

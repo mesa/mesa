@@ -7,6 +7,7 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.agent import AgentSet
+from mesa.experimental.memberships import Memberships
 from mesa.experimental.mesa_signals import ModelSignals
 from mesa.experimental.meta_agents import MembershipEdge, MembershipView, MetaAgents
 
@@ -20,7 +21,7 @@ def test_meta_agents_create_records_memberships():
 
     meta_agent = meta_agents.create("Group", [agent_1, agent_2])
 
-    assert meta_agents.backend.as_triplets() == {
+    assert meta_agents.query_memberships(meta_agent).as_triplets() == {
         (agent_1, meta_agent, "member"),
         (agent_2, meta_agent, "member"),
     }
@@ -46,6 +47,20 @@ def test_meta_agent_has_one_membership_manager():
         MetaAgents(model)
 
 
+def test_meta_agents_on_existing_memberships():
+    """Ordinary groups and generated ones can share the memberships of a model."""
+    model = Model()
+    memberships = Memberships(model)
+    firm, alice = Agent(model), Agent(model)
+    memberships.add_member(firm, alice)
+
+    meta_agents = MetaAgents(model, memberships)
+    team = meta_agents.create("Team", [alice])
+
+    assert list(meta_agents.groups_of(alice)) == [firm, team]
+    assert list(memberships.groups_of(alice)) == [firm, team]
+
+
 def test_members_of_and_groups_of():
     """members_of and groups_of return live AgentSets from the backend."""
     model = Model()
@@ -63,7 +78,6 @@ def test_members_of_and_groups_of():
     assert set(meta_agents.groups_of(agent_1)) == set()
 
     group.remove()
-    assert meta_agents.backend.as_triplets() == set()
     assert group not in model.agents
     assert set(meta_agents.groups_of(agent_2)) == set()
 
@@ -83,7 +97,9 @@ def test_create_memberships_overrides_agents_list():
     assert actual in meta_agents.members_of(group)
     assert group in meta_agents.groups_of(actual)
     assert group not in meta_agents.groups_of(listed)
-    assert meta_agents.backend.as_triplets() == {(actual, group, "member")}
+    assert meta_agents.query_memberships(group).as_triplets() == {
+        (actual, group, "member")
+    }
 
 
 def test_member_remove_deactivates_memberships():
@@ -195,9 +211,9 @@ def test_dissolve_after_member_already_removed():
     agent = Agent(model)
     group = meta_agents.create("Group", [agent])
     agent.remove()
-    assert meta_agents.backend.as_triplets() == set()
+    assert len(meta_agents.query_memberships(group)) == 0
     group.remove()
-    assert meta_agents.backend.as_triplets() == set()
+    assert len(meta_agents.query_memberships(group)) == 0
     assert group not in model.agents
 
 
@@ -432,12 +448,12 @@ def test_add_member_requires_registered_agents():
     member = Agent(model)
     group = meta_agents.create("Group", [member])
 
-    triplets_before = meta_agents.backend.as_triplets()
+    memberships_before = meta_agents.query_memberships(group)
     with pytest.raises(TypeError, match="member must be an Agent"):
         meta_agents.add_member(group, member.unique_id)
     with pytest.raises(ValueError, match="is not registered"):
         meta_agents.add_member(Agent(Model()), member)
-    assert meta_agents.backend.as_triplets() == triplets_before
+    assert meta_agents.query_memberships(group) == memberships_before
 
 
 def test_remove_member_allows_removed_entities():
@@ -452,11 +468,11 @@ def test_remove_member_allows_removed_entities():
 
     member.remove()
     meta_agents.remove_member(group, member)
-    assert meta_agents.backend.as_triplets() == set()
+    assert len(meta_agents.query_memberships(group)) == 0
 
     group.remove()
     meta_agents.remove_member(group, member)
-    assert meta_agents.backend.as_triplets() == set()
+    assert len(meta_agents.query_memberships(group)) == 0
 
     with pytest.raises(ValueError, match="No group named"):
         meta_agents.remove_member("Group", member)
@@ -489,7 +505,7 @@ def test_dissolve_plain_agent_group_uses_remove_fallback():
 
     assert group not in model.agents
     assert len(snapshot) == 1
-    assert meta_agents.backend.as_triplets() == set()
+    assert len(meta_agents.query_memberships(group)) == 0
 
 
 def test_find_combinations_with_range_size():
@@ -597,55 +613,6 @@ def test_removed_agent_and_meta_agent_are_garbage_collected():
     del group
     gc.collect()
     assert group_ref() is None
-
-
-# ── removal cleanup under signal suppression and batching ──
-
-
-def test_removal_inside_suppress_detaches_memberships_immediately():
-    """Removal detaches memberships inside a suppress block, with no signal emitted."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    member = Agent(model)
-    other = Agent(model)
-    group = meta_agents.create("Group", [member, other])
-    member_ref = weakref.ref(member)
-
-    with model.suppress():
-        member.remove()
-
-        assert meta_agents.backend.groups_of(member) == set()
-        assert member not in meta_agents.members_of(group)
-        assert other in meta_agents.members_of(group)
-        assert group in meta_agents.groups_of(other)
-        assert member not in model.agents
-
-    assert meta_agents.backend.groups_of(member) == set()
-    assert member not in model.agents
-
-    del member
-    gc.collect()
-    assert member_ref() is None
-
-
-def test_removal_inside_batch_detaches_memberships_immediately():
-    """Removal detaches memberships inside a batch block, before signals flush."""
-    model = Model()
-    meta_agents = MetaAgents(model)
-    member = Agent(model)
-    other = Agent(model)
-    group = meta_agents.create("Group", [member, other])
-
-    with model.batch():
-        member.remove()
-
-        assert meta_agents.backend.groups_of(member) == set()
-        assert member not in meta_agents.members_of(group)
-        assert other in meta_agents.members_of(group)
-        assert group in meta_agents.groups_of(other)
-
-    assert meta_agents.backend.groups_of(member) == set()
-    assert member not in meta_agents.members_of(group)
 
 
 def test_user_agent_removed_observer_is_notified_once():

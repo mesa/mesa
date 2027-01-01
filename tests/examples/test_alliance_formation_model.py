@@ -15,7 +15,7 @@ from mesa.experimental.meta_agents import MetaAgents
 
 
 def test_alliance_model_records_overlapping_memberships(monkeypatch):
-    """The backend should preserve overlap when an agent joins multiple alliances."""
+    """The memberships overlap when an agent joins multiple alliances."""
     model = MultiLevelAllianceModel(
         scenario=AllianceScenario(n=3, mean=0.5, std_dev=0.0, rng=42)
     )
@@ -35,21 +35,11 @@ def test_alliance_model_records_overlapping_memberships(monkeypatch):
 
     model.run_for(1)
 
-    backend = model.membership_backend
-
     assert isinstance(model.meta_agents, MetaAgents)
-    assert backend is model.meta_agents.backend
     groups = model.meta_agents.groups_of(agent_0)
     assert len(groups) == 2
-    assert backend.groups_of(agent_0) == set(groups)
-
-    expected_triplets = set()
-    for agent in agents:
-        for meta in model.meta_agents.groups_of(agent):
-            expected_triplets.add((agent, meta, "member"))
-
-    assert backend.as_triplets() == expected_triplets
-    backend.assert_invariants()
+    for group, partner in zip(groups, (agent_1, agent_2), strict=True):
+        assert list(model.meta_agents.members_of(group)) == [agent_0, partner]
 
 
 def test_alliance_model_forms_higher_level_alliances():

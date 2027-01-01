@@ -27,6 +27,11 @@ includes features for intuitive use, management, and exploration:
          deactivate / dissolve
 ```
 
+The manager adds generated classes, groups by name and nested levels to
+[`Memberships`](memberships). If your groups are ordinary agents with a class of
+their own, you only need `Memberships`. To use both in one model, pass the
+memberships you have: `MetaAgents(model, memberships)`.
+
 Install the membership manager on the model, then create groups and change
 memberships only through `model.meta_agents`.
 
