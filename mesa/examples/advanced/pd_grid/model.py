@@ -39,7 +39,8 @@ class PdGrid(mesa.Model):
 
     def __init__(
         self,
-        scenario: PrisonersDilemmaScenario = PrisonersDilemmaScenario,
+        scenario: PrisonersDilemmaScenario
+        | type[PrisonersDilemmaScenario] = PrisonersDilemmaScenario,
     ):
         """
         Create a new Spatial Prisoners' Dilemma Model.
@@ -53,6 +54,7 @@ class PdGrid(mesa.Model):
                 torus: Whether the grid wraps around at the edges.
         """
         super().__init__(scenario=scenario)
+        scenario = self.scenario
         self.activation_order = scenario.activation_order
         self.grid = OrthogonalMooreGrid(
             (scenario.width, scenario.height), torus=scenario.torus, random=self.random

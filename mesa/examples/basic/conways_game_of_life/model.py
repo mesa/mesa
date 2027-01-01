@@ -22,13 +22,17 @@ class GameOfLifeScenario(Scenario):
 class ConwaysGameOfLife(Model):
     """Represents the 2-dimensional array of cells in Conway's Game of Life."""
 
-    def __init__(self, scenario: GameOfLifeScenario = GameOfLifeScenario):
+    def __init__(
+        self,
+        scenario: GameOfLifeScenario | type[GameOfLifeScenario] = GameOfLifeScenario,
+    ):
         """Create a new playing area.
 
         Args:
             scenario: GameOfLifeScenario containing model parameters.
         """
         super().__init__(scenario=scenario)
+        scenario = self.scenario
         # Use a simple grid, where edges wrap around.
         self.grid = OrthogonalMooreGrid(
             (scenario.width, scenario.height),

@@ -20,7 +20,9 @@ class MultiLevelAllianceModel(mesa.Model):
     Model for simulating multi-level alliances among agents.
     """
 
-    def __init__(self, scenario: AllianceScenario = AllianceScenario):
+    def __init__(
+        self, scenario: AllianceScenario | type[AllianceScenario] = AllianceScenario
+    ):
         """
         Initialize the model.
 
@@ -32,6 +34,7 @@ class MultiLevelAllianceModel(mesa.Model):
                 rng (int): Random seed.
         """
         super().__init__(scenario=scenario)
+        scenario = self.scenario
         self.network = nx.Graph()  # Initialize the network
         self.datacollector = mesa.DataCollector(model_reporters={"Network": "network"})
         self.meta_agents = MetaAgents(self)

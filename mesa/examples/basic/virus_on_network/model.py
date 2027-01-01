@@ -51,13 +51,14 @@ class VirusScenario(Scenario):
 class VirusOnNetwork(Model):
     """A virus model with some number of agents."""
 
-    def __init__(self, scenario: VirusScenario = VirusScenario):
+    def __init__(self, scenario: VirusScenario | type[VirusScenario] = VirusScenario):
         """Create a new Virus on a Network model.
 
         Args:
             scenario: VirusScenario containing model parameters.
         """
         super().__init__(scenario=scenario)
+        scenario = self.scenario
         num_nodes = scenario.num_nodes
         prob = scenario.avg_node_degree / max(1, num_nodes - 1)
         graph = nx.erdos_renyi_graph(n=num_nodes, p=prob, seed=self.random)

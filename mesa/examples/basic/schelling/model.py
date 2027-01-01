@@ -29,13 +29,16 @@ class SchellingScenario(Scenario):
 class Schelling(Model):
     """Model class for the Schelling segregation model."""
 
-    def __init__(self, scenario: SchellingScenario = SchellingScenario):
+    def __init__(
+        self, scenario: SchellingScenario | type[SchellingScenario] = SchellingScenario
+    ):
         """Create a new Schelling model.
 
         Args:
             scenario: SchellingScenario containing model parameters.
         """
         super().__init__(scenario=scenario)
+        scenario = self.scenario
 
         # Model parameters
         self.density = scenario.density

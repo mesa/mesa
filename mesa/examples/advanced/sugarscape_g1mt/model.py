@@ -54,7 +54,10 @@ class SugarscapeG1mt(mesa.Model):
     Manager class to run Sugarscape with Traders
     """
 
-    def __init__(self, scenario: SugarScapeScenario = SugarScapeScenario):
+    def __init__(
+        self,
+        scenario: SugarScapeScenario | type[SugarScapeScenario] = SugarScapeScenario,
+    ):
         super().__init__(scenario=scenario)
         # Initiate width and height of sugarscape
         self.width = 50

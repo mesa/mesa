@@ -37,13 +37,16 @@ class BoltzmannWealth(Model):
         datacollector (DataCollector): Collects and stores model data
     """
 
-    def __init__(self, scenario: BoltzmannScenario = BoltzmannScenario):
+    def __init__(
+        self, scenario: BoltzmannScenario | type[BoltzmannScenario] = BoltzmannScenario
+    ):
         """Initialize the model.
 
         Args:
             scenario: BoltzmannScenario object containing model parameters.
         """
         super().__init__(scenario=scenario)
+        scenario = self.scenario
 
         self.num_agents = scenario.n
         self.grid = OrthogonalMooreGrid(
