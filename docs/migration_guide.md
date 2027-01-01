@@ -21,6 +21,26 @@ model.schedule_recurring(func, schedule=5, priority=Priority.LOW)
 
 - Ref: [PR #5446](https://github.com/mesa/mesa/pull/5446)
 
+### `model.agents` can't be changed directly
+
+Adding or removing agents in `model.agents` or `model.agents_by_type` directly now raises a `TypeError`. Before, only that one set changed, so the two could hold different agents. This includes `add`, `discard`, `remove`, `clear`, and `select(..., inplace=True)`:
+
+```python
+# Old
+model.agents.add(agent)
+model.agents.remove(agent)
+rich = model.agents.select(lambda a: a.wealth > 2, inplace=True)
+
+# New
+# not needed: creating an agent already adds it
+agent.remove()
+rich = model.agents.select(lambda a: a.wealth > 2)
+```
+
+You can still sort or shuffle `model.agents` in place, and change an `AgentSet` of your own.
+
+- Ref: [PR #5458](https://github.com/mesa/mesa/pull/5458)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
