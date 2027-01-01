@@ -103,7 +103,7 @@ class TestRunUntil:
             with pytest.raises(ValueError, match=message):
                 model.schedule_event(model.step, **{when: bad_value})
         with pytest.raises(ValueError, match="finite"):
-            model.schedule_recurring(model.step, Schedule(start=bad_value))
+            model.schedule_recurring(model.step, schedule=Schedule(start=bad_value))
         assert len(model._event_list) == initial_events
 
     def test_schedule_nan_start_and_end(self):
@@ -118,7 +118,7 @@ class TestRunUntil:
         initial_generators = model._event_generators.copy()
 
         with pytest.raises(ValueError, match="finite"):
-            model.schedule_recurring(model.step, Schedule(start=float("nan")))
+            model.schedule_recurring(model.step, schedule=Schedule(start=float("nan")))
         assert model._event_generators == initial_generators
 
 
@@ -182,7 +182,7 @@ class TestScheduleRecurring:
         def record():
             log.append(model.time)
 
-        model.schedule_recurring(record, Schedule(interval=2.0, start=2.0))
+        model.schedule_recurring(record, schedule=Schedule(interval=2.0, start=2.0))
         gc.collect()  # Force GC — would kill the generator without the fix
         model.run_for(10)
         assert log == [2.0, 4.0, 6.0, 8.0, 10.0]
@@ -196,10 +196,12 @@ class TestScheduleRecurring:
             log.append(value)
 
         with pytest.raises(ValueError, match="alive"):
-            model.schedule_recurring(partial(record, "x"), Schedule(interval=1.0))
+            model.schedule_recurring(
+                partial(record, "x"), schedule=Schedule(interval=1.0)
+            )
 
         callback = partial(record, "x")  # a partial kept in a variable still works
-        model.schedule_recurring(callback, Schedule(interval=1.0))
+        model.schedule_recurring(callback, schedule=Schedule(interval=1.0))
         model.run_for(2)
         assert log == ["x", "x"]
 
@@ -212,7 +214,7 @@ class TestScheduleRecurring:
             pass
 
         with pytest.raises(ValueError, match="Cannot start a schedule in the past"):
-            model.schedule_recurring(noop, Schedule(interval=1.0, start=3.0))
+            model.schedule_recurring(noop, schedule=Schedule(interval=1.0, start=3.0))
 
 
 class TestEdgeCases:
@@ -228,7 +230,7 @@ class TestEdgeCases:
             log.append(("repeat", model.time))
 
         model.schedule_event(one_off, at=2.5)
-        model.schedule_recurring(recurring, Schedule(interval=2.0, start=2.0))
+        model.schedule_recurring(recurring, schedule=Schedule(interval=2.0, start=2.0))
         model.run_for(6)
 
         one_off_events = [t for label, t in log if label == "once"]
@@ -260,7 +262,7 @@ class TestRemovedAgent:
         model = Model()
         agent = StepAgent(model)
         model.schedule_event(agent.step, after=0.5)
-        model.schedule_recurring(agent.step, Schedule(interval=1))
+        model.schedule_recurring(agent.step, schedule=Schedule(interval=1))
         model.run_until(2.5)
 
         agent.remove()
@@ -359,7 +361,7 @@ class TestEventArguments:
         server = Server(model)
         model.schedule_recurring(
             server.finish,
-            Schedule(interval=1, count=3),
+            schedule=Schedule(interval=1, count=3),
             function_args=["A"],
             function_kwargs={"note": "x"},
         )
@@ -370,7 +372,7 @@ class TestEventArguments:
         model = Model()
         server = Server(model)
         gen = model.schedule_recurring(
-            server.finish, Schedule(interval=1), function_args=["A"]
+            server.finish, schedule=Schedule(interval=1), function_args=["A"]
         )
         model.run_until(1)
         gen.pause()
@@ -385,10 +387,12 @@ class TestEventArguments:
         payloads = [Payload(), Payload()]
         refs = [weakref.ref(p) for p in payloads]
         finished = model.schedule_recurring(
-            server.finish, Schedule(interval=1, count=1), function_args=[payloads[0]]
+            server.finish,
+            schedule=Schedule(interval=1, count=1),
+            function_args=[payloads[0]],
         )
         canceled = model.schedule_recurring(
-            server.finish, Schedule(interval=1), function_args=[payloads[1]]
+            server.finish, schedule=Schedule(interval=1), function_args=[payloads[1]]
         )
         del payloads
         model.run_until(1)
@@ -403,7 +407,7 @@ class TestEventArguments:
         model = Model()
         server = Server(model)
         gen = model.schedule_recurring(
-            server.finish, Schedule(interval=1), function_args=["A"]
+            server.finish, schedule=Schedule(interval=1), function_args=["A"]
         )
         model.run_until(1)
         server.remove()
@@ -417,7 +421,7 @@ class TestEventArguments:
         model.schedule_event(server.finish, at=1, function_args=["once"])
         model.schedule_recurring(
             server.finish,
-            Schedule(interval=1, count=2),
+            schedule=Schedule(interval=1, count=2),
             function_kwargs={"customer": "again"},
         )
 
@@ -435,7 +439,7 @@ class TestEventArguments:
         model = Model()
         server = Server(model)
         gen = model.schedule_recurring(
-            server.finish, Schedule(interval=1), function_args=["A"]
+            server.finish, schedule=Schedule(interval=1), function_args=["A"]
         )
         state = gen.__getstate__()
         del state["function_args"], state["function_kwargs"]
@@ -455,6 +459,6 @@ class TestEventArguments:
 
         counter = Counter(model)
         model.schedule_event(counter.tick, at=1)
-        model.schedule_recurring(counter.tick, Schedule(interval=1, count=1))
+        model.schedule_recurring(counter.tick, schedule=Schedule(interval=1, count=1))
         model.run_until(2)
         assert calls == [((), {}), ((), {})]

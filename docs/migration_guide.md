@@ -8,6 +8,19 @@ Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-clas
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
+### `schedule_recurring` requires `schedule` as a keyword
+You now always give the schedule and the priority of a recurring event by name, just like `at` and `after` in `schedule_event`. If you only need an interval, you can give a number. In Mesa 3.5, you can already use the keywords, but not the number.
+
+```python
+# Old
+model.schedule_recurring(func, Schedule(interval=5), Priority.LOW)
+
+# New
+model.schedule_recurring(func, schedule=5, priority=Priority.LOW)
+```
+
+- Ref: [PR #5446](https://github.com/mesa/mesa/pull/5446)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
@@ -294,7 +307,7 @@ gen.stop(); gen.start()  # restart
 gen = EventGenerator(model, func, Schedule(interval=5.0)).start()
 
 # New
-gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen = model.schedule_recurring(func, schedule=5.0)
 gen.pause()
 gen.resume()  # continue later, at now + interval
 gen.cancel()  # final
@@ -564,7 +577,7 @@ model.schedule_event(model.on_event, at=10.5)
 model.run_for(50)
 ```
 
-`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
+`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule=...)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
 
 - Ref: Deprecated in [PR #3277](https://github.com/mesa/mesa/pull/3277), removed in [PR #3530](https://github.com/mesa/mesa/pull/3530), tracked in [Issue #3132](https://github.com/mesa/mesa/issues/3132)
 
@@ -1129,14 +1142,14 @@ from mesa.time import Schedule
 
 # Schedule an event every 10 time units
 model.schedule_recurring(func, schedule=10)  # By default, starting after 1 interval (t=10 in this case)
-model.schedule_recurring(func, Schedule(interval=10, start=0))  # Start immediately or at any other time
+model.schedule_recurring(func, schedule=Schedule(interval=10, start=0))  # Start immediately or at any other time
 
 # Save the generator and cancel it when needed
-gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen = model.schedule_recurring(func, schedule=5.0)
 gen.cancel()
 
 # Limit executions
-model.schedule_recurring(func, Schedule(interval=1.0, count=10))
+model.schedule_recurring(func, schedule=Schedule(interval=1.0, count=10))
 ```
 
 #### Replacing Simulator classes

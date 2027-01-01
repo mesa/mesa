@@ -219,9 +219,9 @@ class BaseRecorder(ABC):
     def record(
         self,
         state: State,
-        schedule: Schedule | float | None = 1,
         *,
         name: str | None = None,
+        schedule: Schedule | float | None = 1,
         repeat_unchanged: bool = True,
     ) -> Dataset:
         """Record a state from now on, and return the dataset with its history.
@@ -242,6 +242,7 @@ class BaseRecorder(ABC):
 
         Args:
             state: the state to record
+            name: the name of the dataset. Without one, it gets the name of the state.
             schedule: when to record the state. If you only need an interval, give
                 the number, so ``5`` is the same as ``Schedule(interval=5)``. Without
                 a ``start``, the first time is the current time. The default is every
@@ -250,7 +251,6 @@ class BaseRecorder(ABC):
                 is given and not ``model.time``, because a recording time often lies
                 between two events. It should not draw from ``model.random``, because
                 recording then changes the results of the model.
-            name: the name of the dataset. Without one, it gets the name of the state.
             repeat_unchanged: what to do when several recording times fall between
                 two events. The state doesn't change between events, so these times
                 all have the same state. With True (the default) each of them is

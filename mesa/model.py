@@ -706,9 +706,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     def schedule_recurring(
         self,
         function: Callable,
+        *,
         schedule: Schedule | float,
         priority: Priority = Priority.DEFAULT,
-        *,
         function_args: list[Any] | None = None,
         function_kwargs: dict[str, Any] | None = None,
     ) -> EventGenerator:
