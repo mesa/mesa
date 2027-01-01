@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Iterable
+from functools import cached_property
 from itertools import compress
 from random import Random
 from typing import TYPE_CHECKING
@@ -126,52 +127,64 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         # self._agent_positions is the array containing all agent positions
         # plus potential extra empty rows
-        # agent_positions is a view into _agent_positions containing only the filled rows
         self._agent_positions: np.array = np.empty(
             (n_agents, self.dimensions.shape[0]), dtype=float
         )
-        # Initialize agent_positions as an empty view (zero rows) into _agent_positions.
-        # This avoids copying data and ensures agent_positions always reflects the current
-        # active slice of _agent_positions as agents are added or removed.
-        self.agent_positions = self._agent_positions[0:0]
 
         # the list of agents in the space
         self.active_agents = []
         self._n_agents = 0  # the number of active agents in the space
 
-        #  a mapping from agents to index and vice versa
-        self._index_to_agent: dict[int, Agent] = {}
-        # Agents placed through a ContinuousLocation keep their index on a handle,
-        # so that one agent can be in several spaces
-        self._holders: dict[Agent, object] = {}
+    @cached_property
+    def _rows(self) -> dict[Agent, int]:
+        """The row of each agent in the position array."""
+        return {agent: row for row, agent in enumerate(self.active_agents)}
+
+    def __getstate__(self):
+        """Leave out the rows, which are made again when they are needed.
+
+        An agent may hash by its ``unique_id``, which it doesn't have yet while it is
+        being restored.
+        """
+        state = self.__dict__.copy()
+        state.pop("_rows", None)
+        return state
 
     def __setstate__(self, state):
-        """Restore the state, read-only geometry arrays, and the position view.
+        """Restore the state and the read-only geometry arrays.
 
-        Pickling turns a view into an independent array, so the view has to be
-        taken again, and ``copy.deepcopy`` or pickle protocols below 5 restore
-        NumPy arrays as writeable.
+        ``copy.deepcopy`` and pickle protocols below 5 restore NumPy arrays as
+        writeable.
         """
         self.__dict__.update(state)
         self.dimensions.flags.writeable = False
         self.size.flags.writeable = False
         self.center.flags.writeable = False
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
+
+    @property
+    def agent_positions(self) -> np.ndarray:
+        """The positions of all agents, in the order of ``active_agents``.
+
+        This is a read-only view, so it changes when agents move. Get it again after
+        adding or removing agents. Assign to ``agent.position`` to move an agent.
+        """
+        positions = self._agent_positions[: self._n_agents]
+        positions.flags.writeable = False
+        return positions
 
     @property
     def agents(self) -> AgentSet[A]:
         """Return an AgentSet with the agents in the space."""
         return AgentSet(self.active_agents, random=self.random)
 
-    def _add_agent(self, agent: Agent, holder=None) -> int:
+    def _add_agent(self, agent: Agent) -> int:
         """Helper method for adding an agent to the space.
 
         This method manages the numpy array with the agent positions and ensuring it is
-        enlarged if and when needed. It is called automatically by ContinuousSpaceAgent when created.
+        enlarged if and when needed. ContinuousLocation calls it when it places an agent.
 
         Args:
             agent: the agent to add
-            holder: the object that keeps the agent's index, if not the agent itself
 
         """
         index = self._n_agents
@@ -190,28 +203,18 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             new_positions[:current_capacity] = self._agent_positions
             self._agent_positions = new_positions
 
-        if holder is None:
-            agent._mesa_index = index
-        else:
-            holder._mesa_index = index
-            self._holders[agent] = holder
-        self._index_to_agent[index] = agent
-
-        # we want to maintain a view rather than a copy on the active agents and positions
-        # this is essential for the performance of the rest of this code
+        self._rows[agent] = index
         self.active_agents.append(agent)
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
 
         return index
 
     def _remove_agent(self, agent: Agent) -> None:
         """Remove an agent from the space.
 
-        This method is automatically called by ContinuousSpaceAgent.remove.
+        ContinuousLocation calls it when an agent leaves the space.
 
         """
-        holders = self._holders
-        index = holders.pop(agent, agent)._mesa_index
+        index = self._rows.pop(agent)
         last_index = self._n_agents - 1
 
         # If the removed agent isn't already the last one, swap the last one into its place
@@ -224,14 +227,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             # Swap in numpy array
             self._agent_positions[index] = self._agent_positions[last_index]
 
-            holders.get(last_agent, last_agent)._mesa_index = index
-            self._index_to_agent[index] = last_agent
+            self._rows[last_agent] = index
 
         # Pop the last elements
         self.active_agents.pop()
-        self._index_to_agent.pop(last_index, None)
         self._n_agents -= 1
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
 
     def calculate_difference_vector(
         self, point: np.ndarray, agents=None, *, points: ArrayLike | None = None
@@ -279,7 +279,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 )
                 positions = np.where(inside, positions, self.torus_correct(positions))
         elif agents is None:
-            positions = self.agent_positions
+            positions = self._agent_positions[: self._n_agents]
         else:
             positions = self._agent_positions[self._indices(agents)]
 
@@ -292,9 +292,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         *,
         _in_bounds: bool = False,
         _snapshot_agents: bool = True,
-        **kwargs,
-    ) -> tuple[np.ndarray, list]:
-        """Calculate the distance between the point and all agents.
+    ) -> tuple[list, np.ndarray]:
+        """Return the agents and their distances to the point.
 
         By default, the returned agent list is a snapshot aligned with
         the calculated distances, even if space membership later changes.
@@ -307,8 +306,6 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                     skips the bounds check on a torus. Agents use it with their own position.
             _snapshot_agents: internal, whether to copy the agent list.
                 Internal queries that build their own result lists can skip this copy.
-            kwargs: any additional keyword arguments are passed to scipy's cdist, which is used
-                    only if torus is False. This allows for non-Euclidian distance measures.
 
         Raises:
             ValueError: If any supplied agent is not in this space.
@@ -324,7 +321,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             self._validate_point(point)
 
         if agents is None:
-            positions = self.agent_positions
+            positions = self._agent_positions[: self._n_agents]
             agents = (
                 self.active_agents.copy() if _snapshot_agents else self.active_agents
             )
@@ -348,35 +345,19 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 dists += delta[:, i] ** 2
             dists = np.sqrt(dists)
         else:
-            dists = cdist(point[np.newaxis, :], positions, **kwargs)[0, :]
-        return dists, agents
+            dists = cdist(point[np.newaxis, :], positions)[0, :]
+        return agents, dists
 
     def _indices(self, agents: Iterable[Agent]) -> list[int]:
-        # Inline the membership check from _index_of for performance.
-        # Keep the membership checks in both methods consistent.
-        get_holder = self._holders.get
-        get_agent = self._index_to_agent.get
-        indices = []
-
-        for agent in agents:
-            try:
-                index = get_holder(agent, agent)._mesa_index
-            except AttributeError:
-                raise ValueError("Agent is not in this space.") from None
-
-            if index is None or get_agent(index) is not agent:
-                raise ValueError("Agent is not in this space.")
-
-            indices.append(index)
-
-        return indices
+        rows = self._rows
+        try:
+            return [rows[agent] for agent in agents]
+        except KeyError:
+            raise ValueError("Agent is not in this space.") from None
 
     def _index_of(self, agent: Agent) -> int | None:
         """Return the agent's row in the position array, or None if it is not here."""
-        index = getattr(self._holders.get(agent, agent), "_mesa_index", None)
-        if index is None or self._index_to_agent.get(index) is not agent:
-            return None
-        return index
+        return self._rows.get(agent)
 
     def _position_of(self, agent: Agent) -> np.ndarray | None:
         """Return the agent's position in this space, or None if it is not here."""
@@ -403,7 +384,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             particular, it is not guaranteed to be sorted by distance.
 
         """
-        distances, agents = self.calculate_distances(
+        agents, distances = self.calculate_distances(
             point, _in_bounds=_in_bounds, _snapshot_agents=False
         )
         logical = distances <= radius
@@ -441,7 +422,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             without a warning.
 
         """
-        dists, agents = self.calculate_distances(
+        agents, dists = self.calculate_distances(
             point, _in_bounds=_in_bounds, _snapshot_agents=False
         )
         n = len(dists)

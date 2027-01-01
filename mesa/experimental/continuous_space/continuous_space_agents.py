@@ -8,9 +8,26 @@ import numpy as np
 
 from mesa.agent import Agent
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.experimental.locations import ContinuousLocation
 
 if TYPE_CHECKING:
     from mesa.model import Model
+
+
+class _AgentPosition(ContinuousLocation):
+    """The location of an agent that is given its space, and is always in it."""
+
+    def _space(self, agent: ContinuousSpaceAgent) -> ContinuousSpace:
+        return agent.space
+
+    def _set(self, agent: ContinuousSpaceAgent, value) -> None:
+        # None would take the agent out of its space
+        if value is None:
+            raise ValueError("position can't be None, remove the agent instead.")
+        super()._set(agent, value)
+
+    def _remove(self, agent: ContinuousSpaceAgent) -> None:
+        super()._set(agent, None)
 
 
 class ContinuousSpaceAgent(Agent):
@@ -22,16 +39,10 @@ class ContinuousSpaceAgent(Agent):
 
     """
 
-    __slots__ = ["_mesa_index", "space"]
+    __slots__ = ["space"]
 
-    @property
-    def position(self) -> np.ndarray:
-        """Position of the agent, as a copy. Assign a new position to move the agent."""
-        return self.space.agent_positions[self._mesa_index].copy()
-
-    @position.setter
-    def position(self, value: np.ndarray) -> None:
-        self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
+    # Not the name of a model attribute, because the agent gets the space itself
+    position = _AgentPosition("<space of the agent>")
 
     def __init__(self, model: Model, space: ContinuousSpace, *, position: np.ndarray):
         """Initialize a continuous space agent.
@@ -56,8 +67,13 @@ class ContinuousSpaceAgent(Agent):
         position = space._check_point(position)
         super().__init__(model)
         self.space: ContinuousSpace = space
-        self.space._add_agent(self)
-        self.space.agent_positions[self._mesa_index] = position
+        try:
+            # Not self.position: a subclass may override the setter
+            ContinuousSpaceAgent.position.fset(self, position)
+        except Exception:
+            # A follower refused the position, for example because its cell is full
+            super().remove()
+            raise
 
     def remove(self) -> None:
         """Remove and delete the agent from the model and continuous space."""
@@ -66,10 +82,7 @@ class ContinuousSpaceAgent(Agent):
         try:
             super().remove()
         finally:
-            # No space anymore if a handler of the removal removed the agent too
-            if self._removed and self.space is not None:
-                self.space._remove_agent(self)
-                self._mesa_index = None
+            if self._removed:
                 self.space = None
 
     def get_neighbors_in_radius(
@@ -88,7 +101,7 @@ class ContinuousSpaceAgent(Agent):
         # the position setter keeps the position inside the space, and the
         # query only reads it, so it can skip the copy the getter makes
         return self.space.get_agents_in_radius(
-            self.space.agent_positions[self._mesa_index],
+            self.space._position_of(self),
             radius=radius,
             exclude=self,
             _in_bounds=True,
@@ -109,7 +122,7 @@ class ContinuousSpaceAgent(Agent):
 
         """
         return self.space.get_k_nearest_agents(
-            self.space.agent_positions[self._mesa_index],
+            self.space._position_of(self),
             k=k,
             exclude=self,
             _in_bounds=True,

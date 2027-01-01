@@ -311,7 +311,7 @@ def test_continuous_location_next_to_continuous_space_agent(model):
 
     np.testing.assert_array_equal(boid.position, [50.0, 50.0])
     np.testing.assert_array_equal(boid.view, [0.1, 0.1])
-    distances, _ = model.opinion.calculate_distances(
+    _, distances = model.opinion.calculate_distances(
         np.array([0.0, 0.0]), agents=[boid]
     )
     np.testing.assert_allclose(distances, [np.sqrt(0.02)])
@@ -947,3 +947,85 @@ def test_agents_with_named_locations_can_be_drawn(model):
     np.testing.assert_array_equal(
         backend._get_agent_pos(citizen, model.opinion), (0.25, -0.5)
     )
+
+
+def test_cell_follows_the_position_of_a_continuous_space_agent():
+    """A cell can follow the position of a ContinuousSpaceAgent."""
+
+    class Bird(ContinuousSpaceAgent):
+        cell = CellLocation("ground", follows=ContinuousSpaceAgent.position)
+
+    model = Model(rng=42)
+    model.air = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    model.ground = OrthogonalMooreGrid((10, 10), random=model.random)
+
+    bird = Bird(model, model.air, position=(1.5, 1.5))
+    assert bird.cell is model.ground[1, 1]
+    bird.position += (1, 0)
+    assert bird.cell is model.ground[2, 1]
+    bird.cell = model.ground[5, 5]
+    np.testing.assert_allclose(bird.position, model.ground[5, 5].position)
+
+    cell = bird.cell
+    bird.remove()
+    assert cell.agents == []
+    assert model.air.active_agents == []
+
+
+def test_full_cell_leaves_no_continuous_space_agent_behind():
+    """If a follower refuses the position, the new agent isn't added to the model."""
+
+    class Bird(ContinuousSpaceAgent):
+        cell = CellLocation("ground", follows=ContinuousSpaceAgent.position)
+
+    model = Model(rng=42)
+    model.air = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    model.ground = OrthogonalMooreGrid((10, 10), capacity=1, random=model.random)
+    bird = Bird(model, model.air, position=(1, 1))
+
+    with pytest.raises(CellFullException):
+        Bird(model, model.air, position=(1.2, 1.2))
+    assert list(model.agents) == [bird]
+    assert model.air.active_agents == [bird]
+    assert bird.cell.agents == [bird]
+
+
+def test_continuous_space_agent_position_cannot_be_none():
+    """None doesn't take a ContinuousSpaceAgent out of its space."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(model, space, position=(1, 1))
+
+    with pytest.raises(ValueError):
+        agent.position = None
+    assert space.active_agents == [agent]
+    np.testing.assert_allclose(agent.position, (1, 1))
+
+
+def test_pickle_agents_that_hash_by_unique_id():
+    """A model can be pickled if its agents hash by unique_id and refer to each other."""
+    model = Model(rng=42)
+    model.air = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    first, second = HashedBird(model), HashedBird(model)
+    first.position, second.position = (1, 1), (2, 2)
+    first.friend, second.friend = second, first
+
+    restored = pickle.loads(pickle.dumps(model))  # noqa: S301
+    bird = next(iter(restored.agents))
+    bird.position = (5, 5)
+    np.testing.assert_allclose(restored.air.agent_positions, [(5, 5), (2, 2)])
+    np.testing.assert_allclose(model.air.agent_positions, [(1, 1), (2, 2)])
+
+
+class HashedBird(Agent):
+    """An agent that hashes by its unique_id."""
+
+    position = ContinuousLocation("air")
+
+    def __eq__(self, other):
+        """Compare by unique_id."""
+        return self.unique_id == other.unique_id
+
+    def __hash__(self):
+        """Hash by unique_id."""
+        return hash(self.unique_id)
