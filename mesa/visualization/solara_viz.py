@@ -674,12 +674,24 @@ def ModelController(
         # Last, because the task that plays the model is restarted by it
         playing.value = False
 
+    def wait_until_drawn():
+        """Wait while another thread draws the page, for example because of a click.
+
+        That thread also draws what changes in the meantime. If the page kept changing,
+        it would never finish, and never get to the next click, such as on Pause.
+        """
+        # Only look at the lock: a thread that can't take it skips its own drawing
+        while render_context is not None and render_context.thread_lock.locked():
+            time.sleep(0.001)
+
     def step():
         try:
             # Pausing and playing again starts this task anew, so a loop that
             # is still inside a step must stop when it gets out
             while running.value and playing.value and play_task.is_current():
                 time.sleep(play_interval.value / 1000)
+                if not use_threads.value:
+                    wait_until_drawn()
                 if not (running.value and playing.value and play_task.is_current()):
                     break
                 do_step()
@@ -707,6 +719,7 @@ def ModelController(
                 while playing.value and running.value:
                     visualization_pause_event.wait()
                     visualization_pause_event.clear()
+                    wait_until_drawn()
                     force_update()
 
             except Exception as e:

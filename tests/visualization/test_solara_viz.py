@@ -51,6 +51,7 @@ from mesa.visualization.utils import (
     force_update,
     get_plot_data,
     record_model_states,
+    update_counter,
 )
 
 
@@ -1944,6 +1945,30 @@ def test_pause_and_play_during_a_step_keeps_one_play_loop(mocker):
     assert model.most_inside == 1
     assert len(set(model.threads[1:])) == 1
     assert model.time == len(model.threads)
+
+
+@pytest.mark.parametrize("use_threads", [False, True])
+def test_pause_works_if_drawing_takes_longer_than_the_play_interval(use_threads):
+    """The play loop waits while another thread, such as that of a click, draws."""
+    model = solara.reactive(mesa.Model(rng=42))
+
+    @solara.component
+    def SlowPlot():
+        update_counter.get()
+        time.sleep(0.05)
+
+    @solara.component
+    def Page():
+        ModelController(model, play_interval=20, use_threads=use_threads)
+        SlowPlot()
+
+    _, rc = solara.render(Page(), handle_error=False)
+    _button(rc, "▶").click()
+    # Draw the page in this thread, as a click can do. If the play loop kept changing
+    # the page, this would never end, and Solara would raise a RuntimeError.
+    force_update()
+    _button(rc, "❚❚").click()
+    rc.find(vw.Btn, children=["▶"]).wait_for(timeout=10)
 
 
 @pytest.mark.parametrize("button", ["Step", "▶"])
