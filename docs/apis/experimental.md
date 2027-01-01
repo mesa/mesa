@@ -333,7 +333,7 @@ A rate is a number, so it doesn't follow the attributes it was calculated from. 
 
 ## Signals
 
-The main part of the signals is [stable](signals.md). These parts can still change. `ObservableList` does the same as an `Observable` for a list and also signals changes made in place, and `computed_property` derives a cached value from observables.
+The main part of the signals is [stable](signals.md). These parts can still change. `ObservableList` does the same as an `Observable` for a list and also signals changes made in place, and `computed_property` derives a cached value from observables. A method decorated with `emit` sends a signal each time it is called, and declares that signal itself.
 
 Signals are not thread-safe. Computed properties must not be evaluated in several threads of one process at the same time, for example by stepping two models in parallel threads. Models in separate processes, or several models used in turn in one thread, are fine.
 
@@ -345,6 +345,8 @@ Signals are not thread-safe. Computed properties must not be evaluated in severa
 .. autoclass:: mesa.experimental.signals.ListSignals
 
 .. autofunction:: mesa.experimental.signals.aggregate
+
+.. autofunction:: mesa.experimental.signals.emit
 
 .. automethod:: mesa.signals.HasEmitters.batch
 

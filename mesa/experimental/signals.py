@@ -6,8 +6,8 @@ models used in turn in one thread, are fine.
 """
 
 from mesa.signals.batching import aggregate
-from mesa.signals.core import computed_property
+from mesa.signals.core import computed_property, emit
 from mesa.signals.observable_collections import ObservableList
 from mesa.signals.signal_types import ListSignals
 
-__all__ = ["ListSignals", "ObservableList", "aggregate", "computed_property"]
+__all__ = ["ListSignals", "ObservableList", "aggregate", "computed_property", "emit"]

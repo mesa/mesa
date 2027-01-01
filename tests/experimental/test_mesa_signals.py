@@ -21,6 +21,7 @@ from mesa.experimental.signals import (
     ListSignals,
     ObservableList,
     computed_property,
+    emit,
 )
 from mesa.signals import (
     ALL,
@@ -30,7 +31,6 @@ from mesa.signals import (
     ObservableSignals,
     SignalType,
     core,
-    emit,
     signal_types,
 )
 from mesa.signals.core import BaseObservable, ComputedState
