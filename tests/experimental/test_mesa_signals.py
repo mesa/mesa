@@ -1,4 +1,4 @@
-"""Tests for mesa_signals."""
+"""Tests for mesa.signals and mesa.experimental.signals."""
 
 import contextlib
 import copy
@@ -16,27 +16,29 @@ import numpy as np
 import pytest
 
 from mesa import Agent, Model
-from mesa.experimental.mesa_signals import (
+from mesa.experimental.meta_agents import MetaAgents
+from mesa.experimental.signals import (
+    ListSignals,
+    ObservableList,
+    computed_property,
+    emit,
+)
+from mesa.signals import (
     ALL,
     HasEmitters,
-    ListSignals,
     ModelSignals,
     Observable,
-    ObservableList,
     ObservableSignals,
     SignalType,
-    computed_property,
     core,
-    emit,
     signal_types,
 )
-from mesa.experimental.mesa_signals.core import BaseObservable, ComputedState
-from mesa.experimental.mesa_signals.signals_util import (
+from mesa.signals.core import BaseObservable, ComputedState
+from mesa.signals.signals_util import (
     Message,
     _AllSentinel,
     _has_changed,
 )
-from mesa.experimental.meta_agents import MetaAgents
 
 
 def test_signal_type_docstrings():

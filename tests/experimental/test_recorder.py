@@ -30,8 +30,8 @@ from mesa.experimental.data_collection import (
     SQLRecorder,
 )
 from mesa.experimental.data_collection.recorders import _JSONFile
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
+from mesa.signals import ModelSignals, ObservableSignals
 from mesa.time import Schedule
 
 
@@ -1364,7 +1364,7 @@ def _recorder_for(kind, model, tmp_path):
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
 def test_stop_before_time_advances(tmp_path, kind):
     """Discard the announced advance and record the state at the actual stop."""
-    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+    from mesa.signals import ModelSignals  # noqa: PLC0415
 
     model = MockModel()
     recorder = _recorder_for(kind, model, tmp_path)

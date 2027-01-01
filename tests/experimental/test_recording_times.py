@@ -10,8 +10,8 @@ from mesa.experimental.data_collection.schedule_times import (
     find_due_times,
     start_schedule,
 )
-from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
+from mesa.signals import ModelSignals
 from mesa.time import Schedule
 
 # ============================================================
