@@ -171,6 +171,38 @@ A position that you saved also doesn't follow the agent anymore. Read `agent.pos
 
 - Ref: [PR #4258](https://github.com/mesa/mesa/pull/4258)
 
+### `ContinuousSpace.calculate_distances` returns the agents first
+It now returns `agents, distances`, like `get_agents_in_radius` and `get_k_nearest_agents`. It also no longer passes extra arguments, such as `metric`, to SciPy. A torus ignored those without an error.
+
+```python
+# Old
+distances, agents = space.calculate_distances(point)
+distances, agents = space.calculate_distances(point, metric="cityblock")
+
+# New
+agents, distances = space.calculate_distances(point)
+differences = space.calculate_difference_vector(point)
+distances = np.abs(differences).sum(axis=1)  # also works on a torus
+```
+
+Code that still uses the old order usually gives a `TypeError`, but comparing with `==` or `!=` doesn't: `distances == 0` is then always `False`, without an error. So check every call.
+
+- Ref: [Discussion #5402](https://github.com/mesa/mesa/discussions/5402)
+
+### `ContinuousSpace.agent_positions` is read-only
+Writing to this array moved agents without a check on the bounds. Now it raises a `ValueError`. Assign to `agent.position` instead.
+
+```python
+# Old
+space.agent_positions += steps
+
+# New
+for agent, step in zip(space.active_agents, steps):
+    agent.position += step
+```
+
+- Ref: [Discussion #5402](https://github.com/mesa/mesa/discussions/5402)
+
 ### Agent tooltip columns and post-processing
 
 In the Altair backend, agent tooltip values are stored in columns named
@@ -993,7 +1025,7 @@ bird = Bird(space=space, model=model, position=(10, 20))
 | --- | --- |
 | `ContinuousSpace(x_max, y_max, torus, x_min, y_min)` | `ContinuousSpace([[x_min, x_max], [y_min, y_max]], torus=torus, random=model.random)` |
 | `space.get_neighbors(pos, radius)` | `space.get_agents_in_radius(pos, radius)`, which returns the agents and their distances |
-| `space.get_distance(a.pos, b.pos)` | `space.calculate_distances(a.position, [b])`, which returns the distances and the agents |
+| `space.get_distance(a.pos, b.pos)` | `space.calculate_distances(a.position, [b])`, which returns the agents and their distances |
 | `space.get_heading(a.pos, b.pos)` | `space.calculate_difference_vector(a.position, [b])`, with one row per agent |
 | `space.remove_agent(agent)` | `agent.remove()`, which also removes the agent from the model |
 | `space.torus_adj(pos)` | `space.torus_correct(pos)` |
