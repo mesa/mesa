@@ -78,6 +78,30 @@ You can still sort or shuffle `model.agents` in place, and change an `AgentSet` 
 
 - Ref: [PR #5458](https://github.com/mesa/mesa/pull/5458)
 
+### A `CellCollection` is a sequence of cells
+
+An index of a `CellCollection`, such as `grid.all_cells` or `cell.neighborhood`, is now a position, as in a list. It used to be a cell, and gave the agents in it. Use `cell.agents` for that:
+
+```python
+# Old
+agents = grid.all_cells[cell]
+
+# New
+agents = cell.agents
+```
+
+`create_agents` and `AgentSet.set` now give each agent one of the cells, as with a list. If the number of cells and agents differ, they raise a `ValueError`. If they happen to match, you get no error, so check calls that pass a collection. To give every agent the whole collection, repeat it:
+
+```python
+# Old
+agents.set("territory", cell.neighborhood)
+
+# New
+agents.set("territory", [cell.neighborhood] * len(agents))
+```
+
+- Ref: [PR #5467](https://github.com/mesa/mesa/pull/5467)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 

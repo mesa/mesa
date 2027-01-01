@@ -729,9 +729,6 @@ def test_cell_collection():
     agent = collection.select_random_agent()
     assert agent in set(collection.agents)
 
-    agents = collection[cells[0]]
-    assert agents == cells[0].agents
-
     cell = collection.select(at_most=1)
     assert len(cell) == 1
 
@@ -753,22 +750,37 @@ def test_cell_collection():
     assert len(cells) == len(collection)
 
 
-def test_cell_collection_getitem_does_not_mutate_cell():
-    """Test that modifying retrieved agents preserves cell occupancy."""
+def test_cell_collection_is_a_sequence():
+    """Cells have a position, and the random functions of Python accept a collection."""
     model = Model(rng=42)
     grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cells = list(grid)
+    collection = grid.all_cells
 
-    cell = grid[(1, 1)]
-    agent = CellAgent(model)
-    agent.cell = cell
+    assert collection[0] is cells[0]
+    assert collection[-1] is cells[-1]
+    assert collection[1:3] == tuple(cells[1:3])
+    with pytest.raises(IndexError):
+        collection[9]
 
-    grid.all_cells[cell].clear()
+    assert cells[4] in collection
+    assert grid[1, 1] not in grid[1, 1].neighborhood
+    assert model.random.choice(collection) in cells
+    assert len(model.random.sample(collection, 3)) == 3
 
-    assert cell.agents == [agent]
-    assert not cell.is_empty
-    assert not cell.empty
-    assert agent.cell is cell
-    assert agent in model.agents
+
+def test_create_agents_with_a_cell_collection():
+    """Each agent gets its own cell, as with any other sequence."""
+
+    class Patch(CellAgent):
+        def __init__(self, model, cell):
+            super().__init__(model)
+            self.cell = cell
+
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    patches = Patch.create_agents(model, 9, cell=grid.all_cells)
+    assert patches.get("cell") == list(grid)
 
 
 def test_cell_collection_agents_survive_moves_during_iteration():
@@ -800,9 +812,7 @@ def test_cell_collection_accepts_non_dict_mapping():
 
     collection = CellCollection(cells, random=random.Random(1))
 
-    assert collection[cell] == supplied_agents
-    assert collection[cell] is not supplied_agents
-    assert list(collection.agents) == [agent]
+    assert collection.agents == supplied_agents
 
 
 def test_cell_collection_snapshots_input_mapping():
@@ -933,7 +943,7 @@ def test_cell_collection_select_preserves_mapping():
         collection.select(at_most=1),
     ):
         assert selected.cells == (first,)
-        assert list(selected.agents) == selected[first] == [agents[0]]
+        assert selected.agents == [agents[0]]
 
 
 @pytest.mark.parametrize("method", ["create_property_layer", "add_property_layer"])
