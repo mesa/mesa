@@ -349,8 +349,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return agents, dists
 
     def _indices(self, agents: Iterable[Agent]) -> list[int]:
+        rows = self._rows
         try:
-            return [self._rows[agent] for agent in agents]
+            return [rows[agent] for agent in agents]
         except KeyError:
             raise ValueError("Agent is not in this space.") from None
 
