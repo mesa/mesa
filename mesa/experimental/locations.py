@@ -451,8 +451,9 @@ class CellLocation(_Location):
             raise ValueError(
                 f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
                 f"model.{self.space_name} and model.{primary.space_name} have a "
-                "different coordinate reference system (crs). Reproject the data of "
-                "one of them when you load it."
+                f"different coordinate reference system (crs): {space.crs} and "
+                f"{outer.crs}. Reproject the data of one of them when you load it, or "
+                "write the crs in the same way if they are the same."
             )
         both_grids = _is_grid(space) and _is_grid(outer)
         if not (both_grids or isinstance(primary, ContinuousLocation)):
@@ -464,9 +465,8 @@ class CellLocation(_Location):
                 skip_file_prefixes=(__file__,),
             )
             return
-        bounds, outer_bounds = _bounds(space), _bounds(outer)
         torus = getattr(space, "torus", False)
-        if torus and bounds is None:
+        if torus and _bounds(space) is None:
             raise ValueError(
                 f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
                 f"model.{self.space_name} is a torus {type(space).__name__}. It has no "
@@ -488,6 +488,7 @@ class CellLocation(_Location):
         outer_torus = getattr(outer, "torus", False)
         if not (torus or outer_torus or self.outside == "leave"):
             return
+        bounds, outer_bounds = _bounds(space), _bounds(outer)
         if bounds is None or outer_bounds is None:
             return
         axes = list(zip(bounds, outer_bounds, strict=True))

@@ -582,7 +582,7 @@ def test_follower_needs_the_same_crs(model, grid_class, area):
         model.ground = grid_class(area, crs=crs, random=model.random)
         Bird(model).position = [5.0, 5.0]
     model.ground = grid_class(area, crs="EPSG:4326", random=model.random)
-    with pytest.raises(ValueError, match="different coordinate reference system"):
+    with pytest.raises(ValueError, match="EPSG:4326 and EPSG:28992"):
         Bird(model).position = [5.0, 5.0]
 
 
@@ -868,7 +868,9 @@ def test_own_space_can_follow_a_point(model):
             super().__init__(random=random)
             for i, x in enumerate((25.0, 75.0)):
                 position = np.array([x, 50.0])
-                self._register_cell(self.cell_klass(i, position=position, random=random))
+                self._register_cell(
+                    self.cell_klass(i, position=position, random=random)
+                )
 
         def _connect_cells(self):
             """These cells have no neighbors."""
