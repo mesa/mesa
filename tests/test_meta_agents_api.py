@@ -7,8 +7,8 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.agent import AgentSet
-from mesa.experimental.mesa_signals import ModelSignals
 from mesa.experimental.meta_agents import MembershipEdge, MembershipView, MetaAgents
+from mesa.signals import ModelSignals
 
 
 def test_meta_agents_create_records_memberships():

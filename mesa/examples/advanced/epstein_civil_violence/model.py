@@ -7,7 +7,7 @@ from mesa.examples.advanced.epstein_civil_violence.agents import (
     CitizenState,
     Cop,
 )
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 # Define a typed scenario subclass with defaults

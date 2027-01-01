@@ -19,7 +19,6 @@ from mesa.experimental.scenarios import (
     FailureOrigin,
     InMemoryStore,
     RunConfiguration,
-    Scenario,
     ScenarioDataMissingException,
     TooManyFailuresException,
     resume_scenarios,
@@ -28,6 +27,7 @@ from mesa.experimental.scenarios import (
 )
 from mesa.experimental.scenarios.exceptions import FailureInfo
 from mesa.experimental.scenarios.store import RunId
+from mesa.scenarios import Scenario
 
 
 class _RandomModel(Model):

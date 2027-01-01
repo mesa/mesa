@@ -262,7 +262,9 @@ def test_a_generator_of_a_removed_agent_is_logged_as_dropped(debug):
     """A recurring call skipped because its agent was removed is logged as dropped."""
     model = Model(rng=1)
     counter = Counter(model)
-    generator = model.schedule_recurring(counter.count, Schedule(interval=1, start=1))
+    generator = model.schedule_recurring(
+        counter.count, schedule=Schedule(interval=1, start=1)
+    )
     model.run_until(1)
     counter.remove()
     model.run_until(3)
@@ -278,7 +280,7 @@ def test_a_generator_of_a_collected_agent_is_logged_as_dropped(debug):
     """The same for an agent that was collected, and the name of its method with it."""
     model = Model(rng=1)
     walker = Walker(model)
-    model.schedule_recurring(walker.walk, Schedule(interval=1, start=1))
+    model.schedule_recurring(walker.walk, schedule=Schedule(interval=1, start=1))
     walker.remove()
     del walker  # nothing holds the agent now, so its method is collected
     model.run_until(3)
@@ -305,7 +307,7 @@ def test_nothing_is_described_while_debug_is_off(info):
         walker = Walker(model)
         model.schedule_event(walker.walk, at=1)
         model.schedule_event(walker.walk, at=2).cancel()
-        generator = model.schedule_recurring(walker.walk, Schedule(interval=1))
+        generator = model.schedule_recurring(walker.walk, schedule=Schedule(interval=1))
         generator.pause()
         generator.resume()
         removed = Walker(model)  # kept alive here, the one below is collected

@@ -386,6 +386,14 @@ class TestNetworkSpaceDrawer:
         assert (edge["x_source"], edge["y_source"]) == pytest.approx(tuple(source))
         assert (edge["x_target"], edge["y_target"]) == pytest.approx(tuple(target))
 
+    @pytest.mark.parametrize(("graph", "arrows"), [(nx.DiGraph, 1), (nx.Graph, 0)])
+    def test_draw_altair_arrowheads(self, graph, arrows):
+        """Only the edges of a directed graph get an arrowhead."""
+        network = Network(graph([(0, 1)]), random=random.Random(42))
+        layers = NetworkSpaceDrawer(network).draw_altair().to_dict()["layer"]
+        shapes = [layer["mark"].get("shape") for layer in layers]
+        assert shapes.count("triangle") == arrows
+
     def test_get_viz_limits(self, network_grid):  # noqa: D102
         drawer = NetworkSpaceDrawer(network_grid)
         limits = drawer.get_viz_limits()

@@ -168,6 +168,7 @@ def get_rootlogger():
 
 def log_to_stderr(
     level: int | None = None,
+    *,
     pass_root_logger_level: bool = False,
     propagate: bool = False,
 ):

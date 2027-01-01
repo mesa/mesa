@@ -11,6 +11,7 @@ from enum import Enum, IntEnum
 from typing import ClassVar
 from unittest.mock import MagicMock
 
+import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
@@ -24,7 +25,7 @@ from matplotlib.markers import MarkerStyle
 from PIL import Image
 
 from mesa import Model
-from mesa.discrete_space import CellAgent, HexGrid
+from mesa.discrete_space import CellAgent, HexGrid, Network, NetworkCell
 from mesa.discrete_space.grid import OrthogonalMooreGrid
 from mesa.experimental.continuous_space import ContinuousSpace, ContinuousSpaceAgent
 from mesa.visualization import SpaceRenderer
@@ -3268,3 +3269,75 @@ def test_altair_canvas_redraws_configured_structure():
         mark = renderer.canvas.to_dict()["mark"]
         assert mark["type"] == "rule"
         assert mark["strokeWidth"] == pytest.approx(width * 100 / 72)
+
+
+def test_matplotlib_agents_without_structure_keep_space_limits_and_aspect():
+    """Drawing agents without setup_structure() still uses space limits and aspect."""
+    grid_model = Model(rng=42)
+    grid_model.grid = OrthogonalMooreGrid((10, 8), random=grid_model.random)
+    CellAgent(grid_model).cell = grid_model.grid[2, 2]
+
+    cont_model = Model(rng=42)
+    cont_model.space = ContinuousSpace(((0, 10), (0, 20)), random=cont_model.random)
+    ContinuousSpaceAgent(cont_model, cont_model.space, position=(3.0, 4.0))
+
+    for model in (grid_model, cont_model):
+        renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+            lambda _: AgentPortrayalStyle(color="red")
+        )
+        ax = renderer.draw_agents()
+        try:
+            xmin, xmax, ymin, ymax = renderer.space_drawer.get_viz_limits()
+            assert ax.get_xlim() == pytest.approx((xmin, xmax))
+            assert ax.get_ylim() == pytest.approx((ymin, ymax))
+            assert ax.get_aspect() == 1.0
+        finally:
+            plt.close(ax.figure)
+
+
+def test_matplotlib_network_without_structure_hides_axes():
+    """Drawing network agents or property layers without setup_structure() turns axes off."""
+    model = Model(rng=42)
+    model.grid = Network(nx.path_graph(4), random=model.random)
+    model.grid.create_property_layer("heat", default_value=1.0)
+    CellAgent(model).cell = next(iter(model.grid.all_cells))
+
+    agent_renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
+        lambda _: AgentPortrayalStyle(color="red")
+    )
+    ax_agents = agent_renderer.draw_agents()
+    try:
+        xmin, xmax, ymin, ymax = agent_renderer.space_drawer.get_viz_limits()
+        assert ax_agents.get_xlim() == pytest.approx((xmin, xmax))
+        assert ax_agents.get_ylim() == pytest.approx((ymin, ymax))
+        assert not ax_agents.axison
+    finally:
+        plt.close(ax_agents.figure)
+
+    layer_renderer = SpaceRenderer(model, backend="matplotlib").setup_property_layer(
+        PropertyLayerStyle(colormap="viridis")
+    )
+    ax_layer, _ = layer_renderer.draw_property_layer()
+    try:
+        xmin, xmax, ymin, ymax = layer_renderer.space_drawer.get_viz_limits()
+        assert ax_layer.get_xlim() == pytest.approx((xmin, xmax))
+        assert ax_layer.get_ylim() == pytest.approx((ymin, ymax))
+        assert not ax_layer.axison
+    finally:
+        plt.close(ax_layer.figure)
+
+
+def test_matplotlib_view_follows_a_space_that_grows():
+    """Without a drawn structure, the view still shows the whole space after a change."""
+    model = Model(rng=42)
+    model.grid = Network(nx.path_graph(4), random=model.random)
+    CellAgent(model).cell = next(iter(model.grid.all_cells))
+    renderer = SpaceRenderer(model).setup_agents(lambda _: AgentPortrayalStyle())
+    renderer.draw_agents()
+
+    model.grid.add_cell(NetworkCell(9, position=(9.0, 9.0), random=model.random))
+    ax = renderer.draw_agents()
+    xmin, xmax, ymin, ymax = renderer.space_drawer.get_viz_limits()
+    assert xmax > 9
+    assert (*ax.get_xlim(), *ax.get_ylim()) == pytest.approx((xmin, xmax, ymin, ymax))
+    plt.close(ax.figure)

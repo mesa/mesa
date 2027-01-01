@@ -9,13 +9,10 @@ import pytest
 
 from mesa.agent import Agent, AgentSet
 from mesa.experimental.data_collection import AgentColumn
-from mesa.experimental.mesa_signals import (
-    ModelSignals,
-    ObservableSignals,
-    computed_property,
-)
-from mesa.experimental.scenarios import Scenario
+from mesa.experimental.signals import computed_property
 from mesa.model import Model
+from mesa.scenarios import Scenario
+from mesa.signals import ModelSignals, ObservableSignals
 from mesa.time import Priority, Schedule
 
 
@@ -261,7 +258,9 @@ def test_stopped_model_stays_readable():
 def test_scheduling_on_a_stopped_model_raises():
     """Nothing can be scheduled on a stopped model, because it would never run."""
     model = Model()
-    generator = model.schedule_recurring(model.remove_all_agents, Schedule(interval=5))
+    generator = model.schedule_recurring(
+        model.remove_all_agents, schedule=Schedule(interval=5)
+    )
     generator.pause()
     model.stop()
     n_events = len(model._event_list)
@@ -269,7 +268,7 @@ def test_scheduling_on_a_stopped_model_raises():
     with pytest.raises(RuntimeError, match="stopped model"):
         model.schedule_event(model.remove_all_agents, after=1)
     with pytest.raises(RuntimeError, match="stopped model"):
-        model.schedule_recurring(model.remove_all_agents, Schedule())
+        model.schedule_recurring(model.remove_all_agents, schedule=Schedule())
     with pytest.raises(RuntimeError, match="stopped model"):
         generator.resume()
 
@@ -437,7 +436,7 @@ def test_agents_hashed_by_unique_id():
 
     model = Model(rng=42)
     model.stepped = 0
-    buildings = Building.create_agents(model, 10).to_list()
+    buildings = list(Building.create_agents(model, 10))
     assert buildings[0] != buildings[1]  # each agent has its own id
     assert all(building in model.agents for building in buildings)
 
@@ -544,7 +543,7 @@ def test_model_cannot_have_states_of_its_own():
 
     model = Model(rng=1)
     model.value = 3
-    assert model.states.track_model("own", "value").data == {"value": 3}
+    assert model.states.track_model("own", fields="value").data == {"value": 3}
 
 
 def test_computed_property_follows_model_time():
@@ -595,7 +594,7 @@ def test_time_advancing_locks_the_events():
     event = model.schedule_event(record_time, at=20)
     changes = [
         lambda: model.schedule_event(record_time, at=9),
-        lambda: model.schedule_recurring(record_time, Schedule()),
+        lambda: model.schedule_recurring(record_time, schedule=Schedule()),
         event.cancel,
         model._event_list.pop_event,
         model._event_list.clear,

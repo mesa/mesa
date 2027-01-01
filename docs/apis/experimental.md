@@ -25,12 +25,10 @@ This namespace contains experimental features. These are under development, and 
 A state, such as a `ModelState` or `AgentState`, describes what can be observed, and `take_snapshot` captures it at one moment as an Arrow record batch. A recorder stores these snapshots over time. Its `record` method returns a `Dataset`, which holds the recorded history of one state:
 
 ```python
-from mesa.time import Schedule
-
-wealth_state = model.states.track_agents(model.agents, "wealth", "wealth")
+wealth_state = model.states.track_agents(model.agents, "wealth", fields="wealth")
 
 recorder = Recorder(model)
-wealth = recorder.record(wealth_state, schedule=Schedule(interval=5))
+wealth = recorder.record(wealth_state, schedule=5)
 
 model.run_for(100)
 model.stop()
@@ -47,9 +45,7 @@ A state can be recorded more than once. Each recording gives its own dataset. A 
 
 ```python
 daily = recorder.record(wealth_state)
-monthly = recorder.record(
-    wealth_state, name="monthly_wealth", schedule=Schedule(interval=30)
-)
+monthly = recorder.record(wealth_state, name="monthly_wealth", schedule=30)
 ```
 
 The name of a dataset is also the name of its file or table, in a recorder that writes to files or a database. So `record` raises an error for a name that doesn't follow these rules:
@@ -91,7 +87,7 @@ class MyModel(Model):
 Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
 
 ```python
-model.states.track_model("economy", "mean_wealth")
+model.states.track_model("economy", fields="mean_wealth")
 # mean_wealth starts at 0, so its column becomes an int column,
 # and recording 0.5 later raises a TypeError
 ```
@@ -100,15 +96,17 @@ Give such a field a type in the schema, or start it with a value of the right ty
 
 ```python
 model.states.track_model(
-    "economy", "mean_wealth", schema={"mean_wealth": float}
+    "economy", fields="mean_wealth", schema={"mean_wealth": float}
 )
 ```
 
 The error message says which column failed, where its type came from, and how to allow the values.
 
-A `Schedule` decides when a recorder records a state. Without one, the state is recorded every time unit. This records it every 5 time units, from time 100 up to and including 500:
+A schedule decides when a recorder records a state. Without one, the state is recorded every time unit. If you only need another interval, give the number, such as `schedule=5`. For anything else, use a `Schedule`. This records a state every 5 time units, from time 100 up to and including 500:
 
 ```python
+from mesa.time import Schedule
+
 recorder.record(wealth_state, schedule=Schedule(interval=5, start=100, end=500))
 ```
 
@@ -145,13 +143,13 @@ A `TableState` is for data that the model collects itself, such as trades or dea
 ```python
 # Every death is recorded once, because the table is cleared after each recording
 deaths = model.states.track_table(
-    "deaths", ["agent_id", "cause"], clear_schedule=Schedule(interval=1)
+    "deaths", fields=["agent_id", "cause"], clear_schedule=1
 )
 deaths.add_row({"agent_id": agent.unique_id, "cause": "hunger"})
 recorder.record(deaths)
 
 # The model decides which rows are in the table, and every recording holds all of them
-regions = model.states.track_table("regions", ["region", "sales"], clear_schedule=None)
+regions = model.states.track_table("regions", fields=["region", "sales"], clear_schedule=None)
 regions.remove_rows(lambda row: row["sales"] == 0)
 regions.clear()
 ```
@@ -162,7 +160,7 @@ A table with a schedule is cleared just before time moves past a time of the sch
 
 ```python
 weekly = Schedule(interval=7, start=30)
-arrivals = model.states.track_table("arrivals", "nr", clear_schedule=weekly)
+arrivals = model.states.track_table("arrivals", fields="nr", clear_schedule=weekly)
 recorder.record(arrivals, schedule=weekly)
 ```
 
@@ -178,13 +176,13 @@ Mesa can't check that the schedules are the same, because other combinations can
 
 - If a table is recorded more often than it is cleared, the same rows are recorded again.
 - If it is recorded less often, rows are cleared before they are recorded, so they are lost.
-- If the interval is the same but the start is different, rows are lost as well. If the table above is made at time 0 with `clear_schedule=Schedule(interval=7)`, it is cleared at 28, 35, and 42. The rows from 31 to 35 are then gone before the recording at 37.
+- If the interval is the same but the start is different, rows are lost as well. If the table above is made at time 0 with `clear_schedule=7`, it is cleared at 28, 35, and 42. The rows from 31 to 35 are then gone before the recording at 37.
 - If the interval is a function, it has to give the same answer for the same time. The table and the recorder each call it, so with random intervals they get different times.
 
 You can also clear a table by hand each time you have recorded it, for example in `step`. Then record it by hand as well, with `schedule=None`. With a schedule, the recorder would record the same time again once time moves on, and replace the rows by an empty table:
 
 ```python
-trades = model.states.track_table("trades", ["buyer", "price"], clear_schedule=None)
+trades = model.states.track_table("trades", fields=["buyer", "price"], clear_schedule=None)
 recorder.record(trades, schedule=None)
 
 # in the step method of the model
@@ -199,7 +197,7 @@ A `Recorder` can keep only the last snapshots of each dataset with `window_size`
 The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, let the model record when it sends the `RUN_ENDED` signal. This also works with `run_scenarios`:
 
 ```python
-from mesa.experimental.mesa_signals import ModelSignals
+from mesa.signals import ModelSignals
 
 
 class MyModel(Model):
@@ -220,7 +218,7 @@ The first row, at time 0, is written when time first advances, not when the reco
 To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them. Use `schedule=None` for a dataset that should only be recorded in this way:
 
 ```python
-recorder.record(wealth_state, schedule=Schedule(interval=7))
+recorder.record(wealth_state, schedule=7)
 recorder.record(wealth_state, name="peaks", schedule=None)
 
 model.run_until(31)
@@ -236,9 +234,10 @@ recorder.record_now("peaks")
 
 ## Scenarios
 
+`Scenario` itself is [stable](scenarios.md). The tools to run many scenarios can still change.
+
 ```{eval-rst}
-.. automodule:: experimental.scenarios.scenario
-   :members:
+.. autofunction:: mesa.experimental.scenarios.rescale_samples
 ```
 
 ```{eval-rst}
@@ -297,8 +296,8 @@ Read and assign `energy.value`, not `energy`: `sheep.energy = 50` replaces the w
 To record a value, use the attribute that holds the `ContinuousValue` as the field. The recorder then stores the value at each recording time, also if no event happens at that time:
 
 ```python
-energy = model.states.track_agents(model.agents, "energy", "energy")
-recorder.record(energy, schedule=Schedule(interval=0.5))
+energy = model.states.track_agents(model.agents, "energy", fields="energy")
+recorder.record(energy, schedule=0.5)
 ```
 
 Don't record `"energy.value"`, or a property that uses it. That is read at the current model time, which is the time of the last event, so it gives an old value for the recording times after that. The same holds for a property that uses `model.time`. If something changes between events, use a `ContinuousValue` for it. Calculate what follows from it afterwards.
@@ -335,55 +334,32 @@ A rate is a number, so it doesn't follow the attributes it was calculated from. 
 
 ## Signals
 
-Signals let objects react to changes in other objects. Declare an `Observable` as a class attribute of a `HasEmitters` subclass; assigning a new value to it emits a signal to every subscribed handler. `ObservableList` does the same for a list and also signals changes made in place, and `computed_property` derives a cached value from observables.
+The main part of the signals is [stable](signals.md). These parts can still change. `ObservableList` does the same as an `Observable` for a list and also signals changes made in place, and `computed_property` derives a cached value from observables. A method decorated with `emit` sends a signal each time it is called, and declares that signal itself.
 
 Signals are not thread-safe. Computed properties must not be evaluated in several threads of one process at the same time, for example by stepping two models in parallel threads. Models in separate processes, or several models used in turn in one thread, are fine.
 
-A class declares the signals it sends in the class attribute `emitted_signals`, which maps an emitter name to an enum of signal types or to a set of them. A signal that is sent directly with `notify` must be declared there. A method decorated with `emit` sends a signal each time it is called and declares that signal itself. Declarations under the same name are combined, also with those of parent classes, so a subclass adds signals by declaring a new enum. Signals are compared by their value, so two enums under one name can't have members with the same value. An emitter name can't also be the name of an observable.
-
-Removing an agent does not unsubscribe its handlers. A handler keeps running for as long as anything still holds the agent, such as a partner or a list. An agent that observes something should unsubscribe in `remove()`:
-
-```python
-from mesa import Agent
-from mesa.experimental.mesa_signals import ObservableSignals
-
-
-class Sheep(Agent):
-    def __init__(self, model):
-        super().__init__(model)
-        model.observe("time", ObservableSignals.CHANGED, self.on_time)
-
-    def on_time(self, message):
-        self.age = self.model.time
-
-    def remove(self):
-        self.model.unobserve("time", ObservableSignals.CHANGED, self.on_time)
-        super().remove()
-```
-
 ```{eval-rst}
-.. autoclass:: experimental.mesa_signals.Observable
+.. autofunction:: mesa.experimental.signals.computed_property
 
-.. autoclass:: experimental.mesa_signals.HasEmitters
-   :members: observe, unobserve, observe_class, unobserve_class, clear_all_subscriptions, clear_all_class_subscriptions, notify, batch, suppress, peek
+.. autoclass:: mesa.experimental.signals.ObservableList
 
-.. autofunction:: experimental.mesa_signals.computed_property
+.. autoclass:: mesa.experimental.signals.ListSignals
 
-.. autoclass:: experimental.mesa_signals.ObservableList
+.. autofunction:: mesa.experimental.signals.aggregate
 
-.. autofunction:: experimental.mesa_signals.emit
+.. autofunction:: mesa.experimental.signals.emit
 
-.. autoclass:: experimental.mesa_signals.Message
+.. automethod:: mesa.signals.HasEmitters.batch
 
-.. autoclass:: experimental.mesa_signals.ObservableSignals
+.. automethod:: mesa.signals.HasEmitters.suppress
 
-.. autoclass:: experimental.mesa_signals.ListSignals
+.. automethod:: mesa.signals.HasEmitters.peek
 
-.. autoclass:: experimental.mesa_signals.ModelSignals
-   :members:
-   :undoc-members:
+.. automethod:: mesa.signals.HasEmitters.observe_class
 
-.. autoclass:: experimental.mesa_signals.SignalType
+.. automethod:: mesa.signals.HasEmitters.unobserve_class
 
-.. autofunction:: experimental.mesa_signals.aggregate
+.. automethod:: mesa.signals.HasEmitters.clear_all_subscriptions
+
+.. automethod:: mesa.signals.HasEmitters.clear_all_class_subscriptions
 ```

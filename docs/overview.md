@@ -104,7 +104,7 @@ network.remove_cell(network["b"])  # an empty cell
 
 The network keeps its own copy of the graph, which changes along with the cells and their connections. `network.G` gives you that graph to read or to use with NetworkX, for example `nx.shortest_path(network.G, "a", "new")`. Changing it directly raises an error, except for the attributes of nodes and edges.
 
-> **Note:** A network can change, but it isn't made for changing all the time. Every change to a cell or a connection clears the neighborhoods of all cells, because it can change which cells are within reach of each other. Looking them up again is usually the largest cost, and it grows with the size of the network. Adding or removing a cell also copies every property layer. If cells come and go in every step, consider keeping them in the network and marking the ones that take part with a property layer.
+> **Note:** A network can change, but it isn't made for changing all the time. Changing a connection or removing a cell clears all neighborhoods with a radius larger than 1, because it can change which cells are within reach of each other. Looking them up again is usually the largest cost, and it grows with the size of the network. Adding or removing a cell also copies every property layer. If cells come and go in every step, consider keeping them in the network and marking the ones that take part with a property layer.
 
 #### Property Layers
 All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.layer_index]`, and the cell has it as an attribute:
@@ -200,12 +200,12 @@ event.cancel()
 # Schedule recurring events
 from mesa.time import Schedule
 
-model.schedule_recurring(func, Schedule(interval=10))            # Every 10 time units
-model.schedule_recurring(func, Schedule(interval=10, start=0))   # Starting immediately
-model.schedule_recurring(func, Schedule(interval=1.0, count=10)) # Limited to 10 executions
+model.schedule_recurring(func, schedule=10)                               # Every 10 time units
+model.schedule_recurring(func, schedule=Schedule(interval=10, start=0))   # Starting immediately
+model.schedule_recurring(func, schedule=Schedule(interval=1.0, count=10)) # Limited to 10 executions
 
 # Pause, resume or cancel a recurring event
-gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen = model.schedule_recurring(func, schedule=5.0)
 gen.pause()   # hold it; resume() continues at now + interval
 gen.resume()
 gen.cancel()  # end it for good
@@ -426,6 +426,7 @@ AgentSet <tutorials/1_agentset>
 Agent Activation <tutorials/2_agent_activation>
 Event Scheduling <tutorials/3_event_scheduling>
 Time Step and Update Order <time_and_order>
+Copying a Running Model <copying_models>
 Adding Space <tutorials/4_adding_space>
 Collecting Data <tutorials/5_collecting_data>
 Basic Visualization <tutorials/6_visualization_basic>

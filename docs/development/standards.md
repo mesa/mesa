@@ -11,7 +11,7 @@ Conventions that apply across Mesa. When in doubt, follow the surrounding code.
 
 - Prefer clear names over short ones, and one way to do a thing over overlapping methods ([#1953](https://github.com/mesa/mesa/issues/1953), [#3391](https://github.com/mesa/mesa/issues/3391)).
 - Document public APIs; keep internals private with a leading underscore ([#1942](https://github.com/mesa/mesa/issues/1942)).
-- Use keyword arguments where they make calls clearer, such as `fields=[...]`, but don't make everything keyword-only by default ([#3156](https://github.com/mesa/mesa/issues/3156)).
+- Required arguments and the one obvious option can be positional. Make all other options keyword-only, and every boolean: `def get_neighborhood(self, radius=1, *, include_center=False)`. Also require a keyword for times and schedules, such as `after=5` and `schedule=5`, unless the name of the method already says what the number means, as in `run_for(5)`. We can then add, reorder or remove options without changing what other calls mean ([#5460](https://github.com/mesa/mesa/discussions/5460)).
 
 ## Errors and exceptions
 
@@ -86,8 +86,19 @@ Mesa follows semantic versioning. To replace a stable feature:
 |---|---|
 | Alternative + `PendingDeprecationWarning` | Any release |
 | `FutureWarning` | Minor release (patch only with a compelling reason) |
-| Removal | Major release only |
+| Removal | Major release only, except transitional features |
 
 For `mesa.experimental`, steps 1–3 can happen together and removal can happen in any release. Still mention the change in the release notes.
 
 Migration guide entries go at the top (newest first), with a clear heading, what changed and why, before/after code, and a link to the PR.
+
+### Transitional features
+
+In a major release, we can keep a feature that we would otherwise remove, only to make upgrading easier. Such a transitional feature:
+
+- is no longer part of Mesa's public API from that release on, like `mesa.experimental`, so removing it in a minor release fits semantic versioning;
+- has a stable replacement in that same release;
+- gives a `FutureWarning` from that release on, which names the first minor release in which it can be removed;
+- isn't maintained: we don't have to fix its bugs, or support it in new features.
+
+A feature can only become transitional in a major release.

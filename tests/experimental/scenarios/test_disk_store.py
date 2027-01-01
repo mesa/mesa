@@ -15,7 +15,6 @@ from conftest import _ConditionalConfig, _DummyModel, _VariableRowsModel
 from mesa.experimental.scenarios import (
     DiskStore,
     RunConfiguration,
-    Scenario,
     ScenarioAbortedException,
     ScenarioDataMissingException,
     ScenarioFailedException,
@@ -28,6 +27,7 @@ from mesa.experimental.scenarios import (
 from mesa.experimental.scenarios.disk_writer import DiskReference, DiskStreamWriter
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.store import RunId, Status
+from mesa.scenarios import Scenario
 
 # ============================================================
 # Construction / validation

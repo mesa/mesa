@@ -19,8 +19,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from numbers import Real
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from mesa.time.events import Schedule, check_interval, check_start
 
@@ -51,16 +50,6 @@ class ScheduleTime:
     def is_close_to(self, time: float) -> bool:
         """Return whether this time is the given time, apart from rounding."""
         return self.time is not None and abs(self.time - time) <= TIME_TOLERANCE
-
-
-def check_schedule(value: Any, argument: str) -> None:
-    """Raise TypeError unless the value is a Schedule. ``argument`` is its name."""
-    if isinstance(value, Schedule):
-        return
-    message = f"{argument} must be a Schedule or None, got {value!r}"
-    if isinstance(value, Real):
-        message += f". Use {argument}=Schedule(interval={value!r})"
-    raise TypeError(message)
 
 
 def start_schedule(schedule: Schedule, now: float) -> tuple[Schedule, ScheduleTime]:
