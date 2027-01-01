@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import operator
 import warnings
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import cached_property, reduce
 from random import Random
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar, overload
 
 import numpy as np
 
@@ -35,8 +35,8 @@ T = TypeVar("T", bound="Cell")
 RAISES = object()
 
 
-class CellCollection[T: Cell]:
-    """An immutable collection of cells.
+class CellCollection[T: Cell](Sequence[T]):
+    """An immutable sequence of cells.
 
     Attributes:
         cells (tuple[Cell, ...]): The cells this collection represents
@@ -83,9 +83,19 @@ class CellCollection[T: Cell]:
         """Iterate over the cells in this collection."""
         return iter(self._cells)
 
-    def __getitem__(self, key: T) -> list[CellAgent]:
-        """Return a shallow copy of the agents associated with a cell."""
-        return self._cells[key].copy()
+    @overload
+    def __getitem__(self, item: int) -> T: ...
+
+    @overload
+    def __getitem__(self, item: slice) -> tuple[T, ...]: ...
+
+    def __getitem__(self, item):
+        """Return the cell at a position, or a tuple of cells for a slice."""
+        return self.cells[item]
+
+    def __contains__(self, cell: object) -> bool:
+        """Return whether a cell is in this collection."""
+        return cell in self._cells
 
     def __len__(self) -> int:
         """Return the number of cells in this collection."""

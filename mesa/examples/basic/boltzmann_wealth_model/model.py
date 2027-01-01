@@ -67,7 +67,7 @@ class BoltzmannWealth(Model):
         MoneyAgent.create_agents(
             self,
             self.num_agents,
-            self.random.choices(self.grid.all_cells.cells, k=self.num_agents),
+            self.random.choices(self.grid.all_cells, k=self.num_agents),
         )
 
         self.datacollector.collect(self)
