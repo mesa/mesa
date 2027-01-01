@@ -148,6 +148,19 @@ from mesa.scenarios import Scenario
 
 - Ref: [PR #5481](https://github.com/mesa/mesa/pull/5481)
 
+### `Agent.advance()` removed
+`Agent` had an `advance()` method that did nothing, for the `SimultaneousActivation` scheduler that was removed in Mesa 3.0. An `advance()` method of your own still works. If you call `do("advance")` on agents that don't all have one, add it to the classes that don't:
+
+```python
+class Rock(Agent):
+    def advance(self):
+        pass
+```
+
+Also remove any call to `super().advance()` in a direct subclass of `Agent`.
+
+- Ref: [PR #5468](https://github.com/mesa/mesa/pull/5468)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
