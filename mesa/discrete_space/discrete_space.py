@@ -70,6 +70,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
 
     def __init__(
         self,
+        *,
         capacity: int | np.integer | None = None,
         cell_klass: type[T] = Cell,
         random: Random | None = None,

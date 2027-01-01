@@ -61,6 +61,7 @@ class VoronoiCell(Cell):
     def __init__(
         self,
         coordinate: int,
+        *,
         position: np.ndarray | None = None,
         capacity: int | None = None,
         random: Random | None = None,
@@ -73,7 +74,9 @@ class VoronoiCell(Cell):
             capacity: the capacity of the cell. If None, the capacity is infinite
             random: the random number generator to use
         """
-        super().__init__(coordinate, position, capacity, random)
+        super().__init__(
+            coordinate, position=position, capacity=capacity, random=random
+        )
         self.polygon: list[np.ndarray] | None = None
         self.area: float | None = None
 
@@ -91,6 +94,7 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
     def __init__(
         self,
         centroids_coordinates: ArrayLike,
+        *,
         capacity: int | Callable | None = None,
         random: Random | None = None,
         cell_klass: type[VoronoiCell] = VoronoiCell,

@@ -268,6 +268,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
     def select(
         self,
         filter_func: Callable[[A], bool] | None = None,
+        *,
         at_most: int | float | np.integer | np.floating = float("inf"),
         inplace: bool = False,
         agent_type: type[A] | None = None,
@@ -445,6 +446,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
     def get(
         self,
         attr_names: str,
+        *,
         handle_missing: Literal["error", "default"] = "error",
         default_value: Any = None,
     ) -> list[Any]: ...
@@ -453,6 +455,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
     def get(
         self,
         attr_names: list[str],
+        *,
         handle_missing: Literal["error", "default"] = "error",
         default_value: Any = None,
     ) -> list[list[Any]]: ...
@@ -460,6 +463,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
     def get(
         self,
         attr_names,
+        *,
         handle_missing="error",
         default_value=None,
     ):
@@ -592,7 +596,10 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
         ...
 
     def groupby(
-        self, by: Callable | str, result_type: Literal["agentset", "list"] = "agentset"
+        self,
+        by: Callable | str,
+        *,
+        result_type: Literal["agentset", "list"] = "agentset",
     ) -> GroupBy:
         """Group agents by the specified attribute or return from the callable.
 
@@ -636,7 +643,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
     # Performance-critical methods are left abstract
 
     @abstractmethod
-    def shuffle(self, inplace: bool = False) -> AbstractAgentSet[A]:
+    def shuffle(self, *, inplace: bool = False) -> AbstractAgentSet[A]:
         """Randomly shuffle the order of agents in the AbstractAgentSet."""
         ...
 
@@ -644,6 +651,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
     def sort(
         self,
         key: Callable[[A], Any] | str,
+        *,
         ascending: bool = True,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
@@ -697,6 +705,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A]):
     def __init__(
         self,
         agents: Iterable[A],
+        *,
         random: Random | None = None,
     ):
         """Initialize the AgentSet with weak references to agents.
@@ -733,7 +742,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A]):
         """Check if an agent is in the AgentSet. Can be used like `agent in agentset`."""
         return agent in self._agents
 
-    def shuffle(self, inplace: bool = False) -> AgentSet[A]:
+    def shuffle(self, *, inplace: bool = False) -> AgentSet[A]:
         """Randomly shuffle the order of agents in the AgentSet.
 
         Args:
@@ -755,12 +764,14 @@ class AgentSet[A: Agent](AbstractAgentSet[A]):
             return self
         else:
             return AgentSet(
-                (agent for ref in weakrefs if (agent := ref()) is not None), self.random
+                (agent for ref in weakrefs if (agent := ref()) is not None),
+                random=self.random,
             )
 
     def sort(
         self,
         key: Callable[[A], Any] | str,
+        *,
         ascending: bool = True,
         inplace: bool = False,
     ) -> AgentSet[A]:
@@ -780,7 +791,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A]):
         sorted_agents = sorted(self._agents.keys(), key=key, reverse=not ascending)
 
         return (
-            AgentSet(sorted_agents, self.random)
+            AgentSet(sorted_agents, random=self.random)
             if not inplace
             else self._update(sorted_agents)
         )
@@ -968,6 +979,7 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     def __init__(
         self,
         agents: Iterable[A],
+        *,
         random: Random | None = None,
     ):
         """Initialize the _HardKeyAgentSet with strong references to agents.
@@ -1041,11 +1053,11 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
 
     def _from_iterable(self, it: Iterable[A]) -> AgentSet[A]:
         """Build a new result as a standard AgentSet (Weak Refs)."""
-        return AgentSet(it, self.random)
+        return AgentSet(it, random=self.random)
 
     def copy(self) -> AgentSet[A]:
         """Return a shallow copy as a standard AgentSet (Weak Refs)."""
-        return AgentSet(self._agents, self.random)
+        return AgentSet(self._agents, random=self.random)
 
     def __copy__(self):
         """Support for copy.copy(). Returns a standard AgentSet."""
@@ -1101,7 +1113,7 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
                 if agent in self._agents
             ]
 
-    def shuffle(self, inplace: bool = False) -> AbstractAgentSet[A]:
+    def shuffle(self, *, inplace: bool = False) -> AbstractAgentSet[A]:
         """Shuffle agents. Returns a standard AgentSet (Weak) if inplace=False."""
         agents = list(self._agents)
         self.random.shuffle(agents)
@@ -1112,11 +1124,12 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
             return self
         else:
             # Downgrade to standard AgentSet
-            return AgentSet(agents, self.random)
+            return AgentSet(agents, random=self.random)
 
     def sort(
         self,
         key: Callable[[A], Any] | str,
+        *,
         ascending: bool = True,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
@@ -1132,7 +1145,7 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
             return self
         else:
             # Downgrade to standard AgentSet
-            return AgentSet(sorted_agents, self.random)
+            return AgentSet(sorted_agents, random=self.random)
 
 
 class GroupBy:

@@ -59,6 +59,7 @@ class GridCell(Cell):
     def __init__(
         self,
         coordinate: Coordinate,
+        *,
         position: np.ndarray | None = None,
         capacity: int | None = None,
         random: Random | None = None,
@@ -73,7 +74,9 @@ class GridCell(Cell):
             random: the random number generator to use
 
         """
-        super().__init__(coordinate, position, capacity, random)
+        super().__init__(
+            coordinate, position=position, capacity=capacity, random=random
+        )
         self._directions: dict[Coordinate, Cell] | None = None
 
     @property
@@ -186,6 +189,7 @@ class Grid(DiscreteSpace[T]):
     def __init__(
         self,
         dimensions: Sequence[int],
+        *,
         torus: bool = False,
         capacity: int | None = None,
         random: Random | None = None,
@@ -629,6 +633,7 @@ class HexGrid(Grid[T]):
     def __init__(
         self,
         dimensions: Sequence[int],
+        *,
         torus: bool = False,
         capacity: int | None = None,
         random: Random | None = None,

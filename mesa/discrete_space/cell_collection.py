@@ -60,6 +60,7 @@ class CellCollection[T: Cell](Sequence[T]):
     def __init__(
         self,
         cells: Mapping[T, list[CellAgent]] | Iterable[T],
+        *,
         random: Random | None = None,
     ) -> None:
         """Initialize a CellCollection.
@@ -169,6 +170,7 @@ class CellCollection[T: Cell](Sequence[T]):
     def select(
         self,
         filter_func: Callable[[T], bool] | None = None,
+        *,
         at_most: int | float | np.integer | np.floating = float("inf"),
     ):
         """Select cells based on filter function.

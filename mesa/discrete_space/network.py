@@ -86,6 +86,7 @@ class Network(DiscreteSpace[NetworkCell]):
     def __init__(
         self,
         G: Any,  # noqa: N803
+        *,
         capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[NetworkCell] = NetworkCell,
