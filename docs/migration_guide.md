@@ -43,19 +43,17 @@ You can still sort or shuffle `model.agents` in place, and change an `AgentSet` 
 
 ### A `CellCollection` is a sequence of cells
 
-You can now use a `CellCollection`, such as `grid.all_cells` or `cell.neighborhood`, like any Python sequence: with an index or a slice, or in `random.choices`. An index used to be a cell, and gave the agents in it. Use `cell.agents` for that:
+An index of a `CellCollection`, such as `grid.all_cells` or `cell.neighborhood`, is now a position, as in a list. It used to be a cell, and gave the agents in it. Use `cell.agents` for that:
 
 ```python
 # Old
 agents = grid.all_cells[cell]
-cells = self.random.choices(grid.all_cells.cells, k=10)
 
 # New
 agents = cell.agents
-cells = self.random.choices(grid.all_cells, k=10)
 ```
 
-`create_agents` and `AgentSet.set` now also treat a `CellCollection` like other sequences: each agent gets one of the cells, and the number of cells must match the number of agents. To give every agent the whole collection, repeat it:
+`create_agents` and `AgentSet.set` now give each agent one of the cells, as with a list. If the number of cells and agents differ, they raise a `ValueError`. If they happen to match, you get no error, so check calls that pass a collection. To give every agent the whole collection, repeat it:
 
 ```python
 # Old
