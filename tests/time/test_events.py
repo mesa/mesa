@@ -37,6 +37,11 @@ def _noop():
 # Schedule
 # ---------------------------------------------------------------------------
 class TestSchedule:
+    def test_only_interval_is_positional(self):
+        assert Schedule(5) == Schedule(interval=5)
+        with pytest.raises(TypeError):
+            Schedule(5, 0)
+
     def test_defaults(self):
         s = Schedule()
         assert s.interval == 1

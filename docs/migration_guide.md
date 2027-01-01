@@ -103,18 +103,20 @@ agents.set("territory", [cell.neighborhood] * len(agents))
 - Ref: [PR #5467](https://github.com/mesa/mesa/pull/5467)
 
 ### Most options need a keyword
-Most optional arguments can't be passed by position anymore, for example in spaces, `AgentSet`, `CellCollection`, `RunConfiguration` and `schedule_recurring`. Old calls raise a `TypeError`. Add the name of the argument, which also works in Mesa 3:
+Most optional arguments can't be passed by position anymore, for example in spaces, `AgentSet`, `CellCollection`, `Schedule`, `RunConfiguration` and `schedule_recurring`. Old calls raise a `TypeError`. Add the name of the argument, which also works in Mesa 3:
 
 ```python
 # Old
 grid = OrthogonalMooreGrid((10, 10), True, random=self.random)
 agents = AgentSet(agents, self.random)
 cells = self.cell.get_neighborhood(2, True)
+schedule = Schedule(5, 0, 100)
 
 # New
 grid = OrthogonalMooreGrid((10, 10), torus=True, random=self.random)
 agents = AgentSet(agents, random=self.random)
 cells = self.cell.get_neighborhood(2, include_center=True)
+schedule = Schedule(5, start=0, end=100)
 ```
 
 - Ref: [Discussion #5460](https://github.com/mesa/mesa/discussions/5460)
