@@ -988,7 +988,8 @@ def test_pickle_agents_that_hash_by_unique_id():
     """A model can be pickled if its agents hash by unique_id and refer to each other."""
     model = Model(rng=42)
     model.air = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
-    first, second = (HashedBird(model, model.air, position=(i, i)) for i in (1, 2))
+    first, second = HashedBird(model), HashedBird(model)
+    first.position, second.position = (1, 1), (2, 2)
     first.friend, second.friend = second, first
 
     restored = pickle.loads(pickle.dumps(model))  # noqa: S301
@@ -998,8 +999,10 @@ def test_pickle_agents_that_hash_by_unique_id():
     np.testing.assert_allclose(model.air.agent_positions, [(1, 1), (2, 2)])
 
 
-class HashedBird(ContinuousSpaceAgent):
+class HashedBird(Agent):
     """An agent that hashes by its unique_id."""
+
+    position = ContinuousLocation("air")
 
     def __eq__(self, other):
         """Compare by unique_id."""
