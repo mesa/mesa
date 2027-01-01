@@ -127,7 +127,14 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
 
     @abstractmethod
     def find_nearest_cell(self, position: np.ndarray) -> T:
-        """Find the cell at or nearest to the given position."""
+        """Find the cell at or nearest to the given position.
+
+        Locations take a ValueError to mean that there is no cell, so an agent can
+        leave the space because of it. Don't raise it for anything else.
+
+        Raises:
+            ValueError: if the space has no cell for the position
+        """
 
     @property
     def _layer_shape(self) -> tuple[int, ...]:
