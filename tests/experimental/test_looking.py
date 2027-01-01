@@ -10,7 +10,8 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.data_collection import Recorder
-from mesa.experimental.mesa_signals import HasEmitters, Observable, computed_property
+from mesa.experimental.signals import computed_property
+from mesa.signals import HasEmitters, Observable
 from mesa.time import Schedule
 
 VALUES = ["mood", "age", "anger", "protests", "years_left"]

@@ -121,6 +121,20 @@ schedule = Schedule(5, start=0, end=100)
 
 - Ref: [Discussion #5460](https://github.com/mesa/mesa/discussions/5460)
 
+### Signals moved to `mesa.signals`
+The main part of the signals is now stable. `computed_property`, `ObservableList`, `ListSignals` and `aggregate` are still experimental, and are now in `mesa.experimental.signals`. The old imports still work, with a `FutureWarning`.
+
+```python
+# Old
+from mesa.experimental.mesa_signals import Observable, computed_property, emit
+
+# New
+from mesa.experimental.signals import computed_property
+from mesa.signals import Observable, emit
+```
+
+- Ref: [PR #5480](https://github.com/mesa/mesa/pull/5480)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
