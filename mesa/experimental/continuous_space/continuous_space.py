@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike
+from scipy.spatial import KDTree
 from scipy.spatial.distance import cdist
 
 from mesa.agent import Agent, AgentSet
@@ -413,6 +414,47 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return (
             agents,
             distances[logical],
+        )
+
+    def get_pairs_in_radius(
+        self, radius: float | int = 1
+    ) -> tuple[list[Agent], list[Agent], np.ndarray]:
+        """Return all pairs of agents within a radius of each other, and their distances.
+
+        Each pair is returned once. This is much faster than a query for every agent,
+        for models in which all agents look around before anyone moves::
+
+            for a, b, distance in zip(*space.get_pairs_in_radius(2)):
+                ...
+
+        Args:
+            radius: the radius to search within
+
+        Returns:
+            The first agent of each pair, the second agent of each pair, and the
+            distances between them.
+
+        Notes:
+            The pairs are a snapshot: they don't change when agents move or are removed.
+            Their order is the same for the same seed, but not random. Shuffle them if
+            it matters which pair comes first, like for collisions.
+        """
+        points, box = self.agent_positions, None
+        if self.torus:
+            # KDTree needs points from 0 up to, but not including, the size
+            points, box = (points - self.dimensions[:, 0]) % self.size, self.size
+        pairs = KDTree(points, boxsize=box).query_pairs(radius, output_type="ndarray")
+        # The order that KDTree returns is not documented, so sort the pairs
+        first, second = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))].T
+        difference = self._difference(points[first], points[second])
+        distances = np.sqrt((difference**2).sum(axis=1))
+        # KDTree squares the radius, so it also finds pairs for a negative one
+        close = distances <= radius
+        agents = self.active_agents
+        return (
+            [agents[i] for i in first[close]],
+            [agents[i] for i in second[close]],
+            distances[close],
         )
 
     def get_k_nearest_agents(

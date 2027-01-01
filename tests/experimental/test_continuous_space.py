@@ -1018,6 +1018,56 @@ def test_get_neighbors_in_radius_excludes_self():
     np.testing.assert_allclose(dists_pos, [0.0, 1.0])
 
 
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("ndims", [1, 2, 3])
+@pytest.mark.parametrize("radius", [0, 1, 100])
+def test_get_pairs_in_radius(torus, ndims, radius):
+    """Each pair is returned once, and matches a query for every agent."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[-1, 2]] * ndims, torus=torus, random=model.random)
+    # Whole numbers, so some agents share a place, are on an edge, or are exactly
+    # the radius apart
+    for position in model.rng.integers(-1, 2, size=(40, ndims), endpoint=True):
+        ContinuousSpaceAgent(model, space, position=position)
+    space.active_agents[3].remove()
+
+    expected = {
+        frozenset((agent, other)): distance
+        for agent in space.agents
+        for other, distance in zip(*agent.get_neighbors_in_radius(radius))
+    }
+    firsts, seconds, distances = space.get_pairs_in_radius(radius)
+    pairs = [frozenset(pair) for pair in zip(firsts, seconds)]
+
+    assert len(pairs) == len(expected) > 0
+    assert dict(zip(pairs, distances)) == pytest.approx(expected)
+
+
+def test_get_pairs_in_radius_order():
+    """The pairs are in the order of the agents in the space."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10]], random=model.random)
+    a, b, c = (ContinuousSpaceAgent(model, space, position=[x]) for x in (3, 1, 2))
+
+    firsts, seconds, distances = space.get_pairs_in_radius(5)
+    assert list(zip(firsts, seconds)) == [(a, b), (a, c), (b, c)]
+    np.testing.assert_allclose(distances, [2, 1, 1])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("n_agents, radius", [(0, 2), (1, 2), (2, -1)])
+def test_get_pairs_in_radius_without_pairs(torus, n_agents, radius):
+    """Without pairs, the lists and the distances are empty."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    for _ in range(n_agents):
+        ContinuousSpaceAgent(model, space, position=[5, 5])
+
+    firsts, seconds, distances = space.get_pairs_in_radius(radius)
+    assert firsts == seconds == []
+    assert distances.shape == (0,)
+
+
 def test_toroidal_difference_vector_half_period():
     """Preserve displacement direction at half-period ties."""
     model = Model(rng=42)
