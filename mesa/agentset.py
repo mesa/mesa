@@ -1253,6 +1253,10 @@ class GroupBy:
     def __iter__(self):  # noqa: D105
         return iter(self.groups.items())
 
+    def __contains__(self, name: Hashable) -> bool:
+        """Check if there is a group with this name."""
+        return name in self.groups
+
     def __len__(self):  # noqa: D105
         return len(self.groups)
 

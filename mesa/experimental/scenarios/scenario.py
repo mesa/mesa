@@ -551,6 +551,10 @@ class Scenario:
         """Iterate over (key, value) pairs of the user specified parameters (excluding rng)."""
         return iter(self._get_parameters().items())
 
+    def __contains__(self, name: str) -> bool:
+        """Check if the scenario has a parameter with this name (excluding rng)."""
+        return name in self._get_parameters()
+
     def __len__(self):
         """Return number of user defined parameters (excluding rng)."""
         return len(self._get_parameters())
