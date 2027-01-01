@@ -36,13 +36,13 @@ from mesa.experimental.scenarios import (
     ModelRunException,
     RunConfiguration,
     RunId,
-    Scenario,
     Status,
     TooManyFailuresException,
     run_scenarios,
 )
 from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
 from mesa.experimental.scenarios.store import InMemoryWriter
+from mesa.scenarios import Scenario
 
 # Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
 # passes that warning on
@@ -913,7 +913,7 @@ def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
             self.wealth = 10.0
             self.data_recorder = Recorder(self)
             for name in names:
-                state = self.states.track_model(name, "wealth")
+                state = self.states.track_model(name, fields="wealth")
                 self.data_recorder.record(state)
 
     store_dir = tmp_path / "store"

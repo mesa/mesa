@@ -9,10 +9,10 @@ from mesa import Model
 from mesa.experimental.scenarios import (
     DiskStore,
     RunConfiguration,
-    Scenario,
     disk_writer,
 )
 from mesa.experimental.scenarios.store import InMemoryStore
+from mesa.scenarios import Scenario
 
 
 @pytest.fixture(autouse=True)

@@ -27,11 +27,11 @@ class ContinuousSpaceAgent(Agent):
     @property
     def position(self) -> np.ndarray:
         """Position of the agent, as a copy. Assign a new position to move the agent."""
-        return self.space.agent_positions[self._mesa_index].copy()
+        return self.space._agent_positions[self._mesa_index].copy()
 
     @position.setter
     def position(self, value: np.ndarray) -> None:
-        self.space.agent_positions[self._mesa_index] = self.space._check_point(value)
+        self.space._agent_positions[self._mesa_index] = self.space._check_point(value)
 
     def __init__(self, model: Model, space: ContinuousSpace, *, position: np.ndarray):
         """Initialize a continuous space agent.
@@ -57,7 +57,7 @@ class ContinuousSpaceAgent(Agent):
         super().__init__(model)
         self.space: ContinuousSpace = space
         self.space._add_agent(self)
-        self.space.agent_positions[self._mesa_index] = position
+        self.space._agent_positions[self._mesa_index] = position
 
     def remove(self) -> None:
         """Remove and delete the agent from the model and continuous space."""
@@ -88,7 +88,7 @@ class ContinuousSpaceAgent(Agent):
         # the position setter keeps the position inside the space, and the
         # query only reads it, so it can skip the copy the getter makes
         return self.space.get_agents_in_radius(
-            self.space.agent_positions[self._mesa_index],
+            self.space._agent_positions[self._mesa_index],
             radius=radius,
             exclude=self,
             _in_bounds=True,
@@ -109,7 +109,7 @@ class ContinuousSpaceAgent(Agent):
 
         """
         return self.space.get_k_nearest_agents(
-            self.space.agent_positions[self._mesa_index],
+            self.space._agent_positions[self._mesa_index],
             k=k,
             exclude=self,
             _in_bounds=True,

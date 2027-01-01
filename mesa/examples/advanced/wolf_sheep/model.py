@@ -18,7 +18,7 @@ from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalVonNeumannGrid
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.experimental.continuous_space import ContinuousSpace
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 class WolfSheepScenario(Scenario):

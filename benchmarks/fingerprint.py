@@ -24,7 +24,7 @@ import numpy as np
 sys.path.insert(0, os.path.abspath(".."))
 
 import mesa
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 EXAMPLES = [
     "basic.boltzmann_wealth_model",

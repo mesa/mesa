@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike
+from scipy.spatial import KDTree
 from scipy.spatial.distance import cdist
 
 from mesa.agent import Agent, AgentSet
@@ -55,6 +56,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def __init__(
         self,
         dimensions: ArrayLike,
+        *,
         torus: bool = False,
         random: Random | None = None,
         n_agents: int = 100,
@@ -126,14 +128,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         # self._agent_positions is the array containing all agent positions
         # plus potential extra empty rows
-        # agent_positions is a view into _agent_positions containing only the filled rows
         self._agent_positions: np.array = np.empty(
             (n_agents, self.dimensions.shape[0]), dtype=float
         )
-        # Initialize agent_positions as an empty view (zero rows) into _agent_positions.
-        # This avoids copying data and ensures agent_positions always reflects the current
-        # active slice of _agent_positions as agents are added or removed.
-        self.agent_positions = self._agent_positions[0:0]
 
         # the list of agents in the space
         self.active_agents = []
@@ -146,17 +143,26 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self._holders: dict[Agent, object] = {}
 
     def __setstate__(self, state):
-        """Restore the state, read-only geometry arrays, and the position view.
+        """Restore the state and the read-only geometry arrays.
 
-        Pickling turns a view into an independent array, so the view has to be
-        taken again, and ``copy.deepcopy`` or pickle protocols below 5 restore
-        NumPy arrays as writeable.
+        ``copy.deepcopy`` and pickle protocols below 5 restore NumPy arrays as
+        writeable.
         """
         self.__dict__.update(state)
         self.dimensions.flags.writeable = False
         self.size.flags.writeable = False
         self.center.flags.writeable = False
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
+
+    @property
+    def agent_positions(self) -> np.ndarray:
+        """The positions of all agents, in the order of ``active_agents``.
+
+        This is a read-only view, so it changes when agents move. Get it again after
+        adding or removing agents. Assign to ``agent.position`` to move an agent.
+        """
+        positions = self._agent_positions[: self._n_agents]
+        positions.flags.writeable = False
+        return positions
 
     @property
     def agents(self) -> AgentSet[A]:
@@ -197,10 +203,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             self._holders[agent] = holder
         self._index_to_agent[index] = agent
 
-        # we want to maintain a view rather than a copy on the active agents and positions
-        # this is essential for the performance of the rest of this code
         self.active_agents.append(agent)
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
 
         return index
 
@@ -231,7 +234,6 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.active_agents.pop()
         self._index_to_agent.pop(last_index, None)
         self._n_agents -= 1
-        self.agent_positions = self._agent_positions[0 : self._n_agents]
 
     def calculate_difference_vector(
         self, point: np.ndarray, agents=None, *, points: ArrayLike | None = None
@@ -279,7 +281,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 )
                 positions = np.where(inside, positions, self.torus_correct(positions))
         elif agents is None:
-            positions = self.agent_positions
+            positions = self._agent_positions[: self._n_agents]
         else:
             positions = self._agent_positions[self._indices(agents)]
 
@@ -292,9 +294,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         *,
         _in_bounds: bool = False,
         _snapshot_agents: bool = True,
-        **kwargs,
-    ) -> tuple[np.ndarray, list]:
-        """Calculate the distance between the point and all agents.
+    ) -> tuple[list, np.ndarray]:
+        """Return the agents and their distances to the point.
 
         By default, the returned agent list is a snapshot aligned with
         the calculated distances, even if space membership later changes.
@@ -307,8 +308,6 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                     skips the bounds check on a torus. Agents use it with their own position.
             _snapshot_agents: internal, whether to copy the agent list.
                 Internal queries that build their own result lists can skip this copy.
-            kwargs: any additional keyword arguments are passed to scipy's cdist, which is used
-                    only if torus is False. This allows for non-Euclidian distance measures.
 
         Raises:
             ValueError: If any supplied agent is not in this space.
@@ -324,7 +323,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             self._validate_point(point)
 
         if agents is None:
-            positions = self.agent_positions
+            positions = self._agent_positions[: self._n_agents]
             agents = (
                 self.active_agents.copy() if _snapshot_agents else self.active_agents
             )
@@ -348,8 +347,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 dists += delta[:, i] ** 2
             dists = np.sqrt(dists)
         else:
-            dists = cdist(point[np.newaxis, :], positions, **kwargs)[0, :]
-        return dists, agents
+            dists = cdist(point[np.newaxis, :], positions)[0, :]
+        return agents, dists
 
     def _indices(self, agents: Iterable[Agent]) -> list[int]:
         # Inline the membership check from _index_of for performance.
@@ -387,8 +386,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self,
         point: ArrayLike,
         radius: float | int = 1,
-        exclude: Agent | None = None,
         *,
+        exclude: Agent | None = None,
         _in_bounds: bool = False,
     ) -> tuple[list, np.ndarray]:
         """Return the agents and their distances within a radius for the point.
@@ -403,7 +402,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             particular, it is not guaranteed to be sorted by distance.
 
         """
-        distances, agents = self.calculate_distances(
+        agents, distances = self.calculate_distances(
             point, _in_bounds=_in_bounds, _snapshot_agents=False
         )
         logical = distances <= radius
@@ -415,12 +414,58 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             distances[logical],
         )
 
+    def get_pairs_in_radius(
+        self, radius: float | int = 1
+    ) -> tuple[list[Agent], list[Agent], np.ndarray]:
+        """Return all pairs of agents within a radius of each other, and their distances.
+
+        Each pair is returned once. This is much faster than a query for every agent,
+        for models in which all agents look around before anyone moves::
+
+            for a, b, distance in zip(*space.get_pairs_in_radius(2)):
+                ...
+
+        Args:
+            radius: the radius to search within
+
+        Returns:
+            The first agent of each pair, the second agent of each pair, and the
+            distances between them.
+
+        Notes:
+            The pairs are a snapshot: they don't change when agents move or are removed.
+            Their order is the same for the same seed, but not random. Shuffle them if
+            it matters which pair comes first, like for collisions.
+        """
+        positions = points = self.agent_positions
+        box = None
+        if self.torus:
+            # KDTree needs points from 0 up to, but not including, the size
+            points, box = (positions - self.dimensions[:, 0]) % self.size, self.size
+        # KDTree compares squares, so rounding can miss pairs exactly the radius apart.
+        # Search slightly further, and filter on the distance below.
+        pairs = KDTree(points, boxsize=box).query_pairs(
+            radius * (1 + 1e-9), output_type="ndarray"
+        )
+        # The order that KDTree returns is not documented, so sort the pairs
+        first, second = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))].T
+        difference = self._difference(positions[first], positions[second])
+        distances = np.sqrt((difference**2).sum(axis=1))
+        # KDTree squares the radius, so it also finds pairs for a negative one
+        close = distances <= radius
+        agents = self.active_agents
+        return (
+            [agents[i] for i in first[close]],
+            [agents[i] for i in second[close]],
+            distances[close],
+        )
+
     def get_k_nearest_agents(
         self,
         point: ArrayLike,
         k: int = 1,
-        exclude: Agent | None = None,
         *,
+        exclude: Agent | None = None,
         _in_bounds: bool = False,
     ) -> tuple[list, np.ndarray]:
         """Return the k nearest agents and their distances to the point.
@@ -441,7 +486,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             without a warning.
 
         """
-        dists, agents = self.calculate_distances(
+        agents, dists = self.calculate_distances(
             point, _in_bounds=_in_bounds, _snapshot_agents=False
         )
         n = len(dists)

@@ -21,7 +21,6 @@ from mesa.experimental.data_collection.agent_columns import (
 )
 from mesa.experimental.data_collection.schedule_times import (
     ScheduleTime,
-    check_schedule,
     skip_times_before,
     start_schedule,
 )
@@ -35,7 +34,7 @@ from mesa.experimental.data_collection.snapshot import (
     to_arrow_type,
 )
 from mesa.experimental.scenarios.store import ID_COLUMNS
-from mesa.time.events import Schedule
+from mesa.time.events import Schedule, convert_to_schedule
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -79,9 +78,9 @@ class State(Protocol):
         ...
 
 
-def _as_list(fields: str | list[str] | None) -> list[str]:
+def _as_list(fields: str | list[str]) -> list[str]:
     """Return the fields as a list, and raise if there are none."""
-    fields = [fields] if isinstance(fields, str) else list(fields or [])
+    fields = [fields] if isinstance(fields, str) else list(fields)
     if not fields:
         raise ValueError("please pass one or more fields to collect")
     return fields
@@ -129,7 +128,7 @@ class BaseState(abc.ABC):
         self,
         name: str,
         *,
-        fields: str | list[str] | None = None,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ):
         """Initialize a base state."""
@@ -346,7 +345,7 @@ class _AttributeState(BaseState):
     snapshot, which can lie between the current model time and the next event.
     """
 
-    def __init__(self, name, *, fields=None, schema=None):
+    def __init__(self, name, *, fields, schema=None):
         super().__init__(name, fields=fields, schema=schema)
         self._collector = operator.attrgetter(*self.columns)
         self._continuous_fields: set[str] = set()  # those seen with a ContinuousValue
@@ -410,7 +409,7 @@ class AgentState[A: Agent](_AttributeState):
         name: str,
         agents: AbstractAgentSet[A],
         *,
-        fields: str | list[str] | None = None,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ):
         """Init. of AgentState."""
@@ -426,7 +425,7 @@ class AgentState[A: Agent](_AttributeState):
 
     def _collect_columns(self) -> dict[str, Any]:
         agents = list(self.agents)
-        columns = _read_columns(agents, self._attributes)
+        columns = _read_columns(agents, self.columns)
         for name in self.columns:
             if name not in columns:
                 columns[name] = list(map(operator.attrgetter(name), agents))
@@ -455,8 +454,8 @@ class ModelState[M: Model](_AttributeState):
         self,
         name,
         model: M,
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ):
         """Init of ModelState."""
@@ -520,15 +519,15 @@ class TableState(BaseState):
         clear_schedule: the :class:`~mesa.time.Schedule` for clearing the table, or
             None to keep the rows until the model removes them. With None, every
             recording holds the whole table again, so use a schedule for events such
-            as trades or deaths. It has no default, because either choice gives
-            wrong data for some tables.
+            as trades or deaths. If you only need an interval, give the number. It
+            has no default, because either choice gives wrong data for some tables.
         schema: the types of the fields, see :class:`BaseState`
 
     Examples:
         Record every death once::
 
             deaths = model.states.track_table(
-                "deaths", ["agent_id", "cause"], clear_schedule=Schedule(interval=1)
+                "deaths", fields=["agent_id", "cause"], clear_schedule=1
             )
             recorder.record(deaths)
 
@@ -536,7 +535,9 @@ class TableState(BaseState):
         recording::
 
             weekly = Schedule(interval=7, start=30)
-            arrivals = model.states.track_table("arrivals", "nr", clear_schedule=weekly)
+            arrivals = model.states.track_table(
+                "arrivals", fields="nr", clear_schedule=weekly
+            )
             recorder.record(arrivals, schedule=weekly)
 
         Also record the rows since the last recording when the run stops::
@@ -555,14 +556,14 @@ class TableState(BaseState):
     def __init__(
         self,
         name,
-        fields: str | list[str] | None = None,
         *,
-        clear_schedule: Schedule | None,
+        fields: str | list[str],
+        clear_schedule: Schedule | float | None,
         schema: SchemaLike | None = None,
     ):
         """Init."""
         if clear_schedule is not None:
-            check_schedule(clear_schedule, "clear_schedule")
+            clear_schedule = convert_to_schedule(clear_schedule, "clear_schedule")
         super().__init__(name, fields=fields, schema=schema)
         self.fields = self._attributes
         self.rows = []
@@ -725,8 +726,8 @@ class NumpyAgentState[A: Agent](BaseState):
         self,
         name: str,
         agent_type: type[A],
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str] | None = None,
         tables: AgentTables,
     ):
         """Initialize the state."""
@@ -829,12 +830,10 @@ class StateRegistry:
         self._check_name_is_free(state.name)
         self._register(state)
 
-    def create_state(
-        self, state_type, name, *args, fields: str | list[str] | None = None, **kwargs
-    ) -> State:
+    def create_state(self, state_type, name, *args, **kwargs) -> State:
         """Create a state of the specified type and add it to the registry."""
         self._check_name_is_free(name)
-        state = state_type(name, *args, fields=fields, **kwargs)
+        state = state_type(name, *args, **kwargs)
         self._register(state)
         return state
 
@@ -870,8 +869,8 @@ class StateRegistry:
         self,
         agents: AbstractAgentSet,
         name: str,
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ) -> AgentState:
         """Track the specified fields for the agents in the AgentSet.
@@ -887,8 +886,8 @@ class StateRegistry:
     def track_model(
         self,
         name: str,
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ) -> ModelState:
         """Track the specified fields in the model.
@@ -905,9 +904,9 @@ class StateRegistry:
     def track_table(
         self,
         name: str,
-        fields: str | list[str] | None = None,
         *,
-        clear_schedule: Schedule | None,
+        fields: str | list[str],
+        clear_schedule: Schedule | float | None,
         schema: SchemaLike | None = None,
     ) -> TableState:
         """Create a table to which the model adds rows itself.
@@ -932,6 +931,7 @@ class StateRegistry:
         self,
         agent_type: type[Agent],
         name: str,
+        *,
         fields: str | list[str] | None = None,
         **removed: Any,
     ) -> NumpyAgentState:

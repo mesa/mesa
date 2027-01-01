@@ -129,7 +129,7 @@ def test_continuous_space_copies_dimensions():
     assert space.in_bounds(np.array([1, 5]))
     assert space.in_bounds(np.array([[1, 5], [9, 5]]))
     assert space.torus_correct([29, 5]).tolist() == [9, 5]
-    distances, _ = space.calculate_distances([29, 5])
+    _, distances = space.calculate_distances([29, 5])
     assert distances.tolist() == [2]
 
 
@@ -152,6 +152,19 @@ def test_continuous_space_dimensions_are_read_only():
             assert not array.flags.writeable
             with pytest.raises(ValueError, match="read-only"):
                 array[index] = value
+
+
+def test_agent_positions_is_read_only():
+    """You can't skip the bounds check by writing to the array."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(model, space, position=[1, 1])
+
+    with pytest.raises(ValueError, match="read-only"):
+        space.agent_positions[0] = [99, np.nan]
+
+    agent.position = [2, 2]
+    assert space.agent_positions.tolist() == [[2, 2]]
 
 
 def test_continuous_agent():
@@ -197,7 +210,7 @@ def test_calculate_distances(torus, point, expected):
     space = ContinuousSpace([[0, 1], [0, 1]], torus=torus, random=model.random)
     agent = ContinuousSpaceAgent(model, space, position=[0.1, 0.1])
     for agents in (None, [agent]):
-        distances, found = space.calculate_distances(point, agents=agents)
+        found, distances = space.calculate_distances(point, agents=agents)
         np.testing.assert_allclose(distances, [expected])
         assert list(found) == [agent]
 
@@ -437,7 +450,7 @@ def test_continuous_space_torus_out_of_bounds_query():
     max_distance = np.linalg.norm(space.size / 2)
 
     for point in congruent_points:
-        distances, _ = space.calculate_distances(point)
+        _, distances = space.calculate_distances(point)
         assert np.allclose(distances, [0.2]), point
         assert np.all(distances <= max_distance), point
 
@@ -457,7 +470,7 @@ def test_continuous_space_torus_unsigned_query():
 
     for point in (np.array([90, 150], dtype=np.uint16), wrapped):
         np.testing.assert_array_equal(space.torus_correct(point), wrapped)
-        distances, _ = space.calculate_distances(point)
+        _, distances = space.calculate_distances(point)
         np.testing.assert_array_equal(distances, [0])
         np.testing.assert_array_equal(
             space.calculate_difference_vector(point), [[0, 0]]
@@ -518,7 +531,7 @@ def test_calculate_distances_with_agent_iterables(agents_factory, torus):
     point = [0.0, 0.0]
     selected_agents = [agents[1], agents[0]]
 
-    distances, returned_agents = space.calculate_distances(
+    returned_agents, distances = space.calculate_distances(
         point, agents=agents_factory(selected_agents)
     )
 
@@ -536,7 +549,7 @@ def test_calculate_distances_with_empty_agent_generator():
     model = Model(rng=42)
     space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
 
-    distances, agents = space.calculate_distances([0.0, 0.0], agents=(a for a in []))
+    agents, distances = space.calculate_distances([0.0, 0.0], agents=(a for a in []))
 
     assert distances.shape == (0,)
     assert agents == []
@@ -559,7 +572,7 @@ def test_calculate_distances_iterates_supplied_agents_once():
     agent = ContinuousSpaceAgent(model, space, position=[1.0, 0.0])
     supplied_agents = CountingIterable([agent])
 
-    distances, returned_agents = space.calculate_distances(
+    returned_agents, distances = space.calculate_distances(
         [0.0, 0.0], agents=supplied_agents
     )
 
@@ -892,7 +905,7 @@ def test_distance_query_allows_removal_during_iteration(torus, radius):
         ContinuousSpaceAgent(model, space, position=[x, 0]) for x in (1, 2, 3, 4)
     ]
 
-    distances, agents = space.calculate_distances([0, 0])
+    agents, distances = space.calculate_distances([0, 0])
 
     for agent, distance in zip(agents, distances):
         if distance <= radius:
@@ -911,7 +924,7 @@ def test_distance_query_preserves_alignment_after_removal(torus):
 
     original = [ContinuousSpaceAgent(model, space, position=[x, 0]) for x in (1, 2, 3)]
 
-    distances, agents = space.calculate_distances([0, 0])
+    agents, distances = space.calculate_distances([0, 0])
     original[0].remove()
 
     assert agents == original
@@ -925,7 +938,7 @@ def test_distance_query_returns_independent_agent_list(torus):
     space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
 
     agent = ContinuousSpaceAgent(model, space, position=[1, 0])
-    _, agents = space.calculate_distances([0, 0])
+    agents, _ = space.calculate_distances([0, 0])
 
     agents.clear()
 
@@ -1016,6 +1029,57 @@ def test_get_neighbors_in_radius_excludes_self():
     assert agent not in neighbors_pos
     assert far not in neighbors_pos
     np.testing.assert_allclose(dists_pos, [0.0, 1.0])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("ndims", [1, 2, 3])
+@pytest.mark.parametrize("parts, radius", [(1, 0), (1, 1), (1, 100), (10, 0.5)])
+def test_get_pairs_in_radius(torus, ndims, parts, radius):
+    """Each pair is returned once, and matches a query for every agent."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[-1, 2]] * ndims, torus=torus, random=model.random)
+    # Whole numbers, so some agents share a place, are on an edge, or are exactly
+    # the radius apart. Tenths aren't exact, so those also test the rounding.
+    size = (40, ndims)
+    for position in model.rng.integers(-parts, 2 * parts, size, endpoint=True):
+        ContinuousSpaceAgent(model, space, position=position / parts)
+    space.active_agents[3].remove()
+
+    expected = {
+        frozenset((agent, other)): distance
+        for agent in space.agents
+        for other, distance in zip(*agent.get_neighbors_in_radius(radius))
+    }
+    firsts, seconds, distances = space.get_pairs_in_radius(radius)
+    pairs = [frozenset(pair) for pair in zip(firsts, seconds)]
+
+    assert len(pairs) == len(expected) > 0
+    assert dict(zip(pairs, distances)) == pytest.approx(expected)
+
+
+def test_get_pairs_in_radius_order():
+    """The pairs are in the order of the agents in the space."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10]], random=model.random)
+    a, b, c = (ContinuousSpaceAgent(model, space, position=[x]) for x in (3, 1, 2))
+
+    firsts, seconds, distances = space.get_pairs_in_radius(5)
+    assert list(zip(firsts, seconds)) == [(a, b), (a, c), (b, c)]
+    np.testing.assert_allclose(distances, [2, 1, 1])
+
+
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("n_agents, radius", [(0, 2), (1, 2), (2, -1)])
+def test_get_pairs_in_radius_without_pairs(torus, n_agents, radius):
+    """Without pairs, the lists and the distances are empty."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    for _ in range(n_agents):
+        ContinuousSpaceAgent(model, space, position=[5, 5])
+
+    firsts, seconds, distances = space.get_pairs_in_radius(radius)
+    assert firsts == seconds == []
+    assert distances.shape == (0,)
 
 
 def test_toroidal_difference_vector_half_period():
@@ -1154,7 +1218,7 @@ def test_k_nearest_agents_are_sorted_by_distance():
         ContinuousSpaceAgent(model, space, position=position)
 
     _, distances = space.get_k_nearest_agents((50, 50), k=200)
-    expected = np.sort(space.calculate_distances((50, 50))[0])[:200]
+    expected = np.sort(space.calculate_distances((50, 50))[1])[:200]
     np.testing.assert_allclose(distances, expected)
 
     _, distances = space.active_agents[0].get_nearest_neighbors(k=200)

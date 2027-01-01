@@ -333,7 +333,10 @@ def test_layers_follow_the_cells(kind):
     original = SPACES[kind]()
     original.create_property_layer("sugar", default_value=2, dtype=int)
     original.add_property_layer(
-        "name", np.array(["p", "q", "r", "s"], dtype=object), True, default_value="?"
+        "name",
+        np.array(["p", "q", "r", "s"], dtype=object),
+        read_only=True,
+        default_value="?",
     )
     original.sugar[:] = [1, 7, 3, 9]
 
@@ -385,10 +388,10 @@ def test_new_cell_needs_a_default_value(kind):
 @pytest.mark.parametrize(
     ("dtype", "fits", "too_much"),
     [
-        (int, [8, 2.0, True], ["much", 2.7, np.nan, np.inf, 2**70, [1, 2]]),
-        (np.uint8, [255], [256, -1]),
-        (bool, [True, 0], [2]),
-        ("U2", ["ab"], ["abc"]),
+        (int, [8, 2.0, True], ["much", 2.7, np.nan, np.inf, 2**70, [1, 2], None]),
+        (np.uint8, [255], [256, -1, None]),
+        (bool, [True, 0], [2, None]),
+        ("U2", ["ab"], ["abc", None]),
         (np.float32, [0.1, 3, np.nan, np.inf], ["much"]),
         (object, [None, "abc", np.nan], []),
     ],
@@ -404,6 +407,18 @@ def test_default_value_fits_in_the_layer(dtype, fits, too_much):
     for value in fits:
         network.add_property_layer("sugar", array, default_value=value)
         network.remove_property_layer("sugar")
+
+
+@pytest.mark.parametrize("kind", NETWORKS)
+def test_none_default_value_is_kept_for_new_cells(kind):
+    """None is a valid default value for an object layer, not a missing one."""
+    network = SPACES[kind]()
+    owners = np.array(["a", None, "b", None], dtype=object)
+    network.add_property_layer("owner", owners, default_value=None)
+    new = _new_cell()
+    network.add_cell(new)
+    assert new.owner is None
+    assert [cell.owner for cell in network] == ["a", None, "b", None, None]
 
 
 @pytest.mark.parametrize("kind", NETWORKS)

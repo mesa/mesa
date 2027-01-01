@@ -8,6 +8,146 @@ Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-clas
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
+### `AgentSet.sort` sorts from low to high by default
+`sort` now has `ascending=True` as its default, like `sorted` in Python and `sort_values` in pandas. It used to sort from high to low. **Code that doesn't pass `ascending` gets the opposite order, without an error.** Add `ascending=False` to keep the old order:
+
+```python
+# Old
+richest_first = model.agents.sort("wealth")
+
+# New
+richest_first = model.agents.sort("wealth", ascending=False)
+```
+
+This also changes who acts first in `agents.sort(...).do("step")`. Calls that already pass `ascending` don't change.
+
+- Ref: [PR #5465](https://github.com/mesa/mesa/pull/5465)
+
+### `schedule_recurring` requires `schedule` as a keyword
+You now always give the schedule and the priority of a recurring event by name, just like `at` and `after` in `schedule_event`. If you only need an interval, you can give a number. In Mesa 3.5, you can already use the keywords, but not the number.
+
+```python
+# Old
+model.schedule_recurring(func, Schedule(interval=5), Priority.LOW)
+
+# New
+model.schedule_recurring(func, schedule=5, priority=Priority.LOW)
+```
+
+- Ref: [PR #5446](https://github.com/mesa/mesa/pull/5446)
+
+### `AgentSet.to_list()` removed, and indexing stays
+
+In Mesa 3.5 we said that indexing an `AgentSet` would be removed in 4.0, and that you should use `to_list()`. We changed our minds: indexing stays, and it's now fast. `to_list()` is removed instead, because `list(agents)` does the same:
+
+```python
+# Old
+first_agent = model.agents.to_list()[0]
+other = self.random.choice(model.agents.to_list())
+agent_list = model.agents.to_list()
+
+# New
+first_agent = model.agents[0]
+other = self.random.choice(model.agents)
+agent_list = list(model.agents)
+```
+
+An index is a position and not the `unique_id` of an agent. After agents are removed or reordered, another agent can have that position, so keep a reference to an agent that you need again later.
+
+If you add or remove agents in the same loop, make a list first, with `list(model.agents)`. Otherwise, the first index after each change is slow.
+
+- Ref: [PR #5461](https://github.com/mesa/mesa/pull/5461)
+
+### `model.agents` can't be changed directly
+
+Adding or removing agents in `model.agents` or `model.agents_by_type` directly now raises a `TypeError`. Before, only that one set changed, so the two could hold different agents. This includes `add`, `discard`, `remove`, `clear`, and `select(..., inplace=True)`:
+
+```python
+# Old
+model.agents.add(agent)
+model.agents.remove(agent)
+rich = model.agents.select(lambda a: a.wealth > 2, inplace=True)
+
+# New
+# not needed: creating an agent already adds it
+agent.remove()
+rich = model.agents.select(lambda a: a.wealth > 2)
+```
+
+You can still sort or shuffle `model.agents` in place, and change an `AgentSet` of your own.
+
+- Ref: [PR #5458](https://github.com/mesa/mesa/pull/5458)
+
+### A `CellCollection` is a sequence of cells
+
+An index of a `CellCollection`, such as `grid.all_cells` or `cell.neighborhood`, is now a position, as in a list. It used to be a cell, and gave the agents in it. Use `cell.agents` for that:
+
+```python
+# Old
+agents = grid.all_cells[cell]
+
+# New
+agents = cell.agents
+```
+
+`create_agents` and `AgentSet.set` now give each agent one of the cells, as with a list. If the number of cells and agents differ, they raise a `ValueError`. If they happen to match, you get no error, so check calls that pass a collection. To give every agent the whole collection, repeat it:
+
+```python
+# Old
+agents.set("territory", cell.neighborhood)
+
+# New
+agents.set("territory", [cell.neighborhood] * len(agents))
+```
+
+- Ref: [PR #5467](https://github.com/mesa/mesa/pull/5467)
+
+### Most options need a keyword
+Most optional arguments can't be passed by position anymore, for example in spaces, `AgentSet`, `CellCollection`, `Schedule`, `RunConfiguration` and `schedule_recurring`. Old calls raise a `TypeError`. Add the name of the argument, which also works in Mesa 3:
+
+```python
+# Old
+grid = OrthogonalMooreGrid((10, 10), True, random=self.random)
+agents = AgentSet(agents, self.random)
+cells = self.cell.get_neighborhood(2, True)
+schedule = Schedule(5, 0, 100)
+
+# New
+grid = OrthogonalMooreGrid((10, 10), torus=True, random=self.random)
+agents = AgentSet(agents, random=self.random)
+cells = self.cell.get_neighborhood(2, include_center=True)
+schedule = Schedule(5, start=0, end=100)
+```
+
+- Ref: [Discussion #5460](https://github.com/mesa/mesa/discussions/5460)
+
+### Signals moved to `mesa.signals`
+The main part of the signals is now stable. `computed_property`, `ObservableList`, `ListSignals`, `aggregate` and `emit` are still experimental, and are now in `mesa.experimental.signals`. The old imports still work, with a `FutureWarning`.
+
+```python
+# Old
+from mesa.experimental.mesa_signals import Observable, computed_property, emit
+
+# New
+from mesa.experimental.signals import computed_property, emit
+from mesa.signals import Observable
+```
+
+- Ref: [PR #5480](https://github.com/mesa/mesa/pull/5480)
+
+### `Scenario` moved to `mesa.scenarios`
+`Scenario` is now stable. The old import still works, with a `FutureWarning`. The rest of `mesa.experimental.scenarios` is still experimental, and stays there.
+
+```python
+# Old
+from mesa.experimental.scenarios import Scenario
+
+# New
+from mesa.scenarios import Scenario
+```
+
+- Ref: [PR #5481](https://github.com/mesa/mesa/pull/5481)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
@@ -50,6 +190,18 @@ from mesa.visualization import make_plot_component
 ```
 
 - Ref: [PR #2446](https://github.com/mesa/mesa/pull/2446) (deprecation)
+
+### `JupyterViz` alias removed
+
+`JupyterViz` was renamed to `SolaraViz` in Mesa 3.0. The old name has now been removed.
+
+```python
+# Old
+from mesa.visualization import JupyterViz
+
+# New
+from mesa.visualization import SolaraViz
+```
 
 ### Grid movement directions follow the physical x/y axes
 
@@ -145,6 +297,38 @@ agent.position += (1, 0)
 A position that you saved also doesn't follow the agent anymore. Read `agent.position` again when you need it.
 
 - Ref: [PR #4258](https://github.com/mesa/mesa/pull/4258)
+
+### `ContinuousSpace.calculate_distances` returns the agents first
+It now returns `agents, distances`, like `get_agents_in_radius` and `get_k_nearest_agents`. It also no longer passes extra arguments, such as `metric`, to SciPy. A torus ignored those without an error.
+
+```python
+# Old
+distances, agents = space.calculate_distances(point)
+distances, agents = space.calculate_distances(point, metric="cityblock")
+
+# New
+agents, distances = space.calculate_distances(point)
+differences = space.calculate_difference_vector(point)
+distances = np.abs(differences).sum(axis=1)  # also works on a torus
+```
+
+Code that still uses the old order usually gives a `TypeError`, but comparing with `==` or `!=` doesn't: `distances == 0` is then always `False`, without an error. So check every call.
+
+- Ref: [Discussion #5402](https://github.com/mesa/mesa/discussions/5402)
+
+### `ContinuousSpace.agent_positions` is read-only
+Writing to this array moved agents without a check on the bounds. Now it raises a `ValueError`. Assign to `agent.position` instead.
+
+```python
+# Old
+space.agent_positions += steps
+
+# New
+for agent, step in zip(space.active_agents, steps):
+    agent.position += step
+```
+
+- Ref: [Discussion #5402](https://github.com/mesa/mesa/discussions/5402)
 
 ### Agent tooltip columns and post-processing
 
@@ -294,7 +478,7 @@ gen.stop(); gen.start()  # restart
 gen = EventGenerator(model, func, Schedule(interval=5.0)).start()
 
 # New
-gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen = model.schedule_recurring(func, schedule=5.0)
 gen.pause()
 gen.resume()  # continue later, at now + interval
 gen.cancel()  # final
@@ -564,7 +748,7 @@ model.schedule_event(model.on_event, at=10.5)
 model.run_for(50)
 ```
 
-`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
+`simulator.time` becomes `model.time`; a simulator-scheduled recurring event becomes `model.schedule_recurring(function, schedule=...)`. Note that `schedule_event`'s callback must be a bound method (or another object that supports weak references) — a bare lambda raises `ValueError`, since the event system only holds a weak reference to it and needs somewhere durable to hold the strong one. To pass arguments to the callback, `schedule_event` and `schedule_recurring` take `function_args` and `function_kwargs`, which the event passes on when it runs. For example `model.schedule_event(model.on_event, at=10.5, function_args=[agent])` passes `agent` to `on_event`.
 
 - Ref: Deprecated in [PR #3277](https://github.com/mesa/mesa/pull/3277), removed in [PR #3530](https://github.com/mesa/mesa/pull/3530), tracked in [Issue #3132](https://github.com/mesa/mesa/issues/3132)
 
@@ -674,10 +858,10 @@ from mesa.time import Schedule
 
 recorder = Recorder(model)
 agent_data = recorder.record(
-    model.states.track_agents(model.agents, "agent_data", "wealth")
+    model.states.track_agents(model.agents, "agent_data", fields="wealth")
 )
 model_data = recorder.record(
-    model.states.track_model("model_data", "gini"),
+    model.states.track_model("model_data", fields="gini"),
     schedule=Schedule(interval=2, start=4),
 )
 ...
@@ -688,7 +872,7 @@ A `Schedule` now says when to record, instead of a `DatasetConfig`. So `start_ti
 
 If you used an alpha release of Mesa 4, `record` has changed as well:
 
-- Use a `Schedule` instead of a `RecordingPolicy`, and `schedule=Schedule(interval=5)` instead of `interval=5`. Use `schedule=None` instead of `interval=None`. `repeat_unchanged` is now an argument of `record`, and `dataset.policy` is now `dataset.schedule`.
+- Use a `Schedule` instead of a `RecordingPolicy`, and `schedule=5` instead of `interval=5`. Use `schedule=None` instead of `interval=None`. `repeat_unchanged` is now an argument of `record`, and `dataset.policy` is now `dataset.schedule`.
 - Without a `start`, recording and clearing a table now begin at the current time. Before, the times were counted from time 0. This only makes a difference if you start during a run.
 - A `start` in the past now raises a `ValueError`. Before, the earlier times were skipped.
 
@@ -791,7 +975,7 @@ Strings, bytes, `collections.UserString`, `dict` and every `collections.abc.Set`
 - Ref: [PR #3956](https://github.com/mesa/mesa/pull/3956)
 
 ### `batch_run` removed
-`mesa.batch_run` no longer exists. Parameter sweeps go through `Scenario` + `RunConfiguration` + `run_scenarios()` in `mesa.experimental.scenarios`. This isn't a drop-in replacement — it separates *what varies between runs* (`Scenario`) from *how a single run is executed and what's extracted* (`RunConfiguration`), and returns a queryable `Store` rather than a single DataFrame.
+`mesa.batch_run` no longer exists. Parameter sweeps go through `Scenario` + `RunConfiguration` + `run_scenarios()` in `mesa.scenarios` and `mesa.experimental.scenarios`. This isn't a drop-in replacement — it separates *what varies between runs* (`Scenario`) from *how a single run is executed and what's extracted* (`RunConfiguration`), and returns a queryable `Store` rather than a single DataFrame.
 
 ```python
 # Old
@@ -805,7 +989,8 @@ results = pd.DataFrame(batch_run(
 ))
 
 # New
-from mesa.experimental.scenarios import RunConfiguration, Scenario, run_scenarios
+from mesa.experimental.scenarios import RunConfiguration, run_scenarios
+from mesa.scenarios import Scenario
 
 scenarios = Scenario.from_dataframe(param_df, replications=5)  # one row per n_agents value
 config = RunConfiguration(MyModel, until=100)
@@ -847,6 +1032,7 @@ Use `resume_scenarios` to continue a sweep that stopped early. It does the runs 
 
 ```python
 from mesa.experimental.scenarios import DiskStore, FailureOrigin, resume_scenarios
+from mesa.scenarios import Scenario
 
 with DiskStore.from_directory("results", Scenario) as store:
     resume_scenarios(config, store)
@@ -968,7 +1154,7 @@ bird = Bird(space=space, model=model, position=(10, 20))
 | --- | --- |
 | `ContinuousSpace(x_max, y_max, torus, x_min, y_min)` | `ContinuousSpace([[x_min, x_max], [y_min, y_max]], torus=torus, random=model.random)` |
 | `space.get_neighbors(pos, radius)` | `space.get_agents_in_radius(pos, radius)`, which returns the agents and their distances |
-| `space.get_distance(a.pos, b.pos)` | `space.calculate_distances(a.position, [b])`, which returns the distances and the agents |
+| `space.get_distance(a.pos, b.pos)` | `space.calculate_distances(a.position, [b])`, which returns the agents and their distances |
 | `space.get_heading(a.pos, b.pos)` | `space.calculate_difference_vector(a.position, [b])`, with one row per agent |
 | `space.remove_agent(agent)` | `agent.remove()`, which also removes the agent from the model |
 | `space.torus_adj(pos)` | `space.torus_correct(pos)` |
@@ -1128,15 +1314,15 @@ event.cancel()
 from mesa.time import Schedule
 
 # Schedule an event every 10 time units
-model.schedule_recurring(func, Schedule(interval=10))  # By default, starting after 1 interval (t=10 in this case)
-model.schedule_recurring(func, Schedule(interval=10, start=0))  # Start immediately or at any other time
+model.schedule_recurring(func, schedule=10)  # By default, starting after 1 interval (t=10 in this case)
+model.schedule_recurring(func, schedule=Schedule(interval=10, start=0))  # Start immediately or at any other time
 
 # Save the generator and cancel it when needed
-gen = model.schedule_recurring(func, Schedule(interval=5.0))
+gen = model.schedule_recurring(func, schedule=5.0)
 gen.cancel()
 
 # Limit executions
-model.schedule_recurring(func, Schedule(interval=1.0, count=10))
+model.schedule_recurring(func, schedule=Schedule(interval=1.0, count=10))
 ```
 
 #### Replacing Simulator classes
@@ -1170,28 +1356,7 @@ Mesa 3.5 doesn't introduce any breaking changes. Mesa 4 will clean up many depre
 * Ref: [Discussion #2921](https://github.com/mesa/mesa/discussions/2921), [PR #3266](https://github.com/projectmesa/mesa/pull/3266)
 
 ### AgentSet sequence behavior
-The Sequence behavior (indexing and slicing) on `AgentSet` is deprecated and will be removed in Mesa 4.0. Use the new `to_list()` method instead.
-
-```python
-# Old (deprecated)
-first_agent = model.agents[0]
-some_agents = model.agents[1:5]
-last_agent = model.agents[-1]
-
-# New
-first_agent = model.agents.to_list()[0]
-some_agents = model.agents.to_list()[1:5]
-last_agent = model.agents.to_list()[-1]
-```
-
-For multiple list operations, convert once and reuse:
-
-```python
-agent_list = model.agents.to_list()
-first = agent_list[0]
-last = agent_list[-1]
-subset = agent_list[2:8]
-```
+Mesa 3.5 deprecated indexing and slicing an `AgentSet`, and added `to_list()` to use instead. Mesa 4.0 [reverses this](#agentset-to-list-removed-and-indexing-stays), so you don't need to change code that uses an index.
 
 - Ref: [PR #3208](https://github.com/mesa/mesa/pull/3208)
 
