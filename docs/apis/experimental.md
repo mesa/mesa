@@ -215,7 +215,7 @@ class MyModel(Model):
 
 Don't call `record_now()` just before `stop()` instead. If an agent stops the model during a step, the rest of that step still runs, and what the other agents do is then not in the recording. `RUN_ENDED` is sent after that step.
 
-The first row, at time 0, is written when time first advances, not when the recorder is created.
+The first row is written when time first advances, not when the recorder is created. Without a `start`, that row is at the model time at which the recording began, so a recording made at time 0 starts at 0 and one made at time 7 starts at 7.
 
 To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them. Use `schedule=None` for a dataset that should only be recorded in this way:
 
@@ -225,6 +225,12 @@ recorder.record(wealth_state, name="peaks", schedule=None)
 
 model.run_until(31)
 recorder.record_now("peaks")
+```
+
+```{eval-rst}
+.. automodule:: experimental.data_collection
+   :members:
+   :imported-members:
 ```
 
 ## Locations
