@@ -14,6 +14,7 @@ import pytest
 from mesa import Agent, Model
 from mesa.experimental.actions import Action, ActionState, HasActions
 from mesa.experimental.actions.actions import _FINAL_STATES as _FINAL
+from mesa.experimental.data_collection import Recorder
 from mesa.signals import HasEmitters
 from mesa.time import Priority
 
@@ -63,7 +64,7 @@ class TrackedAction(Action):
 
     def on_interrupt(self):
         self.interrupted = True
-        self.interrupt_progress = self.progress
+        self.interrupt_progress = self.progress.value
 
     def on_fail(self):
         self.failed = True
@@ -115,6 +116,41 @@ class TestName:
 
 
 class TestActionLifecycle:
+    def test_an_interruption_does_not_move_the_end(self):
+        """The time left is kept apart from the progress, which is rounded."""
+        model, agent = make_model_and_agent()
+        # 27 * (1 - 9 / 27) gives 18.000000000000004
+        action = agent.start_action(TrackedAction(agent, duration=27))
+        model.run_until(9)
+        action.interrupt()
+        model.run_until(10)
+        action.resume()
+        model.run_until(28)
+        assert action.completed
+
+    def test_progress_changes_between_events(self):
+        """It can be recorded when nothing happens, and have thresholds."""
+        model, agent = make_model_and_agent()
+        model._default_schedule.cancel()
+        agent.work = TrackedAction(agent, duration=4)
+        agent.start_action(agent.work)
+        half_done_at = []
+
+        def halfway():
+            half_done_at.append(model.time)
+
+        agent.work.progress.when_above(0.5, halfway)
+        recorder = Recorder(model)
+        work = model.states.track_agents(model.agents, "work", fields="work.progress")
+        recorder.record(work)
+        model.schedule_event(agent.work.interrupt, at=1)
+        model.schedule_event(agent.work.resume, at=3)
+        model.run_until(7)
+
+        recorded = recorder.datasets["work"].to_pandas()["work.progress"]
+        assert list(recorded) == [0, 0.25, 0.25, 0.25, 0.5, 0.75, 1]
+        assert half_done_at == [4]
+
     def test_from_start_to_completion(self):
         """An action goes on where it was interrupted, as often as that happens."""
         model, agent = make_model_and_agent()
@@ -122,7 +158,7 @@ class TestActionLifecycle:
         assert action.state is ActionState.PENDING
         assert not action.is_resumable
         assert action.interrupt() is False
-        assert (action.progress, action.elapsed_time, action.remaining_time) == (
+        assert (action.progress.value, action.elapsed_time, action.remaining_time) == (
             0,
             0,
             0,
@@ -139,7 +175,7 @@ class TestActionLifecycle:
             done += duration
 
             for _ in range(2):  # active, and then interrupted for a while
-                assert action.progress == pytest.approx(done / 10)
+                assert action.progress.value == pytest.approx(done / 10)
                 assert action.elapsed_time == pytest.approx(done)
                 assert action.remaining_time == pytest.approx(10 - done)
                 if action.state is ActionState.ACTIVE:
@@ -156,7 +192,7 @@ class TestActionLifecycle:
         model.run_for(3)
         assert action.state is ActionState.COMPLETED
         assert action.completed
-        assert action.progress == 1.0
+        assert action.progress.value == 1.0
         assert (action.start_count, action.resume_count) == (1, 2)
         assert not action.is_resumable
         assert agent.current_action is None
@@ -453,7 +489,7 @@ class TestCompletionWins:
         assert results == [False]
         assert current.completed
 
-    def test_progress_is_exactly_one_at_the_deadline(self):
+    def test_no_time_is_left_at_the_deadline(self):
         """Accumulated progress can fall short of 1.0; the deadline can't."""
         model, agent = make_model_and_agent()
         action = agent.start_action(TrackedAction(agent, duration=7.0))
@@ -462,10 +498,10 @@ class TestCompletionWins:
             action.interrupt()
             action.resume()
         # Summing 0.1 + 0.1 + 0.8 gives 0.9999999999999999 here.
-        seen = self.at_deadline(model, lambda: action.progress, 7.0)
+        seen = self.at_deadline(model, lambda: action.remaining_time, 7.0)
         model.run_until(7.0)
 
-        assert seen == [1.0]
+        assert seen == [0.0]
         assert action.completed
 
 
@@ -613,7 +649,7 @@ class TestAgentRemoval:
             ("stop", S.CANCELED),
             ("cancel", S.CANCELED),
         ]
-        assert action.progress == pytest.approx(0.3)
+        assert action.progress.value == pytest.approx(0.3)
         assert agent.current_action is None
         model.run_for(20)
         assert action.state is ActionState.CANCELED
@@ -631,7 +667,7 @@ class TestAgentRemoval:
         assert action.state is ActionState.CANCELED
         assert action.canceled
         assert not action.completed
-        assert action.progress == 1.0
+        assert action.progress.value == 1.0
 
     def test_remove_cancels_interrupted_actions_in_start_order(self):
         _model, agent = make_model_and_agent()
@@ -880,7 +916,7 @@ class TestActionFailure:
         assert action.state is ActionState.FAILED
         assert action.failed
         assert action.start_count == 0
-        assert action.progress == 0.0
+        assert action.progress.value == 0.0
         assert not agent.is_busy
 
     def test_failed_action_cannot_be_restarted(self):
@@ -905,7 +941,7 @@ class TestActionFailure:
 
         assert action.state is ActionState.FAILED
         assert action.resume_count == 0
-        assert action.progress == pytest.approx(0.4)
+        assert action.progress.value == pytest.approx(0.4)
 
     def test_requirement_broken_at_completion_fails(self):
         model, agent = make_model_and_agent()
@@ -921,7 +957,9 @@ class TestActionFailure:
         assert action.state is ActionState.FAILED
         assert action.failed
         assert not action.completed
-        assert action.progress == 1.0  # the duration elapsed, the effect did not apply
+        assert (
+            action.progress.value == 1.0
+        )  # the duration elapsed, the effect did not apply
         assert agent.current_action is None
 
     def test_instantaneous_action_checks_both_lists(self):
@@ -986,7 +1024,7 @@ class TestCancel:
         assert action.state is ActionState.CANCELED
         assert action.canceled
         assert not action.interrupted
-        assert action.progress == pytest.approx(0.3)
+        assert action.progress.value == pytest.approx(0.3)
         assert agent.current_action is None
         assert not action.is_resumable
         with pytest.raises(ValueError, match="CANCELED"):
@@ -1013,7 +1051,7 @@ class TestCancel:
         assert action.cancel() is True
         assert action.state is ActionState.CANCELED
         assert action.canceled
-        assert action.progress == pytest.approx(0.2)
+        assert action.progress.value == pytest.approx(0.2)
 
     def test_cancel_pending(self):
         _model, agent = make_model_and_agent()
@@ -1352,7 +1390,7 @@ class TestProgressReporting:
                 action.interrupt()
                 action.resume()
             model.run_until(10.0)
-            return agent.energy, action.progress
+            return agent.energy, action.progress.value
 
         assert run([]) == run([2.1]) == (30.0, 1.0)
         assert run([0.7, 1.4]) == run([0.7, 0.7, 1.4, 1.4])
@@ -1365,7 +1403,7 @@ class TestProgressReporting:
 
         class Work(Action):
             def on_progress(self, delta):
-                seen.append((delta, self.progress))
+                seen.append((delta, self.progress.value))
 
         action = agent.start_action(Work(agent, duration=10.0))
         model.run_for(2)
@@ -1375,7 +1413,7 @@ class TestProgressReporting:
             getattr(action, end)()
 
         assert seen == [(pytest.approx(0.2), pytest.approx(0.2))]
-        assert action.progress == pytest.approx(0.2)
+        assert action.progress.value == pytest.approx(0.2)
 
     def test_progress_is_reported_before_the_completion_check(self):
         """A requirement sees all the work, however often it was interrupted."""
@@ -1769,7 +1807,7 @@ class Probe(Action):
     def on_progress(self, delta):
         assert self.state is ActionState.ACTIVE
         self.deltas.append(delta)
-        assert self.progress == pytest.approx(sum(self.deltas))
+        assert self.progress.value == pytest.approx(sum(self.deltas))
 
     def on_stop(self):
         self.stops += 1
@@ -1832,9 +1870,9 @@ class TestInvariants:
                     assert probe._event is None
                 # 3. reported progress
                 if state is ActionState.ACTIVE:
-                    assert probe._reported <= probe.progress
+                    assert probe._reported <= probe.progress.value
                 else:
-                    assert probe._reported == probe.progress
+                    assert probe._reported == probe.progress.value
                 assert math.isclose(
                     math.fsum(probe.deltas), probe._reported, abs_tol=1e-12
                 )
@@ -1863,7 +1901,7 @@ class TestInvariants:
         return (
             len(model._event_list),
             [a.current_action for a in agents],
-            [(p.state, p.progress, p._attempts) for p in probes],
+            [(p.state, p.progress.value, p._attempts) for p in probes],
         ), probes
 
     def advance(self, model, agents, finals, until):
@@ -2215,6 +2253,6 @@ def test_action_can_end_on_a_stopped_model(call):
     getattr(agent, call)()
 
     assert action.interrupted if call == "interrupt_action" else action.canceled
-    assert action.progress == pytest.approx(0.4)
+    assert action.progress.value == pytest.approx(0.4)
     assert not agent.is_busy
     assert agent._wake_event is None

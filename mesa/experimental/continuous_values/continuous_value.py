@@ -108,6 +108,9 @@ class ContinuousValue:
 
     def _change(self, value: float, rate: float) -> None:
         """Set both, and schedule one event for the thresholds reached next."""
+        if not self._thresholds and self._event is None:
+            self._set(value, rate)
+            return
         old = self.value
         now = self.model.time
         if (
