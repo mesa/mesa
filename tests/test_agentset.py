@@ -57,6 +57,18 @@ class OtherAgentType(Agent):
         return self.unique_id
 
 
+@pytest.mark.parametrize("set_class", [AgentSet, _HardKeyAgentSet])
+def test_sort_without_ascending_warns(set_class):
+    """The order is still from high to low, with a warning that this changes."""
+    model = Model()
+    agents = [AgentTest(model) for _ in range(3)]
+    agentset = set_class(agents, random=model.random)
+
+    with pytest.warns(FutureWarning, match="ascending=False") as record:
+        assert list(agentset.sort("unique_id")) == agents[::-1]
+    assert record[0].filename == __file__
+
+
 def test_agentset():
     """Test agentset class."""
     # create agentset
@@ -828,7 +840,7 @@ def test_hardkeyagentset_downgrade():
     assert not isinstance(new_copied, _HardKeyAgentSet)
     assert len(new_copied) == 10
 
-    sorted_view = hard_set.sort("unique_id")
+    sorted_view = hard_set.sort("unique_id", ascending=False)
     assert isinstance(sorted_view, AgentSet)
 
     groups = hard_set.groupby(lambda a: a.unique_id % 2 == 0)
@@ -852,7 +864,7 @@ def test_hardkeyagentset_inplace():
     hard_set = _HardKeyAgentSet(agents, model.random)
 
     # Sort Inplace
-    res_sort = hard_set.sort("unique_id", inplace=True)
+    res_sort = hard_set.sort("unique_id", ascending=False, inplace=True)
 
     assert isinstance(res_sort, _HardKeyAgentSet)
     assert res_sort is hard_set

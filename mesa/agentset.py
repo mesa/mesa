@@ -24,6 +24,21 @@ if TYPE_CHECKING:
 _MISSING = object()
 
 
+def _resolve_ascending(ascending: bool | None) -> bool:
+    """Return the sort order, and warn if it isn't given."""
+    if ascending is not None:
+        return ascending
+    warnings.warn(
+        "The default order of AgentSet.sort changes in Mesa 4.0, from high to low to "
+        "low to high. Pass ascending=False to keep the current order, or "
+        "ascending=True to sort from low to high. "
+        "See: https://mesa.readthedocs.io/latest/migration_guide.html#agentset-sort-sorts-from-low-to-high-by-default",
+        FutureWarning,
+        stacklevel=3,
+    )
+    return False
+
+
 class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     """An abstract base collection class that represents an ordered set of agents within an agent-based model (ABM).
 
@@ -354,7 +369,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        ascending: bool | None = None,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
         """Sort the agents in the AbstractAgentSet based on a specified attribute or custom function."""
@@ -462,19 +477,21 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        ascending: bool | None = None,
         inplace: bool = False,
     ) -> AgentSet[A]:
         """Sort the agents in the AgentSet based on a specified attribute or custom function.
 
         Args:
             key (Callable[[Agent], Any] | str): A function or attribute name based on which the agents are sorted.
-            ascending (bool, optional): If True, the agents are sorted in ascending order. Defaults to False.
+            ascending (bool, optional): If True, the agents are sorted from low to high, otherwise from high to low.
+                Defaults to False, and to True from Mesa 4.0 on. Leaving it out gives a FutureWarning.
             inplace (bool, optional): If True, sorts the agents in the current AgentSet; otherwise, returns a new sorted AgentSet. Defaults to False.
 
         Returns:
             AgentSet: A sorted AgentSet. Returns the current AgentSet if inplace is True.
         """
+        ascending = _resolve_ascending(ascending)
         if isinstance(key, str):
             key = operator.attrgetter(key)
 
@@ -848,10 +865,11 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        ascending: bool | None = None,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
         """Sort agents. Returns a standard AgentSet (Weak) if inplace=False."""
+        ascending = _resolve_ascending(ascending)
         if isinstance(key, str):
             key = operator.attrgetter(key)
 
