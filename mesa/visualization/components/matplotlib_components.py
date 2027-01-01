@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Callable
 
 import matplotlib.pyplot as plt
@@ -49,9 +48,6 @@ def make_mpl_plot_component(
             secondary_y=secondary_y,
         )
 
-    MakePlotMatplotlib.connect = functools.partial(
-        get_plot_data, state=state, measure=measure
-    )
     return (MakePlotMatplotlib, page)
 
 

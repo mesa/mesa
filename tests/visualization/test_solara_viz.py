@@ -47,7 +47,11 @@ from mesa.visualization.solara_viz import (
     copy_renderer,
 )
 from mesa.visualization.space_renderer import SpaceRenderer
-from mesa.visualization.utils import force_update, get_plot_data
+from mesa.visualization.utils import (
+    force_update,
+    get_plot_data,
+    record_model_states,
+)
 
 
 class TestMakeUserInput(unittest.TestCase):  # noqa: D101
@@ -157,7 +161,7 @@ def test_altair_plot_attribute_names(attribute, measure, mocker):
     for name, (first, _) in values.items():
         setattr(model, name, first)
     model.states.track_model("money", list(values))
-    plot.connect(model)
+    record_model_states(model)
     model.run_for(1)
     for name, (_, second) in values.items():
         setattr(model, name, second)
@@ -1567,7 +1571,7 @@ def test_plot_secondary_y_matplotlib(model, secondary_y):
         post_process=axes.append,
         secondary_y=secondary_y,
     )
-    plot.connect(model)
+    record_model_states(model)
     model.run_for(1)
     solara.render(plot(model), handle_error=False)
 
@@ -2351,13 +2355,13 @@ def test_single_point_is_drawn(model, backend, measure):
     assert not has_dots()
 
 
-def _shown_model(plot, measures, rows):
-    """A model for which the plot has the given number of rows for each measure."""
+def _shown_model(measures, rows):
+    """A model for which a plot has the given number of rows for each measure."""
     model = mesa.Model(rng=1)
     for name in measures:
         setattr(model, name, 1)
     model.states.track_model("data", measures)
-    plot.connect(model)
+    record_model_states(model)
     for _ in range(rows):
         model.run_for(1)
     return model
@@ -2384,7 +2388,7 @@ def _space_renderer_with_agents(number):
 def test_altair_plot_over_row_limit_raises_readable_error(measures, steps):
     """A plot over the limit names the fix instead of failing with KeyError: 0."""
     plot, _ = make_plot_component("data", measures, backend="altair")
-    model = _shown_model(plot, measures, steps)
+    model = _shown_model(measures, steps)
 
     with (
         alt.data_transformers.enable("default"),
@@ -2405,7 +2409,7 @@ def test_altair_plot_over_row_limit_raises_readable_error(measures, steps):
 def test_altair_plot_draws_all_rows_when_allowed(measures, steps, lifted):
     """A plot within the limit, or with the limit lifted, draws every row."""
     plot, _ = make_plot_component("data", measures, backend="altair")
-    model = _shown_model(plot, measures, steps)
+    model = _shown_model(measures, steps)
 
     with alt.data_transformers.enable("default"):
         if lifted:
@@ -2431,7 +2435,7 @@ def test_altair_plot_checks_the_chart_returned_by_post_process():
         alt.data_transformers.enable("default"),
         pytest.raises(alt.MaxRowsError, match="disable_max_rows"),
     ):
-        solara.render(plot(_shown_model(plot, ["A"], 2)), handle_error=False)
+        solara.render(plot(_shown_model(["A"], 2)), handle_error=False)
 
 
 @pytest.mark.parametrize(

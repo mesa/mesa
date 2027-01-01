@@ -1,6 +1,5 @@
 """Altair based solara components for plotting model measures."""
 
-import functools
 import math
 import warnings
 from collections.abc import Callable
@@ -76,9 +75,6 @@ def make_altair_plot_component(
             secondary_y=secondary_y,
         )
 
-    MakePlotAltair.connect = functools.partial(
-        get_plot_data, state=state, measure=measure
-    )
     return (MakePlotAltair, page)
 
 

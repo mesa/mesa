@@ -12,7 +12,7 @@ import pandas as pd
 import solara
 from matplotlib.colors import to_hex
 
-from mesa.experimental.data_collection import ModelState, Recorder
+from mesa.experimental.data_collection import Dataset, ModelState, Recorder
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -200,14 +200,27 @@ def split_measures(measures, secondary_y) -> tuple[list, list]:
     return left, [m for m in measures if m in chosen]
 
 
+def record_model_states(model: Model) -> dict[str, Dataset]:
+    """Start a recorder for each state of the model that a plot can show.
+
+    The page calls this when it opens, because it can't see which plots there are in the
+    components on a page that isn't open. The recorders are kept on the model, so all
+    plots of a state share one.
+    """
+    plots = vars(model).setdefault("_plot_data", {})
+    for state in model.states:
+        if isinstance(state, ModelState) and state.name not in plots:
+            plots[state.name] = Recorder(model).record(state, name="plot")
+    return plots
+
+
 def get_plot_data(
     model: Model, state: str, measure: str | Iterable[str] | None = None
 ) -> tuple[pd.DataFrame, str | Iterable[str]]:
     """Return the recorded history of a state of the model, and what to plot of it.
 
-    The first call starts a recorder, which is kept on the model. So the history also has
-    the values from while the plot was on a page that wasn't open, and all plots of the
-    same state share it.
+    The history starts when the page opens, see :func:`record_model_states`. A plot that is
+    drawn without a page starts it itself.
 
     Args:
         model: The model to plot.
@@ -235,9 +248,5 @@ def get_plot_data(
                 f"{', '.join(found.columns)}."
             )
 
-    plots = vars(model).setdefault("_plot_data", {})
-    if state not in plots:
-        plots[state] = Recorder(model).record(found, name="plot")
-
-    history = plots[state].to_pandas().set_index("time")
+    history = record_model_states(model)[state].to_pandas().set_index("time")
     return history[names].astype(float), measure

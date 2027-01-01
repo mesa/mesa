@@ -54,6 +54,7 @@ from mesa.visualization.utils import (
     check_altair_row_limit,
     force_update,
     get_marker_zoom,
+    record_model_states,
     update_counter,
 )
 
@@ -482,9 +483,7 @@ def ComponentsView(
         pages[page_index].append(wrappers.current[id(component)])
 
     # A plot on a page that isn't open also needs its data from the start of the run
-    for component, _ in components:
-        if connect := getattr(component, "connect", None):
-            connect(model)
+    record_model_states(model)
 
     # Fill in missing page indices for sequential tab order
     all_indices = sorted(pages.keys())
