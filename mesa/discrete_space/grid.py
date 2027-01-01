@@ -143,8 +143,9 @@ class GridCell(Cell):
     def _clear_cache(self) -> None:
         """Also reset the directions, as they follow from the connections."""
         self._directions = None
+        self._neighborhood_radius1 = None
         # Checked here as well, since this runs for every connection of a new grid
-        if self._cells_with_cache:
+        if self._neighborhood_cache or self._cells_with_cache:
             super()._clear_cache()
 
 

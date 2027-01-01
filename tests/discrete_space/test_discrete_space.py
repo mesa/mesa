@@ -1826,6 +1826,42 @@ def test_neighborhood_cache_of_cell_that_joins_a_network():
     assert set(cell.get_neighborhood(radius=2)) == {network[0], network[1]}
 
 
+def test_radius1_cache_survives_while_radius2_is_invalidated():
+    """A remote edge change invalidates radius>1 caches but preserves radius=1 caches."""
+    network = Network(nx.path_graph(4), random=random.Random(42))
+    r1_zero = network[0].neighborhood
+    r2_zero = network[0].get_neighborhood(radius=2)
+    assert set(r2_zero) == {network[1], network[2]}
+
+    network.add_connection(network[1], network[3])
+
+    assert network[0].neighborhood is r1_zero
+    updated_r2 = network[0].get_neighborhood(radius=2)
+    assert updated_r2 is not r2_zero
+    assert set(updated_r2) == {network[1], network[2], network[3]}
+
+
+def test_radius1_cache_invalidation_on_grid_cell():
+    """GridCell invalidates its own radius=1 cache even when _cells_with_cache is empty."""
+    grid = OrthogonalMooreGrid((4, 4), torus=False, random=random.Random(42))
+    c00 = grid[(0, 0)]
+    c01 = grid[(0, 1)]
+    c33 = grid[(3, 3)]
+
+    r1_00 = c00.neighborhood
+    r1_00_center = c00.get_neighborhood(radius=1, include_center=True)
+    r1_33 = c33.neighborhood
+    assert len(grid.cell_klass._cells_with_cache) == 0
+
+    grid.remove_connection(c00, c01)
+
+    assert c00.neighborhood is not r1_00
+    assert c01 not in c00.neighborhood
+    assert c01 not in c00.get_neighborhood(radius=1, include_center=True)
+    assert c00.get_neighborhood(radius=1, include_center=True) is not r1_00_center
+    assert c33.neighborhood is r1_33
+
+
 def test_pickling_cell_after_warming_neighborhood_cache():
     """Derived neighborhood caches are not serialized and are rebuilt on use."""
     cell = Cell((1,), random=random.Random(42))
