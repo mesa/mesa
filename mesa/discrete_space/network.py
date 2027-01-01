@@ -68,14 +68,14 @@ class Network(DiscreteSpace[NetworkCell]):
 
     Note:
         A network can change while a model runs, but it isn't made for changing all
-        the time. Changing a connection or removing a cell clears the direct
-        (radius=1) neighborhoods of the affected cells and any cached multi-hop
-        (radius > 1) neighborhoods in the space, because a topology change can
-        change which cells are within multiple hops of each other. Adding or
-        removing a cell also copies every property layer, and ``all_cells`` and
-        the index of ``find_nearest_cell`` are built again when they are next used.
-        If cells come and go in every step, consider keeping them in the network
-        and using a property layer to mark which of them take part.
+        the time. Changing a connection or removing a cell clears all neighborhoods
+        with a radius larger than 1, because it can change which cells are within
+        reach of each other. Looking them up again is usually the largest cost, and
+        it grows with the size of the network. Adding or removing a cell also copies
+        every property layer, and ``all_cells`` and the index of
+        ``find_nearest_cell`` are built again when they are next used. If cells come
+        and go in every step, consider keeping them in the network and using a
+        property layer to mark which of them take part.
 
     See :class:`~mesa.discrete_space.discrete_space.DiscreteSpace` for the attributes that all
     discrete spaces share.
