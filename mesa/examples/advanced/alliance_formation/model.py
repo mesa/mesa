@@ -32,18 +32,21 @@ class MultiLevelAllianceModel(mesa.Model):
                 rng (int): Random seed.
         """
         super().__init__(scenario=scenario)
-        scenario = self.scenario
         self.network = nx.Graph()  # Initialize the network
         self.datacollector = mesa.DataCollector(model_reporters={"Network": "network"})
         self.meta_agents = MetaAgents(self)
         self.membership_backend = self.meta_agents.backend
 
         # Create Agents
-        power = self.rng.normal(scenario.mean, scenario.std_dev, scenario.n)
+        power = self.rng.normal(
+            self.scenario.mean, self.scenario.std_dev, self.scenario.n
+        )
         power = np.clip(power, 0, 1)
-        position = self.rng.normal(scenario.mean, scenario.std_dev, scenario.n)
+        position = self.rng.normal(
+            self.scenario.mean, self.scenario.std_dev, self.scenario.n
+        )
         position = np.clip(position, 0, 1)
-        AllianceAgent.create_agents(self, scenario.n, power, position)
+        AllianceAgent.create_agents(self, self.scenario.n, power, position)
         self.network.add_nodes_from(
             (agent.unique_id, {"level": 0}) for agent in self.agents
         )

@@ -53,14 +53,15 @@ class PdGrid(mesa.Model):
                 torus: Whether the grid wraps around at the edges.
         """
         super().__init__(scenario=scenario)
-        scenario = self.scenario
-        self.activation_order = scenario.activation_order
+        self.activation_order = self.scenario.activation_order
         self.grid = OrthogonalMooreGrid(
-            (scenario.width, scenario.height), torus=scenario.torus, random=self.random
+            (self.scenario.width, self.scenario.height),
+            torus=self.scenario.torus,
+            random=self.random,
         )
 
-        if scenario.payoff is not None:
-            self.payoff = scenario.payoff
+        if self.scenario.payoff is not None:
+            self.payoff = self.scenario.payoff
 
         PDAgent.create_agents(self, len(self.grid.all_cells), cell=self.grid.all_cells)
         # Score the starting moves, so the first update has payoffs to compare

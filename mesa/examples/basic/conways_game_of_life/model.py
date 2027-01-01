@@ -29,10 +29,9 @@ class ConwaysGameOfLife(Model):
             scenario: GameOfLifeScenario containing model parameters.
         """
         super().__init__(scenario=scenario)
-        scenario = self.scenario
         # Use a simple grid, where edges wrap around.
         self.grid = OrthogonalMooreGrid(
-            (scenario.width, scenario.height),
+            (self.scenario.width, self.scenario.height),
             capacity=1,
             random=self.random,
             torus=True,
@@ -45,7 +44,7 @@ class ConwaysGameOfLife(Model):
                 self,
                 cell,
                 init_state=Cell.ALIVE
-                if self.random.random() < scenario.initial_fraction_alive
+                if self.random.random() < self.scenario.initial_fraction_alive
                 else Cell.DEAD,
             )
 

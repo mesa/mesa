@@ -44,11 +44,10 @@ class BoltzmannWealth(Model):
             scenario: BoltzmannScenario object containing model parameters.
         """
         super().__init__(scenario=scenario)
-        scenario = self.scenario
 
-        self.num_agents = scenario.n
+        self.num_agents = self.scenario.n
         self.grid = OrthogonalMooreGrid(
-            (scenario.width, scenario.height), random=self.random
+            (self.scenario.width, self.scenario.height), random=self.random
         )
 
         self.recorder = Recorder(self)

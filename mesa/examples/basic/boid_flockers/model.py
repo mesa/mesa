@@ -50,35 +50,34 @@ class BoidFlockers(Model):
             scenario: BoidsScenario object containing model parameters.
         """
         super().__init__(scenario=scenario)
-        scenario = self.scenario
 
         # Set up the space
         self.space = ContinuousSpace(
-            [[0, scenario.width], [0, scenario.height]],
+            [[0, self.scenario.width], [0, self.scenario.height]],
             torus=True,
             random=self.random,
-            n_agents=scenario.population_size,
+            n_agents=self.scenario.population_size,
         )
 
         # Create and place the Boid agents
         positions = (
-            self.rng.random(size=(scenario.population_size, 2)) * self.space.size
+            self.rng.random(size=(self.scenario.population_size, 2)) * self.space.size
         )
-        directions = self.rng.uniform(-1, 1, size=(scenario.population_size, 2))
+        directions = self.rng.uniform(-1, 1, size=(self.scenario.population_size, 2))
         directions[~directions.any(axis=1)] = (1, 0)
         directions /= np.linalg.norm(directions, axis=1, keepdims=True)
         Boid.create_agents(
             self,
-            scenario.population_size,
+            self.scenario.population_size,
             self.space,
             position=positions,
             direction=directions,
-            cohere=scenario.cohere,
-            separate=scenario.separate,
-            match=scenario.match,
-            speed=scenario.speed,
-            vision=scenario.vision,
-            separation=scenario.separation,
+            cohere=self.scenario.cohere,
+            separate=self.scenario.separate,
+            match=self.scenario.match,
+            speed=self.scenario.speed,
+            vision=self.scenario.vision,
+            separation=self.scenario.separation,
         )
 
         self.calculate_angles()
