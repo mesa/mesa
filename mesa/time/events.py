@@ -394,7 +394,7 @@ def check_start(schedule: Schedule, now: float, tolerance: float = 0) -> None:
 
 def check_interval(interval: float | int) -> float | int:
     """Return the interval, or raise an error unless it is a finite number > 0."""
-    if not isinstance(interval, Real):
+    if isinstance(interval, bool) or not isinstance(interval, Real):
         raise TypeError(
             f"Schedule interval must be a number, or a function that returns one, "
             f"got {interval!r}"
