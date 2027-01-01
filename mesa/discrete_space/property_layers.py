@@ -50,6 +50,9 @@ def _reduce_cell(cell):
     return _new_cell, (type(cell).__bases__[0],), cell.__getstate__()
 
 
+_UNSET: Any = object()
+
+
 class PropertyLayersMixin:
     """Gives a discrete space its property layers.
 
@@ -163,7 +166,7 @@ class PropertyLayersMixin:
         name: str,
         array: np.ndarray,
         read_only: bool = False,
-        default_value: Any = None,
+        default_value: Any = _UNSET,
     ) -> None:
         """Add a property layer with the values of an existing array.
 
@@ -217,10 +220,10 @@ class PropertyLayersMixin:
                 f"Array shape {array.shape} does not match {shape}, the shape of the "
                 f"property layers of this {type(self).__name__}."
             )
-        if default_value is not None:
+        if default_value is not _UNSET:
             _check_default_value(name, default_value, array.dtype)
         self._attach_property_layer(name, array.copy(), read_only=read_only)
-        if default_value is not None:
+        if default_value is not _UNSET:
             self._layer_defaults[name] = default_value
 
     def remove_property_layer(self, name: str) -> None:
