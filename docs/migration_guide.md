@@ -39,6 +39,8 @@ agent_list = list(model.agents)
 
 An index is a position and not the `unique_id` of an agent. After agents are removed or reordered, another agent can have that position, so keep a reference to an agent that you need again later.
 
+If you add or remove agents in the same loop, make a list first, with `list(model.agents)`. Otherwise, the first index after each change is slow.
+
 - Ref: [PR #5461](https://github.com/mesa/mesa/pull/5461)
 
 ### `model.agents` can't be changed directly
