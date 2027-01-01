@@ -282,7 +282,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
               - If an integer, at most the first number of matching agents are selected.
               - If a float between 0 and 1, at most that fraction of original the agents are selected.
             inplace (bool, optional): If True, modifies the current AbstractAgentSet; otherwise, returns a new AbstractAgentSet. Defaults to False.
-            agent_type (type[Agent], optional): The class type of the agents to select. Defaults to None, meaning no type filtering is applied.
+            agent_type (type[Agent], optional): The class type of the agents to select, including its subclasses. Defaults to None, meaning no type filtering is applied.
 
         Returns:
             AbstractAgentSet: A new AbstractAgentSet containing the selected agents, unless inplace is True, in which case the current AbstractAgentSet is updated.
