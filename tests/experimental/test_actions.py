@@ -2923,6 +2923,26 @@ def test_has_actions_after_an_agent_subclass_warns():
             pass
 
 
+def test_has_actions_after_agent_warns_once_per_mistake():
+    """Subclasses of a class with the wrong order don't repeat the warning."""
+    with pytest.warns(UserWarning, match="HasActions before") as record:
+
+        class Worker(Agent, HasActions):
+            pass
+
+        class Farmer(Worker):
+            pass
+
+        class Herder(Worker):
+            pass
+
+        class Shepherd(Herder):
+            pass
+
+    assert len(record) == 1
+    assert str(record[0].message).startswith("Worker ")
+
+
 def test_has_actions_before_agent_is_accepted():
     """The documented order works, also for subclasses and spatial agents."""
 

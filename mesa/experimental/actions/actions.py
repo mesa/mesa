@@ -725,8 +725,17 @@ class HasActions:
     def __init_subclass__(cls, **kwargs):
         """Warn about an agent class that lists this mixin after Agent."""
         super().__init_subclass__(**kwargs)
-        mro = cls.__mro__
-        if Agent in mro and mro.index(Agent) < mro.index(HasActions):
+
+        def wrong_order(klass):
+            mro = klass.__mro__
+            return (
+                Agent in mro
+                and HasActions in mro
+                and mro.index(Agent) < mro.index(HasActions)
+            )
+
+        # A base with the wrong order has already warned, and is where to fix it.
+        if wrong_order(cls) and not any(wrong_order(base) for base in cls.__bases__):
             warnings.warn(
                 f"{cls.__name__} should list HasActions before its agent class, for "
                 f"example class {cls.__name__}(HasActions, Agent). Otherwise "
