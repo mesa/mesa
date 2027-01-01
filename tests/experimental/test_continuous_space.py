@@ -865,6 +865,15 @@ def test_invalid_position_leaves_no_agent_behind(point):
     np.testing.assert_array_equal(space.agent_positions, [[1.0, 1.0]])
 
 
+def test_agent_repr_leaves_out_the_space():
+    """The repr of an agent doesn't show its space."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], random=model.random)
+    agent = ContinuousSpaceAgent(model, space, position=[1, 1])
+
+    assert repr(agent) == "<ContinuousSpaceAgent id=1>"
+
+
 def test_torus_position_is_wrapped_when_the_agent_is_created():
     """On a torus a position outside the bounds wraps, as the setter does."""
     model = Model(rng=42)

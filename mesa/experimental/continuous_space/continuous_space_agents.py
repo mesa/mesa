@@ -39,6 +39,8 @@ class ContinuousSpaceAgent(Agent):
 
     """
 
+    __slots__ = ["space"]
+
     # Not the name of a model attribute, because the agent gets the space itself
     position = _AgentPosition("<space of the agent>")
 
