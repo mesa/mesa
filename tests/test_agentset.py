@@ -190,22 +190,63 @@ def test_agentset_select_rejects_numpy_bool():
         agentset.select(at_most=np.True_)
 
 
-def test_agentset_get_item():
-    """Test integer based access to AgentSet and deprecation warning."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
+@both_sets
+def test_indexing(set_class):
+    """A set can be used as a sequence, as in a random choice."""
+    model, agents, agentset = _make_set(set_class)
+    assert agentset[0] is agents[0]
+    assert agentset[-1] is agents[-1]
+    assert agentset[1:3] == agents[1:3]
+    assert agentset.index(agents[4]) == 4
+    assert model.random.choice(agentset) in agents
+    assert len(model.random.sample(agentset, 3)) == 3
+    with pytest.raises(IndexError):
+        agentset[10]
 
-    # Test that __getitem__ raises PendingDeprecationWarning
-    with pytest.warns(
-        PendingDeprecationWarning, match="AgentSet.__getitem__ is deprecated"
-    ):
-        assert agentset[0] == agents[0]
-        assert agentset[-1] == agents[-1]
-        assert agentset[1:3] == agents[1:3]
 
-    with pytest.warns(PendingDeprecationWarning), pytest.raises(IndexError):
-        agentset[20]
+def test_indexing_after_a_change():
+    """An index gives the agent that is at that position now."""
+    _, agents, agentset = _make_set(AgentSet)
+    extra = agents.pop()
+    changes = [
+        lambda: agentset.remove(extra),
+        lambda: agentset.add(extra),
+        lambda: agentset.discard(extra),
+        lambda: agentset.shuffle(inplace=True),
+        lambda: agentset.sort("unique_id", inplace=True),
+        lambda: agentset.select(lambda a: a.unique_id > 3, inplace=True),
+    ]
+    for change in changes:
+        agentset[0]
+        change()
+        assert agentset[:] == list(agentset)
+
+
+def test_indexing_model_agents_after_a_change():
+    """The sets of the model follow new, removed and reordered agents."""
+    model = Model(rng=42)
+    AgentTest.create_agents(model, 10)
+    changes = [
+        lambda: AgentTest(model),
+        model.agents[2].remove,
+        lambda: model.agents.shuffle(inplace=True),
+        lambda: model.agents.sort("unique_id", inplace=True),
+    ]
+    for change in changes:
+        model.agents[0]
+        change()
+        assert model.agents[:] == list(model.agents)
+
+
+def test_indexing_keeps_no_agents_alive():
+    """A removed agent is freed, also if the set was indexed before."""
+    model = Model(rng=42)
+    AgentTest.create_agents(model, 3)
+    agentset = model.agents.copy()
+    agent = weakref.ref(agentset[0])
+    model.agents[0].remove()
+    assert agent() is None
+    assert agentset[:] == model.agents[:]
 
 
 def by_name_or_function(name):

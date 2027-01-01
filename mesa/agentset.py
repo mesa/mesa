@@ -209,7 +209,7 @@ def _warn_if_object_shared_between_agents(values: Iterable) -> None:
         seen_ids.add(id(item))
 
 
-class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
+class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
     """An abstract base collection class that represents an ordered set of agents within an agent-based model (ABM).
 
     This class defines the minimal interface that all AgentSet implementations must follow.
@@ -230,6 +230,22 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     @abstractmethod
     def __contains__(self, agent: A) -> bool:
         """Check if an agent is in the AgentSet."""
+        ...
+
+    @overload
+    def __getitem__(self, item: int) -> A: ...
+
+    @overload
+    def __getitem__(self, item: slice) -> list[A]: ...
+
+    @abstractmethod
+    def __getitem__(self, item):
+        """Return the agent at a position, or a list of agents for a slice.
+
+        An index is a position and not the ``unique_id`` of an agent. After agents
+        are removed or reordered, another agent can have that position, so keep a
+        reference to an agent that you need again later.
+        """
         ...
 
     @abstractmethod
@@ -539,12 +555,6 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
         Returns:
             list[Agent]: A list containing all agents in the AbstractAgentSet.
-
-        Notes:
-            This method provides an explicit way to convert the AgentSet to a list.
-            It is the recommended approach when list operations (indexing, slicing)
-            are needed, as direct sequence operations on AgentSet are deprecated
-            and will be removed in Mesa 4.0.
         """
         return list(self._agents.keys())
 
@@ -666,7 +676,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         ...
 
 
-class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
+class AgentSet[A: Agent](AbstractAgentSet[A]):
     """A collection class that represents an ordered set of agents using weak references.
 
     This implementation uses weak references to agents, allowing for efficient management
@@ -688,6 +698,9 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         Performance-critical methods are optimized to work directly with weak references,
         avoiding the overhead of creating strong references during iteration.
     """
+
+    # The weak references in order, for indexing. None after a change.
+    _ordered: list[weakref.ref[A]] | None = None
 
     def __init__(
         self,
@@ -746,6 +759,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
 
         if inplace:
             self._agents.data = dict.fromkeys(weakrefs)
+            self._ordered = None
             return self
         else:
             return AgentSet(
@@ -785,6 +799,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         This is a private method primarily used internally by other methods like select, shuffle, and sort.
         """
         self._agents = weakref.WeakKeyDictionary(dict.fromkeys(agents))
+        self._ordered = None
         return self
 
     def do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
@@ -870,33 +885,16 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
 
         return res
 
-    @overload
-    def __getitem__(self, item: int) -> A: ...
-
-    @overload
-    def __getitem__(self, item: slice) -> list[A]: ...
-
     def __getitem__(self, item):
-        """Retrieve an agent or a slice of agents from the AgentSet.
-
-        Args:
-            item (int | slice): The index or slice for selecting agents.
-
-        Returns:
-            Agent | list[Agent]: The selected agent or list of agents based on the index or slice provided.
-
-        .. deprecated::
-            Sequence behavior (indexing/slicing) is deprecated and will be removed in Mesa 4.0.
-            Use :meth:`to_list` instead: ``agentset.to_list()[index]`` or ``agentset.to_list()[start:stop]``.
-        """
-        warnings.warn(
-            "AgentSet.__getitem__ is deprecated and will be removed in Mesa 4.0. "
-            "Use AgentSet.to_list()[index] instead. "
-            "See https://mesa.readthedocs.io/latest/migration_guide.html#agentset-sequence-behavior",
-            PendingDeprecationWarning,
-            stacklevel=2,
-        )
-        return self.to_list()[item]
+        """Return the agent at a position, or a list of agents for a slice."""
+        refs = self._ordered
+        # An agent that Python has freed is gone from _agents, so the length differs
+        if refs is None or len(refs) != len(self._agents):
+            refs = [ref for ref in self._agents.data if ref() is not None]
+            self._ordered = refs
+        if isinstance(item, slice):
+            return [agent for ref in refs[item] if (agent := ref()) is not None]
+        return refs[item]()
 
     def add(self, agent: A):
         """Add an agent to the AgentSet.
@@ -908,6 +906,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
             This method is an implementation of the abstract method from MutableSet.
         """
         self._agents[agent] = None
+        self._ordered = None
 
     def discard(self, agent: A):
         """Remove an agent from the AgentSet if it exists.
@@ -921,7 +920,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
             This method is an implementation of the abstract method from MutableSet.
         """
         with contextlib.suppress(KeyError):
-            del self._agents[agent]
+            self.remove(agent)
 
     def remove(self, agent: A):
         """Remove an agent from the AgentSet.
@@ -935,6 +934,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
             This method is an implementation of the abstract method from MutableSet.
         """
         del self._agents[agent]
+        self._ordered = None
 
     def __getstate__(self):
         """Retrieve the state of the AgentSet for serialization.
@@ -969,6 +969,9 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     Only the model adds and removes agents, with ``_add`` and ``_remove``, so that
     its sets always hold the same agents.
     """
+
+    # The agents in order, for indexing. None after a change.
+    _ordered: list[A] | None = None
 
     def __init__(
         self,
@@ -1017,10 +1020,12 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     def _add(self, agent: A) -> None:
         """Add an agent. Only for the model."""
         self._agents[agent] = None
+        self._ordered = None
 
     def _remove(self, agent: A) -> None:
         """Remove an agent, or raise a KeyError if it's not there. Only for the model."""
         del self._agents[agent]
+        self._ordered = None
 
     def _refuse_change(self, *args) -> None:
         """Raise, because the other sets of the model would still have the old agents."""
@@ -1035,7 +1040,10 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     add = discard = remove = _update = _refuse_change
 
     def __getitem__(self, item):
-        return self.to_list()[item]
+        """Return the agent at a position, or a list of agents for a slice."""
+        if self._ordered is None:
+            self._ordered = list(self._agents)
+        return self._ordered[item]
 
     # These methods ensure that views returned to the user do not hold strong refs.
 
@@ -1108,6 +1116,7 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
 
         if inplace:
             self._agents = dict.fromkeys(agents)
+            self._ordered = None
             return self
         else:
             # Downgrade to standard AgentSet
@@ -1127,6 +1136,7 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
 
         if inplace:
             self._agents = dict.fromkeys(sorted_agents)
+            self._ordered = None
             return self
         else:
             # Downgrade to standard AgentSet
