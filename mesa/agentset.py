@@ -965,6 +965,9 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
         subset, view, or copy of this set (like select, shuffle(inplace=False),
         or groupby) will automatically 'downgrade' the result to a standard
         AgentSet (weak references).
+
+    Only the model adds and removes agents, with ``_add`` and ``_remove``, so that
+    its sets always hold the same agents.
     """
 
     def __init__(
@@ -1011,26 +1014,28 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
         """Check if an agent is in the _HardKeyAgentSet. Can be used like `agent in agentset`."""
         return agent in self._agents
 
-    def _update(self, agents: Iterable[A]):
-        """Update the internal strong dictionary."""
-        self._agents = dict.fromkeys(agents)
-        return self
+    def _add(self, agent: A) -> None:
+        """Add an agent. Only for the model."""
+        self._agents[agent] = None
+
+    def _remove(self, agent: A) -> None:
+        """Remove an agent, or raise a KeyError if it's not there. Only for the model."""
+        del self._agents[agent]
+
+    def _refuse_change(self, *args) -> None:
+        """Raise, because the other sets of the model would still have the old agents."""
+        raise TypeError(
+            "You can't add or remove agents in model.agents or model.agents_by_type "
+            "directly. Creating an agent adds it, and agent.remove() removes it. To "
+            "make a selection, use select() without inplace, or change a copy, such "
+            "as model.agents.copy()."
+        )
+
+    # Every other method that changes which agents are in the set uses one of these
+    add = discard = remove = _update = _refuse_change
 
     def __getitem__(self, item):
         return self.to_list()[item]
-
-    def add(self, agent: A):
-        """Add an agent to the _HardKeyAgentSet."""
-        self._agents[agent] = None
-
-    def discard(self, agent: A):
-        """Remove an agent from the _HardKeyAgentSet if it exists."""
-        with contextlib.suppress(KeyError):
-            del self._agents[agent]
-
-    def remove(self, agent: A):
-        """Remove an agent from the _HardKeyAgentSet. Raises KeyError if not present."""
-        del self._agents[agent]
 
     # These methods ensure that views returned to the user do not hold strong refs.
 
@@ -1121,7 +1126,8 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
         sorted_agents = sorted(self._agents.keys(), key=key, reverse=not ascending)
 
         if inplace:
-            return self._update(sorted_agents)
+            self._agents = dict.fromkeys(sorted_agents)
+            return self
         else:
             # Downgrade to standard AgentSet
             return AgentSet(sorted_agents, self.random)
