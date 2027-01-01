@@ -709,8 +709,9 @@ class Scenario:
                numpy.random.default_rng(). The same value is passed to every scenario,
                so with a fixed seed or generator every design point starts from an
                independent copy of the same random stream, and so does replication k
-               of each scenario (common random numbers). With None, each scenario
-               gets fresh entropy.
+               of each scenario (common random numbers). The runs only get the
+               same numbers until one of them draws more or fewer than the other.
+               With None, each scenario gets fresh entropy.
            replications: the number of replications to create for each scenario
 
         Returns:
@@ -770,8 +771,9 @@ class Scenario:
                numpy.random.default_rng(). The same value is passed to every scenario,
                so with a fixed seed or generator every design point starts from an
                independent copy of the same random stream, and so does replication k
-               of each scenario (common random numbers). With None, each scenario
-               gets fresh entropy.
+               of each scenario (common random numbers). The runs only get the
+               same numbers until one of them draws more or fewer than the other.
+               With None, each scenario gets fresh entropy.
            replications: the number of replications to create for each scenario
 
         Returns:
