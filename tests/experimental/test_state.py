@@ -572,7 +572,7 @@ def test_table_state_needs_a_choice_about_clearing():
         TableState("table", "value")
     with pytest.raises(TypeError, match="clear_schedule"):
         model.states.track_table("table", "value")
-    with pytest.raises(TypeError, match="must be a Schedule or None"):
+    with pytest.raises(TypeError, match="clear_schedule must be a Schedule"):
         model.states.track_table("table", "value", clear_schedule="weekly")
     assert "table" not in model.states
 
@@ -643,9 +643,8 @@ def test_table_that_is_made_later_is_cleared_when_it_is_recorded():
 
     model = Counter(rng=1)
     model.run_until(7)
-    schedule = Schedule(interval=5)
-    table = model.states.track_table("table", "added", clear_schedule=schedule)
-    dataset = Recorder(model).record(table, schedule=schedule)
+    table = model.states.track_table("table", "added", clear_schedule=5)
+    dataset = Recorder(model).record(table, schedule=5)
     model.run_until(20)
 
     rows = dataset.to_pandas()

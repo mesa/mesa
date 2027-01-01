@@ -115,7 +115,7 @@ def test_a_dataset_keeps_its_settings():
 @pytest.mark.parametrize(
     ("kwargs", "error", "match"),
     [
-        ({"schedule": 5}, TypeError, r"Use schedule=Schedule\(interval=5\)"),
+        ({"schedule": "weekly"}, TypeError, "must be a Schedule or a number"),
         ({"schedule": Schedule(start=1)}, ValueError, "in the past"),
         ({"schedule": None, "repeat_unchanged": False}, ValueError, "needs a schedule"),
     ],

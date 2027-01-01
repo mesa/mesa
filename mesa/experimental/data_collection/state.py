@@ -21,7 +21,6 @@ from mesa.experimental.data_collection.agent_columns import (
 )
 from mesa.experimental.data_collection.schedule_times import (
     ScheduleTime,
-    check_schedule,
     skip_times_before,
     start_schedule,
 )
@@ -35,7 +34,7 @@ from mesa.experimental.data_collection.snapshot import (
     to_arrow_type,
 )
 from mesa.experimental.scenarios.store import ID_COLUMNS
-from mesa.time.events import Schedule
+from mesa.time.events import Schedule, convert_to_schedule
 
 if TYPE_CHECKING:
     from mesa.model import Model
@@ -520,15 +519,15 @@ class TableState(BaseState):
         clear_schedule: the :class:`~mesa.time.Schedule` for clearing the table, or
             None to keep the rows until the model removes them. With None, every
             recording holds the whole table again, so use a schedule for events such
-            as trades or deaths. It has no default, because either choice gives
-            wrong data for some tables.
+            as trades or deaths. If you only need an interval, give the number. It
+            has no default, because either choice gives wrong data for some tables.
         schema: the types of the fields, see :class:`BaseState`
 
     Examples:
         Record every death once::
 
             deaths = model.states.track_table(
-                "deaths", ["agent_id", "cause"], clear_schedule=Schedule(interval=1)
+                "deaths", ["agent_id", "cause"], clear_schedule=1
             )
             recorder.record(deaths)
 
@@ -557,12 +556,12 @@ class TableState(BaseState):
         name,
         fields: str | list[str] | None = None,
         *,
-        clear_schedule: Schedule | None,
+        clear_schedule: Schedule | float | None,
         schema: SchemaLike | None = None,
     ):
         """Init."""
         if clear_schedule is not None:
-            check_schedule(clear_schedule, "clear_schedule")
+            clear_schedule = convert_to_schedule(clear_schedule, "clear_schedule")
         super().__init__(name, fields=fields, schema=schema)
         self.fields = self._attributes
         self.rows = []
@@ -907,7 +906,7 @@ class StateRegistry:
         name: str,
         fields: str | list[str] | None = None,
         *,
-        clear_schedule: Schedule | None,
+        clear_schedule: Schedule | float | None,
         schema: SchemaLike | None = None,
     ) -> TableState:
         """Create a table to which the model adds rows itself.
