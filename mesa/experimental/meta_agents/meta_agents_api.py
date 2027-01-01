@@ -1,4 +1,8 @@
-"""Membership manager for meta-agents."""
+"""Meta-agents: groups with a generated class, on top of ``Memberships``.
+
+This part only uses the public methods of ``Memberships``, which in turn doesn't know
+about meta-agents. So each of them can change without the other.
+"""
 
 from __future__ import annotations
 
@@ -9,32 +13,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from mesa.agent import Agent, AgentSet
+from mesa.experimental.memberships import MembershipEdge, Memberships
 
-from .backend import MembershipBackend, RelationKey, Triplet
 from .meta_agent import (
     MetaAgent,
     _create_meta_agent_instance,
     _deduplicate_preserving_order,
-    _unique_id_sort_key,
 )
 
-
-def _triplet_sort(triplet: Triplet) -> tuple[int, int, str]:
-    """Return a sort key based on agent ID, group ID, and relation."""
-    return (
-        _unique_id_sort_key(triplet[0]),
-        _unique_id_sort_key(triplet[1]),
-        repr(triplet[2]),
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class MembershipEdge:
-    """A membership edge with live agent and group objects."""
-
-    agent: Any
-    group: Any
-    relation: RelationKey
+RelationKey = Hashable
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,28 +62,28 @@ class MembershipView:
 class MetaAgents:
     """Membership manager for agents composed of other agents.
 
-    Tracks who belongs to which group. Change memberships with ``create``,
+    Creates groups with a generated class. Change memberships with ``create``,
     ``add_member``, ``remove_member``, ``deactivate``, and ``dissolve``.
     Removing an agent from the model also removes its memberships.
+
+    The memberships themselves are in ``backend``, a ``Memberships``. Pass your own if
+    the model already has one.
     """
 
-    def __init__(self, model: Any, backend: MembershipBackend | None = None) -> None:
+    def __init__(self, model: Any, backend: Memberships | None = None) -> None:
         """Create a membership manager bound to one model."""
         existing_api = getattr(model, "meta_agents", None)
         if existing_api is not None and existing_api is not self:
             raise RuntimeError("Model already has a different membership manager")
         self.model = model
-        self.backend = backend or MembershipBackend()
+        self.backend = backend or Memberships(model)
         model.meta_agents = self
-        self.model._register_agent_removal_callback(self._remove_entity)
 
-    def _validate_agent(
-        self, entity: Any, *, role: str, require_live: bool = True
-    ) -> None:
-        """Validate that an entity is an agent and optionally still registered."""
+    def _validate_agent(self, entity: Any, *, role: str) -> None:
+        """Validate that an entity is an agent and still registered."""
         if not isinstance(entity, Agent):
             raise TypeError(f"{role} must be an Agent, got {type(entity).__name__}")
-        if require_live and entity not in self.model.agents:
+        if entity not in self.model.agents:
             raise ValueError(f"{role} {entity!r} is not registered in the model")
 
     def _resolve_group(self, group: Hashable) -> Any:
@@ -120,33 +107,13 @@ class MetaAgents:
             raise ValueError(f"Ambiguous group name {group!r}")
         return group
 
-    def _resolve_view(self, entity: Any, triplets: Iterable[Triplet]) -> MembershipView:
-        """Convert backend triplets into a user-facing snapshot."""
-        resolved_edges: list[MembershipEdge] = []
-        for agent, group, relation in sorted(triplets, key=_triplet_sort):
-            resolved_edges.append(
-                MembershipEdge(
-                    agent=agent,
-                    group=group,
-                    relation=relation,
-                )
-            )
-
-        return MembershipView(
-            subject=entity,
-            memberships=tuple(resolved_edges),
-        )
-
-    def _remove_entity(self, entity: Hashable) -> None:
-        """Remove all incident memberships for one entity without building a snapshot."""
-        self.backend.remove_agent(entity)
-        self.backend.remove_group(entity)
-
     def _detach_entity(self, entity: Hashable) -> MembershipView:
         """Remove all incident memberships for one entity."""
         snapshot = self.query_memberships(entity)
-        self.backend.remove_agent(entity)
-        self.backend.remove_group(entity)
+        for edge in snapshot:
+            self.backend.remove_member(
+                group=edge.group, member=edge.agent, relation=edge.relation
+            )
         return snapshot
 
     def create(
@@ -278,9 +245,8 @@ class MetaAgents:
         if member_relations is None:
             member_relations = [(agent, relation) for agent in agents]
 
-        self.backend.bulk_add(
-            [(member, meta_agent, rel) for member, rel in member_relations]
-        )
+        for member, rel in member_relations:
+            self.backend.add_member(group=meta_agent, member=member, relation=rel)
 
         return meta_agent
 
@@ -301,12 +267,9 @@ class MetaAgents:
             ValueError: If ``group`` or ``member`` is not registered in the
                 model, or the group name is missing or ambiguous.
         """
-        self._validate_agent(member, role="member")
-
-        group = self._resolve_group(group)
-        self._validate_agent(group, role="group")
-
-        self.backend.add_membership(member, group, relation)
+        self.backend.add_member(
+            group=self._resolve_group(group), member=member, relation=relation
+        )
         return self.query_memberships(member)
 
     def remove_member(
@@ -327,46 +290,29 @@ class MetaAgents:
                 ``member`` is not an ``Agent``.
             ValueError: If a group name is missing or ambiguous.
         """
-        self._validate_agent(member, role="member", require_live=False)
-
-        group = self._resolve_group(group)
-        self._validate_agent(group, role="group", require_live=False)
-
-        self.backend.remove_membership(member, group, relation)
+        self.backend.remove_member(
+            group=self._resolve_group(group), member=member, relation=relation
+        )
         return self.query_memberships(member)
 
     def members_of(
         self, group: Hashable, relation: RelationKey | None = None
     ) -> AgentSet:
         """Return the live members of one group as an AgentSet."""
-        group = self._resolve_group(group)
-        members = sorted(
-            self.backend.agents_of(group, relation=relation),
-            key=_unique_id_sort_key,
-        )
-        return AgentSet(members, random=self.model.random)
+        return self.backend.members_of(self._resolve_group(group), relation)
 
     def groups_of(
         self, agent: Hashable, relation: RelationKey | None = None
     ) -> AgentSet:
         """Return the live groups that contain one agent as an AgentSet."""
-        groups = sorted(
-            self.backend.groups_of(agent, relation=relation),
-            key=_unique_id_sort_key,
-        )
-        return AgentSet(groups, random=self.model.random)
+        return self.backend.groups_of(agent, relation)
 
     def query_memberships(
         self, entity: Hashable, relation: RelationKey | None = None
     ) -> MembershipView:
         """Return a resolved, read-only snapshot of one entity's memberships."""
-        triplets = (
-            triplet
-            for triplet in self.backend.as_triplets()
-            if (triplet[0] == entity or triplet[1] == entity)
-            and (relation is None or triplet[2] == relation)
-        )
-        return self._resolve_view(entity, triplets)
+        edges = self.backend.query_memberships(entity, relation)
+        return MembershipView(subject=entity, memberships=tuple(edges))
 
     def dissolve(self, entity: Hashable) -> MembershipView:
         """Remove an entity's memberships and delete it from the model when possible."""
@@ -453,11 +399,7 @@ class MetaAgents:
             group, depth = queue.popleft()
             if depth >= level:
                 continue
-            members = sorted(
-                self.backend.agents_of(group, relation=relation),
-                key=_unique_id_sort_key,
-            )
-            for member in members:
+            for member in self.backend.members_of(group, relation):
                 if member in visited:
                     continue
                 visited.add(member)
