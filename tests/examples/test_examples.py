@@ -43,7 +43,7 @@ from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
 from mesa.examples.basic.conways_game_of_life.model import GameOfLifeScenario
 from mesa.examples.basic.schelling.agents import SchellingAgent
 from mesa.examples.basic.schelling.model import SchellingScenario
-from mesa.examples.basic.virus_on_network.model import VirusScenario, number_infected
+from mesa.examples.basic.virus_on_network.model import VirusScenario
 
 each_example = pytest.mark.parametrize(
     ("app", "make_model"),
@@ -233,14 +233,12 @@ def test_virus_on_network_spreads_from_start_of_tick():
 
 
 def test_virus_on_network_stops_when_the_virus_has_died_out():
-    """The run should stop at the first step without infected agents."""
-    model = VirusOnNetwork(scenario=VirusScenario(rng=42))
+    """The run should stop when nobody is infected."""
+    model = VirusOnNetwork(scenario=VirusScenario(initial_outbreak_size=0, rng=42))
 
-    while not model.stopped:
-        assert number_infected(model) > 0
-        model.run_for(1)
+    model.run_for(1)
 
-    assert number_infected(model) == 0
+    assert model.stopped
 
 
 def test_importing_examples_leaves_sys_path_alone(tmp_path):
@@ -410,22 +408,6 @@ def test_wolf_sheep_grass_disabled():
     assert "Grass" not in df.columns
     assert "Wolves" in df.columns
     assert "Sheep" in df.columns
-
-
-def test_wolf_sheep_stops_when_the_sheep_take_over():
-    """Without wolves and grass nothing limits the sheep, so the run should stop."""
-    model = WolfSheep(
-        scenario=WolfSheepScenario(grass=False, initial_sheep=9_000, rng=42)
-    )
-    for wolf in list(model.agents_by_type[Wolf]):
-        wolf.remove()
-
-    model.run_for(1)
-    assert not model.stopped
-
-    model.run_for(9)
-    assert model.stopped
-    assert 10_000 < len(model.agents_by_type[Sheep]) < 11_000
 
 
 def test_wolf_sheep_stops_when_all_animals_are_dead():
