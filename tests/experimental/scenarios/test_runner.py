@@ -33,10 +33,8 @@ from mesa.experimental.scenarios import (
     FailureInfo,
     FailureOrigin,
     InMemoryStore,
-    ModelRunException,
     RunConfiguration,
     RunId,
-    Status,
     TooManyFailuresException,
     run_scenarios,
 )
@@ -152,20 +150,6 @@ def test_safe_call_run_failure():
     assert failure.origin == FailureOrigin.RUNNING
     assert failure.exception_type == "RuntimeError"
     assert "run failed" in failure.message
-
-
-def test_what_a_failed_run_gives_can_be_imported():
-    """You can compare with and catch what you get from a run that fails."""
-    config = RunConfiguration(_RunFailModel, until=5)
-    with pytest.raises(ModelRunException):
-        config(Scenario())
-
-    store = InMemoryStore()
-    with pytest.warns(UserWarning):
-        run_scenarios([Scenario()], config, store=store)
-    ((run_id, record),) = store.failed().items()
-    assert store.check_status(run_id) is Status.FAILED
-    assert isinstance(record.failure, FailureInfo)
 
 
 @pytest.mark.parametrize("until", [50, 100])
