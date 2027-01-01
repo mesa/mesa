@@ -17,6 +17,8 @@ import numpy as np
 
 from mesa.exceptions import SpaceException
 
+_NO_DEFAULT = object()
+
 
 def _new_cell(base):
     """Allocate a cell without running its constructor, to restore it."""
@@ -163,7 +165,7 @@ class PropertyLayersMixin:
         name: str,
         array: np.ndarray,
         read_only: bool = False,
-        default_value: Any = None,
+        default_value: Any = _NO_DEFAULT,
     ) -> None:
         """Add a property layer with the values of an existing array.
 
@@ -217,10 +219,10 @@ class PropertyLayersMixin:
                 f"Array shape {array.shape} does not match {shape}, the shape of the "
                 f"property layers of this {type(self).__name__}."
             )
-        if default_value is not None:
+        if default_value is not _NO_DEFAULT:
             _check_default_value(name, default_value, array.dtype)
         self._attach_property_layer(name, array.copy(), read_only=read_only)
-        if default_value is not None:
+        if default_value is not _NO_DEFAULT:
             self._layer_defaults[name] = default_value
 
     def remove_property_layer(self, name: str) -> None:

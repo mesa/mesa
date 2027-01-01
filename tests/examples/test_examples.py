@@ -1,5 +1,6 @@
 # noqa: D100
 import copy
+import enum
 import gc
 import importlib
 import math
@@ -45,8 +46,7 @@ from mesa.examples.basic.schelling.model import SchellingScenario
 from mesa.examples.basic.virus_on_network.model import VirusScenario
 from mesa.visualization.utils import get_plot_data
 
-
-@pytest.mark.parametrize(
+each_example = pytest.mark.parametrize(
     ("app", "make_model"),
     [
         (
@@ -83,6 +83,9 @@ from mesa.visualization.utils import get_plot_data
     ],
     ids=lambda value: value if isinstance(value, str) else "",
 )
+
+
+@each_example
 def test_example_runs_and_leaves_memory(app, make_model):
     """The app can be imported, and the model runs and is garbage collected."""
     assert importlib.import_module(f"mesa.examples.{app}.app").page is not None
@@ -426,12 +429,14 @@ def test_alliance_formation_network_has_every_agent():
 
 
 def agent_states(model):
-    """Return the simple attributes of every agent, to compare two models."""
-    simple = (int, float, str, bool, tuple)
+    """Return the position and simple attributes of every agent, to compare two models."""
+    simple = (int, float, str, bool, tuple, enum.Enum)
     return sorted(
         (
             type(agent).__name__,
             agent.unique_id,
+            str(getattr(agent, "position", None)),
+            getattr(getattr(agent, "cell", None), "coordinate", None),
             tuple(
                 sorted(
                     (name, value)
@@ -444,9 +449,10 @@ def agent_states(model):
     )
 
 
-def test_alliance_formation_deepcopy_behaves_like_the_original():
-    """A deep-copied model, including its meta-agents, continues identically."""
-    model = MultiLevelAllianceModel(scenario=AllianceScenario(rng=42))
+@each_example
+def test_deepcopy_goes_on_like_the_original(app, make_model):
+    """A copy made between runs goes on exactly like the original."""
+    model = make_model()
     model.run_for(5)
 
     clone = copy.deepcopy(model)
@@ -458,6 +464,7 @@ def test_alliance_formation_deepcopy_behaves_like_the_original():
 
     assert clone.time == model.time
     assert clone.random.getstate() == model.random.getstate()
+    assert clone.rng.random() == model.rng.random()
     assert agent_states(clone) == agent_states(model)
 
 

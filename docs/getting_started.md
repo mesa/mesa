@@ -16,6 +16,7 @@ If you want to learn how to build agent-based models step by step using Mesa, fo
 - [Agent Activation](tutorials/2_agent_activation): Learn different ways to activate agents using `do`, `shuffle_do`, and `map` — covering random, sequential, simultaneous, staged, type-based, and conditional activation patterns.
 - [Event Scheduling](tutorials/3_event_scheduling): Learn how to schedule events and manage time in your Mesa model.
 - [Choosing a time step and an update order](time_and_order): Learn how to choose them, and how to test whether they change your results.
+- [Copying a running model](copying_models): Try a policy halfway through a run, or see what can still happen.
 - [Adding Space](tutorials/4_adding_space): Learn how to add space to your Mesa model and understand Mesa's space architecture.
 - [Collecting Data](tutorials/5_collecting_data): Learn how to collect model level and agent level data with Mesa's DataCollector.
 - [Basic Visualization](tutorials/6_visualization_basic): Learn how to build an interactive dashboard with Mesa's visualization module.

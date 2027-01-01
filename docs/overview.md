@@ -428,6 +428,7 @@ AgentSet <tutorials/1_agentset>
 Agent Activation <tutorials/2_agent_activation>
 Event Scheduling <tutorials/3_event_scheduling>
 Time Step and Update Order <time_and_order>
+Copying a Running Model <copying_models>
 Adding Space <tutorials/4_adding_space>
 Collecting Data <tutorials/5_collecting_data>
 Basic Visualization <tutorials/6_visualization_basic>
