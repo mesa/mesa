@@ -180,9 +180,7 @@ def test_continuous_agent():
     while positions:
         for agent, position in positions.items():
             np.testing.assert_array_equal(agent.position, position)
-            np.testing.assert_array_equal(
-                space.agent_positions[agent._mesa_index], position
-            )
+            np.testing.assert_array_equal(space._position_of(agent), position)
         agent = next(iter(positions))
         agent.remove()
         del positions[agent]
@@ -718,8 +716,7 @@ def test_agent_removal_no_ghost_entries(removed):
     assert set(space.active_agents) == {
         agent for i, agent in enumerate(agents) if i not in removed
     }
-    assert space._index_to_agent == dict(enumerate(space.active_agents))
-    assert all(agent._mesa_index == i for i, agent in space._index_to_agent.items())
+    assert space._rows == {a: i for i, a in enumerate(space.active_agents)}
 
 
 def test_continuous_space_k_larger_than_population():
@@ -806,7 +803,7 @@ def test_pickled_space_keeps_position_view():
     restored_agent.position = [5.0, 5.0]
 
     space = restored_agent.space
-    assert space._agent_positions[restored_agent._mesa_index].tolist() == [5.0, 5.0]
+    assert space._position_of(restored_agent).tolist() == [5.0, 5.0]
     assert np.shares_memory(space.agent_positions, space._agent_positions)
 
 
@@ -820,13 +817,13 @@ def test_continuous_space_agent_repeated_remove():
 
     assert agent in space.active_agents
     assert agent in model.agents
-    assert agent._mesa_index is not None
+    assert space._index_of(agent) is not None
     assert agent.space is space
 
     # First removal removes agent from model and space
     agent.remove()
     assert agent.space is None
-    assert agent._mesa_index is None
+    assert space._index_of(agent) is None
     assert agent not in model.agents
     assert agent not in space.active_agents
 
@@ -834,7 +831,7 @@ def test_continuous_space_agent_repeated_remove():
     agent.remove()
     assert agent._removed
     assert agent.space is None
-    assert agent._mesa_index is None
+    assert space._index_of(agent) is None
 
 
 def test_agent_needs_a_position():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Iterable
+from functools import cached_property
 from itertools import compress
 from random import Random
 from typing import TYPE_CHECKING
@@ -134,11 +135,20 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.active_agents = []
         self._n_agents = 0  # the number of active agents in the space
 
-        #  a mapping from agents to index and vice versa
-        self._index_to_agent: dict[int, Agent] = {}
-        # Agents placed through a ContinuousLocation keep their index on a handle,
-        # so that one agent can be in several spaces
-        self._holders: dict[Agent, object] = {}
+    @cached_property
+    def _rows(self) -> dict[Agent, int]:
+        """The row of each agent in the position array."""
+        return {agent: row for row, agent in enumerate(self.active_agents)}
+
+    def __getstate__(self):
+        """Leave out the rows, which are made again when they are needed.
+
+        An agent may hash by its ``unique_id``, which it doesn't have yet while it is
+        being restored.
+        """
+        state = self.__dict__.copy()
+        state.pop("_rows", None)
+        return state
 
     def __setstate__(self, state):
         """Restore the state and the read-only geometry arrays.
@@ -167,15 +177,14 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         """Return an AgentSet with the agents in the space."""
         return AgentSet(self.active_agents, random=self.random)
 
-    def _add_agent(self, agent: Agent, holder=None) -> int:
+    def _add_agent(self, agent: Agent) -> int:
         """Helper method for adding an agent to the space.
 
         This method manages the numpy array with the agent positions and ensuring it is
-        enlarged if and when needed. It is called automatically by ContinuousSpaceAgent when created.
+        enlarged if and when needed. ContinuousLocation calls it when it places an agent.
 
         Args:
             agent: the agent to add
-            holder: the object that keeps the agent's index, if not the agent itself
 
         """
         index = self._n_agents
@@ -194,13 +203,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             new_positions[:current_capacity] = self._agent_positions
             self._agent_positions = new_positions
 
-        if holder is None:
-            agent._mesa_index = index
-        else:
-            holder._mesa_index = index
-            self._holders[agent] = holder
-        self._index_to_agent[index] = agent
-
+        self._rows[agent] = index
         self.active_agents.append(agent)
 
         return index
@@ -208,11 +211,10 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def _remove_agent(self, agent: Agent) -> None:
         """Remove an agent from the space.
 
-        This method is automatically called by ContinuousSpaceAgent.remove.
+        ContinuousLocation calls it when an agent leaves the space.
 
         """
-        holders = self._holders
-        index = holders.pop(agent, agent)._mesa_index
+        index = self._rows.pop(agent)
         last_index = self._n_agents - 1
 
         # If the removed agent isn't already the last one, swap the last one into its place
@@ -225,12 +227,10 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             # Swap in numpy array
             self._agent_positions[index] = self._agent_positions[last_index]
 
-            holders.get(last_agent, last_agent)._mesa_index = index
-            self._index_to_agent[index] = last_agent
+            self._rows[last_agent] = index
 
         # Pop the last elements
         self.active_agents.pop()
-        self._index_to_agent.pop(last_index, None)
         self._n_agents -= 1
 
     def calculate_difference_vector(
@@ -349,31 +349,14 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         return agents, dists
 
     def _indices(self, agents: Iterable[Agent]) -> list[int]:
-        # Inline the membership check from _index_of for performance.
-        # Keep the membership checks in both methods consistent.
-        get_holder = self._holders.get
-        get_agent = self._index_to_agent.get
-        indices = []
-
-        for agent in agents:
-            try:
-                index = get_holder(agent, agent)._mesa_index
-            except AttributeError:
-                raise ValueError("Agent is not in this space.") from None
-
-            if index is None or get_agent(index) is not agent:
-                raise ValueError("Agent is not in this space.")
-
-            indices.append(index)
-
-        return indices
+        try:
+            return [self._rows[agent] for agent in agents]
+        except KeyError:
+            raise ValueError("Agent is not in this space.") from None
 
     def _index_of(self, agent: Agent) -> int | None:
         """Return the agent's row in the position array, or None if it is not here."""
-        index = getattr(self._holders.get(agent, agent), "_mesa_index", None)
-        if index is None or self._index_to_agent.get(index) is not agent:
-            return None
-        return index
+        return self._rows.get(agent)
 
     def _position_of(self, agent: Agent) -> np.ndarray | None:
         """Return the agent's position in this space, or None if it is not here."""

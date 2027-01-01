@@ -45,7 +45,6 @@ from mesa.discrete_space.cell_agent import HasCell
 if TYPE_CHECKING:
     from mesa.agent import Agent
     from mesa.discrete_space import Cell
-    from mesa.experimental.continuous_space import ContinuousSpace
 
 __all__ = ["CellLocation", "ContinuousLocation"]
 
@@ -589,16 +588,6 @@ def _check_cell_agent(agent: Agent, cell: Cell) -> None:
                 return
 
 
-class _Handle:
-    """Keeps an agent's row in a ContinuousSpace, for one ContinuousLocation."""
-
-    __slots__ = ("_mesa_index", "space")
-
-    def __init__(self, space: ContinuousSpace) -> None:
-        self.space = space
-        self._mesa_index: int | None = None
-
-
 class ContinuousLocation(_Location):
     """A location that is a point in a ContinuousSpace.
 
@@ -629,10 +618,10 @@ class ContinuousLocation(_Location):
         key = self._key
 
         def get(agent: Agent) -> np.ndarray | None:
-            handle = agent.__dict__.get(key)
-            if handle is None:
+            space = agent.__dict__.get(key)
+            if space is None:
                 return None
-            return handle.space._agent_positions[handle._mesa_index].copy()
+            return space._agent_positions[space._rows[agent]].copy()
 
         return property(
             get,
@@ -642,17 +631,19 @@ class ContinuousLocation(_Location):
 
     def _set(self, agent: Agent, value) -> None:
         state = agent.__dict__
-        handle = state.get(self._key)
+        # The space the agent is in through this location, or None
+        space = state.get(self._key)
         followers = self._followers(agent)
 
         if value is None:
             _leave(agent, followers)
-            if handle is not None:
-                handle.space._remove_agent(agent)
+            if space is not None:
+                space._remove_agent(agent)
                 del state[self._key]
             return
 
-        if handle is None:
+        placed = space is not None
+        if not placed:
             space = self._space(agent)
             # The space keeps one row per agent: a second point would corrupt it
             if space._index_of(agent) is not None:
@@ -661,8 +652,6 @@ class ContinuousLocation(_Location):
                     f"so {self.name} cannot place it there too: an agent has at most "
                     "one point in a continuous space."
                 )
-        else:
-            space = handle.space
         point = space._check_point(value)
 
         # Followers resolve and enter their cells before anything changes
@@ -670,11 +659,10 @@ class ContinuousLocation(_Location):
         if targets:
             _enter(agent, targets)
 
-        if handle is None:
-            handle = _Handle(space)
-            space._add_agent(agent, holder=handle)
-            state[self._key] = handle
-        space._agent_positions[handle._mesa_index] = point
+        if not placed:
+            space._add_agent(agent)
+            state[self._key] = space
+        space._agent_positions[space._rows[agent]] = point
 
         if targets:
             _commit(agent, targets)
