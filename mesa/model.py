@@ -459,11 +459,6 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         )
 
     @property
-    def agent_types(self) -> list[type]:
-        """Return a list of all unique agent types registered with the model."""
-        return list(self._agents_by_type.keys())
-
-    @property
     def agents_by_type(self) -> dict[type[A], _HardKeyAgentSet[A]]:
         """A dictionary where keys are agent types and values are the corresponding _HardKeyAgentSets.
 

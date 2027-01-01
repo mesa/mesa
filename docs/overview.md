@@ -180,7 +180,7 @@ for stage in ["move", "eat", "reproduce"]:
     model.agents.do(stage)
 
 # Activation by agent type
-for klass in model.agent_types:
+for klass in list(model.agents_by_type):
     model.agents_by_type[klass].do("step")
 ```
 
