@@ -282,7 +282,7 @@ def test_agent_state_with_agent_columns(case):
     agents = model.agents.shuffle().select(lambda agent: agent.unique_id % 3)
     state = AgentState("agents", agents, fields=["energy", "name", "age"])
 
-    removed = agents.to_list()[0]  # it stays in the set, without a row
+    removed = agents[0]  # it stays in the set, without a row
     for _ in range(2):
         snapshot = state.take_snapshot(model.time).to_pydict()
         for field in state.columns:
@@ -319,7 +319,7 @@ def test_numpy_agent_state():
 
     n = 150
     model = MyModel(n=n)
-    agents = model.agents.to_list()
+    agents = list(model.agents)
     state = model.state
 
     assert isinstance(state, State)
@@ -376,7 +376,7 @@ def test_numpy_agent_state_remove_agent():
         model = Model()
         model.states.track_agents_numpy(MyAgent, "test", fields="value")
         MyAgent.create_agents(model, 5, [0.0, 1.0, 2.0, 3.0, 4.0])
-        return model, model.states["test"], model.agents.to_list()
+        return model, model.states["test"], list(model.agents)
 
     model, state, agents = make_model()
     assert len(state) == 5

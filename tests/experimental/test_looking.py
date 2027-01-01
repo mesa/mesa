@@ -104,12 +104,12 @@ class Country(Model):
 
     def change_mood(self):
         """Change a value of one agent."""
-        self.random.choice(self.agents.to_list()).mood = self.random.random()
+        self.random.choice(self.agents).mood = self.random.random()
 
     def lose_one(self):
         """Remove an agent."""
         if len(self.agents) > 3:
-            self.random.choice(self.agents.to_list()).remove()
+            self.random.choice(self.agents).remove()
 
     def gain_one(self):
         """Add an agent."""

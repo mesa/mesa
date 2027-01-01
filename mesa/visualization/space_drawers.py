@@ -1230,7 +1230,7 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         size = np.ptp(bounds, axis=1).max() or 1.0
 
         unique_segments = {}
-        for cell in self.space.all_cells.cells:
+        for cell in self.space.all_cells:
             polygon = np.asarray(cell.polygon)
             vertices = [tuple(v) for v in polygon]
             keys = [tuple(k) for k in np.round((polygon - origin) / size, 9)]

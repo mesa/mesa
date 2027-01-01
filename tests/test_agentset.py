@@ -70,12 +70,10 @@ both_sets = pytest.mark.parametrize("set_class", [AgentSet, _HardKeyAgentSet])
 def test_container(set_class):
     """A set keeps the order in which agents are added."""
     model, agents, agentset = _make_set(set_class)
-    assert list(agentset) == agentset.to_list() == agents
+    assert list(agentset) == agents
     assert len(agentset) == 10
     assert agentset.random is model.random
     assert AgentTest(model) not in agentset
-    agentset.to_list().pop()  # a copy
-    assert len(agentset) == 10
 
 
 def test_agentset_add_and_remove():
@@ -137,7 +135,7 @@ def test_agentset_sort(set_class, key):
     """Agents are sorted by an attribute or a function."""
     _, agents, agentset = _make_set(set_class)
     assert list(agentset.sort(key, ascending=False)) == agents[::-1]
-    assert list(agentset.shuffle().sort(key, ascending=True)) == agents
+    assert list(agentset.shuffle().sort(key)) == agents
 
 
 @pytest.mark.parametrize(
@@ -190,22 +188,63 @@ def test_agentset_select_rejects_numpy_bool():
         agentset.select(at_most=np.True_)
 
 
-def test_agentset_get_item():
-    """Test integer based access to AgentSet and deprecation warning."""
-    model = Model()
-    agents = [AgentTest(model) for _ in range(10)]
-    agentset = AgentSet(agents)
+@both_sets
+def test_indexing(set_class):
+    """A set can be used as a sequence, as in a random choice."""
+    model, agents, agentset = _make_set(set_class)
+    assert agentset[0] is agents[0]
+    assert agentset[-1] is agents[-1]
+    assert agentset[1:3] == agents[1:3]
+    assert agentset.index(agents[4]) == 4
+    assert model.random.choice(agentset) in agents
+    assert len(model.random.sample(agentset, 3)) == 3
+    with pytest.raises(IndexError):
+        agentset[10]
 
-    # Test that __getitem__ raises PendingDeprecationWarning
-    with pytest.warns(
-        PendingDeprecationWarning, match="AgentSet.__getitem__ is deprecated"
-    ):
-        assert agentset[0] == agents[0]
-        assert agentset[-1] == agents[-1]
-        assert agentset[1:3] == agents[1:3]
 
-    with pytest.warns(PendingDeprecationWarning), pytest.raises(IndexError):
-        agentset[20]
+def test_indexing_after_a_change():
+    """An index gives the agent that is at that position now."""
+    _, agents, agentset = _make_set(AgentSet)
+    extra = agents.pop()
+    changes = [
+        lambda: agentset.remove(extra),
+        lambda: agentset.add(extra),
+        lambda: agentset.discard(extra),
+        lambda: agentset.shuffle(inplace=True),
+        lambda: agentset.sort("unique_id", inplace=True),
+        lambda: agentset.select(lambda a: a.unique_id > 3, inplace=True),
+    ]
+    for change in changes:
+        agentset[0]
+        change()
+        assert agentset[:] == list(agentset)
+
+
+def test_indexing_model_agents_after_a_change():
+    """The sets of the model follow new, removed and reordered agents."""
+    model = Model(rng=42)
+    AgentTest.create_agents(model, 10)
+    changes = [
+        lambda: AgentTest(model),
+        model.agents[2].remove,
+        lambda: model.agents.shuffle(inplace=True),
+        lambda: model.agents.sort("unique_id", inplace=True),
+    ]
+    for change in changes:
+        model.agents[0]
+        change()
+        assert model.agents[:] == list(model.agents)
+
+
+def test_indexing_keeps_no_agents_alive():
+    """A removed agent is freed, also if the set was indexed before."""
+    model = Model(rng=42)
+    AgentTest.create_agents(model, 3)
+    agentset = model.agents.copy()
+    agent = weakref.ref(agentset[0])
+    model.agents[0].remove()
+    assert agent() is None
+    assert agentset[:] == model.agents[:]
 
 
 def by_name_or_function(name):
@@ -654,9 +693,7 @@ def test_select_random_weighted_attribute():
     agentset = AgentSet(agents, random=model.random)
 
     # Draw 500 single samples
-    draws = [
-        agentset.select_random(1, weights="fitness").to_list()[0] for _ in range(500)
-    ]
+    draws = [agentset.select_random(1, weights="fitness")[0] for _ in range(500)]
     # Agent 3 (fitness=100) should be drawn roughly 100/103 ~ 97% of the time
     count_top = sum(1 for a in draws if a == agents[3])
     assert count_top > 450
@@ -801,7 +838,7 @@ def test_select_random_weighted_without_replacement_handles_tiny_weights():
 
     sampled = agentset.select_random(1, weights=[5e-324, 1e-320])
 
-    assert sampled.to_list() == [agents[1]]
+    assert list(sampled) == [agents[1]]
 
 
 def test_select_random_weighted_without_replacement_orders_extreme_weights(
@@ -816,13 +853,13 @@ def test_select_random_weighted_without_replacement_orders_extreme_weights(
 
     sampled = agentset.select_random(1, weights=[5e-324, max_float / 2, max_float])
 
-    assert sampled.to_list() == [agents[2]]
+    assert list(sampled) == [agents[2]]
 
     draws = iter([0.0, 0.5, 0.5])
     monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
     sampled = agentset.select_random(2, weights=[5e-324, max_float / 2, max_float])
 
-    assert sampled.to_list() == [agents[2], agents[1]]
+    assert list(sampled) == [agents[2], agents[1]]
 
 
 def test_select_random_weighted_without_replacement_is_scale_invariant(
@@ -847,8 +884,8 @@ def test_select_random_weighted_without_replacement_is_scale_invariant(
     base_sample = base_set.select_random(1, weights=weights)
     scaled_sample = scaled_set.select_random(1, weights=scaled_weights)
 
-    assert base_sample.to_list() == [agents[2]]
-    assert scaled_sample.to_list() == base_sample.to_list()
+    assert list(base_sample) == [agents[2]]
+    assert list(scaled_sample) == list(base_sample)
 
 
 def test_select_random_weighted_without_replacement_with_probabilities():
@@ -1109,7 +1146,7 @@ def test_select_random_weighted_overflow(weights):
     )
 
     assert len(selected) == 1
-    assert selected.to_list()[0] in agents
+    assert selected[0] in agents
 
 
 def test_weighted_overflow_preserves_selection():
@@ -1124,13 +1161,11 @@ def test_weighted_overflow_preserves_selection():
     normalized_set = AgentSet(agents, random=Random(42))
 
     large_draws = [
-        large_set.select_random(1, weights=large_weights).to_list()[0]
-        for _ in range(100)
+        large_set.select_random(1, weights=large_weights)[0] for _ in range(100)
     ]
 
     normalized_draws = [
-        normalized_set.select_random(1, weights=normalized).to_list()[0]
-        for _ in range(100)
+        normalized_set.select_random(1, weights=normalized)[0] for _ in range(100)
     ]
 
     assert large_draws == normalized_draws
