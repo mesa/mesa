@@ -5,8 +5,8 @@
         "url": "https://mesa.readthedocs.io/latest/"
     },
     {
-        "name": "v3.5.1",
-        "version": "v3.5.1",
-        "url": "https://mesa.readthedocs.io/v3.5.1/"
+        "name": "stable",
+        "version": "stable",
+        "url": "https://mesa.readthedocs.io/stable/"
     }
 ]

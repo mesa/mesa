@@ -8,7 +8,6 @@ from .recorders import (
     Recorder,
     SQLRecorder,
 )
-from .recording_policy import RecordingPolicy
 from .snapshot import Snapshot
 from .state import (
     AgentState,
@@ -32,7 +31,6 @@ __all__ = [
     "NumpyAgentState",
     "ParquetRecorder",
     "Recorder",
-    "RecordingPolicy",
     "SQLRecorder",
     "Snapshot",
     "State",

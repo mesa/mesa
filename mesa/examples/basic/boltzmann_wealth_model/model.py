@@ -13,6 +13,7 @@ from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.basic.boltzmann_wealth_model.agents import MoneyAgent
 from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
+from mesa.time import Schedule
 
 
 class BoltzmannScenario(Scenario):
@@ -55,8 +56,7 @@ class BoltzmannWealth(Model):
         )
         self.recorder.record(
             self.states.track_model("model_data", "gini"),
-            start=4,
-            interval=2,
+            schedule=Schedule(interval=2, start=4),
         )
 
         # Set up data collection

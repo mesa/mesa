@@ -2,6 +2,7 @@
 
 import copy
 import gc
+import operator
 import pickle
 import warnings
 import weakref
@@ -76,6 +77,10 @@ def test_container(set_class):
     agentset.to_list().pop()  # a copy
     assert len(agentset) == 10
 
+
+def test_agentset_add_and_remove():
+    """An agent that is added again comes last."""
+    _, agents, agentset = _make_set(AgentSet)
     agentset.remove(agents[0])
     agentset.discard(agents[0])  # no error if it's not there
     assert agents[0] not in agentset
@@ -485,21 +490,35 @@ def test_hardkeyagentset_views_are_weak(make_view):
     assert set(view) <= set(agents)
 
 
+def test_hardkeyagentset_order_can_change_in_place():
+    """Sorting and shuffling in place keep the set itself and its agents."""
+    _, agents, hard_set = _make_set(_HardKeyAgentSet)
+    assert hard_set.sort("unique_id", ascending=False, inplace=True) is hard_set
+    assert list(hard_set) == agents[::-1]
+    assert hard_set.shuffle(inplace=True) is hard_set
+    assert set(hard_set) == set(agents)
+
+
 @pytest.mark.parametrize(
-    ("change", "n"),
+    "change",
     [
-        (lambda agents: agents.select(inplace=True), 10),
-        (lambda agents: agents.select_random(5, inplace=True), 5),
-        (lambda agents: agents.sort("unique_id", inplace=True), 10),
-        (lambda agents: agents.shuffle(inplace=True), 10),
+        lambda agents, agent: agents.add(agent),
+        lambda agents, agent: agents.discard(agent),
+        lambda agents, agent: agents.remove(agent),
+        lambda agents, agent: agents.pop(),
+        lambda agents, agent: agents.clear(),
+        lambda agents, agent: operator.isub(agents, {agent}),
+        lambda agents, agent: agents.select(lambda a: a is agent, inplace=True),
+        lambda agents, agent: agents.select_random(1, inplace=True),
     ],
 )
-def test_hardkeyagentset_inplace(change, n):
-    """A change in place keeps the set itself."""
-    _, _, hard_set = _make_set(_HardKeyAgentSet)
-    assert change(hard_set) is hard_set
-    assert type(hard_set) is _HardKeyAgentSet
-    assert len(hard_set) == n
+def test_model_agents_cannot_be_changed_directly(change):
+    """Otherwise model.agents and model.agents_by_type could hold different agents."""
+    model, agents, _ = _make_set(AgentSet)
+    for agentset in (model.agents, model.agents_by_type[AgentTest]):
+        with pytest.raises(TypeError, match=r"agent\.remove\(\)"):
+            change(agentset, agents[0])
+        assert list(agentset) == agents
 
 
 def test_hardkeyagentset_views_garbage_collection():
@@ -558,16 +577,11 @@ def test_do_map_and_shuffle_do(set_class, method):
 
 
 @pytest.mark.parametrize(
-    ("set_class", "call"),
-    [
-        (AgentSet, "do"),
-        (AgentSet, "map"),
-        (AgentSet, "shuffle_do"),
-        (_HardKeyAgentSet, "shuffle_do"),
-    ],
+    ("own_set", "call"),
+    [(True, "do"), (True, "map"), (True, "shuffle_do"), (False, "shuffle_do")],
 )
 @by_name_or_function("remove_other")
-def test_agent_removed_during_the_iteration_is_skipped(set_class, call, method):
+def test_agent_removed_during_the_iteration_is_skipped(own_set, call, method):
     """Of two agents that remove each other, only the first one acts."""
     acted = []
 
@@ -576,11 +590,13 @@ def test_agent_removed_during_the_iteration_is_skipped(set_class, call, method):
             acted.append(self)
             for other in list(agentset):
                 if other is not self:
-                    agentset.discard(other)
+                    if own_set:
+                        agentset.discard(other)
                     other.remove()
 
     model = Model(rng=42)
-    agentset = set_class([Rival(model) for _ in range(5)], model.random)
+    agents = [Rival(model) for _ in range(5)]
+    agentset = AgentSet(agents, model.random) if own_set else model.agents
     getattr(agentset, call)(method)
     assert acted == list(agentset)
     assert len(acted) == 1

@@ -7,13 +7,12 @@
 
 from .command_console import CommandConsole
 from .components import make_plot_component
-from .solara_viz import JupyterViz, SolaraViz
+from .solara_viz import SolaraViz
 from .space_renderer import SpaceRenderer
 from .user_param import Slider
 
 __all__ = [
     "CommandConsole",
-    "JupyterViz",
     "Slider",
     "SolaraViz",
     "SpaceRenderer",
