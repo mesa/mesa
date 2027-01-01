@@ -254,7 +254,7 @@ City(rng=42, persons=20)  # TypeError: City has no parameter 'persons'
 - Ref: [PR #5255](https://github.com/mesa/mesa/pull/5255)
 
 ### An interval function of a `Schedule` also gets the time
-If the `interval` of a `Schedule` is a function, it is now called with the model and the time, instead of only the model. For a recurring event this is `model.time`. A schedule can also be used to clear a table, and a `RecordingPolicy` takes the same function. The time can then lie between two events, where `model.time` is still the time of the last event.
+If the `interval` of a `Schedule` is a function, it is now called with the model and the time, instead of only the model. For a recurring event this is `model.time`. A schedule can also be used to record a state or clear a table. The time can then lie between two events, where `model.time` is still the time of the last event.
 
 ```python
 # Old
@@ -670,18 +670,27 @@ model.data_registry.track_model(model, "model_data", "gini").record(
 recorder.get_table_dataframe("model_data")
 
 # New
+from mesa.time import Schedule
+
 recorder = Recorder(model)
 agent_data = recorder.record(
     model.states.track_agents(model.agents, "agent_data", "wealth")
 )
 model_data = recorder.record(
-    model.states.track_model("model_data", "gini"), start=4, interval=2
+    model.states.track_model("model_data", "gini"),
+    schedule=Schedule(interval=2, start=4),
 )
 ...
 model_data.to_pandas()
 ```
 
-The arguments for when to record are now those of a `Schedule`, so `start_time` is now `start` and `end_time` is now `end`.
+A `Schedule` now says when to record, instead of a `DatasetConfig`. So `start_time` is now `start` and `end_time` is now `end`.
+
+If you used an alpha release of Mesa 4, `record` has changed as well:
+
+- Use a `Schedule` instead of a `RecordingPolicy`, and `schedule=Schedule(interval=5)` instead of `interval=5`. Use `schedule=None` instead of `interval=None`. `repeat_unchanged` is now an argument of `record`, and `dataset.policy` is now `dataset.schedule`.
+- Without a `start`, recording and clearing a table now begin at the current time. Before, the times were counted from time 0. This only makes a difference if you start during a run.
+- A `start` in the past now raises a `ValueError`. Before, the earlier times were skipped.
 
 `JSONRecorder`, `ParquetRecorder` and `SQLRecorder` now raise if there is already a file or table for a dataset, so you can't lose the data of an earlier run by accident. Use `if_exists="replace"` to replace it, as before.
 
@@ -738,7 +747,7 @@ model.stop()
 
 Calling `stop()` during an event lets that event finish and skips all remaining events, including those at the same time. Calling `stop()` again is harmless. After the run ends, you can still inspect the model, but `run_for()` and `run_until()` raise `RuntimeError`. Scheduling an event or starting an action raises as well, since it would never run.
 
-Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under the recording policy.
+Reaching the time limit of `run_for()` or `run_until()` pauses the run. Only `stop()` sends `RUN_ENDED`, so call it when you're finished to record the final state if it's due under its schedule.
 
 - Ref: [PR #4905](https://github.com/mesa/mesa/pull/4905)
 
