@@ -349,7 +349,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
 
         Notes:
             - Agents are sampled without replacement, since an AgentSet holds each agent once. To draw with
-              replacement, use ``model.random.choices(agents.to_list(), weights=..., k=n)``, which returns a list.
+              replacement, use ``model.random.choices(agents, weights=..., k=n)``, which returns a list.
         """
         if len(self) == 0:
             raise ValueError("Cannot sample from an empty AgentSet.")
@@ -375,7 +375,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
         if sample_size == 0:
             return self._update([]) if inplace else self._from_iterable([])
 
-        items = self.to_list()
+        items = list(self)
 
         if weights is None:
             chosen = self.random.sample(items, k=sample_size)
@@ -549,14 +549,6 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
         ):
             setattr(agent, attr_name, agent_value)
         return self
-
-    def to_list(self) -> list[A]:
-        """Convert the AbstractAgentSet to a list.
-
-        Returns:
-            list[Agent]: A list containing all agents in the AbstractAgentSet.
-        """
-        return list(self._agents.keys())
 
     @abstractmethod
     def add(self, agent: A):

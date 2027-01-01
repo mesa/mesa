@@ -70,12 +70,10 @@ both_sets = pytest.mark.parametrize("set_class", [AgentSet, _HardKeyAgentSet])
 def test_container(set_class):
     """A set keeps the order in which agents are added."""
     model, agents, agentset = _make_set(set_class)
-    assert list(agentset) == agentset.to_list() == agents
+    assert list(agentset) == agents
     assert len(agentset) == 10
     assert agentset.random is model.random
     assert AgentTest(model) not in agentset
-    agentset.to_list().pop()  # a copy
-    assert len(agentset) == 10
 
 
 def test_agentset_add_and_remove():
@@ -693,9 +691,7 @@ def test_select_random_weighted_attribute():
     agentset = AgentSet(agents, random=model.random)
 
     # Draw 500 single samples
-    draws = [
-        agentset.select_random(1, weights="fitness").to_list()[0] for _ in range(500)
-    ]
+    draws = [agentset.select_random(1, weights="fitness")[0] for _ in range(500)]
     # Agent 3 (fitness=100) should be drawn roughly 100/103 ~ 97% of the time
     count_top = sum(1 for a in draws if a == agents[3])
     assert count_top > 450
@@ -840,7 +836,7 @@ def test_select_random_weighted_without_replacement_handles_tiny_weights():
 
     sampled = agentset.select_random(1, weights=[5e-324, 1e-320])
 
-    assert sampled.to_list() == [agents[1]]
+    assert list(sampled) == [agents[1]]
 
 
 def test_select_random_weighted_without_replacement_orders_extreme_weights(
@@ -855,13 +851,13 @@ def test_select_random_weighted_without_replacement_orders_extreme_weights(
 
     sampled = agentset.select_random(1, weights=[5e-324, max_float / 2, max_float])
 
-    assert sampled.to_list() == [agents[2]]
+    assert list(sampled) == [agents[2]]
 
     draws = iter([0.0, 0.5, 0.5])
     monkeypatch.setattr(agentset.random, "random", lambda: next(draws))
     sampled = agentset.select_random(2, weights=[5e-324, max_float / 2, max_float])
 
-    assert sampled.to_list() == [agents[2], agents[1]]
+    assert list(sampled) == [agents[2], agents[1]]
 
 
 def test_select_random_weighted_without_replacement_is_scale_invariant(
@@ -886,8 +882,8 @@ def test_select_random_weighted_without_replacement_is_scale_invariant(
     base_sample = base_set.select_random(1, weights=weights)
     scaled_sample = scaled_set.select_random(1, weights=scaled_weights)
 
-    assert base_sample.to_list() == [agents[2]]
-    assert scaled_sample.to_list() == base_sample.to_list()
+    assert list(base_sample) == [agents[2]]
+    assert list(scaled_sample) == list(base_sample)
 
 
 def test_select_random_weighted_without_replacement_with_probabilities():
@@ -1148,7 +1144,7 @@ def test_select_random_weighted_overflow(weights):
     )
 
     assert len(selected) == 1
-    assert selected.to_list()[0] in agents
+    assert selected[0] in agents
 
 
 def test_weighted_overflow_preserves_selection():
@@ -1163,13 +1159,11 @@ def test_weighted_overflow_preserves_selection():
     normalized_set = AgentSet(agents, random=Random(42))
 
     large_draws = [
-        large_set.select_random(1, weights=large_weights).to_list()[0]
-        for _ in range(100)
+        large_set.select_random(1, weights=large_weights)[0] for _ in range(100)
     ]
 
     normalized_draws = [
-        normalized_set.select_random(1, weights=normalized).to_list()[0]
-        for _ in range(100)
+        normalized_set.select_random(1, weights=normalized)[0] for _ in range(100)
     ]
 
     assert large_draws == normalized_draws
