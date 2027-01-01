@@ -11,7 +11,7 @@ Conventions that apply across Mesa. When in doubt, follow the surrounding code.
 
 - Prefer clear names over short ones, and one way to do a thing over overlapping methods ([#1953](https://github.com/mesa/mesa/issues/1953), [#3391](https://github.com/mesa/mesa/issues/3391)).
 - Document public APIs; keep internals private with a leading underscore ([#1942](https://github.com/mesa/mesa/issues/1942)).
-- Required arguments and the one obvious option can be positional. Make all other options keyword-only, and every boolean: `def sort(self, key, *, ascending=False, inplace=False)`. We can then add, reorder or remove options without changing what other calls mean ([#5460](https://github.com/mesa/mesa/discussions/5460)).
+- Required arguments and the one obvious option can be positional. Make all other options keyword-only, and every boolean: `def get_neighborhood(self, radius=1, *, include_center=False)`. Also require a keyword for times and schedules, such as `after=5` and `schedule=5`, unless the name of the method already says what the number means, as in `run_for(5)`. We can then add, reorder or remove options without changing what other calls mean ([#5460](https://github.com/mesa/mesa/discussions/5460)).
 
 ## Errors and exceptions
 
