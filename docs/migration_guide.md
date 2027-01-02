@@ -878,7 +878,9 @@ If you used an alpha release of Mesa 4, `record` has changed as well:
 
 `JSONRecorder`, `ParquetRecorder` and `SQLRecorder` now raise if there is already a file or table for a dataset, so you can't lose the data of an earlier run by accident. Use `if_exists="replace"` to replace it, as before.
 
-- Ref: [PR #5168](https://github.com/mesa/mesa/pull/5168)
+A recorder no longer keeps its model in memory. You can still read the data once the model is gone, but to run the model further you need to keep the model itself, not only its recorder.
+
+- Ref: [PR #5168](https://github.com/mesa/mesa/pull/5168), [PR #5485](https://github.com/mesa/mesa/pull/5485)
 
 ### `model.states` is used by Mesa
 Your model can't have an attribute `states` of its own anymore. Assigning to `self.states` raises an `AttributeError`, and a model class that defines its own `states` raises a `TypeError`. If your model keeps states of its own, use another name for them.
