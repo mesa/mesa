@@ -232,6 +232,15 @@ def test_virus_on_network_spreads_from_start_of_tick():
                 assert any(n in infected for n in agent.cell.neighborhood.agents)
 
 
+def test_virus_on_network_stops_when_the_virus_has_died_out():
+    """The run should stop when nobody is infected."""
+    model = VirusOnNetwork(scenario=VirusScenario(initial_outbreak_size=0, rng=42))
+
+    model.run_for(1)
+
+    assert model.stopped
+
+
 def test_importing_examples_leaves_sys_path_alone(tmp_path):
     """Importing mesa.examples does not add folders to sys.path."""
     code = (
@@ -399,6 +408,18 @@ def test_wolf_sheep_grass_disabled():
     assert "Grass" not in df.columns
     assert "Wolves" in df.columns
     assert "Sheep" in df.columns
+
+
+def test_wolf_sheep_stops_when_all_animals_are_dead():
+    """The run should stop when there are no wolves and no sheep left."""
+    model = WolfSheep(scenario=WolfSheepScenario(rng=42))
+    for animal in [*model.agents_by_type[Sheep], *model.agents_by_type[Wolf]]:
+        animal.remove()
+
+    model.run_for(10)
+
+    assert model.stopped
+    assert model.time == 1
 
 
 @pytest.mark.parametrize("grass_regrowth_time", [1, 2])

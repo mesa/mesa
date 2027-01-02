@@ -6,6 +6,8 @@ A simple ecological model, consisting of three agent types: wolves, sheep, and g
 
 If wolves and sheep have enough energy, they reproduce, creating a new wolf or sheep (in this simplified model, only one parent is needed for reproduction). The grass on each cell regrows at a constant rate. If any wolves and sheep run out of energy, they die.
 
+Without grass, the sheep don't need any food, and the populations don't stay in balance. As in NetLogo, the run stops when all animals are dead, or when there are no wolves left and more than 10,000 sheep.
+
 The model demonstrates several Mesa concepts and features:
  - Locations (`mesa.experimental.locations`): each animal has a `position` in the continuous meadow, and a grid `cell` that follows it
  - Drawing agents at their exact position on top of a grid, with `x` and `y` in the portrayal
