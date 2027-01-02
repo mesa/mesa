@@ -57,7 +57,8 @@ if TYPE_CHECKING:
 #: keys that aren't text (see ``_encode_parameter``).
 #: Version 6: every run is a separate Arrow stream in a worker file, with its ids in
 #: the metadata of the schema instead of in columns. ``store.json`` has no schemas.
-STORE_FORMAT_VERSION = 6
+#: Version 7: a run that was aborted is FAILED in ``status.log``, and no longer ABORTED.
+STORE_FORMAT_VERSION = 7
 
 STORE_MANIFEST = "store.json"
 SCENARIOS_MANIFEST = "scenarios.json"
@@ -328,7 +329,7 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
         store_dir: root directory of the store.
         scenarios: scenarios to write.
 
-    Serializes each scenario via ``Scenario.to_dict()``, which keeps the user's
+    Serializes each scenario via ``Scenario._to_dict()``, which keeps the user's
     parameters apart from the scenario's ids and the description of its random
     number generator. ``read_scenarios_manifest`` rebuilds scenarios that
     behave exactly like these.
@@ -342,7 +343,7 @@ def write_scenarios_manifest(store_dir: Path, scenarios: list[Scenario]) -> None
     if an error occurs during serialization.
 
     """
-    entries = [scenario.to_dict() for scenario in scenarios]
+    entries = [scenario._to_dict() for scenario in scenarios]
     for entry in entries:
         entry["parameters"] = {
             name: _encode_parameter(value)
@@ -367,7 +368,7 @@ def read_scenarios_manifest(
     Returns:
         Scenario instances, in manifest order, that behave exactly like the
         ones that were written: the same random streams, and the same further
-        replications when spawned. See ``Scenario.from_dict``.
+        replications when spawned. See ``Scenario._from_dict``.
     """
     with (store_dir / SCENARIOS_MANIFEST).open() as f:
         entries = json.load(f)
@@ -377,7 +378,7 @@ def read_scenarios_manifest(
             for name, value in entry["parameters"].items()
         }
 
-    return [scenario_class.from_dict(entry) for entry in entries]
+    return [scenario_class._from_dict(entry) for entry in entries]
 
 
 # ---------------------------------------------------------------------------

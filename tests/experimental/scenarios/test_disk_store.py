@@ -15,7 +15,6 @@ from conftest import _ConditionalConfig, _DummyModel, _VariableRowsModel
 from mesa.experimental.scenarios import (
     DiskStore,
     RunConfiguration,
-    ScenarioAbortedException,
     ScenarioDataMissingException,
     ScenarioFailedException,
     ScenarioNotFoundException,
@@ -120,25 +119,16 @@ def test_mark_succeeded_writes_through_to_status_log(populated_disk_store):
     )
 
 
-@pytest.mark.parametrize(
-    ("mark", "origin", "status"),
-    [
-        ("mark_failed", FailureOrigin.RUNNING, Status.FAILED),
-        ("mark_aborted", FailureOrigin.ABORTED, Status.ABORTED),
-    ],
-)
-def test_failure_writes_through_to_status_log(
-    populated_disk_store, mark, origin, status
-):
+def test_failure_writes_through_to_status_log(populated_disk_store):
     """A failure is recorded on both the record and status.log."""
     store, scenarios = populated_disk_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    failure = FailureInfo(origin, "RuntimeError", "boom", "tb")
-    getattr(store, mark)(run_id, failure)
+    failure = FailureInfo(FailureOrigin.ABORTED, "RuntimeError", "boom", "tb")
+    store.mark_failed(run_id, failure)
 
-    assert store.check_status(run_id) == status
+    assert store.check_status(run_id) == Status.FAILED
     logged = store_metadata.read_status(store.store_dir)[run_id]
-    assert logged[:3] == (status, failure, store.session)
+    assert logged[:3] == (Status.FAILED, failure, store.session)
 
 
 def test_mark_succeeded_unknown_run_id_raises(disk_store):
@@ -159,7 +149,7 @@ def test_check_status_unknown_run_id_raises(disk_store):
 
 
 def test_filter_methods_partition_by_status(populated_disk_store):
-    """succeeded/failed/pending/aborted correctly partition the run set."""
+    """succeeded/failed/pending correctly partition the run set."""
     store, scenarios = populated_disk_store
     s0, s1, s2 = scenarios
     run_id_0 = RunId(s0.scenario_id, s0.replication_id)
@@ -172,7 +162,6 @@ def test_filter_methods_partition_by_status(populated_disk_store):
     assert set(store.succeeded()) == {run_id_0}
     assert set(store.failed()) == {run_id_1}
     assert set(store.pending()) == {run_id_2}
-    assert set(store.aborted()) == set()
     assert store.status()["status"].to_list() == ["SUCCEEDED", "FAILED", "PENDING"]
 
 
@@ -203,19 +192,6 @@ def test_retrieve_output_failed_raises_with_failure_detail(populated_disk_store)
     assert exc_info.value.failure is failure
 
 
-def test_retrieve_output_aborted_raises_with_failure_detail(populated_disk_store):
-    """An aborted run's output request raises with the recorded failure attached."""
-    store, scenarios = populated_disk_store
-    run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    failure = FailureInfo(FailureOrigin.ABORTED, "BrokenProcessPool", "pool died", "tb")
-    store.mark_aborted(run_id, failure)
-
-    with pytest.raises(ScenarioAbortedException) as exc_info:
-        store.retrieve_output(run_id)
-    assert exc_info.value.run_id == run_id
-    assert exc_info.value.failure is failure
-
-
 def test_retrieve_output_unknown_run_id_raises(disk_store):
     """Requesting output for a run never registered raises."""
     with pytest.raises(ScenarioNotFoundException):
@@ -236,10 +212,10 @@ def test_retrieve_output_returns_only_what_the_run_made(populated_disk_store):
 
     output = store.retrieve_output(run_0)
     assert list(output) == ["a"]
-    assert output["a"].to_dict("list") == {"x": [1]}
+    assert output["a"].to_pydict() == {"x": [1]}
     output = store.retrieve_output(run_1)
-    assert output["a"].to_dict("list") == {"x": ["b"], "y": [2]}
-    assert output["b"].to_dict("list") == {"z": [3]}
+    assert output["a"].to_pydict() == {"x": ["b"], "y": [2]}
+    assert output["b"].to_pydict() == {"z": [3]}
 
 
 def test_retrieve_output_finds_runs_written_after_an_earlier_read(populated_disk_store):
@@ -250,7 +226,7 @@ def test_retrieve_output_finds_runs_written_after_an_earlier_read(populated_disk
         store.mark_succeeded(
             writer.to_reference(run_id, {"results": pa.table({"v": [i]})})
         )
-        assert store.retrieve_output(run_id)["results"]["v"].tolist() == [i]
+        assert store.retrieve_output(run_id)["results"]["v"].to_pylist() == [i]
 
 
 def test_files_are_gone_through_once(populated_disk_store, mocker):
@@ -329,7 +305,7 @@ def test_numpy_integer_ids_survive_reload(tmp_path, basic_config):
 
     reloaded = DiskStore.from_directory(tmp_path, Scenario)
     assert set(reloaded.succeeded()) == {RunId(0, 0), RunId(1, 1)}
-    assert list(reloaded.retrieve_output(RunId(1, 1))["results"]["x"]) == [1]
+    assert reloaded.retrieve_output(RunId(1, 1))["results"]["x"].to_pylist() == [1]
 
 
 def test_from_directory_writer_raises(tmp_path, scenario_list, basic_config):
@@ -364,7 +340,7 @@ def test_from_directory_rejects_mismatched_store_format_version(
 # If test_store_layout only passes after changing this, the storage format has
 # changed, so raise STORE_FORMAT_VERSION (and "version" here) as well.
 STORE_LAYOUT = {
-    "version": 6,
+    "version": 7,
     "files": {
         "store.json",
         "scenarios.json",
@@ -528,7 +504,7 @@ def test_no_run_is_lost_because_of_its_types(tmp_path, workers):
     assert len(store.succeeded()) == 4
     for scenario in scenarios:
         output = store.retrieve_output(_run_id(scenario))["results"]
-        assert output["value"].tolist() == list(range(scenario.n_rows))
+        assert output["value"].to_pylist() == list(range(scenario.n_rows))
     assert store.to_pandas("results")["value"].tolist() == [0, 1, 2, 3, 4, 0, 1]
 
 
@@ -560,7 +536,7 @@ def test_retrieve_output_reads_only_the_committing_session(populated_disk_store)
     # a later session repeats the run and commits it
     _write_and_commit(store, "attempt2", run_id, {"results": pa.table({"x": [2]})})
 
-    assert store.retrieve_output(run_id)["results"]["x"].tolist() == [2]
+    assert store.retrieve_output(run_id)["results"]["x"].to_pylist() == [2]
 
 
 def test_commit_session_survives_reload(populated_disk_store):
@@ -574,7 +550,7 @@ def test_commit_session_survives_reload(populated_disk_store):
 
     reloaded = DiskStore.from_directory(store.store_dir, Scenario)
 
-    assert reloaded.retrieve_output(run_id)["results"]["x"].tolist() == [2]
+    assert reloaded.retrieve_output(run_id)["results"]["x"].to_pylist() == [2]
 
 
 def test_partial_write_failure_leaves_rows_that_are_never_served(
@@ -611,14 +587,14 @@ def test_partial_write_failure_leaves_rows_that_are_never_served(
     found = store._find_locations(store.session)
     assert {(run_a, "first"), (run_b, "first")} <= found.keys()
     # ... but another run only ever sees its own rows, and the failed run is not served
-    assert store.retrieve_output(run_b)["first"]["x"].tolist() == [2]
+    assert store.retrieve_output(run_b)["first"]["x"].to_pylist() == [2]
     assert store.to_pandas("first", parameters=[])["x"].tolist() == [2]
     with pytest.raises(ScenarioFailedException):
         store.retrieve_output(run_a)
 
     # a retry in a later session ignores the orphan
     _write_and_commit(store, "retry", run_a, outcome(9))
-    assert store.retrieve_output(run_a)["first"]["x"].tolist() == [9]
+    assert store.retrieve_output(run_a)["first"]["x"].to_pylist() == [9]
 
 
 # ============================================================
@@ -686,7 +662,7 @@ def test_close_releases_the_output_files_without_losing_data(populated_disk_stor
     assert not any(key[0] == store.session for key in disk_writer._SINKS)
 
     writer.to_reference(run_1, {"results": pa.table({"v": [9]})})
-    assert store.retrieve_output(run_0)["results"]["v"].tolist() == [1, 2, 3]
+    assert store.retrieve_output(run_0)["results"]["v"].to_pylist() == [1, 2, 3]
 
 
 def _write_half(sink, schema):
@@ -713,8 +689,8 @@ def test_a_failed_write_does_not_lose_later_runs(populated_disk_store, monkeypat
     store.close()
 
     reloaded = DiskStore.from_directory(store.store_dir, Scenario)
-    assert reloaded.retrieve_output(run_0)["results"]["v"].tolist() == [1]
-    assert reloaded.retrieve_output(run_2)["results"]["v"].tolist() == [3]
+    assert reloaded.retrieve_output(run_0)["results"]["v"].to_pylist() == [1]
+    assert reloaded.retrieve_output(run_2)["results"]["v"].to_pylist() == [3]
 
 
 def test_context_manager_closes_the_status_log(tmp_path, scenario_list, basic_config):

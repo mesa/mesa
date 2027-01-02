@@ -26,49 +26,6 @@ from mesa.utils import RNGLike, SeedLike, normalize_integer
 PARENT_REPLICATION_ID = -1
 
 
-def rescale_samples(
-    samples: np.ndarray,
-    ranges: np.ndarray,
-    *,
-    inplace: bool = False,
-) -> np.ndarray:
-    """Rescale samples from the unit interval [0, 1] to parameter ranges.
-
-    Parameters
-    ----------
-    samples : ndarray (n, d)
-        Samples drawn from the unit interval.
-    ranges : ndarray (d, 2)
-        Parameter ranges given as [[min, max], ...].
-    inplace : bool, optional
-        If True, the input ``samples`` array is modified in place.
-        If False (default), a new array containing the rescaled samples
-        is returned.
-
-    Returns:
-    -------
-    ndarray (n, d)
-        Rescaled samples.
-
-    Notes:
-    -----
-    The rescaling is performed using NumPy broadcasting. If ``inplace=True``,
-    the original ``samples`` array is overwritten.
-    """
-    samples = np.asarray(samples)
-    ranges = np.asarray(ranges)
-
-    mins = ranges[:, 0]
-    scale = ranges[:, 1] - mins
-
-    if inplace:
-        samples *= scale
-        samples += mins
-        return samples
-
-    return samples * scale + mins
-
-
 def _to_json_native(value: Any) -> Any:
     """Return a bit generator state with NumPy arrays and scalars as JSON-native types."""
     if isinstance(value, dict):
@@ -151,7 +108,8 @@ class Scenario:
         rng: Random number generator seed value
 
     Notes:
-        All parameters are accessible via attribute access (scenario.param).
+        All parameters are accessible via attribute access (scenario.param), and
+        ``dict(scenario)`` gives all of them.
         Scenario instances are frozen after initialisation; parameters cannot be modified.
         To create replications with derived seeds, use spawn_replications().
     """
@@ -559,20 +517,13 @@ class Scenario:
         """Return number of user defined parameters (excluding rng)."""
         return len(self._get_parameters())
 
-    def to_dict(self) -> dict[str, Any]:
+    def _to_dict(self) -> dict[str, Any]:
         """Return a dict representation of the scenario, as stored in a manifest.
 
         The user's parameters are kept apart from Mesa's own information, so a
-        parameter can have any name. A scenario rebuilt with ``from_dict``
+        parameter can have any name. A scenario rebuilt with ``_from_dict``
         behaves exactly like this one: it gives the same random stream and
         spawns the same further replications.
-
-        For example, to get just the parameters or rebuild the scenario::
-
-            scenario = Scenario(rng=42, density=0.8)
-            parameters = dict(scenario)  # {'density': 0.8}
-            data = scenario.to_dict()
-            restored = Scenario.from_dict(data)
 
         The random number generator is described by the state of its seed
         sequence and its bit generator class. If numbers were already drawn from the generator, for
@@ -608,15 +559,15 @@ class Scenario:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Scenario:
-        """Rebuild a scenario from the dict that ``to_dict`` returns.
+    def _from_dict(cls, data: dict[str, Any]) -> Scenario:
+        """Rebuild a scenario from the dict that ``_to_dict`` returns.
 
         The saved parameters are a record of what ran, so they are restored as they are,
         like a pickled scenario. They are not checked against the current class, and
         ``__post_init__`` isn't called.
 
         Args:
-            data: a dict as returned by ``to_dict``.
+            data: a dict as returned by ``_to_dict``.
 
         Returns:
             A scenario that behaves exactly like the one ``data`` came from.
@@ -752,59 +703,6 @@ class Scenario:
                     scenarios.append(replication)
 
         return scenarios
-
-    @classmethod
-    def from_ndarray(
-        cls,
-        experiments: np.ndarray,
-        parameter_names: list[str],
-        *,
-        rng: SeedLike | None = None,
-        replications: int | None = None,
-    ) -> list[Scenario]:
-        """Turn a numpy array into a list of scenarios.
-
-        Args:
-           experiments: 2D array containing the parameters for the scenarios, or a 1D array when there is exactly one parameter name.
-           parameter_names: the names of the parameters
-           rng: Seed for the random number generator. Accepts any value accepted by
-               numpy.random.default_rng(). The same value is passed to every scenario,
-               so with a fixed seed or generator every design point starts from an
-               independent copy of the same random stream, and so does replication k
-               of each scenario (common random numbers). The runs only get the
-               same numbers until one of them draws more or fewer than the other.
-               With None, each scenario gets fresh entropy.
-           replications: the number of replications to create for each scenario
-
-        Returns:
-           a list of scenario instances
-
-        Raises:
-            ValueError: if the array shape does not match parameter_names, or
-                parameter_names contains duplicates.
-
-        Notes:
-            Scenario ids are handed out as in from_dataframe: each row's
-            scenario_id is its position, counting from 0 in every call.
-
-        """
-        if experiments.ndim == 1 and len(parameter_names) == 1:
-            experiments = experiments.reshape(-1, 1)
-        elif experiments.ndim != 2:
-            raise ValueError(
-                "experiments must be a 2D array (or a 1D array with a single parameter name)."
-            )
-
-        if len(parameter_names) != experiments.shape[1]:
-            raise ValueError(
-                "The number of parameter names does not match the number of columns in the numpy array."
-            )
-
-        return cls.from_dataframe(
-            pd.DataFrame(experiments, columns=parameter_names),
-            rng=rng,
-            replications=replications,
-        )
 
 
 Scenario._set_signature()  # __init_subclass__ only does this for subclasses

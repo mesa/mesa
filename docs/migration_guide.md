@@ -146,6 +146,8 @@ from mesa.experimental.scenarios import Scenario
 from mesa.scenarios import Scenario
 ```
 
+`scenario.to_dict()` is removed. Use `dict(scenario)` to get the parameters.
+
 - Ref: [PR #5481](https://github.com/mesa/mesa/pull/5481)
 
 ### Portrayal dictionaries removed
@@ -997,7 +999,7 @@ config = RunConfiguration(MyModel, until=100)
 store = run_scenarios(scenarios, config)
 ```
 
-Use `to_pandas` to get an output of all runs in one DataFrame, with the ids and parameters of each run as extra columns. `to_arrow` gives the same as an Arrow table, and `retrieve_output` gives the output of one run.
+Use `to_pandas` to get an output of all runs in one DataFrame, with the ids and parameters of each run as extra columns. `to_arrow` gives the same as an Arrow table, and `retrieve_output` gives the Arrow tables of one run.
 
 ```python
 df = store.to_pandas("model_data")
@@ -1016,17 +1018,18 @@ class PeakConfiguration(RunConfiguration):
         return {"peak": pa.table({"peak": [infected.max()]})}
 ```
 
-A run that fails doesn't stop the sweep. You get a warning at the end, and `store.failed()` tells you what went wrong. Use `max_failures` to stop earlier, after a number of failed runs or a fraction of all runs. `run_scenarios` then raises a `TooManyFailuresException` and doesn't return its store. Create the store yourself if you want to keep the results in that case, or when you interrupt a sweep.
+A run that fails doesn't stop the sweep. You get a warning at the end, and `store.failed()` tells you what went wrong. Use `max_failures` to stop earlier, after a number of failed runs or a fraction of all runs. `run_scenarios` then raises a `TooManyFailuresException`, which has the results until then in its `store`.
 
 ```python
-from mesa.experimental.scenarios import InMemoryStore, TooManyFailuresException
+from mesa.experimental.scenarios import TooManyFailuresException
 
-store = InMemoryStore()
 try:
-    run_scenarios(scenarios, config, store=store, max_failures=3)
-except TooManyFailuresException:
-    print(store.failed())
+    store = run_scenarios(scenarios, config, max_failures=3)
+except TooManyFailuresException as e:
+    print(e.store.failed())
 ```
+
+To keep the results when you interrupt a sweep, create the store yourself, for example with `store = InMemoryStore()`, and pass it in.
 
 Use `resume_scenarios` to continue a sweep that stopped early. It does the runs that are missing, and also repeats runs that failed because the executor broke or because their results couldn't be written. Use `retry` to choose which failures are repeated. You get a warning if runs that failed before were not repeated. The configuration has to be the same as before.
 

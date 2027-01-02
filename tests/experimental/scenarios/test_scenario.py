@@ -1,4 +1,4 @@
-"""Tests for the Scenario class and the rescale_samples utility."""
+"""Tests for the Scenario class."""
 
 import copy
 import dataclasses
@@ -14,10 +14,8 @@ from typing import ClassVar
 import numpy as np
 import pandas as pd
 import pytest
-import scipy.stats.qmc as qmc
 
 from mesa import Agent, Model
-from mesa.experimental.scenarios import rescale_samples
 from mesa.scenarios import Scenario
 from mesa.scenarios.scenario import PARENT_REPLICATION_ID
 
@@ -32,7 +30,7 @@ def test_scenario():
     assert "rng" not in scenario
     assert isinstance(scenario.rng, np.random.Generator)
 
-    d = scenario.to_dict()
+    d = scenario._to_dict()
     assert d["parameters"]["a"] == 1
     assert d["scenario_id"] == 0
     assert d["replication_id"] is PARENT_REPLICATION_ID
@@ -62,9 +60,9 @@ def test_scenario():
     assert model.rng is not gen
     assert gen.random() == np.random.default_rng(42).random()
 
-    # test we can correctly rebuild the scenario from the to_dict information.
+    # test we can correctly rebuild the scenario from the _to_dict information.
     scenario = Scenario(rng=42, scenario_id=3)
-    rebuilt = Scenario.from_dict(scenario.to_dict())
+    rebuilt = Scenario._from_dict(scenario._to_dict())
 
     assert [scenario.rng.random() for _ in range(5)] == [
         rebuilt.rng.random() for _ in range(5)
@@ -75,7 +73,7 @@ def test_scenario():
 def test_scenario_json_round_trip_numpy_seed_sequence(seed):
     """A scenario seeded with NumPy integers in a list or tuple survives JSON."""
     scenario = Scenario(rng=seed)
-    rebuilt = Scenario.from_dict(json.loads(json.dumps(scenario.to_dict())))
+    rebuilt = Scenario._from_dict(json.loads(json.dumps(scenario._to_dict())))
 
     assert [scenario.rng.random() for _ in range(5)] == [
         rebuilt.rng.random() for _ in range(5)
@@ -84,12 +82,12 @@ def test_scenario_json_round_trip_numpy_seed_sequence(seed):
 
 @pytest.mark.parametrize("int_type", [int, np.int32, np.int64, np.uint8])
 def test_scenario_ids_are_python_ints(int_type):
-    """NumPy integer ids become Python ints, so to_dict can be written as JSON."""
+    """NumPy integer ids become Python ints, so _to_dict can be written as JSON."""
     scenario = Scenario(rng=42, scenario_id=int_type(3), replication_id=int_type(1))
     assert type(scenario.scenario_id) is int
     assert type(scenario.replication_id) is int
 
-    data = json.loads(json.dumps(scenario.to_dict()))
+    data = json.loads(json.dumps(scenario._to_dict()))
     assert data["scenario_id"] == 3
     assert data["replication_id"] == 1
 
@@ -289,58 +287,20 @@ def test_stdlib_seed_distinguishes_seeds_that_share_32_bits():
     assert Model(rng=14375).random.random() != Model(rng=53572).random.random()
 
 
-def test_scenario_from():
-    """Test that scenario generation from numpy/pandas dataframe."""
-    # we don't directly test from_dataframe because its called by from_numpy.
-    # create a 100X3 LHS sample on unit interval
-    d = 3
-    n = 100
-    parameter_names = ["a", "b", "c"]
-    samples = qmc.LatinHypercube(d).random(n)
+def test_scenario_from_dataframe():
+    """Every row becomes a scenario, or several replications of one."""
+    design = pd.DataFrame({"n": [10, 20, 30], "density": [0.1, 0.5, 0.9]})
 
-    # check scenario generation
-    scenarios = Scenario.from_ndarray(samples, parameter_names=parameter_names, rng=42)
-    assert len(scenarios) == n
-    assert len(scenarios[0]) == d
+    scenarios = Scenario.from_dataframe(design, rng=42)
+    assert [s.scenario_id for s in scenarios] == [0, 1, 2]
+    assert [dict(s) for s in scenarios] == design.to_dict("records")
+    assert type(scenarios[0].n) is int
 
-    for scenario in scenarios:
-        values = samples[scenario.scenario_id, :]
-        for i, entry in enumerate(parameter_names):
-            assert values[i] == getattr(scenario, entry)
-
-    # check replication creation
-    replications = 10
-    scenarios = Scenario.from_ndarray(
-        samples, parameter_names=parameter_names, rng=42, replications=replications
-    )
-    assert len(scenarios) == n * replications
-    assert len(scenarios[0]) == d
-
-    for j, scenario in enumerate(scenarios[0:10]):
-        assert scenario.replication_id == j
-        values = samples[scenario.scenario_id, :]
-        for i, entry in enumerate(parameter_names):
-            assert values[i] == getattr(scenario, entry)
-
-    # check if parameter names matches number of columns in numpy array
-    with pytest.raises(ValueError):
-        Scenario.from_ndarray(samples, parameter_names=[], rng=42)
-
-
-def test_scenario_from_ndarray_dimensions():
-    """1D arrays with one parameter work; other non-2D arrays raise ValueError."""
-    densities = np.linspace(0.1, 0.9, 5)
-    scenarios = Scenario.from_ndarray(densities, ["density"], rng=42)
-    assert len(scenarios) == 5
-    for i, scenario in enumerate(scenarios):
-        assert scenario.scenario_id == i
-        assert scenario.density == densities[i]
-
-    with pytest.raises(ValueError):
-        Scenario.from_ndarray(densities, ["density", "other"], rng=42)
-
-    with pytest.raises(ValueError):
-        Scenario.from_ndarray(np.zeros((2, 2, 2)), ["a", "b"], rng=42)
+    runs = Scenario.from_dataframe(design, rng=42, replications=2)
+    assert [(r.scenario_id, r.replication_id) for r in runs] == [
+        (i, k) for i in range(3) for k in range(2)
+    ]
+    assert [dict(r) for r in runs[::2]] == design.to_dict("records")
 
 
 def test_scenario_from_dataframe_named_series():
@@ -353,20 +313,11 @@ def test_scenario_from_dataframe_named_series():
         assert scenario.density == series.iloc[i]
 
 
-@pytest.mark.parametrize(
-    "build",
-    [
-        lambda values, names: Scenario.from_dataframe(
-            pd.DataFrame(values, columns=names)
-        ),
-        Scenario.from_ndarray,
-    ],
-    ids=["from_dataframe", "from_ndarray"],
-)
-def test_scenario_from_duplicate_names(build):
+def test_scenario_from_duplicate_names():
     """Duplicate parameter names raise instead of silently dropping values."""
+    design = pd.DataFrame([[1, 2]], columns=["density", "density"])
     with pytest.raises(ValueError, match=r"Duplicate .*'density'"):
-        build(np.array([[1, 2]]), ["density", "density"])
+        Scenario.from_dataframe(design)
 
 
 def test_scenario_from_dataframe_unnamed_series():
@@ -385,7 +336,7 @@ def test_scenario_from_dataframe_unnamed_series():
     ],
     ids=["SeedSequence", "Generator", "BitGenerator"],
 )
-@pytest.mark.parametrize("source", ["direct", "dataframe", "ndarray"])
+@pytest.mark.parametrize("source", ["direct", "dataframe"])
 def test_shared_rng_gives_paired_replications(make_rng, source):
     """Every scenario copies the rng, so replications of scenarios are paired."""
     rng = make_rng()
@@ -396,16 +347,9 @@ def test_shared_rng_gives_paired_replications(make_rng, source):
         assert rng not in (scenarios[0].rng, scenarios[0].seed_sequence)
         runs = [run for s in scenarios for run in s.spawn_replications(2)]
         assert scenarios[0].rng.random() == scenarios[1].rng.random()
-    elif source == "dataframe":
+    else:
         design = pd.DataFrame({"demand": [100, 200]})
         runs = Scenario.from_dataframe(design, rng=rng, replications=2)
-    else:
-        runs = Scenario.from_ndarray(
-            np.array([[100], [200]]),
-            parameter_names=["demand"],
-            rng=rng,
-            replications=2,
-        )
 
     assert [run.demand for run in runs] == [100, 100, 200, 200]
     assert [run.seed_sequence.spawn_key for run in runs] == [(0,), (1,), (0,), (1,)]
@@ -421,57 +365,13 @@ def test_shared_rng_gives_paired_replications(make_rng, source):
         assert rng.n_children_spawned == 0
 
 
-def test_rescale_basic():
-    """Test basic rescaling from unit interval to parameter ranges."""
-    samples = np.array([[0.0, 0.5, 1.0], [0.25, 0.75, 0.5]])
-
-    ranges = np.array([[0, 10], [10, 20], [-1, 1]])
-
-    scaled = rescale_samples(samples, ranges)
-
-    expected = np.array([[0, 15, 1], [2.5, 17.5, 0]])
-
-    assert np.allclose(scaled, expected)
-
-
-def test_rescale_dimension_mismatch():
-    """Rescale should raise error if dimensions do not match."""
-    samples = np.random.random((10, 3))
-    ranges = np.array([[0, 1], [10, 20]])  # only 2 ranges
-
-    with pytest.raises(ValueError):
-        rescale_samples(samples, ranges)
-
-
-def test_rescale_bounds_mapping():
-    """0 should map to min and 1 should map to max of each range."""
-    samples = np.array([[0.0, 1.0]])
-    ranges = np.array([[5, 10], [-2, 2]])
-
-    scaled = rescale_samples(samples, ranges)
-
-    expected = np.array([[5, 2]])
-    assert np.allclose(scaled, expected)
-
-
-def test_rescale_inplace():
-    """Check that inplace=True modifies the original array."""
-    samples = np.array([[0.0, 1.0]])
-    ranges = np.array([[0, 10], [0, 10]])
-
-    rescale_samples(samples, ranges, inplace=True)
-
-    assert np.allclose(samples, np.array([[0, 10]]))
-
-
-def test_from_ndarray_returns_subclass():
-    """from_ndarray called on a subclass should return instances of that subclass."""
+def test_from_dataframe_returns_subclass():
+    """from_dataframe called on a subclass should return instances of that subclass."""
 
     class MyScenario(Scenario):
         x: float = 0.5
 
-    samples = np.array([[0.1], [0.2]])
-    scenarios = MyScenario.from_ndarray(samples, ["x"], rng=42)
+    scenarios = MyScenario.from_dataframe(pd.DataFrame({"x": [0.1, 0.2]}), rng=42)
 
     assert isinstance(scenarios[0], MyScenario)
 
@@ -499,7 +399,7 @@ def test_spawn_replications_continues_ids(batch_sizes):
         assert child.rng.random() == control.rng.random()
         assert dict(child) == {"density": 0.8}
         assert len(child) == 1
-        assert "_replications_spawned" not in child.to_dict()["parameters"]
+        assert "_replications_spawned" not in child._to_dict()["parameters"]
     assert dict(parent) == {"density": 0.8}
     with pytest.raises(TypeError, match="frozen"):
         parent._replications_spawned = 0
@@ -644,7 +544,7 @@ def test_scenario_is_a_dataclass():
     assert [f.name for f in dataclasses.fields(City)] == ["people", "tax"]
     assert dict(scenario) == {"people": 10, "tax": 0.2}
     assert scenario.max_tax == 1.0
-    assert scenario.to_dict()["parameters"] == {"people": 10, "tax": 0.2}
+    assert scenario._to_dict()["parameters"] == {"people": 10, "tax": 0.2}
 
 
 def test_scenario_missing_parameter():
@@ -709,7 +609,7 @@ def test_scenario_post_init_checks_values():
             checked.append(self.replication_id)
 
     scenario = City(rng=42, size=3)
-    City.from_dict(scenario.to_dict())
+    City._from_dict(scenario._to_dict())
     scenario.spawn_replications(2)
     assert checked == [-1, 0, 1]
 
@@ -748,13 +648,13 @@ def test_scenario_property_is_no_parameter(kind, declares_parameter):
     assert scenario.area == 9
     assert dict(scenario) == {"size": 3}
     assert len(scenario) == 1
-    assert scenario.to_dict()["parameters"] == {"size": 3}
+    assert scenario._to_dict()["parameters"] == {"size": 3}
     assert "area" not in repr(scenario)
 
     copies = [
         copy.deepcopy(scenario),
         City(rng=42, **dict(scenario)),
-        City.from_dict(scenario.to_dict()),
+        City._from_dict(scenario._to_dict()),
         *scenario.spawn_replications(2),
     ]
     for item in copies:
@@ -770,7 +670,7 @@ def test_scenario_field_without_init():
         version: int = dataclasses.field(default=1, init=False)
 
     scenario = City(rng=42, size=3)
-    for item in (scenario, City.from_dict(scenario.to_dict())):
+    for item in (scenario, City._from_dict(scenario._to_dict())):
         assert dict(item) == {"size": 3, "version": 1}
     with pytest.raises(TypeError, match="no parameter 'version'"):
         City(rng=42, version=2)
@@ -824,9 +724,9 @@ def test_scenario_seed_is_no_parameter():
         with pytest.raises(TypeError, match=r"no parameter 'seed'. Use rng"):
             scenario_class(seed=42)
 
-    data = Scenario(rng=42).to_dict()
+    data = Scenario(rng=42)._to_dict()
     data["parameters"]["seed"] = 1
-    assert dict(Scenario.from_dict(data)) == {"seed": 1}
+    assert dict(Scenario._from_dict(data)) == {"seed": 1}
 
 
 def test_scenario_with_dataclass_decorator():
@@ -860,10 +760,10 @@ def test_scenario_loads_a_removed_parameter():
     class City(Scenario):
         people: int = 10
 
-    data = City(rng=42, people=20).to_dict()
+    data = City(rng=42, people=20)._to_dict()
     data["parameters"]["removed"] = 1
 
-    restored = City.from_dict(data)
+    restored = City._from_dict(data)
     assert dict(restored) == {"people": 20, "removed": 1}
     assert dict(restored.spawn_replications(1)[0]) == {"people": 20, "removed": 1}
 
@@ -886,11 +786,11 @@ def test_scenario_loads_without_checking():
     old = Old(rng=42, people=0)
     old.spawn_replications(2)
     old.rng.random()
-    restored = City.from_dict(json.loads(json.dumps(old.to_dict())))
+    restored = City._from_dict(json.loads(json.dumps(old._to_dict())))
 
     assert type(restored) is City
     assert dict(restored) == {"people": 0}
-    assert restored.to_dict() == old.to_dict()
+    assert restored._to_dict() == old._to_dict()
     assert restored.rng.random() == old.rng.random()
     with pytest.raises(TypeError, match="frozen"):
         restored.people = 1

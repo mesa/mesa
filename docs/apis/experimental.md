@@ -237,10 +237,6 @@ recorder.record_now("peaks")
 `Scenario` itself is [stable](scenarios.md). The tools to run many scenarios can still change.
 
 ```{eval-rst}
-.. autofunction:: mesa.experimental.scenarios.rescale_samples
-```
-
-```{eval-rst}
 .. automodule:: experimental.scenarios.runner
    :members:
 ```
