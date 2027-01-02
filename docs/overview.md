@@ -104,7 +104,7 @@ network.remove_cell(network["b"])  # an empty cell
 
 The network keeps its own copy of the graph, which changes along with the cells and their connections. `network.G` gives you that graph to read or to use with NetworkX, for example `nx.shortest_path(network.G, "a", "new")`. Changing it directly raises an error, except for the attributes of nodes and edges.
 
-> **Note:** A network can change, but it isn't made for changing all the time. Every change to a cell or a connection clears the neighborhoods of all cells, because it can change which cells are within reach of each other. Looking them up again is usually the largest cost, and it grows with the size of the network. Adding or removing a cell also copies every property layer. If cells come and go in every step, consider keeping them in the network and marking the ones that take part with a property layer.
+> **Note:** A network can change, but it isn't made for changing all the time. Changing a connection or removing a cell clears all neighborhoods with a radius larger than 1, because it can change which cells are within reach of each other. Looking them up again is usually the largest cost, and it grows with the size of the network. Adding or removing a cell also copies every property layer. If cells come and go in every step, consider keeping them in the network and marking the ones that take part with a property layer.
 
 #### Property Layers
 All discrete spaces support property layers, which are NumPy arrays with one value per cell. The value of a cell is at `array[cell.layer_index]`, and the cell has it as an attribute:

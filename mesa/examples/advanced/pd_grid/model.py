@@ -4,7 +4,7 @@ from typing import Literal
 import mesa
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.advanced.pd_grid.agents import PDAgent
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 class PrisonersDilemmaScenario(Scenario):
@@ -61,9 +61,7 @@ class PdGrid(mesa.Model):
         if scenario.payoff is not None:
             self.payoff = scenario.payoff
 
-        PDAgent.create_agents(
-            self, len(self.grid.all_cells.cells), cell=self.grid.all_cells.cells
-        )
+        PDAgent.create_agents(self, len(self.grid.all_cells), cell=self.grid.all_cells)
         # Score the starting moves, so the first update has payoffs to compare
         for agent in self.agents:
             agent.score = agent.increment_score()

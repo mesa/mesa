@@ -68,14 +68,14 @@ class Network(DiscreteSpace[NetworkCell]):
 
     Note:
         A network can change while a model runs, but it isn't made for changing all
-        the time. Every change to a cell or a connection clears the neighborhoods of
-        all cells, because it can change which cells are within reach of each other.
-        Looking them up again is usually the largest cost, and it grows with the
-        size of the network. Adding or removing a cell also copies every property
-        layer, and ``all_cells`` and the index of ``find_nearest_cell`` are built
-        again when they are next used. If cells come and go in every step, consider
-        keeping them in the network and using a property layer to mark which of them
-        take part.
+        the time. Changing a connection or removing a cell clears all neighborhoods
+        with a radius larger than 1, because it can change which cells are within
+        reach of each other. Looking them up again is usually the largest cost, and
+        it grows with the size of the network. Adding or removing a cell also copies
+        every property layer, and ``all_cells`` and the index of
+        ``find_nearest_cell`` are built again when they are next used. If cells come
+        and go in every step, consider keeping them in the network and using a
+        property layer to mark which of them take part.
 
     See :class:`~mesa.discrete_space.discrete_space.DiscreteSpace` for the attributes that all
     discrete spaces share.
@@ -86,6 +86,7 @@ class Network(DiscreteSpace[NetworkCell]):
     def __init__(
         self,
         G: Any,  # noqa: N803
+        *,
         capacity: int | None = None,
         random: Random | None = None,
         cell_klass: type[NetworkCell] = NetworkCell,
@@ -252,8 +253,8 @@ class Network(DiscreteSpace[NetworkCell]):
 
         Note:
             This replaces the array of every property layer, see
-            :meth:`create_property_layer`. It also clears the cached neighborhoods of
-            all cells in the space, and each is built again when it is next used.
+            :meth:`create_property_layer`. Adding an isolated cell does not clear
+            cached neighborhoods of existing cells in the space.
 
         Raises:
             TypeError: If the cell is of another class, or belongs to another space.
@@ -303,8 +304,9 @@ class Network(DiscreteSpace[NetworkCell]):
             ``layer_index`` changes. This takes longer the more cells there are.
 
             This replaces the array of every property layer, see
-            :meth:`create_property_layer`. It also clears the cached neighborhoods of
-            all cells in the space, and each is built again when it is next used.
+            :meth:`create_property_layer`. It also clears the direct (radius=1)
+            cached neighborhoods of the affected cells and any cached multi-hop
+            (radius > 1) neighborhoods in the space.
 
         Raises:
             CellMissingException: If the cell does not belong to this network.

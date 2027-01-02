@@ -39,8 +39,8 @@ import reacton.core
 import solara
 import solara.lab
 
-from mesa.experimental.scenarios import Scenario
 from mesa.mesa_logging import create_module_logger, function_logger
+from mesa.scenarios import Scenario
 from mesa.visualization.command_console import CommandConsole
 from mesa.visualization.components import AgentPortrayalStyle
 from mesa.visualization.space_drawers import BaseSpaceDrawer
@@ -561,7 +561,7 @@ def _get_scenario_parameters(scenario: Scenario) -> dict[str, Any]:
     scenario_class = type(scenario)
     if not issubclass(scenario_class, Scenario):
         raise ValueError(
-            "Expected model.scenario to be a subclass instance of mesa.experimental.scenarios.Scenario."
+            "Expected model.scenario to be a subclass instance of mesa.scenarios.Scenario."
         )
 
     parameters = dict(scenario)

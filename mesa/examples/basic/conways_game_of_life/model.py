@@ -1,7 +1,7 @@
 from mesa import Model
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.basic.conways_game_of_life.agents import Cell
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 class GameOfLifeScenario(Scenario):

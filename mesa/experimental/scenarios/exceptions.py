@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 from mesa.exceptions import MesaException
 
 if TYPE_CHECKING:
-    from mesa.experimental.scenarios.scenario import Scenario
     from mesa.experimental.scenarios.store import RunId
+    from mesa.scenarios import Scenario
 
 
 # ---------------------------------------------------------------------------

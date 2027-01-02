@@ -78,9 +78,9 @@ class State(Protocol):
         ...
 
 
-def _as_list(fields: str | list[str] | None) -> list[str]:
+def _as_list(fields: str | list[str]) -> list[str]:
     """Return the fields as a list, and raise if there are none."""
-    fields = [fields] if isinstance(fields, str) else list(fields or [])
+    fields = [fields] if isinstance(fields, str) else list(fields)
     if not fields:
         raise ValueError("please pass one or more fields to collect")
     return fields
@@ -128,7 +128,7 @@ class BaseState(abc.ABC):
         self,
         name: str,
         *,
-        fields: str | list[str] | None = None,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ):
         """Initialize a base state."""
@@ -345,7 +345,7 @@ class _AttributeState(BaseState):
     snapshot, which can lie between the current model time and the next event.
     """
 
-    def __init__(self, name, *, fields=None, schema=None):
+    def __init__(self, name, *, fields, schema=None):
         super().__init__(name, fields=fields, schema=schema)
         self._collector = operator.attrgetter(*self.columns)
         self._continuous_fields: set[str] = set()  # those seen with a ContinuousValue
@@ -409,7 +409,7 @@ class AgentState[A: Agent](_AttributeState):
         name: str,
         agents: AbstractAgentSet[A],
         *,
-        fields: str | list[str] | None = None,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ):
         """Init. of AgentState."""
@@ -425,7 +425,7 @@ class AgentState[A: Agent](_AttributeState):
 
     def _collect_columns(self) -> dict[str, Any]:
         agents = list(self.agents)
-        columns = _read_columns(agents, self._attributes)
+        columns = _read_columns(agents, self.columns)
         for name in self.columns:
             if name not in columns:
                 columns[name] = list(map(operator.attrgetter(name), agents))
@@ -454,8 +454,8 @@ class ModelState[M: Model](_AttributeState):
         self,
         name,
         model: M,
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ):
         """Init of ModelState."""
@@ -527,7 +527,7 @@ class TableState(BaseState):
         Record every death once::
 
             deaths = model.states.track_table(
-                "deaths", ["agent_id", "cause"], clear_schedule=1
+                "deaths", fields=["agent_id", "cause"], clear_schedule=1
             )
             recorder.record(deaths)
 
@@ -535,7 +535,9 @@ class TableState(BaseState):
         recording::
 
             weekly = Schedule(interval=7, start=30)
-            arrivals = model.states.track_table("arrivals", "nr", clear_schedule=weekly)
+            arrivals = model.states.track_table(
+                "arrivals", fields="nr", clear_schedule=weekly
+            )
             recorder.record(arrivals, schedule=weekly)
 
         Also record the rows since the last recording when the run stops::
@@ -554,8 +556,8 @@ class TableState(BaseState):
     def __init__(
         self,
         name,
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str],
         clear_schedule: Schedule | float | None,
         schema: SchemaLike | None = None,
     ):
@@ -724,8 +726,8 @@ class NumpyAgentState[A: Agent](BaseState):
         self,
         name: str,
         agent_type: type[A],
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str] | None = None,
         tables: AgentTables,
     ):
         """Initialize the state."""
@@ -828,12 +830,10 @@ class StateRegistry:
         self._check_name_is_free(state.name)
         self._register(state)
 
-    def create_state(
-        self, state_type, name, *args, fields: str | list[str] | None = None, **kwargs
-    ) -> State:
+    def create_state(self, state_type, name, *args, **kwargs) -> State:
         """Create a state of the specified type and add it to the registry."""
         self._check_name_is_free(name)
-        state = state_type(name, *args, fields=fields, **kwargs)
+        state = state_type(name, *args, **kwargs)
         self._register(state)
         return state
 
@@ -869,8 +869,8 @@ class StateRegistry:
         self,
         agents: AbstractAgentSet,
         name: str,
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ) -> AgentState:
         """Track the specified fields for the agents in the AgentSet.
@@ -886,8 +886,8 @@ class StateRegistry:
     def track_model(
         self,
         name: str,
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str],
         schema: SchemaLike | None = None,
     ) -> ModelState:
         """Track the specified fields in the model.
@@ -904,8 +904,8 @@ class StateRegistry:
     def track_table(
         self,
         name: str,
-        fields: str | list[str] | None = None,
         *,
+        fields: str | list[str],
         clear_schedule: Schedule | float | None,
         schema: SchemaLike | None = None,
     ) -> TableState:
@@ -931,6 +931,7 @@ class StateRegistry:
         self,
         agent_type: type[Agent],
         name: str,
+        *,
         fields: str | list[str] | None = None,
         **removed: Any,
     ) -> NumpyAgentState:

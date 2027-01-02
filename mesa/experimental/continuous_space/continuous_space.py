@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike
+from scipy.spatial import KDTree
 from scipy.spatial.distance import cdist
 
 from mesa.agent import Agent, AgentSet
@@ -55,6 +56,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
     def __init__(
         self,
         dimensions: ArrayLike,
+        *,
         torus: bool = False,
         random: Random | None = None,
         n_agents: int = 100,
@@ -384,8 +386,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self,
         point: ArrayLike,
         radius: float | int = 1,
-        exclude: Agent | None = None,
         *,
+        exclude: Agent | None = None,
         _in_bounds: bool = False,
     ) -> tuple[list, np.ndarray]:
         """Return the agents and their distances within a radius for the point.
@@ -412,12 +414,58 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             distances[logical],
         )
 
+    def get_pairs_in_radius(
+        self, radius: float | int = 1
+    ) -> tuple[list[Agent], list[Agent], np.ndarray]:
+        """Return all pairs of agents within a radius of each other, and their distances.
+
+        Each pair is returned once. This is much faster than a query for every agent,
+        for models in which all agents look around before anyone moves::
+
+            for a, b, distance in zip(*space.get_pairs_in_radius(2)):
+                ...
+
+        Args:
+            radius: the radius to search within
+
+        Returns:
+            The first agent of each pair, the second agent of each pair, and the
+            distances between them.
+
+        Notes:
+            The pairs are a snapshot: they don't change when agents move or are removed.
+            Their order is the same for the same seed, but not random. Shuffle them if
+            it matters which pair comes first, like for collisions.
+        """
+        positions = points = self.agent_positions
+        box = None
+        if self.torus:
+            # KDTree needs points from 0 up to, but not including, the size
+            points, box = (positions - self.dimensions[:, 0]) % self.size, self.size
+        # KDTree compares squares, so rounding can miss pairs exactly the radius apart.
+        # Search slightly further, and filter on the distance below.
+        pairs = KDTree(points, boxsize=box).query_pairs(
+            radius * (1 + 1e-9), output_type="ndarray"
+        )
+        # The order that KDTree returns is not documented, so sort the pairs
+        first, second = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))].T
+        difference = self._difference(positions[first], positions[second])
+        distances = np.sqrt((difference**2).sum(axis=1))
+        # KDTree squares the radius, so it also finds pairs for a negative one
+        close = distances <= radius
+        agents = self.active_agents
+        return (
+            [agents[i] for i in first[close]],
+            [agents[i] for i in second[close]],
+            distances[close],
+        )
+
     def get_k_nearest_agents(
         self,
         point: ArrayLike,
         k: int = 1,
-        exclude: Agent | None = None,
         *,
+        exclude: Agent | None = None,
         _in_bounds: bool = False,
     ) -> tuple[list, np.ndarray]:
         """Return the k nearest agents and their distances to the point.

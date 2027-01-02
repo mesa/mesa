@@ -12,7 +12,7 @@ from mesa.examples.basic.boltzmann_wealth_model.model import (
     BoltzmannScenario,
     BoltzmannWealth,
 )
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 from mesa.visualization.solara_viz import (
     ModelController,
     Slider,

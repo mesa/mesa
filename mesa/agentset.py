@@ -209,7 +209,7 @@ def _warn_if_object_shared_between_agents(values: Iterable) -> None:
         seen_ids.add(id(item))
 
 
-class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
+class AbstractAgentSet[A: Agent](ABC, MutableSet[A], Sequence[A]):
     """An abstract base collection class that represents an ordered set of agents within an agent-based model (ABM).
 
     This class defines the minimal interface that all AgentSet implementations must follow.
@@ -232,6 +232,22 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         """Check if an agent is in the AgentSet."""
         ...
 
+    @overload
+    def __getitem__(self, item: int) -> A: ...
+
+    @overload
+    def __getitem__(self, item: slice) -> list[A]: ...
+
+    @abstractmethod
+    def __getitem__(self, item):
+        """Return the agent at a position, or a list of agents for a slice.
+
+        An index is a position and not the ``unique_id`` of an agent. After agents
+        are removed or reordered, another agent can have that position, so keep a
+        reference to an agent that you need again later.
+        """
+        ...
+
     @abstractmethod
     def _update(self, agents: Iterable[A]) -> AbstractAgentSet[A]:
         """Update the AbstractAgentSet A with new set of agents."""
@@ -252,6 +268,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     def select(
         self,
         filter_func: Callable[[A], bool] | None = None,
+        *,
         at_most: int | float | np.integer | np.floating = float("inf"),
         inplace: bool = False,
         agent_type: type[A] | None = None,
@@ -333,7 +350,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
 
         Notes:
             - Agents are sampled without replacement, since an AgentSet holds each agent once. To draw with
-              replacement, use ``model.random.choices(agents.to_list(), weights=..., k=n)``, which returns a list.
+              replacement, use ``model.random.choices(agents, weights=..., k=n)``, which returns a list.
         """
         if len(self) == 0:
             raise ValueError("Cannot sample from an empty AgentSet.")
@@ -359,7 +376,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         if sample_size == 0:
             return self._update([]) if inplace else self._from_iterable([])
 
-        items = self.to_list()
+        items = list(self)
 
         if weights is None:
             chosen = self.random.sample(items, k=sample_size)
@@ -429,6 +446,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     def get(
         self,
         attr_names: str,
+        *,
         handle_missing: Literal["error", "default"] = "error",
         default_value: Any = None,
     ) -> list[Any]: ...
@@ -437,6 +455,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     def get(
         self,
         attr_names: list[str],
+        *,
         handle_missing: Literal["error", "default"] = "error",
         default_value: Any = None,
     ) -> list[list[Any]]: ...
@@ -444,6 +463,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     def get(
         self,
         attr_names,
+        *,
         handle_missing="error",
         default_value=None,
     ):
@@ -534,20 +554,6 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
             setattr(agent, attr_name, agent_value)
         return self
 
-    def to_list(self) -> list[A]:
-        """Convert the AbstractAgentSet to a list.
-
-        Returns:
-            list[Agent]: A list containing all agents in the AbstractAgentSet.
-
-        Notes:
-            This method provides an explicit way to convert the AgentSet to a list.
-            It is the recommended approach when list operations (indexing, slicing)
-            are needed, as direct sequence operations on AgentSet are deprecated
-            and will be removed in Mesa 4.0.
-        """
-        return list(self._agents.keys())
-
     @abstractmethod
     def add(self, agent: A):
         """Add an agent to the AbstractAgentSet.
@@ -590,7 +596,10 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         ...
 
     def groupby(
-        self, by: Callable | str, result_type: Literal["agentset", "list"] = "agentset"
+        self,
+        by: Callable | str,
+        *,
+        result_type: Literal["agentset", "list"] = "agentset",
     ) -> GroupBy:
         """Group agents by the specified attribute or return from the callable.
 
@@ -634,7 +643,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     # Performance-critical methods are left abstract
 
     @abstractmethod
-    def shuffle(self, inplace: bool = False) -> AbstractAgentSet[A]:
+    def shuffle(self, *, inplace: bool = False) -> AbstractAgentSet[A]:
         """Randomly shuffle the order of agents in the AbstractAgentSet."""
         ...
 
@@ -642,7 +651,8 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        *,
+        ascending: bool = True,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
         """Sort the agents in the AbstractAgentSet based on a specified attribute or custom function."""
@@ -666,7 +676,7 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         ...
 
 
-class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
+class AgentSet[A: Agent](AbstractAgentSet[A]):
     """A collection class that represents an ordered set of agents using weak references.
 
     This implementation uses weak references to agents, allowing for efficient management
@@ -689,9 +699,13 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         avoiding the overhead of creating strong references during iteration.
     """
 
+    # The weak references in order, for indexing. None after a change.
+    _ordered: list[weakref.ref[A]] | None = None
+
     def __init__(
         self,
         agents: Iterable[A],
+        *,
         random: Random | None = None,
     ):
         """Initialize the AgentSet with weak references to agents.
@@ -728,7 +742,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         """Check if an agent is in the AgentSet. Can be used like `agent in agentset`."""
         return agent in self._agents
 
-    def shuffle(self, inplace: bool = False) -> AgentSet[A]:
+    def shuffle(self, *, inplace: bool = False) -> AgentSet[A]:
         """Randomly shuffle the order of agents in the AgentSet.
 
         Args:
@@ -746,23 +760,26 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
 
         if inplace:
             self._agents.data = dict.fromkeys(weakrefs)
+            self._ordered = None
             return self
         else:
             return AgentSet(
-                (agent for ref in weakrefs if (agent := ref()) is not None), self.random
+                (agent for ref in weakrefs if (agent := ref()) is not None),
+                random=self.random,
             )
 
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        *,
+        ascending: bool = True,
         inplace: bool = False,
     ) -> AgentSet[A]:
         """Sort the agents in the AgentSet based on a specified attribute or custom function.
 
         Args:
             key (Callable[[Agent], Any] | str): A function or attribute name based on which the agents are sorted.
-            ascending (bool, optional): If True, the agents are sorted in ascending order. Defaults to False.
+            ascending (bool, optional): If True, the agents are sorted from low to high, otherwise from high to low. Defaults to True.
             inplace (bool, optional): If True, sorts the agents in the current AgentSet; otherwise, returns a new sorted AgentSet. Defaults to False.
 
         Returns:
@@ -774,7 +791,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         sorted_agents = sorted(self._agents.keys(), key=key, reverse=not ascending)
 
         return (
-            AgentSet(sorted_agents, self.random)
+            AgentSet(sorted_agents, random=self.random)
             if not inplace
             else self._update(sorted_agents)
         )
@@ -785,6 +802,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         This is a private method primarily used internally by other methods like select, shuffle, and sort.
         """
         self._agents = weakref.WeakKeyDictionary(dict.fromkeys(agents))
+        self._ordered = None
         return self
 
     def do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:
@@ -870,33 +888,16 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
 
         return res
 
-    @overload
-    def __getitem__(self, item: int) -> A: ...
-
-    @overload
-    def __getitem__(self, item: slice) -> list[A]: ...
-
     def __getitem__(self, item):
-        """Retrieve an agent or a slice of agents from the AgentSet.
-
-        Args:
-            item (int | slice): The index or slice for selecting agents.
-
-        Returns:
-            Agent | list[Agent]: The selected agent or list of agents based on the index or slice provided.
-
-        .. deprecated::
-            Sequence behavior (indexing/slicing) is deprecated and will be removed in Mesa 4.0.
-            Use :meth:`to_list` instead: ``agentset.to_list()[index]`` or ``agentset.to_list()[start:stop]``.
-        """
-        warnings.warn(
-            "AgentSet.__getitem__ is deprecated and will be removed in Mesa 4.0. "
-            "Use AgentSet.to_list()[index] instead. "
-            "See https://mesa.readthedocs.io/latest/migration_guide.html#agentset-sequence-behavior",
-            PendingDeprecationWarning,
-            stacklevel=2,
-        )
-        return self.to_list()[item]
+        """Return the agent at a position, or a list of agents for a slice."""
+        refs = self._ordered
+        # An agent that Python has freed is gone from _agents, so the length differs
+        if refs is None or len(refs) != len(self._agents):
+            refs = [ref for ref in self._agents.data if ref() is not None]
+            self._ordered = refs
+        if isinstance(item, slice):
+            return [agent for ref in refs[item] if (agent := ref()) is not None]
+        return refs[item]()
 
     def add(self, agent: A):
         """Add an agent to the AgentSet.
@@ -908,6 +909,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
             This method is an implementation of the abstract method from MutableSet.
         """
         self._agents[agent] = None
+        self._ordered = None
 
     def discard(self, agent: A):
         """Remove an agent from the AgentSet if it exists.
@@ -921,7 +923,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
             This method is an implementation of the abstract method from MutableSet.
         """
         with contextlib.suppress(KeyError):
-            del self._agents[agent]
+            self.remove(agent)
 
     def remove(self, agent: A):
         """Remove an agent from the AgentSet.
@@ -935,6 +937,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
             This method is an implementation of the abstract method from MutableSet.
         """
         del self._agents[agent]
+        self._ordered = None
 
     def __getstate__(self):
         """Retrieve the state of the AgentSet for serialization.
@@ -970,9 +973,13 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     its sets always hold the same agents.
     """
 
+    # The agents in order, for indexing. None after a change.
+    _ordered: list[A] | None = None
+
     def __init__(
         self,
         agents: Iterable[A],
+        *,
         random: Random | None = None,
     ):
         """Initialize the _HardKeyAgentSet with strong references to agents.
@@ -1017,10 +1024,12 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     def _add(self, agent: A) -> None:
         """Add an agent. Only for the model."""
         self._agents[agent] = None
+        self._ordered = None
 
     def _remove(self, agent: A) -> None:
         """Remove an agent, or raise a KeyError if it's not there. Only for the model."""
         del self._agents[agent]
+        self._ordered = None
 
     def _refuse_change(self, *args) -> None:
         """Raise, because the other sets of the model would still have the old agents."""
@@ -1035,17 +1044,20 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
     add = discard = remove = _update = _refuse_change
 
     def __getitem__(self, item):
-        return self.to_list()[item]
+        """Return the agent at a position, or a list of agents for a slice."""
+        if self._ordered is None:
+            self._ordered = list(self._agents)
+        return self._ordered[item]
 
     # These methods ensure that views returned to the user do not hold strong refs.
 
     def _from_iterable(self, it: Iterable[A]) -> AgentSet[A]:
         """Build a new result as a standard AgentSet (Weak Refs)."""
-        return AgentSet(it, self.random)
+        return AgentSet(it, random=self.random)
 
     def copy(self) -> AgentSet[A]:
         """Return a shallow copy as a standard AgentSet (Weak Refs)."""
-        return AgentSet(self._agents, self.random)
+        return AgentSet(self._agents, random=self.random)
 
     def __copy__(self):
         """Support for copy.copy(). Returns a standard AgentSet."""
@@ -1101,22 +1113,24 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
                 if agent in self._agents
             ]
 
-    def shuffle(self, inplace: bool = False) -> AbstractAgentSet[A]:
+    def shuffle(self, *, inplace: bool = False) -> AbstractAgentSet[A]:
         """Shuffle agents. Returns a standard AgentSet (Weak) if inplace=False."""
         agents = list(self._agents)
         self.random.shuffle(agents)
 
         if inplace:
             self._agents = dict.fromkeys(agents)
+            self._ordered = None
             return self
         else:
             # Downgrade to standard AgentSet
-            return AgentSet(agents, self.random)
+            return AgentSet(agents, random=self.random)
 
     def sort(
         self,
         key: Callable[[A], Any] | str,
-        ascending: bool = False,
+        *,
+        ascending: bool = True,
         inplace: bool = False,
     ) -> AbstractAgentSet[A]:
         """Sort agents. Returns a standard AgentSet (Weak) if inplace=False."""
@@ -1127,10 +1141,11 @@ class _HardKeyAgentSet[A: Agent](AbstractAgentSet[A]):
 
         if inplace:
             self._agents = dict.fromkeys(sorted_agents)
+            self._ordered = None
             return self
         else:
             # Downgrade to standard AgentSet
-            return AgentSet(sorted_agents, self.random)
+            return AgentSet(sorted_agents, random=self.random)
 
 
 class GroupBy:
@@ -1252,6 +1267,10 @@ class GroupBy:
 
     def __iter__(self):  # noqa: D105
         return iter(self.groups.items())
+
+    def __contains__(self, name: Hashable) -> bool:
+        """Check if there is a group with this name."""
+        return name in self.groups
 
     def __len__(self):  # noqa: D105
         return len(self.groups)
