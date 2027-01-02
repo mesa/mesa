@@ -38,12 +38,12 @@ class Schelling(Model):
         super().__init__(scenario=scenario)
 
         # Model parameters
-        self.density = scenario.density
-        self.minority_pc = scenario.minority_pc
+        self.density = self.scenario.density
+        self.minority_pc = self.scenario.minority_pc
 
         # Initialize grid
         self.grid = OrthogonalMooreGrid(
-            (scenario.width, scenario.height), random=self.random, capacity=1
+            (self.scenario.width, self.scenario.height), random=self.random, capacity=1
         )
 
         # Track happiness
@@ -77,13 +77,15 @@ class Schelling(Model):
         # Create agents and place them on the grid
         for cell in self.grid.all_cells:
             if self.random.random() < self.density:
-                agent_type = 1 if self.random.random() < scenario.minority_pc else 0
+                agent_type = (
+                    1 if self.random.random() < self.scenario.minority_pc else 0
+                )
                 SchellingAgent(
                     self,
                     cell,
                     agent_type,
-                    homophily=scenario.homophily,
-                    radius=scenario.radius,
+                    homophily=self.scenario.homophily,
+                    radius=self.scenario.radius,
                 )
 
         # Collect initial state
