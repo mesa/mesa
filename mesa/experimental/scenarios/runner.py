@@ -7,6 +7,7 @@ import math
 import random
 import traceback
 import warnings
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from enum import Enum
@@ -339,10 +340,9 @@ def run_scenarios(
             Scenarios to execute. For replications, construct these via
             ``MyScenario.from_dataframe(df, replications=n)`` — replication is
             handled at scenario construction, not here. Each scenario needs its
-            own ``(scenario_id, replication_id)``: the store keeps one record per
-            pair, so scenarios that share one lose or mix their results. Since
-            ``from_dataframe`` numbers the scenarios of each call from 0, build
-            the whole design with one call.
+            own ``(scenario_id, replication_id)``. Since ``from_dataframe``
+            numbers the scenarios of each call from 0, build the whole design
+            with one call.
         config: a RunConfiguration instance
             Per-scenario execution unit. Must be picklable when using a
             distributed executor (e.g., ProcessPoolExecutor).
@@ -382,8 +382,8 @@ def run_scenarios(
         TooManyFailuresException: if more runs failed than max_failures allows.
             Pass your own store to keep what was recorded until then.
         TypeError: if max_failures is not an integer or float, or is a boolean.
-        ValueError: if max_failures is a negative integer, or a float not in the
-            range (0.0, 1.0].
+        ValueError: if scenarios have the same ids, or if max_failures is a
+            negative integer, or a float not in the range (0.0, 1.0].
 
     Warns:
         UserWarning: if any run failed or was aborted. The other runs are kept.
@@ -404,6 +404,7 @@ def run_scenarios(
     _warn_if_mpi_without_disk(executor, store)
 
     scenarios = list(scenarios)
+    _check_unique_ids(scenarios)
     allowed = _resolve_max_failures(max_failures, scenarios)
     store.write_scenarios(scenarios, config)
     return _run(
@@ -536,6 +537,17 @@ def resume_scenarios(
             stacklevel=2,
         )
     return store
+
+
+def _check_unique_ids(scenarios: list[Scenario]) -> None:
+    """Raise if scenarios share their ids, because a store keeps one run for each."""
+    counts = Counter(RunId(s.scenario_id, s.replication_id) for s in scenarios)
+    if shared := [run_id for run_id, n in counts.items() if n > 1]:
+        raise ValueError(
+            f"every scenario needs its own ids, but {counts[shared[0]]} scenarios have "
+            f"{shared[0]}. from_dataframe counts from 0 in every call, so build the "
+            "whole design in one call, or give a scenario its own scenario_id"
+        )
 
 
 def _warn_if_mpi_without_disk(executor: Executor | None, store: Store) -> None:
