@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+from copy import deepcopy
 
 import pytest
 
@@ -460,6 +461,106 @@ def test_remove_member_allows_removed_entities():
 
     with pytest.raises(ValueError, match="No group named"):
         meta_agents.remove_member("Group", member)
+
+
+def test_dissolve_rejects_group_from_original_model():
+    """A copied manager must leave both models intact for a foreign group."""
+    base = Model()
+    original = MetaAgents(base)
+    member = Agent(base)
+    home = original.create("Household", [member])
+    district = original.create("District", [home])
+    trial = deepcopy(base).meta_agents
+    trial_memberships = trial.backend.as_triplets()
+
+    with pytest.raises(ValueError, match=r"^entity belongs to a different model$"):
+        trial.dissolve(home)
+
+    original.backend.assert_invariants()
+    trial.backend.assert_invariants()
+    assert home in base.agents
+    assert home in original.members_of(district)
+    assert member in original.members_of(home)
+    assert trial.backend.as_triplets() == trial_memberships
+
+
+def test_dissolve_non_agent_with_model_attribute():
+    """A hashable key's model attribute does not imply Mesa ownership."""
+
+    class GroupKey:
+        unique_id = 0
+        model = "not-a-model"
+
+    model = Model()
+    meta_agents = MetaAgents(model)
+    key = GroupKey()
+    group = Agent(model)
+    meta_agents.backend.add_membership(key, group, "member")
+
+    snapshot = meta_agents.dissolve(key)
+
+    assert snapshot.as_triplets() == {(key, group, "member")}
+    assert meta_agents.backend.as_triplets() == set()
+
+
+def test_dissolve_rejects_plain_agent_from_other_model():
+    """A plain Agent from a different model is rejected and left intact."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    group = Agent(model)
+    foreign = Agent(Model())
+    meta_agents.backend.add_membership(foreign, group, "member")
+    triplets_before = meta_agents.backend.as_triplets()
+
+    with pytest.raises(ValueError, match=r"^entity belongs to a different model$"):
+        meta_agents.dissolve(foreign)
+
+    assert meta_agents.backend.as_triplets() == triplets_before
+
+
+def test_dissolve_with_agent_object():
+    """Dissolve works directly with the group agent object."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = Agent(model)
+    group = meta_agents.create("Team", [agent])
+
+    snapshot = meta_agents.dissolve(group)
+    assert snapshot.as_triplets() == {(agent, group, "member")}
+    assert group not in model.agents
+    assert meta_agents.backend.as_triplets() == set()
+
+
+# ── coverage for MembershipView helpers ──
+
+
+def test_membership_view_iter():
+    """MembershipView supports direct iteration over edges."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    agent = Agent(model)
+    group = meta_agents.create("G", [agent])
+
+    view = meta_agents.query_memberships(agent)
+    edges = list(view)
+    assert len(edges) == 1
+    assert edges[0].agent is agent
+    assert edges[0].group is group
+
+
+def test_membership_view_agents_groups_relations_properties():
+    """MembershipView.agents, .groups, and .relations return correct sets."""
+    model = Model()
+    meta_agents = MetaAgents(model)
+    alice = Agent(model)
+    bob = Agent(model)
+    group = meta_agents.create("G", [alice, bob])
+
+    view = meta_agents.query_memberships(group)
+    assert view.agents == {alice, bob}
+    assert view.groups == {group, group}  # both edges point to the same group
+    assert view.groups == {group}
+    assert view.relations == {"member"}
 
 
 def test_membership_view_properties_with_multiple_relations():
