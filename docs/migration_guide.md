@@ -8,6 +8,22 @@ Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-clas
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
+### `agents_by_type` gives an empty set for a type without agents
+`model.agents_by_type[Sheep]` no longer raises a `KeyError` if the model has no sheep yet. It gives an empty `AgentSet`, and sheep that you make later are added to it. So you don't have to check first whether there are any:
+
+```python
+# Old
+if Sheep in model.agents_by_type:
+    model.agents_by_type[Sheep].shuffle_do("step")
+
+# New
+model.agents_by_type[Sheep].shuffle_do("step")
+```
+
+**A parent class doesn't give an error anymore either.** Agents are only listed under their own class. If all your animals are sheep or wolves, `model.agents_by_type[Animal]` is empty, and `model.agents_by_type[Animal].shuffle_do("step")` does nothing. Use `model.agents.select(agent_type=Animal)` to get all animals.
+
+- Ref: [PR #5507](https://github.com/mesa/mesa/pull/5507)
+
 ### `AgentSet.sort` sorts from low to high by default
 `sort` now has `ascending=True` as its default, like `sorted` in Python and `sort_values` in pandas. It used to sort from high to low. **Code that doesn't pass `ascending` gets the opposite order, without an error.** Add `ascending=False` to keep the old order:
 
@@ -147,6 +163,36 @@ from mesa.scenarios import Scenario
 ```
 
 - Ref: [PR #5481](https://github.com/mesa/mesa/pull/5481)
+
+### `model.agent_types` removed
+The keys of `model.agents_by_type` are the same types:
+
+```python
+# Old
+for agent_type in model.agent_types:
+    model.agents_by_type[agent_type].shuffle_do("step")
+
+# New
+for agent_type in list(model.agents_by_type):
+    model.agents_by_type[agent_type].shuffle_do("step")
+```
+
+Keep the `list()` if an agent of a new type can be created during the loop. Python raises a `RuntimeError` if a dictionary grows while you loop over it.
+
+- Ref: [PR #5468](https://github.com/mesa/mesa/pull/5468)
+
+### `Agent.advance()` removed
+`Agent` had an `advance()` method that did nothing, for the `SimultaneousActivation` scheduler that was removed in Mesa 3.0. An `advance()` method of your own still works. If you call `do("advance")` on agents that don't all have one, add it to the classes that don't:
+
+```python
+class Rock(Agent):
+    def advance(self):
+        pass
+```
+
+Also remove any call to `super().advance()` in a direct subclass of `Agent`.
+
+- Ref: [PR #5468](https://github.com/mesa/mesa/pull/5468)
 
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
@@ -1192,6 +1238,8 @@ grid.add_property_layer("sugar", sugar_map)
 
 To give the cells new values, use `grid.sugar[:] = new_array`. `grid.sugar = new_array` now raises an `AttributeError`, because the cells would keep using the old array.
 
+A layer now only holds numbers or booleans, and any other type raises a `TypeError`. For categories, use an `IntEnum` with `dtype=int`. To keep text or an object for each cell, use a cell class with an attribute of its own.
+
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 
 ### `NetworkSpaceDrawer` no longer takes `layout_alg` and `layout_kwargs`
@@ -1720,7 +1768,7 @@ self.schedule.step()
 ```
 With:
 ```python
-for agent_class in self.agent_types:
+for agent_class in list(self.agents_by_type):
     self.agents_by_type[agent_class].shuffle_do("step")
 ```
 

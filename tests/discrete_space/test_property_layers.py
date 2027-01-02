@@ -108,6 +108,18 @@ def test_layer_has_to_be_a_numpy_array(space):
     assert list(space.property_layers)[-1] == "first"
 
 
+@pytest.mark.parametrize(("value", "dtype"), [("corn", str), (None, object)])
+def test_layer_holds_numbers_or_booleans(space, value, dtype):
+    """A layer of text or objects raises, with both ways to make one."""
+    layers = list(space.property_layers)
+    array = np.full(space.create_property_layer("first").shape, value, dtype=dtype)
+    with pytest.raises(TypeError, match="holds numbers or booleans"):
+        space.create_property_layer("crop", default_value=value, dtype=dtype)
+    with pytest.raises(TypeError, match="holds numbers or booleans"):
+        space.add_property_layer("crop", array)
+    assert list(space.property_layers) == [*layers, "first"]
+
+
 def test_remove_layer(space):
     """After removing a layer, its name is free again."""
     space.create_property_layer("sugar")
@@ -333,10 +345,7 @@ def test_layers_follow_the_cells(kind):
     original = SPACES[kind]()
     original.create_property_layer("sugar", default_value=2, dtype=int)
     original.add_property_layer(
-        "name",
-        np.array(["p", "q", "r", "s"], dtype=object),
-        read_only=True,
-        default_value="?",
+        "nr", np.array([10, 20, 30, 40]), read_only=True, default_value=-1
     )
     original.sugar[:] = [1, 7, 3, 9]
 
@@ -351,11 +360,11 @@ def test_layers_follow_the_cells(kind):
         assert [cell.coordinate for cell in network] == [("b", 1), 9, "new", 7]
         assert [cell.layer_index for cell in network] == [0, 1, 2, 3]
         assert list(network.sugar) == [cell.sugar for cell in network] == [3, 9, 5, 2]
-        assert [cell.name for cell in network] == ["r", "s", "?", "?"]
+        assert [cell.nr for cell in network] == [30, 40, -1, -1]
         assert network.property_layers["sugar"] is network.sugar
         assert network.sugar.dtype == int
         with pytest.raises(AttributeError):
-            network["new"].name = "t"
+            network["new"].nr = 5
         # an array from before the change no longer belongs to the network
         with pytest.raises(ValueError, match="read-only"):
             kept[:] = 0
@@ -388,12 +397,10 @@ def test_new_cell_needs_a_default_value(kind):
 @pytest.mark.parametrize(
     ("dtype", "fits", "too_much"),
     [
-        (int, [8, 2.0, True], ["much", 2.7, np.nan, np.inf, 2**70, [1, 2], None]),
-        (np.uint8, [255], [256, -1, None]),
-        (bool, [True, 0], [2, None]),
-        ("U2", ["ab"], ["abc", None]),
+        (int, [8, 2.0, True], ["much", 2.7, np.nan, np.inf, 2**70, [1, 2]]),
+        (np.uint8, [255], [256, -1]),
+        (bool, [True, 0], [2]),
         (np.float32, [0.1, 3, np.nan, np.inf], ["much"]),
-        (object, [None, "abc", np.nan], []),
     ],
 )
 def test_default_value_fits_in_the_layer(dtype, fits, too_much):
@@ -407,18 +414,6 @@ def test_default_value_fits_in_the_layer(dtype, fits, too_much):
     for value in fits:
         network.add_property_layer("sugar", array, default_value=value)
         network.remove_property_layer("sugar")
-
-
-@pytest.mark.parametrize("kind", NETWORKS)
-def test_none_default_value_is_kept_for_new_cells(kind):
-    """None is a valid default value for an object layer, not a missing one."""
-    network = SPACES[kind]()
-    owners = np.array(["a", None, "b", None], dtype=object)
-    network.add_property_layer("owner", owners, default_value=None)
-    new = _new_cell()
-    network.add_cell(new)
-    assert new.owner is None
-    assert [cell.owner for cell in network] == ["a", None, "b", None, None]
 
 
 @pytest.mark.parametrize("kind", NETWORKS)

@@ -267,7 +267,12 @@ recorder.record_now("peaks")
 
 ```{eval-rst}
 .. automodule:: experimental.scenarios.store
-   :members: Store, InMemoryStore
+   :members: Store, InMemoryStore, RunId, RunRecord, Status
+```
+
+```{eval-rst}
+.. automodule:: experimental.scenarios.exceptions
+   :members:
 ```
 
 ```{eval-rst}

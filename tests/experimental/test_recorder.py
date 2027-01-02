@@ -356,17 +356,56 @@ def test_clear(recorder_class, tmp_path):
             for dataset in recorder.datasets.values()
         ]
 
+    def last_recorded():
+        summary = recorder.summary()
+        detail = summary["datasets_detail"] if recorder_class is Recorder else summary
+        return [detail[name]["last_recorded"] for name in recorder.datasets]
+
     model.run_for(2)
     recorder.clear("agent_data")
     assert times() == [[0, 1], [], [0, 1]]
+    assert last_recorded() == [1, None, 1]
     model.run_for(1)
     assert times() == [[0, 1, 2], [2], [0, 1, 2]]
     recorder.clear()
     assert times() == [[], [], []]
+    assert last_recorded() == [None, None, None]
     if recorder_class is Recorder:
         assert recorder.estimate_memory_usage() == 0
     model.run_for(1)
     assert times() == [[3], [3], [3]]
+
+
+@pytest.mark.parametrize("recorder_class", RECORDERS)
+def test_clear_allows_repeat_unchanged_false_to_record_again(recorder_class, tmp_path):
+    """After clear(), repeat_unchanged=False records the current state even without a new event."""
+
+    class EventModel(Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.x = 10
+            self.schedule_event(self.inc, at=1.0)
+            self.schedule_event(self.inc, at=5.0)
+
+        def inc(self):
+            self.x += 1
+
+    model = EventModel()
+    model._default_schedule.cancel()
+    state = model.states.track_model("m", fields="x")
+    recorder = _make_recorder(recorder_class, model, tmp_path)
+    dataset = recorder.record(
+        state, schedule=Schedule(interval=1), repeat_unchanged=False
+    )
+
+    model.run_until(2.0)
+    assert dataset.to_pandas()["time"].tolist() == [0.0, 1.0]
+
+    recorder.clear()
+    model.run_until(4.0)
+    df = dataset.to_pandas()
+    assert df["time"].tolist() == [2.0]
+    assert df["x"].tolist() == [11]
 
 
 @pytest.mark.parametrize("recorder_class", RECORDERS)
