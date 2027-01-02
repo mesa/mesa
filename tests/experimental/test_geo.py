@@ -14,7 +14,7 @@ from shapely import LineString, Point, box  # noqa: E402
 from mesa import Agent, Model  # noqa: E402
 from mesa.exceptions import SpaceException  # noqa: E402
 from mesa.experimental.continuous_space import ContinuousSpace  # noqa: E402
-from mesa.experimental.geo import RegionSpace  # noqa: E402
+from mesa.experimental.geo import PolygonSpace  # noqa: E402
 from mesa.experimental.locations import CellLocation, ContinuousLocation  # noqa: E402
 
 RD = "EPSG:28992"
@@ -30,7 +30,7 @@ class City(Model):
         super().__init__(rng=1)
         self.city = ContinuousSpace(bounds, torus=torus, crs=crs, random=self.random)
         gdf = gpd.GeoDataFrame({"people": [1.0, 2.0, 3.0]}, geometry=POLYGONS, crs=RD)
-        self.districts = RegionSpace.from_geodataframe(
+        self.districts = PolygonSpace.from_geodataframe(
             gdf, ["people"], random=self.random
         )
 
@@ -68,6 +68,12 @@ def test_crs_must_match():
     Person(City(crs=None)).position = (10, 10)
 
 
+def test_spaces_must_overlap():
+    """Without any overlap, all agents would be outside without an error."""
+    with pytest.raises(ValueError, match="don't overlap"):
+        Person(City(bounds=((1000, 1100), (0, 100)))).position = (1010, 10)
+
+
 def test_torus():
     """A torus wraps a point before its region is looked up."""
     person = Person(City(torus=True))
@@ -99,7 +105,7 @@ def test_region_neighbors():
         box(10, 10, 20, 20),  # touches the ring in a corner
         box(19.9, 10, 30, 20),  # overlaps the one before by 1%
     ]
-    a, b, c, d = RegionSpace(regions, random=random.Random(1))
+    a, b, c, d = PolygonSpace(regions, random=random.Random(1))
     assert list(a.neighborhood) == [b, c]
     assert list(b.neighborhood) == [a]
     assert list(c.neighborhood) == [a, d]
@@ -113,7 +119,7 @@ def test_region_neighbors():
 def test_regions_cannot_overlap(extra):
     """An agent would only be in the first of the regions, without an error."""
     with pytest.raises(ValueError, match=r"overlap, such as rows \[\(0, 3\)"):
-        RegionSpace([*POLYGONS, extra], random=random.Random(1))
+        PolygonSpace([*POLYGONS, extra], random=random.Random(1))
 
 
 def test_region_layers_and_export():
@@ -130,23 +136,29 @@ def test_region_layers_and_export():
 def test_export_keeps_index():
     """A result can be put back into data that rows were removed from."""
     data = gpd.GeoDataFrame({"income": [1, 2, 3]}, geometry=POLYGONS, crs=RD).iloc[1:]
-    space = RegionSpace.from_geodataframe(data, ["income"], random=random.Random(1))
+    space = PolygonSpace.from_geodataframe(data, ["income"], random=random.Random(1))
     space.income *= 10
     data["result"] = space.to_geodataframe()["income"]
     assert data["result"].tolist() == [20, 30]
 
 
 def test_region_queries():
-    """Cells are found by geometry, and random points lie in their cell."""
+    """Cells are found by geometry."""
     districts = City().districts
     assert districts.find_intersecting_cells(LineString([(0, 70), (70, 70)])) == [
         districts[0],
         districts[2],
     ]
-    for _ in range(100):
-        assert districts[2].geometry.intersects(
-            Point(districts.random_point(districts[2]))
-        )
+
+
+def test_random_point_in_overlap():
+    """A random point is in its own cell, also if another cell overlaps it."""
+    space = PolygonSpace(
+        [box(0, 0, 100, 1), box(96, 0, 196, 1)], random=random.Random(1)
+    )
+    for cell in space:
+        for _ in range(200):
+            assert space.find_nearest_cell(space.select_random_point(cell)) is cell
 
 
 @pytest.mark.parametrize(
@@ -162,7 +174,7 @@ def test_region_queries():
 def test_region_bad_geometries(geometries, message):
     """Geometries that would give wrong results later are refused."""
     with pytest.raises(ValueError, match=message):
-        RegionSpace(geometries, random=random.Random(1))
+        PolygonSpace(geometries, random=random.Random(1))
 
 
 @pytest.mark.parametrize("copied", [False, True])
@@ -176,7 +188,7 @@ def test_regions_are_fixed(copied):
     with pytest.raises(ValueError, match="read-only"):
         districts.geometries[0] = POLYGONS[1]
     with pytest.raises(ValueError, match="read-only"):
-        districts.dimensions[0] = 0
+        districts.bounds[0] = 0
     with pytest.raises(SpaceException):
         districts.add_cell(districts[0])
     with pytest.raises(SpaceException):

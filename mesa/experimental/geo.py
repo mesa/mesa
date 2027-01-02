@@ -10,14 +10,14 @@ where it is with locations, as in any other model::
     class City(Model):
         def __init__(self, gdf):
             super().__init__()
-            self.districts = RegionSpace.from_geodataframe(gdf, random=self.random)
+            self.districts = PolygonSpace.from_geodataframe(gdf, random=self.random)
             self.city = ContinuousSpace(
-                self.districts.dimensions, crs=gdf.crs, random=self.random
+                self.districts.bounds, crs=gdf.crs, random=self.random
             )
 
 Which one to use:
 
-- ``RegionSpace``: polygons that agents are in, such as districts.
+- ``PolygonSpace``: polygons that agents are in, such as districts.
 
 Reproject data when you load it: all spaces of a model that belong together need the
 same coordinate reference system (CRS), in a unit you can measure distances in, such
@@ -48,10 +48,10 @@ if TYPE_CHECKING:
     from shapely import Geometry
 
 
-__all__ = ["RegionCell", "RegionSpace"]
+__all__ = ["PolygonCell", "PolygonSpace"]
 
 
-class RegionCell(Cell):
+class PolygonCell(Cell):
     """A cell with a polygon.
 
     Attributes:
@@ -67,7 +67,7 @@ class RegionCell(Cell):
         return self._geometry
 
 
-class RegionSpace(DiscreteSpace[RegionCell]):
+class PolygonSpace(DiscreteSpace[PolygonCell]):
     """A discrete space whose cells are polygons, such as districts.
 
     Regions can leave gaps, but can't overlap: an agent is in one region at a time.
@@ -81,11 +81,11 @@ class RegionSpace(DiscreteSpace[RegionCell]):
 
     Attributes:
         geometries (np.ndarray): the polygons, in the order of the cells
-        dimensions (np.ndarray): the lower and upper bound along x and y
+        bounds (np.ndarray): the lower and upper bound along x and y
         crs: the coordinate reference system of the polygons
     """
 
-    _cell_base = RegionCell
+    _cell_base = PolygonCell
 
     def __init__(
         self,
@@ -94,7 +94,7 @@ class RegionSpace(DiscreteSpace[RegionCell]):
         crs: Any = None,
         capacity: int | None = None,
         random: Random | None = None,
-        cell_klass: type[RegionCell] = RegionCell,
+        cell_klass: type[PolygonCell] = PolygonCell,
     ) -> None:
         """Create a space with a cell for each polygon.
 
@@ -103,7 +103,7 @@ class RegionSpace(DiscreteSpace[RegionCell]):
             crs: the coordinate reference system, which is only compared
             capacity: the maximum number of agents in a cell, or None for no limit
             random: random number generator
-            cell_klass: the class for the cells, RegionCell or a subclass of it
+            cell_klass: the class for the cells, PolygonCell or a subclass of it
 
         Raises:
             ValueError: if there are no geometries, if one is empty, invalid or not
@@ -116,7 +116,7 @@ class RegionSpace(DiscreteSpace[RegionCell]):
         self._index = None
         self.geometries = np.array(list(geometries), dtype=object)
         if not len(self.geometries):
-            raise ValueError("A RegionSpace needs at least one polygon.")
+            raise ValueError("A PolygonSpace needs at least one polygon.")
         polygon = np.isin(
             shapely.get_type_id(self.geometries),
             (shapely.GeometryType.POLYGON, shapely.GeometryType.MULTIPOLYGON),
@@ -136,7 +136,7 @@ class RegionSpace(DiscreteSpace[RegionCell]):
             )
 
         bounds = shapely.total_bounds(self.geometries)
-        self.dimensions = np.array([bounds[[0, 2]], bounds[[1, 3]]])
+        self.bounds = np.array([bounds[[0, 2]], bounds[[1, 3]]])
         shapely.prepare(self.geometries)
         self._tree = shapely.STRtree(self.geometries)
 
@@ -157,19 +157,19 @@ class RegionSpace(DiscreteSpace[RegionCell]):
 
     def _lock(self) -> None:
         self.geometries.flags.writeable = False
-        self.dimensions.flags.writeable = False
+        self.bounds.flags.writeable = False
 
     @classmethod
     def from_geodataframe(
         cls, gdf: gpd.GeoDataFrame, columns: Iterable[str] = (), **kwargs
-    ) -> RegionSpace:
+    ) -> PolygonSpace:
         """Create a space with a cell for each row.
 
         Args:
             gdf: a GeoDataFrame, already in the CRS of the model
             columns: columns to add as property layers, so that a column ``income``
                 is ``cell.income`` and ``space.income``. The values are copied.
-            **kwargs: arguments of RegionSpace
+            **kwargs: arguments of PolygonSpace
         """
         space = cls(gdf.geometry, crs=gdf.crs, **kwargs)
         for name in columns:
@@ -215,11 +215,11 @@ class RegionSpace(DiscreteSpace[RegionCell]):
                 f"{len(pairs)} pairs of regions overlap, such as rows {pairs[:5]}, but "
                 "an agent can only be in one region of a space. If the data has "
                 "several levels, such as countries and their provinces, make a "
-                "RegionSpace for each level. Otherwise remove duplicate rows, or cut "
+                "PolygonSpace for each level. Otherwise remove duplicate rows, or cut "
                 "the overlap out of one region with shapely.difference."
             )
 
-    def find_nearest_cell(self, position: ArrayLike) -> RegionCell:
+    def find_nearest_cell(self, position: ArrayLike) -> PolygonCell:
         """Return the cell that contains a point.
 
         A point on a shared border, or in a small overlap, belongs to the first of
@@ -235,24 +235,31 @@ class RegionSpace(DiscreteSpace[RegionCell]):
             raise ValueError(f"Position {position} is in no region.")
         return self._cells[int(found.min())]
 
-    def find_intersecting_cells(self, geometry: Geometry) -> list[RegionCell]:
+    def find_intersecting_cells(self, geometry: Geometry) -> list[PolygonCell]:
         """Return the cells that a geometry touches or overlaps, in order."""
         found = self._tree.query(geometry, predicate="intersects")
         return [self._cells[i] for i in np.sort(found).tolist()]
 
-    def random_point(self, cell: RegionCell) -> np.ndarray:
-        """Return a uniformly random point in a cell."""
+    def select_random_point(self, cell: PolygonCell) -> np.ndarray:
+        """Return a uniformly random point in a cell.
+
+        Without the parts of an overlap that belong to another cell.
+        """
         x_min, y_min, x_max, y_max = cell.geometry.bounds
         while True:
             x = self.random.uniform(x_min, x_max)
             y = self.random.uniform(y_min, y_max)
-            if shapely.intersects_xy(cell.geometry, x, y):
-                return np.array((x, y))
+            point = np.array((x, y))
+            if (
+                shapely.intersects_xy(cell.geometry, x, y)
+                and self.find_nearest_cell(point) is cell
+            ):
+                return point
 
-    def add_cell(self, cell: RegionCell) -> None:
+    def add_cell(self, cell: PolygonCell) -> None:
         """Not supported: the regions are fixed."""
-        raise SpaceException("The regions of a RegionSpace can't change.")
+        raise SpaceException("The regions of a PolygonSpace can't change.")
 
-    def remove_cell(self, cell: RegionCell) -> None:
+    def remove_cell(self, cell: PolygonCell) -> None:
         """Not supported: the regions are fixed."""
-        raise SpaceException("The regions of a RegionSpace can't change.")
+        raise SpaceException("The regions of a PolygonSpace can't change.")
