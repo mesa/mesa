@@ -357,6 +357,18 @@ def test_explicit_types_that_cannot_be_stored_raise(given):
         to_arrow_type(given)
 
 
+@pytest.mark.parametrize("given", ["four", object, pa.date32()])
+def test_wrong_type_in_schema_names_the_column(model, given):
+    """The error says which column has the wrong type (issue #5429)."""
+    with pytest.raises(TypeError, match=r"^column 'ports': "):
+        ModelState(
+            "city",
+            model,
+            fields=["value", "ports"],
+            schema={"value": int, "ports": given},
+        )
+
+
 def test_explicit_schema_fixes_types_from_the_start(model):
     """With an explicit schema, a column that starts missing already has its type."""
     state = AgentState(
