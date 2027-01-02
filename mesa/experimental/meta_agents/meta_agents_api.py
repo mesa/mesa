@@ -194,6 +194,10 @@ class MetaAgents:
                 not native ``types.MethodType`` instances. This experimental
                 representation may be revisited when meta-agents are promoted
                 to the stable API.
+                A property setter or other custom descriptor such as ``Observable``
+                receives the bound method on assignment. If it stores that method
+                on the group, the resulting reference cycle can keep the group
+                alive after removal until cyclic garbage collection runs.
             relation: Membership relation label for ``agents`` (default
                 ``"member"``). Ignored when ``memberships`` is given.
             memberships: Alternative to ``agents``; a list of

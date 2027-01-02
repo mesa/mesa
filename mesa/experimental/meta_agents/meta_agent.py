@@ -10,11 +10,14 @@ from __future__ import annotations
 import copyreg
 import functools
 from collections.abc import Callable, Iterable
-from types import prepare_class
+from copy import deepcopy
+from inspect import isdatadescriptor, ismemberdescriptor
+from operator import attrgetter
+from types import MethodType, prepare_class
 from typing import Any, cast
 
 from mesa.agent import Agent
-from mesa.utils import _SerializableMethod
+from mesa.utils import WeakRef, _SerializableMethod
 
 
 def _unique_id_sort_key(entity: Agent) -> int:
@@ -68,13 +71,147 @@ def _apply_meta_attributes(
         setattr(meta_agent, key, value)
 
 
+class _MethodSlot:
+    """Look up one injected name on a shared group class.
+
+    The class only knows the name. Each group can have its own method, an
+    ordinary attribute, or neither, in which case inherited lookup still works.
+    """
+
+    __slots__ = ("group_type", "name")
+
+    def __init__(self, group_type: type[MetaAgent], name: str) -> None:
+        self.group_type = group_type
+        self.name = name
+
+    def __get__(self, group: MetaAgent | None, cls: type[MetaAgent]) -> Any:
+        if group is not None:
+            state = group.__dict__
+            if self.name in state:
+                value = state[self.name]
+                return value.bind(group) if type(value) is _MetaMethod else value
+        parent = super(self.group_type, cls if group is None else group)
+        return getattr(parent, self.name)
+
+    def __set__(self, group: MetaAgent, value: Any) -> None:
+        group.__dict__[self.name] = value
+
+    def __delete__(self, group: MetaAgent) -> None:
+        try:
+            del group.__dict__[self.name]
+        except KeyError:
+            raise AttributeError(self.name) from None
+
+    def __reduce__(self):
+        """Reinstall the slot when pickle rebuilds the group class."""
+        return _method_slot, (self.group_type, self.name)
+
+
+def _method_slot(cls: type[MetaAgent], name: str) -> _MethodSlot | None:
+    """Return the shared lookup slot, or None if a setter needs the binding."""
+    # Only descriptors in the instance's MRO participate in assignment.
+    existing = None
+    for base in cls.__mro__:
+        attrs = vars(base)
+        if name in attrs:
+            existing = attrs[name]
+            break
+
+    if isinstance(existing, _MethodSlot):
+        return existing
+    # Plain __slots__ store the value unchanged. Other setters can validate
+    # it or pass it on to observers before the first attribute lookup.
+    slotted = ismemberdescriptor(existing)
+    if isdatadescriptor(existing) and not slotted:
+        return None
+
+    namespace = vars(cls)
+    slot = _MethodSlot(cls, name)
+    if namespace.get("__getattribute__") is MetaAgent._get_meta_attribute:
+        return slot
+    if name in namespace or name.startswith("__") or slotted:
+        # Replacing a Python special method or a base descriptor on the class
+        # would change its behavior even for groups without this injection.
+        cls.__getattribute__ = MetaAgent._get_meta_attribute
+    else:
+        setattr(cls, name, slot)
+    return slot
+
+
+class _BoundMetaMethod(_SerializableMethod):
+    """Delegate calls to a native method while retaining Mesa's copy and pickle rules.
+
+    Most lookups create a short-lived binding. A single native method stores
+    both the callable and its owner and forwards arguments directly.
+    """
+
+    __slots__ = ("__call__",)
+    __func__ = property(attrgetter("__call__.__func__"))
+    __self__ = property(attrgetter("__call__.__self__"))
+    # The native method already holds these two fields. Skip the base
+    # initializer, which would try to assign each of them again.
+    __init__ = object.__init__
+
+    def __new__(cls, function: Callable, owner: Agent):
+        """Initialize the immutable binding before exposing it to callers."""
+        method = object.__new__(cls)
+        object.__setattr__(method, "__call__", MethodType(function, owner))
+        return method
+
+
+class _MetaMethod:
+    """Store an injected callable without a group → method → group cycle.
+
+    A saved method keeps its group alive, like an ordinary bound method. A
+    weak reference to the binding lets subsequent lookups return that same
+    object, even after copying a model that holds the method elsewhere.
+    """
+
+    __slots__ = ("_function", "_method_ref", "_slot")
+
+    def __init__(self, slot: _MethodSlot, function: Callable) -> None:
+        self._slot = slot
+        self._function = function
+        self._method_ref: Callable[[], _SerializableMethod | None] | None = None
+
+    def bind(self, owner: MetaAgent) -> _SerializableMethod:
+        """Reuse the binding as long as another object holds it."""
+        ref = self._method_ref
+        if ref is not None and (method := ref()) is not None:
+            if method.__self__ is owner:
+                return method
+            # A shallow copy initially shares the original's cache.
+            copied = type(self)(self._slot, self._function)
+            setattr(owner, self._slot.name, copied)
+            return copied.bind(owner)
+        method = _BoundMetaMethod(self._function, owner)
+        self._method_ref = WeakRef(method)
+        return method
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _MetaMethod:
+        """Share the callable but follow any saved binding to the copied group."""
+        copied = type(self)(self._slot, self._function)
+        memo[id(self)] = copied
+        copied._method_ref = deepcopy(self._method_ref, memo)
+        return copied
+
+
 def _apply_meta_methods(
-    meta_agent: MetaAgent,
+    meta_agent: Agent,
     meta_methods: dict[str, Callable] | None,
 ) -> None:
-    """Bind resolved meta-agent methods to an instance."""
+    """Bind on access unless a setter or an ordinary agent needs a binding."""
     for name, method in (meta_methods or {}).items():
-        setattr(meta_agent, name, _SerializableMethod(method, meta_agent))
+        # Group reuse and class lookup can both yield ordinary agents.
+        # Bind directly on the instance to leave the user's class unchanged.
+        if (
+            isinstance(meta_agent, MetaAgent)
+            and isinstance(name, str)
+            and (slot := _method_slot(type(meta_agent), name)) is not None
+        ):
+            setattr(meta_agent, name, _MetaMethod(slot, method))
+        else:
+            setattr(meta_agent, name, _SerializableMethod(method, meta_agent))
 
 
 def _find_existing_meta_agent(
@@ -212,6 +349,13 @@ class MetaAgent(Agent):
         super().__init__(model)
         self._membership_api = _membership_api
         self.name = name
+
+    def _get_meta_attribute(self, name: str) -> Any:
+        """Bind methods on classes where a method slot would interfere with Python."""
+        value = super().__getattribute__(name)
+        if type(value) is _MetaMethod:
+            return value.bind(self)
+        return value
 
     def _remove_from_model(self) -> None:
         """Deregister this group without going through dissolve again."""

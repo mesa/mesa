@@ -1,16 +1,22 @@
 """Tests for meta-agent creation, discovery helpers, and group reuse."""
 
 import copy
+import gc
 import pickle
 from threading import Lock
 
 import pytest
 
 from mesa import Agent, Model
+from mesa.agentset import AgentSet
 from mesa.discrete_space.cell_agent import FixedAgent
 from mesa.discrete_space.grid import OrthogonalMooreGrid
+from mesa.experimental.mesa_signals import HasEmitters, Observable, ObservableSignals
 from mesa.experimental.meta_agents import MetaAgents
-from mesa.experimental.meta_agents.meta_agent import extract_class
+from mesa.experimental.meta_agents.meta_agent import (
+    _build_meta_agent_class,
+    extract_class,
+)
 
 
 class CustomAgent(Agent):
@@ -32,6 +38,12 @@ class Listener(Agent):
     def receive(self):
         """Identify the inherited implementation."""
         return "listener"
+
+
+class Slotted(Agent):
+    """Agent that stores its handler in a slot."""
+
+    __slots__ = ("receive",)
 
 
 class Other:
@@ -140,6 +152,207 @@ def test_create_adds_to_existing_group_of_same_class(setup_agents):
     }
     assert meta_agent1.function1() == "function1"
     assert meta_agent1.attribute1 == "value1"
+
+
+def test_replacing_a_meta_method_only_changes_that_group(setup_agents):
+    """An injected override is local to the group, even when the class is shared."""
+    model, agents = setup_agents
+    groups = model.meta_agents
+    team = groups.create(
+        "Team", agents[:1], Listener, meta_methods={"receive": Other.receive}
+    )
+    peer = groups.create("Team", agents[1:], Listener)
+    saved = team.receive
+
+    groups.create("Team", agents[:1], meta_methods={"receive": lambda self: "new"})
+
+    assert team.receive() == "new"
+    assert saved() == "other"
+    assert peer.receive() == "listener"
+    assert type(peer).receive is Listener.receive
+
+    del team.receive
+    assert team.receive() == "listener"
+
+
+@pytest.mark.parametrize(("base", "initial"), [(Agent, None), (Slotted, "original")])
+def test_meta_method_preserves_peer_attribute(setup_agents, base, initial):
+    """Injecting a method leaves a peer's attribute or inherited slot intact."""
+    model, agents = setup_agents
+    groups = model.meta_agents
+    peer = groups.create(
+        "PeerGroup", agents[:1], base, meta_attributes={"receive": initial}
+    )
+    team = groups.create(
+        "PeerGroup", agents[1:], base, meta_methods={"receive": Other.receive}
+    )
+
+    if base is Slotted:
+        assert type(team).receive is Slotted.receive
+    assert peer.receive == initial
+    peer.receive = "ready"
+    assert team.receive() == "other"
+    assert peer.receive == "ready"
+    del peer.receive
+    assert not hasattr(peer, "receive")
+    with pytest.raises(AttributeError):
+        del peer.receive
+
+
+def test_meta_method_passes_a_bound_method_to_property_setter(setup_agents):
+    """The setter must receive a callable even after a special method override."""
+
+    class WithHandler(Agent):
+        @property
+        def receive(self):
+            return self.handler
+
+        @receive.setter
+        def receive(self, value):
+            assert callable(value)
+            self.handler = value
+
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "HandlerTeam",
+        agents,
+        WithHandler,
+        meta_methods={"__str__": Other.receive, "receive": Other.receive},
+    )
+
+    assert team.handler is team.receive
+    assert team.handler.__self__ is team
+    assert team.receive() == "other"
+
+
+def test_observable_meta_method_emits_only_when_the_binding_changes(setup_agents):
+    """Subscribers can call the new method, and reinjecting it emits no change."""
+
+    class WithObservable(Agent, HasEmitters):
+        receive = Observable()
+
+    model, agents = setup_agents
+    groups = model.meta_agents
+    team = groups.create("ObservableTeam", agents, WithObservable)
+    calls = []
+
+    def on_change(message):
+        calls.append(message.additional_kwargs["new"]())
+
+    team.observe("receive", ObservableSignals.CHANGED, on_change)
+    for _ in range(2):
+        groups.create("ObservableTeam", agents, meta_methods={"receive": Other.receive})
+
+    assert calls == ["other"]
+
+
+def test_injected_special_method_only_affects_explicit_lookup(setup_agents):
+    """An instance override of __str__ must not change Python's implicit lookup."""
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "StringTeam",
+        agents,
+        meta_methods={"__str__": Other.receive, "step": Other.receive},
+    )
+
+    assert team.__str__() == "other"
+    assert team.step() == "other"
+    assert str(team) == Agent.__str__(team)
+
+
+def test_injected_binding_is_immutable(setup_agents):
+    """An injected method's binding cannot be changed or deleted."""
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "Team", agents, meta_methods={"step": Other.receive}
+    )
+    method = team.step
+
+    for name in ("__func__", "__self__", "__call__"):
+        with pytest.raises(AttributeError):
+            setattr(method, name, None)
+        with pytest.raises(AttributeError):
+            delattr(method, name)
+
+    assert method() == "other"
+
+
+def test_meta_method_leaves_ordinary_agent_class_unchanged(setup_agents):
+    """Binding a group method must leave the user's agent class unchanged."""
+    model, agents = setup_agents
+    agent, member = agents[:2]
+    model.meta_agents.add_member(agent, member)
+
+    group = model.meta_agents.create(
+        "CustomAgent", [member], meta_methods={"receive": Other.receive}
+    )
+
+    assert group.receive() == "other"
+    assert group.receive.__self__ is group
+    assert "receive" not in dir(CustomAgent)
+
+
+@pytest.mark.parametrize(
+    ("removal", "base", "extra_methods"),
+    [
+        ("remove", Agent, {}),
+        ("dissolve", Slotted, {"receive": Other.receive, "__str__": Other.receive}),
+    ],
+)
+def test_removed_team_stops_receiving_signals_without_gc(
+    setup_agents, removal, base, extra_methods
+):
+    """A meta method should not keep its own team alive until cyclic GC runs."""
+    model, agents = setup_agents
+    calls = []
+
+    def on_time(team, message):
+        calls.append(team.name)
+
+    team = model.meta_agents.create(
+        "Team", agents, base, meta_methods={"on_time": on_time, **extra_methods}
+    )
+    teams = AgentSet([team], random=model.random)
+    model.observe("time", ObservableSignals.CHANGED, team.on_time)
+    if removal == "remove":
+        team.remove()
+    else:
+        model.meta_agents.dissolve(team)
+
+    # Like an ordinary agent, a removed team still reacts while we hold it.
+    model.run_for(1)
+    assert calls == ["Team"]
+
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        del team
+        model.run_for(1)
+        assert calls == ["Team"]
+        assert not teams
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_saved_meta_method_keeps_its_team_alive(setup_agents, when):
+    """A saved method owns its team regardless of when it was retrieved."""
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "Team", agents, meta_methods={"get_name": lambda self: self.name}
+    )
+    if when == "before":
+        get_name = team.get_name
+        team.remove()
+    else:
+        team.remove()
+        get_name = team.get_name
+    del team
+    gc.collect()
+
+    assert get_name() == "Team"
+    assert get_name.__self__.get_name is get_name
 
 
 def test_invalid_meta_methods_do_not_register_group(setup_agents):
@@ -268,8 +481,12 @@ def test_pickle_preserves_alias_of_inherited_method(setup_agents):
     team = model.meta_agents.create(
         "AliasedListener", agents, Listener, meta_methods={"alias": Other.receive}
     )
-    restored = pickle.loads(pickle.dumps(team))  # noqa: S301
+    data = pickle.dumps(team)
+    # Rebuild the class as in a fresh process, without any installed descriptors.
+    _build_meta_agent_class.cache_clear()
+    restored = pickle.loads(data)  # noqa: S301
 
+    assert type(restored) is not type(team)
     assert restored.alias() == "other"
     assert restored.receive() == "listener"
     assert team.alias() == "other"
@@ -296,6 +513,21 @@ def test_deepcopy_preserves_injected_callable(setup_agents):
     assert copied is not team
     assert copied.record() is copied
     assert copied.record.__func__ is team.record.__func__
+
+
+def test_shallow_copy_has_its_own_method_binding(setup_agents):
+    """Looking up a method on a copy must not evict a saved method on the original."""
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "Team", agents, meta_methods={"record": _record_power}
+    )
+    saved = team.record
+    copied = copy.copy(team)
+    other = copied.record
+
+    assert other.__self__ is copied
+    assert team.record is saved
+    assert copied.record is other
 
 
 @pytest.mark.parametrize("copy_model", ["pickle", "deepcopy"])
