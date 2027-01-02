@@ -446,7 +446,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         ``model.agent_tables[MoneyAgent]`` is the table of the agents of a class
         and of its subclasses, to read and write a column for all of them at
-        once. Experimental.
+        once. This is different from ``model.agents_by_type[MoneyAgent]``, which
+        leaves out subclasses. Experimental.
         """
         return self._agent_tables
 
@@ -466,6 +467,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     @property
     def agents_by_type(self) -> dict[type[A], _HardKeyAgentSet[A]]:
         """A dictionary where keys are agent types and values are the corresponding _HardKeyAgentSets.
+
+        Each agent is only in the set of its own class, and not in those of its base
+        classes. If ``Cub`` is a subclass of ``Wolf``, ``model.agents_by_type[Wolf]``
+        has no cubs. Use ``model.agents.select(agent_type=Wolf)`` to include them.
+        A class only has a key once an agent of exactly that class was added, so with
+        only cubs, ``model.agents_by_type[Wolf]`` raises a KeyError.
 
         Returns:
             dict[type[A], _HardKeyAgentSet[A]]: Dictionary mapping agent types to their AgentSets.
