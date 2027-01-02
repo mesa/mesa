@@ -69,6 +69,7 @@ class _AgentsByType(dict):
         """Add an agent to the set of its class."""
         agent_type = type(agent)
         if agent_type not in self:
+            # Move the waiting set into the dict, or a new one if nobody asked for it yet
             self[agent_type] = self[agent_type]
             del self._waiting[agent_type]
         self[agent_type]._add(agent)
@@ -491,9 +492,12 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """A dictionary where keys are agent types and values are the corresponding _HardKeyAgentSets.
 
         A type without agents gives an empty AgentSet, and agents of this type that
-        are made later are added to it. Agents are only listed under their own class,
-        so a parent class gives an empty AgentSet as well. To get the agents of a
-        parent class, use ``model.agents.select(agent_type=Parent)``.
+        are made later are added to it. ``in``, ``get`` and a loop only know the types
+        that have or had agents.
+
+        Agents are only listed under their own class, so a parent class gives an empty
+        AgentSet as well. To get the agents of a parent class, use
+        ``model.agents.select(agent_type=Parent)``.
 
         Returns:
             dict[type[A], _HardKeyAgentSet[A]]: Dictionary mapping agent types to their AgentSets.
