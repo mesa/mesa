@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Iterable
-from itertools import compress
 from random import Random
 from typing import TYPE_CHECKING
 
@@ -15,6 +14,9 @@ from scipy.spatial import KDTree
 from scipy.spatial.distance import cdist
 
 from mesa.agent import Agent, AgentSet
+
+_MIN_REDUCE = np.minimum.reduce
+_MAX_REDUCE = np.maximum.reduce
 
 if TYPE_CHECKING:
     from .continuous_space_agents import ContinuousSpaceAgent
@@ -123,6 +125,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # Plain Python copies of the bounds, used by _wrap_point for a cheap bounds check.
         self._lower: tuple[float, ...] = tuple(float(v) for v in self.dimensions[:, 0])
         self._upper: tuple[float, ...] = tuple(float(v) for v in self.dimensions[:, 1])
+        self._min_half_size: float = float(self.size.min()) / 2
 
         self.torus: bool = torus
 
@@ -152,6 +155,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.dimensions.flags.writeable = False
         self.size.flags.writeable = False
         self.center.flags.writeable = False
+        if not hasattr(self, "_min_half_size"):
+            self._min_half_size = float(self.size.min()) / 2
 
     @property
     def agent_positions(self) -> np.ndarray:
@@ -338,14 +343,14 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             if not _in_bounds:
                 point = self._wrap_point(point)
 
-            delta = np.abs(point - positions)
-            delta = np.minimum(delta, self.size - delta, out=delta)
+            delta = positions - point
+            np.abs(delta, out=delta)
+            np.minimum(delta, self.size - delta, out=delta)
+            delta *= delta
 
             # + is much faster than np.sum or array.sum
-            dists = delta[:, 0] ** 2
-            for i in range(1, self.ndims):
-                dists += delta[:, i] ** 2
-            dists = np.sqrt(dists)
+            dists = delta[:, 0] + delta[:, 1] if self.ndims == 2 else delta.sum(axis=1)
+            np.sqrt(dists, out=dists)
         else:
             dists = cdist(point[np.newaxis, :], positions)[0, :]
         return agents, dists
@@ -408,11 +413,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         logical = distances <= radius
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             logical[index] = False
-        agents = list(compress(agents, logical))
-        return (
-            agents,
-            distances[logical],
-        )
+        indices = logical.nonzero()[0]
+        return [agents[i] for i in indices.tolist()], distances[indices]
 
     def get_pairs_in_radius(
         self, radius: float | int = 1
@@ -576,6 +578,18 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         delta = targets - point
 
         if self.torus:
+            if not delta.size:
+                return delta.astype(float, copy=False)
+
+            # Skip wrapping when every coordinate is strictly closer than half
+            # the shortest side (the common case for local neighborhood queries).
+            min_half = self._min_half_size
+            if (
+                _MIN_REDUCE(delta, axis=None) > -min_half
+                and _MAX_REDUCE(delta, axis=None) < min_half
+            ):
+                return delta.astype(float, copy=False)
+
             inverse_delta = delta - np.sign(delta) * self.size
 
             # we need to use the lowest absolute value from delta and inverse delta
@@ -695,9 +709,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:
         """Wrap point into the bounds, skipping the numpy work if it is already inside."""
-        for value, lower, upper in zip(point, self._lower, self._upper):
-            coord = float(value)
-            if coord < lower or coord > upper:
+        for value, lower, upper in zip(point.tolist(), self._lower, self._upper):
+            if value < lower or value > upper:
                 return self.torus_correct(point)
         return point
 

@@ -1318,3 +1318,37 @@ def test_clip(torus, point, expected):
     np.testing.assert_allclose(space.clip(point), expected)
     with pytest.raises(ValueError, match="coordinate"):
         space.clip((5,))
+
+
+def test_toroidal_difference_vector_unequal_axes_and_legacy_state():
+    """Fast-path and wrapping agree on unequal torus axes and restored state."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 100]], torus=True, random=model.random)
+    ContinuousSpaceAgent(model, space, position=[2.0, 12.0])
+    ContinuousSpaceAgent(model, space, position=[9.0, 20.0])
+
+    # Strictly within half the shortest axis (5.0): takes the no-wrap fast path
+    near = space.calculate_difference_vector(
+        [1.0, 10.0], agents=[space.active_agents[0]]
+    )
+    np.testing.assert_allclose(near, [[1.0, 2.0]])
+    assert near.dtype == np.dtype(float)
+
+    # First axis wraps (9 - 1 = 8 -> -2), second axis does not (20 - 10 = 10 < 50)
+    mixed = space.calculate_difference_vector(
+        [1.0, 10.0], agents=[space.active_agents[1]]
+    )
+    np.testing.assert_allclose(mixed, [[-2.0, 10.0]])
+
+    # Restoring a pickled state saved without _min_half_size recomputes it
+    state = dict(space.__dict__)
+    del state["_min_half_size"]
+    restored = ContinuousSpace.__new__(ContinuousSpace)
+    restored.__setstate__(state)
+    assert restored._min_half_size == 5.0
+    np.testing.assert_allclose(
+        restored.calculate_difference_vector(
+            [1.0, 10.0], agents=[restored.active_agents[0]]
+        ),
+        [[1.0, 2.0]],
+    )
