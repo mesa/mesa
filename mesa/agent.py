@@ -152,9 +152,6 @@ class Agent[M: Model]:
     def step(self) -> None:
         """A single step of the agent."""
 
-    def advance(self) -> None:  # noqa: D102
-        pass
-
     @classmethod
     def create_agents[T: Agent](
         cls: type[T], model: Model, n: int, *args, **kwargs

@@ -118,6 +118,14 @@ class Scenario:
 
         scenario = MyScenario(rng=42, cop_vision=10)  # Override defaults
 
+    In a model, read the parameters from ``self.scenario``. The default below is the
+    class, and ``Model`` makes a scenario of it::
+
+        class MyModel(Model):
+            def __init__(self, scenario: MyScenario = MyScenario):
+                super().__init__(scenario=scenario)
+                self.vision = self.scenario.cop_vision
+
     A subclass is a dataclass, so the rules for its parameters are those of a dataclass:
 
     - A class-level attribute with a type hint is a parameter, and its value is the
