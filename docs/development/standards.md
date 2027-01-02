@@ -5,7 +5,7 @@ Conventions that apply across Mesa. When in doubt, follow the surrounding code.
 ## Style and tooling
 
 - PEP 8 and Google-style docstrings, enforced by Ruff through pre-commit (`pre-commit install`). Configuration lives in `pyproject.toml`.
-- Type hints use `X | Y` unions. New generic code can use PEP 695 syntax (Mesa requires Python 3.12+).
+- Type hints use `X | Y` unions. New generic code can use PEP 695 syntax (Mesa requires Python 3.13+).
 
 ## API design
 

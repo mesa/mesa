@@ -43,8 +43,6 @@ jobs:
           - os: ubuntu
             python-version: "3.13"
           - os: ubuntu
-            python-version: "3.12"
-          - os: ubuntu
             python-version: "3.15"
             pip-pre: "--pre"
           # Disabled for now. See https://github.com/mesa/mesa/issues/1253

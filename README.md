@@ -21,7 +21,7 @@ solara run mesa.examples.advanced.wolf_sheep.app
 
 This opens the Wolf-Sheep model in your browser. To make your own, follow the [first model tutorial](https://mesa.readthedocs.io/stable/tutorials/0_first_model.html).
 
-You need Python 3.12 or newer. On an older version, pip installs an older Mesa, and the example below won't run. `[rec]` adds the recommended dependencies for visualization and networks; `pip install -U mesa` installs only the core.
+You need Python 3.13 or newer. On an older version, pip installs an older Mesa, and the example below won't run. `[rec]` adds the recommended dependencies for visualization and networks; `pip install -U mesa` installs only the core.
 
 ## What a model looks like
 
