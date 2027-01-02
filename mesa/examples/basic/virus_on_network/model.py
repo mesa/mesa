@@ -58,12 +58,12 @@ class VirusOnNetwork(Model):
             scenario: VirusScenario containing model parameters.
         """
         super().__init__(scenario=scenario)
-        num_nodes = scenario.num_nodes
-        prob = scenario.avg_node_degree / max(1, num_nodes - 1)
+        num_nodes = self.scenario.num_nodes
+        prob = self.scenario.avg_node_degree / max(1, num_nodes - 1)
         graph = nx.erdos_renyi_graph(n=num_nodes, p=prob, seed=self.random)
         self.grid = Network(graph, capacity=1, random=self.random)
 
-        self.initial_outbreak_size = min(scenario.initial_outbreak_size, num_nodes)
+        self.initial_outbreak_size = min(self.scenario.initial_outbreak_size, num_nodes)
 
         self.datacollector = mesa.DataCollector(
             {
@@ -78,10 +78,10 @@ class VirusOnNetwork(Model):
             self,
             num_nodes,
             State.SUSCEPTIBLE,
-            scenario.virus_spread_chance,
-            scenario.virus_check_frequency,
-            scenario.recovery_chance,
-            scenario.gain_resistance_chance,
+            self.scenario.virus_spread_chance,
+            self.scenario.virus_check_frequency,
+            self.scenario.recovery_chance,
+            self.scenario.gain_resistance_chance,
             list(self.grid.all_cells),
         )
 

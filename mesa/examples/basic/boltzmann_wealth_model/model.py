@@ -45,9 +45,9 @@ class BoltzmannWealth(Model):
         """
         super().__init__(scenario=scenario)
 
-        self.num_agents = scenario.n
+        self.num_agents = self.scenario.n
         self.grid = OrthogonalMooreGrid(
-            (scenario.width, scenario.height), random=self.random
+            (self.scenario.width, self.scenario.height), random=self.random
         )
 
         self.recorder = Recorder(self)
