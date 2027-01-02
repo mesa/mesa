@@ -73,16 +73,7 @@ pd.read_parquet("results/0/wealth.parquet")
 - **Files are written in batches.** The last rows are in the file once the recorder is closed, at the end of a `with` block or with `recorder.close()`. They are also written when you read a dataset and when Python exits.
 - **A closed recorder can't be used anymore.** Read the data before you close it, or read the file or database.
 
-If you run many scenarios with `run_scenarios`, use a `Recorder`. The data of every scenario is then collected for you, and is written to disk if you pass a `DiskStore` as `store`. The store keeps the types of the recorder, and its `to_pandas` gives the data of all runs in one table. If you want separate files instead, use the ids of the scenario in the path:
-
-```python
-class MyModel(Model):
-    def __init__(self, scenario):
-        super().__init__(scenario=scenario)
-        folder = f"results/{scenario.scenario_id}_{scenario.replication_id}"
-        self.data_recorder = ParquetRecorder(self, output_dir=folder)
-        ...  # make the states and record them
-```
+If you run many scenarios with `run_scenarios`, you don't need a recorder. The `RunConfiguration` says which states to record, see [Scenarios](#scenarios).
 
 Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
 
@@ -156,7 +147,14 @@ regions.clear()
 
 A table with a schedule is cleared just before time moves past a time of the schedule. Recorders have copied the table by then, and nothing has happened yet at the new time.
 
-**To record every row once, use the same schedule for clearing and recording a table.** Without a `start`, both begin at the moment that you use the schedule. That is fine if you make the table and start recording it at the same time, for example in `__init__`. If you only start recording later, for example after a warm-up, give the schedule a `start`:
+**To record every row once, the simplest way is to never clear the table, and record it at the end.** Give the table a field for the time of each event, because the `time` column is then the end of the run:
+
+```python
+trades = model.states.track_table("trades", fields=["event_time", "price"], clear_schedule=None)
+recorder.record(trades, schedule="end")
+```
+
+**If the table gets too large for that, use the same schedule for clearing and recording it.** If the run stops between two times of the schedule, the rows since the last one aren't recorded. Without a `start`, both begin at the moment that you use the schedule. That is fine if you make the table and start recording it at the same time, for example in `__init__`. If you only start recording later, for example after a warm-up, give the schedule a `start`:
 
 ```python
 weekly = Schedule(interval=7, start=30)
@@ -194,24 +192,14 @@ The `time` column holds the time of the recording. If you need the time at which
 
 A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. The other recorders always store the whole run, so they don't have this argument. The number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To also keep the state of a run that stops between two recording times, let the model record when it sends the `RUN_ENDED` signal. This also works with `run_scenarios`:
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To always get the final state, use `"end"`. This needs its own name if you also record the state at other times:
 
 ```python
-from mesa.signals import ModelSignals
-
-
-class MyModel(Model):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.data_recorder = Recorder(self)
-        ...  # make the states and record them
-        self.observe("model", ModelSignals.RUN_ENDED, self.record_end)
-
-    def record_end(self, signal):
-        self.data_recorder.record_now()
+recorder.record(wealth_state, schedule=7)
+recorder.record(wealth_state, name="final", schedule="end")
 ```
 
-Don't call `record_now()` just before `stop()` instead. If an agent stops the model during a step, the rest of that step still runs, and what the other agents do is then not in the recording. `RUN_ENDED` is sent after that step.
+With `"end"`, the state is only recorded after `model.stop()`, and not when `run_until` or `run_for` returns, because the run can then still continue.
 
 The first row, at time 0, is written when time first advances, not when the recorder is created.
 
@@ -235,6 +223,109 @@ recorder.record_now("peaks")
 ## Scenarios
 
 `Scenario` itself is [stable](scenarios.md). The tools to run many scenarios can still change.
+
+To run an experiment, you need three things: a model that defines what can be recorded, the scenarios to run, and a `RunConfiguration` that says how long each run takes and what to record.
+
+```python
+import pandas as pd
+
+from mesa import Agent, Model
+from mesa.experimental.scenarios import RunConfiguration, run_scenarios
+from mesa.scenarios import Scenario
+
+
+class Person(Agent):
+    def __init__(self, model):
+        super().__init__(model)
+        self.wealth = 1
+
+    def give(self):
+        if self.wealth > 0:
+            other = self.random.choice(self.model.agents)
+            other.wealth += 1
+            self.wealth -= 1
+            self.model.gifts.add_row({"giver": self.unique_id})
+
+
+class WealthScenario(Scenario):
+    n: int = 100
+
+
+class WealthModel(Model):
+    def __init__(self, scenario=WealthScenario):
+        super().__init__(scenario=scenario)
+        Person.create_agents(self, self.scenario.n)
+
+        # What can be recorded
+        self.states.track_model("economy", fields="richest")
+        self.states.track_agents(self.agents, "people", fields="wealth")
+        self.gifts = self.states.track_table("gifts", fields="giver", clear_schedule=None)
+
+    @property
+    def richest(self):
+        return max(person.wealth for person in self.agents)
+
+    def step(self):
+        self.agents.shuffle_do("give")
+
+
+parameters = pd.DataFrame({"n": [50, 100]})
+scenarios = WealthScenario.from_dataframe(parameters, replications=5, rng=42)
+
+# What to record, and when
+config = RunConfiguration(WealthModel, until=100)
+config.record("economy", schedule=10)
+config.record("people", schedule="end")
+store = run_scenarios(scenarios, config)
+
+# All runs in one DataFrame, with the parameters of each run
+store.to_pandas("economy").groupby(["n", "time"])["richest"].mean()
+```
+
+The model doesn't need a recorder. You can record something else, or less often, without changing the model. `config.record` works like `record` of a recorder, but takes the name of the state:
+
+| `schedule` | What you get |
+|---|---|
+| `10` | The state every 10 time units, from the start of the run |
+| `Schedule(interval=10, start=50)` | The state at the times of a `Schedule`, here from time 50 on |
+| `"end"` | The final state, also if the model stops itself |
+| No `schedule` | The state every time unit |
+
+To record a state in more than one way, give each its own name:
+
+```python
+config.record("economy", name="final", schedule="end")
+```
+
+States that you don't record aren't in the output. If you record nothing, `run_scenarios` raises an error before the first run. With an interval, the end of the run is only recorded if it is one of the recording times. Recording starts when the model has been created, so after a warm-up in `__init__`. For tables, see [Data collection](#data-collection).
+
+**Calculated output.** Use `record` for everything that is in a state, including its final value. To calculate something from a run, such as a peak, override `extract_output`. It returns a dict of Arrow tables, and `super().extract_output(model)` gives the recorded ones:
+
+```python
+import pyarrow as pa
+import pyarrow.compute as pc
+
+
+class PeakConfiguration(RunConfiguration):
+    def extract_output(self, model):
+        economy = super().extract_output(model)["economy"]
+        return {"peak": pa.table({"richest": [pc.max(economy["richest"])]})}
+
+
+config = PeakConfiguration(WealthModel, until=100)
+config.record("economy")
+```
+
+A model can still have a recorder of its own, for example to write files during the run. Its data is not in the output, unless you add it in `extract_output`. Give every run its own files:
+
+```python
+class MyModel(Model):
+    def __init__(self, scenario):
+        super().__init__(scenario=scenario)
+        folder = f"results/{scenario.scenario_id}_{scenario.replication_id}"
+        self.recorder = ParquetRecorder(self, output_dir=folder)
+        ...  # make the states and record them
+```
 
 ```{eval-rst}
 .. autofunction:: mesa.experimental.scenarios.rescale_samples

@@ -32,7 +32,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
 import pyarrow as pa
@@ -99,13 +99,27 @@ def check_dataset_name(name: str, used_names: Iterable[str] = ()) -> None:
             )
 
 
+def check_schedule(
+    schedule: Schedule | float | Literal["end"] | None, repeat_unchanged: bool
+) -> Schedule | Literal["end"] | None:
+    """Return when to record, with a Schedule for an interval, or raise."""
+    if schedule is None or (isinstance(schedule, str) and schedule == "end"):
+        if not repeat_unchanged:
+            raise ValueError(
+                "repeat_unchanged=False needs a schedule with more than one time, "
+                f"got schedule={schedule!r}"
+            )
+        return schedule
+    return convert_to_schedule(schedule)
+
+
 @dataclass
 class _Recording:
     """What a recorder keeps for one recorded dataset.
 
     Attributes:
         state: the state that is recorded.
-        schedule: when to record the state, or None to only record it by hand.
+        schedule: when to record the state, see ``BaseRecorder.record``.
         repeat_unchanged: whether to record a time if nothing has changed.
         following: the first time of the schedule that hasn't been handled yet.
         enabled: whether recording is switched on.
@@ -122,7 +136,7 @@ class _Recording:
     """
 
     state: State
-    schedule: Schedule | None
+    schedule: Schedule | Literal["end"] | None
     repeat_unchanged: bool
     following: ScheduleTime
     enabled: bool = True
@@ -221,7 +235,7 @@ class BaseRecorder(ABC):
         state: State,
         *,
         name: str | None = None,
-        schedule: Schedule | float | None = 1,
+        schedule: Schedule | float | Literal["end"] | None = 1,
         repeat_unchanged: bool = True,
     ) -> Dataset:
         """Record a state from now on, and return the dataset with its history.
@@ -237,8 +251,7 @@ class BaseRecorder(ABC):
         names.
 
         If the run is stopped between two recording times, nothing is recorded for
-        the time of the stop. To keep that state too, call ``record_now()`` in a
-        handler of the ``RUN_ENDED`` signal of the model.
+        the time of the stop. Use ``"end"`` to record the final state.
 
         Args:
             state: the state to record
@@ -246,7 +259,9 @@ class BaseRecorder(ABC):
             schedule: when to record the state. If you only need an interval, give
                 the number, so ``5`` is the same as ``Schedule(interval=5)``. Without
                 a ``start``, the first time is the current time. The default is every
-                time unit. Use None to only record the state when you call
+                time unit. Use ``"end"`` for only the final state, which is recorded
+                when the run is stopped with ``model.stop()``, and not when
+                ``run_until`` returns. Use None to only record the state when you call
                 ``record_now()``. If the interval is a function, use the time that it
                 is given and not ``model.time``, because a recording time often lies
                 between two events. It should not draw from ``model.random``, because
@@ -268,13 +283,13 @@ class BaseRecorder(ABC):
             the recorded dataset
 
         Raises:
-            TypeError: if ``schedule`` is not a Schedule, a number, or None, or the
-                name is not a string
+            TypeError: if ``schedule`` is not a Schedule, a number, ``"end"`` or None,
+                or the name is not a string
             ValueError: if the schedule starts in the past, ``repeat_unchanged`` is
-                False without a schedule, the state is not one of the states of this
-                model, the name can't be used, this recorder already has a dataset
-                with this name, or there is already a file or table for it, see
-                ``if_exists`` of the recorder
+                False without a number or Schedule, the state is not one of the
+                states of this model, the name can't be used, this recorder already has
+                a dataset with this name, or there is already a file or table for it,
+                see ``if_exists`` of the recorder
             RuntimeError: if the state or this recorder has been closed
 
         Examples:
@@ -304,21 +319,19 @@ class BaseRecorder(ABC):
 
                 recorder.record(wealth_state, schedule=Schedule(find_interval))
 
+            Record the final state::
+
+                recorder.record(wealth_state, name="final", schedule="end")
+
             Record a state only when you ask for it::
 
                 peaks = recorder.record(wealth_state, name="peaks", schedule=None)
                 model.run_until(31)
                 recorder.record_now("peaks")
         """
-        if schedule is None:
-            if not repeat_unchanged:
-                raise ValueError(
-                    "repeat_unchanged=False needs a schedule. With schedule=None the "
-                    "state is only recorded by record_now(), which always records it"
-                )
-            following = ScheduleTime(0, None)
-        else:
-            schedule = convert_to_schedule(schedule)
+        schedule = check_schedule(schedule, repeat_unchanged)
+        following = ScheduleTime(0, None)
+        if isinstance(schedule, Schedule):
             schedule, following = start_schedule(schedule, self.model.time)
 
         self._check_state(state)
@@ -371,7 +384,7 @@ class BaseRecorder(ABC):
         new_time = signal.additional_kwargs["new_time"]
 
         for name, recording in self._recordings.items():
-            if recording.schedule is None:
+            if not isinstance(recording.schedule, Schedule):
                 continue
             self._resolve_pending(name, recording)
             recording.pending_from = current_time
@@ -401,12 +414,16 @@ class BaseRecorder(ABC):
             self._resolve_pending(name, recording)
 
     def _on_run_ended(self, signal) -> None:
-        """Record the final state, if the run stopped at a recording time."""
+        """Record the final state, if that was asked or this is a recording time."""
         current_time = self.model.time
 
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
             if not recording.enabled or not self._has_changed(recording):
+                continue
+            if recording.schedule == "end":
+                snapshot = recording.state.take_snapshot(current_time)
+                self._store(name, recording, current_time, snapshot)
                 continue
             # Earlier times are already handled. The next one isn't looked up, because
             # the run is over and an interval function may not have an answer for it.

@@ -118,6 +118,7 @@ def test_a_dataset_keeps_its_settings():
         ({"schedule": "weekly"}, TypeError, "must be a Schedule or a number"),
         ({"schedule": Schedule(start=1)}, ValueError, "in the past"),
         ({"schedule": None, "repeat_unchanged": False}, ValueError, "needs a schedule"),
+        ({"schedule": "end", "repeat_unchanged": False}, ValueError, "got .*'end'"),
     ],
 )
 def test_refused_schedule_records_nothing(kwargs, error, match):
@@ -2138,6 +2139,17 @@ def test_clearing_and_recording_from_the_same_start(recorder_cls, tmp_path):
         37: list(range(31, 38)),
         44: list(range(38, 45)),
     }
+
+
+@pytest.mark.parametrize("recorder_cls", TABLE_RECORDERS)
+def test_end_records_only_the_final_state(recorder_cls, tmp_path):
+    """It is recorded when the run is stopped, not when it is paused."""
+    model = ArrivalModel(recorder_cls, tmp_path, None, schedule="end")
+    model.run_until(2)
+    assert model.read_rows() == {}
+    model.run_until(3)
+    model.stop()
+    assert model.read_rows() == {3: [1, 2, 3]}
 
 
 def test_rows_of_a_warm_up_can_be_removed_by_hand():

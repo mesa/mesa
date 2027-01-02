@@ -2,7 +2,6 @@
 
 from concurrent.futures import ProcessPoolExecutor
 
-import pyarrow as pa
 import pytest
 
 from mesa import Model
@@ -43,26 +42,13 @@ def _reset_disk_writer_registry():
     disk_writer._REGISTRY_PID = None
 
 
-class _DummyDataset:
-    """Gives a fixed table, in place of a recorded dataset."""
-
-    def __init__(self, table):
-        self._table = table
-
-    def to_arrow(self):
-        return self._table
-
-
-class _DummyRecorder:
-    @property
-    def datasets(self):
-        return {"results": _DummyDataset(pa.table({"x": [1]}))}
-
-
 class _DummyModel(Model):
+    """A model with one state, and so with one output named "results"."""
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.data_recorder = _DummyRecorder()
+        self.x = 1
+        self.states.track_model("results", fields="x")
 
 
 class _InstantiationFailModel(Model):
@@ -70,25 +56,14 @@ class _InstantiationFailModel(Model):
         raise RuntimeError("cannot instantiate")
 
 
-class _RunFailModel(Model):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.data_recorder = _DummyRecorder()
-
+class _RunFailModel(_DummyModel):
     def run_until(self, until):
         raise RuntimeError("run failed")
 
 
-class _FailingRecorder:
-    @property
-    def datasets(self):
+class _ExtractionFailConfig(RunConfiguration):
+    def extract_output(self, model):
         raise RuntimeError("extraction failed")
-
-
-class _ExtractionFailModel(Model):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.data_recorder = _FailingRecorder()
 
 
 class _FailingWriter:
@@ -96,23 +71,15 @@ class _FailingWriter:
         raise OSError("disk full")
 
 
-class _WorkerKillModel(Model):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.data_recorder = _DummyRecorder()
-
+class _WorkerKillModel(_DummyModel):
     def run_until(self, until):
         import os  # noqa: PLC0415
 
         os._exit(1)  # hard-kills the worker; not catchable by _safe_call
 
 
-class _ConditionalKillModel(Model):
+class _ConditionalKillModel(_DummyModel):
     """Kills the worker for any scenario with should_kill=True; otherwise runs normally."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.data_recorder = _DummyRecorder()
 
     def run_until(self, until):
         if getattr(self.scenario, "should_kill", False):
@@ -135,18 +102,6 @@ class _ConditionalConfig(RunConfiguration):
         super().run_model(model)
 
 
-class _VariableRowsRecorder:
-    """Recorder whose 'results' table has as many rows as it's constructed with."""
-
-    def __init__(self, n_rows):
-        self._n_rows = n_rows
-
-    @property
-    def datasets(self):
-        table = pa.table({"value": list(range(self._n_rows))})
-        return {"results": _DummyDataset(table)}
-
-
 class _VariableRowsModel(Model):
     """A model whose 'results' output row count is set by scenario.n_rows.
 
@@ -156,13 +111,24 @@ class _VariableRowsModel(Model):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.data_recorder = _VariableRowsRecorder(getattr(self.scenario, "n_rows", 1))
+        results = self.states.track_table(
+            "results", fields="value", clear_schedule=None
+        )
+        for i in range(getattr(self.scenario, "n_rows", 1)):
+            results.add_row({"value": i})
+
+
+def _make_config(model_class, until, config_class=RunConfiguration):
+    """Return a configuration that records the end of the state "results"."""
+    config = config_class(model_class, until=until)
+    config.record("results", schedule="end")
+    return config
 
 
 @pytest.fixture
 def basic_config():
     """Basic scenario configuration."""
-    return RunConfiguration(_DummyModel, until=5)
+    return _make_config(_DummyModel, until=5)
 
 
 @pytest.fixture

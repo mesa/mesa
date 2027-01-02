@@ -6,7 +6,6 @@ import pyarrow as pa
 import pytest
 
 from mesa import Model
-from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import (
     DiskStore,
     InMemoryStore,
@@ -151,22 +150,22 @@ def test_parameter_that_some_scenarios_do_not_have(make_store):
 
 
 class _Epidemic(Model):
-    """Records when it ended, which is not known in every run."""
+    """Keeps when it ended, which is not known in every run."""
 
     def __init__(self, scenario):
         super().__init__(scenario=scenario)
         self.end_time = scenario.end
-        self.data_recorder = Recorder(self)
         for name, schema in (("typed", {"end_time": int}), ("untyped", None)):
-            state = self.states.track_model(name, fields="end_time", schema=schema)
-            self.data_recorder.record(state)
+            self.states.track_model(name, fields="end_time", schema=schema)
 
 
 @pytest.mark.parametrize("kind", ["memory", "disk"])
-def test_types_of_the_recorder_are_kept(tmp_path, kind):
+def test_types_of_the_states_are_kept(tmp_path, kind):
     """The schema of a state gives the type in the store, also without any value."""
     store = InMemoryStore() if kind == "memory" else DiskStore(tmp_path)
     config = RunConfiguration(_Epidemic, until=1)
+    config.record("typed")
+    config.record("untyped")
     run_scenarios([Scenario(end=None, rng=1)], config, store=store)
 
     types = {n: store.to_arrow(n)["end_time"].type for n in ("typed", "untyped")}

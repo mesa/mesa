@@ -44,6 +44,7 @@ from mesa.examples.basic.conways_game_of_life.model import GameOfLifeScenario
 from mesa.examples.basic.schelling.agents import SchellingAgent
 from mesa.examples.basic.schelling.model import SchellingScenario
 from mesa.examples.basic.virus_on_network.model import VirusScenario
+from mesa.experimental.scenarios import RunConfiguration
 
 each_example = pytest.mark.parametrize(
     ("app", "make_model"),
@@ -134,6 +135,15 @@ def test_boltzmann_model_init_variants():  # noqa: D103
     assert model.num_agents == 7
     assert model.grid.width == 8
     assert model.grid.height == 9
+
+
+def test_boltzmann_runs_in_an_experiment():
+    """The states of the model are the output, without a name to agree on."""
+    config = RunConfiguration(BoltzmannWealth, until=4)
+    config.record("model_data", schedule=2)
+    output = config(BoltzmannScenario(rng=42))
+    assert output["model_data"].column_names == ["time", "gini"]
+    assert output["model_data"]["time"].to_pylist() == [0, 2, 4]
 
 
 def test_boltzmann_wealth_legend_matches_agent_colors():

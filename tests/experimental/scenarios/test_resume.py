@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
-from conftest import _DummyModel
+from conftest import _DummyModel, _make_config
 
 from mesa import Model
 from mesa.experimental.scenarios import (
@@ -329,7 +329,6 @@ def test_resume_with_used_generator(new_store):
         (_Config(_DummyModel, until=3), "model_class"),
         (RunConfiguration(_RandomModel, until=3), "class was '_Config'"),
         (_Config(_RandomModel, until=3, model_kwargs={"a": 1}), "model_kwargs"),
-        (_Config(_RandomModel, until=3, outcomes="out"), "outcomes"),
     ],
 )
 def test_other_config_raises(new_store, config, match):
@@ -350,6 +349,17 @@ def test_other_config_raises(new_store, config, match):
         assert len(manifest["sessions"]) == 1
 
 
+def test_other_recordings_raise(new_store):
+    """Runs that are recorded in another way don't belong in the same store."""
+    make, reload = new_store
+    store = make()
+    run_scenarios(_scenarios(1), _make_config(_DummyModel, until=3), store=store)
+    config = RunConfiguration(_DummyModel, until=3)
+    config.record("results", schedule=1)
+    with pytest.raises(ValueError, match="recordings"):
+        resume_scenarios(config, reload(store))
+
+
 def test_describe_survives_json():
     """The description is the same after a round trip through JSON."""
     config = RunConfiguration(
@@ -358,6 +368,8 @@ def test_describe_survives_json():
         model_args=[(1, 2), np.float64(0.5), math.nan, _DummyModel, object()],
         model_kwargs={"n": np.int32(3), "flags": {1: True}, "array": np.zeros(2)},
     )
+    config.record("economy", name="daily", schedule=np.int64(1))
+    config.record("economy", name="final", schedule="end")
     config.extra = FailureOrigin.RUNNING
     config._cache = object()
 
@@ -380,8 +392,18 @@ def test_describe_survives_json():
             "array": {"object": "ndarray"},
         },
         "until": 5,
-        "data_recorder_attr_name": "data_recorder",
-        "outcomes": None,
+        "recordings": {
+            "daily": {
+                "state": "economy",
+                "schedule": {"interval": 1, "start": None, "end": None, "count": None},
+                "repeat_unchanged": True,
+            },
+            "final": {
+                "state": "economy",
+                "schedule": "end",
+                "repeat_unchanged": True,
+            },
+        },
         "extra": "FailureOrigin.RUNNING",
     }
 

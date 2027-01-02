@@ -10,7 +10,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.ipc
 import pytest
-from conftest import _ConditionalConfig, _DummyModel, _VariableRowsModel
+from conftest import _ConditionalConfig, _DummyModel, _make_config, _VariableRowsModel
 
 from mesa.experimental.scenarios import (
     DiskStore,
@@ -415,7 +415,7 @@ STORE_LAYOUT = {
     },
     "results": {
         "metadata": {b"scenario_id", b"replication_id"},
-        "columns": {"x"},
+        "columns": {"time", "x"},
     },
 }
 
@@ -437,7 +437,7 @@ def test_store_layout(tmp_path):
         Scenario(rng=used_rng, should_fail=False),
         Scenario(rng=2, should_fail=True),
     ]
-    config = _ConditionalConfig(_DummyModel, until=1)
+    config = _make_config(_DummyModel, 1, _ConditionalConfig)
     with DiskStore(tmp_path) as store, pytest.warns(match="did not succeed"):
         run_scenarios(scenarios, config, store=store)
 
@@ -518,6 +518,7 @@ def test_no_run_is_lost_because_of_its_types(tmp_path, workers):
     """An empty column has no type, and doesn't conflict with a filled one (#5099)."""
     scenarios = [Scenario(n_rows=n) for n in (0, 5, 0, 2)]
     config = RunConfiguration(_VariableRowsModel, until=1)
+    config.record("results", schedule="end")
     with (
         DiskStore(tmp_path) as store,
         ProcessPoolExecutor(workers) if workers else nullcontext() as executor,
