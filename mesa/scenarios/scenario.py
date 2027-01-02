@@ -667,6 +667,11 @@ class Scenario:
         same seeds as those of this scenario. ``copy.replace`` does the same, but
         ``dataclasses.replace`` gives a new random seed.
 
+        To change a parameter in several replications, call this on the scenario they
+        come from, and then use ``spawn_replications``. If you call it on each
+        replication, give them all the same ``scenario_id``. They would otherwise each
+        get another one, and no longer belong together in the results.
+
         Args:
             scenario_id: the id of the new scenario. By default the next automatic one.
                 These count from 0, as in ``from_dataframe``, so give an id to run
