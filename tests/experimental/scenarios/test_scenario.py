@@ -253,7 +253,14 @@ def test_scenario_replace_keeps_the_seed(method):
         assert (other.scenario_id, other.replication_id) == (7, 1)
 
 
-@pytest.mark.parametrize("name", ["speed", "rng", "seed"])
+@pytest.mark.parametrize("name", ["rng", "replication_id"])
+def test_scenario_replace_keeps_the_rng_and_replication_id(name):
+    """These can't be changed, also if the scenario accepts any parameter."""
+    with pytest.raises(TypeError, match=f"replace keeps the {name}"):
+        Scenario(rng=42).replace(**{name: 1})
+
+
+@pytest.mark.parametrize("name", ["speed", "seed"])
 def test_scenario_replace_rejects_an_unknown_parameter(name):
     """A wrong name isn't ignored."""
 

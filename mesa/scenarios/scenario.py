@@ -679,9 +679,15 @@ class Scenario:
             changes: new values for parameters, by name.
 
         Raises:
+            TypeError: for ``rng`` and ``replication_id``, which stay the same.
             TypeError: if the class has parameters, and one of the names isn't one of
                 them. A scenario of a class without parameters accepts any name.
         """
+        for name in ("rng", "replication_id"):
+            if name in changes:
+                raise TypeError(
+                    f"replace keeps the {name}. To change it, create a new scenario."
+                )
         self._fill_parameters(changes)  # raises for a name that it doesn't accept
         bit_generator = self.rng.bit_generator
         seed = self.seed_sequence.state
