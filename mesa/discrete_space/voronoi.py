@@ -103,8 +103,11 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
         """A Voronoi Tessellation Grid.
 
         Given a set of points, this class creates a grid where a cell is centered in each point,
-        its neighbors are given by Voronoi Tessellation cells neighbors
-        and the capacity by the polygon area.
+        its neighbors are the cells whose regions share an edge with it inside the bounds,
+        and the capacity by the polygon area. Regions that only touch at a point, such as
+        diagonal cells of a regular lattice, are not neighbors.
+        If the centroids are slightly off the lattice, such as measured coordinates, some
+        diagonal cells share a very short edge, and are neighbors.
 
         Args:
             centroids_coordinates: the (x, y) centroids of the cells, as a list of
@@ -239,29 +242,36 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
             )
 
     def _disconnect_regions_apart(self, polygons: dict[int, list]) -> None:
-        """Disconnect Delaunay neighbours whose regions don't touch inside the bounds.
+        """Disconnect Delaunay neighbours whose regions don't share an edge inside the bounds.
 
-        Two regions touch where a point is as close to both centroids as to any
-        other, so the border lies on their bisector. A Delaunay neighbour on the
-        hull can share a border only outside the bounds; clipping then leaves no
-        vertex of either polygon on the bisector.
+        The border between two regions lies on the bisector of their centroids. A
+        Delaunay neighbour on the hull can share a border only outside the bounds;
+        clipping then leaves no vertex of either polygon on the bisector. Regions of
+        centroids on one circle, such as diagonal cells of a regular lattice, meet
+        in a single point, so their vertices on the bisector coincide.
         """
-        extent = float(np.max(self.bounds[:, 1] - self.bounds[:, 0]))
-        tolerance = 1e-9 * extent
+        sides = self.bounds[:, 1] - self.bounds[:, 0]
+        tolerance = 1e-9 * float(sides.max())
+        # With all centroids on a horizontal or vertical line, the default bounds
+        # have no area, so there the borders are points
+        flat = sides.min() <= tolerance
 
-        def touches(i: int, j: int) -> bool:
+        def share_edge(i: int, j: int) -> bool:
             p, q = self._points[i], self._points[j]
             nx, ny = q[0] - p[0], q[1] - p[1]
             norm = (nx * nx + ny * ny) ** 0.5
             offset = (nx * (p[0] + q[0]) + ny * (p[1] + q[1])) / 2
-            return any(
-                abs(nx * x + ny * y - offset) <= tolerance * norm
+            # Positions along the bisector of the vertices that lie on it
+            along = [
+                (nx * y - ny * x) / norm
                 for x, y in polygons[i]
-            )
+                if abs(nx * x + ny * y - offset) <= tolerance * norm
+            ]
+            return bool(along) and (flat or max(along) - min(along) > tolerance)
 
         for i, cell in self._cells.items():
             for j in [j for j in cell.connections if i < j]:
-                if not (touches(i, j) or touches(j, i)):
+                if not (share_edge(i, j) or share_edge(j, i)):
                     other = self._cells[j]
                     cell.disconnect(other)
 
