@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Iterable
-from itertools import compress
 from random import Random
 from typing import TYPE_CHECKING
 
@@ -15,6 +14,11 @@ from scipy.spatial import KDTree
 from scipy.spatial.distance import cdist
 
 from mesa.agent import Agent, AgentSet
+
+_FLOAT64 = np.dtype(float)
+_MIN_REDUCE = np.minimum.reduce
+_MAX_REDUCE = np.maximum.reduce
+_INF = math.inf
 
 if TYPE_CHECKING:
     from .continuous_space_agents import ContinuousSpaceAgent
@@ -123,6 +127,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # Plain Python copies of the bounds, used by _wrap_point for a cheap bounds check.
         self._lower: tuple[float, ...] = tuple(float(v) for v in self.dimensions[:, 0])
         self._upper: tuple[float, ...] = tuple(float(v) for v in self.dimensions[:, 1])
+        self._min_half_size: float = float(self.size.min()) / 2
 
         self.torus: bool = torus
 
@@ -152,6 +157,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         self.dimensions.flags.writeable = False
         self.size.flags.writeable = False
         self.center.flags.writeable = False
+        if not hasattr(self, "_min_half_size"):
+            self._min_half_size = float(self.size.min()) / 2
 
     @property
     def agent_positions(self) -> np.ndarray:
@@ -338,14 +345,14 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             if not _in_bounds:
                 point = self._wrap_point(point)
 
-            delta = np.abs(point - positions)
-            delta = np.minimum(delta, self.size - delta, out=delta)
+            delta = positions - point
+            np.abs(delta, out=delta)
+            np.minimum(delta, self.size - delta, out=delta)
+            delta *= delta
 
             # + is much faster than np.sum or array.sum
-            dists = delta[:, 0] ** 2
-            for i in range(1, self.ndims):
-                dists += delta[:, i] ** 2
-            dists = np.sqrt(dists)
+            dists = delta[:, 0] + delta[:, 1] if self.ndims == 2 else delta.sum(axis=1)
+            np.sqrt(dists, out=dists)
         else:
             dists = cdist(point[np.newaxis, :], positions)[0, :]
         return agents, dists
@@ -402,17 +409,53 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             particular, it is not guaranteed to be sorted by distance.
 
         """
-        agents, distances = self.calculate_distances(
-            point, _in_bounds=_in_bounds, _snapshot_agents=False
-        )
-        logical = distances <= radius
+        if not _in_bounds:
+            point = np.asanyarray(point)
+            self._validate_point(point)
+
+        n = self._n_agents
+        if n == 0 or radius < 0:
+            if self.torus and not _in_bounds:
+                self._wrap_point(point)
+            return [], np.empty(0, dtype=float)
+
+        positions = self._agent_positions[:n]
+        if self.torus:
+            if not _in_bounds:
+                point = self._wrap_point(point)
+            delta = positions - point
+            np.abs(delta, out=delta)
+            np.minimum(delta, self.size - delta, out=delta)
+        else:
+            delta = positions - point
+
+        delta *= delta
+        sq_dists = delta[:, 0] + delta[:, 1] if self.ndims == 2 else delta.sum(axis=1)
+
+        radius_sq = 1.0 * radius * radius
+        if (radius_sq == _INF and radius != _INF) or (radius_sq == 0.0 and radius > 0):
+            distances = np.sqrt(sq_dists)
+            logical = distances <= radius
+            if exclude is not None and (index := self._index_of(exclude)) is not None:
+                logical[index] = False
+            indices = logical.nonzero()[0]
+            agents = self.active_agents
+            return [agents[i] for i in indices.tolist()], distances[indices]
+
+        # Compare squared distances with a tiny relative slack so rounding in
+        # sqrt(sq_dists) never misses points whose distance rounds down to radius,
+        # then verify exact distance <= radius on the few surviving candidates.
+        logical = sq_dists <= radius_sq * (1.0 + 1e-12)
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             logical[index] = False
-        agents = list(compress(agents, logical))
-        return (
-            agents,
-            distances[logical],
-        )
+        indices = logical.nonzero()[0]
+        distances = np.sqrt(sq_dists[indices])
+        if distances.size and _MAX_REDUCE(distances) > radius:
+            close = distances <= radius
+            indices = indices[close]
+            distances = distances[close]
+        agents = self.active_agents
+        return [agents[i] for i in indices.tolist()], distances
 
     def get_pairs_in_radius(
         self, radius: float | int = 1
@@ -576,6 +619,26 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         delta = targets - point
 
         if self.torus:
+            if not delta.size:
+                return (
+                    delta
+                    if delta.dtype == _FLOAT64
+                    else delta.astype(float, copy=False)
+                )
+
+            # Skip wrapping when every coordinate is strictly closer than half
+            # the shortest side (the common case for local neighborhood queries).
+            min_half = self._min_half_size
+            if (
+                _MIN_REDUCE(delta, axis=None) > -min_half
+                and _MAX_REDUCE(delta, axis=None) < min_half
+            ):
+                return (
+                    delta
+                    if delta.dtype == _FLOAT64
+                    else delta.astype(float, copy=False)
+                )
+
             inverse_delta = delta - np.sign(delta) * self.size
 
             # we need to use the lowest absolute value from delta and inverse delta
@@ -583,7 +646,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 np.abs(delta) < np.abs(inverse_delta),
                 delta,
                 inverse_delta,
-            ).astype(float, copy=False)
+            )
+            if delta.dtype != _FLOAT64:
+                delta = delta.astype(float, copy=False)
 
         return delta
 
@@ -695,9 +760,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
     def _wrap_point(self, point: np.ndarray) -> np.ndarray:
         """Wrap point into the bounds, skipping the numpy work if it is already inside."""
-        for value, lower, upper in zip(point, self._lower, self._upper):
-            coord = float(value)
-            if coord < lower or coord > upper:
+        for value, lower, upper in zip(point.tolist(), self._lower, self._upper):
+            if value < lower or value > upper:
                 return self.torus_correct(point)
         return point
 

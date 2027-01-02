@@ -1318,3 +1318,68 @@ def test_clip(torus, point, expected):
     np.testing.assert_allclose(space.clip(point), expected)
     with pytest.raises(ValueError, match="coordinate"):
         space.clip((5,))
+
+
+@pytest.mark.parametrize("torus", [False, True])
+def test_get_agents_in_radius_boundary_and_extreme_radii(torus):
+    """Squared-distance filtering matches exact sqrt(sq) <= radius on edge cases."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
+    # 0.3**2 + 0.4**2 is 1 ULP above 0.5**2 in float64, yet sqrt(...) == 0.5.
+    exact = ContinuousSpaceAgent(model, space, position=[0.3, 0.4])
+    # Inside the squared-distance slack halo, but strictly outside radius=0.5.
+    just_outside = ContinuousSpaceAgent(
+        model, space, position=[0.5 * (1.0 + 1e-13), 0.0]
+    )
+    colocated = ContinuousSpaceAgent(model, space, position=[0.0, 0.0])
+
+    agents, dists = space.get_agents_in_radius([0.0, 0.0], radius=0.5)
+    assert agents == [exact, colocated]
+    assert just_outside not in agents
+    np.testing.assert_allclose(dists, [0.5, 0.0])
+
+    # Tiny radius whose square underflows to 0.0, and huge/inf/NaN radii
+    agents, _ = space.get_agents_in_radius([0.0, 0.0], radius=1e-200)
+    assert agents == [colocated]
+
+    for radius in (1e200, np.inf):
+        agents, _ = space.get_agents_in_radius([0.0, 0.0], radius=radius)
+        assert agents == [exact, just_outside, colocated]
+
+    agents, dists = space.get_agents_in_radius([0.0, 0.0], radius=np.nan)
+    assert agents == []
+    assert dists.shape == (0,)
+
+
+def test_toroidal_difference_vector_unequal_axes_and_legacy_state():
+    """Fast-path and wrapping agree on unequal torus axes and restored state."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[0, 10], [0, 100]], torus=True, random=model.random)
+    ContinuousSpaceAgent(model, space, position=[2.0, 12.0])
+    ContinuousSpaceAgent(model, space, position=[9.0, 20.0])
+
+    # Strictly within half the shortest axis (5.0): takes the no-wrap fast path
+    near = space.calculate_difference_vector(
+        [1.0, 10.0], agents=[space.active_agents[0]]
+    )
+    np.testing.assert_allclose(near, [[1.0, 2.0]])
+    assert near.dtype == np.dtype(float)
+
+    # First axis wraps (9 - 1 = 8 -> -2), second axis does not (20 - 10 = 10 < 50)
+    mixed = space.calculate_difference_vector(
+        [1.0, 10.0], agents=[space.active_agents[1]]
+    )
+    np.testing.assert_allclose(mixed, [[-2.0, 10.0]])
+
+    # Restoring a pickled state saved without _min_half_size recomputes it
+    state = dict(space.__dict__)
+    del state["_min_half_size"]
+    restored = ContinuousSpace.__new__(ContinuousSpace)
+    restored.__setstate__(state)
+    assert restored._min_half_size == 5.0
+    np.testing.assert_allclose(
+        restored.calculate_difference_vector(
+            [1.0, 10.0], agents=[restored.active_agents[0]]
+        ),
+        [[1.0, 2.0]],
+    )
