@@ -138,10 +138,9 @@ class RunConfiguration:
         return {"class": type(self).__qualname__, **attributes}
 
     def instantiate_model(self, scenario: Scenario) -> Model:
-        """Instantiate the model."""
-        return self.model_class(
-            *self.model_args, scenario=scenario, **self.model_kwargs
-        )
+        """Instantiate the model, with its own copy of model_args and model_kwargs."""
+        args, kwargs = copy.deepcopy((self.model_args, self.model_kwargs))
+        return self.model_class(*args, scenario=scenario, **kwargs)
 
     def run_model(self, model: Model) -> None:
         """Run the model and stop it, so the run has an explicit end.
@@ -179,6 +178,9 @@ class RunConfiguration:
     def __call__(self, scenario: Scenario) -> dict[str, pa.Table]:
         """Run the scenario and extract output."""
         try:
+            # As in another process, so that a model that changes a parameter or draws
+            # from scenario.rng doesn't affect other runs
+            scenario = copy.deepcopy(scenario)
             model = self.instantiate_model(scenario)
         except Exception as e:
             raise ModelInstantiationException(
@@ -238,17 +240,6 @@ def _check_output(output: Any) -> None:
             )
 
 
-def _copy_with_own_rng(scenario: Scenario) -> Scenario:
-    """Return a copy of a scenario, with the same parameters and its own rng.
-
-    Without an executor, and in threads, a run would otherwise get the scenario
-    itself. If the model draws numbers from ``scenario.rng``, repeating the run then
-    gives other results. The parameters aren't copied, as they can be large.
-    """
-    shared = {id(value): value for _, value in scenario}
-    return copy.deepcopy(scenario, shared)
-
-
 def _safe_call(
     config: RunConfiguration,
     scenario: Scenario,
@@ -268,7 +259,7 @@ def _safe_call(
     """
     run_id = RunId(scenario.scenario_id, scenario.replication_id)
     try:
-        outcome = config(_copy_with_own_rng(scenario))
+        outcome = config(scenario)
     except RunStageException as e:
         cause = e.__cause__ or e
         return None, FailureInfo(

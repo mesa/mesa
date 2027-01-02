@@ -830,6 +830,37 @@ def test_run_scenarios_twice_gives_the_same_draws(maybe_executor):
     assert draws[0] == draws[1]
 
 
+class _ListChangingModel(Model):
+    """Changes the lists it was given."""
+
+    def __init__(self, scenario, names):
+        super().__init__(scenario=scenario)
+        self.n_left = len(scenario.sizes), len(names)
+        scenario.sizes.pop()
+        names.pop()
+
+
+class _ListChangingConfig(RunConfiguration):
+    def extract_output(self, model):
+        sizes, names = model.n_left
+        return {"left": pa.table({"sizes": [sizes], "names": [names]})}
+
+
+def test_runs_do_not_share_values_that_a_model_changes(maybe_executor):
+    """With and without an executor, every run starts with the values it was given."""
+    scenarios = Scenario(rng=1, sizes=[3, 2, 1]).spawn_replications(3)
+    names = ["a", "b", "c"]
+    config = _ListChangingConfig(
+        _ListChangingModel, until=1, model_kwargs={"names": names}
+    )
+
+    store = run_scenarios(scenarios, config, executor=maybe_executor, progress=False)
+    left = store.to_pandas("left", parameters=[])
+    assert left["sizes"].tolist() == left["names"].tolist() == [3, 3, 3]
+    assert scenarios[0].sizes == [3, 2, 1]
+    assert names == ["a", "b", "c"]
+
+
 # ============================================================
 # MPI preflight
 # ============================================================
