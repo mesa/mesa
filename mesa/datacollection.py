@@ -356,7 +356,7 @@ class DataCollector:
         """Record agent-type data in a list of tuples."""
         if not (isinstance(agent_type, type) and issubclass(agent_type, Agent)):
             raise ValueError(
-                f"Agent type {agent_type} is not recognized as an Agent type in the model or Agent subclass. Use an Agent (sub)class, like {model.agent_types}."
+                f"Agent type {agent_type} is not recognized as an Agent type in the model or Agent subclass. Use an Agent (sub)class, like {list(model.agents_by_type)}."
             )
 
         # Collect only agents whose type is exactly agent_type. Subclasses are not
