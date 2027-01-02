@@ -153,11 +153,18 @@ class PropertyLayersMixin:
         ``__dict__`` will shadow it until the layer is removed.
 
         Raises:
-            ValueError: If the name is already in use.
+            ValueError: If the name is already in use, or if the default value
+                doesn't fit in the array.
         """
+        is_scalar = np.ndim(default_value) == 0
+        if is_scalar:
+            target_dtype = (
+                np.asarray(default_value).dtype if dtype is None else np.dtype(dtype)
+            )
+            _check_default_value(name, default_value, target_dtype)
         array = np.full(self._layer_shape, default_value, dtype=dtype)
         self._attach_property_layer(name, array, read_only=read_only)
-        if np.ndim(default_value) == 0:  # an array gives each cell its own value
+        if is_scalar:  # an array gives each cell its own value
             self._layer_defaults[name] = default_value
         return array
 
