@@ -215,7 +215,7 @@ def test_boltzmann_wealth_model(solara_test, page_session: playwright.sync_api.P
     run_model_test(
         model=model,
         agent_portrayal=agent_portrayal,
-        state="inequality",
+        state="model_data",
         solara_test=solara_test,
         page_session=page_session,
     )
@@ -351,7 +351,7 @@ def test_pd_grid_model(solara_test, page_session: playwright.sync_api.Page):
     )
 
 
-def test_wolf_sheep_app_picks_the_plot_for_its_measures():
+def test_wolf_sheep_app_picks_the_plot_for_its_fields():
     """The example only plots the grass if the model has it."""
     for grass in (False, True):
         model = WolfSheep(scenario=WolfSheepScenario(grass=grass, rng=42))

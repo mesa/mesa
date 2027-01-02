@@ -1,4 +1,4 @@
-"""Matplotlib based solara components for plotting model measures."""
+"""Matplotlib based solara components for plotting model states."""
 
 from __future__ import annotations
 
@@ -8,12 +8,17 @@ import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
-from mesa.visualization.utils import get_plot_data, split_measures, update_counter
+from mesa.visualization.utils import (
+    get_plot_data,
+    plotted_states,
+    split_fields,
+    update_counter,
+)
 
 
 def make_mpl_plot_component(
     state: str,
-    measure: str | dict[str, str] | list[str] | tuple[str] | None = None,
+    fields: str | dict[str, str] | list[str] | tuple[str] | None = None,
     post_process: Callable | None = None,
     page: int = 0,
     save_format="png",
@@ -25,13 +30,13 @@ def make_mpl_plot_component(
     Args:
         state: Name of the state to plot, which the model adds with
             ``self.states.track_model``.
-        measure: Field(s) of the state to plot. A dict gives each of them a color.
+        fields: Field(s) of the state to plot. A dict gives each of them a color.
             Without it, all fields are plotted.
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         page: Page number where the plot should be displayed.
         save_format: save format of figure in solara backend
         grid: Bool to draw grid or not.
-        secondary_y: Measure(s) to draw on their own y-axis on the right.
+        secondary_y: Field(s) to draw on their own y-axis on the right.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
@@ -41,13 +46,14 @@ def make_mpl_plot_component(
         return PlotMatplotlib(
             model,
             state,
-            measure,
+            fields,
             post_process=post_process,
             save_format=save_format,
             grid=grid,
             secondary_y=secondary_y,
         )
 
+    plotted_states.append(state)
     return (MakePlotMatplotlib, page)
 
 
@@ -55,7 +61,7 @@ def make_mpl_plot_component(
 def PlotMatplotlib(
     model,
     state,
-    measure=None,
+    fields=None,
     dependencies: list[any] | None = None,
     post_process: Callable | None = None,
     save_format="png",
@@ -68,13 +74,13 @@ def PlotMatplotlib(
         model (mesa.Model): The model instance.
         state: Name of the state to plot, which the model adds with
             ``self.states.track_model``.
-        measure: Field(s) of the state to plot. A dict gives each of them a color.
+        fields: Field(s) of the state to plot. A dict gives each of them a color.
             Without it, all fields are plotted.
         dependencies (list[any] | None): Optional dependencies for the plot.
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         save_format: format used for saving the figure.
         grid: Bool to draw grid or not.
-        secondary_y: Measure(s) to draw on their own y-axis on the right.
+        secondary_y: Field(s) to draw on their own y-axis on the right.
 
     Returns:
         solara.FigureMatplotlib: A component for rendering the plot.
@@ -82,25 +88,25 @@ def PlotMatplotlib(
     update_counter.get()
     fig = Figure()
     ax = fig.subplots()
-    df, measure = get_plot_data(model, state, measure)
+    df, fields = get_plot_data(model, state, fields)
     marker = "o" if len(df) == 1 else None
-    measures = [measure] if isinstance(measure, str) else list(measure)
-    left, right = split_measures(measures, secondary_y)
+    names = [fields] if isinstance(fields, str) else list(fields)
+    left, right = split_fields(names, secondary_y)
     axes = dict.fromkeys(left, ax) | dict.fromkeys(right, ax.twinx() if right else ax)
 
-    if isinstance(measure, str):
-        ax.plot(df.loc[:, measure], marker=marker)
-        ax.set_ylabel(measure)
-    elif isinstance(measure, dict):
-        for m, color in measure.items():
+    if isinstance(fields, str):
+        ax.plot(df.loc[:, fields], marker=marker)
+        ax.set_ylabel(fields)
+    elif isinstance(fields, dict):
+        for m, color in fields.items():
             if color is None:
                 raise ValueError(
-                    f"Color for measure '{m}' cannot be None; "
-                    "provide a color or use a list of measures instead."
+                    f"Color for field '{m}' cannot be None; "
+                    "provide a color or use a list of fields instead."
                 )
             axes[m].plot(df.loc[:, m], label=m, color=color, marker=marker)
-    elif isinstance(measure, list | tuple):
-        for i, m in enumerate(measure):
+    elif isinstance(fields, list | tuple):
+        for i, m in enumerate(fields):
             # Each axis has its own color cycle, so say which color is next
             axes[m].plot(df.loc[:, m], label=m, color=f"C{i}", marker=marker)
 
@@ -113,9 +119,9 @@ def PlotMatplotlib(
             handles=[*ax.lines, *right_ax.lines],
             loc="lower center",
             bbox_to_anchor=(0.5, 1),
-            ncols=len(measures),
+            ncols=len(names),
         )
-    elif isinstance(measure, dict | list | tuple):
+    elif isinstance(fields, dict | list | tuple):
         ax.legend(loc="best")
 
     ax.set_xlabel("Time")

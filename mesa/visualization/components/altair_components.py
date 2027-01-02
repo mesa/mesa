@@ -1,4 +1,4 @@
-"""Altair based solara components for plotting model measures."""
+"""Altair based solara components for plotting model states."""
 
 import math
 import warnings
@@ -17,14 +17,15 @@ from mesa.visualization.utils import (
     check_altair_row_limit,
     convert_to_vega_color,
     get_plot_data,
-    split_measures,
+    plotted_states,
+    split_fields,
     update_counter,
 )
 
 
 def make_altair_plot_component(
     state: str,
-    measure: str | dict[str, str] | list[str] | tuple[str] | None = None,
+    fields: str | dict[str, str] | list[str] | tuple[str] | None = None,
     post_process: Callable | None = None,
     page: int = 0,
     grid=False,
@@ -36,14 +37,14 @@ def make_altair_plot_component(
     Args:
         state: Name of the state to plot, which the model adds with
             ``self.states.track_model``.
-        measure: Field(s) of the state to plot. A dict gives each of them a color.
+        fields: Field(s) of the state to plot. A dict gives each of them a color.
             Without it, all fields are plotted.
         post_process: Optional callable that receives an Altair chart.
             The callable must return the resulting chart.
         page: Page number where the plot should be displayed.
         grid: Bool to draw grid or not.
         save_format: Unused with the Altair backend, it only applies with Matplotlib.
-        secondary_y: Measure(s) to draw on their own y-axis on the right.
+        secondary_y: Field(s) to draw on their own y-axis on the right.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
@@ -51,8 +52,8 @@ def make_altair_plot_component(
     Note:
         Altair embeds the chart data in the chart specification and limits it
         to 5000 rows by default. The plot has one row per step for each
-        measure, so a long run passes the limit, for example after about 1667
-        steps with three measures. The plot then fails with Altair's
+        field, so a long run passes the limit, for example after about 1667
+        steps with three fields. The plot then fails with Altair's
         ``MaxRowsError``. To lift the limit, call
         ``alt.data_transformers.disable_max_rows()`` once at the start of your
         app, before launching ``SolaraViz``.
@@ -69,12 +70,13 @@ def make_altair_plot_component(
         return PlotAltair(
             model,
             state,
-            measure,
+            fields,
             post_process=post_process,
             grid=grid,
             secondary_y=secondary_y,
         )
 
+    plotted_states.append(state)
     return (MakePlotAltair, page)
 
 
@@ -82,7 +84,7 @@ def make_altair_plot_component(
 def PlotAltair(
     model,
     state,
-    measure=None,
+    fields=None,
     post_process: Callable | None = None,
     grid=False,
     secondary_y: str | list[str] | tuple[str] = (),
@@ -93,12 +95,12 @@ def PlotAltair(
         model (mesa.Model): The model instance.
         state: Name of the state to plot, which the model adds with
             ``self.states.track_model``.
-        measure: Field(s) of the state to plot. A dict gives each of them a color.
+        fields: Field(s) of the state to plot. A dict gives each of them a color.
             Without it, all fields are plotted.
         post_process: Optional callable that receives an Altair chart.
             The callable must return the resulting chart.
         grid: Bool to draw grid or not.
-        secondary_y: Measure(s) to draw on their own y-axis on the right. The chart
+        secondary_y: Field(s) to draw on their own y-axis on the right. The chart
             then has a layer for each axis.
 
     Returns:
@@ -107,28 +109,28 @@ def PlotAltair(
     Note:
         Altair embeds the chart data in the chart specification and limits it
         to 5000 rows by default. The plot has one row per step for each
-        measure, so a long run passes the limit, for example after about 1667
-        steps with three measures. The plot then fails with Altair's
+        field, so a long run passes the limit, for example after about 1667
+        steps with three fields. The plot then fails with Altair's
         ``MaxRowsError``. To lift the limit, call
         ``alt.data_transformers.disable_max_rows()`` once at the start of your
         app, before launching ``SolaraViz``.
     """
     update_counter.get()
-    df, measure = get_plot_data(model, state, measure)
+    df, fields = get_plot_data(model, state, fields)
 
-    # As in Matplotlib, only a single measure gives the y-axis a title
+    # As in Matplotlib, only a single field gives the y-axis a title
     y_title = None
-    if isinstance(measure, str):
-        measures_to_plot = [measure]
-        y_title = measure
+    if isinstance(fields, str):
+        names = [fields]
+        y_title = fields
     else:
-        measures_to_plot = list(dict.fromkeys(measure))
+        names = list(dict.fromkeys(fields))
 
-    values = df[measures_to_plot]
+    values = df[names]
     df_long = pd.DataFrame(
         {
-            "Time": np.tile(values.index, len(measures_to_plot)),
-            "Measure": np.repeat(measures_to_plot, len(values)),
+            "Time": np.tile(values.index, len(names)),
+            "Measure": np.repeat(names, len(values)),
             "Value": values.to_numpy().ravel(order="F"),
         }
     )
@@ -153,41 +155,41 @@ def PlotAltair(
         )
     )
 
-    if len(measures_to_plot) > 0:
-        if isinstance(measure, dict):
-            for m, color in measure.items():
+    if len(names) > 0:
+        if isinstance(fields, dict):
+            for m, color in fields.items():
                 if color is None:
                     raise ValueError(
-                        f"Color for measure '{m}' cannot be None; "
-                        "provide a color or use a list of measures instead."
+                        f"Color for field '{m}' cannot be None; "
+                        "provide a color or use a list of fields instead."
                     )
-            colors = list(measure.values())
+            colors = list(fields.values())
         else:
-            # Matplotlib's colour cycle, in the order the measures are given
+            # Matplotlib's colour cycle, in the order the fields are given
             cycle = (
                 rcParams["axes.prop_cycle"]
                 .by_key()
                 .get("color", [rcParams["lines.color"]])
             )
-            colors = [cycle[i % len(cycle)] for i in range(len(measures_to_plot))]
+            colors = [cycle[i % len(cycle)] for i in range(len(names))]
         color_args = {
             "scale": alt.Scale(
-                domain=measures_to_plot,
+                domain=names,
                 range=[convert_to_vega_color(color) for color in colors],
             )
         }
-        if isinstance(measure, str):
-            # As in Matplotlib, a single measure gets no legend
+        if isinstance(fields, str):
+            # As in Matplotlib, a single field gets no legend
             color_args["legend"] = None
         chart = chart.encode(color=alt.Color("Measure:N", **color_args))
 
-    left, right = split_measures(measures_to_plot, secondary_y)
+    left, right = split_fields(names, secondary_y)
     if right:
 
-        def lines(measures, **axis):
-            axis = alt.Axis(title=", ".join(measures), **axis)
+        def lines(names, **axis):
+            axis = alt.Axis(title=", ".join(names), **axis)
             return chart.encode(y=alt.Y("Value:Q", axis=axis)).transform_filter(
-                alt.FieldOneOfPredicate("Measure", measures)
+                alt.FieldOneOfPredicate("Measure", names)
             )
 
         chart = alt.layer(

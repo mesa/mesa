@@ -18,7 +18,7 @@ __all__ = [
 
 def make_plot_component(
     state: str,
-    measure: str | dict[str, str] | list[str] | tuple[str] | None = None,
+    fields: str | dict[str, str] | list[str] | tuple[str] | None = None,
     post_process: Callable | None = None,
     backend: str = "matplotlib",
     page: int = 0,
@@ -30,14 +30,14 @@ def make_plot_component(
     Args:
         state: Name of the state to plot, which the model adds with
             ``self.states.track_model``.
-        measure: Field(s) of the state to plot. A dict gives each of them a color.
+        fields: Field(s) of the state to plot. A dict gives each of them a color.
             Without it, all fields are plotted.
         post_process: Optional callable to customize the plot. With Matplotlib,
             it receives a Matplotlib Axes and modifies it in place. With Altair,
             it receives an Altair Chart and must return the resulting chart.
         backend: the backend to use {"matplotlib", "altair"}
         page: Page number where the plot should be displayed (default 0).
-        secondary_y: Measure(s) to draw on their own y-axis on the right, such as
+        secondary_y: Field(s) to draw on their own y-axis on the right, such as
             ``"Grass"`` if there is a lot more grass than there are animals.
         plot_drawing_kwargs: additional keyword arguments to pass onto the backend specific function for making a plotting component
 
@@ -47,7 +47,7 @@ def make_plot_component(
     if backend == "matplotlib":
         return make_mpl_plot_component(
             state,
-            measure,
+            fields,
             post_process,
             page,
             secondary_y=secondary_y,
@@ -56,7 +56,7 @@ def make_plot_component(
     elif backend == "altair":
         return make_altair_plot_component(
             state,
-            measure,
+            fields,
             post_process,
             page,
             secondary_y=secondary_y,

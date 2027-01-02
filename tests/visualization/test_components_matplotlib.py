@@ -6,6 +6,7 @@ import solara
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 
 from mesa import Model
+from mesa.experimental.data_collection import Recorder
 from mesa.time import Priority
 from mesa.visualization import make_plot_component
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
@@ -103,6 +104,24 @@ def test_plot_has_the_value_at_every_time_unit():
     model.stop()
     solara.render(plot(model), handle_error=False)[1].close()
     assert _get_line(axes[-1]) == VALUES
+
+
+def test_page_leaves_a_state_without_a_plot_alone():
+    """Opening a page can't stop a model because of a state that no plot shows."""
+    model = _Counter()
+    model.average = 0
+    model.states.track_model("waiting", fields="average")
+    model.states.track_model("outcome", fields="set_at_the_end")
+    components = [make_plot_component("count")]
+    _, rc = solara.render(ComponentsView(components, model), handle_error=False)
+    try:
+        model.run_for(1)
+        model.average = 2.5
+        waiting = Recorder(model).record(model.states["waiting"])
+        model.run_for(1)
+        assert waiting.to_pandas()["average"].tolist() == [2.5]
+    finally:
+        rc.close()
 
 
 @pytest.mark.parametrize("own_component", [False, True])
