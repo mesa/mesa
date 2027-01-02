@@ -226,6 +226,67 @@ def test_scenario_subclass_with_model():
     assert scenario.cop_vision == 7
 
 
+@pytest.mark.parametrize("method", ["replace", "__replace__"])
+def test_scenario_replace_keeps_the_seed(method):
+    """A replaced scenario has the same random numbers, also in its replications."""
+
+    class MyScenario(Scenario):
+        density: float = 0.8
+        vision: int = 7
+
+    def draw(scenario):
+        return Model(scenario=scenario).rng.random()
+
+    rng = np.random.Generator(np.random.MT19937(42))
+    rng.random()  # the stream continues from here
+    for scenario in (MyScenario(rng=rng, vision=3), Scenario(rng=rng, vision=3)):
+        replications = scenario.spawn_replications(2)
+        dense = getattr(scenario, method)(density=0.9)
+        assert type(dense) is type(scenario)
+        assert dict(dense) == {"density": 0.9, "vision": 3}
+        assert dense.scenario_id != scenario.scenario_id
+        assert draw(dense) == draw(scenario)
+        assert [draw(r) for r in dense.spawn_replications(2)] == [
+            draw(r) for r in replications
+        ]
+        other = getattr(replications[1], method)(density=0.9, scenario_id=7)
+        assert (other.scenario_id, other.replication_id) == (7, 1)
+
+
+def test_subclass_can_define_its_own_replace():
+    """A ``__replace__`` in a subclass is kept, also for the classes below it."""
+
+    class Parent(Scenario):
+        density: float = 0.8
+
+        def __replace__(self, **changes):
+            return "own"
+
+    class Child(Parent):
+        vision: int = 7
+
+    assert Parent(rng=42).__replace__() == "own"
+    assert Child(rng=42).__replace__() == "own"
+
+
+@pytest.mark.parametrize("name", ["rng", "replication_id"])
+def test_scenario_replace_keeps_the_rng_and_replication_id(name):
+    """These can't be changed, also if the scenario accepts any parameter."""
+    with pytest.raises(TypeError, match=f"replace keeps the {name}"):
+        Scenario(rng=42).replace(**{name: 1})
+
+
+@pytest.mark.parametrize("name", ["speed", "seed"])
+def test_scenario_replace_rejects_an_unknown_parameter(name):
+    """A wrong name isn't ignored."""
+
+    class MyScenario(Scenario):
+        density: float = 0.8
+
+    with pytest.raises(TypeError, match=f"no parameter '{name}'"):
+        MyScenario(rng=42).replace(**{name: 1})
+
+
 def test_scenario_frozen():
     """Test that scenario parameters cannot be modified after initialisation."""
 
