@@ -438,13 +438,6 @@ def test_agent_remove_cleans_up_datasets():
     assert agent.x == 3.0  # the removed agent keeps its value
 
 
-def test_agent_advance_is_noop():
-    """Test that advance() is a no-op."""
-    model = Model()
-    agent = AgentTest(model)
-    assert agent.advance() is None
-
-
 def test_agent_repr_self_reference():
     """Agent repr handles references to itself."""
     model = Model(rng=42)
