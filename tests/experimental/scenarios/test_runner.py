@@ -443,6 +443,22 @@ def test_max_failures_in_a_process_pool():
     assert len(store.failed()) + len(store.pending()) == 200
 
 
+def test_scenarios_with_the_same_ids_raise_before_anything_runs():
+    """Otherwise the last one would replace the results of the others."""
+    baseline = Scenario(rng=1, n=99)
+    design = Scenario.from_dataframe(pd.DataFrame({"n": [1, 2]}), rng=1)
+    store = InMemoryStore()
+
+    with pytest.raises(ValueError, match=r"2 scenarios have RunId.*scenario_id=0"):
+        run_scenarios(
+            [baseline, *design],
+            RunConfiguration(_DummyModel, until=1),
+            store=store,
+            progress=False,
+        )
+    assert not store.read_scenarios()
+
+
 @pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])
 def test_sweep_that_is_interrupted_cancels_the_waiting_runs(error):
     """Runs that nobody will record are not done after an interrupt or an error."""
