@@ -2,6 +2,7 @@ import math
 
 from mesa import Agent
 from mesa.discrete_space import FixedAgent
+from mesa.experimental.continuous_values import ContinuousValue
 from mesa.experimental.locations import CellLocation, ContinuousLocation
 
 
@@ -24,7 +25,7 @@ class Animal(Agent):
             position: Point in the meadow at which the animal starts
         """
         super().__init__(model)
-        self.energy = energy
+        self.energy = ContinuousValue(self, energy, rate=-1)
         self.p_reproduce = p_reproduce
         self.energy_from_food = energy_from_food
         self.heading = self.random.uniform(0, 2 * math.pi)
@@ -32,10 +33,10 @@ class Animal(Agent):
 
     def spawn_offspring(self):
         """Create offspring by splitting energy and creating new instance."""
-        self.energy /= 2
+        self.energy.value /= 2
         self.__class__(
             self.model,
-            self.energy,
+            self.energy.value,
             self.p_reproduce,
             self.energy_from_food,
             self.position,
@@ -54,14 +55,8 @@ class Animal(Agent):
     def step(self):
         """Execute one step of the animal's behavior."""
         self.move()
-
-        self.energy -= 1
-
-        # Try to feed
         self.feed()
-
-        # Handle death and reproduction
-        if self.energy < 0:
+        if self.energy.value < 0:
             self.remove()
         elif self.random.random() < self.p_reproduce:
             self.spawn_offspring()
@@ -70,15 +65,11 @@ class Animal(Agent):
 class Sheep(Animal):
     """A sheep that walks around, reproduces (asexually) and gets eaten."""
 
-    def step(self):
-        """Move and reproduce without starvation when grass is disabled."""
-        if self.model.grass:
-            super().step()
-            return
-
-        self.move()
-        if self.random.random() < self.p_reproduce:
-            self.spawn_offspring()
+    def __init__(self, model, *args, **kwargs):
+        """Initialize a sheep. Without grass in the model, it doesn't use any energy."""
+        super().__init__(model, *args, **kwargs)
+        if not model.grass:
+            self.energy.rate = 0
 
     def feed(self):
         """If possible, eat grass at current location."""
@@ -86,7 +77,7 @@ class Sheep(Animal):
             (obj for obj in self.cell.agents if isinstance(obj, GrassPatch)), None
         )
         if grass_patch is not None and grass_patch.fully_grown:
-            self.energy += self.energy_from_food
+            self.energy.value += self.energy_from_food
             grass_patch.get_eaten()
 
 
@@ -98,7 +89,7 @@ class Wolf(Animal):
         sheep = [obj for obj in self.cell.agents if isinstance(obj, Sheep)]
         if sheep:  # If there are any sheep present
             sheep_to_eat = self.random.choice(sheep)
-            self.energy += self.energy_from_food
+            self.energy.value += self.energy_from_food
             sheep_to_eat.remove()
 
 

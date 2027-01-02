@@ -539,15 +539,15 @@ def test_wolf_sheep_starvation_depends_on_grass(grass):
         patch.fully_grown = False
 
     sheep = next(iter(model.agents_by_type[Sheep]))
-    sheep.energy = 0.5
+    sheep.energy.value = 0.5
 
-    sheep.step()
+    model.run_for(1)
 
     if grass:
         assert sheep not in model.agents
     else:
         assert sheep in model.agents
-        assert sheep.energy == 0.5
+        assert sheep.energy.value == 0.5
 
 
 def test_wolf_sheep_reproduction_without_grass():
@@ -557,7 +557,7 @@ def test_wolf_sheep_reproduction_without_grass():
     )
 
     sheep = next(iter(model.agents_by_type[Sheep]))
-    sheep.energy = 0.5
+    sheep.energy.value = 0.5
     population = len(model.agents_by_type[Sheep])
 
     sheep.step()
