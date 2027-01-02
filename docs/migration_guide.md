@@ -192,9 +192,7 @@ agent.cell = cell
 agent.cell = None
 ```
 
-`cell.empty` and `grid.empty` are now read-only, because they follow from the agents. To block a cell, place a `FixedAgent` in it and give the grid a capacity of 1.
-
-**A cell class can't have its own `add_agent` or `remove_agent` anymore.** To check something on every move, override the `cell` property of the agent. If the check raises an error, the agent stays where it was:
+**A cell class can't have its own `add_agent` or `remove_agent` anymore.** To limit the number of agents in a cell, set its `capacity`. An agent that can't enter stays where it was, and gets a `CellFullException`:
 
 ```python
 # Old
@@ -205,21 +203,19 @@ class Pavement(GridCell):
         super().add_agent(agent)
 
 # New
-class Pavement(GridCell):
-    def check_entry(self, agent):  # your own method
-        if len(self.agents) >= 3:
-            raise ValueError("The pavement is full.")
+cell.capacity = 3  # or 0, to close the cell
+```
 
+A closed cell without agents is still empty, so `select_random_empty_cell()` can choose it.
+
+The capacity counts all agents. If it depends on the agent whether it can enter, check that before you move it. For example, if only the number of pedestrians is limited, and cars can always enter:
+
+```python
 class Pedestrian(CellAgent):
-    @property
-    def cell(self):
-        return super().cell
-
-    @cell.setter
-    def cell(self, cell):
-        if cell is not None and cell is not self.cell:
-            cell.check_entry(self)
-        CellAgent.cell.fset(self, cell)
+    def step(self):
+        cell = self.cell.neighborhood.select_random_cell()
+        if sum(isinstance(agent, Pedestrian) for agent in cell.agents) < 3:
+            self.cell = cell
 ```
 
 **An agent can't be in several cells at once.** For something that covers more cells, such as a building, create a `CellAgent` for each cell and give it a reference to the building.

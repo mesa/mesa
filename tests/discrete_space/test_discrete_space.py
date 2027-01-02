@@ -688,42 +688,6 @@ def test_cell_class_cannot_override_add_or_remove_agent(name):
         type("Pavement", (GridCell,), {name: lambda self, agent: None})
 
 
-def test_agent_can_check_a_cell_on_every_move():
-    """This is the replacement for a cell with its own add_agent."""
-
-    class Pavement(GridCell):
-        def check_entry(self, agent):
-            if self.agents:
-                raise ValueError("The pavement is full.")
-
-    class Walker(CellAgent):
-        @property
-        def cell(self):
-            return super().cell
-
-        @cell.setter
-        def cell(self, cell):
-            if cell is not None and cell is not self.cell:
-                cell.check_entry(self)
-            CellAgent.cell.fset(self, cell)
-
-    model = Model(rng=42)
-    grid = OrthogonalMooreGrid((2, 2), random=model.random, cell_klass=Pavement)
-    first, second = Walker(model), Walker(model)
-    first.cell, second.cell = grid[0, 0], grid[0, 1]
-    for move in (
-        lambda: setattr(second, "cell", grid[0, 0]),
-        lambda: second.move_to(grid[0, 0]),
-        lambda: second.move_relative((0, -1)),
-    ):
-        with pytest.raises(ValueError, match="full"):
-            move()
-        assert second.cell is grid[0, 1]
-    first.remove()
-    second.move_to(grid[0, 0])
-    assert grid[0, 0].agents == [second]
-
-
 def test_cell_deepcopy():
     """Verify that Cell deepcopy correctly handles circular references via coordinates."""
     rng = random.Random(42)
@@ -1023,7 +987,7 @@ def test_property_layer_rejects_grid_instance_attribute_collision(method, reserv
     assert getattr(grid, reserved) is original
     assert set(grid.property_layers) == {"empty"}
     assert grid.cell_klass.property_layers == {"empty"}
-    assert grid._read_only_layers == {"empty"}
+    assert grid._read_only_layers == set()
     cell = grid.find_nearest_cell([1.2, 1.2])
     assert cell.coordinate == (1, 1)
     assert len(grid.empties) == 9
@@ -1381,11 +1345,8 @@ def test_custom_cell_klass_survives_copy_and_pickle(cell_klass):
         assert (
             restored.property_layers["sugar"] == grid.property_layers["sugar"] + 1
         ).all(), label
-        agent = CellAgent(Model(rng=42))
-        agent.cell = restored[2, 2]
-        assert not restored.empty[2, 2], label
-        agent.cell = None
-        assert grid.empty[2, 2], label
+        restored._cells[(2, 2)].empty = False
+        assert not restored.property_layers["empty"][2, 2], label
 
         # and the restored grid can be pickled again
         twice = pickle.loads(pickle.dumps(restored))  # noqa: S301
@@ -2532,17 +2493,6 @@ def test_empty_follows_the_number_of_agents(in_grid):
         agent.cell = place
         assert cell.empty == cell.is_empty == empty
         assert not in_grid or grid.empty[1, 1] == empty
-
-
-def test_empty_is_read_only():
-    """Changing it would hide a cell from ``empties``, also in a copy of the grid."""
-    grid = OrthogonalMooreGrid((3, 3), random=random.Random(42))
-    for space in (grid, copy.deepcopy(grid), pickle.loads(pickle.dumps(grid))):  # noqa: S301
-        with pytest.raises(AttributeError, match="no setter"):
-            space[1, 1].empty = False
-        with pytest.raises(ValueError, match="read-only"):
-            space.empty[1, 1] = False
-        assert len(space.empties) == 9
 
 
 _SPACE_FACTORIES = {

@@ -232,6 +232,8 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
     def select_random_empty_cell(self) -> T:
         """Select random empty cell.
 
+        This can be a cell with a capacity of 0, which is empty but refuses every agent.
+
         Raises:
             SpaceException: if the space holds no empty cell.
 

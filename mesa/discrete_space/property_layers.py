@@ -328,7 +328,6 @@ class PropertyLayersMixin:
         def setter(cell, value):
             array[cell.layer_index] = value
 
-        getter.__name__ = name  # Python uses it in the error for a read-only layer
         if name in self._read_only_layers:
             setter = None
         accessor = property(getter, setter, doc=f"property_layer '{name}'")

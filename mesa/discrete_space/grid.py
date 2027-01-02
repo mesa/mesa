@@ -56,9 +56,6 @@ class GridCell(Cell):
     _mesa_dimensions = None
     _mesa_torus = False
 
-    # The values of the empty layer, of which the grid itself has a read-only view
-    _mesa_empty = None
-
     def __init__(
         self,
         coordinate: Coordinate,
@@ -145,10 +142,6 @@ class GridCell(Cell):
         state = super().__getstate__()
         state[1]["_directions"] = None  # rebuilt on first use
         return state
-
-    def _set_empty(self, value: bool) -> None:
-        if self._mesa_empty is not None:
-            self._mesa_empty[self.layer_index] = value
 
     def _clear_cache(self) -> None:
         """Also reset the directions, as they follow from the connections."""
@@ -238,8 +231,7 @@ class Grid(DiscreteSpace[T]):
             cell.layer_index = coord  # a layer has the dimensions of the grid
         self._celllist = list(self._cells.values())
         self._connect_cells()
-        empty = self._protect_empty(np.ones(self._layer_shape, dtype=bool))
-        self._attach_property_layer("empty", empty, read_only=True)
+        self.create_property_layer("empty", default_value=True, dtype=bool)
 
     @classmethod
     def covering(
@@ -278,13 +270,6 @@ class Grid(DiscreteSpace[T]):
             origin=space.dimensions[:, 0],
             **kwargs,
         )
-
-    def _protect_empty(self, values: np.ndarray) -> np.ndarray:
-        """Let only the cells change these values, and return a read-only view."""
-        self.cell_klass._mesa_empty = values
-        view = values.view()
-        view.flags.writeable = False
-        return view
 
     def _set_cell_constants(self) -> None:
         """Tell the cells what they need to know about the grid.
@@ -570,9 +555,6 @@ class Grid(DiscreteSpace[T]):
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore the grid, and what its cells need to know about it."""
         super().__setstate__(state)
-        # The view is restored as an array of its own
-        empty = self._protect_empty(np.array(self.property_layers["empty"]))
-        self._replace_layers({"empty": empty})
         self._freeze_mapping()  # pickling doesn't keep arrays read-only
         self._set_cell_constants()
 
