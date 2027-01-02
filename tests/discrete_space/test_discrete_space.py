@@ -600,7 +600,7 @@ def test_agents_property():
 
     model = Model()
     for i in range(8):
-        grid._cells[i].add_agent(CellAgent(model))
+        CellAgent(model).cell = grid._cells[i]
 
     cell = grid.select_random_empty_cell()
     assert cell.coordinate in {8, 9}
@@ -639,34 +639,53 @@ def test_cell():
     with pytest.raises(ConnectionMissingException):
         cell1.disconnect(cell2)
 
-    # add_agent
+    # adding and removing an agent
     model = Model()
     agent = CellAgent(model)
 
-    cell1.add_agent(agent)
+    agent.cell = cell1
     assert agent in cell1.agents
     assert cell1.agents is not cell1._agents  # changing the list doesn't matter
 
-    # remove_agent
-    cell1.remove_agent(agent)
+    agent.cell = None
     assert agent not in cell1.agents
 
     with pytest.raises(AgentMissingException):
-        cell1.remove_agent(agent)
+        cell1._remove_agent(agent)
 
     cell1 = Cell((1,), capacity=1, random=random.Random())
-    cell1.add_agent(CellAgent(model))
+    CellAgent(model).cell = cell1
     assert cell1.is_full
 
     with pytest.raises(CellFullException):
-        cell1.add_agent(CellAgent(model))
+        CellAgent(model).cell = cell1
 
     # Test capacity=0 (no agents allowed)
     cell_zero = Cell((1,), capacity=0, random=random.Random())
     with pytest.raises(CellFullException):
-        cell_zero.add_agent(CellAgent(model))
+        CellAgent(model).cell = cell_zero
     assert cell_zero.empty is True
     assert cell_zero.is_empty is True
+
+
+def test_agents_only_enter_a_cell_through_the_agent():
+    """Otherwise the agent wouldn't know its cell, and could end up in two cells."""
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((2, 2), random=model.random)
+    agent = CellAgent(model)
+    agent.cell = grid[0, 0]
+    for change in (grid[1, 1].add_agent, grid[0, 0].remove_agent):
+        with pytest.raises(TypeError, match=r"agent\.cell = cell"):
+            change(agent)
+    assert grid[0, 0].agents == [agent]
+    assert grid[1, 1].agents == []
+
+
+@pytest.mark.parametrize("name", ["add_agent", "remove_agent"])
+def test_cell_class_cannot_override_add_or_remove_agent(name):
+    """Mesa wouldn't call it, so a rule in it would silently do nothing."""
+    with pytest.raises(TypeError, match=f"Pavement can't define {name}"):
+        type("Pavement", (GridCell,), {name: lambda self, agent: None})
 
 
 def test_cell_deepcopy():
@@ -720,9 +739,9 @@ def test_cell_collection():
 
     cells = collection.cells
     model = Model()
-    cells[0].add_agent(CellAgent(model))
-    cells[3].add_agent(CellAgent(model))
-    cells[7].add_agent(CellAgent(model))
+    CellAgent(model).cell = cells[0]
+    CellAgent(model).cell = cells[3]
+    CellAgent(model).cell = cells[7]
     agents = collection.agents
     assert len(list(agents)) == 3
 
@@ -1778,7 +1797,7 @@ def test_neighborhood_cache_does_not_keep_discarded_models_alive():
         agents = [CellAgent(model) for _ in cells]
 
         for cell, agent in zip(cells, agents, strict=True):
-            cell.add_agent(agent)
+            agent.cell = cell
 
         for left, right in itertools.pairwise(cells):
             left.connect(right)
@@ -2079,11 +2098,11 @@ def test_cell_is_full_transitions_correctly() -> None:
     a1, a2 = make_agent(model), make_agent(model)
 
     assert not cell.is_full  # 0 / 2
-    cell.add_agent(a1)
+    a1.cell = cell
     assert not cell.is_full  # 1 / 2
-    cell.add_agent(a2)
+    a2.cell = cell
     assert cell.is_full  # 2 / 2
-    cell.remove_agent(a1)
+    a1.cell = None
     assert not cell.is_full  # 1 / 2
 
 

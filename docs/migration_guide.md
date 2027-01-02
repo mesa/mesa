@@ -178,6 +178,50 @@ Also remove any call to `super().advance()` in a direct subclass of `Agent`.
 
 - Ref: [PR #5468](https://github.com/mesa/mesa/pull/5468)
 
+### Agents only enter a cell through `agent.cell`
+
+`cell.add_agent` and `cell.remove_agent` now raise a `TypeError`. They only changed the cell, so the agent didn't know where it was and could end up in two cells. Assign `agent.cell` instead, which changes both. The agent has to be a `CellAgent`:
+
+```python
+# Old
+cell.add_agent(agent)
+cell.remove_agent(agent)
+
+# New
+agent.cell = cell
+agent.cell = None
+```
+
+**A cell class can't have its own `add_agent` or `remove_agent` anymore.** To limit the number of agents in a cell, set its `capacity`. An agent that can't enter stays where it was, and gets a `CellFullException`:
+
+```python
+# Old
+class Pavement(GridCell):
+    def add_agent(self, agent):
+        if len(self.agents) >= 3:
+            raise ValueError("The pavement is full.")
+        super().add_agent(agent)
+
+# New
+cell.capacity = 3  # or 0, to close the cell
+```
+
+A closed cell without agents is still empty, so `select_random_empty_cell()` can choose it.
+
+The capacity counts all agents. If it depends on the agent whether it can enter, check that before you move it. For example, if only the number of pedestrians is limited, and cars can always enter:
+
+```python
+class Pedestrian(CellAgent):
+    def step(self):
+        cell = self.cell.neighborhood.select_random_cell()
+        if sum(isinstance(agent, Pedestrian) for agent in cell.agents) < 3:
+            self.cell = cell
+```
+
+**An agent can't be in several cells at once.** For something that covers more cells, such as a building, create a `CellAgent` for each cell and give it a reference to the building.
+
+- Ref: [PR #5469](https://github.com/mesa/mesa/pull/5469)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 

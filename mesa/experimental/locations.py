@@ -228,11 +228,11 @@ def _enter(agent: Agent, targets) -> None:
         for location, cell in targets:
             old = state.get(location._key)
             if cell is not None and cell is not old:
-                cell.add_agent(agent)
+                cell._add_agent(agent)
                 entered.append(cell)
     except Exception:
         for cell in entered:
-            cell.remove_agent(agent)
+            cell._remove_agent(agent)
         raise
 
 
@@ -242,7 +242,7 @@ def _commit(agent: Agent, targets) -> None:
     for location, cell in targets:
         old = state.get(location._key)
         if cell is not old and old is not None:
-            old.remove_agent(agent)
+            old._remove_agent(agent)
         state[location._key] = cell
 
 
@@ -291,7 +291,7 @@ def _leave(agent: Agent, followers) -> None:
     for follower in followers:
         cell = state.pop(follower._key, None)
         if cell is not None:
-            cell.remove_agent(agent)
+            cell._remove_agent(agent)
 
 
 class CellLocation(_Location):
@@ -364,9 +364,9 @@ class CellLocation(_Location):
                     check_space(agent, cell)  # raises
                 if old is None:
                     _check_unique(agent, name, space, space_name)
-                cell.add_agent(agent)
+                cell._add_agent(agent)
                 if old is not None:
-                    old.remove_agent(agent)
+                    old._remove_agent(agent)
                 state[key] = cell
                 return
             set_location(agent, cell)
@@ -388,7 +388,7 @@ class CellLocation(_Location):
         if cell is None:
             _leave(agent, followers)
             if old is not None:
-                old.remove_agent(agent)
+                old._remove_agent(agent)
                 del state[self._key]
             return
         if cell is old:

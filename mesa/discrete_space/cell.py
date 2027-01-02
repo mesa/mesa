@@ -74,6 +74,17 @@ class Cell:
     # the cells or their model alive.
     _cells_with_cache: ClassVar[WeakSet[Cell]] = WeakSet()
 
+    def __init_subclass__(cls, **kwargs):
+        """Refuse a cell class with an add_agent or remove_agent of its own."""
+        super().__init_subclass__(**kwargs)
+        for name in ("add_agent", "remove_agent"):
+            if getattr(cls, name) is not getattr(Cell, name):
+                raise TypeError(
+                    f"{cls.__name__} can't define {name}, because Mesa doesn't call it. "
+                    "To limit the number of agents in a cell, set its capacity. If it "
+                    "depends on the agent, check it before you move the agent."
+                )
+
     @property
     def empty(self) -> bool:  # noqa: D102
         return self._empty
@@ -183,6 +194,15 @@ class Cell:
         self._clear_cache()
 
     def add_agent(self, agent: CellAgent) -> None:
+        """Raise, because the agent would not know that it is in this cell."""
+        raise TypeError(
+            "You can't add or remove an agent through its cell. Use agent.cell = cell "
+            "to place or move a CellAgent, and agent.cell = None to take it out."
+        )
+
+    remove_agent = add_agent
+
+    def _add_agent(self, agent: CellAgent) -> None:
         """Adds an agent to the cell.
 
         Args:
@@ -197,7 +217,7 @@ class Cell:
         if len(self._agents) == 1:
             self.empty = False
 
-    def remove_agent(self, agent: CellAgent) -> None:
+    def _remove_agent(self, agent: CellAgent) -> None:
         """Removes an agent from the cell.
 
         Args:
