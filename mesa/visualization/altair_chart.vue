@@ -13,7 +13,7 @@ module.exports = {
     this.draw();
   },
   destroyed() {
-    if (this.view) this.view.finalize();
+    if (this.chart) this.chart.finalize();
   },
   unmounted() {
     this.$options.destroyed.call(this);
@@ -56,19 +56,21 @@ module.exports = {
       });
 
       if (text !== this.shown) {
-        if (this.view) this.view.finalize();
+        // view.finalize() isn't enough, the page would keep listening to clicks for the old chart
+        if (this.chart) this.chart.finalize();
         const chart = { ...JSON.parse(text), ...size };
-        this.view = (await this.vegaEmbed(this.$refs.plotElement, chart)).view;
+        this.chart = await this.vegaEmbed(this.$refs.plotElement, chart);
         this.shown = text;
       }
-      Object.entries(size).forEach(([side, pixels]) => this.view[side](pixels));
+      const { view } = this.chart;
+      Object.entries(size).forEach(([side, pixels]) => view[side](pixels));
       Object.entries(datasets).forEach(([name, values]) => {
         const rows = this.vega.changeset().remove(this.vega.truthy).insert(values);
         // A dataset that the user gave a name still has it
-        this.view.change(names.includes(name) ? `name_${names.indexOf(name)}` : name, rows);
+        view.change(names.includes(name) ? `name_${names.indexOf(name)}` : name, rows);
       });
       // resize, because the labels of the axes can get wider
-      await this.view.resize().runAsync();
+      await view.resize().runAsync();
     },
     async loadVega() {
       await this.loadRequire();

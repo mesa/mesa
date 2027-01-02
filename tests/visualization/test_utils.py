@@ -175,3 +175,28 @@ def test_altair_chart_stays_in_the_page(solara_test, page_session):
 
     assert canvas.screenshot() != before
     assert canvas.evaluate("canvas => canvas === window.firstCanvas")
+
+
+def test_new_altair_chart_cleans_up_the_old_one(solara_test, page_session):
+    """Vega keeps a chart in memory until it's told that the chart is gone."""
+    size = solara.reactive(1)
+
+    @solara.component
+    def Chart():
+        # Another mark needs another chart
+        draw_altair_chart(_chart(3).mark_point(size=size.value))
+
+    display(Chart())
+    page_session.locator(".vega-embed canvas").wait_for()
+    browser = page_session.context.new_cdp_session(page_session)
+
+    def count_elements():
+        browser.send("HeapProfiler.collectGarbage")
+        return browser.send("Memory.getDOMCounters")["nodes"]
+
+    before = count_elements()
+    for _ in range(10):
+        size.value += 1
+        page_session.wait_for_timeout(100)
+
+    assert count_elements() < before + 100
