@@ -211,8 +211,6 @@ class BaseRecorder(ABC):
             model: The model to observe.
         """
         self._model = WeakRef(model)
-        # Keeps the model alive while it moves time, see _on_time_advancing
-        self._advancing_model: Model | None = None
         self._recordings: dict[str, _Recording] = {}
 
         self._subscribe_to_model()
@@ -395,10 +393,6 @@ class BaseRecorder(ABC):
         They are also discarded if an error interrupts the run before time
         moves on, and time is later announced again from the same time.
 
-        The recorder keeps the model alive until it is told that time has changed.
-        If an error in another handler prevents that, only model.time can still
-        tell whether the snapshots have to be stored.
-
         A field that holds a ContinuousValue is read at the recording time. A
         property computed from model.time is read at the current time, also for a
         snapshot under a later recording time.
@@ -432,13 +426,11 @@ class BaseRecorder(ABC):
                     (time, self._get_state(name).take_snapshot(time))
                 )
                 recording.events_run = self.model._events_run
-        self._advancing_model = self.model
 
     def _on_time_changed(self, signal) -> None:
         """Store the snapshots taken before time changed."""
         for name, recording in self._recordings.items():
             self._resolve_pending(name, recording)
-        self._advancing_model = None
 
     def _on_run_ended(self, signal) -> None:
         """Record the final state, if the run stopped at a recording time."""
@@ -456,7 +448,6 @@ class BaseRecorder(ABC):
                     name, recording, time, self._get_state(name).take_snapshot(time)
                 )
                 recording.events_run = self.model._events_run
-        self._advancing_model = None
 
     def _has_changed(self, name: str, recording: _Recording) -> bool:
         """Return whether the state may have changed since the last recording.
@@ -494,7 +485,7 @@ class BaseRecorder(ABC):
     def _store_pending(self, name: str) -> None:
         """Store what was taken before time changed, if the recorder wasn't told yet."""
         recording = self._recordings[name]
-        # Without a model, time hasn't changed, see _on_time_advancing
+        # Without the model, nothing tells whether time changed
         model = self._model()
         if model is not None and recording.pending_from != model.time:
             self._resolve_pending(name, recording)

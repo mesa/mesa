@@ -826,26 +826,6 @@ def test_dataset_outlives_its_model(recorder_class, tmp_path):
         recorder.close()
 
 
-@pytest.mark.parametrize("recorder_class", RECORDERS)
-def test_no_row_is_lost_if_another_handler_raises(recorder_class, tmp_path):
-    """Time has changed, but the error comes before the recorder is told."""
-    model = MockModel(n=1)
-
-    def fail(signal):
-        if signal.additional_kwargs["new"] == 2:
-            raise ValueError("interrupted")
-
-    model.observe("time", ObservableSignals.CHANGED, fail)
-    recorder = _make_recorder(recorder_class, model, tmp_path)
-    data = recorder.record(model.states["model_data"])
-    with pytest.raises(ValueError, match="interrupted"):
-        model.run_for(3)
-
-    del model
-    gc.collect()
-    assert data.to_pandas()["time"].tolist() == [0, 1]
-
-
 def test_sql_recorder_closes_from_another_thread():
     """__del__ closes the connection even when gc runs it in another thread."""
     model = MockModel(n=5)
