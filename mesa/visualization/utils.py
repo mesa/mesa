@@ -220,7 +220,8 @@ def get_plot_data(
         schedule: When to record the state. Without it, every time unit.
 
     Raises:
-        ValueError: If the model doesn't have the state, or the state doesn't have a field.
+        ValueError: If the model doesn't have the state, the state doesn't have a field,
+            or a field can't be plotted as numbers.
     """
     found = model.states.get(state) if isinstance(state, str) else None
     if not isinstance(found, ModelState):
@@ -228,7 +229,7 @@ def get_plot_data(
             f"The model has no state {state!r} to plot.\n"
             "A plot shows a state of the model, and doesn't read a DataCollector.\n"
             "Add one to the model, with the names of its attributes or properties:\n"
-            'self.states.track_model("population", ["n_wolves", "n_sheep"])'
+            'self.states.track_model("population", fields=["n_wolves", "n_sheep"])'
         )
     if measure is None:
         measure = found.columns if len(found.columns) > 1 else found.columns[0]
@@ -248,4 +249,12 @@ def get_plot_data(
         plots[key] = Recorder(model).record(found, name="plot", schedule=schedule)
 
     history = plots[key].to_pandas().set_index("time")
-    return history[names].astype(float), measure
+    for name in names:
+        try:
+            history[name] = history[name].astype(float)
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"The field {name!r} of the state {state!r} can't be plotted, because "
+                "it doesn't hold numbers. Give the plot the fields to show with measure."
+            ) from error
+    return history[names], measure

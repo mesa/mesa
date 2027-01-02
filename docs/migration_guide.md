@@ -213,7 +213,7 @@ make_plot_component("Wolves")
 class MyModel(Model):
     def __init__(self):
         super().__init__()
-        self.states.track_model("population", ["n_wolves", "n_sheep"])
+        self.states.track_model("population", fields=["n_wolves", "n_sheep"])
 
     @property
     def n_wolves(self):
@@ -236,7 +236,7 @@ make_plot_component(
 )
 ```
 
-The first value of a field sets its type. If a value starts at `0` and can be `0.5` later, start it at `0.0`, or give its type with `schema={"depth": float}` in `track_model`.
+The first value of a field sets its type. If a value starts at `0` and can be `0.5` later, start it at `0.0`, or give its type with `schema={"depth": float}` in `track_model`. A plot records the state from the start, so adding one can set the type earlier than your own recorder would.
 
 The x-axis is now the time of the model, and was the number of the row in the `DataCollector`. A plot has one point for each time unit, which is added when the model leaves that time. So the values are from after all events at that time, also after events that run after `step()`, and the current time isn't in the plot yet.
 
