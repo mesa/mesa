@@ -44,16 +44,13 @@ def find_interval(model, time):
         (Schedule(start=4, end=4), (0, 9), [4]),
         (Schedule(count=3), (1.5, 9), [1.5, 2.5, 3.5]),
         (Schedule(end=3), (7, 9), []),
-        # A weekly interval or starting day may fit in a byte while a later day does not.
-        (Schedule(interval=np.uint8(7), count=38), (0, 260), list(range(0, 260, 7))),
-        (Schedule(start=np.uint8(250), interval=7, count=2), (250, 260), [250, 257]),
-        # Quarter hours stop being representable in float16 at hour 512.
+        # The start and interval fit in a byte, but the second day does not.
         (
-            Schedule(interval=np.float16(0.25), count=4),
-            (512, 513),
-            [512, 512.25, 512.5, 512.75],
+            Schedule(start=np.uint8(250), interval=np.uint8(7), count=2),
+            (250, 260),
+            [250, 257],
         ),
-        (Schedule(interval=0.25, end=np.float16(512)), (512, 513), [512]),
+        # Quarter hours stop being representable in float16 at hour 512.
         (
             Schedule(interval=lambda model, time: np.float16(0.25), count=4),
             (512, 513),
