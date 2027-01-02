@@ -8,6 +8,11 @@ Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-clas
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
+### Python 3.13 or newer required
+Mesa 4.0 requires Python 3.13 or newer. If you can't upgrade Python yet, stay on Mesa 3.x, which keeps supporting Python 3.12.
+
+- Ref: [SPEC 0](https://scientific-python.org/specs/spec-0000/)
+
 ### `AgentSet.sort` sorts from low to high by default
 `sort` now has `ascending=True` as its default, like `sorted` in Python and `sort_values` in pandas. It used to sort from high to low. **Code that doesn't pass `ascending` gets the opposite order, without an error.** Add `ascending=False` to keep the old order:
 

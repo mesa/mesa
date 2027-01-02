@@ -18,7 +18,7 @@ repos:
     rev: v3.22.0
     hooks:
     -   id: pyupgrade
-        args: [--py312-plus]
+        args: [--py313-plus]
 -   repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0  # Use the ref you want to point at
     hooks:

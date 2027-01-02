@@ -40,7 +40,7 @@ from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
 from mesa.experimental.scenarios.store import InMemoryWriter, RunId
 from mesa.scenarios import Scenario
 
-# Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
+# Python 3.13 warns on Linux when a process pool forks, and pytest.warns
 # passes that warning on
 pytestmark = pytest.mark.filterwarnings("ignore:.*use of fork:DeprecationWarning")
 
