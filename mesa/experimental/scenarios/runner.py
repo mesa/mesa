@@ -147,7 +147,8 @@ class RunConfiguration:
                 time before it is cleared and at the end, so you get every row once.
                 States that you leave out aren't recorded. Without ``record``, you
                 get ``"all"`` for tables with a ``clear_schedule``, and ``"end"`` for
-                the other states that the model has after its ``__init__``.
+                the other states that the model has after its ``__init__``. If the
+                model clears a table itself, use ``"all"`` to get every row.
                 Recording starts then. Rows that are still in a table are recorded as
                 well, so call ``clear()`` after a warm-up in ``__init__`` if you don't
                 want them.

@@ -255,6 +255,8 @@ The model doesn't need a recorder. You can record something else, or less often,
 | `{"gifts": "all"}` | Every row of a table once, also if the table is cleared during the run |
 | No `record` | `"all"` for tables with a `clear_schedule`, and `"end"` for the other states |
 
+If the model clears a table itself, instead of with a `clear_schedule`, Mesa can't know whether you need the rows that are gone. Without `record` you only get the rows at the end, so use `"all"` to get every row.
+
 With an interval, the end of the run is only recorded if it is one of the recording times. Recording starts when the model has been created. Rows that are still in a table then are recorded as well, so call `clear()` after a warm-up in `__init__` if you don't want them. A name that the model doesn't have gives an error before the first step.
 
 Use `"all"` for tables with events, and an interval, a `Schedule` or `"end"` for tables with a current situation, see [Data collection](#data-collection).
