@@ -35,7 +35,14 @@ from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
 from mesa.mesa_logging import create_module_logger
-from mesa.utils import WeakRef, check_time, create_callable_reference, get_owner
+from mesa.utils import (
+    NUMPY_NUMBER_TYPES,
+    WeakRef,
+    check_time,
+    convert_numpy_scalar,
+    create_callable_reference,
+    get_owner,
+)
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -348,7 +355,13 @@ class Schedule:
     def __post_init__(self):
         """Validate schedule parameters."""
         if not callable(self.interval):
-            check_interval(self.interval)
+            object.__setattr__(self, "interval", check_interval(self.interval))
+
+        # A time may fit in a NumPy dtype even when a later time does not.
+        for name in ("start", "end"):
+            value = getattr(self, name)
+            if isinstance(value, NUMPY_NUMBER_TYPES):
+                object.__setattr__(self, name, convert_numpy_scalar(value))
 
         if self.count is not None and self.count <= 0:
             raise ValueError(
@@ -400,6 +413,8 @@ def check_interval(interval: float | int) -> float | int:
             f"Schedule interval must be a number, or a function that returns one, "
             f"got {interval!r}"
         )
+    if isinstance(interval, NUMPY_NUMBER_TYPES):
+        interval = convert_numpy_scalar(interval)
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError(f"Schedule interval must be finite and > 0, got {interval}")
     return interval

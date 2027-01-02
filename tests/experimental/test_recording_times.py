@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 
 from mesa.experimental.continuous_values import ContinuousValue
@@ -43,6 +44,18 @@ def find_interval(model, time):
         (Schedule(start=4, end=4), (0, 9), [4]),
         (Schedule(count=3), (1.5, 9), [1.5, 2.5, 3.5]),
         (Schedule(end=3), (7, 9), []),
+        # The start and interval fit in a byte, but the second day does not.
+        (
+            Schedule(start=np.uint8(250), interval=np.uint8(7), count=2),
+            (250, 260),
+            [250, 257],
+        ),
+        # Quarter hours stop being representable in float16 at hour 512.
+        (
+            Schedule(interval=lambda model, time: np.float16(0.25), count=4),
+            (512, 513),
+            [512, 512.25, 512.5, 512.75],
+        ),
         # times are computed from start and rounded
         (Schedule(interval=0.1), (0.30000000000000004, 0.4), [0.3]),
         (Schedule(interval=0.1, start=0.3), (0.30000000000000004, 0.4), [0.3]),
