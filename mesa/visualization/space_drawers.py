@@ -1216,10 +1216,14 @@ class VoronoiSpaceDrawer(BaseSpaceDrawer):
         )
 
         # Parameters for visualization limits
-        self.viz_xmin = x_min - width / 20
-        self.viz_xmax = x_max + width / 20
-        self.viz_ymin = y_min - height / 20
-        self.viz_ymax = y_max + height / 20
+        # An axis that is flat, up to rounding errors, gets the margin of the other one
+        size = max(width, height) or 1
+        x_padding = (width if width > 1e-6 * size else size) / 20
+        y_padding = (height if height > 1e-6 * size else size) / 20
+        self.viz_xmin = x_min - x_padding
+        self.viz_xmax = x_max + x_padding
+        self.viz_ymin = y_min - y_padding
+        self.viz_ymax = y_max + y_padding
 
     def _get_unique_segments(self):
         """Extract unique edges from the polygons already clipped by VoronoiGrid."""
