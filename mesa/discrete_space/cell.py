@@ -248,7 +248,7 @@ class Cell:
         self, radius: int, include_center: bool
     ) -> CellCollection[Cell]:
         """Create a CellCollection for the requested neighborhood."""
-        return CellCollection[Cell](
+        return CellCollection(
             self._neighborhood(radius=radius, include_center=include_center),
             random=self.random,
         )
