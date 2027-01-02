@@ -39,7 +39,8 @@ class ConsoleEntry:
         output (str): The output of the command
         is_error (bool): Whether the entry represents an error
         is_continuation (bool): Whether the entry is a continuation of previous command
-        figures (list[bytes]): A PNG of each figure the command made
+        figures (dict[int, bytes]): A PNG of each figure this command changed,
+            by figure number
         model_time (float | None): The model time before the command ran
         model_time_after (float | None): The model time after it ran
     """
@@ -48,7 +49,7 @@ class ConsoleEntry:
     output: str = ""
     is_error: bool = False
     is_continuation: bool = False
-    figures: list[bytes] = field(default_factory=list)
+    figures: dict[int, bytes] = field(default_factory=dict)
     model_time: float | None = None
     model_time_after: float | None = None
 
@@ -79,35 +80,66 @@ def _reject_console_exit(code=None):
     raise _ConsoleExitError(code)
 
 
-def _open_figure_numbers() -> set[int]:
-    """The numbers of the figures matplotlib has open, empty without matplotlib."""
-    try:
-        import matplotlib.pyplot as plt  # noqa: PLC0415
-    except ImportError:
-        return set()
-    return set(plt.get_fignums())
+def _figure_png(figure) -> bytes:
+    """Render a figure to PNG bytes, as the browser will show it."""
+    buffer = io.BytesIO()
+    figure.savefig(buffer, format="png")
+    return buffer.getvalue()
 
 
-def _take_new_figures(open_before: set[int]) -> list[bytes]:
-    """Return a PNG of each figure opened since ``open_before`` and close it.
+def _changed_figures(
+    shown: dict[int, bytes],
+) -> tuple[list[tuple[int, bytes]], list[int], str]:
+    """Render the open figures that changed since they were last shown.
 
-    Closing them keeps a long console session from piling up figures in the
-    server process. Without matplotlib, or with no new figure, this returns
-    nothing.
+    The figures are left open, so a plot built over several commands keeps
+    building. A figure that cannot be drawn is closed, so the commands after it
+    are not given the same error again.
+
+    Args:
+        shown: The PNG last shown for each figure, by figure number. It gains the
+            figures that changed, and loses the ones that are no longer open.
+
+    Returns:
+        The figures that changed with their PNG, the numbers of the figures that
+        were closed, and the message of a figure that could not be drawn, empty
+        when there was none.
     """
     try:
         import matplotlib.pyplot as plt  # noqa: PLC0415
     except ImportError:
-        return []
+        return [], [], ""
 
-    pngs = []
-    for number in sorted(set(plt.get_fignums()) - open_before):
-        figure = plt.figure(number)
-        buffer = io.BytesIO()
-        figure.savefig(buffer, format="png")
-        pngs.append(buffer.getvalue())
-        plt.close(figure)
-    return pngs
+    numbers = set(plt.get_fignums())
+    closed = [number for number in shown if number not in numbers]
+    for number in closed:
+        del shown[number]
+    if not numbers:
+        return [], closed, ""
+
+    # Rendering a figure makes it current, which would change where a later
+    # ``plt`` command draws, so the current figure is put back at the end.
+    current = plt.gcf().number
+    changed = []
+    error = ""
+    try:
+        for number in sorted(numbers):
+            figure = plt.figure(number)
+            try:
+                png = _figure_png(figure)
+            except Exception as exc:  # a figure that cannot be drawn
+                error = f"{type(exc).__name__}: {exc}"
+                plt.close(figure)
+                shown.pop(number, None)
+                closed.append(number)
+                continue
+            if shown.get(number) != png:
+                shown[number] = png
+                changed.append((number, png))
+    finally:
+        if current in plt.get_fignums():
+            plt.figure(current)
+    return changed, closed, error
 
 
 class _MesaInteractiveShell(InteractiveShell):
@@ -154,18 +186,26 @@ class _MesaInteractiveShell(InteractiveShell):
         if clear_ns:
             self.user_ns.clear()
 
-    def run_snippet(self, code: str) -> tuple[str, bool, list[bytes]]:
+    def run_snippet(
+        self, code: str, shown: dict[int, bytes]
+    ) -> tuple[str, bool, list[tuple[int, bytes]], list[int]]:
         """Execute a complete snippet.
 
+        Args:
+            code: The code to run.
+            shown: The PNG last shown for each open figure, by figure number.
+
         Returns:
-            The combined output, whether the snippet failed, and a PNG of each
-            figure it made. Only text reaches the output, so figures are captured
-            separately and closed, and a plot can be shown in the browser.
+            The combined output, whether the snippet failed, the figures that
+            changed with their PNG, and the numbers of the figures that were
+            closed. A figure that cannot be drawn is an error of the snippet.
         """
         old_stdin = sys.stdin
         sys.stdin = io.StringIO("")
         output_buffer = io.StringIO()
-        open_before = _open_figure_numbers()
+        changed: list[tuple[int, bytes]] = []
+        closed: list[int] = []
+        figure_error = ""
         try:
             with (
                 contextlib.redirect_stdout(output_buffer),
@@ -179,14 +219,18 @@ class _MesaInteractiveShell(InteractiveShell):
                 ),
             ):
                 result = self.run_cell(code)
+            changed, closed, figure_error = _changed_figures(shown)
         finally:
             sys.stdin = old_stdin
 
-        figures = _take_new_figures(open_before)
+        if figure_error:
+            output_buffer.write(f"{figure_error}\n")
         is_error = (
-            result.error_before_exec is not None or result.error_in_exec is not None
+            result.error_before_exec is not None
+            or result.error_in_exec is not None
+            or bool(figure_error)
         )
-        return output_buffer.getvalue(), is_error, figures
+        return output_buffer.getvalue(), is_error, changed, closed
 
 
 def _finalize_console_manager(
@@ -242,6 +286,8 @@ class ConsoleManager:
         self.history: list[ConsoleEntry] = []
         self.history_index = -1
         self.current_input = ""
+        self._figure_pngs: dict[int, bytes] = {}
+        self._figure_entries: dict[int, ConsoleEntry] = {}
 
     def _check_complete(self, source: str) -> str:
         """Return IPython's completeness status ('complete', 'incomplete', 'invalid')."""
@@ -251,7 +297,9 @@ class ConsoleManager:
     def _finish_buffered_block(self, full_code: str) -> None:
         """Execute ``full_code``, refresh the UI, and collapse buffered history entries."""
         model_time = self._model_time()
-        output, is_error, figures = self.console.run_snippet(full_code)
+        output, is_error, changed, closed = self.console.run_snippet(
+            full_code, self._figure_pngs
+        )
         model_time_after = self._model_time()
         force_update()
 
@@ -263,9 +311,9 @@ class ConsoleManager:
             self.history[-1].output = output
             self.history[-1].is_error = is_error
             self.history[-1].is_continuation = False
-            self.history[-1].figures = figures
             self.history[-1].model_time = model_time
             self.history[-1].model_time_after = model_time_after
+            self._show_figures(self.history[-1], changed, closed)
         self.buffer = []
 
     def execute_code(
@@ -346,20 +394,21 @@ class ConsoleManager:
 
         if not self.buffer:
             model_time = self._model_time()
-            output, is_error, figures = self.console.run_snippet(code_line)
+            output, is_error, changed, closed = self.console.run_snippet(
+                code_line, self._figure_pngs
+            )
             model_time_after = self._model_time()
             force_update()
-            self.history.append(
-                ConsoleEntry(
-                    command=code_line,
-                    output=output,
-                    is_error=is_error,
-                    is_continuation=False,
-                    figures=figures,
-                    model_time=model_time,
-                    model_time_after=model_time_after,
-                )
+            entry = ConsoleEntry(
+                command=code_line,
+                output=output,
+                is_error=is_error,
+                is_continuation=False,
+                model_time=model_time,
+                model_time_after=model_time_after,
             )
+            self.history.append(entry)
+            self._show_figures(entry, changed, closed)
         else:
             full_code = "\n".join([*self.buffer, code_line])
             self._finish_buffered_block(full_code)
@@ -375,8 +424,46 @@ class ConsoleManager:
         model = self.locals_dict.get("model")
         return getattr(model, "time", None)
 
+    def _show_figures(
+        self,
+        entry: ConsoleEntry,
+        changed: list[tuple[int, bytes]],
+        closed: list[int],
+    ) -> None:
+        """Put each changed figure on the entry of the command that changed it.
+
+        A figure has one popup, on the command that last changed it, so a plot
+        built over several commands ends with a single popup of the whole figure.
+        """
+        for number in closed:
+            self._drop_figure(number)
+        for number, png in changed:
+            self._drop_figure(number)
+            entry.figures[number] = png
+            self._figure_entries[number] = entry
+
+    def _drop_figure(self, number: int) -> None:
+        """Take a figure's popup off the entry that holds it."""
+        old = self._figure_entries.pop(number, None)
+        if old is not None:
+            old.figures.pop(number, None)
+
+    def _close_figures(self) -> None:
+        """Close the figures the console showed, so they don't pile up in the server."""
+        if self._figure_pngs:
+            try:
+                import matplotlib.pyplot as plt  # noqa: PLC0415
+            except ImportError:
+                pass
+            else:
+                for number in list(self._figure_pngs):
+                    plt.close(number)
+        self._figure_pngs.clear()
+        self._figure_entries.clear()
+
     def clear_console(self) -> None:
         """Clear the console history and reset the console state."""
+        self._close_figures()
         self.history.clear()
         self.buffer.clear()
         self.history_index = -1
@@ -482,7 +569,7 @@ def format_output_html(entry):
 
 @solara.component
 def FigurePopup(entry: ConsoleEntry):
-    """Show the figures a command made in a popup, stamped with the model time.
+    """Show the figures a command changed in a popup, stamped with the model time.
 
     A popup is a snapshot: the figure is never redrawn, so it always shows the
     model as it was when the command ran, and the label says which time that was.
@@ -500,7 +587,7 @@ def FigurePopup(entry: ConsoleEntry):
         solara.v.Dialog(v_model=show, on_v_model=set_show, max_width="80%"),
         solara.Card(f"Figure at {when}"),
     ):
-        for png in entry.figures:
+        for png in entry.figures.values():
             solara.Image(png, format="png")
         solara.Button("Close", on_click=lambda: set_show(False))
 
