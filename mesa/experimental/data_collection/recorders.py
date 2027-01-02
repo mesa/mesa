@@ -186,6 +186,7 @@ class Recorder(BaseRecorder):
             storage.blocks.clear()
             storage.total_rows = 0
             storage.estimated_size_bytes = 0
+            self._reset_recording(name)
 
     def _read_table(self, name: str) -> pa.Table:
         """Return the stored snapshots as one table."""
@@ -538,6 +539,7 @@ class _FileRecorder(_OutputRecorder):
         for name in self._find_names(dataset_name):
             self._store_pending(name)
             self._files[name].clear(self._get_schema(name))
+            self._reset_recording(name)
 
     def summary(self) -> dict[str, Any]:
         """Get collection status summary."""
@@ -946,6 +948,8 @@ class SQLRecorder(_OutputRecorder):
                 self._check_table(name)
                 self._create_table(name, self._get_schema(name))
         self._has_written.update(dict.fromkeys(names, False))
+        for name in names:
+            self._reset_recording(name)
 
     def summary(self) -> dict[str, Any]:
         """Get collection status summary."""

@@ -10,8 +10,11 @@ from mesa.scenarios.scenario import rescale_samples
 
 from .disk_store import DiskStore
 from .exceptions import (
+    FailureInfo,
     FailureOrigin,
     ModelInstantiationException,
+    ModelRunException,
+    OutcomeExtractionException,
     ScenarioAbortedException,
     ScenarioDataMissingException,
     ScenarioFailedException,
@@ -20,13 +23,16 @@ from .exceptions import (
     TooManyFailuresException,
 )
 from .runner import RunConfiguration, resume_scenarios, run_scenarios
-from .store import InMemoryStore, RunId, RunRecord, Store
+from .store import InMemoryStore, RunId, RunRecord, Status, Store
 
 __all__ = [
     "DiskStore",
+    "FailureInfo",
     "FailureOrigin",
     "InMemoryStore",
     "ModelInstantiationException",
+    "ModelRunException",
+    "OutcomeExtractionException",
     "RunConfiguration",
     "RunId",
     "RunRecord",
@@ -35,6 +41,7 @@ __all__ = [
     "ScenarioFailedException",
     "ScenarioNotFoundException",
     "ScenarioNotReadyException",
+    "Status",
     "Store",
     "TooManyFailuresException",
     "rescale_samples",
