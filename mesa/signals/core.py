@@ -1024,16 +1024,17 @@ class HasEmitters:
 
     def notify(
         self,
-        observable: str,
+        observable_name: str,
         signal_type: str | SignalType,
+        /,
         **kwargs,
     ):
         """Emit a signal.
 
         Args:
-            observable: the public name of the observable emitting the signal
+            observable_name: the public name of the observable emitting the signal
             signal_type: the type of signal to emit
-            kwargs: additional keyword arguments to include in the signal
+            kwargs: additional keyword arguments to include in the signal, under any name
 
         """
         if self._suppress:
@@ -1041,7 +1042,7 @@ class HasEmitters:
 
         if self._batch_context is not None:
             signal = Message(
-                name=observable,
+                name=observable_name,
                 owner=self,
                 signal_type=signal_type,
                 additional_kwargs=kwargs,
@@ -1051,7 +1052,7 @@ class HasEmitters:
             # it is not delayed: the batch combines the signals to subscribers.
             if self._observed_by_computed and (
                 queued := self._queue_marked(
-                    self._mark_computed_dirty(observable, signal_type)
+                    self._mark_computed_dirty(observable_name, signal_type)
                 )
             ):
                 self._send_marked(queued)
@@ -1059,11 +1060,11 @@ class HasEmitters:
 
         # because we are using a list of subscribers
         # we should update this list to subscribers that are still alive
-        if not self._unsent and not self._has_subscribers(observable, signal_type):
+        if not self._unsent and not self._has_subscribers(observable_name, signal_type):
             return
 
         signal = Message(
-            name=observable,
+            name=observable_name,
             owner=self,
             signal_type=signal_type,
             additional_kwargs=kwargs,
@@ -1500,12 +1501,12 @@ def _declared_signals(base: type, observable_name: str, signals) -> Iterable[str
     return members
 
 
-def emit(observable_name, signal_to_emit, when: Literal["before", "after"] = "after"):
+def emit(observable_name, signal_type, when: Literal["before", "after"] = "after"):
     """Decorator to emit a signal before or after the call to method.
 
     Args:
         observable_name: the name of the observable that emits the signal
-        signal_to_emit: the signal to emit
+        signal_type: the type of signal to emit
         when: whether to emit the signal before or after the function call.
 
     This only works on HasEmitters subclasses.
@@ -1518,17 +1519,17 @@ def emit(observable_name, signal_to_emit, when: Literal["before", "after"] = "af
 
             @functools.wraps(method)
             def wrapper(self, *args, **kwargs):
-                self.notify(observable_name, signal_to_emit, args=args, **kwargs)
+                self.notify(observable_name, signal_type, args=args, **kwargs)
                 return method(self, *args, **kwargs)
         else:
 
             @functools.wraps(method)
             def wrapper(self, *args, **kwargs):
                 ret = method(self, *args, **kwargs)
-                self.notify(observable_name, signal_to_emit, args=args, **kwargs)
+                self.notify(observable_name, signal_type, args=args, **kwargs)
                 return ret
 
-        wrapper._mesa_signal_emitter = observable_name, signal_to_emit
+        wrapper._mesa_signal_emitter = observable_name, signal_type
 
         return wrapper
 
