@@ -177,6 +177,22 @@ def test_network_directed_remove_cell():
         grid.remove_cell(NetworkCell(5, random=random.Random(42)))
 
 
+@pytest.mark.parametrize(
+    ("make_space", "coordinate", "missing"),
+    [
+        (lambda: OrthogonalMooreGrid((3, 3), random=random.Random(42)), (2, 2), (3, 3)),
+        (lambda: Network(nx.path_graph(3), random=random.Random(42)), 2, 3),
+    ],
+)
+def test_space_contains(make_space, coordinate, missing):
+    """A space contains its own cells and their coordinates."""
+    space = make_space()
+    assert coordinate in space
+    assert space[coordinate] in space
+    assert missing not in space
+    assert make_space()[coordinate] not in space  # the same place in another space
+
+
 def test_network_directed_connections():
     """add_connection and remove_connection on a directed Network are one-way."""
     grid = Network(nx.DiGraph([(0, 1)]), random=random.Random(42))
@@ -713,9 +729,6 @@ def test_cell_collection():
     agent = collection.select_random_agent()
     assert agent in set(collection.agents)
 
-    agents = collection[cells[0]]
-    assert agents == cells[0].agents
-
     cell = collection.select(at_most=1)
     assert len(cell) == 1
 
@@ -737,22 +750,37 @@ def test_cell_collection():
     assert len(cells) == len(collection)
 
 
-def test_cell_collection_getitem_does_not_mutate_cell():
-    """Test that modifying retrieved agents preserves cell occupancy."""
+def test_cell_collection_is_a_sequence():
+    """Cells have a position, and the random functions of Python accept a collection."""
     model = Model(rng=42)
     grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    cells = list(grid)
+    collection = grid.all_cells
 
-    cell = grid[(1, 1)]
-    agent = CellAgent(model)
-    agent.cell = cell
+    assert collection[0] is cells[0]
+    assert collection[-1] is cells[-1]
+    assert collection[1:3] == tuple(cells[1:3])
+    with pytest.raises(IndexError):
+        collection[9]
 
-    grid.all_cells[cell].clear()
+    assert cells[4] in collection
+    assert grid[1, 1] not in grid[1, 1].neighborhood
+    assert model.random.choice(collection) in cells
+    assert len(model.random.sample(collection, 3)) == 3
 
-    assert cell.agents == [agent]
-    assert not cell.is_empty
-    assert not cell.empty
-    assert agent.cell is cell
-    assert agent in model.agents
+
+def test_create_agents_with_a_cell_collection():
+    """Each agent gets its own cell, as with any other sequence."""
+
+    class Patch(CellAgent):
+        def __init__(self, model, cell):
+            super().__init__(model)
+            self.cell = cell
+
+    model = Model(rng=42)
+    grid = OrthogonalMooreGrid((3, 3), random=model.random)
+    patches = Patch.create_agents(model, 9, cell=grid.all_cells)
+    assert patches.get("cell") == list(grid)
 
 
 def test_cell_collection_agents_survive_moves_during_iteration():
@@ -784,9 +812,7 @@ def test_cell_collection_accepts_non_dict_mapping():
 
     collection = CellCollection(cells, random=random.Random(1))
 
-    assert collection[cell] == supplied_agents
-    assert collection[cell] is not supplied_agents
-    assert list(collection.agents) == [agent]
+    assert collection.agents == supplied_agents
 
 
 def test_cell_collection_snapshots_input_mapping():
@@ -917,7 +943,7 @@ def test_cell_collection_select_preserves_mapping():
         collection.select(at_most=1),
     ):
         assert selected.cells == (first,)
-        assert list(selected.agents) == selected[first] == [agents[0]]
+        assert selected.agents == [agents[0]]
 
 
 @pytest.mark.parametrize("method", ["create_property_layer", "add_property_layer"])
@@ -1824,6 +1850,42 @@ def test_neighborhood_cache_of_cell_that_joins_a_network():
 
     assert set(cell.neighborhood) == {network[1]}
     assert set(cell.get_neighborhood(radius=2)) == {network[0], network[1]}
+
+
+def test_radius1_cache_survives_while_radius2_is_invalidated():
+    """A remote edge change invalidates radius>1 caches but preserves radius=1 caches."""
+    network = Network(nx.path_graph(4), random=random.Random(42))
+    r1_zero = network[0].neighborhood
+    r2_zero = network[0].get_neighborhood(radius=2)
+    assert set(r2_zero) == {network[1], network[2]}
+
+    network.add_connection(network[1], network[3])
+
+    assert network[0].neighborhood is r1_zero
+    updated_r2 = network[0].get_neighborhood(radius=2)
+    assert updated_r2 is not r2_zero
+    assert set(updated_r2) == {network[1], network[2], network[3]}
+
+
+def test_radius1_cache_invalidation_on_grid_cell():
+    """GridCell invalidates its own radius=1 cache even when _cells_with_cache is empty."""
+    grid = OrthogonalMooreGrid((4, 4), torus=False, random=random.Random(42))
+    c00 = grid[(0, 0)]
+    c01 = grid[(0, 1)]
+    c33 = grid[(3, 3)]
+
+    r1_00 = c00.neighborhood
+    r1_00_center = c00.get_neighborhood(radius=1, include_center=True)
+    r1_33 = c33.neighborhood
+    assert len(grid.cell_klass._cells_with_cache) == 0
+
+    grid.remove_connection(c00, c01)
+
+    assert c00.neighborhood is not r1_00
+    assert c01 not in c00.neighborhood
+    assert c01 not in c00.get_neighborhood(radius=1, include_center=True)
+    assert c00.get_neighborhood(radius=1, include_center=True) is not r1_00_center
+    assert c33.neighborhood is r1_33
 
 
 def test_pickling_cell_after_warming_neighborhood_cache():

@@ -123,6 +123,7 @@ class PropertyLayersMixin:
     def create_property_layer(
         self,
         name: str,
+        *,
         default_value=0.0,
         dtype=float,
         read_only: bool = False,
@@ -164,6 +165,7 @@ class PropertyLayersMixin:
         self,
         name: str,
         array: np.ndarray,
+        *,
         read_only: bool = False,
         default_value: Any = _NO_DEFAULT,
     ) -> None:
@@ -248,7 +250,7 @@ class PropertyLayersMixin:
         self._layer_defaults.pop(name, None)
 
     def get_neighborhood_mask(
-        self, coordinate: Any, include_center: bool = True, radius: int = 1
+        self, coordinate: Any, *, include_center: bool = True, radius: int = 1
     ) -> np.ndarray:
         """Return a boolean mask, shaped like a property layer, for a neighborhood."""
         neighborhood = self[coordinate].get_neighborhood(

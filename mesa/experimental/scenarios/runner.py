@@ -30,9 +30,9 @@ from mesa.utils import convert_numpy_scalar, normalize_count, resolve_at_most
 if TYPE_CHECKING:
     from concurrent.futures import Executor, Future
 
-    from mesa.experimental.scenarios import Scenario
     from mesa.experimental.scenarios.store import Reference, Store, Writer
     from mesa.model import Model
+    from mesa.scenarios import Scenario
 
 
 def _describe_value(value: Any) -> Any:
@@ -77,6 +77,7 @@ class RunConfiguration:
     def __init__(
         self,
         model_class: type[Model],
+        *,
         until: float | int | np.integer | np.floating,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,

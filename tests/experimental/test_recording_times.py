@@ -10,8 +10,8 @@ from mesa.experimental.data_collection.schedule_times import (
     find_due_times,
     start_schedule,
 )
-from mesa.experimental.mesa_signals import ModelSignals
 from mesa.model import Model
+from mesa.signals import ModelSignals
 from mesa.time import Schedule
 
 # ============================================================
@@ -172,7 +172,7 @@ def test_without_repeats_a_continuous_value_is_recorded_while_it_changes():
         model.charge.rate = 0
 
     model.schedule_event(stop_charge, at=2.5)
-    state = model.states.track_model("battery", "charge")
+    state = model.states.track_model("battery", fields="charge")
     recorder = Recorder(model)
     recorder.record(state, repeat_unchanged=False)
     model.run_until(1.5)  # a pause makes no difference
@@ -250,7 +250,9 @@ def test_table_over_several_recording_times(clear_schedule, expected):
     """
     model = Model(rng=1)
     model._default_schedule.pause()
-    table = model.states.track_table("events", "what", clear_schedule=clear_schedule)
+    table = model.states.track_table(
+        "events", fields="what", clear_schedule=clear_schedule
+    )
 
     def add():
         table.add_row({"what": 1})
@@ -378,7 +380,7 @@ def test_table_with_an_interval_function_is_recorded_once():
     model = Model(rng=1)
     model._default_schedule.pause()
     schedule = Schedule(interval=find_interval)
-    table = model.states.track_table("events", "at", clear_schedule=schedule)
+    table = model.states.track_table("events", fields="at", clear_schedule=schedule)
     dataset = Recorder(model).record(table, schedule=schedule)
 
     def add():

@@ -459,6 +459,7 @@ class _FileRecorder(_OutputRecorder):
         self,
         model: Model,
         output_dir: str | os.PathLike = ".",
+        *,
         if_exists: IfExists = "fail",
         buffer_size: int | None = None,
     ):
@@ -788,6 +789,7 @@ class SQLRecorder(_OutputRecorder):
         self,
         model,
         db_path: str | os.PathLike = ":memory:",
+        *,
         if_exists: IfExists = "fail",
     ):
         """Initialize the recorder and open the database.

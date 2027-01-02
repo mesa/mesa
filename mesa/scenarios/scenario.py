@@ -551,6 +551,10 @@ class Scenario:
         """Iterate over (key, value) pairs of the user specified parameters (excluding rng)."""
         return iter(self._get_parameters().items())
 
+    def __contains__(self, name: str) -> bool:
+        """Check if the scenario has a parameter with this name (excluding rng)."""
+        return name in self._get_parameters()
+
     def __len__(self):
         """Return number of user defined parameters (excluding rng)."""
         return len(self._get_parameters())
@@ -705,8 +709,9 @@ class Scenario:
                numpy.random.default_rng(). The same value is passed to every scenario,
                so with a fixed seed or generator every design point starts from an
                independent copy of the same random stream, and so does replication k
-               of each scenario (common random numbers). With None, each scenario
-               gets fresh entropy.
+               of each scenario (common random numbers). The runs only get the
+               same numbers until one of them draws more or fewer than the other.
+               With None, each scenario gets fresh entropy.
            replications: the number of replications to create for each scenario
 
         Returns:
@@ -766,8 +771,9 @@ class Scenario:
                numpy.random.default_rng(). The same value is passed to every scenario,
                so with a fixed seed or generator every design point starts from an
                independent copy of the same random stream, and so does replication k
-               of each scenario (common random numbers). With None, each scenario
-               gets fresh entropy.
+               of each scenario (common random numbers). The runs only get the
+               same numbers until one of them draws more or fewer than the other.
+               With None, each scenario gets fresh entropy.
            replications: the number of replications to create for each scenario
 
         Returns:

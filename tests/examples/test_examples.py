@@ -828,3 +828,10 @@ def test_sugarscape_price_is_nan_without_trades():
     model.run_for(3)
     prices = model.datacollector.get_model_vars_dataframe()[["Price", "Price Spread"]]
     assert prices.isna().all(axis=None)
+
+
+def test_sugarscape_collects_initial_state():
+    """The first collected row is the model before its first step."""
+    model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42))
+    traders = model.datacollector.get_model_vars_dataframe()["#Traders"]
+    assert traders.to_list() == [len(model.agents)]

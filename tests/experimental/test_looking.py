@@ -10,7 +10,8 @@ import pytest
 
 from mesa import Agent, Model
 from mesa.experimental.data_collection import Recorder
-from mesa.experimental.mesa_signals import HasEmitters, Observable, computed_property
+from mesa.experimental.signals import computed_property
+from mesa.signals import HasEmitters, Observable
 from mesa.time import Schedule
 
 VALUES = ["mood", "age", "anger", "protests", "years_left"]
@@ -104,12 +105,12 @@ class Country(Model):
 
     def change_mood(self):
         """Change a value of one agent."""
-        self.random.choice(self.agents.to_list()).mood = self.random.random()
+        self.random.choice(self.agents).mood = self.random.random()
 
     def lose_one(self):
         """Remove an agent."""
         if len(self.agents) > 3:
-            self.random.choice(self.agents.to_list()).remove()
+            self.random.choice(self.agents).remove()
 
     def gain_one(self):
         """Add an agent."""
@@ -121,7 +122,7 @@ def run(seed, look):
     """Run a model for 10 time units and return everything that happened in it."""
     model = Country(seed)
     if look == "recorder":
-        citizens = model.states.track_agents(model.agents, "citizens", VALUES)
+        citizens = model.states.track_agents(model.agents, "citizens", fields=VALUES)
         model.recorder = Recorder(model)
         model.recorder.record(citizens)
     for time in range(1, 11):

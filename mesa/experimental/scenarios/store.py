@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from mesa.experimental.scenarios.exceptions import FailureInfo
     from mesa.experimental.scenarios.runner import RunConfiguration
-    from mesa.experimental.scenarios.scenario import Scenario
+    from mesa.scenarios import Scenario
 
 
 class Status(Enum):

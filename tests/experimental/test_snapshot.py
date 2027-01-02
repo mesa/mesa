@@ -73,7 +73,7 @@ def test_snapshot_does_not_change_with_the_model(model):
     class Particle(Agent):
         energy = AgentColumn(float)
 
-    state = model.states.track_agents_numpy(Particle, "particles", "energy")
+    state = model.states.track_agents_numpy(Particle, "particles", fields="energy")
     particle = Particle(model)
     particle.energy = 1.0
     snapshot = state.take_snapshot(0)
@@ -372,7 +372,7 @@ def test_explicit_schema_as_arrow_schema(model):
     """A pa.Schema can be passed as well."""
     model.share = 1
     state = ModelState(
-        "stats", model, "share", schema=pa.schema([("share", pa.float64())])
+        "stats", model, fields="share", schema=pa.schema([("share", pa.float64())])
     )
     assert state.take_snapshot(0).column("share").to_pylist() == [1.0]
 
@@ -380,7 +380,7 @@ def test_explicit_schema_as_arrow_schema(model):
 def test_explicit_schema_must_match_the_fields(model):
     """A schema that names other columns raises when the state is created."""
     with pytest.raises(ValueError, match="aren't fields"):
-        ModelState("stats", model, "value", schema={"other": int})
+        ModelState("stats", model, fields="value", schema={"other": int})
     with pytest.raises(ValueError, match="unique_id"):
         AgentState(
             "walkers", model.agents, fields="wealth", schema={"unique_id": float}
@@ -391,9 +391,9 @@ def test_explicit_schema_must_match_the_fields(model):
 def test_reserved_names_are_refused_when_created(model, name):
     """A field can't have a reserved name."""
     with pytest.raises(ValueError, match="reserved"):
-        ModelState("stats", model, name)
+        ModelState("stats", model, fields=name)
     with pytest.raises(ValueError, match="reserved"):
-        TableState("table", ["event", name], clear_schedule=None)
+        TableState("table", fields=["event", name], clear_schedule=None)
 
 
 def test_unique_id_is_reserved_for_agent_states(model):
@@ -405,7 +405,7 @@ def test_unique_id_is_reserved_for_agent_states(model):
     with pytest.raises(ValueError, match="reserved"):
         AgentState("walkers", model.agents, fields=["unique_id", "wealth"])
     with pytest.raises(ValueError, match="reserved"):
-        model.states.track_agents_numpy(Particle, "particles", ["unique_id"])
+        model.states.track_agents_numpy(Particle, "particles", fields=["unique_id"])
     assert not hasattr(Particle, "unique_id")
     assert "unique_id" in AgentState.reserved_names
     assert "unique_id" not in ModelState.reserved_names
@@ -417,7 +417,7 @@ def test_numpy_state_types_follow_its_dtype(model):
     class Particle(Agent):
         charge = AgentColumn(np.int32, default=0)
 
-    state = model.states.track_agents_numpy(Particle, "particles", ["charge"])
+    state = model.states.track_agents_numpy(Particle, "particles", fields=["charge"])
     Particle(model).charge = 3
     snapshot = state.take_snapshot(0)
     assert snapshot.schema.types == [pa.float64(), pa.int64(), pa.int64()]
@@ -434,7 +434,7 @@ def test_numpy_state_with_dtype_that_cannot_be_stored_raises():
 
 def test_table_row_that_does_not_fit_raises_when_added():
     """The first value of a field fixes its type, and later rows must fit."""
-    table = TableState("events", ["kind", "size"], clear_schedule=None)
+    table = TableState("events", fields=["kind", "size"], clear_schedule=None)
     table.add_row({"kind": "birth", "size": 1})
     with pytest.raises(TypeError, match="column 'size'"):
         table.add_row({"kind": "death", "size": "big"})
@@ -468,7 +468,9 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
         else {}
     )
     recorder = recorder_class(model, **kwargs)
-    recorder.record(model.states.track_agents(model.agents, "people", "vaccinated"))
+    recorder.record(
+        model.states.track_agents(model.agents, "people", fields="vaccinated")
+    )
     recorder.record(
         model.states.track_model("summary", fields=["active", "count", "color"])
     )
@@ -499,7 +501,7 @@ def test_sql_recorder_declares_column_types(tmp_path):
     """SQL columns are declared with the type of the snapshot."""
     model = Model(rng=1)
     Person(model, True)
-    model.states.track_agents(model.agents, "people", "vaccinated")
+    model.states.track_agents(model.agents, "people", fields="vaccinated")
     recorder = SQLRecorder(model, db_path=tmp_path / "people.db")
     recorder.record(model.states["people"])
     model.run_for(1)
@@ -516,7 +518,7 @@ def test_parquet_recorder_joins_snapshots_where_a_column_gets_its_type(tmp_path)
     """A column that starts missing is stored with its later type."""
     model = Model(rng=1)
     model.partner = None
-    model.states.track_model("stats", "partner")
+    model.states.track_model("stats", fields="partner")
     recorder = ParquetRecorder(model, output_dir=tmp_path)
     recorder.record(model.states["stats"])
     recorder.buffer_size = 1
@@ -568,7 +570,7 @@ def test_columns_of_unequal_length_raise():
 def test_fields_with_the_same_name_raise():
     """Each field is a column, so names can't repeat."""
     with pytest.raises(ValueError, match="same name"):
-        TableState("table", ["a", "a"], clear_schedule=None)
+        TableState("table", fields=["a", "a"], clear_schedule=None)
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.int64, np.float32, np.bool_])

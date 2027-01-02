@@ -5,7 +5,7 @@ features are provided to allow early access and feedback from the Mesa community
 their APIs may change between releases without following semantic versioning.
 
 Current experimental modules:
-    mesa_signals: Reactive programming capabilities for tracking state changes
+    signals: The parts of mesa.signals that are still experimental
 
 Notes:
     - Features in this package may be changed or removed without notice
@@ -19,6 +19,14 @@ from mesa.experimental import (
     locations,
     mesa_signals,
     meta_agents,
+    signals,
 )
 
-__all__ = ["actions", "continuous_space", "locations", "mesa_signals", "meta_agents"]
+__all__ = [
+    "actions",
+    "continuous_space",
+    "locations",
+    "mesa_signals",
+    "meta_agents",
+    "signals",
+]

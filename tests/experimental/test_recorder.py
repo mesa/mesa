@@ -31,8 +31,8 @@ from mesa.experimental.data_collection import (
     SQLRecorder,
 )
 from mesa.experimental.data_collection.recorders import _JSONFile
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
+from mesa.signals import ModelSignals, ObservableSignals
 from mesa.time import Schedule
 
 
@@ -184,7 +184,7 @@ def test_dataset_follows_the_recording(tmp_path, recorder_class):
     model.value = 1
     recorder = _make_recorder(recorder_class, model, tmp_path)
     dataset = recorder.record(
-        model.states.track_model("state", "value"), schedule=Schedule(interval=2)
+        model.states.track_model("state", fields="value"), schedule=Schedule(interval=2)
     )
 
     assert dataset.name == "state"
@@ -292,7 +292,7 @@ def test_window_keeps_the_newest_snapshots(name):
 def test_sql_recorder_refuses_columns_that_only_differ_in_case(fields):
     """SQLite can't tell them apart, so this raises before anything is stored."""
     model = Model()
-    state = model.states.track_agents(model.agents, "people", fields)
+    state = model.states.track_agents(model.agents, "people", fields=fields)
     recorder = SQLRecorder(model)
     with pytest.raises(ValueError, match="the same column in SQLite"):
         recorder.record(state)
@@ -316,7 +316,7 @@ def test_columns_that_only_differ_in_case(tmp_path, recorder_class, fields):
     [agent] = Agent.create_agents(model, 1)
     for value, name in enumerate(fields):
         setattr(agent, name, value)
-    state = model.states.track_agents(model.agents, "people", fields)
+    state = model.states.track_agents(model.agents, "people", fields=fields)
     recorder = _make_recorder(recorder_class, model, tmp_path)
     dataset = recorder.record(state, schedule=None)
     recorder.record_now()
@@ -411,7 +411,7 @@ def test_json_file_gives_the_recorded_values_with_the_documented_arguments(tmp_p
     model.code = "01102"
     model.share = 0.0
     recorder = JSONRecorder(model, output_dir=tmp_path)
-    data = recorder.record(model.states.track_model("model", ["code", "share"]))
+    data = recorder.record(model.states.track_model("model", fields=["code", "share"]))
     for _ in range(200):
         model.share = model.random.random() * 1e-5
         model.run_for(1)
@@ -425,7 +425,7 @@ def test_json_recorder_returns_values_with_the_type_they_were_recorded_with(tmp_
     """Reading the file gives the same values and types as a recorder in memory."""
     model = Model()
     model.states.track_agents(
-        model.agents, "agents", ["count", "share", "label", "active", "unknown"]
+        model.agents, "agents", fields=["count", "share", "label", "active", "unknown"]
     )
     for count, share, label, active in [
         (1, 1.0, "a", True),
@@ -444,7 +444,7 @@ def test_json_recorder_returns_values_with_the_type_they_were_recorded_with(tmp_
 def test_json_recorder_writes_infinity_as_text(tmp_path):
     """The file is valid JSON, and text that looks like infinity stays text."""
     model = Model()
-    model.states.track_agents(model.agents, "agents", ["distance", "label"])
+    model.states.track_agents(model.agents, "agents", fields=["distance", "label"])
     for distance in (1.5, math.inf, -math.inf, math.nan):
         agent = Agent(model)
         agent.distance, agent.label = distance, "Infinity"
@@ -718,7 +718,7 @@ def test_sql_recorder_field_name_with_double_quote():
     MockAgent.create_agents(model, 2, [1.0, 2.0])
     for agent in model.agents:
         setattr(agent, 'siz"e', 3)
-    state = model.states.track_agents(model.agents, "weird", ["value", 'siz"e'])
+    state = model.states.track_agents(model.agents, "weird", fields=["value", 'siz"e'])
 
     recorder = SQLRecorder(model, db_path=":memory:")
     recorder.record(state)
@@ -1080,7 +1080,7 @@ class EventModel(Model):
         super().__init__(rng=42)
         self.add_row_at = add_row_at
         self.events = self.states.track_table(
-            "events", ["what"], clear_schedule=Schedule(interval=clear_interval)
+            "events", fields=["what"], clear_schedule=Schedule(interval=clear_interval)
         )
         kwargs = {
             JSONRecorder: {"output_dir": output_dir},
@@ -1148,7 +1148,7 @@ class StoppingModel(Model):
         super().__init__(rng=42)
         self.value = 0
         self.events = self.states.track_table(
-            "events", ["what"], clear_schedule=Schedule(interval=1)
+            "events", fields=["what"], clear_schedule=Schedule(interval=1)
         )
         state = self.states.track_model("state", fields=["value"])
         kwargs = {
@@ -1312,7 +1312,7 @@ def test_continuous_value_recorded_at_its_own_time():
     model = Model()
     Battery(model)
     recorder = Recorder(model)
-    recorder.record(model.states.track_agents(model.agents, "charge", "charge"))
+    recorder.record(model.states.track_agents(model.agents, "charge", fields="charge"))
     model.run_for(3)
     model.stop()
 
@@ -1336,7 +1336,7 @@ def test_continuous_value_as_field_needs_no_events():
     # Within rounding of a recording time, which then lies before the last change
     model.schedule_event(recharge, at=1 + 5e-10)
     charge = Recorder(model).record(
-        model.states.track_agents(model.agents, "charge", "charge"),
+        model.states.track_agents(model.agents, "charge", fields="charge"),
         schedule=Schedule(interval=0.5),
     )
     model.run_until(0.7)  # a pause makes no difference
@@ -1396,7 +1396,7 @@ def _recorder_for(kind, model, tmp_path):
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
 def test_stop_before_time_advances(tmp_path, kind):
     """Discard the announced advance and record the state at the actual stop."""
-    from mesa.experimental.mesa_signals import ModelSignals  # noqa: PLC0415
+    from mesa.signals import ModelSignals  # noqa: PLC0415
 
     model = MockModel()
     recorder = _recorder_for(kind, model, tmp_path)
@@ -1418,7 +1418,7 @@ def _model_with_state():
     """Return a model with one state called agents."""
     model = Model()
     ValueAgent(model)
-    state = model.states.track_agents(model.agents, "agents", ["value"])
+    state = model.states.track_agents(model.agents, "agents", fields=["value"])
     return model, state
 
 
@@ -1426,7 +1426,7 @@ def _state_of_another_model():
     """Return a state that belongs to a different model."""
     other = Model()
     ValueAgent(other)
-    return other.states.track_agents(other.agents, "foreign", ["value"])
+    return other.states.track_agents(other.agents, "foreign", fields=["value"])
 
 
 @pytest.mark.parametrize("kind", RECORDER_KINDS)
@@ -1491,7 +1491,7 @@ def test_state_with_an_unusable_name_can_be_recorded_under_another():
     """The name of a state isn't limited, only that of a dataset."""
     model = Model()
     ValueAgent(model)
-    state = model.states.track_agents(model.agents, "agents/all", ["value"])
+    state = model.states.track_agents(model.agents, "agents/all", fields=["value"])
     recorder = Recorder(model)
     with pytest.raises(ValueError, match="another name with the name argument"):
         recorder.record(state)
@@ -1710,7 +1710,7 @@ def test_table_that_the_model_fills_again(recorder_cls, tmp_path):
 
     model = Shop(recorder_cls, tmp_path)
     model.table = model.states.track_table(
-        "regions", ["region", "day"], clear_schedule=None
+        "regions", fields=["region", "day"], clear_schedule=None
     )
     daily = model.recorder.record(model.table)
     slow = model.recorder.record(
@@ -1730,7 +1730,7 @@ def test_events_at_any_time_are_recorded_once(interval):
     """Clearing and recording find the same times, also with rounding."""
     model = Model(rng=1)
     schedule = Schedule(interval=interval)
-    table = model.states.track_table("events", "nr", clear_schedule=schedule)
+    table = model.states.track_table("events", fields="nr", clear_schedule=schedule)
     numbers = iter(range(5000))
 
     def add():
@@ -1763,7 +1763,7 @@ def test_row_added_when_time_changes_is_kept(handler_first):
     handler = Handler()
     if handler_first:
         model.observe("time", "changed", handler.on_time)
-    table = model.states.track_table("events", "at", clear_schedule=Schedule())
+    table = model.states.track_table("events", fields="at", clear_schedule=Schedule())
     if not handler_first:
         model.observe("time", "changed", handler.on_time)
     dataset = Recorder(model).record(table)
@@ -1776,7 +1776,7 @@ def test_row_added_when_time_changes_is_kept(handler_first):
 def test_table_is_kept_if_the_model_stops_before_time_changes():
     """A handler of TIME_ADVANCING can stop the model, and the rows are still there."""
     model = Model(rng=1)
-    table = model.states.track_table("events", "at", clear_schedule=Schedule())
+    table = model.states.track_table("events", fields="at", clear_schedule=Schedule())
 
     class Handler:
         def on_advancing(self, signal):
@@ -1871,7 +1871,7 @@ class _Run(Model):
         """Initialize the model, with a recorder for the given kind of output."""
         super().__init__(rng=42)
         self.run_number = run
-        state = self.states.track_model("runs", "run_number")
+        state = self.states.track_model("runs", fields="run_number")
         if recorder_cls is SQLRecorder:
             kwargs["db_path"] = str(tmp_path / "runs.sqlite")
         else:
@@ -1913,7 +1913,7 @@ def test_recorder_can_be_used_after_a_refusal(recorder_cls, tmp_path):
     first = _Run(recorder_cls, tmp_path, 1)
     model = Model()
     model.run_number = 2
-    state = model.states.track_model("runs", "run_number")
+    state = model.states.track_model("runs", fields="run_number")
     recorder = (
         SQLRecorder(model, first.recorder.db_path)
         if recorder_cls is SQLRecorder
@@ -2138,7 +2138,7 @@ class ArrivalModel(Model):
         self.nr = 0
         self.stop_at = stop_at
         self.arrivals = self.states.track_table(
-            "arrivals", "nr", clear_schedule=clear_schedule
+            "arrivals", fields="nr", clear_schedule=clear_schedule
         )
         kwargs = {}
         if recorder_cls in (JSONRecorder, ParquetRecorder):

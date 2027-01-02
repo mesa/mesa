@@ -33,7 +33,7 @@ from collections.abc import (
 from types import MethodType
 from typing import Any, ClassVar, Literal
 
-from mesa.experimental.mesa_signals.signals_util import (
+from mesa.signals.signals_util import (
     ALL,
     Message,
     SignalType,
@@ -212,7 +212,7 @@ class Observable(BaseObservable):
     the fallback therefore emits nothing.
 
     Examples:
-        >>> from mesa.experimental.mesa_signals import (
+        >>> from mesa.signals import (
         ...     HasEmitters, Observable, ObservableSignals
         ... )
         >>> class Wallet(HasEmitters):
