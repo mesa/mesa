@@ -1,15 +1,25 @@
 """Tests for the IPython-backed CommandConsole engine."""
 
 import gc
+import struct
 import subprocess
 import sys
 import warnings
 import weakref
 
 import pytest
+from matplotlib import pyplot as plt
 
 import mesa
 from mesa.visualization.command_console import ConsoleManager
+
+
+@pytest.fixture(autouse=True)
+def _no_figure_left_open():
+    """Give every test a clean set of matplotlib figures."""
+    plt.close("all")
+    yield
+    plt.close("all")
 
 
 def test_console_multiline_block_with_blank_line():
@@ -167,3 +177,138 @@ def test_console_clean_process_exit():
         check=True,
     )
     assert result.stderr == ""
+
+
+def test_console_keeps_a_figure_as_png_on_its_entry():
+    """A figure a command makes is captured as PNG bytes on that entry."""
+    console = ConsoleManager(model=mesa.Model(rng=42))
+    console.execute_code("import matplotlib.pyplot as plt", lambda _: None)
+    console.execute_code("plt.plot([1, 2, 3])", lambda _: None)
+
+    entry = console.get_entries()[-1]
+    assert len(entry.figures) == 1
+    png = next(iter(entry.figures.values()))
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    width, height = struct.unpack(">II", png[16:24])
+    assert width > 0 and height > 0
+    assert entry.model_time == 0.0
+    assert entry.model_time_label == "model time 0.0"
+
+
+def test_clear_console_closes_the_figures_it_showed():
+    """Figures stay open while the console is used, and clear_console closes them."""
+    console = ConsoleManager()
+    console.execute_code("import matplotlib.pyplot as plt", lambda _: None)
+    for _ in range(3):
+        console.execute_code("plt.figure()", lambda _: None)
+
+    assert len(plt.get_fignums()) == 3
+    assert [len(entry.figures) for entry in console.get_entries()[-3:]] == [1, 1, 1]
+
+    console.clear_console()
+    assert plt.get_fignums() == []
+
+
+def test_console_captures_a_figure_from_a_multi_line_block():
+    """A figure made by a buffered block lands on the collapsed entry."""
+    console = ConsoleManager()
+    console.execute_code("import matplotlib.pyplot as plt", lambda _: None)
+    console.execute_code("for size in (2, 3):", lambda _: None)
+    console.execute_code("    plt.figure()", lambda _: None)
+    console.execute_code("", lambda _: None)
+
+    entries = console.get_entries()
+    assert len(entries) == 2
+    assert len(entries[-1].figures) == 2
+    assert len(plt.get_fignums()) == 2
+
+
+def test_console_without_matplotlib_still_runs(monkeypatch):
+    """Without matplotlib the console runs code and captures no figure."""
+    console = ConsoleManager()
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", None)
+
+    console.execute_code("value = 1 + 1", lambda _: None)
+
+    entry = console.get_entries()[-1]
+    assert console.locals_dict["value"] == 2
+    assert entry.figures == {}
+    assert entry.model_time is None
+
+
+def test_console_labels_a_command_that_moves_the_model_as_a_range():
+    """A command that advances the model shows both times, not one state."""
+    console = ConsoleManager(model=mesa.Model(rng=1))
+    console.execute_code("import matplotlib.pyplot as plt", lambda _: None)
+    console.execute_code("plt.figure(); model.run_for(5)", lambda _: None)
+
+    entry = console.get_entries()[-1]
+    assert len(entry.figures) == 1
+    assert (entry.model_time, entry.model_time_after) == (0.0, 5.0)
+    assert entry.model_time_label == "model time 0.0 to 5.0"
+
+
+def test_console_labels_a_command_that_leaves_the_model_alone_with_one_time():
+    """A command that does not move the model shows the single time."""
+    console = ConsoleManager(model=mesa.Model(rng=1))
+    console.execute_code("plt.figure()", lambda _: None)
+
+    entry = console.get_entries()[-1]
+    assert entry.model_time_label == "model time 0.0"
+
+
+def test_console_shows_a_figure_built_over_three_commands_once():
+    """A figure made in one command and filled in by two more has one popup."""
+    console = ConsoleManager(model=mesa.Model(rng=1))
+    console.execute_code("import matplotlib.pyplot as plt", lambda _: None)
+    console.execute_code("fig, ax = plt.subplots()", lambda _: None)
+    empty = console.get_entries()[-1].figures
+    number = next(iter(empty))
+    empty_png = empty[number]
+
+    console.execute_code("ax.plot([1, 2, 3])", lambda _: None)
+    console.execute_code('ax.set_title("Wealth")', lambda _: None)
+
+    entries = console.get_entries()
+    with_figures = [entry for entry in entries if entry.figures]
+    assert len(with_figures) == 1
+    assert with_figures[0] is entries[-1]
+    assert list(with_figures[0].figures) == [number]
+    assert with_figures[0].figures[number] != empty_png
+
+
+def test_console_shows_a_pyplot_title_in_the_same_popup():
+    """A title added by a later command lands in the popup of the same figure."""
+    console = ConsoleManager()
+    console.execute_code("import matplotlib.pyplot as plt", lambda _: None)
+    console.execute_code("plt.plot([1, 2, 3])", lambda _: None)
+    plotted = console.get_entries()[-1].figures
+    number = next(iter(plotted))
+    plotted_png = plotted[number]
+
+    console.execute_code('plt.title("Wealth")', lambda _: None)
+
+    entries = console.get_entries()
+    with_figures = [entry for entry in entries if entry.figures]
+    assert len(with_figures) == 1
+    assert with_figures[0] is entries[-1]
+    assert with_figures[0].figures[number] != plotted_png
+
+
+def test_a_figure_that_cannot_be_drawn_is_an_error_on_its_entry():
+    """A figure matplotlib cannot draw fails on its entry, and the console goes on."""
+    console = ConsoleManager()
+    console.execute_code("import matplotlib.pyplot as plt", lambda _: None)
+    code = 'plt.title(r"$\\frac{$")'
+    console.execute_code(code, lambda _: None)
+
+    entries = console.get_entries()
+    assert entries[-1].command == code
+    assert entries[-1].is_error
+    assert "ValueError" in entries[-1].output
+    assert entries[-1].figures == {}
+    assert plt.get_fignums() == []
+
+    console.execute_code("plt.plot([1, 2, 3])", lambda _: None)
+    assert len(console.get_entries()[-1].figures) == 1
