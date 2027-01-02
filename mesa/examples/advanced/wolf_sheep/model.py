@@ -70,9 +70,9 @@ class WolfSheep(Model):
         super().__init__(scenario=scenario)
 
         # Initialize model parameters
-        self.height = scenario.height
-        self.width = scenario.width
-        self.grass = scenario.grass
+        self.height = self.scenario.height
+        self.width = self.scenario.width
+        self.grass = self.scenario.grass
 
         # The meadow the animals move through
         size = [self.width, self.height]
@@ -98,24 +98,24 @@ class WolfSheep(Model):
         # Create sheep:
         Sheep.create_agents(
             self,
-            scenario.initial_sheep,
-            energy=self.rng.random((scenario.initial_sheep,))
+            self.scenario.initial_sheep,
+            energy=self.rng.random((self.scenario.initial_sheep,))
             * 2
-            * scenario.sheep_gain_from_food,
-            p_reproduce=scenario.sheep_reproduce,
-            energy_from_food=scenario.sheep_gain_from_food,
-            position=self.rng.random((scenario.initial_sheep, 2)) * size,
+            * self.scenario.sheep_gain_from_food,
+            p_reproduce=self.scenario.sheep_reproduce,
+            energy_from_food=self.scenario.sheep_gain_from_food,
+            position=self.rng.random((self.scenario.initial_sheep, 2)) * size,
         )
         # Create Wolves:
         Wolf.create_agents(
             self,
-            scenario.initial_wolves,
-            energy=self.rng.random((scenario.initial_wolves,))
+            self.scenario.initial_wolves,
+            energy=self.rng.random((self.scenario.initial_wolves,))
             * 2
-            * scenario.wolf_gain_from_food,
-            p_reproduce=scenario.wolf_reproduce,
-            energy_from_food=scenario.wolf_gain_from_food,
-            position=self.rng.random((scenario.initial_wolves, 2)) * size,
+            * self.scenario.wolf_gain_from_food,
+            p_reproduce=self.scenario.wolf_reproduce,
+            energy_from_food=self.scenario.wolf_gain_from_food,
+            position=self.rng.random((self.scenario.initial_wolves, 2)) * size,
         )
 
         # Create grass patches if enabled
@@ -126,9 +126,9 @@ class WolfSheep(Model):
                 countdown = (
                     0
                     if fully_grown
-                    else self.random.randrange(1, scenario.grass_regrowth_time + 1)
+                    else self.random.randrange(1, self.scenario.grass_regrowth_time + 1)
                 )
-                GrassPatch(self, countdown, scenario.grass_regrowth_time, cell)
+                GrassPatch(self, countdown, self.scenario.grass_regrowth_time, cell)
 
         # Collect initial data
         self.datacollector.collect(self)

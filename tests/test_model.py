@@ -378,7 +378,7 @@ def test_agents_by_type():
     assert model.agents_by_type[Sheep] == AgentSet([sheep], random=model.random)
 
     sheep.remove()
-    assert set(model.agent_types) == {Wolf, Sheep}
+    assert set(model.agents_by_type) == {Wolf, Sheep}
     assert len(model.agents_by_type[Sheep]) == 0
     assert len(model.agents_by_type[Wolf]) == 1
 

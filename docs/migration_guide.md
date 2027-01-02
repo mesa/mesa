@@ -148,6 +148,36 @@ from mesa.scenarios import Scenario
 
 - Ref: [PR #5481](https://github.com/mesa/mesa/pull/5481)
 
+### `model.agent_types` removed
+The keys of `model.agents_by_type` are the same types:
+
+```python
+# Old
+for agent_type in model.agent_types:
+    model.agents_by_type[agent_type].shuffle_do("step")
+
+# New
+for agent_type in list(model.agents_by_type):
+    model.agents_by_type[agent_type].shuffle_do("step")
+```
+
+Keep the `list()` if an agent of a new type can be created during the loop. Python raises a `RuntimeError` if a dictionary grows while you loop over it.
+
+- Ref: [PR #5468](https://github.com/mesa/mesa/pull/5468)
+
+### `Agent.advance()` removed
+`Agent` had an `advance()` method that did nothing, for the `SimultaneousActivation` scheduler that was removed in Mesa 3.0. An `advance()` method of your own still works. If you call `do("advance")` on agents that don't all have one, add it to the classes that don't:
+
+```python
+class Rock(Agent):
+    def advance(self):
+        pass
+```
+
+Also remove any call to `super().advance()` in a direct subclass of `Agent`.
+
+- Ref: [PR #5468](https://github.com/mesa/mesa/pull/5468)
+
 ### Portrayal dictionaries removed
 These ways to style a space give a `FutureWarning` in Mesa 3.5 and are now removed:
 
@@ -1773,7 +1803,7 @@ self.schedule.step()
 ```
 With:
 ```python
-for agent_class in self.agent_types:
+for agent_class in list(self.agents_by_type):
     self.agents_by_type[agent_class].shuffle_do("step")
 ```
 
