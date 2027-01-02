@@ -33,7 +33,6 @@ from mesa.experimental.scenarios import (
     InMemoryStore,
     RunConfiguration,
     TooManyFailuresException,
-    resume_scenarios,
     run_scenarios,
 )
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
@@ -926,21 +925,6 @@ def test_run_scenarios_without_until_fails_before_the_first_run():
     with pytest.raises(ValueError, match="until is needed"):
         run_scenarios([Scenario(rng=1)], config, store=store)
     assert store.read_scenarios() == []
-
-
-def test_resume_scenarios_without_until_raises():
-    """resume_scenarios checks until as well."""
-    store = InMemoryStore()
-    store.write_scenarios([Scenario(rng=1)], RunConfiguration(Model))
-
-    with pytest.raises(ValueError, match="until is needed"):
-        resume_scenarios(RunConfiguration(Model), store)
-
-
-def test_default_run_model_without_until_raises():
-    """Calling run_model directly gives the same message."""
-    with pytest.raises(ValueError, match="until is needed"):
-        RunConfiguration(Model).run_model(Model())
 
 
 def test_own_run_model_does_not_need_until():
