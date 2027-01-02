@@ -1,13 +1,13 @@
 import math
-from enum import Enum
+from enum import StrEnum, auto
 
 import mesa
 
 
-class CitizenState(Enum):
-    ACTIVE = 1
-    QUIET = 2
-    ARRESTED = 3
+class CitizenState(StrEnum):
+    ACTIVE = auto()
+    QUIET = auto()
+    ARRESTED = auto()
 
 
 class EpsteinAgent(mesa.discrete_space.CellAgent):
