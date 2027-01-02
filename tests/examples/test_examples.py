@@ -232,6 +232,32 @@ def test_virus_on_network_spreads_from_start_of_tick():
                 assert any(n in infected for n in agent.cell.neighborhood.agents)
 
 
+@pytest.mark.parametrize(
+    ("check", "recovery", "resistance", "expected"),
+    [
+        (0, 1, 1, "Infected"),
+        (1, 0, 1, "Infected"),
+        (1, 1, 0, "Susceptible"),
+        (1, 1, 1, "Resistant"),
+    ],
+)
+def test_virus_on_network_recovery(check, recovery, resistance, expected):
+    """An infected agent must check and recover before it can gain resistance."""
+    scenario = VirusScenario(
+        num_nodes=1,
+        initial_outbreak_size=1,
+        virus_check_frequency=check,
+        recovery_chance=recovery,
+        gain_resistance_chance=resistance,
+        rng=42,
+    )
+    model = VirusOnNetwork(scenario=scenario)
+    model.run_for(1)
+
+    counts = model.datacollector.get_model_vars_dataframe()
+    assert counts[expected].iloc[1] == 1
+
+
 def test_importing_examples_leaves_sys_path_alone(tmp_path):
     """Importing mesa.examples does not add folders to sys.path."""
     code = (
