@@ -133,6 +133,8 @@ grid[3, 4].crop = Crop.POTATOES
 n_potatoes = (grid.crop == Crop.POTATOES).sum()
 ```
 
+A cell gives you the number and not the member of the enum. You can compare it with `==`, but not with `is`. Use `Crop(grid[3, 4].crop)` to get the member, for example for its `name`.
+
 When you add a cell to a `Network`, it gets the default value of each property layer. When you remove one, the cells after it move up, so the `layer_index` of a cell can change. In both cases, the network makes new arrays for its layers. An array that you kept from before then no longer belongs to the network, so use `network.elevation` each time instead of storing it:
 
 ```python
