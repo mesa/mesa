@@ -39,6 +39,7 @@ from mesa.time.events import Schedule, convert_to_schedule
 if TYPE_CHECKING:
     from mesa.experimental.data_collection.baserecorder import BaseRecorder
     from mesa.model import Model
+    from mesa.utils import WeakRef
 
 __all__ = [
     "AgentState",
@@ -550,8 +551,9 @@ class TableState(BaseState):
         self.clear_schedule = clear_schedule
         # The first time of the schedule that model time has not moved past
         self._next_clear = ScheduleTime(0, None)
-        # The recorders, with the name of the dataset, that record every row
-        self._recorded_by: list[tuple[BaseRecorder, str]] = []
+        # The recorders, with the name of the dataset, that record every row. The
+        # references are weak, so a recorder that nobody uses anymore stops.
+        self._recorded_by: list[tuple[WeakRef[BaseRecorder], str]] = []
 
     def add_row(self, row: dict[str, Any]):
         """Add a row to the table.
@@ -631,8 +633,10 @@ class TableState(BaseState):
     def _clear(self, time: float | None = None) -> None:
         """Remove all rows, at the given time of the schedule or else now."""
         if self.rows:
-            for recorder, name in self._recorded_by:
-                recorder._record_before_clear(name, time)
+            for recorder_ref, name in self._recorded_by:
+                recorder = recorder_ref()
+                if recorder is not None:
+                    recorder._record_before_clear(name, time)
         self.rows.clear()
 
     def _collect_columns(self) -> dict[str, Any]:

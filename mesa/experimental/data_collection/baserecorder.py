@@ -46,6 +46,7 @@ from mesa.experimental.data_collection.schedule_times import (
 from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
 from mesa.signals import ModelSignals, ObservableSignals
 from mesa.time.events import Schedule, convert_to_schedule
+from mesa.utils import WeakRef
 
 if TYPE_CHECKING:
     from mesa import Model
@@ -353,7 +354,7 @@ class BaseRecorder(ABC):
             state, schedule, repeat_unchanged, following
         )
         if schedule == "all":
-            state._recorded_by.append((self, name))
+            state._recorded_by.append((WeakRef(self), name))
         return Dataset(self, name)
 
     def _subscribe_to_model(self) -> None:
@@ -372,7 +373,7 @@ class BaseRecorder(ABC):
         self.model.unobserve("model", ModelSignals.RUN_ENDED, self._on_run_ended)
         self.model.unobserve("time", ObservableSignals.CHANGED, self._on_time_changed)
         for name, recording in self._recordings.items():
-            table, entry = recording.state, (self, name)
+            table, entry = recording.state, (WeakRef(self), name)
             if recording.schedule == "all" and entry in table._recorded_by:
                 table._recorded_by.remove(entry)
 

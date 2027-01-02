@@ -2219,6 +2219,18 @@ def test_closed_recorder_leaves_the_table(tmp_path):
     assert pd.read_parquet(tmp_path / "events.parquet")["nr"].to_list() == [1]
 
 
+def test_table_does_not_keep_its_recorder(tmp_path):
+    """A recorder that is replaced stops, as when a notebook cell is run twice."""
+    model = Model()
+    table = model.states.track_table("events", fields="nr", clear_schedule=1)
+    for nr in range(2):
+        recorder = SQLRecorder(model, db_path=tmp_path / "run.db", if_exists="replace")
+        dataset = recorder.record(table, schedule="all")
+        table.add_row({"nr": nr})
+        model.run_for(1)
+    assert dataset.to_pandas()["nr"].to_list() == [1]
+
+
 @pytest.mark.parametrize("attempts", [3, None])
 def test_parquet_recorder_waits_for_a_file_that_is_being_read(
     tmp_path, monkeypatch, attempts
