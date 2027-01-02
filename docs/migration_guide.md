@@ -135,6 +135,8 @@ from mesa.signals import Observable
 
 In `notify`, `observable` is now `observable_name`. This argument and `signal_type` can only be given by position, so your own data can also use these names. In `emit`, `signal_to_emit` is now `signal_type`.
 
+`notify` and `unobserve` now raise a `ValueError` for a name or signal type that the class doesn't have. Declare the signals that you send with `notify` in `emitted_signals`.
+
 - Ref: [PR #5480](https://github.com/mesa/mesa/pull/5480)
 
 ### `Scenario` moved to `mesa.scenarios`

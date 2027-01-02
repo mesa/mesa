@@ -274,7 +274,20 @@ class Observable(BaseObservable):
 
         send_notify = False
         old_value = None
-        if instance._has_subscribers(self.public_name, ObservableSignals.CHANGED):
+        try:
+            has_subscribers = instance._has_subscribers(
+                self.public_name, ObservableSignals.CHANGED
+            )
+        except AttributeError:
+            # Checked here and not when the class is defined, because a mixin with
+            # an Observable doesn't have to be a HasEmitters itself
+            if isinstance(instance, HasEmitters):
+                raise
+            raise TypeError(
+                f"{type(instance).__name__} has the Observable "
+                f"{self.public_name!r}, so it must also inherit from HasEmitters"
+            ) from None
+        if has_subscribers:
             fallback = (
                 None if self.fallback_value is _NO_FALLBACK else self.fallback_value
             )
@@ -932,22 +945,13 @@ class HasEmitters:
         handler: Callable,
     ):
         """Shared logic to validate and unregister an observer from a dictionary."""
-        names = cls._process_name(observable_name)
-        target_signals = cls._process_signal_type(signal_type)
         handler_key = _handler_key(handler)
-
-        for name in names:
-            current_signals = (
-                target_signals if target_signals is not None else cls.observables[name]
-            )
-
-            for st in current_signals:
-                key = (name, st)
-                handlers = subs_dict.get(key)
-                if handlers is not None:
-                    handlers.pop(handler_key, None)
-                    if not handlers:
-                        del subs_dict[key]
+        for key in cls._subscription_keys(observable_name, signal_type):
+            handlers = subs_dict.get(key)
+            if handlers is not None:
+                handlers.pop(handler_key, None)
+                if not handlers:
+                    del subs_dict[key]
 
     def unobserve(
         self,
@@ -961,6 +965,11 @@ class HasEmitters:
             observable_name: name of the Observable to unsubscribe from
             signal_type: the type of signal on the Observable to unsubscribe to
             handler: the handler that is unsubscribing
+
+        Raises:
+            ValueError: if the Observable <name> is not registered, or if it does
+                not emit the given signal_type. A handler that isn't subscribed is
+                not an error.
 
         """
         self._unregister_observer(
@@ -1036,7 +1045,16 @@ class HasEmitters:
             signal_type: the type of signal to emit
             kwargs: additional keyword arguments to include in the signal, under any name
 
+        Raises:
+            ValueError: if the class doesn't declare this signal
+
         """
+        if signal_type not in self.observables.get(observable_name, ()):
+            raise ValueError(
+                f"{type(self).__name__} doesn't declare the signal {signal_type!r} "
+                f"for {observable_name!r}. Add it to emitted_signals to send it."
+            )
+
         if self._suppress:
             return
 
@@ -1294,6 +1312,43 @@ class HasEmitters:
             return tuple(signal_type)
 
     @classmethod
+    def _subscription_keys(
+        cls, observable_name: ObservableName, signal_type: SignalSpec
+    ) -> list[tuple[str, SignalType]]:
+        """Return the (name, signal type) pairs to subscribe to or unsubscribe from.
+
+        Raises:
+            ValueError: if a name is not registered or doesn't emit a signal type
+        """
+        names = cls._process_name(observable_name)
+        target_signals = cls._process_signal_type(signal_type)
+
+        keys = []
+        for name in names:
+            if name not in cls.observables:
+                raise ValueError(
+                    f"{cls.__name__} has no Observable or emitter {name!r}"
+                )
+
+            current_signals = (
+                target_signals if target_signals is not None else cls.observables[name]
+            )
+            if observable_name is ALL:
+                # ALL also covers emitters, which send their own signal types
+                current_signals = [
+                    st for st in current_signals if st in cls.observables[name]
+                ]
+
+            for st in current_signals:
+                if st not in cls.observables[name]:
+                    raise ValueError(f"Signal {st} not supported by {name}")
+            keys.extend((name, st) for st in current_signals)
+
+        if observable_name is ALL and names and not keys:
+            raise ValueError(f"Signal {signal_type} not supported by any Observable")
+        return keys
+
+    @classmethod
     def observe_class(
         cls,
         observable_name: ObservableName,
@@ -1344,33 +1399,8 @@ class HasEmitters:
         """Shared logic to validate and register an observer reference to a dictionary."""
         if handler_ref() is None:
             raise ValueError(_DEAD_HANDLER_MESSAGE)
-        names = cls._process_name(observable_name)
-        target_signals = cls._process_signal_type(signal_type)
-
-        # Check every name before subscribing, so an error leaves no subscriptions
-        keys = []
-        for name in names:
-            if name not in cls.observables:
-                raise ValueError(
-                    f"you are trying to subscribe to {name}, but this Observable is not known"
-                )
-
-            current_signals = (
-                target_signals if target_signals is not None else cls.observables[name]
-            )
-            if observable_name is ALL:
-                # ALL also covers emitters, which send their own signal types
-                current_signals = [
-                    st for st in current_signals if st in cls.observables[name]
-                ]
-
-            for st in current_signals:
-                if st not in cls.observables[name]:
-                    raise ValueError(f"Signal {st} not supported by {name}")
-            keys.extend((name, st) for st in current_signals)
-
-        if observable_name is ALL and names and not keys:
-            raise ValueError(f"Signal {signal_type} not supported by any Observable")
+        # All keys are checked first, so an error leaves no subscriptions
+        keys = cls._subscription_keys(observable_name, signal_type)
         # Subscribing a handler again keeps one subscription, so it is called once.
         # An entry whose handler is gone is replaced, as its key may be reused. It
         # is deleted first, because a dict keeps a reassigned key in its old place,

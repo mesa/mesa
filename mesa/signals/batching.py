@@ -239,10 +239,10 @@ class _BatchContext:
             value = self._captured_values.get(name, None)
 
             # A plain string is replaced by the declared member with the same
-            # value, so it is aggregated the same way. A signal type that isn't
-            # declared stays a string.
+            # value, so it is aggregated the same way. It stays a string if it was
+            # also declared as one.
             if not isinstance(signal_type, SignalType):
-                for member in type(self.instance).observables.get(name, ()):
+                for member in type(self.instance).observables[name]:
                     if member == signal_type:
                         signal_type = member
                         break
