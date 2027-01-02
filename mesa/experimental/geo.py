@@ -18,6 +18,8 @@ where it is with locations, as in any other model::
 Which one to use:
 
 - ``PolygonSpace``: polygons that agents are in, such as districts.
+- ``Raster``: values that agents look up at a point, such as elevation. Use
+  ``Raster.to_grid`` if agents live in its cells.
 
 Reproject data when you load it: all spaces of a model that belong together need the
 same coordinate reference system (CRS), in a unit you can measure distances in, such
@@ -27,7 +29,7 @@ different ``crs``.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from random import Random
 from typing import TYPE_CHECKING, Any
 
@@ -39,7 +41,7 @@ try:
 except ImportError as e:  # pragma: no cover
     raise ImportError("mesa.experimental.geo needs: pip install mesa[geo]") from e
 
-from mesa.discrete_space import Cell
+from mesa.discrete_space import Cell, Grid, OrthogonalMooreGrid
 from mesa.discrete_space.discrete_space import DiscreteSpace
 from mesa.exceptions import SpaceException
 
@@ -48,7 +50,7 @@ if TYPE_CHECKING:
     from shapely import Geometry
 
 
-__all__ = ["PolygonCell", "PolygonSpace"]
+__all__ = ["PolygonCell", "PolygonSpace", "Raster"]
 
 
 class PolygonCell(Cell):
@@ -263,3 +265,130 @@ class PolygonSpace(DiscreteSpace[PolygonCell]):
     def remove_cell(self, cell: PolygonCell) -> None:
         """Not supported: the regions are fixed."""
         raise SpaceException("The regions of a PolygonSpace can't change.")
+
+
+class Raster:
+    """Values on a regular grid that are looked up by position.
+
+    A raster has no cells and no agents, so it can have many millions of values. To
+    let agents live in the cells, use ``to_grid``.
+
+    ``raster["elevation"]`` is a NumPy array indexed ``[x, y]`` from the lower left,
+    like the property layers of a grid. Change it in place.
+
+    Attributes:
+        layers (dict[str, np.ndarray]): the arrays by name
+        origin (np.ndarray): the position of the lower left corner
+        cell_size (np.ndarray): the width and height of a cell
+        crs: the coordinate reference system
+    """
+
+    def __init__(
+        self,
+        layers: Mapping[str, np.ndarray],
+        *,
+        origin: ArrayLike = (0, 0),
+        cell_size: ArrayLike = (1, 1),
+        crs: Any = None,
+    ) -> None:
+        """Create a raster from arrays indexed ``[x, y]`` from the lower left."""
+        self.layers = dict(layers)
+        shapes = {array.shape for array in self.layers.values()}
+        if len(shapes) != 1 or len(shape := shapes.pop()) != 2:
+            raise ValueError("A raster needs 2D arrays, all of the same shape.")
+        self.shape: tuple[int, int] = shape
+        self.origin = np.array(origin, dtype=float)
+        self.cell_size = np.array(cell_size, dtype=float)
+        self.crs = crs
+
+    @classmethod
+    def from_dataset(
+        cls, dataset, *names: str, fill: float | None = None, crs: Any = None
+    ) -> Raster:
+        """Read all bands of an open rasterio dataset.
+
+        Args:
+            dataset: the result of ``rasterio.open``. Reproject or resample it
+                there, for example with a ``WarpedVRT``.
+            *names: a name for each band
+            fill: the value to use where the file has none. By default that is NaN
+                for floats. Integers have no NaN, so they need a ``fill``.
+            crs: the coordinate reference system, for a file that doesn't have one
+
+        Raises:
+            ValueError: if the number of names isn't the number of bands, if the
+                raster is rotated, if ``crs`` contradicts the file, or if a band of
+                integers has missing values and there is no ``fill``
+        """
+        if len(names) != dataset.count:
+            raise ValueError(f"Got {len(names)} names for {dataset.count} bands.")
+        if crs is not None and dataset.crs is not None and dataset.crs != crs:
+            raise ValueError(
+                f"The file is in {dataset.crs}, not in {crs}. crs only names the CRS "
+                "of a file that has none, it doesn't reproject."
+            )
+        t = dataset.transform
+        if t.b or t.d or t.a <= 0 or t.e >= 0:
+            raise ValueError(
+                "The raster is rotated or flipped. Warp it north-up first."
+            )
+        layers = {}
+        for band, name in enumerate(names, start=1):
+            values = dataset.read(band, masked=True)
+            if np.ma.is_masked(values):
+                if fill is None and not np.issubdtype(values.dtype, np.floating):
+                    raise ValueError(
+                        f"Band {name!r} has missing values, and integers have no NaN. "
+                        "Choose a value for them with fill, one that no band uses."
+                    )
+                values = values.filled(np.nan if fill is None else fill)
+            # From rows, top to bottom, to [x, y] from the lower left
+            layers[name] = np.array(np.asarray(values)[::-1].T)
+        return cls(
+            layers,
+            origin=(t.c, t.f + t.e * dataset.height),
+            cell_size=(t.a, -t.e),
+            crs=dataset.crs if crs is None else crs,
+        )
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        """Return the array of a layer."""
+        return self.layers[name]
+
+    @property
+    def bounds(self) -> np.ndarray:
+        """The lower and upper bound along x and y, as ContinuousSpace takes them."""
+        upper = self.origin + self.cell_size * self.shape
+        return np.stack([self.origin, upper], axis=1)
+
+    def sample(self, name: str, points: ArrayLike):
+        """Return the value of a layer at a point, or at each row of an array.
+
+        Raises:
+            ValueError: if a point is outside the raster
+        """
+        points = np.asarray(points, dtype=float)
+        # The same tolerance as Grid.find_nearest_cell, so both give the same cell
+        index = (points - self.origin) / self.cell_size + 1e-9
+        upper = self.bounds[:, 1] + 1e-9 * self.cell_size
+        if not ((index >= 0) & (points <= upper)).all():
+            raise ValueError("A point is outside the raster.")
+        # The upper edge belongs to the last cell, as in a grid
+        index = np.minimum(index.astype(np.intp), np.subtract(self.shape, 1))
+        return self.layers[name][index[..., 0], index[..., 1]]
+
+    def to_grid(self, grid_klass: type[Grid] = OrthogonalMooreGrid, **kwargs) -> Grid:
+        """Return a grid with a cell for each value, for agents to live in.
+
+        The layers are copied to property layers of the grid.
+        """
+        grid = grid_klass(
+            self.shape,
+            cell_size=self.cell_size,
+            origin=self.origin,
+            crs=self.crs,
+            **kwargs,
+        )
+        for name, array in self.layers.items():
+            grid.add_property_layer(name, array)
+        return grid

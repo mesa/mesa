@@ -52,6 +52,7 @@ all = ["mesa[network,viz,geo,dev,examples,docs]"]
 network = [
   "networkx",
 ]
+# Rasters are read from an open rasterio dataset, so rasterio is up to the user
 geo = [
   "geopandas",
   "shapely>=2.1",
@@ -67,6 +68,7 @@ viz = [
 # Dev and CI stuff
 dev = [
   "mesa[rec,geo]",
+  "rasterio",  # to test rasters
   "ruff",
   "pytest",
   "pytest-cov",
