@@ -374,12 +374,14 @@ def test_agents_by_type():
     model = Model()
     flock = model.agents_by_type[Sheep]
     assert len(flock) == 0
+    assert model.agent_types == []
     with pytest.raises(KeyError):
         model.agents_by_type["Sheep"]
 
     wolf = Wolf(model)
     sheep = Sheep(model)
     assert model.agents_by_type[Sheep] is flock
+    assert model.agent_types == [Wolf, Sheep]
     assert model.agents_by_type[Wolf] == AgentSet([wolf], random=model.random)
     assert model.agents_by_type[Sheep] == AgentSet([sheep], random=model.random)
 

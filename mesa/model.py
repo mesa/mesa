@@ -47,19 +47,31 @@ _STATES_MESSAGE = (
 class _AgentsByType(dict):
     """The agents of a model by their class, with an empty set for a class without agents.
 
-    The set is stored when it is asked for, so agents that come later are added to it.
+    An empty set waits outside the dict until the first agent of its class is made.
+    Asking for a class thus doesn't change the order of the classes, which can decide
+    who acts first.
     """
 
     def __init__(self, random: random.Random) -> None:
         super().__init__()
         self._random = random
+        self._waiting: dict[type[Agent], _HardKeyAgentSet] = {}
 
     def __missing__(self, agent_type: type[Agent]) -> _HardKeyAgentSet:
-        """Add an empty set for an agent class."""
+        """Return an empty set for an agent class, the same one each time."""
         if not (isinstance(agent_type, type) and issubclass(agent_type, Agent)):
             raise KeyError(agent_type)
-        self[agent_type] = agents = _HardKeyAgentSet([], random=self._random)
-        return agents
+        if agent_type not in self._waiting:
+            self._waiting[agent_type] = _HardKeyAgentSet([], random=self._random)
+        return self._waiting[agent_type]
+
+    def add(self, agent: Agent) -> None:
+        """Add an agent to the set of its class."""
+        agent_type = type(agent)
+        if agent_type not in self:
+            self[agent_type] = self[agent_type]
+            del self._waiting[agent_type]
+        self[agent_type]._add(agent)
 
 
 class _ModelTime(Observable):
@@ -255,9 +267,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.step = self._called_step
 
         # setup agent registration data structures
-        self._agents_by_type: dict[type[A], _HardKeyAgentSet[A]] = _AgentsByType(
-            self.random
-        )
+        self._agents_by_type = _AgentsByType(self.random)
         self._all_agents: _HardKeyAgentSet[A] = _HardKeyAgentSet(
             [], random=self.random
         )  # an agenset with all agents
@@ -535,7 +545,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.agent_id_counter += 1
         self._all_agents._add(agent)
 
-        self._agents_by_type[type(agent)]._add(agent)
+        self._agents_by_type.add(agent)
 
         if _mesa_logger.isEnabledFor(logging.DEBUG):
             _mesa_logger.debug(
