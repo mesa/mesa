@@ -462,6 +462,7 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     model.active = True
     model.count = 1
     model.color = Color.RED
+    model.letter, model.level = Letter.A, Level.HIGH
     kwargs = (
         {"output_dir": tmp_path}
         if recorder_class in (JSONRecorder, ParquetRecorder)
@@ -471,9 +472,8 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     recorder.record(
         model.states.track_agents(model.agents, "people", fields="vaccinated")
     )
-    recorder.record(
-        model.states.track_model("summary", fields=["active", "count", "color"])
-    )
+    fields = ["active", "count", "color", "letter", "level"]
+    recorder.record(model.states.track_model("summary", fields=fields))
     model.run_for(1)
     model.active = False
     model.count = None
@@ -486,13 +486,15 @@ def test_every_recorder_returns_the_same_frame(recorder_class, tmp_path):
     assert len(people[people["vaccinated"]]) == 3
 
     summary = recorder.datasets["summary"].to_pandas()
-    assert list(summary.columns) == ["time", "active", "count", "color"]
+    assert list(summary.columns) == ["time", *fields]
     assert pd.api.types.is_bool_dtype(summary["active"])
     assert summary["active"].tolist() == [True, False, False]
     # The snapshot at time 1 is taken again when the second run starts.
     assert summary["count"].iloc[0] == 1
     assert summary["count"].iloc[1:].isna().all()
     assert summary["color"].tolist() == ["RED"] * 3
+    assert (summary["letter"] == Letter.A).all()
+    assert (summary["level"] == Level.HIGH).all()
     if recorder_class is SQLRecorder:
         recorder.conn.close()
 

@@ -1,12 +1,12 @@
-from enum import Enum
+from enum import StrEnum, auto
 
 from mesa.discrete_space import FixedAgent
 
 
-class State(Enum):
-    SUSCEPTIBLE = 0
-    INFECTED = 1
-    RESISTANT = 2
+class State(StrEnum):
+    SUSCEPTIBLE = auto()
+    INFECTED = auto()
+    RESISTANT = auto()
 
 
 class VirusAgent(FixedAgent):
