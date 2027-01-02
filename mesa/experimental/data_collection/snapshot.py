@@ -134,14 +134,16 @@ def to_arrow_schema(
 
     fields = []
     for name in columns:
+        arrow_type = pa.null()
+        if name in given:
+            try:
+                arrow_type = to_arrow_type(given[name])
+            except TypeError as error:
+                raise TypeError(f"column '{name}': {error}") from None
         if name in fixed:
+            if name in given and arrow_type != fixed[name]:
+                raise ValueError(f"column '{name}' is always of type {fixed[name]}")
             arrow_type = fixed[name]
-            if name in given and to_arrow_type(given[name]) != arrow_type:
-                raise ValueError(f"column '{name}' is always of type {arrow_type}")
-        elif name in given:
-            arrow_type = to_arrow_type(given[name])
-        else:
-            arrow_type = pa.null()
         fields.append(pa.field(name, arrow_type))
     return pa.schema(fields)
 
