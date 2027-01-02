@@ -8,6 +8,22 @@ Mesa 4.0 removes several APIs from Mesa 3.x: [Simulator classes](#simulator-clas
 
 Install the 4.0 pre-release with `pip install -U --pre "mesa[rec]"` — plain `pip install -U "mesa[rec]"` (no `--pre`) resolves to the latest stable release instead, which is still Mesa 3.5.
 
+### `agents_by_type` gives an empty set for a type without agents
+`model.agents_by_type[Sheep]` no longer raises a `KeyError` if the model has no sheep yet. It gives an empty `AgentSet`, and sheep that you make later are added to it. So you don't have to check first whether there are any:
+
+```python
+# Old
+if Sheep in model.agents_by_type:
+    model.agents_by_type[Sheep].shuffle_do("step")
+
+# New
+model.agents_by_type[Sheep].shuffle_do("step")
+```
+
+**A parent class doesn't give an error anymore either.** Agents are only listed under their own class. If all your animals are sheep or wolves, `model.agents_by_type[Animal]` is empty, and `model.agents_by_type[Animal].shuffle_do("step")` does nothing. Use `model.agents.select(agent_type=Animal)` to get all animals.
+
+- Ref: [PR #5507](https://github.com/mesa/mesa/pull/5507)
+
 ### `AgentSet.sort` sorts from low to high by default
 `sort` now has `ascending=True` as its default, like `sorted` in Python and `sort_values` in pandas. It used to sort from high to low. **Code that doesn't pass `ascending` gets the opposite order, without an error.** Add `ascending=False` to keep the old order:
 
