@@ -7,6 +7,8 @@ model
 agent
 agentset
 time
+scenarios
+signals
 discrete_space
 datacollection
 visualization

@@ -6,7 +6,7 @@ import mesa
 from mesa import Model
 from mesa.discrete_space import CellCollection, Network
 from mesa.examples.basic.virus_on_network.agents import State, VirusAgent
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 def number_state(model, state):
@@ -69,7 +69,9 @@ class VirusOnNetwork(Model):
 
         self.initial_outbreak_size = min(scenario.initial_outbreak_size, num_nodes)
 
-        self.states.track_model("infection", ["infected", "susceptible", "resistant"])
+        self.states.track_model(
+            "infection", fields=["infected", "susceptible", "resistant"]
+        )
         self.datacollector = mesa.DataCollector(
             {
                 "Infected": number_infected,

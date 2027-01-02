@@ -27,7 +27,7 @@ import logging
 import math
 import warnings
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from enum import IntEnum, auto
 from heapq import heapify, heappop, heappush, nsmallest
 from numbers import Real
@@ -340,6 +340,7 @@ class Schedule:
     """
 
     interval: float | int | Callable[[Model, float], float | int] = 1.0
+    _: KW_ONLY
     start: float | None = None
     end: float | None = None
     count: int | None = None

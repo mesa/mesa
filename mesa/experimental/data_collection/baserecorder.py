@@ -44,7 +44,7 @@ from mesa.experimental.data_collection.schedule_times import (
     start_schedule,
 )
 from mesa.experimental.data_collection.snapshot import TIME_FIELD, Snapshot
-from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.signals import ModelSignals, ObservableSignals
 from mesa.time.events import Schedule, convert_to_schedule
 
 if TYPE_CHECKING:

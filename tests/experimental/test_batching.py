@@ -7,19 +7,21 @@ import pytest
 
 from mesa import Model
 from mesa.experimental.data_collection import Recorder
-from mesa.experimental.mesa_signals import (
-    ALL,
-    HasEmitters,
+from mesa.experimental.signals import (
     ListSignals,
-    Observable,
     ObservableList,
-    ObservableSignals,
-    SignalType,
     aggregate,
     computed_property,
 )
-from mesa.experimental.mesa_signals.batching import _BatchContext
-from mesa.experimental.mesa_signals.signals_util import Message
+from mesa.signals import (
+    ALL,
+    HasEmitters,
+    Observable,
+    ObservableSignals,
+    SignalType,
+)
+from mesa.signals.batching import _BatchContext
+from mesa.signals.signals_util import Message
 
 
 class MyObj(HasEmitters):  # noqa: D101
@@ -895,7 +897,7 @@ def test_batch_flush_handler_runs_model_without_missing_recorder_times():
         def __init__(self):
             super().__init__()
             self.recorder = Recorder(self)
-            self.recorder.record(self.states.track_model("model_data", "x"))
+            self.recorder.record(self.states.track_model("model_data", fields="x"))
 
     model = TrackedModel()
 

@@ -333,7 +333,10 @@ def test_layers_follow_the_cells(kind):
     original = SPACES[kind]()
     original.create_property_layer("sugar", default_value=2, dtype=int)
     original.add_property_layer(
-        "name", np.array(["p", "q", "r", "s"], dtype=object), True, default_value="?"
+        "name",
+        np.array(["p", "q", "r", "s"], dtype=object),
+        read_only=True,
+        default_value="?",
     )
     original.sugar[:] = [1, 7, 3, 9]
 

@@ -5,7 +5,7 @@ import numpy as np
 import mesa
 from mesa.discrete_space import OrthogonalVonNeumannGrid
 from mesa.examples.advanced.sugarscape_g1mt.agents import Trader
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 # Helper Functions
@@ -67,7 +67,7 @@ class SugarscapeG1mt(mesa.Model):
         self.grid = OrthogonalVonNeumannGrid(
             (self.width, self.height), torus=False, random=self.random
         )
-        self.states.track_model("market", ["price", "price_spread", "n_traders"])
+        self.states.track_model("market", fields=["price", "price_spread", "n_traders"])
         # initiate datacollector
         self.datacollector = mesa.DataCollector(
             model_reporters={
@@ -90,7 +90,7 @@ class SugarscapeG1mt(mesa.Model):
         Trader.create_agents(
             self,
             self.scenario.initial_population,
-            self.random.sample(self.grid.all_cells.cells, k=n),
+            self.random.sample(self.grid.all_cells, k=n),
             sugar=self.rng.integers(
                 self.scenario.endowment_min,
                 self.scenario.endowment_max,
@@ -122,6 +122,9 @@ class SugarscapeG1mt(mesa.Model):
                 endpoint=True,
             ),
         )
+
+        # Collect initial data
+        self.datacollector.collect(self)
 
     def step(self):
         """

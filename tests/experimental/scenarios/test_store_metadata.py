@@ -13,7 +13,6 @@ from enum import Enum, IntEnum, StrEnum
 import numpy as np
 import pytest
 
-from mesa.experimental.scenarios import Scenario
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.store import RunId, Status
 from mesa.experimental.scenarios.store_metadata import (
@@ -31,6 +30,7 @@ from mesa.experimental.scenarios.store_metadata import (
     write_scenarios_manifest,
     write_store_manifest,
 )
+from mesa.scenarios import Scenario
 
 
 def _git_available() -> bool:

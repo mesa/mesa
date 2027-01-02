@@ -16,7 +16,7 @@ def test_plot_matplotlib_post_process_can_change_x_axis():
     """post_process runs after the default x label and ticks, so it can change them."""
     model = Model(rng=42)
     model.value = 1
-    model.states.track_model("count", "value")
+    model.states.track_model("count", fields="value")
 
     axes = []
     every_five_steps = MultipleLocator(5)
@@ -49,7 +49,7 @@ def test_plot_matplotlib_uses_integer_ticks_before_the_first_step():
     """At the start of a run, time 0 is the only label on the x axis."""
     model = Model(rng=42)
     model.value = 1
-    model.states.track_model("count", "value")
+    model.states.track_model("count", fields="value")
 
     axes = []
     solara.render(
@@ -67,7 +67,7 @@ class _Counter(Model):
     def __init__(self, rng=None):
         super().__init__(rng=rng)
         self.value = 0.0
-        self.states.track_model("count", "value")
+        self.states.track_model("count", fields="value")
         self.schedule_event(self.add_half, at=1.5)
         self.schedule_event(self.add_half, at=2, priority=Priority.LOW)
 

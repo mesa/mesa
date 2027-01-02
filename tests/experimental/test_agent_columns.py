@@ -116,7 +116,7 @@ def test_subclass_agents_are_included():
 
     # each exact class has its own rows in the model
     assert set(model.agent_tables._by_class) == {Cow, Calf, Bull}
-    assert sorted(_rows(model, Bull).columns) == ["energy", "strength"]
+    assert list(_rows(model, Bull).columns) == ["energy", "strength", "unique_id"]
 
     assert cows._attributes == ["energy"]
     assert cows.active_agents == [cow, calf, bull]
@@ -140,7 +140,7 @@ def test_subclass_agents_are_included():
     with pytest.raises(
         ValueError, match="'strength' not declared as AgentColumn on Cow"
     ):
-        model.states.track_agents_numpy(Cow, "strength", "strength")
+        model.states.track_agents_numpy(Cow, "strength", fields="strength")
 
 
 def test_value_set_before_super_init():
@@ -214,7 +214,7 @@ def test_remove_all_agents_and_registry_close_keep_values():
     # agents still in the model keep their rows, so a state created after
     # closing includes them together with new agents
     late = _Forager(model, 9.0, 1.0)
-    again = model.states.track_agents_numpy(_Forager, "again", "energy")
+    again = model.states.track_agents_numpy(_Forager, "again", fields="energy")
     assert model.agent_tables[_Forager]["energy"].tolist() == [5.0, 5.0, 9.0]
     assert again.active_agents == [*survivors, late]
 
@@ -465,7 +465,7 @@ def test_class_without_columns_is_never_patched():
         match="'energy' not declared as AgentColumn on Cow; declare it in the "
         "class body, for example `energy = AgentColumn\\(float\\)`",
     ):
-        model.states.track_agents_numpy(Cow, "cows", "energy")
+        model.states.track_agents_numpy(Cow, "cows", fields="energy")
 
     assert Cow.__dict__["energy"] is user_property
     assert Cow._mesa_has_columns is False
@@ -480,7 +480,7 @@ def test_class_without_columns_is_never_patched():
 def test_table_grows_and_keeps_integer_ids():
     """The table grows past its first capacity with ids staying integers."""
     model = Model(rng=1)
-    state = model.states.track_agents_numpy(_Forager, "foragers", "energy")
+    state = model.states.track_agents_numpy(_Forager, "foragers", fields="energy")
     agents = [_Forager(model, float(i)) for i in range(250)]
     table = model.agent_tables[_Forager]
 
@@ -516,7 +516,7 @@ def test_bad_default_and_removed_arguments():
         match=r"track_agents_numpy\(\) no longer takes dtype and n: the dtype is "
         r"declared with each attribute on the agent class",
     ):
-        model.states.track_agents_numpy(_Forager, "x", "energy", n=10, dtype=int)
+        model.states.track_agents_numpy(_Forager, "x", fields="energy", n=10, dtype=int)
     # a keyword it never took is not reported as one that was removed
     with pytest.raises(
         TypeError,
@@ -639,7 +639,7 @@ def test_column_on_a_mixin_listed_after_agent():
     Rock(model)
     assert set(model.agent_tables._by_class) == {Sheep, Lamb, Wolf}
 
-    state = model.states.track_agents_numpy(Sheep, "sheep", "energy")
+    state = model.states.track_agents_numpy(Sheep, "sheep", fields="energy")
     assert state.active_agents == [sheep, lamb]
     _write(model.agent_tables[Sheep], "energy", 9.0)
     assert (sheep.energy, lamb.energy, wolf.energy) == (9.0, 9.0, 5.0)
@@ -954,7 +954,7 @@ def test_removing_a_copy_of_an_agent_leaves_the_table_alone():
     """copy.copy(agent) shares the agent's row; removing the copy keeps the row."""
     model = Model(rng=1)
     agents = [_Forager(model, float(i)) for i in range(4)]
-    state = model.states.track_agents_numpy(_Forager, "foragers", "energy")
+    state = model.states.track_agents_numpy(_Forager, "foragers", fields="energy")
 
     twin = copy.copy(agents[1])
     twin.remove()
@@ -1536,13 +1536,15 @@ def test_read_columns_uses_the_arrays():
     fields = ["energy", "wealth", "arrows", "unique_id"]
 
     columns = _read_columns([hunters[1], foragers[2], hunters[0]], fields)
-    assert list(columns) == ["energy", "wealth"]
+    assert list(columns) == ["energy", "wealth", "unique_id"]
     assert columns["energy"].dtype == np.float64
     assert columns["energy"].tolist() == [8.0, 2.0, 7.0]
+    assert columns["unique_id"].tolist() == [5, 3, 4]
 
-    assert list(_read_columns(hunters, fields)) == ["energy", "wealth", "arrows"]
+    assert list(_read_columns(hunters, fields)) == fields
     # Robot has another dtype for energy
-    assert list(_read_columns([*foragers, Robot(model)], fields)) == ["wealth"]
+    robot = Robot(model)
+    assert list(_read_columns([*foragers, robot], fields)) == ["wealth", "unique_id"]
     assert _read_columns([*foragers, Agent(model)], fields) == {}
     assert _read_columns([], fields) == {}
     foragers[0].remove()  # it no longer has a row

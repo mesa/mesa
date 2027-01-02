@@ -70,6 +70,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
 
     def __init__(
         self,
+        *,
         capacity: int | np.integer | None = None,
         cell_klass: type[T] = Cell,
         random: Random | None = None,
@@ -153,8 +154,9 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Add a connection between the two cells, in both directions.
 
         Note:
-            This clears the cached neighborhoods of all cells in the space, and each is
-            built again when it is next used.
+            This clears the direct (radius=1) cached neighborhoods of the affected
+            cells and any cached multi-hop (radius > 1) neighborhoods in the space,
+            and each is built again when it is next used.
 
         Raises:
             ValueError: If one of the cells is not in this space, or if they are the
@@ -187,8 +189,9 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Remove the connection between the two cells, in both directions.
 
         Note:
-            This clears the cached neighborhoods of all cells in the space, and each is
-            built again when it is next used.
+            This clears the direct (radius=1) cached neighborhoods of the affected
+            cells and any cached multi-hop (radius > 1) neighborhoods in the space,
+            and each is built again when it is next used.
 
         Raises:
             ValueError: If one of the cells is not in this space.
@@ -208,6 +211,12 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
 
     def __iter__(self):  # noqa
         return iter(self._cells.values())
+
+    def __contains__(self, item: T | tuple[int, ...]) -> bool:
+        """Check if a cell, or a cell with this coordinate, is in the space."""
+        if isinstance(item, Cell):
+            return self._cells.get(item.coordinate) is item
+        return item in self._cells
 
     def __getitem__(self, key: tuple[int, ...]) -> T:  # noqa: D105
         try:

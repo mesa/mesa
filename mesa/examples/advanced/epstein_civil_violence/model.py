@@ -7,7 +7,7 @@ from mesa.examples.advanced.epstein_civil_violence.agents import (
     CitizenState,
     Cop,
 )
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 # Define a typed scenario subclass with defaults
@@ -72,7 +72,9 @@ class EpsteinCivilViolence(mesa.Model):
             "jail_sentence": lambda a: getattr(a, "jail_sentence", None),
             "arrest_probability": lambda a: getattr(a, "arrest_probability", None),
         }
-        self.states.track_model("citizens", [state.name for state in CitizenState])
+        self.states.track_model(
+            "citizens", fields=[state.name for state in CitizenState]
+        )
         self.datacollector = mesa.DataCollector(
             model_reporters=model_reporters, agent_reporters=agent_reporters
         )

@@ -2,7 +2,7 @@ from mesa import Model
 from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.basic.schelling.agents import SchellingAgent
-from mesa.experimental.scenarios import Scenario
+from mesa.scenarios import Scenario
 
 
 class SchellingScenario(Scenario):
@@ -50,7 +50,7 @@ class Schelling(Model):
         self.happy = 0
 
         # Set up data collection
-        self.states.track_model("segregation", ["pct_similar", "pct_happy"])
+        self.states.track_model("segregation", fields=["pct_similar", "pct_happy"])
         self.datacollector = DataCollector(
             model_reporters={
                 "happy": "happy",

@@ -59,6 +59,7 @@ class GridCell(Cell):
     def __init__(
         self,
         coordinate: Coordinate,
+        *,
         position: np.ndarray | None = None,
         capacity: int | None = None,
         random: Random | None = None,
@@ -73,7 +74,9 @@ class GridCell(Cell):
             random: the random number generator to use
 
         """
-        super().__init__(coordinate, position, capacity, random)
+        super().__init__(
+            coordinate, position=position, capacity=capacity, random=random
+        )
         self._directions: dict[Coordinate, Cell] | None = None
 
     @property
@@ -143,8 +146,9 @@ class GridCell(Cell):
     def _clear_cache(self) -> None:
         """Also reset the directions, as they follow from the connections."""
         self._directions = None
+        self._neighborhood_radius1 = None
         # Checked here as well, since this runs for every connection of a new grid
-        if self._cells_with_cache:
+        if self._neighborhood_cache or self._cells_with_cache:
             super()._clear_cache()
 
 
@@ -185,6 +189,7 @@ class Grid(DiscreteSpace[T]):
     def __init__(
         self,
         dimensions: Sequence[int],
+        *,
         torus: bool = False,
         capacity: int | None = None,
         random: Random | None = None,
@@ -628,6 +633,7 @@ class HexGrid(Grid[T]):
     def __init__(
         self,
         dimensions: Sequence[int],
+        *,
         torus: bool = False,
         capacity: int | None = None,
         random: Random | None = None,
