@@ -363,7 +363,7 @@ def test_reusing_a_generator_or_scenario_gives_the_same_draws():
 
 
 def test_agents_by_type():
-    """A type stays listed, with an empty set, after its last agent is removed."""
+    """A type without agents gives an empty set, which fills when agents are made."""
 
     class Wolf(Agent):
         pass
@@ -372,8 +372,14 @@ def test_agents_by_type():
         pass
 
     model = Model()
+    flock = model.agents_by_type[Sheep]
+    assert len(flock) == 0
+    with pytest.raises(KeyError):
+        model.agents_by_type["Sheep"]
+
     wolf = Wolf(model)
     sheep = Sheep(model)
+    assert model.agents_by_type[Sheep] is flock
     assert model.agents_by_type[Wolf] == AgentSet([wolf], random=model.random)
     assert model.agents_by_type[Sheep] == AgentSet([sheep], random=model.random)
 

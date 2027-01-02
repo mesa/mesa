@@ -44,6 +44,24 @@ _STATES_MESSAGE = (
 )
 
 
+class _AgentsByType(dict):
+    """The agents of a model by their class, with an empty set for a class without agents.
+
+    The set is stored when it is asked for, so agents that come later are added to it.
+    """
+
+    def __init__(self, random: random.Random) -> None:
+        super().__init__()
+        self._random = random
+
+    def __missing__(self, agent_type: type[Agent]) -> _HardKeyAgentSet:
+        """Add an empty set for an agent class."""
+        if not (isinstance(agent_type, type) and issubclass(agent_type, Agent)):
+            raise KeyError(agent_type)
+        self[agent_type] = agents = _HardKeyAgentSet([], random=self._random)
+        return agents
+
+
 class _ModelTime(Observable):
     """The time of a model, which can be read and observed but not assigned.
 
@@ -237,9 +255,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.step = self._called_step
 
         # setup agent registration data structures
-        self._agents_by_type: dict[
-            type[A], _HardKeyAgentSet[A]
-        ] = {}  # a dict with an agentset for each class of agents
+        self._agents_by_type: dict[type[A], _HardKeyAgentSet[A]] = _AgentsByType(
+            self.random
+        )
         self._all_agents: _HardKeyAgentSet[A] = _HardKeyAgentSet(
             [], random=self.random
         )  # an agenset with all agents
@@ -467,6 +485,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
     def agents_by_type(self) -> dict[type[A], _HardKeyAgentSet[A]]:
         """A dictionary where keys are agent types and values are the corresponding _HardKeyAgentSets.
 
+        A type without agents gives an empty AgentSet, and agents of this type that
+        are made later are added to it. Agents are only listed under their own class,
+        so a parent class gives an empty AgentSet as well. To get the agents of a
+        parent class, use ``model.agents.select(agent_type=Parent)``.
+
         Returns:
             dict[type[A], _HardKeyAgentSet[A]]: Dictionary mapping agent types to their AgentSets.
 
@@ -512,15 +535,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self.agent_id_counter += 1
         self._all_agents._add(agent)
 
-        # because AgentSet requires model, we cannot use defaultdict
-        # tricks with a function won't work because model then cannot be pickled
-        try:
-            self._agents_by_type[type(agent)]._add(agent)
-        except KeyError:
-            self._agents_by_type[type(agent)] = _HardKeyAgentSet(
-                [agent],
-                random=self.random,
-            )
+        self._agents_by_type[type(agent)]._add(agent)
 
         if _mesa_logger.isEnabledFor(logging.DEBUG):
             _mesa_logger.debug(
